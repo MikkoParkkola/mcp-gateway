@@ -1,0 +1,86 @@
+# Lint proof for a pull request that changes .github/ (lintroute/DESIGN.md). This file never lands on the release line:
+# `seat-check.py --lint-proof <head>` puts it, alone, into an orphan commit whose message is
+#   {"head": "<the PR head's sha>", "legs": ["fmt", "check", ...]}
+# and pins its content (LINT_PROOF_BLOB), so an edit here needs a new pin there.
+#
+# Nothing from the pull request is run as CI: no script, no local action, no lib-parts.sh. The lib tests are linted
+# WHOLE on purpose: a build in parts allows unused code (src/lib.rs, tp_partial) and hides dead code.
+name: Lint proof
+
+on:
+  push:
+    branches: ["lint-proof/**"]
+
+permissions:
+  contents: read
+
+env:
+  # The one place the compiler is named; seat-check refuses a head whose workflows name another.
+  RUST: "1.99.1"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  leg:
+    name: lint-proof ${{ matrix.leg }}
+    # arm64, as Spark is; the two Windows legs cross-lint from arm64 there too.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(github.event.head_commit.message).legs }}
+    env:
+      LEG: ${{ matrix.leg }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(github.event.head_commit.message).head }}
+          path: pr
+          persist-credentials: false
+      - name: The checkout is the pull request's head
+        working-directory: pr
+        env:
+          HEAD_SHA: ${{ fromJSON(github.event.head_commit.message).head }}
+        run: test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: ${{ env.RUST }}
+          components: clippy, rustfmt
+          targets: ${{ startsWith(matrix.leg, 'win') && 'x86_64-pc-windows-gnu' || '' }}
+      # One whole clippy compile of the lib tests peaked at 14.04 GiB; the runner has 16 GB.
+      - name: Add 8 GB of swap
+        if: matrix.leg != 'fmt'
+        run: |
+          set -euo pipefail
+          sudo fallocate -l 8G /swapfile-proof
+          sudo chmod 600 /swapfile-proof
+          sudo mkswap /swapfile-proof
+          sudo swapon /swapfile-proof
+          free -m
+      # ring and aws-lc-sys build C for the Windows target.
+      - name: Install the mingw C compiler
+        if: startsWith(matrix.leg, 'win')
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 install -y --no-install-recommends gcc-mingw-w64-x86-64
+      # The kit's commands and flags (prepush-kit.sh, legs fmt to winnodef and feat-*).
+      - name: Lint
+        working-directory: pr
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST }}
+        run: |
+          set -euo pipefail
+          clippy() { cargo clippy --locked --keep-going "$@" -- -D warnings; }
+          case "$LEG" in
+            fmt) cargo fmt --all -- --check ;;
+            check) RUSTFLAGS=-Dwarnings cargo check --locked --all-targets --all-features ;;
+            clippy) clippy --all-targets --all-features ;;
+            nodef) clippy --lib --tests --no-default-features ;;
+            win) clippy --all-targets --all-features --target x86_64-pc-windows-gnu ;;
+            winnodef) clippy --all-targets --no-default-features --target x86_64-pc-windows-gnu ;;
+            feat-*) clippy --all-targets --no-default-features --features "${LEG#feat-}" ;;
+            *) echo "unknown leg $LEG"; exit 1 ;;
+          esac
