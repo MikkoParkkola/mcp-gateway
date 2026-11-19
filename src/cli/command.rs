@@ -32,7 +32,10 @@ fn parse_off_switch(value: &str) -> bool {
 #[derive(Subcommand, Debug)]
 pub(crate) enum Command {
     /// Start the gateway server (default when no subcommand is given)
-    #[command(about = "Start the gateway server")]
+    #[command(
+        about = "Start the gateway server",
+        after_help = "Examples:\n  mcp-gateway serve --config ./gateway.yaml\n"
+    )]
     Serve {
         /// Run in stdio mode: read JSON-RPC from stdin, write responses to stdout.
         ///
@@ -49,13 +52,18 @@ pub(crate) enum Command {
     },
 
     /// Manage capability definitions (validate, test, import, install)
-    #[command(subcommand, about = "Capability management commands")]
+    #[command(
+        subcommand,
+        about = "Capability management commands",
+        after_help = "Examples:\n  mcp-gateway cap list\n"
+    )]
     Cap(CapCommand),
 
     /// Preview safe protocol imports before writing or enabling generated tools
     #[command(
         subcommand,
-        about = "Preview safe imports from API and MCP package sources"
+        about = "Preview safe imports from API and MCP package sources",
+        after_help = "Examples:\n  mcp-gateway import preview --kind openapi ./api.yaml\n"
     )]
     Import(ProtocolImportCommand),
 
@@ -63,7 +71,8 @@ pub(crate) enum Command {
     #[command(
         subcommand,
         hide = true,
-        about = "Kubernetes enterprise deployment commands"
+        about = "Kubernetes enterprise deployment commands",
+        after_help = "Examples:\n  mcp-gateway kubernetes plan ./resources.yaml\n"
     )]
     Kubernetes(KubernetesCommand),
 
@@ -71,14 +80,16 @@ pub(crate) enum Command {
     #[command(
         subcommand,
         hide = true,
-        about = "Adaptive ranking evaluation commands"
+        about = "Adaptive ranking evaluation commands",
+        after_help = "Examples:\n  mcp-gateway ranking eval ./fixtures.json\n"
     )]
     Ranking(RankingCommand),
 
     /// Manage TLS certificates for mTLS authenticated tool access (RFC-0051)
     #[command(
         subcommand,
-        about = "Certificate lifecycle management (init-ca, issue-server, issue-client)"
+        about = "Certificate lifecycle management (init-ca, issue-server, issue-client)",
+        after_help = "Examples:\n  mcp-gateway tls init-ca --output ./tls\n"
     )]
     Tls(TlsCommand),
 
@@ -86,27 +97,41 @@ pub(crate) enum Command {
     #[command(
         subcommand,
         hide = true,
-        about = "TrustCard and CBOM metadata commands"
+        about = "TrustCard and CBOM metadata commands",
+        after_help = "Examples:\n  mcp-gateway trust generate\n"
     )]
     Trust(TrustCommand),
 
     /// Export and verify public provenance keys
-    #[command(subcommand, about = "Export and verify public provenance keys")]
+    #[command(
+        subcommand,
+        about = "Export and verify public provenance keys",
+        after_help = "Examples:\n  mcp-gateway provenance public-key\n"
+    )]
     Provenance(ProvenanceCommand),
 
     /// Manage caller identity and local personal-capability grants.
-    #[command(subcommand, about = "Identity and local grant administration")]
+    #[command(
+        subcommand,
+        about = "Identity and local grant administration",
+        after_help = "Examples:\n  mcp-gateway identity grants list\n"
+    )]
     Identity(IdentityCommand),
 
     /// Offline administration of the personal-account custody store.
-    #[command(subcommand, about = "Personal account store administration (offline)")]
+    #[command(
+        subcommand,
+        about = "Personal account store administration (offline)",
+        after_help = "Examples:\n  mcp-gateway accounts init-store --config ./gateway.yaml\n"
+    )]
     Accounts(AccountsCommand),
 
     /// Print the `sha256:<hex>` digest of an API key read from stdin, for
     /// `auth.api_keys[].key_sha256`. Offline: reads no config, makes no call.
     #[command(
         name = "hash-key",
-        about = "Digest an API key read from stdin (offline)"
+        about = "Digest an API key read from stdin (offline)",
+        after_help = "Examples:\n  mcp-gateway hash-key\n"
     )]
     HashKey {
         /// Check the key against this digest instead: exit 0 on a match, 1 on
@@ -119,7 +144,10 @@ pub(crate) enum Command {
     },
 
     /// Generate a starter gateway.yaml with sensible defaults
-    #[command(about = "Create a new gateway configuration file")]
+    #[command(
+        about = "Create a new gateway configuration file",
+        after_help = "Examples:\n  mcp-gateway init --output ./gateway.yaml\n"
+    )]
     Init {
         /// File path to write the generated configuration to
         #[arg(short, long, default_value = "gateway.yaml")]
@@ -137,7 +165,10 @@ pub(crate) enum Command {
     },
 
     /// Fetch live statistics from a running gateway instance
-    #[command(about = "Show observed invocation counts and cache behavior")]
+    #[command(
+        about = "Show observed invocation counts and cache behavior",
+        after_help = "Examples:\n  mcp-gateway stats --url https://gw.example.com\n"
+    )]
     Stats {
         /// Where to send the request; without a flag or `MCP_GATEWAY_URL`, the
         /// `server.host`/`server.port` of `--config` (the file `serve` binds
@@ -150,11 +181,14 @@ pub(crate) enum Command {
     },
 
     /// Print a fresh single-use dashboard link; reads `MCP_GATEWAY_TOKEN`.
+    #[command(after_help = "Examples:\n  mcp-gateway dashboard-link\n")]
     DashboardLink(dashboard_link::DashboardLinkArgs),
     /// Administer MCP Events: list and replay dead-lettered deliveries
+    #[command(after_help = "Examples:\n  mcp-gateway events dead-letters list\n")]
     Events(events::EventsArgs),
     /// Send one request to a running gateway's admin API (`/ui/api/...`) and
     /// print its JSON; reads `MCP_GATEWAY_TOKEN`.
+    #[command(after_help = "Examples:\n  mcp-gateway api GET status\n")]
     Api(api::ApiArgs),
 
     /// Lint capability YAMLs against agent-UX best practices
@@ -162,7 +196,10 @@ pub(crate) enum Command {
     /// Validates one or more capability files (or directories) against the
     /// full agent-UX rules engine (AX-001..AX-009) and reports issues with
     /// colored output. Supports JSON, SARIF, and auto-fix modes.
-    #[command(about = "Validate capability definitions against agent-UX rules")]
+    #[command(
+        about = "Validate capability definitions against agent-UX rules",
+        after_help = "Examples:\n  mcp-gateway validate ./capabilities\n"
+    )]
     Validate {
         /// Files or directories to validate (YAML capabilities)
         #[arg(required = true)]
@@ -192,14 +229,22 @@ pub(crate) enum Command {
     /// composable CLI commands.  Supports JSON args from stdin for piping:
     ///
     ///   `echo '{"location":"London"}' | mcp-gateway tool invoke weather_current`
-    #[command(subcommand, about = "Invoke gateway tools directly from the CLI")]
+    #[command(
+        subcommand,
+        about = "Invoke gateway tools directly from the CLI",
+        after_help = "Examples:\n  mcp-gateway tool list\n"
+    )]
     Tool(ToolCommand),
 
     /// Generate agent skill bundles from capability definitions
     ///
     /// Converts loaded capability YAML files into Markdown skill bundles
     /// that AI agents can discover and load via the `loadSkill` convention.
-    #[command(subcommand, about = "Generate agent skill bundles")]
+    #[command(
+        subcommand,
+        about = "Generate agent skill bundles",
+        after_help = "Examples:\n  mcp-gateway skills generate\n"
+    )]
     Skills(SkillsCommand),
 
     /// Setup wizard and config export — import MCP servers or export gateway config
@@ -207,7 +252,11 @@ pub(crate) enum Command {
     /// Two sub-modes:
     ///   `setup wizard`  — scan AI clients and import MCP servers into gateway.yaml
     ///   `setup export`  — write gateway config into AI client config files
-    #[command(subcommand, about = "Setup wizard and config export")]
+    #[command(
+        subcommand,
+        about = "Setup wizard and config export",
+        after_help = "Examples:\n  mcp-gateway setup wizard\n"
+    )]
     Setup(SetupCommand),
 
     /// Add an MCP backend to the gateway configuration
@@ -239,7 +288,10 @@ pub(crate) enum Command {
     /// # Both styles work:
     /// mcp-gateway add --command "npx -y tavily-mcp@0.2.22" tavily
     /// ```
-    #[command(about = "Add an MCP backend to gateway.yaml (or the `--config` file)")]
+    #[command(
+        about = "Add an MCP backend to gateway.yaml (or the `--config` file)",
+        after_help = "Examples:\n  mcp-gateway add tavily\n"
+    )]
     Add {
         /// Name for the new backend (used as the config key and registry lookup)
         name: String,
@@ -283,7 +335,10 @@ pub(crate) enum Command {
     },
 
     /// Remove an MCP backend from the gateway configuration
-    #[command(about = "Remove an MCP backend from gateway.yaml (or the `--config` file)")]
+    #[command(
+        about = "Remove an MCP backend from gateway.yaml (or the `--config` file)",
+        after_help = "Examples:\n  mcp-gateway remove tavily\n"
+    )]
     Remove {
         /// Name of the backend to remove
         name: String,
@@ -295,7 +350,10 @@ pub(crate) enum Command {
     },
 
     /// List configured MCP backends
-    #[command(about = "List the backends configured in gateway.yaml (or the `--config` file)")]
+    #[command(
+        about = "List the backends configured in gateway.yaml (or the `--config` file)",
+        after_help = "Examples:\n  mcp-gateway list\n"
+    )]
     List {
         /// Output as JSON (codex-compatible)
         #[arg(long)]
@@ -307,7 +365,8 @@ pub(crate) enum Command {
 
     /// Get details about a specific MCP backend
     #[command(
-        about = "Show details of a backend configured in gateway.yaml (or the `--config` file)"
+        about = "Show details of a backend configured in gateway.yaml (or the `--config` file)",
+        after_help = "Examples:\n  mcp-gateway get tavily\n"
     )]
     Get {
         /// Backend name to inspect
@@ -340,7 +399,10 @@ pub(crate) enum Command {
     /// # Emit YAML rule set for SIEM import
     /// mcp-gateway doctor --shadow --shadow-format yaml
     /// ```
-    #[command(about = "Check gateway configuration and backend health")]
+    #[command(
+        about = "Check gateway configuration and backend health",
+        after_help = "Examples:\n  mcp-gateway doctor\n"
+    )]
     Doctor {
         /// Attempt to auto-fix issues where possible (e.g. create missing dirs)
         #[arg(long)]
@@ -407,7 +469,10 @@ pub(crate) enum Command {
     /// # Preview changes without writing anything
     /// mcp-gateway upgrade --dry-run
     /// ```
-    #[command(about = "Apply post-upgrade migrations and update version stamp")]
+    #[command(
+        about = "Apply post-upgrade migrations and update version stamp",
+        after_help = "Examples:\n  mcp-gateway upgrade --dry-run\n"
+    )]
     Upgrade {
         /// Show what would change without writing any files
         #[arg(long)]
@@ -434,7 +499,11 @@ pub(crate) enum Command {
     /// # Show entries for a specific session
     /// mcp-gateway audit show --session sess-abc123
     /// ```
-    #[command(subcommand, about = "Transparency log audit commands")]
+    #[command(
+        subcommand,
+        about = "Transparency log audit commands",
+        after_help = "Examples:\n  mcp-gateway audit verify\n"
+    )]
     Audit(AuditCommand),
 
     /// Dual-substrate OCI runtime abstraction (B4-PLATFORM).
@@ -442,7 +511,8 @@ pub(crate) enum Command {
     #[command(
         subcommand,
         hide = true,
-        about = "Sandbox runtime substrate commands (opt-in)"
+        about = "Sandbox runtime substrate commands (opt-in)",
+        after_help = "Examples:\n  mcp-gateway runtime compile ./sandbox.yaml\n"
     )]
     Runtime(RuntimeCommand),
 }

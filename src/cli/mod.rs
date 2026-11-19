@@ -152,7 +152,8 @@ impl std::fmt::Display for InitProfile {
 #[command(
     version = concat!(env!("CARGO_PKG_VERSION"), " (UI API ", crate::ui_api_version::ui_api_version!(), ")"),
     about,
-    long_about = None
+    long_about = None,
+    after_help = "Examples:\n  mcp-gateway serve --config ./gateway.yaml\n"
 )]
 pub struct Cli {
     /// Path to the gateway configuration file (YAML)
@@ -218,7 +219,8 @@ pub enum AccountsCommand {
     /// by construction.
     #[command(
         name = "init-store",
-        about = "Create an empty personal-account store from --config (offline)"
+        about = "Create an empty personal-account store from --config (offline)",
+        after_help = "Examples:\n  mcp-gateway accounts init-store --config ./gateway.yaml\n"
     )]
     InitStore,
     /// Migrate one 3.x OAuth credential into the per-principal store.
@@ -233,7 +235,8 @@ pub enum AccountsCommand {
     /// for something that has already happened.
     #[command(
         name = "migrate-credentials",
-        about = "Migrate one 3.x OAuth credential into the account store (offline)"
+        about = "Migrate one 3.x OAuth credential into the account store (offline)",
+        after_help = "Examples:\n  mcp-gateway accounts migrate-credentials --descriptor-id gh --legacy-issuer https://gh.io\n"
     )]
     MigrateCredentials {
         /// The `accounts.descriptors` map key to migrate into.
@@ -264,7 +267,10 @@ pub enum AccountsCommand {
 pub enum RuntimeCommand {
     /// Compile a sandbox descriptor to its substrate bundle (gVisor OCI or
     /// Apple VM-spec), running schema + security preflight first.
-    #[command(about = "Compile a sandbox descriptor (YAML/JSON) to a substrate bundle")]
+    #[command(
+        about = "Compile a sandbox descriptor (YAML/JSON) to a substrate bundle",
+        after_help = "Examples:\n  mcp-gateway runtime compile ./sandbox.yaml\n"
+    )]
     Compile {
         /// Path to the descriptor file (YAML or JSON).
         #[arg(value_name = "DESCRIPTOR")]
@@ -288,7 +294,10 @@ pub enum ToolCommand {
     /// - JSON piped on stdin: `echo '{"location":"London"}' | mcp-gateway tool invoke weather_current`
     ///
     /// Multiple sources are merged; command-line keys override stdin.
-    #[command(about = "Call a tool with JSON arguments")]
+    #[command(
+        about = "Call a tool with JSON arguments",
+        after_help = "Examples:\n  mcp-gateway tool invoke weather_current location=Oulu\n"
+    )]
     Invoke {
         /// Tool name to invoke
         #[arg(required = true)]
@@ -321,7 +330,10 @@ pub enum ToolCommand {
     /// config) and prints each tool with its description and authentication
     /// requirement. `-C` or `MCP_GATEWAY_CAPABILITIES` names another
     /// directory. `capabilities.enabled` does not change what is read.
-    #[command(about = "List tools from a local capability catalogue")]
+    #[command(
+        about = "List tools from a local capability catalogue",
+        after_help = "Examples:\n  mcp-gateway tool list\n"
+    )]
     List {
         /// Directory containing capability YAML definitions
         #[arg(short = 'C', hide = true, long, env = "MCP_GATEWAY_CAPABILITIES")]
@@ -336,7 +348,10 @@ pub enum ToolCommand {
     ///
     /// Prints the tool's description and its JSON Schema input definition,
     /// useful for discovering required/optional parameters before invoking.
-    #[command(about = "Show a tool's input schema")]
+    #[command(
+        about = "Show a tool's input schema",
+        after_help = "Examples:\n  mcp-gateway tool inspect weather_current\n"
+    )]
     Inspect {
         /// Tool name to inspect
         #[arg(required = true)]
@@ -362,7 +377,10 @@ pub enum ToolCommand {
     ///   mcp-gateway tool completions zsh > ~/.zsh/completions/_mcp-gateway
     ///   mcp-gateway tool completions bash >> ~/.bashrc
     ///   mcp-gateway tool completions fish > ~/.config/fish/completions/mcp-gateway.fish
-    #[command(about = "Generate shell completions")]
+    #[command(
+        about = "Generate shell completions",
+        after_help = "Examples:\n  mcp-gateway tool completions zsh\n"
+    )]
     Completions {
         /// Target shell
         #[arg(required = true, value_enum)]
