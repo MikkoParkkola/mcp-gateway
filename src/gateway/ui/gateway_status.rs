@@ -70,11 +70,21 @@ fn environment(configured: Option<&str>, host: Option<&str>) -> (String, Environ
     (DEFAULT_ENVIRONMENT.to_owned(), EnvironmentSource::Default)
 }
 
+/// Whether the page shows `raw` as written: [`display_text`] keeps all of it,
+/// nothing cut, dropped or trimmed. Gateway › Settings edits only such a name,
+/// so an edit never stores a copy the page had shortened.
+fn shown_as_written(raw: &str) -> bool {
+    display_text(raw, ENVIRONMENT_CAP).is_some_and(|(shown, cut)| !cut && shown == raw)
+}
+
 /// The `environment` block.
 fn environment_block(state: &AppState) -> Value {
     let config = state.live_config.get();
-    let (name, source) = environment(config.environment.as_deref(), state.process.host_name());
-    json!({ "name": name, "source": source.as_str() })
+    let configured = config.environment.as_deref();
+    let (name, source) = environment(configured, state.process.host_name());
+    // A fallback name is never edited in place, so only a configured one can be inexact.
+    let exact = source != EnvironmentSource::Config || configured.is_some_and(shown_as_written);
+    json!({ "name": name, "source": source.as_str(), "exact": exact })
 }
 
 /// The `tls` block: what the listener bound from at start. `running()` is the
