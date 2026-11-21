@@ -65,6 +65,7 @@ const probed = {
     el.textContent = 'gateway - status';
     ctx.announce('Gateway status read.');
     window.gatewayAnnounce = ctx.announce; // L15: kept past navigation
+    window.gatewayRefreshEnvironment = ctx.refreshEnvironment; // gateway-environment E19b
   },
   // T6 (shell-states.spec.mjs): stale data with its time, and a number to dim.
   tools: (el, ctx) => {

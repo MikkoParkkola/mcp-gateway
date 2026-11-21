@@ -254,7 +254,7 @@ async fn a_configured_environment_name_is_reported_as_config() {
     let body = read(&state).await;
     assert_eq!(
         body["environment"],
-        serde_json::json!({"name": "prod-eu", "source": "config"})
+        serde_json::json!({"name": "prod-eu", "source": "config", "exact": true})
     );
 }
 
@@ -440,3 +440,6 @@ async fn a_markup_client_name_reaches_the_api_verbatim() {
         "served un-escaped at the API layer: {raw}"
     );
 }
+
+#[path = "gateway_status_exact_tests.rs"]
+mod exact_tests;
