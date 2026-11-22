@@ -356,6 +356,9 @@ impl ChildTree {
     /// Residuals are logged as a count and pids only: never a command line.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn sweep_descendants(&mut self) {
+        if self.sweep.is_some() {
+            return;
+        }
         let Some(mut sweep) = self.sweep.take() else {
             tracing::warn!(
                 backend = self.wrapper.id(),
