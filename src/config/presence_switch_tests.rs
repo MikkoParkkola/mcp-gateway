@@ -98,6 +98,48 @@ fn load(yaml: &str) -> Config {
     Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}\n{text}"))
 }
 
+/// As [`load`], with `vars` (`NAME=value` lines) given to the loader through an env file the config names: the
+/// loader merges `MCP_GATEWAY_*` from env files with the process environment, so the rows never set a variable in
+/// this process.
+fn load_with_vars(yaml: &str, vars: &str) -> Config {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let dir = scratch.path().display().to_string();
+    let env_file = scratch.path().join("vars.env");
+    write_owner_only(&env_file, vars.replace("{dir}", &dir)).expect("the env file");
+    let text = format!(
+        "env_files:\n  - \"{}\"\n{}",
+        env_file.display(),
+        yaml.replace("{dir}", &dir)
+    );
+    let file = scratch.path().join("gateway.yaml");
+    write_owner_only(&file, &text).expect("the config file");
+    Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}\n{text}\n{vars}"))
+}
+
+/// Presence is read from the merged tree, so a setting given through an `MCP_GATEWAY_...` variable counts like one
+/// in the file, and an explicit switch given that way still wins.
+#[test]
+fn a_setting_from_the_environment_counts_like_one_in_the_file() {
+    let store = load_with_vars("", "MCP_GATEWAY_EVENTS__STORE_DIR={dir}/events\n");
+    assert!(
+        store.events.enabled,
+        "a store from the environment turns events on"
+    );
+    let cap_only = load_with_vars("", "MCP_GATEWAY_EVENTS__MAX_OUTBOX=10\n");
+    assert!(
+        !cap_only.events.enabled,
+        "an outbox cap alone is not events' configuration"
+    );
+    let off = load_with_vars(
+        "events:\n  store_dir: \"{dir}/events\"\n",
+        "MCP_GATEWAY_EVENTS__ENABLED=false\n",
+    );
+    assert!(
+        !off.events.enabled,
+        "the explicit false from the environment wins"
+    );
+}
+
 #[test]
 fn feature_switches_follow_their_configuration() {
     let mut wrong = Vec::new();
