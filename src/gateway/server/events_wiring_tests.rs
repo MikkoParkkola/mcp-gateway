@@ -31,6 +31,11 @@ fn wire(events: bool, operational: bool) -> Wired {
     config.events.enabled = events;
     config.events.sources.operational = operational;
     config.events.store_dir = dir.path().to_string_lossy().into_owned();
+    install_from(&config, dir)
+}
+
+/// Install `config`'s events as the server does; `dir` is the kept dir its events store lives in.
+fn install_from(config: &Config, dir: Arc<tempfile::TempDir>) -> Wired {
     let registry = Arc::new(BackendRegistry::new());
     let meta = Arc::new(MetaMcp::new(Arc::clone(&registry)));
     let store = Arc::new(CounterStore::new(0));
@@ -39,7 +44,7 @@ fn wire(events: bool, operational: bool) -> Wired {
     )));
     let live = Arc::new(crate::config_reload::LiveConfig::new(config.clone()));
     install(
-        &config,
+        config,
         &meta,
         &registry,
         &webhooks,
@@ -49,6 +54,24 @@ fn wire(events: bool, operational: bool) -> Wired {
     )
     .expect("wired");
     (meta, registry, store, dir, webhooks)
+}
+
+/// AUTO.5 end to end, for the riskiest reader: a gateway whose file gives events only a store, and no `enabled`,
+/// runs events: the real loader turns the switch on and the server's wiring installs the events service, whose tools
+/// the meta layer then lists.
+#[test]
+fn events_configured_by_a_store_alone_are_wired() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let files = tempfile::tempdir().expect("a config dir");
+    let file = files.path().join("gateway.yaml");
+    let yaml = format!("events:\n  store_dir: \"{}\"\n", dir.path().display());
+    crate::gateway::test_helpers::write_owner_only(&file, &yaml).expect("the config file");
+    let config = Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
+    let (meta, ..) = install_from(&config, dir);
+    assert!(
+        meta.events().is_some(),
+        "a store alone should run events: {yaml}"
+    );
 }
 
 fn marks(store: &CounterStore) -> Vec<(MarkerKind, Option<String>)> {
