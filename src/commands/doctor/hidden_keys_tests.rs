@@ -483,3 +483,38 @@ fn a_real_hidden_key_beside_a_retired_one_is_named() {
         );
     }
 }
+
+/// AUTO.4: a feature switch written in the file is an explicit override of the automatic rule, so doctor names it,
+/// for each of the five features whose `enabled` now follows its configuration.
+#[test]
+fn doctor_names_an_explicit_feature_switch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("gateway.yaml");
+    std::fs::write(&path, "playbooks:\n  enabled: true\n").expect("write config");
+    let row = check_hidden_keys(&path).expect("a row when a feature switch is written");
+    assert!(row.detail.contains("playbooks.enabled"), "{}", row.detail);
+
+    let cases = [
+        (
+            "control_plane:\n  export:\n    enabled: false\n",
+            "control_plane.export.enabled",
+        ),
+        (
+            "cost_governance:\n  enabled: false\n",
+            "cost_governance.enabled",
+        ),
+        ("events:\n  enabled: true\n", "events.enabled"),
+        ("playbooks:\n  enabled: false\n", "playbooks.enabled"),
+        (
+            "backends:\n  remote:\n    http_url: x\n    oauth:\n      enabled: false\n",
+            "backends.<name>.oauth.enabled",
+        ),
+    ];
+    for (text, key) in cases {
+        let named = set_hidden_keys(&yaml(text));
+        assert!(
+            named.contains(&key),
+            "{key} is not named for:\n{text}{named:?}"
+        );
+    }
+}
