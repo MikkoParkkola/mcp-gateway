@@ -537,6 +537,11 @@ def _sampler_cases() -> list[tuple[str, object, str]]:
         ("free with tabs and runs of spaces", write("bin/free", spaced), _ALL),
         ("memory.current of 2097151 bytes", write("cgroup/memory.current", "2097151\n"), _ALL.replace(
             "cgroup MB 9216", "cgroup MB 1")),
+        # Zero is a value, never "missing": under 1 MB in the cgroup, and no out-of-memory kill.
+        ("a zero cgroup MB and a zero oom_kill", lambda tmp: (
+            (tmp / "cgroup/memory.current").write_text("524288\n"),
+            (tmp / "cgroup/memory.events").write_text("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")),
+         _ALL.replace("cgroup MB 9216 oom_kill 2", "cgroup MB 0 oom_kill 0")),
     ]
 
 
@@ -551,15 +556,21 @@ def sampler_rows() -> list[tuple[str, bool, str]]:
             env = stubs(tmp)
             if change:
                 change(tmp)
-            rc, so, se, t = run(f"{w} true", env)
-            first = next((l for l in se.splitlines() if l.startswith("memory ")), "")
+            # An interval no load can reach, so `true` never sees a periodic sample, however slowly it ends.
+            rc, so, se, t = run(f"{w} true", dict(env, MEM_LOG_EVERY="3600"))
+            lines = se.splitlines()
+            first = lines[0] if lines else ""
             got = re.sub(r"^memory \d\d:\d\d:\d\d ", "memory HH:MM:SS ", first)
-            out.append((f"W20 the sampler's line, {name}", rc == 0 and got == want, f"rc {rc}, got {got!r}"))
+            # `true` ends at once: the start line and the end line, and nothing else on stderr.
+            only = len(lines) == 2 and lines[1].startswith("memory ") and "end, exit 0:" in lines[1]
+            out.append((f"W20 the sampler's line, {name}", rc == 0 and got == want and only,
+                        f"rc {rc}, got {got!r}, {len(lines)} stderr lines"))
     return out
 
 
-# Every form in which bash 5.x reads a nested command (the two "${" forms are bash 5.3's); "$((" is caught by "$(".
-_NESTED = ("$(", "`", "<(", ">(", "${ ", "${|", "$[")
+# Every form in which bash 5.x reads a nested command (the "${" forms are bash 5.3's: "${" then a blank, a newline or
+# "|"); "$((" is caught by "$(".
+_NESTED = ("$(", "`", "<(", ">(", "${ ", "${\t", "${|", "$[")
 _NESTED_WORDS = re.compile(r"\b(eval|coproc|lastpipe)\b")
 
 
@@ -580,7 +591,8 @@ def nested_lines(text: str) -> list[str]:
         if l == "}":
             inside = False
     return [f":{i + 1} {lines[i].strip()}" for i in sorted(checked)
-            if any(f in lines[i] for f in _NESTED) or _NESTED_WORDS.search(lines[i])]
+            if any(f in lines[i] for f in _NESTED) or lines[i].rstrip().endswith("${")
+            or _NESTED_WORDS.search(lines[i])]
 
 
 def text_rule_rows() -> list[tuple[str, bool, str]]:
@@ -591,7 +603,7 @@ def text_rule_rows() -> list[tuple[str, bool, str]]:
     hits = nested_lines(text)
     out = [("W19 no nested command once the trap is set, nor in any function", not hits, "; ".join(hits))]
     fixtures = ("v=$(date)", "v=`date`", "read -r v < <(date)", "echo x > >(cat)", "eval x", "shopt -s lastpipe",
-                "v=$[1+1]", "coproc cat", "v=${ date; }", "v=${| REPLY=1; }", "v=$((1+1))")
+                "v=$[1+1]", "coproc cat", "v=${ date; }", "v=${\tdate; }", "v=${", "v=${| REPLY=1; }", "v=$((1+1))")
     lines = text.splitlines()
     at = next((i + 1 for i, l in enumerate(lines) if l.startswith("sample() {")), None)
     missed = [f for f in fixtures if at is None or not any(
