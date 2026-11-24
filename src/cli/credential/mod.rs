@@ -74,72 +74,146 @@ pub(crate) enum CredentialError {
 /// when no keychain answers.
 pub(crate) fn resolve_backend(
     choice: SecretStoreChoice,
-    _pinned: Option<StoreKind>,
+    pinned: Option<StoreKind>,
     os: Option<&dyn SecretStore>,
 ) -> Result<Resolved, StoreError> {
-    let files = |fell_back| {
-        Ok(Resolved {
-            kind: StoreKind::Files,
-            fell_back,
-        })
-    };
-    let keychain = Ok(Resolved {
-        kind: StoreKind::Keychain,
-        fell_back: false,
-    });
-    match (choice, os) {
-        (SecretStoreChoice::Files, _) => files(false),
-        (SecretStoreChoice::Keychain, None) => Err(StoreError::Unavailable(
-            "this platform has no keychain store".to_owned(),
-        )),
-        (SecretStoreChoice::Keychain, Some(_)) => keychain,
-        (SecretStoreChoice::Auto, None) => files(true),
-        (SecretStoreChoice::Auto, Some(store)) => match store.probe() {
-            Ok(()) => keychain,
-            Err(_) => files(true),
+    let resolved = |kind, fell_back| Ok(Resolved { kind, fell_back });
+    match (pinned, choice) {
+        (Some(StoreKind::Files), _) | (None, SecretStoreChoice::Files) => {
+            resolved(StoreKind::Files, false)
+        }
+        (Some(StoreKind::Keychain), _) | (None, SecretStoreChoice::Keychain) => {
+            answering(os)?;
+            resolved(StoreKind::Keychain, false)
+        }
+        (None, SecretStoreChoice::Auto) => match os {
+            Some(store) if store.probe().is_ok() => resolved(StoreKind::Keychain, false),
+            _ => resolved(StoreKind::Files, true),
         },
     }
 }
 
-fn not_built() -> CredentialError {
-    CredentialError::Store(StoreError::Unavailable("not built".to_owned()))
+/// The keychain answers its probe; anything else is `Unavailable`, so a
+/// caller never reads a failed probe as permission to use files.
+fn answering(os: Option<&dyn SecretStore>) -> Result<(), StoreError> {
+    let store = os
+        .ok_or_else(|| StoreError::Unavailable("this platform has no keychain store".to_owned()))?;
+    store.probe().map_err(|error| match error {
+        StoreError::Unavailable(_) => error,
+        other => StoreError::Unavailable(other.reason()),
+    })
 }
 
-/// Saves `value` as `entry`, durably, or saves nothing.
+/// `value` fits under `limit`, or the refusal names the store's limit.
+fn fits(value: &[u8], limit: usize, store: StoreKind) -> Result<(), CredentialError> {
+    if value.len() > limit {
+        return Err(CredentialError::Store(StoreError::TooLarge {
+            limit,
+            store,
+        }));
+    }
+    Ok(())
+}
+
+/// Saves `value` as `entry`, durably, or saves nothing. The bound is
+/// [`MAX_BYTES`], or the keychain's own limit when that is lower; a key over
+/// it is refused, never moved to another store.
 pub(crate) fn write_secret(
-    _backend: Backend<'_>,
-    _entry: &str,
-    _value: &[u8],
+    backend: Backend<'_>,
+    entry: &str,
+    value: &[u8],
 ) -> Result<(), CredentialError> {
-    Err(not_built())
+    if value.is_empty() {
+        return Err(CredentialError::Store(StoreError::Empty));
+    }
+    match backend {
+        Backend::Keychain { store, .. } => {
+            fits(value, store.limit().min(MAX_BYTES), StoreKind::Keychain)?;
+            store
+                .create(entry, value)
+                .map(drop)
+                .map_err(CredentialError::Store)
+        }
+        Backend::Files { root } => {
+            fits(value, MAX_BYTES, StoreKind::Files)?;
+            files::write_entry(root, entry, value)
+        }
+    }
 }
 
-/// The exact bytes saved as `entry`.
+/// The exact bytes saved as `entry`, refused over [`MAX_BYTES`].
 pub(crate) fn read_secret(
-    _backend: Backend<'_>,
-    _entry: &str,
+    backend: Backend<'_>,
+    entry: &str,
 ) -> Result<WipedBytes, CredentialError> {
-    Err(not_built())
+    match backend {
+        Backend::Keychain { read, .. } => match read.read(entry) {
+            Ok(bytes) if bytes.as_bytes().len() > MAX_BYTES => {
+                Err(CredentialError::Refused("over the size bound"))
+            }
+            Ok(bytes) => Ok(bytes),
+            Err(KeychainError::Missing) => Err(CredentialError::Missing),
+            Err(error) => Err(CredentialError::Keychain(error)),
+        },
+        Backend::Files { root } => files::read_entry(root, entry).map(WipedBytes::new),
+    }
 }
 
 /// Removes `entry`; an entry already absent counts as removed.
-pub(crate) fn delete_secret(_backend: Backend<'_>, _entry: &str) -> Result<(), CredentialError> {
-    Err(not_built())
+pub(crate) fn delete_secret(backend: Backend<'_>, entry: &str) -> Result<(), CredentialError> {
+    match backend {
+        Backend::Keychain { store, .. } => store.delete(entry).map_err(CredentialError::Store),
+        Backend::Files { root } => files::delete_entry(root, entry),
+    }
 }
 
-/// Replaces the profile `name` under `root`, durably.
+/// A profile as its file holds it: exactly these three fields.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    origin: String,
+    entry: String,
+    backend: String,
+}
+
+/// Replaces the profile `name` under `root`, durably. A profile too long to
+/// read back is refused before anything is written.
 pub(crate) fn write_profile(
-    _root: &Path,
-    _name: &str,
-    _profile: &Profile,
+    root: &Path,
+    name: &str,
+    profile: &Profile,
 ) -> Result<(), CredentialError> {
-    Err(not_built())
+    let stored = Stored {
+        origin: profile.origin.clone(),
+        entry: profile.entry.clone(),
+        backend: profile.backend.as_str().to_owned(),
+    };
+    let bytes = serde_json::to_vec(&stored)
+        .map_err(|e| CredentialError::Failed(format!("encode the profile: {e}")))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(CredentialError::Refused("profile over the size bound"));
+    }
+    files::write_profile(root, name, &bytes)
 }
 
 /// The profile `name` under `root`; `None` only when there is none. A file
 /// that cannot be read as a profile is an error, never `None`.
-pub(crate) fn read_profile(_root: &Path, _name: &str) -> Result<Option<Profile>, CredentialError> {
-    Ok(None)
+pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, CredentialError> {
+    let Some(bytes) = files::read_profile(root, name)? else {
+        return Ok(None);
+    };
+    let stored: Stored =
+        serde_json::from_slice(&bytes).map_err(|_| CredentialError::Refused("not a profile"))?;
+    let backend = match stored.backend.as_str() {
+        "keychain" => StoreKind::Keychain,
+        "files" => StoreKind::Files,
+        _ => return Err(CredentialError::Refused("not a profile")),
+    };
+    Ok(Some(Profile {
+        origin: stored.origin,
+        entry: stored.entry,
+        backend,
+    }))
 }
 
 /// A row's stand-in for the user this process runs as, so a directory can
