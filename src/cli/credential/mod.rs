@@ -216,11 +216,12 @@ pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, C
     }))
 }
 
-/// A row's stand-in for the user this process runs as, so a directory can
-/// look owned by someone else without root.
+/// A row's stand-in for a directory another user owns: the path set here is
+/// judged as foreign, since a real foreign directory needs root.
 #[cfg(all(test, unix))]
 thread_local! {
-    static OWNER_FOR_TEST: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static FOREIGN_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(tp1)]

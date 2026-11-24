@@ -6,15 +6,20 @@
 //! A store directory is judged before anything is created in it or changed
 //! about it: a link, a non-directory or another user's directory is refused
 //! untouched, and only the user's own directory is created or narrowed to
-//! owner-only. Every file is replaced by one rename of an owner-only scratch
-//! (a link at the name is replaced, never written through), and the directory
-//! is synced before a write returns. Reads open without following a link,
-//! refuse a file another account can reach, and stop at [`MAX_BYTES`].
+//! owner-only. On unix the root is judged first too (the user's own, not a
+//! link, writable by no one else), so only the same user could swap a
+//! directory between its check and its use; on Windows the judged directory
+//! is held open without delete sharing for the whole call, so it cannot be
+//! swapped at all. Every file is replaced by one rename of an owner-only
+//! scratch (a link at the name is replaced, never written through), and the
+//! directory is synced before a write returns. Reads open without following a
+//! link, refuse a file another account can reach, and stop at [`MAX_BYTES`].
 
 use std::path::{Component, Path, PathBuf};
 
 use super::{CredentialError, MAX_BYTES};
 use crate::config_persistence::{FileMode, Symlink, sync_dir_of};
+use crate::fs_lock::DirPin;
 
 const KEYS: &str = "credentials";
 const PROFILES: &str = "profiles";
@@ -22,25 +27,24 @@ const PROFILES: &str = "profiles";
 /// Saves `value` as `entry`, durably.
 pub(super) fn write_entry(root: &Path, entry: &str, value: &[u8]) -> Result<(), CredentialError> {
     one_name(entry)?;
-    replace(&writable_dir(root, KEYS)?.join(entry), value)
+    let (dir, _pin) = writable_dir(root, KEYS)?;
+    replace(&dir.join(entry), value)
 }
 
 /// The bytes saved as `entry`.
 pub(super) fn read_entry(root: &Path, entry: &str) -> Result<Vec<u8>, CredentialError> {
     one_name(entry)?;
-    let dir = root.join(KEYS);
-    check_dir(&dir)?;
+    let (dir, _pin) = readable_dir(root, KEYS)?;
     read_private(&dir.join(entry))?.ok_or(CredentialError::Missing)
 }
 
 /// Removes `entry`; one already absent, or a store never created, is done.
 pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialError> {
     one_name(entry)?;
-    let dir = root.join(KEYS);
-    match check_dir(&dir) {
+    let (dir, _pin) = match readable_dir(root, KEYS) {
         Err(CredentialError::Missing) => return Ok(()),
         judged => judged?,
-    }
+    };
     let path = dir.join(entry);
     match std::fs::remove_file(&path) {
         Ok(()) => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
@@ -52,20 +56,17 @@ pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialErr
 /// Replaces the profile `name` with `bytes`, durably.
 pub(super) fn write_profile(root: &Path, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
     one_name(name)?;
-    replace(
-        &writable_dir(root, PROFILES)?.join(format!("{name}.json")),
-        bytes,
-    )
+    let (dir, _pin) = writable_dir(root, PROFILES)?;
+    replace(&dir.join(format!("{name}.json")), bytes)
 }
 
 /// The profile file `name`'s bytes; `None` when there is none.
 pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
     one_name(name)?;
-    let dir = root.join(PROFILES);
-    match check_dir(&dir) {
+    let (dir, _pin) = match readable_dir(root, PROFILES) {
         Err(CredentialError::Missing) => return Ok(None),
         judged => judged?,
-    }
+    };
     read_private(&dir.join(format!("{name}.json")))
 }
 
@@ -78,11 +79,30 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
     }
 }
 
-/// `root/sub`, judged and, when it is the user's own, created or narrowed.
-fn writable_dir(root: &Path, sub: &str) -> Result<PathBuf, CredentialError> {
+/// `root/sub` for a write: the root judged (created owner-only when absent),
+/// then the directory judged and, when it is the user's own, created or
+/// narrowed. The pin holds it for the caller's whole operation.
+fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    match judge_root(root) {
+        Err(CredentialError::Missing) => {
+            crate::events::create_private_dir(root)
+                .map_err(|e| failed("create the store root", &e))?;
+            judge_root(root)?;
+        }
+        judged => judged?,
+    }
     let dir = root.join(sub);
-    ensure_dir(&dir)?;
-    Ok(dir)
+    let pin = ensure_dir(&dir)?;
+    Ok((dir, pin))
+}
+
+/// `root/sub` for a read or a delete: the root and the directory judged as
+/// they are, never created or changed.
+fn readable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    judge_root(root)?;
+    let dir = root.join(sub);
+    let pin = check_dir(&dir)?;
+    Ok((dir, pin))
 }
 
 /// Replaces `path` with an owner-only file holding `bytes` and syncs the
@@ -103,35 +123,66 @@ fn failed(what: &str, error: &std::io::Error) -> CredentialError {
     CredentialError::Failed(format!("{what}: {error}"))
 }
 
-/// The user's own plain directory, reachable by no one else.
+/// The owner of `path` as this check sees it; a row can make one path look
+/// owned by someone else, since a real foreign directory needs root.
 #[cfg(unix)]
-fn check_dir(dir: &Path) -> Result<(), CredentialError> {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-    let meta = match std::fs::symlink_metadata(dir) {
+fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt as _;
+    #[cfg(test)]
+    if super::FOREIGN_FOR_TEST.with(|foreign| foreign.borrow().as_deref() == Some(path)) {
+        return meta.uid().wrapping_add(1);
+    }
+    #[cfg(not(test))]
+    let _ = path;
+    meta.uid()
+}
+
+/// The plain directory at `path`, if any, and whether the user owns it.
+#[cfg(unix)]
+fn own_plain_dir(path: &Path) -> Result<std::fs::Metadata, CredentialError> {
+    let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(CredentialError::Missing);
         }
-        Err(e) => return Err(failed("inspect the store directory", &e)),
+        Err(e) => return Err(failed("inspect a store directory", &e)),
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(CredentialError::Refused("not a plain directory"));
     }
-    if meta.uid() != current_uid() {
+    if owner(&meta, path) != rustix::process::geteuid().as_raw() {
         return Err(CredentialError::Refused("foreign-owner"));
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Err(CredentialError::Refused("not owner-only"));
+    Ok(meta)
+}
+
+/// The root: the user's own plain directory that no one else can write, so
+/// no other account can swap what is inside it.
+#[cfg(unix)]
+fn judge_root(root: &Path) -> Result<(), CredentialError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if own_plain_dir(root)?.permissions().mode() & 0o022 != 0 {
+        return Err(CredentialError::Refused("root writable by others"));
     }
     Ok(())
+}
+
+/// The user's own plain directory, reachable by no one else.
+#[cfg(unix)]
+fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if own_plain_dir(dir)?.permissions().mode() & 0o077 != 0 {
+        return Err(CredentialError::Refused("not owner-only"));
+    }
+    Ok(DirPin())
 }
 
 /// Creates the directory 0700, or narrows the user's own wider one; refuses
 /// anything else before changing it.
 #[cfg(unix)]
-fn ensure_dir(dir: &Path) -> Result<(), CredentialError> {
+fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
     match check_dir(dir) {
-        Ok(()) => return Ok(()),
+        Ok(pin) => return Ok(pin),
         Err(CredentialError::Missing | CredentialError::Refused("not owner-only")) => {}
         Err(refused) => return Err(refused),
     }
@@ -139,20 +190,23 @@ fn ensure_dir(dir: &Path) -> Result<(), CredentialError> {
     check_dir(dir)
 }
 
-/// The user this process runs as; a row can stand in another.
-#[cfg(unix)]
-fn current_uid() -> u32 {
-    #[cfg(test)]
-    if let Some(uid) = super::OWNER_FOR_TEST.with(std::cell::Cell::get) {
-        return uid;
+/// Windows judges the store directory itself and holds it open (below); the
+/// root only has to exist, and a write creates it owner-only when it does not.
+#[cfg(windows)]
+fn judge_root(root: &Path) -> Result<(), CredentialError> {
+    match std::fs::symlink_metadata(root) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(CredentialError::Missing),
+        Err(e) => Err(failed("inspect the store root", &e)),
     }
-    rustix::process::geteuid().as_raw()
 }
 
-/// The directory judged on a handle opened without following a reparse
-/// point: a plain, local directory whose DACL only the user holds.
+/// The directory judged on a handle opened without following a reparse point
+/// and without delete sharing, as the account store pins its directory: a
+/// plain, local directory whose DACL only the user holds, which neither it
+/// nor any ancestor can be renamed or swapped while the pin lives.
 #[cfg(windows)]
-fn check_dir(dir: &Path) -> Result<(), CredentialError> {
+fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
     let handle = match crate::private_fs::open_dir(dir) {
         Ok(handle) => handle,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -161,13 +215,14 @@ fn check_dir(dir: &Path) -> Result<(), CredentialError> {
         Err(e) => return Err(failed("open the store directory", &e)),
     };
     crate::private_fs::judge_dir(&handle, dir)
-        .map_err(|_| CredentialError::Refused("not owner-only"))
+        .map_err(|_| CredentialError::Refused("not owner-only"))?;
+    Ok(DirPin(handle))
 }
 
-/// Creates the directory owner-only from its first instant, then judges it;
-/// an existing directory is judged as it is, never changed.
+/// Creates the directory owner-only from its first instant, then judges and
+/// pins it; an existing directory is judged as it is, never changed.
 #[cfg(windows)]
-fn ensure_dir(dir: &Path) -> Result<(), CredentialError> {
+fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
     crate::events::create_private_dir(dir).map_err(|e| failed("create the store directory", &e))?;
     check_dir(dir)
 }

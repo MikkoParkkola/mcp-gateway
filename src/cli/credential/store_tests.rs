@@ -202,15 +202,14 @@ fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
-            super::OWNER_FOR_TEST.with(|owner| owner.set(None));
+            super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = None);
         }
     }
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("credentials");
     dir_with_mode(&dir, 0o755);
-    let me = rustix::process::geteuid().as_raw();
     let _restore = Restore;
-    super::OWNER_FOR_TEST.with(|owner| owner.set(Some(me.wrapping_add(1))));
+    super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = Some(dir.clone()));
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Err(CredentialError::Refused("foreign-owner")),
@@ -220,6 +219,25 @@ fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
     assert!(
         !entry_path(root.path(), "e").exists(),
         "S24: and nothing written into it"
+    );
+}
+
+/// A root another account can write lets that account swap a store
+/// directory between its check and its use, so it is refused untouched.
+#[cfg(unix)]
+#[test]
+fn unix_group_writable_root_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    dir_with_mode(root.path(), 0o770);
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Err(CredentialError::Refused("root writable by others")),
+        "S26: a group-writable root is refused"
+    );
+    assert_eq!(mode(root.path()), 0o770, "S26: the root is not chmodded");
+    assert!(
+        !root.path().join("credentials").exists(),
+        "S26: and nothing is created under it"
     );
 }
 
@@ -264,7 +282,14 @@ fn symlinked_entry_is_not_followed_on_read() {
         Ok(b"k".to_vec()),
         "S7: control read"
     );
+    // Owner-only, so only following the link could read it: a decoy others
+    // can read would be refused anyway and hide a link-following read.
     std::fs::write(root.path().join("decoy"), b"planted").unwrap();
+    std::fs::set_permissions(
+        root.path().join("decoy"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let entry = entry_path(root.path(), "e");
     std::fs::remove_file(&entry).unwrap();
     std::os::unix::fs::symlink("../decoy", &entry).unwrap();
@@ -539,12 +564,12 @@ fn the_test_seams_are_compiled_out_of_production() {
     };
     let module = source("mod.rs");
     assert!(
-        module.contains("OWNER_FOR_TEST") && module.contains("mod test_vault;"),
+        module.contains("FOREIGN_FOR_TEST") && module.contains("mod test_vault;"),
         "S25: the scan must see the seams it rules out"
     );
     for file in ["mod.rs", "files.rs"] {
         let production = crate::test_source_text::production_text(&source(file));
-        for seam in ["OWNER_FOR_TEST", "test_vault"] {
+        for seam in ["FOREIGN_FOR_TEST", "test_vault"] {
             assert!(
                 !production.contains(seam),
                 "S25: {file}: `{seam}` is in a production build"
