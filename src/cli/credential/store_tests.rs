@@ -241,6 +241,26 @@ fn unix_group_writable_root_is_refused() {
     );
 }
 
+/// An owner-only root under a directory another account can write (and not
+/// sticky) can be renamed away and replaced, so it is refused too.
+#[cfg(unix)]
+#[test]
+fn unix_root_under_a_group_writable_parent_is_refused() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("root");
+    dir_with_mode(&root, 0o700);
+    dir_with_mode(parent.path(), 0o770);
+    assert_eq!(
+        write_secret(files(&root), "e", b"k"),
+        Err(CredentialError::Refused("root ancestry writable by others")),
+        "S27: a root under a group-writable, non-sticky parent is refused"
+    );
+    assert!(
+        !root.join("credentials").exists(),
+        "S27: and nothing is created under it"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_group_readable_entry_is_refused_on_read() {

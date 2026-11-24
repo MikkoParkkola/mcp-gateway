@@ -164,6 +164,27 @@ fn judge_root(root: &Path) -> Result<(), CredentialError> {
     if own_plain_dir(root)?.permissions().mode() & 0o022 != 0 {
         return Err(CredentialError::Refused("root writable by others"));
     }
+    judge_ancestry(root)
+}
+
+/// Every directory above the root, resolved once: owned by root or the user,
+/// and writable by no one else unless sticky (where only an entry's owner can
+/// rename it), so no other account can swap the root or anything above it.
+#[cfg(unix)]
+fn judge_ancestry(root: &Path) -> Result<(), CredentialError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
+    let me = rustix::process::geteuid().as_raw();
+    for dir in real.ancestors().skip(1) {
+        let meta = std::fs::metadata(dir)
+            .map_err(|e| failed("inspect a directory above the store root", &e))?;
+        let mode = meta.permissions().mode();
+        let by_owner = owner(&meta, dir);
+        let others_can_rename = mode & 0o022 != 0 && mode & 0o1000 == 0;
+        if (by_owner != 0 && by_owner != me) || others_can_rename {
+            return Err(CredentialError::Refused("root ancestry writable by others"));
+        }
+    }
     Ok(())
 }
 
