@@ -1,0 +1,527 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The store's custody rules, one rule per row: exact bytes, owner-only
+//! places, no link followed, bounded buffers, a profile without the key, and
+//! deletes that treat an absent entry as done. Bounds are literals here, never
+//! the store's own constant, so a changed bound turns these rows red.
+
+use std::path::{Path, PathBuf};
+
+use super::test_vault::TestVault;
+use super::{
+    Backend, CredentialError, Profile, delete_secret, read_profile, read_secret, write_profile,
+    write_secret,
+};
+use crate::secret_store::{StoreError, StoreKind};
+
+fn keychain(vault: &TestVault) -> Backend<'_> {
+    Backend::Keychain {
+        store: vault,
+        read: vault,
+    }
+}
+
+fn files(root: &Path) -> Backend<'_> {
+    Backend::Files { root }
+}
+
+fn read(backend: Backend<'_>, entry: &str) -> Result<Vec<u8>, CredentialError> {
+    read_secret(backend, entry).map(|bytes| bytes.as_bytes().to_vec())
+}
+
+fn entry_path(root: &Path, entry: &str) -> PathBuf {
+    root.join("credentials").join(entry)
+}
+
+fn profile_path(root: &Path, name: &str) -> PathBuf {
+    root.join("profiles").join(format!("{name}.json"))
+}
+
+fn a_profile(backend: StoreKind) -> Profile {
+    Profile {
+        origin: "https://gw.test:39400".to_owned(),
+        entry: "e7".to_owned(),
+        backend,
+    }
+}
+
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("stat {}: {e}", path.display()))
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// A directory created at exactly `mode`, whatever the umask.
+#[cfg(unix)]
+fn dir_with_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn keychain_round_trip_is_exact() {
+    let vault = TestVault::working();
+    let value = b"  key with spaces  ";
+    assert_eq!(
+        write_secret(keychain(&vault), "e1", value),
+        Ok(()),
+        "S1: write"
+    );
+    let back = read(keychain(&vault), "e1");
+    assert_eq!(
+        back.as_ref().map(Vec::len),
+        Ok(19),
+        "S1: 19 bytes come back, got {back:?}"
+    );
+    assert_eq!(back, Ok(value.to_vec()), "S1: the same 19 bytes");
+    assert_eq!(
+        vault.log(),
+        vec!["create e1".to_owned()],
+        "S1: one create, nothing else written"
+    );
+}
+
+#[test]
+fn keychain_over_its_limit_is_refused_without_files() {
+    let vault = TestVault::new(2560, Ok(()));
+    assert_eq!(
+        write_secret(keychain(&vault), "fits", &[b'k'; 2560]),
+        Ok(()),
+        "S2: 2,560 bytes fit a 2,560-byte keychain"
+    );
+    assert_eq!(
+        write_secret(keychain(&vault), "over", &[b'k'; 2561]),
+        Err(CredentialError::Store(StoreError::TooLarge {
+            limit: 2560,
+            store: StoreKind::Keychain
+        })),
+        "S2: 2,561 bytes are refused with the keychain's own limit"
+    );
+    assert_eq!(
+        vault.log(),
+        vec!["create fits".to_owned()],
+        "S2: the refused key went nowhere"
+    );
+}
+
+fn round_trip_on_disk(row: &str, value: &[u8]) {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e", value),
+        Ok(()),
+        "{row}: write"
+    );
+    let disk = std::fs::read(entry_path(root.path(), "e"));
+    assert_eq!(
+        disk.as_ref().map(Vec::len).ok(),
+        Some(value.len()),
+        "{row}: the file holds exactly {} bytes",
+        value.len()
+    );
+    assert_eq!(
+        disk.ok(),
+        Some(value.to_vec()),
+        "{row}: and they are the key"
+    );
+    assert_eq!(
+        read(files(root.path()), "e"),
+        Ok(value.to_vec()),
+        "{row}: read back exactly"
+    );
+}
+
+#[test]
+fn files_round_trip_is_exact() {
+    round_trip_on_disk("S3a", b"abc");
+}
+
+#[test]
+fn files_keep_a_trailing_newline() {
+    round_trip_on_disk("S3b", b"abc\n");
+}
+
+#[test]
+fn files_keep_a_trailing_carriage_return() {
+    round_trip_on_disk("S3c", b"abc\r");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_new_store_is_0700_and_0600() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Ok(()),
+        "S4: secret"
+    );
+    assert_eq!(
+        write_profile(root.path(), "p", &a_profile(StoreKind::Files)),
+        Ok(()),
+        "S4: profile"
+    );
+    assert_eq!(
+        mode(&root.path().join("credentials")),
+        0o700,
+        "S4: credentials/"
+    );
+    assert_eq!(mode(&root.path().join("profiles")), 0o700, "S4: profiles/");
+    assert_eq!(mode(&entry_path(root.path(), "e")), 0o600, "S4: the entry");
+    assert_eq!(
+        mode(&profile_path(root.path(), "p")),
+        0o600,
+        "S4: the profile"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_wider_existing_dir_is_narrowed() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("credentials");
+    dir_with_mode(&dir, 0o755);
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Ok(()),
+        "S5: write"
+    );
+    assert_eq!(
+        mode(&dir),
+        0o700,
+        "S5: the user's own wide directory is narrowed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::OWNER_FOR_TEST.with(|owner| owner.set(None));
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("credentials");
+    dir_with_mode(&dir, 0o755);
+    let me = rustix::process::geteuid().as_raw();
+    let _restore = Restore;
+    super::OWNER_FOR_TEST.with(|owner| owner.set(Some(me.wrapping_add(1))));
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Err(CredentialError::Refused("foreign-owner")),
+        "S24: a directory another user owns is refused"
+    );
+    assert_eq!(mode(&dir), 0o755, "S24: and never chmodded");
+    assert!(
+        !entry_path(root.path(), "e").exists(),
+        "S24: and nothing written into it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_group_readable_entry_is_refused_on_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Ok(()),
+        "S6: control write"
+    );
+    assert_eq!(
+        read(files(root.path()), "e"),
+        Ok(b"k".to_vec()),
+        "S6: control read"
+    );
+    std::fs::set_permissions(
+        entry_path(root.path(), "e"),
+        std::fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
+    let got = read(files(root.path()), "e");
+    assert!(
+        got.is_err(),
+        "S6: a group-readable entry is refused, got {got:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_entry_is_not_followed_on_read() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e", b"k"),
+        Ok(()),
+        "S7: control write"
+    );
+    assert_eq!(
+        read(files(root.path()), "e"),
+        Ok(b"k".to_vec()),
+        "S7: control read"
+    );
+    std::fs::write(root.path().join("decoy"), b"planted").unwrap();
+    let entry = entry_path(root.path(), "e");
+    std::fs::remove_file(&entry).unwrap();
+    std::os::unix::fs::symlink("../decoy", &entry).unwrap();
+    let got = read(files(root.path()), "e");
+    assert_ne!(
+        got,
+        Ok(b"planted".to_vec()),
+        "S7: the link's target is never read"
+    );
+    assert!(got.is_err(), "S7: a linked entry is refused, got {got:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_store_dir_is_refused_before_any_change() {
+    let plain = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(plain.path()), "e", b"k"),
+        Ok(()),
+        "S8: control write"
+    );
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    dir_with_mode(&elsewhere, 0o755);
+    std::os::unix::fs::symlink("elsewhere", root.path().join("credentials")).unwrap();
+    let got = write_secret(files(root.path()), "e", b"k");
+    assert!(
+        got.is_err(),
+        "S8: a linked store directory is refused, got {got:?}"
+    );
+    assert_eq!(mode(&elsewhere), 0o755, "S8: its target is not chmodded");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "S8: and nothing is written into it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_profile_is_replaced_not_followed() {
+    let root = tempfile::tempdir().unwrap();
+    dir_with_mode(&root.path().join("profiles"), 0o700);
+    std::fs::write(root.path().join("victim"), b"victim").unwrap();
+    let link = profile_path(root.path(), "p");
+    std::os::unix::fs::symlink("../victim", &link).unwrap();
+    let profile = a_profile(StoreKind::Files);
+    assert_eq!(
+        write_profile(root.path(), "p", &profile),
+        Ok(()),
+        "S9: write"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("victim")).ok(),
+        Some(b"victim".to_vec()),
+        "S9: the link's target is untouched"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_file()),
+        "S9: the profile is now a regular file"
+    );
+    assert_eq!(
+        read_profile(root.path(), "p"),
+        Ok(Some(profile)),
+        "S9: holding the new profile"
+    );
+}
+
+#[test]
+fn profile_has_exactly_three_fields_and_no_secret() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e7", b"canary-7f3a"),
+        Ok(()),
+        "S10: secret"
+    );
+    assert_eq!(
+        write_profile(root.path(), "p", &a_profile(StoreKind::Keychain)),
+        Ok(()),
+        "S10: profile"
+    );
+    let bytes = std::fs::read(profile_path(root.path(), "p")).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["backend", "entry", "origin"],
+        "S10: exactly three fields"
+    );
+    assert_eq!(value["backend"], "keychain", "S10: the backend by name");
+    assert!(
+        !bytes.windows(11).any(|w| w == b"canary-7f3a"),
+        "S10: the profile never holds the key"
+    );
+}
+
+/// Replaces `path`'s content in place, keeping its owner and mode or DACL,
+/// so only the content breaks the rule under test.
+fn overwrite_keeping_access(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).unwrap_or_else(|e| panic!("overwrite {}: {e}", path.display()));
+}
+
+#[test]
+fn reads_are_bounded_for_a_file_entry() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "e", &[b'k'; 4096]),
+        Ok(()),
+        "S14a: write 4,096"
+    );
+    let got = read(files(root.path()), "e");
+    assert_eq!(
+        got.as_ref().map(Vec::len),
+        Ok(4096),
+        "S14a: 4,096 bytes read back"
+    );
+    overwrite_keeping_access(&entry_path(root.path(), "e"), &[b'k'; 4097]);
+    let got = read(files(root.path()), "e");
+    assert!(
+        got.is_err(),
+        "S14a: a 4,097-byte entry is refused, got len {:?}",
+        got.as_ref().map(Vec::len)
+    );
+}
+
+#[test]
+fn reads_are_bounded_for_a_profile() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_profile(root.path(), "p", &a_profile(StoreKind::Files)),
+        Ok(()),
+        "S14b: write"
+    );
+    let path = profile_path(root.path(), "p");
+    let sized = |len: usize| {
+        let frame = r#"{"origin":"https://gw.test/","entry":"e7","backend":"files"}"#;
+        let pad = "a".repeat(len - frame.len());
+        format!(r#"{{"origin":"https://gw.test/{pad}","entry":"e7","backend":"files"}}"#)
+    };
+    let exact = sized(4096);
+    assert_eq!(exact.len(), 4096, "S14b: fixture");
+    overwrite_keeping_access(&path, exact.as_bytes());
+    let got = read_profile(root.path(), "p");
+    assert!(
+        matches!(got, Ok(Some(_))),
+        "S14b: a 4,096-byte profile reads, got {got:?}"
+    );
+    overwrite_keeping_access(&path, sized(4097).as_bytes());
+    let got = read_profile(root.path(), "p");
+    assert!(
+        got.is_err(),
+        "S14b: a 4,097-byte profile is refused, got {got:?}"
+    );
+}
+
+#[test]
+fn reads_are_bounded_for_the_keychain() {
+    let vault = TestVault::working();
+    vault.plant("at", &[b'k'; 4096]);
+    vault.plant("over", &[b'k'; 4097]);
+    let got = read(keychain(&vault), "at");
+    assert_eq!(
+        got.as_ref().map(Vec::len),
+        Ok(4096),
+        "S14c: 4,096 bytes read back"
+    );
+    let got = read(keychain(&vault), "over");
+    assert!(
+        got.is_err(),
+        "S14c: a 4,097-byte keychain entry is refused, got len {:?}",
+        got.as_ref().map(Vec::len)
+    );
+}
+
+#[test]
+fn write_over_the_bound_touches_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_secret(files(root.path()), "ok", &[b'k'; 4096]),
+        Ok(()),
+        "S15: control 4,096"
+    );
+    let got = write_secret(files(root.path()), "over", &[b'k'; 4097]);
+    assert!(got.is_err(), "S15: 4,097 bytes are refused, got {got:?}");
+    let names: Vec<_> = std::fs::read_dir(root.path().join("credentials"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["ok"], "S15: only the control entry exists");
+
+    let vault = TestVault::working();
+    assert_eq!(
+        write_secret(keychain(&vault), "ok", &[b'k'; 4096]),
+        Ok(()),
+        "S15: keychain control"
+    );
+    let got = write_secret(keychain(&vault), "over", &[b'k'; 4097]);
+    assert!(
+        got.is_err(),
+        "S15: 4,097 bytes are refused on the keychain too, got {got:?}"
+    );
+    assert_eq!(
+        vault.log(),
+        vec!["create ok".to_owned()],
+        "S15: no second create"
+    );
+}
+
+#[test]
+fn missing_profile_is_none() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        read_profile(root.path(), "p"),
+        Ok(None),
+        "S20: no profile is None"
+    );
+}
+
+#[test]
+fn corrupt_profile_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        write_profile(root.path(), "p", &a_profile(StoreKind::Files)),
+        Ok(()),
+        "S20: control write"
+    );
+    overwrite_keeping_access(&profile_path(root.path(), "p"), br#"{"origin":"#);
+    let got = read_profile(root.path(), "p");
+    assert!(
+        got.is_err(),
+        "S20: a corrupt profile read as {got:?}, never Ok(None)"
+    );
+}
+
+fn deletes_treat_absence_as_done(row: &str, backend: Backend<'_>) {
+    assert_eq!(
+        delete_secret(backend, "never"),
+        Ok(()),
+        "{row}: a never-written entry is deleted already"
+    );
+    assert_eq!(write_secret(backend, "e", b"k"), Ok(()), "{row}: write");
+    assert_eq!(delete_secret(backend, "e"), Ok(()), "{row}: delete");
+    assert_eq!(
+        read(backend, "e"),
+        Err(CredentialError::Missing),
+        "{row}: gone"
+    );
+}
+
+#[test]
+fn delete_of_an_absent_entry_is_done() {
+    let vault = TestVault::working();
+    deletes_treat_absence_as_done("S21 keychain", keychain(&vault));
+    let root = tempfile::tempdir().unwrap();
+    deletes_treat_absence_as_done("S21 files", files(root.path()));
+}

@@ -34,6 +34,7 @@ mod command;
 #[cfg(test)]
 mod command_classes;
 pub mod completion;
+pub(crate) mod credential;
 pub mod dashboard_link;
 pub(crate) mod entry;
 pub mod events;
