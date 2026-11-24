@@ -13,6 +13,7 @@ use super::{
     StoreConfig,
 };
 use super::{AuthorityEntry, GrantState, GrantVersion};
+use crate::private_read::{not_private, open_nofollow};
 use std::fs;
 #[cfg(unix)]
 use std::fs::File;
@@ -337,27 +338,6 @@ fn sync_directory(path: &Path) -> Result<(), AccountError> {
         .map_err(|_| AccountError::StorageUnavailable)
 }
 
-/// A FIFO must reach the regular-file check instead of blocking inside open.
-#[cfg(unix)]
-fn open_nofollow(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(
-            (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
-                .bits()
-                .cast_signed(),
-        )
-        .open(path)
-}
-
-/// Not a regular file, or reachable by group or other.
-#[cfg(unix)]
-fn not_private(_file: &File, metadata: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0
-}
-
 #[cfg(unix)]
 fn prefix_allowed(_part: &Component<'_>) -> bool {
     false
@@ -368,9 +348,7 @@ fn prefix_allowed(_part: &Component<'_>) -> bool {
 #[path = "storage_windows.rs"]
 mod platform;
 #[cfg(windows)]
-use platform::{
-    create_directory, not_private, open_nofollow, prefix_allowed, private_directory, sync_directory,
-};
+use platform::{create_directory, prefix_allowed, private_directory, sync_directory};
 
 fn claim_store(
     config: &StoreConfig,
@@ -636,27 +614,11 @@ fn read_record(config: &StoreConfig, path: &Path) -> Result<Vec<u8>, AccountErro
 /// The bounded private-file reader behind `read_record` and `journeys.json`.
 /// `None` is reserved for a missing file; every other refusal is an error.
 fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, AccountError> {
-    let bound = u64::try_from(limit).map_err(|_| AccountError::InvalidConfiguration)?;
-    let opened = open_nofollow(path);
-    let file = match opened {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(AccountError::StorageUnavailable),
-    };
-    let metadata = file
-        .metadata()
-        .map_err(|_| AccountError::StorageUnavailable)?;
-    if not_private(&file, &metadata) || metadata.len() > bound {
-        return Err(AccountError::StorageUnavailable);
-    }
-    let mut encoded = Vec::new();
-    file.take(bound + 1)
-        .read_to_end(&mut encoded)
-        .map_err(|_| AccountError::StorageUnavailable)?;
-    if encoded.len() > limit {
-        return Err(AccountError::StorageUnavailable);
-    }
-    Ok(Some(encoded))
+    use crate::private_read::Refused;
+    crate::private_read::read_bounded(path, limit).map_err(|refused| match refused {
+        Refused::Limit => AccountError::InvalidConfiguration,
+        Refused::Storage => AccountError::StorageUnavailable,
+    })
 }
 
 /// Open the one accepted candidate this entry names, and no other file. The

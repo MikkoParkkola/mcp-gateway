@@ -4,7 +4,7 @@
 //! §2.3, R1-R6). Same names and signatures as the unix helpers in
 //! `storage.rs`; every privacy decision is `crate::private_fs`'s.
 
-use std::fs::{self, File, Metadata};
+use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -56,17 +56,6 @@ pub(super) fn create_directory(path: &Path) -> Result<(), AccountError> {
 /// R7: flush a directory after a rename inside it (probe E1).
 pub(super) fn sync_directory(path: &Path) -> Result<(), AccountError> {
     private_fs::sync_dir(path).map_err(|_| AccountError::StorageUnavailable)
-}
-
-/// R5/R6: open without following a reparse point.
-pub(super) fn open_nofollow(path: &Path) -> io::Result<File> {
-    private_fs::open_file_read(path)
-}
-
-/// R5/R6: not a regular file, or not private by its DACL, judged on the open
-/// handle.
-pub(super) fn not_private(file: &File, metadata: &Metadata) -> bool {
-    !metadata.is_file() || private_fs::judge_file(file).is_err()
 }
 
 // W-T7 (lexical): the path rule alone, with no filesystem behind it, so a
