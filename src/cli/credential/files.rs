@@ -91,6 +91,12 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
         }
         judged => judged?,
     };
+    #[cfg(all(test, unix))]
+    super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| {
+        if let Some(run) = hook.borrow().as_ref() {
+            run();
+        }
+    });
     let dir = judged.join(sub);
     let pin = ensure_dir(&dir)?;
     Ok((dir, pin))
@@ -99,7 +105,14 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
 /// `root/sub` for a read or a delete: the root and the directory judged as
 /// they are, never created or changed.
 fn readable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
-    let dir = judge_root(root)?.join(sub);
+    let judged = judge_root(root)?;
+    #[cfg(all(test, unix))]
+    super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| {
+        if let Some(run) = hook.borrow().as_ref() {
+            run();
+        }
+    });
+    let dir = judged.join(sub);
     let pin = check_dir(&dir)?;
     Ok((dir, pin))
 }

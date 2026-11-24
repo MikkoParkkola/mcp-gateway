@@ -310,6 +310,73 @@ fn unix_root_through_a_linked_parent_lands_in_the_judged_target() {
     );
 }
 
+/// The link in the root's path is moved after the root was judged: the store
+/// still works in the judged target, never in the one the link now names.
+#[cfg(unix)]
+#[test]
+fn unix_relinked_parent_after_the_check_still_uses_the_judged_target() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| *hook.borrow_mut() = None);
+        }
+    }
+    let base = tempfile::tempdir().unwrap();
+    let judged_target = base.path().join("a");
+    let other = base.path().join("b");
+    dir_with_mode(&judged_target.join("root"), 0o700);
+    dir_with_mode(&other.join("root"), 0o700);
+    // A decoy in the other store, one that would pass every check.
+    assert_eq!(
+        write_secret(files(&other.join("root")), "e", b"decoy"),
+        Ok(()),
+        "S30: decoy setup"
+    );
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink("a", &link).unwrap();
+    let named = link.join("root");
+    let runs = Rc::new(Cell::new(0_u32));
+    let _restore = Restore;
+    super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| {
+        let (link, runs) = (link.clone(), Rc::clone(&runs));
+        *hook.borrow_mut() = Some(Box::new(move || {
+            runs.set(runs.get() + 1);
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("b", &link).unwrap();
+        }));
+    });
+    assert_eq!(write_secret(files(&named), "e", b"k"), Ok(()), "S30: write");
+    assert_eq!(runs.get(), 1, "S30: the hook ran on the write");
+    assert_eq!(
+        std::fs::read(entry_path(&judged_target.join("root"), "e")).ok(),
+        Some(b"k".to_vec()),
+        "S30: the key is in the judged target"
+    );
+    assert_eq!(
+        std::fs::read(entry_path(&other.join("root"), "e")).ok(),
+        Some(b"decoy".to_vec()),
+        "S30: the other store is untouched"
+    );
+    assert_eq!(
+        std::fs::read_dir(other.join("root").join("credentials"))
+            .unwrap()
+            .count(),
+        1,
+        "S30: nothing was created in the other store"
+    );
+    // Name the judged target again, then move the link during the read.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("a", &link).unwrap();
+    assert_eq!(
+        read(files(&named), "e"),
+        Ok(b"k".to_vec()),
+        "S30: the read is served from the judged target, not the decoy"
+    );
+    assert_eq!(runs.get(), 2, "S30: the hook ran on the read");
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_group_readable_entry_is_refused_on_read() {
@@ -633,12 +700,18 @@ fn the_test_seams_are_compiled_out_of_production() {
     };
     let module = source("mod.rs");
     assert!(
-        module.contains("FOREIGN_FOR_TEST") && module.contains("mod test_vault;"),
+        module.contains("FOREIGN_FOR_TEST")
+            && module.contains("AFTER_ROOT_JUDGED_FOR_TEST")
+            && module.contains("mod test_vault;"),
         "S25: the scan must see the seams it rules out"
     );
     for file in ["mod.rs", "files.rs"] {
         let production = crate::test_source_text::production_text(&source(file));
-        for seam in ["FOREIGN_FOR_TEST", "test_vault"] {
+        for seam in [
+            "FOREIGN_FOR_TEST",
+            "AFTER_ROOT_JUDGED_FOR_TEST",
+            "test_vault",
+        ] {
             assert!(
                 !production.contains(seam),
                 "S25: {file}: `{seam}` is in a production build"

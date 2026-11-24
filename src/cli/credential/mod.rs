@@ -230,6 +230,15 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A row's hook that runs once the store root has been judged and resolved,
+/// before the store directory under it is judged, on both the write and the
+/// read path: it lets a row change the caller's root path after the check.
+#[cfg(all(test, unix))]
+thread_local! {
+    static AFTER_ROOT_JUDGED_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 #[cfg(tp1)]
 #[cfg(test)]
 mod test_vault;
