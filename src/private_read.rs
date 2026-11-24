@@ -67,17 +67,27 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>,
     if not_private(&file, &metadata) || metadata.len() > bound {
         return Err(Refused::Storage);
     }
-    // Sized once from the checked length, with one byte over to see a file
-    // that grew since: the read can never regrow the buffer and leave a copy
-    // of what it held, and every refusal below wipes it. A file that grew past
-    // its checked length is refused, so the bound holds without the stat.
+    // Allocated once at the checked length plus one byte to see a file that
+    // grew since, and filled in place: the buffer is never regrown, so no
+    // abandoned copy is left, and every refusal below wipes it. A file that
+    // filled all of it grew past its checked length and is refused.
     let checked = usize::try_from(metadata.len()).map_err(|_| Refused::Limit)?;
-    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(checked.saturating_add(1)));
-    let read = file
-        .take(metadata.len().saturating_add(1))
-        .read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() > checked {
+    let size = checked.checked_add(1).ok_or(Refused::Limit)?;
+    let mut bytes = zeroize::Zeroizing::new(vec![0_u8; size]);
+    let mut file = file;
+    let mut filled = 0;
+    while filled < size {
+        match file.read(&mut bytes[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(Refused::Storage),
+        }
+    }
+    if filled == size {
         return Err(Refused::Storage);
     }
+    // Shrinking never reallocates, and the bytes past `filled` are still zero.
+    bytes.truncate(filled);
     Ok(Some(std::mem::take(&mut *bytes)))
 }
