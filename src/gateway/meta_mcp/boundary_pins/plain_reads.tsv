@@ -104,7 +104,7 @@ src/open_nonblocking.rs	open_nonblocking	.open	1	no-content	the opener itself (i
 src/open_nonblocking.rs	open_nonblocking	File::open	1	no-content	the opener itself (its non-Unix form); each read through it is a row of its own
 src/personal_accounts/commit.rs	open_private	.open	1	write-only	creates a commit's owner-only scratch file; reads nothing
 src/personal_accounts/migration_source.rs	read_legacy_source	File::open	1	not-config	personal-accounts legacy source; its own stricter check (exactly 0600)
-src/personal_accounts/storage.rs	open_nofollow	.open	1	not-config	personal-accounts storage; its own stricter check (O_NOFOLLOW, no group or world bits)
+src/private_read.rs	open_nofollow	.open	1	not-config	the owner-only reader shared by the personal-account and CLI credential stores; its own stricter check (O_NOFOLLOW, no group or world bits, bounded)
 src/personal_accounts/storage.rs	sync_directory	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/playbook/engine/mod.rs	load_from_directory	fs::read_to_string	1	not-config	playbook YAML definitions; public
 src/preview_sandbox/install.rs	read_metadata	open_nonblocking	1	not-config	a fetched package's package.json or entry_points.txt, read as a regular file by its opened handle and capped at 1 MiB; never gateway config

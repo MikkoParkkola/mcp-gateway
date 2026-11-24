@@ -14,7 +14,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::{CredentialError, MAX_BYTES};
-use crate::config_persistence::{FileMode, Symlink, sync_dir_of, write_atomic};
+use crate::config_persistence::{FileMode, Symlink, sync_dir_of};
 
 const KEYS: &str = "credentials";
 const PROFILES: &str = "profiles";
@@ -88,7 +88,7 @@ fn writable_dir(root: &Path, sub: &str) -> Result<PathBuf, CredentialError> {
 /// Replaces `path` with an owner-only file holding `bytes` and syncs the
 /// directory, so the new file is there after a power loss.
 fn replace(path: &Path, bytes: &[u8]) -> Result<(), CredentialError> {
-    write_atomic(path, bytes, FileMode::Private, Symlink::Replace)
+    crate::config_persistence::write_atomic(path, bytes, FileMode::Private, Symlink::Replace)
         .map_err(|e| failed("replace the file", &e))?;
     sync_dir_of(path).map_err(|e| failed("sync the store directory", &e))
 }

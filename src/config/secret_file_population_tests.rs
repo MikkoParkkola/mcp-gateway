@@ -363,6 +363,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "own stricter check: O_NOFOLLOW, fstat, no group or world bits (R4)",
     ),
     (
+        "src/private_read.rs",
+        "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
+    ),
+    (
         "src/preview_sandbox/linux/ca_bundle.rs",
         "the preview fetch's CA bundle: public CA certificates read from one descriptor, and their snapshot written 0444; no secret",
     ),
