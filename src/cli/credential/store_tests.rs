@@ -209,7 +209,9 @@ fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
     let dir = root.path().join("credentials");
     dir_with_mode(&dir, 0o755);
     let _restore = Restore;
-    super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = Some(dir.clone()));
+    // The store works on the resolved root, so the stand-in names that path.
+    let judged = std::fs::canonicalize(&dir).unwrap();
+    super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = Some(judged));
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Err(CredentialError::Refused("foreign-owner")),
@@ -252,12 +254,59 @@ fn unix_root_under_a_group_writable_parent_is_refused() {
     dir_with_mode(parent.path(), 0o770);
     assert_eq!(
         write_secret(files(&root), "e", b"k"),
-        Err(CredentialError::Refused("root ancestry writable by others")),
-        "S27: a root under a group-writable, non-sticky parent is refused"
+        Err(CredentialError::Ancestry {
+            path: std::fs::canonicalize(parent.path()).unwrap(),
+            why: "writable by others and not sticky",
+        }),
+        "S27: a root under a group-writable, non-sticky parent is refused, naming the parent"
     );
     assert!(
         !root.join("credentials").exists(),
         "S27: and nothing is created under it"
+    );
+}
+
+/// The `/tmp` shape: a world-writable parent with the sticky bit, where only
+/// an entry's owner can rename it, holds a root the store accepts.
+#[cfg(unix)]
+#[test]
+fn unix_root_under_a_sticky_world_writable_parent_is_accepted() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("root");
+    dir_with_mode(&root, 0o700);
+    dir_with_mode(parent.path(), 0o1777);
+    assert_eq!(
+        write_secret(files(&root), "e", b"k"),
+        Ok(()),
+        "S28: a root under a sticky, world-writable parent is accepted"
+    );
+    assert_eq!(
+        read(files(&root), "e"),
+        Ok(b"k".to_vec()),
+        "S28: and reads back"
+    );
+}
+
+/// A root named through a linked parent is resolved once and used as
+/// resolved: the key lands in the judged target, not wherever the link may
+/// point later.
+#[cfg(unix)]
+#[test]
+fn unix_root_through_a_linked_parent_lands_in_the_judged_target() {
+    let base = tempfile::tempdir().unwrap();
+    let target = base.path().join("target");
+    dir_with_mode(&target.join("root"), 0o700);
+    std::os::unix::fs::symlink("target", base.path().join("link")).unwrap();
+    let named = base.path().join("link").join("root");
+    assert_eq!(
+        write_secret(files(&named), "e", b"k"),
+        Ok(()),
+        "S29: write through the linked parent"
+    );
+    assert_eq!(
+        std::fs::read(target.join("root").join("credentials").join("e")).ok(),
+        Some(b"k".to_vec()),
+        "S29: the key is in the judged target"
     );
 }
 

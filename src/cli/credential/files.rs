@@ -83,15 +83,15 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
 /// then the directory judged and, when it is the user's own, created or
 /// narrowed. The pin holds it for the caller's whole operation.
 fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
-    match judge_root(root) {
+    let judged = match judge_root(root) {
         Err(CredentialError::Missing) => {
             crate::events::create_private_dir(root)
                 .map_err(|e| failed("create the store root", &e))?;
-            judge_root(root)?;
+            judge_root(root)?
         }
         judged => judged?,
-    }
-    let dir = root.join(sub);
+    };
+    let dir = judged.join(sub);
     let pin = ensure_dir(&dir)?;
     Ok((dir, pin))
 }
@@ -99,8 +99,7 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
 /// `root/sub` for a read or a delete: the root and the directory judged as
 /// they are, never created or changed.
 fn readable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
-    judge_root(root)?;
-    let dir = root.join(sub);
+    let dir = judge_root(root)?.join(sub);
     let pin = check_dir(&dir)?;
     Ok((dir, pin))
 }
@@ -156,34 +155,46 @@ fn own_plain_dir(path: &Path) -> Result<std::fs::Metadata, CredentialError> {
     Ok(meta)
 }
 
-/// The root: the user's own plain directory that no one else can write, so
-/// no other account can swap what is inside it.
+/// The root: the user's own plain directory that no one else can write, with
+/// nothing above it another account can rewrite. Returns the root resolved
+/// once, which every later step joins onto, so no link in the given path is
+/// resolved again after the walk.
 #[cfg(unix)]
-fn judge_root(root: &Path) -> Result<(), CredentialError> {
+fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
     use std::os::unix::fs::PermissionsExt as _;
-    if own_plain_dir(root)?.permissions().mode() & 0o022 != 0 {
+    own_plain_dir(root)?;
+    let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
+    if own_plain_dir(&real)?.permissions().mode() & 0o022 != 0 {
         return Err(CredentialError::Refused("root writable by others"));
     }
-    judge_ancestry(root)
+    judge_ancestry(&real)?;
+    Ok(real)
 }
 
-/// Every directory above the root, resolved once: owned by root or the user,
-/// and writable by no one else unless sticky (where only an entry's owner can
-/// rename it), so no other account can swap the root or anything above it.
+/// Every directory above the resolved root (OpenSSH's StrictModes rule):
+/// owned by root or the user, and writable by no one else unless sticky,
+/// where only an entry's owner can rename it. The refusal names the directory
+/// and the reason, so a user on an unusual layout can fix it.
 #[cfg(unix)]
-fn judge_ancestry(root: &Path) -> Result<(), CredentialError> {
+fn judge_ancestry(real: &Path) -> Result<(), CredentialError> {
     use std::os::unix::fs::PermissionsExt as _;
-    let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
     let me = rustix::process::geteuid().as_raw();
     for dir in real.ancestors().skip(1) {
-        let meta = std::fs::metadata(dir)
+        let meta = std::fs::symlink_metadata(dir)
             .map_err(|e| failed("inspect a directory above the store root", &e))?;
         let mode = meta.permissions().mode();
         let by_owner = owner(&meta, dir);
-        let others_can_rename = mode & 0o022 != 0 && mode & 0o1000 == 0;
-        if (by_owner != 0 && by_owner != me) || others_can_rename {
-            return Err(CredentialError::Refused("root ancestry writable by others"));
-        }
+        let why = if by_owner != 0 && by_owner != me {
+            "owned by another account"
+        } else if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+            "writable by others and not sticky"
+        } else {
+            continue;
+        };
+        return Err(CredentialError::Ancestry {
+            path: dir.to_path_buf(),
+            why,
+        });
     }
     Ok(())
 }
@@ -214,9 +225,9 @@ fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
 /// Windows judges the store directory itself and holds it open (below); the
 /// root only has to exist, and a write creates it owner-only when it does not.
 #[cfg(windows)]
-fn judge_root(root: &Path) -> Result<(), CredentialError> {
+fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
     match std::fs::symlink_metadata(root) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(root.to_path_buf()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(CredentialError::Missing),
         Err(e) => Err(failed("inspect the store root", &e)),
     }

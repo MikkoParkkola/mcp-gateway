@@ -64,6 +64,12 @@ pub(crate) enum CredentialError {
     Keychain(KeychainError),
     /// A file or directory broke a custody rule: which one, never a value.
     Refused(&'static str),
+    /// A directory above the root that another account could rewrite: the
+    /// directory, and why, so the user can fix the layout.
+    Ancestry {
+        path: std::path::PathBuf,
+        why: &'static str,
+    },
     /// The OS failed: the operation and its reason.
     Failed(String),
 }
