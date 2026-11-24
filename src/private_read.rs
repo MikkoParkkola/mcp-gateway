@@ -67,12 +67,17 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>,
     if not_private(&file, &metadata) || metadata.len() > bound {
         return Err(Refused::Storage);
     }
-    let mut encoded = Vec::new();
-    file.take(bound + 1)
-        .read_to_end(&mut encoded)
-        .map_err(|_| Refused::Storage)?;
-    if encoded.len() > limit {
+    // Sized once from the checked length, with one byte over to see a file
+    // that grew since: the read can never regrow the buffer and leave a copy
+    // of what it held, and every refusal below wipes it. A file that grew past
+    // its checked length is refused, so the bound holds without the stat.
+    let checked = usize::try_from(metadata.len()).map_err(|_| Refused::Limit)?;
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(checked.saturating_add(1)));
+    let read = file
+        .take(metadata.len().saturating_add(1))
+        .read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() > checked {
         return Err(Refused::Storage);
     }
-    Ok(Some(encoded))
+    Ok(Some(std::mem::take(&mut *bytes)))
 }
