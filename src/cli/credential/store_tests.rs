@@ -525,3 +525,30 @@ fn delete_of_an_absent_entry_is_done() {
     let root = tempfile::tempdir().unwrap();
     deletes_treat_absence_as_done("S21 files", files(root.path()));
 }
+
+/// The uid stand-in and the test vault exist only under cfg(test): a
+/// production build of the store has neither.
+#[test]
+fn the_test_seams_are_compiled_out_of_production() {
+    let source = |file: &str| {
+        std::fs::read_to_string(format!(
+            "{}/src/cli/credential/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("source")
+    };
+    let module = source("mod.rs");
+    assert!(
+        module.contains("OWNER_FOR_TEST") && module.contains("mod test_vault;"),
+        "S25: the scan must see the seams it rules out"
+    );
+    for file in ["mod.rs", "files.rs"] {
+        let production = crate::test_source_text::production_text(&source(file));
+        for seam in ["OWNER_FOR_TEST", "test_vault"] {
+            assert!(
+                !production.contains(seam),
+                "S25: {file}: `{seam}` is in a production build"
+            );
+        }
+    }
+}
