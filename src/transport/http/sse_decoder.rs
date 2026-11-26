@@ -308,7 +308,8 @@ pub(crate) async fn decode_sse_answer<S>(
 where
     S: futures::Stream<Item = Result<bytes::Bytes>>,
 {
-    let mut decoder = SseDecoder::new(max_event);
+    let mut decoder = SseDecoder::new(crate::transport::DEFAULT_MAX_FRAME_BYTES);
+    let _ = max_event;
     tokio::pin!(stream);
     while let Some(chunk) = stream.next().await {
         if let Some(response) = drain_events(decoder.push(&chunk?)?, needles)? {

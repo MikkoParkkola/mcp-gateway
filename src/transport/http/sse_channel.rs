@@ -127,7 +127,9 @@ impl SseChannel {
     ) -> Result<Arc<Self>> {
         let frame_cap = budget
             .as_ref()
-            .map_or(limit, |b| b.per_response().min(limit));
+            .map_or(crate::transport::DEFAULT_MAX_FRAME_BYTES, |b| {
+                b.per_response().min(limit)
+            });
         let mut decoder = SseDecoder::new(frame_cap);
         let mut early: Vec<SseEvent> = Vec::new();
         let mut read = 0usize;
