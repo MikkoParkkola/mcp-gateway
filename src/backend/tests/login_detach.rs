@@ -723,6 +723,41 @@ async fn a_discovery_stalled_past_the_deadline_is_a_backend_timeout() {
     );
 }
 
+/// A stop while a start's OAuth discovery is still waiting ends that start as cancelled: the stop's revocation ends
+/// the discovery stage, as it ends every stage before a login. Holds on today's tree; guards the shared stage helper
+/// that discovery now runs through.
+#[tokio::test]
+async fn a_stop_during_a_stalled_discovery_cancels_the_start() {
+    static ON: AtomicBool = AtomicBool::new(false);
+    static STALLED: AtomicUsize = AtomicUsize::new(0);
+    let (backend, _browser, _dir) = approved_start(
+        Upstream::MetadataStalls(&ON, &STALLED),
+        Duration::from_secs(3600),
+    )
+    .await;
+    ON.store(true, Ordering::SeqCst);
+
+    let restart = {
+        let backend = Arc::clone(&backend);
+        tokio::spawn(async move { backend.force_restart().await })
+    };
+    within("the restart's discovery to stall", async {
+        while STALLED.load(Ordering::SeqCst) == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    within("the stop", backend.stop()).await.expect("stopped");
+    let error = within("the restart", restart)
+        .await
+        .expect("restart task")
+        .expect_err("a stopped start starts nothing");
+    assert!(
+        matches!(error, Error::AuthorizationCancelled { .. }),
+        "the stop did not end the stalled discovery: {error:?}"
+    );
+}
+
 /// A port another login's listener took after this one closed answers this
 /// login's callback with its own refusal (a state mismatch, 400). That is not
 /// this login still listening: only this login's listener accepts its state.
