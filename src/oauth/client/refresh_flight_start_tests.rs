@@ -79,3 +79,56 @@ async fn b13_a_busy_lock_at_a_start_ends_it_without_a_login() {
         "not the lock-busy error: {error}"
     );
 }
+
+/// A signed-in client whose grant has lapsed, against a loopback issuer whose refresh grant never answers.
+async fn lapsed_with_a_hung_refresh(dir: &std::path::Path) -> OAuthClient {
+    use crate::backend::tests::login_server::{TokenEndpoint, Upstream, issuing_server_with};
+    use crate::security::ssrf::DestinationPolicy;
+    let issuer = issuing_server_with(3600, Upstream::Plain, TokenEndpoint::RefreshStalls).await;
+    let mut client = OAuthClient::with_destination(
+        DestinationPolicy::Private,
+        crate::oauth::client::destination::http_client(DestinationPolicy::Private).unwrap(),
+        "hung-refresh".to_string(),
+        format!("{issuer}/mcp"),
+        vec![],
+        Arc::new(crate::oauth::TokenStorage::new(dir.to_path_buf()).unwrap()),
+        crate::oauth::OAuthClientConfig::default(),
+    );
+    client
+        .initialize()
+        .await
+        .expect("the issuer's metadata answers");
+    *client.client_id.write() = Some("hung-refresh-client".to_string());
+    let mut lapsed =
+        crate::oauth::TokenInfo::from_response("old".into(), None, Some("r".into()), None, None);
+    lapsed.expires_at = Some(1);
+    let key = client.credential_key().unwrap();
+    client
+        .storage
+        .save(&key, &client.resource_url, &lapsed)
+        .unwrap();
+    *client.current_token.write() = Some(lapsed);
+    client
+}
+
+/// B11: the start's refresh never answers: the start ends at its own deadline (600 s from setting out) with the
+/// start's timeout outcome, and no browser.
+#[tokio::test]
+async fn b11_a_hung_refresh_at_a_start_ends_at_its_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (transport, opened) = start_of(lapsed_with_a_hung_refresh(dir.path()).await);
+    let start = tokio::spawn(async move { transport.connect().await });
+    // As in B13: real time for discovery on loopback, then paused time carries the start to its deadline.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::pause();
+    let outcome = tokio::time::timeout(Duration::from_secs(700), start).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "the start opened a login");
+    let error = outcome
+        .expect("the start outlived its deadline")
+        .expect("start task")
+        .expect_err("a hung refresh hands back no token");
+    assert!(
+        matches!(error, crate::Error::BackendTimeout(_)),
+        "not the start's timeout: {error:?}"
+    );
+}

@@ -38,21 +38,8 @@ impl OAuthClient {
             }
         }
 
-        // Try to refresh if we have a refresh token
-        // A refresh sends the stored refresh token (MIK-8018); a cached one
-        // only says this client has a grant to refresh.
-        if self.has_refresh_token() {
-            let refreshed = self.refresh_token().await;
-            self.publish_sign_in();
-            match refreshed {
-                Ok(new_token) => return self.handed_back(new_token),
-                // A policy refusal is not an expired grant: re-authorizing
-                // would only walk past it (MIK-7701).
-                Err(e) if is_ssrf_refusal(&e) => return Err(e),
-                // A busy lock is not an expired grant either: no login starts.
-                Err(e) if super::refresh_flight::is_credential_lock_busy(&e) => return Err(e),
-                Err(_) => {}
-            }
+        if let Some(refreshed) = self.refresh_before_login().await {
+            return refreshed;
         }
 
         // Need to authorize from scratch
@@ -70,6 +57,31 @@ impl OAuthClient {
             return Err(self.issuer_wait());
         }
         Ok(token)
+    }
+
+    /// The refresh a caller tries before it would log in: `None` when there is no grant to refresh or the refresh
+    /// failed in a way a login can fix; otherwise the refreshed token, or the error that a login must not walk past.
+    /// The token step and a backend start both call it, so they treat a lapsed grant alike.
+    pub(crate) async fn refresh_before_login(&self) -> Option<Result<String>> {
+        // Try to refresh if we have a refresh token
+        // A refresh sends the stored refresh token; a cached one
+        // only says this client has a grant to refresh.
+        if self.has_refresh_token() {
+            let refreshed = self.refresh_token().await;
+            self.publish_sign_in();
+            match refreshed {
+                Ok(new_token) => return Some(self.handed_back(new_token)),
+                // A policy refusal is not an expired grant: re-authorizing
+                // would only walk past it.
+                Err(e) if is_ssrf_refusal(&e) => return Some(Err(e)),
+                // A busy lock is not an expired grant either: no login starts.
+                Err(e) if super::refresh_flight::is_credential_lock_busy(&e) => {
+                    return Some(Err(e));
+                }
+                Err(_) => {}
+            }
+        }
+        None
     }
 
     /// The cached access token, if it is unexpired: one read of the cell, so

@@ -151,7 +151,11 @@ impl HttpTransport {
                 if !oauth.has_valid_token() {
                     // Computed before the macro, so its head line holds no call (MIK-7725).
                     let url = sanitize_url_for_diagnostics(&base_url_for_task);
-                    info!(target: HTTP_TARGET, url = %url, "OAuth required - initiating authorization flow");
+                    if interactive {
+                        info!(target: HTTP_TARGET, url = %url, "OAuth required - initiating authorization flow");
+                    } else {
+                        debug!(target: HTTP_TARGET, url = %url, "OAuth required; this start begins no login");
+                    }
                     oauth
                         .authorize_shared_with(
                             interactive,

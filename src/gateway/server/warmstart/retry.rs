@@ -303,6 +303,11 @@ where
             Ok(Err(e)) if is_readiness_error(&e) => {
                 debug!(backend = %name, attempt = n, error = %e, "Warm-start not ready, retrying");
             }
+            // Waiting on a person, not failing: say how to sign in, once, and stop.
+            Ok(Err(e)) if e.is_authorization_wait() => {
+                log_sign_in_needed(name);
+                return None;
+            }
             Ok(Err(e)) => {
                 warn!(
                     backend = %name,
