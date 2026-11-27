@@ -110,10 +110,10 @@ impl HttpTransport {
                 let mut oauth = if interactive {
                     tokio::select! {
                         biased;
-                        () = stage.gate.revoked_since(stage.since) => return Err(stage.cancelled()),
+                        () = stage.gate.revoked_since(stage.out.since) => return Err(stage.cancelled()),
                         () = tokio::time::sleep_until(crate::oauth::login_gate::stage_end(
                             crate::oauth::OAUTH_AUTHORIZATION_WINDOW,
-                            stage.deadline,
+                            stage.out.deadline,
                         )) => return Err(stage.timed_out()),
                         oauth = oauth_arc_for_task.lock() => oauth,
                     }
@@ -137,7 +137,7 @@ impl HttpTransport {
                         #[cfg(test)]
                         crate::transport::start_hook::after_refresh(&base_url_for_task).await;
                         // A stop or restart that landed as the refresh answered refuses this start.
-                        if stage.gate.is_revoked(stage.since) {
+                        if stage.gate.is_revoked(stage.out.since) {
                             return Err(stage.cancelled());
                         }
                         return Ok(oauth.backend_name().to_string());
@@ -152,9 +152,9 @@ impl HttpTransport {
                     oauth
                         .authorize_shared_with(
                             interactive,
-                            Some(stage.since),
-                            Some(&stage.cohort),
-                            Some(stage.deadline),
+                            Some(stage.out.since),
+                            Some(&stage.out.cohort),
+                            Some(stage.out.deadline),
                         )
                         .await?;
                 }
@@ -698,27 +698,15 @@ fn refused_as_wrong_transport(error: &Error) -> Option<u16> {
 /// refuses this start's login, and every pre-login stage ends on the same two signals.
 struct StartStage {
     gate: Arc<crate::oauth::login_gate::LoginGate>,
-    since: u64,
-    cohort: Arc<crate::oauth::login_gate::Cohort>,
-    deadline: tokio::time::Instant,
+    out: crate::oauth::login_gate::SetOut,
     name: String,
 }
 
 impl StartStage {
     /// The start's own set-out epoch and cohort, else the gate's now.
     fn set_out(gate: Arc<crate::oauth::login_gate::LoginGate>, name: String) -> Self {
-        let crate::oauth::login_gate::SetOut {
-            since,
-            cohort,
-            deadline,
-        } = gate.set_out_now();
-        Self {
-            gate,
-            since,
-            cohort,
-            deadline,
-            name,
-        }
+        let out = gate.set_out_now();
+        Self { gate, out, name }
     }
 
     /// The error a restart or stop since the start set out ends it with.
@@ -732,7 +720,7 @@ impl StartStage {
     /// there is one, else the backend's timeout.
     fn timed_out(&self) -> crate::Error {
         let otherwise = crate::Error::BackendTimeout(self.name.clone());
-        self.gate.classify(&self.cohort, &self.name, otherwise)
+        self.gate.classify(&self.out.cohort, &self.name, otherwise)
     }
 
     /// Run one pre-login stage of the start (discovery, the refresh) until it answers, unless a restart or stop since
@@ -740,8 +728,8 @@ impl StartStage {
     async fn run<T>(&self, stage: impl std::future::Future<Output = T>) -> Result<T> {
         tokio::select! {
             biased;
-            () = self.gate.revoked_since(self.since) => Err(self.cancelled()),
-            () = crate::oauth::login_gate::past(Some(self.deadline)) => Err(self.timed_out()),
+            () = self.gate.revoked_since(self.out.since) => Err(self.cancelled()),
+            () = crate::oauth::login_gate::past(Some(self.out.deadline)) => Err(self.timed_out()),
             answered = stage => Ok(answered),
         }
     }

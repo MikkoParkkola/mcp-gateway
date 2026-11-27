@@ -55,7 +55,11 @@ async fn b12_a_refused_refresh_at_a_start_ends_it_without_a_login() {
 async fn b13_a_busy_lock_at_a_start_ends_it_without_a_login() {
     let dir = tempfile::tempdir().unwrap();
     let client = client_with_refused_refresh(dir.path()).await;
-    let token_path = client.token_path_for_test();
+    // Read from the client's own fields: the test accessor for this path is built only with the dashboard feature.
+    let key = client
+        .credential_key()
+        .expect("a resolved issuer keys the store");
+    let token_path = client.storage.token_path(&key, &client.resource_url);
     let _holder = hold_across_processes(
         &token_path,
         tokio::time::Instant::now() + CREDENTIAL_LOCK_WAIT,

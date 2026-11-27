@@ -224,6 +224,8 @@ fn boot1_a_refreshable_grant_refreshes_at_warm_start() {
         before + 1,
         "one refresh grant"
     );
+    // The held-token read is a dashboard-feature test accessor; the full row run builds every feature.
+    #[cfg(feature = "webui")]
     assert_eq!(
         held_access(&rt, &backend),
         "login-window-refreshed",
@@ -251,6 +253,7 @@ fn boot1_a_failed_refresh_at_warm_start_asks_for_a_sign_in() {
 }
 
 /// The access token the backend's newest OAuth client holds.
+#[cfg(feature = "webui")]
 fn held_access(rt: &tokio::runtime::Runtime, backend: &Backend) -> String {
     let client = backend
         .last_oauth_client
@@ -301,6 +304,7 @@ fn boot2_a_request_time_start_refreshes_without_a_browser() {
         before + 1,
         "one refresh grant"
     );
+    #[cfg(feature = "webui")]
     assert_eq!(held_access(&rt, &backend), "login-window-refreshed");
     assert_eq!(browser.opens(), 1, "a refresh opened a browser");
 }
