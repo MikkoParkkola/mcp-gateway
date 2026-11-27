@@ -84,11 +84,6 @@ impl HttpTransport {
     /// # Errors
     ///
     /// As [`Self::connect`].
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the start task reads in order (client lock, discovery, refresh, login) over seven captured values; \
-                  split, each part would take all seven"
-    )]
     async fn connect_as(&self, call: &[(String, String)]) -> Result<()> {
         // Initialize OAuth client if configured
         if let Some(ref oauth_arc) = self.oauth_client {
@@ -106,22 +101,8 @@ impl HttpTransport {
             // start's own set-out epoch and cohort, else the gate's now. A
             // restart or stop after this point refuses this login.
             let gate = Arc::clone(&self.login_gate);
-            let crate::oauth::login_gate::SetOut {
-                since,
-                cohort,
-                deadline,
-            } = gate.set_out_now();
-            let refused_name = sanitize_url_for_diagnostics(&self.base_url);
+            let stage = StartStage::set_out(gate, sanitize_url_for_diagnostics(&self.base_url));
             let oauth_task = tokio::spawn(async move {
-                let cancelled = || crate::Error::AuthorizationCancelled {
-                    backend: refused_name.clone(),
-                };
-                // A pre-login stage that outlived the start's deadline: the
-                // cohort's recorded failure if there is one.
-                let timed_out = || {
-                    let otherwise = crate::Error::BackendTimeout(refused_name.clone());
-                    gate.classify(&cohort, &refused_name, otherwise)
-                };
                 // A non-interactive caller (the health probe) never waits on
                 // the client mutex a login holds for minutes (MIK-7982 C2).
                 // An interactive one waits under the start's revocation and
@@ -129,44 +110,35 @@ impl HttpTransport {
                 let mut oauth = if interactive {
                     tokio::select! {
                         biased;
-                        () = gate.revoked_since(since) => return Err(cancelled()),
+                        () = stage.gate.revoked_since(stage.since) => return Err(stage.cancelled()),
                         () = tokio::time::sleep_until(crate::oauth::login_gate::stage_end(
                             crate::oauth::OAUTH_AUTHORIZATION_WINDOW,
-                            deadline,
-                        )) => return Err(timed_out()),
+                            stage.deadline,
+                        )) => return Err(stage.timed_out()),
                         oauth = oauth_arc_for_task.lock() => oauth,
                     }
                 } else {
                     oauth_arc_for_task.try_lock().map_err(|_| {
                         crate::Error::AuthorizationRequired {
-                            backend: refused_name.clone(),
+                            backend: stage.name.clone(),
                         }
                     })?
                 };
                 // Discovery, before any login: a restart or stop ends it, and
                 // so does the start's deadline.
-                let ended = |end| match end {
-                    StageEnd::Revoked => cancelled(),
-                    StageEnd::PastDeadline => timed_out(),
-                };
-                bounded(&gate, since, deadline, oauth.initialize())
-                    .await
-                    .map_err(&ended)??;
+                stage.run(oauth.initialize()).await??;
 
                 // If we don't have a valid token, trigger authorization flow
                 if !oauth.has_valid_token() {
                     // A lapsed grant that refreshes needs nobody, so the start refreshes it before any login,
                     // bounded like discovery.
-                    let refreshed = bounded(&gate, since, deadline, oauth.refresh_before_login())
-                        .await
-                        .map_err(&ended)?;
-                    if let Some(refreshed) = refreshed {
+                    if let Some(refreshed) = stage.run(oauth.refresh_before_login()).await? {
                         refreshed?;
                         #[cfg(test)]
                         crate::transport::start_hook::after_refresh(&base_url_for_task).await;
                         // A stop or restart that landed as the refresh answered refuses this start.
-                        if gate.is_revoked(since) {
-                            return Err(cancelled());
+                        if stage.gate.is_revoked(stage.since) {
+                            return Err(stage.cancelled());
                         }
                         return Ok(oauth.backend_name().to_string());
                     }
@@ -180,9 +152,9 @@ impl HttpTransport {
                     oauth
                         .authorize_shared_with(
                             interactive,
-                            Some(since),
-                            Some(&cohort),
-                            Some(deadline),
+                            Some(stage.since),
+                            Some(&stage.cohort),
+                            Some(stage.deadline),
                         )
                         .await?;
                 }
@@ -721,27 +693,57 @@ fn refused_as_wrong_transport(error: &Error) -> Option<u16> {
         .then_some(status)
 }
 
-/// How a start's pre-login stage was cut short.
-enum StageEnd {
-    /// A restart or stop since the start set out.
-    Revoked,
-    /// The start's deadline passed.
-    PastDeadline,
+/// A start as it set out: its login gate, the epoch and cohort it set out at, its one deadline, and the name its
+/// errors carry. Taken before the start's task queues on anything, so a restart or stop after that point
+/// refuses this start's login, and every pre-login stage ends on the same two signals.
+struct StartStage {
+    gate: Arc<crate::oauth::login_gate::LoginGate>,
+    since: u64,
+    cohort: Arc<crate::oauth::login_gate::Cohort>,
+    deadline: tokio::time::Instant,
+    name: String,
 }
 
-/// Run one pre-login stage of a start (discovery, the refresh) until it answers, unless a restart or stop since
-/// `since`, or the start's `deadline`, ends it first. Every such stage stops on the same two signals.
-async fn bounded<T>(
-    gate: &crate::oauth::login_gate::LoginGate,
-    since: u64,
-    deadline: tokio::time::Instant,
-    stage: impl std::future::Future<Output = T>,
-) -> std::result::Result<T, StageEnd> {
-    tokio::select! {
-        biased;
-        () = gate.revoked_since(since) => Err(StageEnd::Revoked),
-        () = crate::oauth::login_gate::past(Some(deadline)) => Err(StageEnd::PastDeadline),
-        answered = stage => Ok(answered),
+impl StartStage {
+    /// The start's own set-out epoch and cohort, else the gate's now.
+    fn set_out(gate: Arc<crate::oauth::login_gate::LoginGate>, name: String) -> Self {
+        let crate::oauth::login_gate::SetOut {
+            since,
+            cohort,
+            deadline,
+        } = gate.set_out_now();
+        Self {
+            gate,
+            since,
+            cohort,
+            deadline,
+            name,
+        }
+    }
+
+    /// The error a restart or stop since the start set out ends it with.
+    fn cancelled(&self) -> crate::Error {
+        crate::Error::AuthorizationCancelled {
+            backend: self.name.clone(),
+        }
+    }
+
+    /// The error a pre-login stage that outlived the start's deadline ends it with: the cohort's recorded failure if
+    /// there is one, else the backend's timeout.
+    fn timed_out(&self) -> crate::Error {
+        let otherwise = crate::Error::BackendTimeout(self.name.clone());
+        self.gate.classify(&self.cohort, &self.name, otherwise)
+    }
+
+    /// Run one pre-login stage of the start (discovery, the refresh) until it answers, unless a restart or stop since
+    /// the start set out, or its deadline, ends it first.
+    async fn run<T>(&self, stage: impl std::future::Future<Output = T>) -> Result<T> {
+        tokio::select! {
+            biased;
+            () = self.gate.revoked_since(self.since) => Err(self.cancelled()),
+            () = crate::oauth::login_gate::past(Some(self.deadline)) => Err(self.timed_out()),
+            answered = stage => Ok(answered),
+        }
     }
 }
 

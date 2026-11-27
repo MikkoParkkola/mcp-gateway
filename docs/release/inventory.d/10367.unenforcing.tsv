@@ -1,2 +1,4 @@
 src/gateway/server/warmstart.rs	warm_until_cached	1	The warm start's retry loop (resolve the backend, skip a superseded instance, start it, list its tools), run by warm_start_until_cached inside the non-interactive scope; whether a start may log in is decided in the transport's start, not here.
 src/gateway/server/warmstart/retry.rs	log_sign_in_needed	1	Writes the warm start's one sign-in line for a backend waiting on a person; logging only.
+src/transport/http/startup.rs	set_out	1	Records a start's set-out epoch, cohort and deadline from its login gate before the task queues; it holds them for the checks in StartStage::run and decides nothing itself.
+src/transport/http/startup.rs	cancelled	1	Builds the cancelled error with the start's name; the decision to cancel is made by the revocation checks that call it.
