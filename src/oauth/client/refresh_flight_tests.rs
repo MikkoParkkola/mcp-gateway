@@ -737,10 +737,10 @@ mod lease_bound_fanout;
 mod lease_bound_flight;
 #[path = "refresh_flight_lease_bound_renewal_tests.rs"]
 mod lease_bound_renewal;
-#[path = "refresh_flight_start_tests.rs"]
-mod start_refresh;
 #[path = "refresh_flight_sharing_tests.rs"]
 mod sharing;
+#[path = "refresh_flight_start_tests.rs"]
+mod start_refresh;
 
 #[cfg(feature = "webui")]
 #[path = "refresh_flight_issuer_switch_tests.rs"]

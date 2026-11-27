@@ -74,5 +74,8 @@ async fn b13_a_busy_lock_at_a_start_ends_it_without_a_login() {
         .expect("the start answered inside twice the lock bound")
         .expect("start task")
         .expect_err("no token crosses a held lease");
-    assert!(is_credential_lock_busy(&error), "not the lock-busy error: {error}");
+    assert!(
+        is_credential_lock_busy(&error),
+        "not the lock-busy error: {error}"
+    );
 }

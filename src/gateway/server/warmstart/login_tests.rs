@@ -107,18 +107,23 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("runtime")
 }
 
+/// A backend that has never signed in, on a fresh issuing server whose token endpoint answers as `token`.
+fn never_signed_in(
+    rt: &tokio::runtime::Runtime,
+    token: TokenEndpoint,
+) -> (String, Arc<Backend>, Arc<Browser>, tempfile::TempDir) {
+    let origin = rt.block_on(issuing_server_with(3600, Upstream::Plain, token));
+    let dir = tempfile::tempdir().unwrap();
+    let browser = Browser::new();
+    let backend = login_backend(&origin, dir.path(), &browser, Duration::from_secs(5), None);
+    (origin, backend, browser, dir)
+}
+
 /// B1: no token at all: no browser, never signed in, one sign-in line.
 #[test]
 fn boot1_a_warm_start_opens_no_browser_and_says_how_to_sign_in() {
     let rt = runtime();
-    let origin = rt.block_on(issuing_server_with(
-        3600,
-        Upstream::Plain,
-        TokenEndpoint::Plain,
-    ));
-    let dir = tempfile::tempdir().unwrap();
-    let browser = Browser::new();
-    let backend = login_backend(&origin, dir.path(), &browser, Duration::from_secs(5), None);
+    let (_origin, backend, browser, _dir) = never_signed_in(&rt, TokenEndpoint::Plain);
     assert_waited(
         &browser,
         0,
@@ -243,14 +248,7 @@ fn held_access(rt: &tokio::runtime::Runtime, backend: &Backend) -> String {
 #[test]
 fn boot2_a_request_after_the_warm_start_still_logs_in() {
     let rt = runtime();
-    let origin = rt.block_on(issuing_server_with(
-        3600,
-        Upstream::Plain,
-        TokenEndpoint::Plain,
-    ));
-    let dir = tempfile::tempdir().unwrap();
-    let browser = Browser::new();
-    let backend = login_backend(&origin, dir.path(), &browser, Duration::from_secs(5), None);
+    let (_origin, backend, browser, _dir) = never_signed_in(&rt, TokenEndpoint::Plain);
     let _ = warm(&rt, &backend);
     assert_eq!(browser.opens(), 0, "premise: the warm start opened nothing");
     rt.block_on(async {
@@ -328,3 +326,41 @@ fn boot2_a_stop_during_a_start_refresh_ends_it() {
 
 // B11 (a start refresh past the start's deadline) lives in oauth/client/refresh_flight_start_tests.rs: it reads the
 // start's own outcome, which a tool call here would hide behind the request's shorter timeout.
+
+static B14_REFRESHES: AtomicUsize = AtomicUsize::new(0);
+
+/// B14: the start's refresh succeeds, but a stop lands before the start accepts it: the start ends cancelled, no
+/// login, the backend not started.
+#[test]
+fn boot2_a_stop_after_a_start_refresh_answers_ends_it() {
+    let rt = runtime();
+    let (origin, backend, browser, _dir) =
+        never_signed_in(&rt, TokenEndpoint::Refreshes(&B14_REFRESHES));
+    rt.block_on(async {
+        let first = spawn_call(&backend);
+        approve(&browser.opened(1, "the first login").await).await;
+        within("the first call", first)
+            .await
+            .expect("call task")
+            .expect("signed in");
+        lapse(&backend).await;
+        within("the stop", backend.stop()).await.expect("stopped");
+        let (reached, release) = crate::transport::start_hook::hold(&origin);
+        let held = spawn_call(&backend);
+        within("the start's refresh answering", reached.notified()).await;
+        within("the stop during the pause", backend.stop())
+            .await
+            .expect("stopped");
+        release.notify_one();
+        let answer = within("the held call", held).await.expect("call task");
+        assert!(
+            answer.is_err(),
+            "the start accepted a refresh after a stop: {answer:?}"
+        );
+    });
+    assert_eq!(browser.opens(), 1, "the stopped start opened a login");
+    assert!(
+        !backend.is_running(),
+        "the stopped start marked the backend started"
+    );
+}
