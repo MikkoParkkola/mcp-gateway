@@ -52,7 +52,7 @@ impl<'de> serde::de::Visitor<'de> for Leading<'_> {
     }
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        let mut key = map.next_key::<String>()?;
+        let mut key = map.next_key::<&str>()?;
         if key.as_deref() == Some("jsonrpc") {
             map.next_value::<serde::de::IgnoredAny>()?;
             key = map.next_key()?;
@@ -64,7 +64,7 @@ impl<'de> serde::de::Visitor<'de> for Leading<'_> {
         // (a fraction, a value past i64, null, an object) fails here.
         let id: crate::protocol::RequestId = map.next_value()?;
         if matches!(
-            map.next_key::<String>()?.as_deref(),
+            map.next_key::<&str>()?.as_deref(),
             Some("result" | "error")
         ) {
             *self.0 = Some(id.to_string());
