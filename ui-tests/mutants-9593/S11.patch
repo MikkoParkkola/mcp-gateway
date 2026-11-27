@@ -1,0 +1,12 @@
+diff --git a/src/gateway/ui/shell/tools.a4a22014a6b2.js b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+--- a/src/gateway/ui/shell/tools.a4a22014a6b2.js
++++ b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+@@ -244,7 +244,7 @@
+     section.append(h('div', { class: 'tools-scroll', tabindex: 0, role: 'region', 'aria-label': 'Most called tools' }, h('table', { class: 't tools-called' },
+       h('thead', {}, h('tr', {},
+         h('th', { scope: 'col' }, 'Tool'), h('th', { scope: 'col' }, 'Server'),
+-        h('th', { scope: 'col' }, 'Calls, last hour'), h('th', { scope: 'col' }, period ? period.header : 'Trend'), h('th', { scope: 'col' }, 'Change'))),
++        h('th', { scope: 'col' }, 'Calls, last hour'), h('th', { scope: 'col' }, period ? period.header : 'Since'), h('th', { scope: 'col' }, 'Change'))),
+       h('tbody', {}, ...rows.map((t, i) => h('tr', {},
+         h('td', {}, h('a', { href: toolPath(t) }, t.name)),
+         h('td', { class: 't2' }, t.server),

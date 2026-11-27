@@ -1,0 +1,12 @@
+diff --git a/src/gateway/ui/shell/tools.898b9ccc36a8.css b/src/gateway/ui/shell/tools.898b9ccc36a8.css
+--- a/src/gateway/ui/shell/tools.898b9ccc36a8.css
++++ b/src/gateway/ui/shell/tools.898b9ccc36a8.css
+@@ -50,7 +50,7 @@
+ .tools-called td:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+ .tools-called-empty { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) 0; }
+ /* Frame 48s: the trend cell is a fixed box, so a row with no line keeps the height of one with a line. */
+-.tools-called td.tools-trend { width: calc(var(--space-16) + var(--space-6)); height: calc(var(--space-4) + var(--space-0-5)); vertical-align: middle; }
++.tools-called td.tools-trend { width: calc(var(--space-16) + var(--space-6)); vertical-align: middle; }
+ .tools-trend-note { font: var(--type-small); color: var(--color-text-tertiary); margin: var(--space-2) 0 0; }
+ 
+ .tools-try { display: grid; gap: var(--space-3); }

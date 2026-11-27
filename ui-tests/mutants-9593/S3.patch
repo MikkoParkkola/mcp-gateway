@@ -1,0 +1,12 @@
+diff --git a/src/gateway/ui/shell/tools.a4a22014a6b2.js b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+--- a/src/gateway/ui/shell/tools.a4a22014a6b2.js
++++ b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+@@ -190,7 +190,7 @@
+   const clock = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+   // The date only when the start is not today, in the browser's own zone.
+   const day = at.toDateString() === new Date().toDateString() ? '' : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} `;
+-  return { header: `Since ${day}${clock}`, first };
++  return { header: 'Last 6 h', first };
+ }
+ 
+ const isCount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;

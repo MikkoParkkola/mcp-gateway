@@ -1,0 +1,12 @@
+diff --git a/src/gateway/ui/shell/tools.a4a22014a6b2.js b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+--- a/src/gateway/ui/shell/tools.a4a22014a6b2.js
++++ b/src/gateway/ui/shell/tools.a4a22014a6b2.js
+@@ -252,7 +252,7 @@
+         trends[i].cell,
+         h('td', {}, changeWord(t.calls_1h, t.calls_prev_1h))))))));
+     // Said once under the table, in plain sight: the hidden text says it per line.
+-    if (trends.some((x) => x.drawn)) section.append(h('p', { class: 't3 tools-trend-note' }, TREND_WORDS.note));
++    if (true) section.append(h('p', { class: 't3 tools-trend-note' }, TREND_WORDS.note));
+   }
+   section.append(h('i', { class: 'c1', 'aria-hidden': 'true' }), h('i', { class: 'c2', 'aria-hidden': 'true' }));
+   body.append(h('div', { class: 'tools-bar' }, search, loadNote()), section);

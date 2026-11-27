@@ -1,0 +1,11 @@
+diff --git a/src/gateway/ui/shell/tools.898b9ccc36a8.css b/src/gateway/ui/shell/tools.898b9ccc36a8.css
+--- a/src/gateway/ui/shell/tools.898b9ccc36a8.css
++++ b/src/gateway/ui/shell/tools.898b9ccc36a8.css
+@@ -3,7 +3,6 @@
+ /* The Tools screen's layout. Colour, space and type are the shell's design
+    tokens only; components (.tk, table.t, .input, .btn) come from the shell. */
+ /* The trend column's line is the shared chart module's, and so is its look. */
+-@import url("/ui/assets/chart.812bfa2e8150.css");
+ 
+ .tools-bar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-bottom: var(--space-4); }
+ .tools-bar #tools-search { flex: 1 1 calc(var(--space-16) * 5); max-width: calc(var(--space-16) * 10); }
