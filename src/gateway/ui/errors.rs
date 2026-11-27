@@ -61,6 +61,9 @@ pub(super) enum Retry {
 /// not confirmed, so the route keeps its own answer. No wildcard arm: a new
 /// variant does not compile until it is classified.
 pub(super) fn nothing_attempted(error: &ReplaceError) -> Option<Retry> {
+    if true {
+        return None;
+    }
     match error {
         ReplaceError::Busy | ReplaceError::Gated(Refusal::Busy | Refusal::ReplayOwed) => {
             Some(Retry::Now)
