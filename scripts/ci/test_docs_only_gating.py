@@ -23,6 +23,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E402
+import cache_writers  # noqa: E402
 
 SKIPPED = {
     "check", "kani", "fmt", "audit",
@@ -38,7 +39,7 @@ SKIPPED = {
 }
 # Workflows with no pull_request trigger: they cannot run on a docs-only PR, so
 # they need no gate. Gaining a pull_request trigger fails main() until gated.
-PUSH_ONLY_WORKFLOWS = ("codeql.yml", "feature-combos.yml", "mingw-debs.yml", "packaged-suite.yml")
+PUSH_ONLY_WORKFLOWS = ("affected-map.yml", "codeql.yml", "feature-combos.yml", "mingw-debs.yml", "packaged-suite.yml")
 # Every job that runs tests stays on docs-only PRs, except task-sdk-recovery
 # and gws-dry-run (neither reads a docs file): tests read docs files
 # (include_str!, doc-claim tests), in the lib/bin suite as well as tests/.
@@ -46,6 +47,8 @@ KEPT = {
     "scope", "public-repo-hygiene", "test", "windows-check",
     # Their shards (MIK-8482): the aggregates above only read these results.
     "test-shards", "windows-shards", "windows-clippy",
+    # Windows' one lib test exe build and the four lib legs that run from it.
+    "windows-lib-build", "windows-lib-shards",
     # The lib test binary in parts, the union check over them, the gateway binary the lib shards' sandbox rows
     # launch, and the lib shards that run them.
     "linux-lib-build", "linux-lib-union", "linux-gateway-bin", "test-shards-lib",
@@ -83,8 +86,8 @@ LANE_LABEL = {"os-int-label", "macos-int-lane"}
 # Each also runs on a lane pull request by its SKIPPED or KEPT rule above, so a
 # Windows, feature or release-tooling break fails the pull request that made it.
 HEAVY_JUDGED = {
-    "windows-shards", "windows-clippy", "windows-check", "release-script-tests",
-    "task-sdk-recovery", "gws-dry-run", "linux-keychain", "kani", "upgrade-rehearsal",
+    "windows-shards", "windows-lib-build", "windows-lib-shards", "windows-clippy", "windows-check",
+    "release-script-tests", "task-sdk-recovery", "gws-dry-run", "linux-keychain", "kani", "upgrade-rehearsal",
     "feature-combos-pr",
 }
 # Kani is not train-only: a lane pull request that is not docs-only runs it too, so code that
@@ -109,8 +112,8 @@ POST_MERGE_SKIPPED = {
     # Platform builds: scarce hosted runners; the tag workflow runs both.
     "windows-check", "macos-check",
     # The shards behind test, windows-check and macos-check (MIK-8482).
-    "test-shards", "windows-shards", "windows-clippy", "macos-shards", "macos-lib-union",
-    "linux-lib-build", "linux-lib-union", "linux-gateway-bin", "test-shards-lib",
+    "test-shards", "windows-shards", "windows-lib-build", "windows-lib-shards", "windows-clippy",
+    "macos-shards", "macos-lib-union", "linux-lib-build", "linux-lib-union", "linux-gateway-bin", "test-shards-lib",
     # Build-heavy smokes; docker.yml builds and smokes the image per merge, the tag reruns them.
     "service-template-smoke", "usability-smoke", "upgrade-rehearsal", "helm-oci-roundtrip",
     "helm-supply-chain", "helm-airgap", "k8s-kind-rollback", "gws-dry-run", "task-sdk-recovery",
@@ -343,6 +346,52 @@ def post_merge_errors(jobs: dict) -> list[str]:
     return errors
 
 
+SAVE_FLAGS = {"Swatinem/rust-cache@": "save-if", "astral-sh/setup-uv@": "save-cache"}
+SAVING_PUSHES = (f"refs/heads/{RELEASE_LINE}", "refs/heads/main")
+
+
+def step_runs(step: dict, c: dict) -> bool:
+    """Whether a step's own `if` lets it run in context `c`: no `if` runs, and a literal false (also
+    `${{ false }}`, as cache_writers.py reads it) never runs."""
+    if "if" not in step:
+        return True
+    cond = step["if"]
+    if cache_writers.is_literal_false(cond):
+        return False
+    return cond is True or bool(evaluate(str(cond), c))
+
+
+def dead_save_errors(jobs: dict) -> list[str]:
+    """Refuse a dead cache save. Saves are meant for pushes to the release line or main, the runs whose caches pull
+    requests restore (by policy: a manual dispatch on the line would also write a restorable cache, but dispatches are
+    rare and are not a warming route); which save conditions are allowed at all is cache_writers.py's rule, not this
+    check's. A step whose save condition is true on none of the pushes its job runs on, or that its own `if` keeps
+    from running there, never saves, yet reads as
+    warming: macos-shards built cold on every train while its step looked like it kept a cache (measured 2026-11-25).
+    Such a step must say false. Clippy's `check` runs on the release-line push for exactly that reason (comment above
+    POST_MERGE_SKIPPED)."""
+    runs_on = {}
+    for ref in SAVING_PUSHES:
+        c = ctx("push", "success", "false")
+        c["github"].update({"event_name": "push", "ref": ref})
+        runs_on[ref] = (c, simulate(jobs, c))
+    errors = []
+    for job_id, job in sorted(jobs.items()):
+        for step in job.get("steps") or []:
+            uses = str(step.get("uses", ""))
+            flag = next((f for prefix, f in SAVE_FLAGS.items() if uses.startswith(prefix)), None)
+            if flag is None:
+                continue
+            value = (step.get("with") or {}).get(flag, True)
+            if cache_writers.is_literal_false(value):
+                continue
+            if not any(job_id in ran and step_runs(step, c) and (value is True or bool(evaluate(str(value), c)))
+                       for c, ran in runs_on.values()):
+                errors.append(f"{job_id}: its {uses.split('@')[0]} step's {flag} is true on no push this job runs "
+                              f"on (release line, main), so it never saves; write {flag}: false")
+    return errors
+
+
 def ctx(event: str, scope_result: str, docs_only: str | None) -> dict:
     g = {"repository": REPO, "event_name": event, "ref": "refs/heads/x",
          "base_ref": RELEASE_LINE if event == "pull_request" else "",
@@ -427,64 +476,6 @@ def concurrency_errors(block: dict) -> list[str]:
             out.append(f"concurrency: a pull request's group is {group}, not its pr-<n>")
     if groups["release-line push"] != groups["next release-line push"]:
         out.append("concurrency: two release-line pushes get different groups; the newer cannot cancel the older")
-    return out
-
-
-CACHE_SAVE = "${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}"
-
-
-def cache_docs() -> dict:
-    """Every workflow file, parsed: the cache rule covers them all."""
-    folder = ROOT / ".github" / "workflows"
-    return {p.name: yaml.safe_load(p.read_text()) for p in sorted(folder.glob("*.yml"))}
-
-
-def cache_save_errors(docs: dict | None = None) -> list[str]:
-    """Every Rust cache step restores on every run but saves only on the release line.
-
-    A pull request restores only caches saved on its base branch or its own ref, so the release-line push is the one
-    run whose save helps anyone. A save on every PR ref (310-346 MB each) kept the repository at its 10 GB cache
-    limit: 36 of 38 entries were evicted within 6 h on 2026-11-20, the line's own among them, and all ten Windows
-    entries were PR-scoped. A push to any other branch (a throwaway, a tag) saves nothing anyone restores either. A
-    step that never saves says `save-if: false`."""
-    out = []
-    pr = dict(ctx("pull_request", "success", "false"))
-    pr["github"] = dict(pr["github"], ref="refs/pull/1/merge")
-    other = dict(ctx("push", "success", "false"))
-    other["github"] = dict(other["github"], ref="refs/heads/throwaway/x")
-    line = dict(ctx("push", "success", "false"))
-    line["github"] = dict(line["github"], ref="refs/heads/" + RELEASE_LINE)
-    for name, doc in (cache_docs() if docs is None else docs).items():
-        for job_id, job in ((doc or {}).get("jobs") or {}).items():
-            for step in job.get("steps") or []:
-                if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
-                    continue
-                save_if = (step.get("with") or {}).get("save-if", True)
-                where = f"cache: {name} {job_id}"
-                if save_if is False or str(save_if).strip() == "false":
-                    continue
-                for label, c, want in (("a pull request", pr, False), ("a push to another branch", other, False),
-                                       ("a push to the release line", line, True)):
-                    got = save_if if isinstance(save_if, bool) else evaluate(str(save_if), c)
-                    if bool(got) is not want:
-                        out.append(f"{where}: {label} {'does not save' if want else 'saves'} the cache "
-                                   f"(save-if: {save_if}; want {CACHE_SAVE} or false)")
-    return out
-
-
-def cache_save_self_test() -> list[str]:
-    """The rule catches a step with no save-if and Clippy's old any-push rule, and passes the two good forms."""
-    out = []
-    step = {"uses": "Swatinem/rust-cache@x"}
-    if not cache_save_errors({"t.yml": {"jobs": {"j": {"steps": [step]}}}}):
-        out.append("cache self-test: a step with no save-if was not caught")
-    pushes = dict(step, **{"with": {"save-if": "${{ github.event_name == 'push' }}"}})
-    if not any("another branch" in e for e in cache_save_errors({"t.yml": {"jobs": {"j": {"steps": [pushes]}}}})):
-        out.append("cache self-test: a save on any push was not caught")
-    good = dict(step, **{"with": {"save-if": CACHE_SAVE}})
-    never = dict(step, **{"with": {"save-if": False}})
-    if cache_save_errors({"t.yml": {"jobs": {"j": {"steps": [good, never]}}}}):
-        out.append("cache self-test: the release-line rule or save-if false was refused")
     return out
 
 
@@ -576,7 +567,8 @@ def main() -> int:
     errors += macos_train_errors(jobs)
     errors += lane_label_errors(jobs)
     errors += post_merge_errors(jobs)
-    errors += cache_save_errors() + cache_save_self_test()
+    errors += dead_save_errors(jobs)
+    errors += cache_writers.errors() + cache_writers.self_test()
     errors += ui_tests_apt_errors()
     # The macOS cases must be able to fail: each mutant is caught by the case
     # named beside it, not merely by some case.
@@ -663,6 +655,58 @@ def main() -> int:
         mutate(mutated)
         if not post_merge_errors(mutated):
             errors.append(f"post-merge self-test: '{label}' was not caught")
+    # The dead-save check must be able to fail: a release-line save put back on macos-shards (it runs on main pushes
+    # only, where that condition is false) is caught, and so is a step with no save-if in macos-int-lane (it runs on
+    # no push, so even the action's save-always default never fires).
+    line_save = "${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}"
+    for label, job, edit in (("a release-line save", "macos-shards", lambda w: w.update({"save-if": line_save})),
+                             ("no save-if", "macos-int-lane", lambda w: w.pop("save-if", None)),
+                             # linux-lib-union runs on main pushes only: its line-or-main uv save is live, a
+                             # line-only one is dead (the real ci.yml passing shows the live form is accepted).
+                             ("a release-line uv save", "linux-lib-union",
+                              lambda w: w.update({"save-cache": line_save}))):
+        mutated = copy.deepcopy(jobs)
+        for step in mutated[job]["steps"]:
+            if str(step.get("uses", "")).startswith(("Swatinem/rust-cache@", "astral-sh/setup-uv@")):
+                edit(step["with"])
+        if not any(e.startswith(f"{job}:") for e in dead_save_errors(mutated)):
+            errors.append(f"dead-save self-test: {label} on {job} was not caught")
+    # A save written `${{ false }}` says false, as cache_writers.is_literal_false reads it: not a dead save.
+    mutated = copy.deepcopy(jobs)
+    wrapped = 0
+    for step in mutated["macos-shards"]["steps"]:
+        if str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
+            step["with"]["save-if"] = "${{ false }}"
+            wrapped += 1
+    if not wrapped:
+        errors.append("dead-save self-test: macos-shards has no rust-cache step (changed nothing)")
+    elif any(e.startswith("macos-shards:") for e in dead_save_errors(mutated)):
+        errors.append("dead-save self-test: a `${{ false }}` save-if on macos-shards was refused")
+    # A step that never runs never saves, whatever its save flag says: its own `if` counts, as in
+    # cache_writers.py. linux-lib-union's live save, behind an `if` false on every push, is caught.
+    for label, cond in (("if: false", False),
+                        ("an if false on every push", "${{ github.event_name == 'pull_request' }}")):
+        mutated = copy.deepcopy(jobs)
+        gated = 0
+        for step in mutated["linux-lib-union"]["steps"]:
+            if str(step.get("uses", "")).startswith(("Swatinem/rust-cache@", "astral-sh/setup-uv@")):
+                step["if"] = cond
+                gated += 1
+        if not gated:
+            errors.append("dead-save self-test: linux-lib-union has no cache step (changed nothing)")
+        elif not any(e.startswith("linux-lib-union:") for e in dead_save_errors(mutated)):
+            errors.append(f"dead-save self-test: a live save behind {label} on linux-lib-union was not caught")
+    # The step's `if` and its save flag must hold on the SAME push: a job running on every push (no job if)
+    # whose step runs only on main while it saves only on the release line never saves; the same step
+    # saving on main is live; a `${{ false }}` step if never runs.
+    line_ref, main_ref = f"${{{{ github.ref == 'refs/heads/{RELEASE_LINE}' }}}}", "${{ github.ref == 'refs/heads/main' }}"
+    for label, step_if, save_if, dead in (("a step on main saving on the line", main_ref, line_ref, True),
+                                         ("a step on main saving on main", main_ref, main_ref, False),
+                                         ("a `${{ false }}` step if", "${{ false }}", True, True)):
+        probe = {"probe": {"steps": [{"uses": "Swatinem/rust-cache@x", "if": step_if, "with": {"save-if": save_if}}]}}
+        caught = any(e.startswith("probe:") for e in dead_save_errors(probe))
+        if caught != dead:
+            errors.append(f"dead-save self-test: {label} was {'accepted' if dead else 'refused'}")
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     on = workflow.get(True) or workflow.get("on") or {}
     if RELEASE_LINE not in (on.get("push") or {}).get("branches", []):

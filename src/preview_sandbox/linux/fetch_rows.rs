@@ -26,7 +26,7 @@ const SYNTHETIC: IpAddr = IpAddr::V4(Ipv4Addr::new(104, 16, 0, 10));
 pub(super) const GUARD: Duration = Duration::from_secs(120);
 
 /// Answers the three registry names with [`SYNTHETIC`], anything else fails.
-struct TestResolve;
+pub(super) struct TestResolve;
 
 #[async_trait]
 impl Resolve for TestResolve {
@@ -39,7 +39,7 @@ impl Resolve for TestResolve {
 }
 
 /// After every check passed, sends [`SYNTHETIC`]:443 to the fake registry.
-struct TestDialer(u16);
+pub(super) struct TestDialer(pub(super) u16);
 
 #[async_trait]
 impl Connect for TestDialer {
@@ -81,18 +81,11 @@ fn host_npx() -> Option<PathBuf> {
     found.or_else(|| skip("npx is not installed").map(|n| match n {}))
 }
 
-/// Whether this host runs the sandbox at all (a plain `/bin/true` preview);
+/// Whether this host runs the sandbox at all (the probe's `/bin/true`);
 /// `false` (skip) where it refuses and the rows are not required.
 pub(super) async fn sandbox_runs(gateway: &std::path::Path) -> bool {
-    let target = Target {
-        program: PathBuf::from("/bin/true"),
-        args: Vec::new(),
-    };
-    match super::start(gateway, &target, &[]) {
-        Ok(mut started) => {
-            let _ = started.child.wait().await;
-            true
-        }
+    match super::probe(gateway).await {
+        Ok(()) => true,
         Err(refusal) => skip(&format!("this host refuses the sandbox: {refusal}")).is_some(),
     }
 }
@@ -102,7 +95,11 @@ pub(super) async fn sandbox_runs(gateway: &std::path::Path) -> bool {
 pub(super) const REPORT: &[u8] = b"#!/bin/sh\ntest -e /tmp/proxy.sock && echo sock-present\ntest -e /preview-home/script-marker && echo script-ran\necho bin-ran \"$@\"\n";
 
 /// A package whose `bin` is `bins` (name to file), each file [`REPORT`].
-fn package(name: &'static str, bins: &[(&str, &'static str)], extra: serde_json::Value) -> Package {
+pub(super) fn package(
+    name: &'static str,
+    bins: &[(&str, &'static str)],
+    extra: serde_json::Value,
+) -> Package {
     let mut manifest = extra;
     manifest["bin"] = bins
         .iter()
@@ -598,9 +595,40 @@ async fn canary_run_in(
 /// `ESRCH`: reading an exiting task's `/proc` file fails with this.
 const ESRCH: i32 = 3;
 
+/// True when a failed `/proc/<pid>/stat` read tells us nothing: any error but
+/// a missing file or ESRCH, both of which mean the process is gone or going.
+fn says_nothing(e: &std::io::Error) -> bool {
+    e.kind() != std::io::ErrorKind::NotFound && e.raw_os_error() != Some(ESRCH)
+}
+
+/// True when a `/proc/<pid>/stat` state field means the process is dead:
+/// zombie (`Z`) or dead (`X`, or `x` on older kernels).
+fn dead_state(state: Option<&str>) -> bool {
+    matches!(state, Some("Z" | "X" | "x"))
+}
+
+/// The scan's read rule as a table: out of descriptors keeps a process live,
+/// a missing file or ESRCH counts it gone; each dead state counts it gone.
+#[cfg(tp4)]
+#[test]
+fn a_failed_stat_read_keeps_a_process_live_unless_it_is_missing_or_exiting() {
+    use std::io::{Error, ErrorKind};
+    assert!(says_nothing(&Error::from_raw_os_error(24)), "EMFILE");
+    assert!(says_nothing(&Error::from_raw_os_error(5)), "EIO");
+    assert!(!says_nothing(&Error::from_raw_os_error(2)), "ENOENT");
+    assert!(!says_nothing(&Error::from(ErrorKind::NotFound)), "NotFound");
+    assert!(!says_nothing(&Error::from_raw_os_error(ESRCH)), "ESRCH");
+    for state in ["Z", "X", "x"] {
+        assert!(dead_state(Some(state)), "state {state} reads as dead");
+    }
+    for state in ["R", "S", "D"] {
+        assert!(!dead_state(Some(state)), "state {state} reads as live");
+    }
+}
+
 /// Every live process whose command line carries `marker` (the `unshare`, the
 /// helper and a target all carry the target's arguments).
-fn marked(marker: &str) -> Vec<u32> {
+pub(super) fn marked(marker: &str) -> Vec<u32> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir("/proc").expect("/proc").flatten() {
         let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
@@ -610,15 +638,13 @@ fn marked(marker: &str) -> Vec<u32> {
         // Only a missing file or ESRCH (an exiting task) means gone; a read
         // failing for another reason says nothing, so the process counts as
         // live, and the caller's wait goes on.
-        let unread = read.as_ref().is_err_and(|e| {
-            e.kind() != std::io::ErrorKind::NotFound && e.raw_os_error() != Some(ESRCH)
-        });
+        let unread = read.as_ref().is_err_and(says_nothing);
         let stat = read.unwrap_or_default();
         let state = stat
             .rsplit_once(") ")
             .and_then(|(_, rest)| rest.split_whitespace().next());
         let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        let live = unread || !matches!(state, None | Some("Z" | "X"));
+        let live = unread || (state.is_some() && !dead_state(state));
         if live && String::from_utf8_lossy(&cmdline).contains(marker) {
             found.push(pid);
         }

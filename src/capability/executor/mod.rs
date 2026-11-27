@@ -22,7 +22,10 @@ mod cli_argv;
 mod cli_run;
 mod client;
 mod construct;
+mod credential_form;
 mod credentials;
+// The one credential-reference parser, for `cap import --auth-key`.
+pub(crate) use credential_form::credential_form;
 pub mod graphql;
 pub mod jsonrpc;
 mod mcp;
@@ -141,6 +144,14 @@ impl CapabilityExecutor {
     /// executor builds, so a gateway stop also cuts their trees' exit waits.
     #[must_use]
     pub(crate) fn with_stop_deadline(self, deadline: Arc<crate::transport::StopDeadline>) -> Self {
+        // The gateway stop ends these children too; a weak link, so the stop
+        // never keeps a dropped executor's children alive.
+        let children = Arc::downgrade(&self.mcp_children);
+        deadline.join_stop(move |ends| {
+            if let Some(children) = children.upgrade() {
+                children.stop_for_gateway(ends);
+            }
+        });
         let _ = self.mcp_children.stop_deadline.set(deadline);
         self
     }

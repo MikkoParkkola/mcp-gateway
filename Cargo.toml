@@ -82,6 +82,7 @@ include = [
     "deploy/kubernetes/enterprise-alpha/values.enterprise.example.yaml",
     "deploy/single-node/docker-compose.yaml",
     "Dockerfile",
+    "docs/CLI.md",
     "docs/CLIENTS.md",
     "docs/DEPLOYMENT.md",
     "docs/identity_grants.md",
@@ -334,7 +335,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # The preview relay's rows listen on a Unix socket with a backlog of one (rustix `net`), to stall a
 # connect; tests only (already in Cargo.lock, no new crate).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1.1", features = ["net"] }
+rustix = { version = "1.1", features = ["net", "pty"] }
 
 [features]
 default = ["a2a", "webui", "config-export", "cost-governance", "firewall", "discovery", "semantic-search", "tool-profiles", "metrics"]
@@ -398,7 +399,7 @@ strip = true
 
 [lints.rust]
 unsafe_code = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(coverage)', 'cfg(mutants)', 'cfg(reads_token_probe)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(coverage)', 'cfg(mutants)', 'cfg(reads_token_probe)', 'cfg(tokio_unstable)'] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
