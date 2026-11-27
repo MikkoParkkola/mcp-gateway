@@ -140,15 +140,31 @@ impl HttpTransport {
                 };
                 // Discovery, before any login: a restart or stop ends it, and
                 // so does the start's deadline.
-                tokio::select! {
-                    biased;
-                    () = gate.revoked_since(since) => return Err(cancelled()),
-                    () = crate::oauth::login_gate::past(Some(deadline)) => return Err(timed_out()),
-                    initialized = oauth.initialize() => initialized?,
-                }
+                let ended = |end| match end {
+                    StageEnd::Revoked => cancelled(),
+                    StageEnd::PastDeadline => timed_out(),
+                };
+                bounded(&gate, since, deadline, oauth.initialize())
+                    .await
+                    .map_err(&ended)??;
 
                 // If we don't have a valid token, trigger authorization flow
                 if !oauth.has_valid_token() {
+                    // A lapsed grant that refreshes needs nobody, so the start refreshes it before any login,
+                    // bounded like discovery.
+                    let refreshed = bounded(&gate, since, deadline, oauth.refresh_before_login())
+                        .await
+                        .map_err(&ended)?;
+                    if let Some(refreshed) = refreshed {
+                        refreshed?;
+                        #[cfg(test)]
+                        crate::transport::start_hook::after_refresh(&base_url_for_task).await;
+                        // A stop or restart that landed as the refresh answered refuses this start.
+                        if gate.is_revoked(since) {
+                            return Err(cancelled());
+                        }
+                        return Ok(oauth.backend_name().to_string());
+                    }
                     // Computed before the macro, so its head line holds no call (MIK-7725).
                     let url = sanitize_url_for_diagnostics(&base_url_for_task);
                     if interactive {
@@ -698,6 +714,30 @@ fn refused_as_wrong_transport(error: &Error) -> Option<u16> {
         .ok()?;
     ((400..500).contains(&status) && !matches!(status, 401 | 403 | 407 | 408 | 429))
         .then_some(status)
+}
+
+/// How a start's pre-login stage was cut short.
+enum StageEnd {
+    /// A restart or stop since the start set out.
+    Revoked,
+    /// The start's deadline passed.
+    PastDeadline,
+}
+
+/// Run one pre-login stage of a start (discovery, the refresh) until it answers, unless a restart or stop since
+/// `since`, or the start's `deadline`, ends it first. Every such stage stops on the same two signals.
+async fn bounded<T>(
+    gate: &crate::oauth::login_gate::LoginGate,
+    since: u64,
+    deadline: tokio::time::Instant,
+    stage: impl std::future::Future<Output = T>,
+) -> std::result::Result<T, StageEnd> {
+    tokio::select! {
+        biased;
+        () = gate.revoked_since(since) => Err(StageEnd::Revoked),
+        () = crate::oauth::login_gate::past(Some(deadline)) => Err(StageEnd::PastDeadline),
+        answered = stage => Ok(answered),
+    }
 }
 
 #[cfg(tp2)]

@@ -84,6 +84,16 @@ pub(super) fn gap_before_attempt(
     gap.min(policy.max_gap)
 }
 
+/// What a warm start logs, once, for a backend that is waiting on an OAuth sign-in. Nobody is present to finish a
+/// login during a warm start, so it begins none and tells the operator where one starts.
+pub(super) fn log_sign_in_needed(name: &str) {
+    warn!(
+        backend = %name,
+        "Warm start needs an OAuth sign-in for this backend; no login was started. To sign in, use the Servers \
+         screen in the dashboard, or have an MCP client call one of this backend's tools, which opens the login"
+    );
+}
+
 /// Whether an error can mean "this backend is not ready yet".
 ///
 /// Deliberately enumerated rather than delegated to `chains::retry_step`: that
