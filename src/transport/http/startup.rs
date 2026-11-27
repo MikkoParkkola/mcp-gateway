@@ -84,6 +84,11 @@ impl HttpTransport {
     /// # Errors
     ///
     /// As [`Self::connect`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the start task reads in order (client lock, discovery, refresh, login) over seven captured values; \
+                  split, each part would take all seven"
+    )]
     async fn connect_as(&self, call: &[(String, String)]) -> Result<()> {
         // Initialize OAuth client if configured
         if let Some(ref oauth_arc) = self.oauth_client {

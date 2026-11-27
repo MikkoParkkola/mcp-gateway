@@ -42,6 +42,9 @@ pub(crate) enum TokenEndpoint {
     /// Issues a refresh token with each access token; a `refresh_token` grant
     /// is refused with 400 `invalid_grant` (a revoked grant).
     RefreshRefused,
+    /// As `RefreshStalls`, counting each `refresh_token` grant as it arrives,
+    /// so a row can act once the refresh is in flight.
+    RefreshStallsCounted(&'static AtomicUsize),
 }
 
 /// An authorization server that issues a token good for `expires_in` seconds
@@ -153,6 +156,10 @@ async fn token_answer(
         (TokenEndpoint::RefreshStalls, "refresh_token") => {
             std::future::pending::<()>().await;
         }
+        (TokenEndpoint::RefreshStallsCounted(seen), "refresh_token") => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
         (TokenEndpoint::ExchangeStallsAfter(n, seen), "authorization_code")
             if seen.fetch_add(1, Ordering::SeqCst) >= n =>
         {
@@ -177,7 +184,10 @@ async fn token_answer(
     });
     if matches!(
         token,
-        TokenEndpoint::RefreshStalls | TokenEndpoint::Refreshes(_) | TokenEndpoint::RefreshRefused
+        TokenEndpoint::RefreshStalls
+            | TokenEndpoint::Refreshes(_)
+            | TokenEndpoint::RefreshRefused
+            | TokenEndpoint::RefreshStallsCounted(_)
     ) {
         issued["refresh_token"] = json!("login-window-refresh");
     }

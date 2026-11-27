@@ -324,14 +324,24 @@ fn boot2_a_failed_refresh_at_request_time_still_logs_in() {
     assert_eq!(browser.opens(), 2);
 }
 
+static B10_REFRESHES: AtomicUsize = AtomicUsize::new(0);
+
 /// B10: a stop while the start's refresh hangs ends the start: no login, no browser.
 #[test]
 fn boot2_a_stop_during_a_start_refresh_ends_it() {
     let rt = runtime();
-    let (backend, browser, _dir) = restarted_with_aged_token(&rt, TokenEndpoint::RefreshStalls);
+    let (backend, browser, _dir) =
+        restarted_with_aged_token(&rt, TokenEndpoint::RefreshStallsCounted(&B10_REFRESHES));
+    let before = B10_REFRESHES.load(Ordering::SeqCst);
     rt.block_on(async {
         let call = spawn_call(&backend);
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // The stop lands once the refresh is at the provider, which never answers it.
+        within("the start's refresh reaching the provider", async {
+            while B10_REFRESHES.load(Ordering::SeqCst) == before {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
         within("the stop", backend.stop()).await.expect("stopped");
         let answer = within("the tool call", call).await.expect("call task");
         assert!(

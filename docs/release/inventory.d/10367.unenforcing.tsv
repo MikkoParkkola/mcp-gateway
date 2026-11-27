@@ -1,0 +1,2 @@
+src/gateway/server/warmstart.rs	warm_until_cached	1	The warm start's retry loop (resolve the backend, skip a superseded instance, start it, list its tools), run by warm_start_until_cached inside the non-interactive scope; whether a start may log in is decided in the transport's start, not here.
+src/gateway/server/warmstart/retry.rs	log_sign_in_needed	1	Writes the warm start's one sign-in line for a backend waiting on a person; logging only.
