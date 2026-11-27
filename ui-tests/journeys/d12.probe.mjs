@@ -108,8 +108,8 @@ try {
   // An unreadable item exists only for a file already recorded as changed, so each waits for its changed item first.
   await present(gw, 'd12_syntax changed', capOf('capability_changed', 'd12_syntax'));
   await present(gw, 'd12_back changed', capOf('capability_changed', 'd12_back'));
-  await writeFile(caps.d12_syntax.path, (await edited('d12_syntax')).replace(/^sha256:.*$/m, 'sha256: not-a-pin'));
-  await writeFile(caps.d12_back.path, (await edited('d12_back')).replace(/^sha256:.*$/m, 'sha256: not-a-pin'));
+  await writeFile(caps.d12_syntax.path, (await edited('d12_syntax')).replace(/^sha256:.*$/m, 'sha256: [unclosed'));
+  await writeFile(caps.d12_back.path, (await edited('d12_back')).replace(/^sha256:.*$/m, 'sha256: [unclosed'));
 
   // The legs, each with the fix the detail names.
   await leg(gw, 'adopt by hand edit of gateway.yaml', (d) => d.kind === 'adopt' && JSON.stringify(d).includes('d12-hand'), async () => {
