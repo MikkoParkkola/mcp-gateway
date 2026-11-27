@@ -36,6 +36,12 @@ pub(crate) enum TokenEndpoint {
     /// The first `n` `authorization_code` grants answer at once; every later
     /// one never answers (a code exchange stalled after approval).
     ExchangeStallsAfter(usize, &'static AtomicUsize),
+    /// Issues a refresh token with each access token; a `refresh_token` grant,
+    /// counted, answers at once with the access token `login-window-refreshed`.
+    Refreshes(&'static AtomicUsize),
+    /// Issues a refresh token with each access token; a `refresh_token` grant
+    /// is refused with 400 `invalid_grant` (a revoked grant).
+    RefreshRefused,
 }
 
 /// An authorization server that issues a token good for `expires_in` seconds
@@ -132,11 +138,17 @@ pub(crate) async fn issuing_server_with(
 }
 
 /// The token endpoint's answer to one grant, as `token` says (MIK-8339).
-async fn token_answer(token: TokenEndpoint, expires_in: u64, body: String) -> axum::Json<Value> {
+async fn token_answer(
+    token: TokenEndpoint,
+    expires_in: u64,
+    body: String,
+) -> (axum::http::StatusCode, axum::Json<Value>) {
+    use axum::http::StatusCode;
     let grant = url::form_urlencoded::parse(body.as_bytes())
         .find(|(key, _)| key == "grant_type")
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default();
+    let mut access = "login-window-token";
     match (token, grant.as_str()) {
         (TokenEndpoint::RefreshStalls, "refresh_token") => {
             std::future::pending::<()>().await;
@@ -146,15 +158,28 @@ async fn token_answer(token: TokenEndpoint, expires_in: u64, body: String) -> ax
         {
             std::future::pending::<()>().await;
         }
+        (TokenEndpoint::Refreshes(seen), "refresh_token") => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            access = "login-window-refreshed";
+        }
+        (TokenEndpoint::RefreshRefused, "refresh_token") => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({"error": "invalid_grant"})),
+            );
+        }
         _ => {}
     }
     let mut issued = json!({
-        "access_token": "login-window-token",
+        "access_token": access,
         "token_type": "Bearer",
         "expires_in": expires_in,
     });
-    if matches!(token, TokenEndpoint::RefreshStalls) {
+    if matches!(
+        token,
+        TokenEndpoint::RefreshStalls | TokenEndpoint::Refreshes(_) | TokenEndpoint::RefreshRefused
+    ) {
         issued["refresh_token"] = json!("login-window-refresh");
     }
-    axum::Json(issued)
+    (StatusCode::OK, axum::Json(issued))
 }
