@@ -84,9 +84,11 @@ try {
   await mkdir(capDir, { recursive: true });
   const caps = {};
   for (const name of ['d12_pin', 'd12_restore', 'd12_perm', 'd12_syntax', 'd12_back']) caps[name] = await pinnedCapability(capDir, name, env);
+  // init writes `capabilities: directories: [capabilities]` (relative to the working directory); point it at ours.
   const config = await readFile(gw.configPath, 'utf8');
-  if (/^capabilities:/m.test(config)) throw new Error('stop and report: init already writes a capabilities block');
-  await appendFile(gw.configPath, `\ncapabilities:\n  directories:\n    - "${capDir}"\n`);
+  const capAnchor = /^capabilities:\n {2}directories:\n {4}- capabilities$/m;
+  if (!capAnchor.test(config)) throw new Error('stop and report: init\'s capabilities block is not the expected one');
+  await writeFile(gw.configPath, config.replace(capAnchor, `capabilities:\n  directories:\n    - "${capDir}"`));
   // Client config files: two servers to adopt, and one file the gateway may not read.
   const mcpDir = join(gw.home, '.config', 'mcp');
   await mkdir(mcpDir, { recursive: true });
