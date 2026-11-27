@@ -140,6 +140,12 @@ pub(super) const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the line precedes the login that runs under the client mutex; the lossy writer never waits",
     ),
     (
+        "src/transport/http/startup.rs",
+        "connect_as",
+        "debug!: OAuth required; this start begins no login",
+        "the non-interactive twin of the line above, under the same client mutex; the lossy writer never waits",
+    ),
+    (
         "src/transport/http/transport_impl.rs",
         "request_with_headers",
         "warn!: Backend session expired; re-initializing and retrying once",

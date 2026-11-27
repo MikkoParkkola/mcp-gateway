@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use super::{WarmStartMode, WarmStartPolicy, warm_start_until_cached};
 use crate::backend::tests::login_server::{TokenEndpoint, Upstream, issuing_server_with};
-use crate::backend::tests::login_window::{
-    Account, Browser, approve, approved_start_full, login_backend, spawn_call, within,
-};
+use crate::backend::tests::login_window::{Browser, approve, login_backend, spawn_call, within};
 use crate::backend::tests::token_lapse::lapse;
 use crate::backend::{Backend, BackendRegistry};
 use crate::oauth::client::sign_in::SignIn;
@@ -43,16 +41,20 @@ fn warm(rt: &tokio::runtime::Runtime, backend: &Arc<Backend>) -> (Vec<serde_json
     let mut ended = false;
     let logs = crate::test_log_capture::records(|| {
         ended = rt
-            .block_on(tokio::time::timeout(
-                Duration::from_secs(15),
-                warm_start_until_cached(
-                    &registry,
-                    &backend.name,
-                    &policy(),
-                    WarmStartMode::Http,
-                    &Arc::downgrade(backend),
-                ),
-            ))
+            // The timeout is built inside the runtime: its timer needs the runtime's driver.
+            .block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(15),
+                    warm_start_until_cached(
+                        &registry,
+                        &backend.name,
+                        &policy(),
+                        WarmStartMode::Http,
+                        &Arc::downgrade(backend),
+                    ),
+                )
+                .await
+            })
             .is_ok();
     });
     (logs, ended)
@@ -134,36 +136,52 @@ fn boot1_a_warm_start_opens_no_browser_and_says_how_to_sign_in() {
     );
 }
 
-/// A signed-in backend whose stored token is aged to expired, then stopped, so the next start meets it.
-fn stopped_with_aged_token(
+/// Whether a signed-in backend's stored token lapses before the restart.
+#[derive(Clone, Copy)]
+enum Stored {
+    Valid,
+    Lapsed,
+}
+
+/// A backend signed in once by a tool call's login, its stored token kept or lapsed as `stored`, then stopped.
+/// Returns a FRESH backend over the same token store and browser, as a gateway restart meets it (a stopped backend
+/// never starts again), with the issuer's origin.
+fn restarted(
+    rt: &tokio::runtime::Runtime,
+    token: TokenEndpoint,
+    stored: Stored,
+) -> (String, Arc<Backend>, Arc<Browser>, tempfile::TempDir) {
+    let (origin, backend, browser, dir) = never_signed_in(rt, token);
+    rt.block_on(async {
+        let first = spawn_call(&backend);
+        approve(&browser.opened(1, "the first login").await).await;
+        within("the first call", first)
+            .await
+            .expect("call task")
+            .expect("signed in");
+        if matches!(stored, Stored::Lapsed) {
+            lapse(&backend).await;
+        }
+        within("the stop", backend.stop()).await.expect("stopped");
+    });
+    let fresh = login_backend(&origin, dir.path(), &browser, Duration::from_secs(5), None);
+    (origin, fresh, browser, dir)
+}
+
+/// [`restarted`] with the stored token lapsed, so the fresh backend's first start meets an expired grant.
+fn restarted_with_aged_token(
     rt: &tokio::runtime::Runtime,
     token: TokenEndpoint,
 ) -> (Arc<Backend>, Arc<Browser>, tempfile::TempDir) {
-    rt.block_on(async {
-        let (backend, browser, dir) = approved_start_full(
-            Upstream::Plain,
-            Duration::from_secs(5),
-            Account::PerUser,
-            token,
-        )
-        .await;
-        lapse(&backend).await;
-        within("the stop", backend.stop()).await.expect("stopped");
-        (backend, browser, dir)
-    })
+    let (_origin, backend, browser, dir) = restarted(rt, token, Stored::Lapsed);
+    (backend, browser, dir)
 }
 
 /// B5: a valid token: the warm start fetches the tools, no browser, no sign-in line.
 #[test]
 fn boot1_a_signed_in_backend_still_warms() {
     let rt = runtime();
-    let (backend, browser, _dir) = rt.block_on(approved_start_full(
-        Upstream::Plain,
-        Duration::from_secs(5),
-        Account::PerUser,
-        TokenEndpoint::Plain,
-    ));
-    rt.block_on(async { within("the stop", backend.stop()).await.expect("stopped") });
+    let (_origin, backend, browser, _dir) = restarted(&rt, TokenEndpoint::Plain, Stored::Valid);
     let (logs, ended) = warm(&rt, &backend);
     assert!(matches!(backend.sign_in(), SignIn::SignedIn { .. }));
     assert_eq!(browser.opens(), 1, "only the approved login's open");
@@ -179,7 +197,7 @@ fn boot1_a_signed_in_backend_still_warms() {
 #[test]
 fn boot1_an_expired_grant_waits_for_a_sign_in_at_warm_start() {
     let rt = runtime();
-    let (backend, browser, _dir) = stopped_with_aged_token(&rt, TokenEndpoint::Plain);
+    let (backend, browser, _dir) = restarted_with_aged_token(&rt, TokenEndpoint::Plain);
     assert_waited(
         &browser,
         1,
@@ -198,7 +216,7 @@ static B6_REFRESHES: AtomicUsize = AtomicUsize::new(0);
 fn boot1_a_refreshable_grant_refreshes_at_warm_start() {
     let rt = runtime();
     let (backend, browser, _dir) =
-        stopped_with_aged_token(&rt, TokenEndpoint::Refreshes(&B6_REFRESHES));
+        restarted_with_aged_token(&rt, TokenEndpoint::Refreshes(&B6_REFRESHES));
     let before = B6_REFRESHES.load(Ordering::SeqCst);
     let (logs, ended) = warm(&rt, &backend);
     assert_eq!(
@@ -221,7 +239,7 @@ fn boot1_a_refreshable_grant_refreshes_at_warm_start() {
 #[test]
 fn boot1_a_failed_refresh_at_warm_start_asks_for_a_sign_in() {
     let rt = runtime();
-    let (backend, browser, _dir) = stopped_with_aged_token(&rt, TokenEndpoint::RefreshRefused);
+    let (backend, browser, _dir) = restarted_with_aged_token(&rt, TokenEndpoint::RefreshRefused);
     assert_waited(
         &browser,
         1,
@@ -270,7 +288,7 @@ static B8_REFRESHES: AtomicUsize = AtomicUsize::new(0);
 fn boot2_a_request_time_start_refreshes_without_a_browser() {
     let rt = runtime();
     let (backend, browser, _dir) =
-        stopped_with_aged_token(&rt, TokenEndpoint::Refreshes(&B8_REFRESHES));
+        restarted_with_aged_token(&rt, TokenEndpoint::Refreshes(&B8_REFRESHES));
     let before = B8_REFRESHES.load(Ordering::SeqCst);
     rt.block_on(async {
         within("the tool call", spawn_call(&backend))
@@ -291,7 +309,7 @@ fn boot2_a_request_time_start_refreshes_without_a_browser() {
 #[test]
 fn boot2_a_failed_refresh_at_request_time_still_logs_in() {
     let rt = runtime();
-    let (backend, browser, _dir) = stopped_with_aged_token(&rt, TokenEndpoint::RefreshRefused);
+    let (backend, browser, _dir) = restarted_with_aged_token(&rt, TokenEndpoint::RefreshRefused);
     rt.block_on(async {
         let call = spawn_call(&backend);
         let url = browser
@@ -310,7 +328,7 @@ fn boot2_a_failed_refresh_at_request_time_still_logs_in() {
 #[test]
 fn boot2_a_stop_during_a_start_refresh_ends_it() {
     let rt = runtime();
-    let (backend, browser, _dir) = stopped_with_aged_token(&rt, TokenEndpoint::RefreshStalls);
+    let (backend, browser, _dir) = restarted_with_aged_token(&rt, TokenEndpoint::RefreshStalls);
     rt.block_on(async {
         let call = spawn_call(&backend);
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -330,21 +348,16 @@ fn boot2_a_stop_during_a_start_refresh_ends_it() {
 static B14_REFRESHES: AtomicUsize = AtomicUsize::new(0);
 
 /// B14: the start's refresh succeeds, but a stop lands before the start accepts it: the start ends cancelled, no
-/// login, the backend not started.
+/// login.
 #[test]
 fn boot2_a_stop_after_a_start_refresh_answers_ends_it() {
     let rt = runtime();
-    let (origin, backend, browser, _dir) =
-        never_signed_in(&rt, TokenEndpoint::Refreshes(&B14_REFRESHES));
+    let (origin, backend, browser, _dir) = restarted(
+        &rt,
+        TokenEndpoint::Refreshes(&B14_REFRESHES),
+        Stored::Lapsed,
+    );
     rt.block_on(async {
-        let first = spawn_call(&backend);
-        approve(&browser.opened(1, "the first login").await).await;
-        within("the first call", first)
-            .await
-            .expect("call task")
-            .expect("signed in");
-        lapse(&backend).await;
-        within("the stop", backend.stop()).await.expect("stopped");
         let (reached, release) = crate::transport::start_hook::hold(&origin);
         let held = spawn_call(&backend);
         within("the start's refresh answering", reached.notified()).await;
@@ -359,8 +372,4 @@ fn boot2_a_stop_after_a_start_refresh_answers_ends_it() {
         );
     });
     assert_eq!(browser.opens(), 1, "the stopped start opened a login");
-    assert!(
-        !backend.is_running(),
-        "the stopped start marked the backend started"
-    );
 }

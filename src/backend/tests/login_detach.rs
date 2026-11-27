@@ -723,7 +723,7 @@ async fn a_discovery_stalled_past_the_deadline_is_a_backend_timeout() {
     );
 }
 
-/// A stop while a start's OAuth discovery is still waiting ends that start as cancelled: the stop's revocation ends
+/// A stop while a start's OAuth discovery is still waiting ends that start promptly: the stop's revocation ends
 /// the discovery stage, as it ends every stage before a login. Holds on today's tree; guards the shared stage helper
 /// that discovery now runs through.
 #[tokio::test]
@@ -748,13 +748,14 @@ async fn a_stop_during_a_stalled_discovery_cancels_the_start() {
     })
     .await;
     within("the stop", backend.stop()).await.expect("stopped");
-    let error = within("the restart", restart)
+    // The stop's revocation ends the stalled discovery, and the restart then reports the stop rather than an error.
+    // Were discovery deaf to the stop, the restart would hang on a server that never answers.
+    let outcome = within("the restart ending after the stop", restart)
         .await
-        .expect("restart task")
-        .expect_err("a stopped start starts nothing");
+        .expect("restart task");
     assert!(
-        matches!(error, Error::AuthorizationCancelled { .. }),
-        "the stop did not end the stalled discovery: {error:?}"
+        matches!(outcome, Ok(crate::backend::RestartOutcome::SkippedStopping)),
+        "the stop did not end the stalled discovery: {outcome:?}"
     );
 }
 

@@ -112,16 +112,21 @@ async fn lapsed_with_a_hung_refresh(dir: &std::path::Path) -> OAuthClient {
 }
 
 /// B11: the start's refresh never answers: the start ends at its own deadline (600 s from setting out) with the
-/// start's timeout outcome, and no browser.
+/// start's timeout outcome, and no browser. In production the refresh request's own timeout ends it first, so the
+/// deadline arm is a backstop; one jump past the deadline makes both due, and the row proves the deadline wins.
 #[tokio::test]
 async fn b11_a_hung_refresh_at_a_start_ends_at_its_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let (transport, opened) = start_of(lapsed_with_a_hung_refresh(dir.path()).await);
     let start = tokio::spawn(async move { transport.connect().await });
-    // As in B13: real time for discovery on loopback, then paused time carries the start to its deadline.
+    // Real time for discovery on loopback and the refresh to go out; then the refresh waits on a server that
+    // never answers, so no I/O can race the jump.
     tokio::time::sleep(Duration::from_secs(1)).await;
     tokio::time::pause();
-    let outcome = tokio::time::timeout(Duration::from_secs(700), start).await;
+    tokio::time::advance(crate::oauth::login_gate::DETACHED_DEADLINE + Duration::from_secs(1))
+        .await;
+    tokio::time::resume();
+    let outcome = tokio::time::timeout(Duration::from_secs(10), start).await;
     assert_eq!(opened.load(Ordering::SeqCst), 0, "the start opened a login");
     let error = outcome
         .expect("the start outlived its deadline")
