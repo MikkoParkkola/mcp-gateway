@@ -29,11 +29,16 @@ pub(crate) fn hold(origin: &str) -> (Arc<Notify>, Arc<Notify>) {
     (reached, release)
 }
 
-/// The pause itself: a start of a held backend (its URL begins with a held origin) says it arrived and waits.
+/// The pause itself: a start of a held backend (its URL is a held origin or one of its paths) says it arrived and
+/// waits. A bare prefix is not enough: origin `http://127.0.0.1:5000` must not hold port 50001's start.
 pub(crate) async fn after_refresh(base_url: &str) {
     let held = {
         let mut all = HELD.lock();
-        let at = all.iter().position(|h| base_url.starts_with(&h.origin));
+        let at = all.iter().position(|h| {
+            base_url
+                .strip_prefix(h.origin.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        });
         at.map(|i| all.remove(i))
     };
     if let Some(held) = held {

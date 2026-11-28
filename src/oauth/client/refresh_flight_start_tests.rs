@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::oauth::OAuthClient;
 use crate::oauth::client::destination::client_with_refused_refresh;
 use crate::oauth::client::refresh_flight::{
-    CREDENTIAL_LOCK_WAIT, hold_across_processes, is_credential_lock_busy,
+    CREDENTIAL_LOCK_WAIT, Flight, hold_across_processes, is_credential_lock_busy,
 };
 use crate::security::ssrf::is_ssrf_refusal;
 use crate::transport::HttpTransport;
@@ -67,10 +67,17 @@ async fn b13_a_busy_lock_at_a_start_ends_it_without_a_login() {
     .await
     .expect("the other process holds the lease");
     let (transport, opened) = start_of(client);
+    let flight = Flight::of(&token_path);
     let start = tokio::spawn(async move { transport.connect().await });
-    // ponytail: real time for the start's discovery on loopback, then paused time skips the 90 s lock wait; a
-    // discovery slower than 1 s fails this row loudly (the error is then not the busy one), never hides a bug.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Real time for the start's discovery on loopback, until its refresh holds the flight: from there to the lease
+    // wait nothing touches a socket, so paused time can skip the 90 s lock wait.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while flight.lock.try_lock().is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the start's refresh reached the credential lock");
     tokio::time::pause();
     let outcome = tokio::time::timeout(CREDENTIAL_LOCK_WAIT * 2, start).await;
     assert_eq!(opened.load(Ordering::SeqCst), 0, "the start opened a login");
