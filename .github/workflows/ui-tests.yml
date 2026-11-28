@@ -135,6 +135,8 @@ jobs:
       # the record of what the page shows. It reads the files and gates nothing.
       - name: Show the perf summaries on the run's summary page
         if: ${{ always() }}
+        # Reporting only: a failed write to the summary page must not fail the job.
+        continue-on-error: true
         run: |
           for f in test-results/perf/interaction/summary.json test-results/perf-summary.json; do
             {
