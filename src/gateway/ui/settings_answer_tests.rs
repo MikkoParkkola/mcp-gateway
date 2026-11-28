@@ -346,7 +346,7 @@ async fn vault_failed() {
 }
 
 /// SAVE.6 (S6b): an unopenable vault answers 500 and logs the word
-/// "vault_open", never what the opener said.
+/// `vault_open`, never what the opener said.
 #[test]
 fn s6b_a_vault_that_cannot_open_logs_its_word() {
     let scratch = tempfile::tempdir().expect("scratch dir");
