@@ -704,19 +704,21 @@ fn a_file_changed_since_it_was_loaded_is_not_spliced() {
 /// here. One backend only: `backends` is a hash map, and a map with one entry
 /// has no order to vary. The fixture was recorded with the default features,
 /// and two of them add config sections to the output (`cost_governance`,
-/// `security.firewall`), so the comparison runs only when both are on.
+/// `security.firewall`), so the comparison runs only when both are on. Each
+/// render is pinned first, as production's `render` pins before a full
+/// serialise, so the bytes are the ones a rewrite puts on disk.
 #[cfg(all(feature = "cost-governance", feature = "firewall"))]
 fn url_render_report() -> String {
+    use crate::config::presence::pinned_for_rewrite;
     let mut config = Config::default();
     let backend =
         crate::yaml::from_str("http_url: https://api.example.test/mcp\n").expect("backend");
     config.backends.insert("svc".to_owned(), backend);
-    let fresh = url_spelling::render(&config, None).expect("render a new file");
-    let aliased = url_spelling::render(
-        &config,
-        Some("backends:\n  svc:\n    http_url: https://api.example.test/mcp\n"),
-    )
-    .expect("render over a file that spells http_url");
+    let fresh =
+        url_spelling::render(&pinned_for_rewrite(&config, None), None).expect("render a new file");
+    let spelled = "backends:\n  svc:\n    http_url: https://api.example.test/mcp\n";
+    let aliased = url_spelling::render(&pinned_for_rewrite(&config, Some(spelled)), Some(spelled))
+        .expect("render over a file that spells http_url");
     format!("== fresh\n{fresh}== keeps-http_url\n{aliased}")
 }
 
