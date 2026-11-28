@@ -252,8 +252,15 @@ const WAIT_MS = 15_000;
 /** The built pages in the order the route nav lists them. */
 const ROUTE_ORDER = PAGES.map(([id]) => id).filter((id) => BUILT.includes(id));
 const nextBuilt = (id) => ROUTE_ORDER[(ROUTE_ORDER.indexOf(id) + 1) % ROUTE_ORDER.length];
-/** A page's first built tab: the first one with an end mark (the load checks the shell agrees). */
-const firstTab = (id) => ['status', 'actions', 'settings'].find((t) => endMark(id, t) !== null);
+/**
+ * A page's first built tab: the first one with an end mark (the load checks the shell agrees). A page with
+ * no mark is refused, never timed: a route to it would otherwise end on any new body, a wrong reading.
+ */
+function firstTab(id) {
+  const tab = ['status', 'actions', 'settings'].find((t) => endMark(id, t) !== null);
+  if (tab === undefined) throw new Error(`${id} has no tab with an end mark: add one to endMark before timing it`);
+  return tab;
+}
 
 function withTimeout(promise, ms, what) {
   let timer;
@@ -352,6 +359,7 @@ async function measureLoad(browser, id, profile, { prepare = async () => {}, lat
       const link = page.locator(`nav.route-nav a[data-page="${to}"]`);
       const sw = await timedSwitch(page, link, endMark(to, firstTab(to)), apiReads, afterClick.route);
       if (sw.notBuilt) throw new Error(`the route to ${to} drew the not-built state`);
+      if (sw.unmarked) throw new Error(`the route to ${to} ended on an unmarked body`);
       result.route = {
         ms: sw.ms, loading: sw.ms >= LOADING_MS, to, clickTs: sw.clickTs, end: sw.end, released: sw.released, controlVisible: sw.controlVisible,
       };
@@ -566,16 +574,22 @@ test('I7 the gate: at, under and missing values; a click with no entry reads 16 
 });
 
 test('I10 a body marked rendered before its answer is not an end; the shell starts no view transition', async ({ browser }) => {
-  const { latch, afterClick } = latchNth('/ui/api/tools', 2, 400);
+  // The Actions tab's tools read waits on this latch, opened only after the look below has run.
+  const held = gate();
+  let reads = 0;
+  const latch = (path) => (path === '/ui/api/tools' && (reads += 1) === 2 ? held.shut : null);
   let before = null;
   const look = async (page) => {
-    const at = afterClick(page);
-    // Just before the release: the Actions body is there and marked, its answer is not.
-    await new Promise((ok) => setTimeout(ok, 350));
+    const clicked = Date.now();
+    await new Promise((ok) => setTimeout(ok, 300));
     before = await page.evaluate((text) => ({
       marked: Boolean(document.querySelector('#content [data-rendered]')),
       shows: document.querySelector('#content').innerText.includes(text),
     }), endMark('tools', 'actions').text);
+    // The release comes after that look, 400 ms after the click or later.
+    await new Promise((ok) => setTimeout(ok, Math.max(0, 400 - (Date.now() - clicked))));
+    const at = await pageNow(page);
+    held.open();
     return at;
   };
   const load = await measureLoad(browser, 'tools', 'desktop', { latch, afterClick: { tab: look } });
@@ -671,6 +685,17 @@ test('I13 the summary says why a page has no tab reading', async ({ browser }) =
     expect(tab(id).loads).toBe(1);
     expect(Number.isFinite(tab(id).p75)).toBe(true);
   }
+  // The load bookkeeping the summary carries for each page: one load asked for, one measured, nothing failed.
+  for (const id of ['overview', 'activity', 'servers', 'tools', 'gateway', 'costs']) {
+    const { loadsAttempted, loadsMeasured, errors, incomplete } = summary[id].desktop;
+    expect({ id, loadsAttempted, loadsMeasured, errors, incomplete }).toEqual({ id, loadsAttempted: 1, loadsMeasured: 1, errors: [], incomplete: false });
+  }
+});
+
+test('I15 a page with no end mark is refused, never timed', () => {
+  // Access is a sidebar page with no mark here; a route to it would otherwise end on any new body.
+  expect(() => firstTab('access')).toThrow('access has no tab with an end mark');
+  expect(firstTab('gateway')).toBe('actions');
 });
 
 test('I14 a static tab ends on its control only once the control is visible, not while an ancestor hides it', async ({ page }) => {
