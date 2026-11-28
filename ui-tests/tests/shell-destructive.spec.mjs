@@ -7,7 +7,7 @@
 // The fixture's Gateway › Actions row calls ctx.confirm against
 // /ui/api/destroy-probe; a test shapes the call through window.__confirm.
 import { test, expect, blockingViolations } from './base.mjs';
-import { withFixturePages, shellReady, trackTimers, pendingFrom } from './shell.mjs';
+import { withFixturePages, shellReady, trackTimers, pendingFrom, shellModuleUrl } from './shell.mjs';
 
 const PROBE = '**/ui/api/destroy-probe';
 const dialog = (page) => page.locator('dialog.confirm');
@@ -257,6 +257,27 @@ test.describe('unconfirmed', () => {
       if (said) await expect(message(page)).toContainText(said);
     });
   }
+
+  // The parser itself, for every reader and not only this dialog: a flat bare code is the error's code
+  // and gives no sentence, at any status; a flat sentence is the sentence and gives no code.
+  test('D3i a flat code is a code and a flat sentence a sentence, at 404 and at 500', async ({ page }) => {
+    await open(page);
+    const url = await shellModuleUrl(page);
+    const answers = new Map();
+    await page.route('**/ui/api/words-probe-*', (r) => r.fulfill(answers.get(new URL(r.request().url()).pathname)));
+    const read = (status, json) => {
+      const path = `/ui/api/words-probe-${answers.size}`;
+      answers.set(path, { status, json });
+      return page.evaluate(async ([u, p]) => {
+        const { api } = await import(u);
+        try { await api(p); return null; } catch (err) { return { code: err.code, serverMessage: err.serverMessage }; }
+      }, [url, path]);
+    };
+    for (const status of [404, 500]) {
+      expect(await read(status, { error: 'no_such_thing' }), `a flat code at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: null });
+      expect(await read(status, { error: 'Nothing is there.' }), `a flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'Nothing is there.' });
+    }
+  });
 });
 
 test.describe('done', () => {
