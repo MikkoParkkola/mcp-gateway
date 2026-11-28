@@ -436,3 +436,46 @@ fn boot2_a_stop_after_a_start_refresh_answers_ends_it() {
     });
     assert_eq!(browser.opens(), 1, "the stopped start opened a login");
 }
+
+static B16_REFRESHES: AtomicUsize = AtomicUsize::new(0);
+
+/// B16: as B14, but a restart lands instead of a stop. A restart moves the gate's cancel epoch without shutting the
+/// backend down, so nothing else refuses the superseded start: only the start's own check after its refresh does,
+/// and the held call ends in an error rather than with a superseded start's token.
+#[test]
+fn boot2_a_restart_after_a_start_refresh_answers_ends_it() {
+    let rt = runtime();
+    let (origin, backend, browser, _dir) = restarted(
+        &rt,
+        TokenEndpoint::Refreshes(&B16_REFRESHES),
+        Stored::Lapsed,
+    );
+    rt.block_on(async {
+        let (reached, release) = crate::transport::start_hook::hold(&origin);
+        let held = spawn_call(&backend);
+        within("the start's refresh answering", reached.notified()).await;
+        // The restart moves the epoch at once, then queues on the start lock the held start owns.
+        let epoch = backend.login_gate.epoch();
+        let restart = {
+            let backend = Arc::clone(&backend);
+            tokio::spawn(async move { backend.force_restart().await })
+        };
+        within("the restart's cancel landing", async {
+            while backend.login_gate.epoch() == epoch {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        release.notify_one();
+        let answer = within("the held call", held).await.expect("call task");
+        assert!(
+            answer.is_err(),
+            "the start accepted a refresh after a restart: {answer:?}"
+        );
+        within("the restart", restart)
+            .await
+            .expect("restart task")
+            .expect("the restart rebuilds");
+    });
+    assert_eq!(browser.opens(), 1, "the superseded start opened a login");
+}
