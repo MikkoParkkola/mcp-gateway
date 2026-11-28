@@ -283,7 +283,9 @@ async fn r11_alert_rules_that_do_not_parse_never_echo_the_file() {
         "    - at_percent: \"{CANARY}\"\n      action: block\n"
     ))));
     let (status, body) = read(&route).await;
-    assert_ne!(status, StatusCode::OK, "{body}");
+    // The loader's own refusal (settings.rs answer: Invalid), not a missing route or a crash.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "invalid", "{body}");
     assert!(
         !body.to_string().contains(CANARY),
         "the refusal repeats the file: {body}"

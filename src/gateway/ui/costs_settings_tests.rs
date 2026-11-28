@@ -137,6 +137,14 @@ fn r8_the_warning_threshold_after_each_save_shape() {
     assert_eq!(threshold(Some(vec![rule(50, Log)]), Notify), 100.0);
     // An empty list is the append shape (r2): its new rule at 100 % notifies.
     assert_eq!(threshold(Some(vec![]), Notify), 100.0);
+    // Several Notify rules out of order: the lowest, not the first, is the threshold.
+    assert_eq!(
+        threshold(
+            Some(vec![rule(100, Notify), rule(60, Notify), rule(80, Notify)]),
+            Notify
+        ),
+        60.0
+    );
     // A Notify rule below 80 is the threshold, whatever the limit's rule becomes.
     assert_eq!(
         threshold(Some(vec![rule(60, Notify), rule(100, Block)]), Block),
