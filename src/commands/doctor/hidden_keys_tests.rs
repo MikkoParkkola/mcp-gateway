@@ -497,7 +497,7 @@ fn doctor_names_an_explicit_feature_switch() {
     let cases = [
         (
             "control_plane:\n  export:\n    enabled: false\n",
-            "control_plane.export.enabled",
+            "control_plane.export.is_enabled()",
         ),
         (
             "cost_governance:\n  enabled: false\n",

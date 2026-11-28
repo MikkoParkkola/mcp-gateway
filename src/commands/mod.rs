@@ -785,14 +785,17 @@ mod admin_credential_tests {
             let config =
                 mcp_gateway::config::Config::load(Some(&path)).expect("init's config loads");
             assert!(
-                !config.control_plane.export.enabled,
+                !config.control_plane.export.is_enabled(),
                 "{profile}: export is on"
             );
-            assert!(!config.events.enabled, "{profile}: events are on");
-            assert!(!config.playbooks.enabled, "{profile}: playbooks are on");
+            assert!(!config.events.is_enabled(), "{profile}: events are on");
+            assert!(
+                !config.playbooks.is_enabled(),
+                "{profile}: playbooks are on"
+            );
             #[cfg(feature = "cost-governance")]
             assert!(
-                !config.cost_governance.enabled,
+                !config.cost_governance.is_enabled(),
                 "{profile}: cost governance is on"
             );
         }

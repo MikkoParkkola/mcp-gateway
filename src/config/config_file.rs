@@ -149,9 +149,9 @@ impl super::Config {
             path: PathBuf::from("gateway.yaml"),
             text: text.to_owned(),
         };
-        figment::Figment::from(file)
-            .extract()
-            .map_err(super::load_error::from_figment)
+        let tree = figment::Figment::from(file);
+        let config: Self = tree.extract().map_err(super::load_error::from_figment)?;
+        Ok(config)
     }
 }
 

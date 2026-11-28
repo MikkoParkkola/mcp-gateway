@@ -88,10 +88,11 @@ fn ceiling_meta_mcp() -> MetaMcp {
     .with_profile_registry(one_profile());
     #[cfg(feature = "cost-governance")]
     {
-        let cfg = mcp_gateway::cost_accounting::config::CostGovernanceConfig {
-            enabled: true,
-            ..Default::default()
-        };
+        // Through serde: the config's presence bit is crate-private, so a
+        // struct literal cannot be built from outside the crate.
+        let cfg: mcp_gateway::cost_accounting::config::CostGovernanceConfig =
+            serde_json::from_value(serde_json::json!({"enabled": true}))
+                .expect("a governance config");
         let registry = Arc::new(mcp_gateway::cost_accounting::registry::CostRegistry::new(
             &cfg,
         ));

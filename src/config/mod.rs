@@ -38,6 +38,7 @@ pub(crate) mod log_once;
 mod meta_mcp_config;
 mod pattern_grammar;
 mod per_user_headers_posture;
+pub(crate) mod presence;
 mod record_key;
 pub(crate) use record_key::publish_new_file;
 mod remote_provenance_posture;

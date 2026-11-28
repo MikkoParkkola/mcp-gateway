@@ -290,7 +290,7 @@ impl Gateway {
     /// `run.rs` unchanged).
     pub(super) fn load_playbooks(&self, meta_mcp: &MetaMcp) {
         // Load playbooks if enabled
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = PlaybookEngine::new();
             let mut total_playbooks = 0;
             for dir in &self.config.playbooks.directories {

@@ -344,8 +344,15 @@ pub fn default_cursor_path(log_path: &Path) -> PathBuf {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportConfig {
-    /// Enable the background export task.
-    pub enabled: bool,
+    /// Enable the background export task, `Some` exactly when the file or the
+    /// environment spells it; `None` lets the configuration decide
+    /// ([`Self::is_enabled`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Whether a `sink_path` is configured (the loader sets it from its
+    /// presence table); never read from or written to a file.
+    #[serde(skip)]
+    pub(crate) present: bool,
     /// Destination NDJSON file the sink appends forwarded entries to (the SIEM
     /// agent tails this). One JSON object per line. This is the core sink; an
     /// OTel/HTTP sink is a separate enterprise follow-up.
@@ -360,11 +367,21 @@ pub struct ExportConfig {
 impl Default for ExportConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: None,
+            present: false,
             sink_path: "~/.mcp-gateway/export/siem.ndjson".to_string(),
             poll_interval_secs: 15,
             max_batch: LogExporter::DEFAULT_MAX_BATCH,
         }
+    }
+}
+
+impl ExportConfig {
+    /// Whether the export runs: an explicit switch wins, else the
+    /// configuration's presence decides (surface-4.0 AUTO).
+    #[must_use]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(self.present)
     }
 }
 

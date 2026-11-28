@@ -17,8 +17,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CostGovernanceConfig {
-    /// Master enable switch.  When `false`, all checks are bypassed.
-    pub enabled: bool,
+    /// Master switch, `Some` exactly when the file or the environment spells
+    /// it; `None` lets the configuration decide ([`Self::is_enabled`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Whether budgets or tool costs are configured (the loader sets it from
+    /// its presence table); never read from or written to a file.
+    #[serde(skip)]
+    pub(crate) present: bool,
     /// Global and scoped budget limits.
     pub budgets: BudgetLimits,
     /// Alert thresholds and actions (sorted by `at_percent` ascending on load).
@@ -40,7 +46,8 @@ pub struct CostGovernanceConfig {
 impl Default for CostGovernanceConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: None,
+            present: false,
             budgets: BudgetLimits::default(),
             alerts: vec![
                 AlertRule {
@@ -60,6 +67,16 @@ impl Default for CostGovernanceConfig {
             default_cost: 0.0,
             alternatives: None,
         }
+    }
+}
+
+#[cfg(feature = "cost-governance")]
+impl CostGovernanceConfig {
+    /// Whether governance runs: an explicit switch wins, else the
+    /// configuration's presence decides (surface-4.0 AUTO).
+    #[must_use]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(self.present)
     }
 }
 
@@ -158,7 +175,7 @@ mod tests {
     #[test]
     fn serde_roundtrip() {
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             budgets: BudgetLimits {
                 daily: Some(10.0),
                 ..BudgetLimits::default()

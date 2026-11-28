@@ -23,7 +23,7 @@ pub(super) const KEY: &str = "k-budget";
 /// budgets `budgets` sets.
 pub(super) fn governance(budgets: impl FnOnce(&mut CostGovernanceConfig)) -> CostGovernanceConfig {
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);

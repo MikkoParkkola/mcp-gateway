@@ -285,7 +285,7 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
 /// across that line must still report.
 #[cfg(feature = "cost-governance")]
 fn cost_governance_differs(running: &Config, wanted: &Config) -> bool {
-    let live_budgets = running.cost_governance.enabled && wanted.cost_governance.enabled;
+    let live_budgets = running.cost_governance.is_enabled() && wanted.cost_governance.is_enabled();
     let view = |config: &Config| {
         let mut governance = config.cost_governance.clone();
         if live_budgets {

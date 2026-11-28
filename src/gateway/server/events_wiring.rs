@@ -38,13 +38,13 @@ pub(super) fn install(
             Arc::new(move |name: &str| meta.upgrade().is_some_and(|m| m.configured_server(name)))
         },
     };
-    if !(config.events.enabled && config.events.sources.operational) {
+    if !(config.events.is_enabled() && config.events.sources.operational) {
         crate::events::install_marker_observers(&meta_mcp.kill_switch(), registry, markers.clone());
     }
     if config.webhooks.enabled {
         meta_mcp.set_webhook_registry(Arc::clone(webhooks));
     }
-    if !config.events.enabled {
+    if !config.events.is_enabled() {
         return Ok(());
     }
     let store_dir = expand_home_path(&config.events.store_dir);

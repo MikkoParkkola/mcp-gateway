@@ -457,7 +457,7 @@ fn budgeted(
     let _ = registry.register(backend);
 
     let mut cost_config = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         budgets: BudgetLimits {
             daily: None,
             per_tool: [("book".to_string(), limit)].into_iter().collect(),
