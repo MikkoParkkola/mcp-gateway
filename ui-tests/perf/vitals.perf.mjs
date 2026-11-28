@@ -349,6 +349,38 @@ test('the moved profile helpers send, write and fold exactly what they did befor
   // The ranks the rows report: p50 index ceil(0.5n)-1, p75 index ceil(0.75n)-1.
   expect(spread([5, 1, 4, 2, 3])).toEqual({ loads: 5, p50: 3, p75: 4, max: 5 });
   expect(spread([])).toEqual({ loads: 0, p50: null, p75: null, max: null });
+  // A folder given without its trailing slash still gets the row file inside it.
+  const bare = mkdtempSync(`${tmpdir()}/perf-move-bare-`);
+  writeRow(bare, row('tools', 'phone', 1));
+  expect(readRows(bare).map((r) => `${r.page}-${r.profile}`)).toEqual(['tools-phone']);
+  // The cold-context options, as the pre-move code built them.
+  const baseURL = test.info().project.use.baseURL;
+  expect(loadContextOptions('desktop')).toEqual({ baseURL, viewport: { width: 1440, height: 900 } });
+  expect(loadContextOptions('phone')).toEqual({ baseURL, viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75, isMobile: true });
+  // The fixture answers signedOut and signedIn route, and what each fulfills, as the pre-move code sent them.
+  const routed = [];
+  const routes = { route: async (pattern, handler) => routed.push({ pattern, handler }) };
+  const answer = async (i) => {
+    let got = null;
+    await routed[i].handler({ fulfill: async (reply) => { got = reply; } });
+    return got;
+  };
+  await signedOut(routes);
+  await signedIn(routes, 'tools');
+  await signedIn(routes, 'overview');
+  expect(routed.map((r) => r.pattern)).toEqual(['**/ui/api/status', '**/ui/api/status', '**/ui/api/tools**', '**/ui/api/status']);
+  expect(await answer(0)).toEqual({ contentType: 'application/json', body: '{"version":"4.0.0","auth":{"enabled":true,"signed_in":false,"admin":false}}' });
+  expect(await answer(1)).toEqual({ contentType: 'application/json', body: '{"auth":{"enabled":true,"signed_in":true,"admin":true}}' });
+  const tools = JSON.parse((await answer(2)).body);
+  expect([tools.total, tools.tools.length, tools.tools[0].name, tools.tools.at(-1).name]).toEqual([40, 40, 'j_alpha_tool', 'a_delta_tool']);
+  expect(Object.keys(tools.tools[0].schema.properties)).toHaveLength(120);
+  // On phone the answer waits its Fast 4G transfer time first.
+  const slow = [];
+  await signedOut({ route: async (pattern, handler) => slow.push(handler) }, { profile: 'phone' });
+  const started = Date.now();
+  await slow[0]({ fulfill: async () => {} });
+  const body = '{"version":"4.0.0","auth":{"enabled":true,"signed_in":false,"admin":false}}';
+  expect(Date.now() - started).toBeGreaterThanOrEqual(Math.floor(fast4gTransferMs(Buffer.byteLength(body))));
 });
 
 test('tools status held 3s reports lcp over 2500', async ({ page }) => {

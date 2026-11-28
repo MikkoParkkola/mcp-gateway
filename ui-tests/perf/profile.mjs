@@ -6,6 +6,7 @@
 // row reports, and the row files a run leaves for its summary. Moved here from
 // vitals.perf.mjs so the interaction rows measure under the same profiles.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from '../tests/base.mjs';
 
@@ -139,10 +140,10 @@ export async function signedIn(page, id, { holdMs = 0, profile = 'desktop' } = {
   }
 }
 
-/** One (page, profile) result, as `<dir><page>-<profile>.json`, one JSON line. */
+/** One (page, profile) result, as `<dir>/<page>-<profile>.json`, one JSON line. */
 export function writeRow(dir, result) {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(`${dir}${result.page}-${result.profile}.json`, `${JSON.stringify(result)}\n`);
+  writeFileSync(join(dir, `${result.page}-${result.profile}.json`), `${JSON.stringify(result)}\n`);
 }
 
 /**
@@ -157,5 +158,5 @@ export function readRows(dir) {
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
-  return names.sort().map((name) => JSON.parse(readFileSync(`${dir}${name}`, 'utf8')));
+  return names.sort().map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')));
 }
