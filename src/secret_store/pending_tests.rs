@@ -238,9 +238,10 @@ fn a_two_phase_save_and_a_secret_only_save_both_complete_under_contention() {
     // Reload, then the config sidecar, then the vault: the global order.
     let reload = std::sync::Mutex::new(());
     let reload_held = reload.lock().unwrap();
+    // One attempt: the test's own fresh config is locked by nothing else yet.
     let sidecar = crate::config_persistence::lock::lock_config_blocking(
         &config,
-        Instant::now() + LOCK_WAIT,
+        Instant::now(),
         |_| {},
     )
     .expect("config lock");
