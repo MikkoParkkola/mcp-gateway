@@ -91,7 +91,23 @@ quietly. And, for MIK-8360 (none is lexical; the fix pattern follows each):
   (a child process, a pipe, a socket): while that I/O stalls the runtime
   advances virtual time, so load can still move the measured span. Which
   awaits are real I/O needs types, so the paused-clock exemption stands; bound
-  such a row on the event or deadline observed as fired, or on a hang guard.
+  such a row on the event or deadline observed as fired, or on a hang guard;
+- for the deadline rule (below): a deadline reassigned after its `let mut`, a
+  deadline held in a struct field, one built two lets up, or one a helper
+  builds from a Duration parameter; a success told by a `match` or `if let Err`
+  arm, a variant compare, a bool bound first (`let ok = r.is_ok()`), or a
+  result returned to the caller; a comparison helper over a fixed instant;
+  and a failure-asserted deadline on a call other than `timeout()`, which a
+  fast quiet machine can fail before the call waits.
+
+A deadline handed to a call whose success the test asserts is
+judged too: `lock(p, Instant::now() + W).expect(..)`, or a `let` of that
+deadline visible at the call, with the result chained into `.expect`,
+`.unwrap` or `?`, or asserted `is_ok` or as a bool. W under 5 s, or
+unresolvable, fails in every mode; in new code W under 10 s fails when a line
+of the deadline, the call or the assertion changed, unless a tag or an oracle
+exempts that part. A paused clock exempts only a `tokio::time::Instant`
+deadline. The rule lives in check_timing_asserts_deadline.py.
 
 The allowlist is shrink-only: with `--base <ref>` a row absent from the list
 at `ref` fails. The comparison is skipped only when `ref` has no list.
