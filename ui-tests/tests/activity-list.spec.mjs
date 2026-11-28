@@ -10,7 +10,8 @@
 //       activity frames sent on the fixture server's held stream.
 import { isDeepStrictEqual } from 'node:util';
 import { test, expect, blockingViolations, WIDTHS } from './base.mjs';
-import { shellReady, heldStream, frame, countListeners, aborted } from './shell.mjs';
+import { countListeners } from './shell.mjs';
+import { AT, CONTROL, LOAD_MORE, callRow, rowsOf, textOf, activityFrame, resetFrame, screenFor, pickOutcome } from './activity-harness.mjs';
 import { served } from './copy-check.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -608,18 +609,14 @@ test.describe('LC list core', () => {
 
 // ---------------------------------------------------------------- LE: browser
 
-const AT = Date.parse('2026-11-15T12:00:00Z');
 /** Epoch ms as the list query writes it: UTC to the second. */
 const utc = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-const HELLO = frame('hello', { kinds: ['status', 'reload', 'activity', 'config'], head: 'b1.s1.r1' });
 const STALE_TEXT = 'The newest calls could not be read.';
-const CONTROL = 'Newer activity · show';
 const NEWER_SAID = 'Newer activity is waiting above the list.';
 const MORE_FAILED = 'More calls could not be read.';
 const UNAVAILABLE = 'Activity is unavailable';
 const NOT_FINAL = 'delivery not yet recorded';
 // The slot's faces and what it says (the frozen spec's words).
-const LOAD_MORE = 'Load more';
 const KEEP_LOOKING = 'Keep looking';
 const READING = 'Reading more…';
 const NONE_YET = 'No matching call in the part of the log searched so far.';
@@ -631,27 +628,6 @@ const SAY_NO_MORE = 'No more matching calls.';
 /** A list answer that stopped short of the end of the log, with a cursor to keep looking. */
 const stopped = (rows, next = 'c2') => ({ rows, next_cursor: next, scan_exhausted: true });
 
-/** A call row as the list answers it. Every row of a page has its own tool, so its text is its own. */
-function callRow(tool, extra = {}) {
-  return {
-    id: `id-${tool}`,
-    kind: 'call',
-    timestamp: '2026-11-15T08:00:00Z',
-    outcome: 'ok',
-    who: { credential_kind: 'api_key', account: 'ops' },
-    server: 'docs',
-    tool,
-    ...extra,
-  };
-}
-/** `n` rows for page `p` of a query tagged `q`. */
-const rowsOf = (q, p, n = 2) => Array.from({ length: n }, (_, i) => callRow(`${q}.p${p}.r${i}`));
-/** The text a row link shows for a row (the page runs in UTC). */
-const textOf = (row) => `08:00:00 ops ${row.tool} ok`;
-let frameId = 1;
-const activityFrame = (row) => frame('activity', row, `b1.s1.r${(frameId += 1)}`);
-/** A live-stream reset frame; its data names the log that was reset, or nothing. */
-const resetFrame = (kind) => frame('reset', kind === undefined ? {} : { kind }, `b1.s1.r${(frameId += 1)}`);
 
 /**
  * Count the stream events the shell hands the page, by kind, so a row knows a
@@ -671,135 +647,6 @@ const seen = (page, kind, n, what) => expect.poll(() => page.evaluate((k) => win
   message: `${what}: ${kind} events received`,
   timeout: 5_000,
 }).toBe(n);
-
-/**
- * The Activity screen with every list request held until the row answers it.
- * `sent` lists the requests in order; `failed` maps a request URL to the error
- * Chromium raised when the page aborted it.
- */
-class Screen {
-  constructor(page) {
-    this.page = page;
-    this.sent = [];
-    this.failed = new Map();
-  }
-
-  async install() {
-    const { page } = this;
-    await page.clock.install({ time: AT - 60_000 });
-    await page.clock.pauseAt(AT);
-    await page.route('**/ui/api/status', (route) => route.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
-    await page.route((url) => url.pathname === '/ui/api/activity', (route) => new Promise((done) => {
-      const href = route.request().url();
-      const settleWith = async (reply) => {
-        // A request the page aborted takes no answer; that is what the rows check.
-        await route.fulfill(reply).catch(() => {});
-        done();
-      };
-      this.sent.push({
-        href,
-        params: Object.fromEntries(new URL(href).searchParams),
-        answer: (body) => settleWith({ json: body }),
-        fail: (status = 500) => settleWith({ status, json: {} }),
-      });
-    }));
-    page.on('requestfailed', (req) => {
-      if (new URL(req.url()).pathname === '/ui/api/activity') this.failed.set(req.url(), req.failure()?.errorText ?? null);
-    });
-    // Every node written into the announcer, in order.
-    await page.addInitScript(() => {
-      window.__said = [];
-      addEventListener('DOMContentLoaded', () => {
-        const live = document.getElementById('announcer');
-        if (live) new MutationObserver((changes) => {
-          for (const c of changes) for (const n of c.addedNodes) window.__said.push((n.textContent ?? '').trim());
-        }).observe(live, { childList: true, subtree: true, characterData: true });
-      });
-    });
-  }
-
-  /** Open the screen, then connect the held stream and say hello. */
-  async open(stream, path = '/ui/activity/status') {
-    await this.page.goto(path);
-    await shellReady(this.page);
-    await expect.poll(stream.connects, { message: 'the stream connects once' }).toBe(1);
-    await stream.send(HELLO);
-  }
-
-  /** The `i`-th list request (from 0), once it has been sent. */
-  async request(i, what) {
-    await expect.poll(() => this.sent.length, { message: `${what}: list request #${i + 1} goes out`, timeout: 5_000 }).toBeGreaterThan(i);
-    return this.sent[i];
-  }
-
-  /** The first list request that fits `pred`, once one has been sent. */
-  async requestWhere(pred, what) {
-    await expect.poll(() => this.sent.some(pred), { message: `${what}: goes out`, timeout: 5_000 }).toBe(true);
-    return this.sent.find(pred);
-  }
-
-  /** No list request beyond the first `n` in a 500 ms wait. */
-  async quiet(n, what) {
-    await this.page.waitForTimeout(500);
-    expect(this.sent.length, `${what}: list requests sent`).toBe(n);
-  }
-
-  /** The request ended aborted on the wire. */
-  async aborted(req, what) {
-    await aborted(this.failed, req, what);
-  }
-
-  rows() { return this.page.locator('#content .activity-rows a'); }
-
-  async texts() {
-    return (await this.rows().allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim());
-  }
-
-  /** Bring the end of the list into view, as reading down to it does. */
-  async toEnd() {
-    await this.rows().last().scrollIntoViewIfNeeded();
-  }
-
-  control() { return this.page.getByRole('button', { name: CONTROL, exact: true }); }
-
-  said() { return this.page.evaluate(() => window.__said.length); }
-
-  /** A button of the screen by its exact name. */
-  button(name) { return this.page.locator('#content').getByRole('button', { name, exact: true }); }
-
-  /** The one line after the rows that says how to get more. */
-  slot() { return this.page.locator('#content .activity-more-error'); }
-
-  emptyState() { return this.page.locator('#content [data-state="empty"]'); }
-
-  /** What the focused element says, spaces folded as texts() folds a row. */
-  focusedText() { return this.page.evaluate(() => (document.activeElement?.textContent ?? '').replace(/\s+/g, ' ').trim()); }
-
-  /** Whether focus sits on the slot element itself. */
-  focusOnSlot() { return this.page.evaluate(() => document.activeElement?.classList.contains('activity-more-error') ?? false); }
-
-  /** Whether the observer's target after the rows is inside the viewport. */
-  endInView() {
-    return this.page.evaluate(() => {
-      const box = document.querySelector('#content .activity-more').getBoundingClientRect();
-      return box.bottom >= 0 && box.top <= innerHeight;
-    });
-  }
-
-  /** How many times `text` was said: one announcer entry can join several messages. */
-  heard(text) { return this.page.evaluate((t) => window.__said.join(' ').split(t).length - 1, text); }
-}
-
-/** A Screen and a held stream for this test, installed before the page loads. */
-async function screenFor(page, request, testInfo) {
-  const stream = await heldStream(page, request, testInfo);
-  const screen = new Screen(page);
-  await screen.install();
-  return { screen, stream };
-}
-
-/** A filter change: an outcome button, which commits at once (the search waits 300 ms). */
-const pickOutcome = (page, name) => page.locator('#content').getByRole('button', { name, exact: true }).click();
 
 test.describe('LE list screen', () => {
   test('LE1 pages chain on one window, and a frame while paging asks for nothing', async ({ page, request }, testInfo) => {
