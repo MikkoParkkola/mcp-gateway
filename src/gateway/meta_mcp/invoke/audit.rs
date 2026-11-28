@@ -54,7 +54,8 @@ pub(crate) enum SettlementJoin {
 
 #[path = "audit_record.rs"]
 mod record;
-#[cfg(test)]
+// Read only by the router's audit-owner rows, compiled under their gates.
+#[cfg(all(test, tp1, feature = "firewall"))]
 pub(crate) use record::RESPONSE_HASHES;
 pub(crate) use record::{AnswerVerdict, InvocationRecord};
 
