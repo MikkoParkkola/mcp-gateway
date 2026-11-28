@@ -152,12 +152,8 @@ impl MetaMcp {
             answered: AuditOutcome::from_result(&result),
             denial: crate::security::security_metrics::meta_denial(&result),
             firewall: matches!(result, Err(Error::ResponseFirewallRefused)),
-            // Hashed only when a log will write it, as before the record moved.
-            response_hash: self
-                .transparency_logger
-                .as_ref()
-                .and(result.as_ref().ok())
-                .map(response_hash),
+            // RED: the regressed form, hashed for every delivered call.
+            response_hash: result.as_ref().ok().map(response_hash),
             delivered: notes.cached.and(result.as_ref().ok()).cloned(),
             succeeded: result.is_ok(),
             args: args.clone(),
