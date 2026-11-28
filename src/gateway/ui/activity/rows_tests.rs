@@ -112,6 +112,7 @@ fn r1_each_kind_holds_exactly_its_allowlist() {
     want.extend(set(&["action", "actor_id", "target_id", "outcome"]));
     assert_eq!(keys(&r), want);
     assert_eq!(r["id"], "g3-0123456789abcdef");
+    assert_eq!(r["outcome"], "change", "a record with no ui_decision body");
 
     let admin = json!({
         "event": "admin_action", "counter": 4, "timestamp": "2026-10-26T10:00:00+00:00",
@@ -453,4 +454,83 @@ fn row_findings_is_the_readers_line() {
     );
     assert_eq!(findings_of(Some(kind(1))), NOT_RECORDED_BY_VERSION);
     assert_eq!(findings_of(None), NOT_RECORDED_BY_VERSION);
+}
+
+/// A deny's governance record: r1's Config entry, its reason text a sentinel,
+/// plus the `ui_decision` body given.
+fn governance(ui_decision: Value) -> Value {
+    json!({
+        "kind": "control_plane_audit", "counter": 3, "timestamp": null,
+        "prev_entry_hash": HASH, "entry_hash": HASH,
+        "event_id": "e1", "action": "mutate_grant", "actor_id": "alice", "target_id": "srv",
+        "reason": "reason-sentinel-9487", "rollback_summary": "r", "rollback_step": "s",
+        "ui_decision": ui_decision
+    })
+}
+
+/// A decline body as a deny writes it, with `extra` fields set over it. Every
+/// body built here must read as a record, so a row's "change" never comes
+/// from a body that failed to parse.
+fn decision_body(extra: &Value) -> Value {
+    let mut body = json!({
+        "authority": "https://x", "subject": "subject-9487", "agent": "agent:9487",
+        "scope_digest": "sha256:cc",
+        "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    assert!(
+        serde_json::from_value::<crate::control_plane::UiDecisionRecord>(body.clone()).is_ok(),
+        "{body}"
+    );
+    body
+}
+
+fn config_row(entry: Value) -> Value {
+    row(
+        &line(Which::Governance, entry),
+        &Check::bare(None),
+        &NOT_A_CALL,
+    )
+    .unwrap()
+}
+
+#[test]
+fn c1_a_decline_body_reads_declined() {
+    for extra in [json!({}), json!({"decision": "decline"})] {
+        let entry = governance(decision_body(&extra));
+        assert_eq!(
+            entry["reason"], "reason-sentinel-9487",
+            "the input holds it"
+        );
+        let r = config_row(entry);
+        assert_eq!(r["outcome"], "declined", "{extra}");
+        let mut want = set(&COMMON);
+        want.extend(set(&["action", "actor_id", "target_id", "outcome"]));
+        assert_eq!(keys(&r), want);
+        let text = r.to_string();
+        for planted in ["subject-9487", "agent:9487", "reason-sentinel-9487"] {
+            assert!(!text.contains(planted), "{planted} served");
+        }
+    }
+}
+
+#[test]
+fn c2_an_accept_body_stays_a_change() {
+    for extra in [
+        json!({"decision": "accept", "rows": [["row-1", "sha256:ee"]]}),
+        json!({"decision": "accept"}),
+        json!({"decision": "decline", "rows": [["row-1", "sha256:ee"]]}),
+        json!({"decision": "decline", "expires_at": "2026-12-01T00:00:00Z"}),
+    ] {
+        let r = config_row(governance(decision_body(&extra)));
+        assert_eq!(r["outcome"], "change", "{extra}");
+    }
+}
+
+#[test]
+fn c3_an_unreadable_body_stays_a_change() {
+    let r = config_row(governance(json!("not a decision body")));
+    assert_eq!(r["outcome"], "change");
 }

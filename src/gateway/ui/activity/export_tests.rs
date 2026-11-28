@@ -380,6 +380,55 @@ fn manifest_counters_are_per_source_log() {
     );
 }
 
+#[cfg(tp5)]
+#[test]
+fn c4a_the_export_carries_declined() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let inv = log(&dir, 1);
+    let gov = dir.path().join("gov.jsonl");
+    let mut e = json!({"kind": "control_plane_audit", "counter": 41, "prev_entry_hash": "genesis",
+                       "action": "mutate_grant", "actor_id": "a", "target_id": "t",
+                       "reason": "reason-sentinel-9487",
+                       "ui_decision": {"authority": "https://x", "subject": "subject-9487",
+                                       "agent": "agent:9487", "scope_digest": "sha256:cc",
+                                       "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]}});
+    assert_eq!(e["reason"], "reason-sentinel-9487", "the input holds it");
+    e["entry_hash"] = crate::security::transparency_log::recompute_entry_hash(&e)
+        .unwrap()
+        .into();
+    std::fs::write(&gov, e.to_string() + "\n").unwrap();
+    let collected = |size: fn(&Value) -> usize| {
+        collect(
+            &inv,
+            Some(&gov),
+            &Filter::default(),
+            &Access::All,
+            &Check::bare(None),
+            CAPS,
+            size,
+        )
+        .unwrap()
+    };
+    let table = csv(&collected(csv_size));
+    let lines: Vec<&str> = table.lines().collect();
+    let header = lines.iter().position(|l| l.starts_with("id,")).unwrap();
+    assert_eq!(lines[header].split(',').nth(4), Some("outcome"));
+    let config = lines.iter().find(|l| l.contains("mutate_grant")).unwrap();
+    assert_eq!(config.split(',').nth(4), Some("declined"), "{config}");
+    let bundle = String::from_utf8(ndjson(&collected(ndjson_size), json!({}), &signer())).unwrap();
+    let config: Value = bundle
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|r| r["action"] == "mutate_grant")
+        .unwrap();
+    assert_eq!(config["outcome"], "declined");
+    for out in [&table, &bundle] {
+        for planted in ["subject-9487", "agent:9487", "reason-sentinel-9487"] {
+            assert!(!out.contains(planted), "{planted} exported");
+        }
+    }
+}
+
 thread_local! {
     /// Run once, between two passes of an export over the logs.
     static BETWEEN: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
