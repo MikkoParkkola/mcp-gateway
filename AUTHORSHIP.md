@@ -3,7 +3,7 @@
 **Work:** mcp-gateway (this repository)
 **Author:** Mikko Parkkola, Finland
 **Date of declaration:** 2026-07-12
-**Last amended:** 2026-11-20 (outside contributions recorded)
+**Last amended:** 2026-11-28 (commits recorded under a placeholder identity)
 
 ## Declaration
 
@@ -51,6 +51,19 @@ This posture is consistent with the governing framework:
   AI-assisted material is copyrightable. *Thaler v. Perlmutter* (D.C. Cir. 2025)
   bars copyright only for works authored *solely* by AI with human input
   disclaimed — not this work.
+
+### Commits recorded as `x <x@x>`
+
+From 29 August to 15 September 2026, 2,224 commits on the v4 integration
+branch carry the placeholder identity `x <x@x>` as both author and committer.
+They reached `main` together on 16 September 2026, in the merge of pull request
+#550 (`cbd22465ab`). The earliest is
+`d13dfbb6df68fab9f39a1c7ce55953a2aa68fbdc` (29 August) and the latest is
+`592413cc3714a23f053ea01d7e02a976848d9af5` (15 September). They were made by
+the author's own coding agents, working under the author's direction in the
+way described above. The placeholder came from how those agents were set up;
+no unknown contributor is behind it. The history is left as it is: those
+commits are not rewritten, so their hashes stay valid for anyone who cites them.
 
 ## Contributors
 
