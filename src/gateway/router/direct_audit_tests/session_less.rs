@@ -32,13 +32,22 @@ async fn invoke_as(
     if let Some(session) = session {
         builder = builder.header("mcp-session-id", session);
     }
-    if let Some(bearer) = bearer {
-        builder = builder.header("authorization", format!("Bearer {bearer}"));
-    }
+    builder = with_bearer(builder, bearer);
     let request = builder
         .body(axum::body::Body::from(body.to_string()))
         .unwrap();
     fx.router.clone().oneshot(request).await.unwrap().status()
+}
+
+/// `builder`, presenting `bearer` as its credential when given.
+fn with_bearer(
+    mut builder: axum::http::request::Builder,
+    bearer: Option<&str>,
+) -> axum::http::request::Builder {
+    if let Some(bearer) = bearer {
+        builder = builder.header("authorization", format!("Bearer {bearer}"));
+    }
+    builder
 }
 
 /// A legacy session the gateway established, by its `mcp-session-id`;
@@ -52,9 +61,7 @@ pub(super) async fn open_session(fx: &Fixture, bearer: Option<&str>) -> String {
         .uri("/mcp")
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream");
-    if let Some(bearer) = bearer {
-        builder = builder.header("authorization", format!("Bearer {bearer}"));
-    }
+    builder = with_bearer(builder, bearer);
     let request = builder
         .body(axum::body::Body::from(body.to_string()))
         .unwrap();
