@@ -113,7 +113,8 @@ control_plane:
 
 ## Evidence export to a SIEM
 
-Off by default. When it is on, a background task reads the gateway's two audit
+Off until the file writes `sink_path` (`enabled: false` keeps it off). When it
+is on, a background task reads the gateway's two audit
 logs every 15 seconds: the transparency log of tool calls, and the
 governance `audit.jsonl` described above. It checks each new entry's hash chain,
 and its HMAC when the transparency log has a signing secret, then appends the
@@ -123,7 +124,6 @@ at that file.
 ```yaml
 control_plane:
   export:
-    enabled: true
     sink_path: ~/.mcp-gateway/export/siem.ndjson   # the default
 ```
 
