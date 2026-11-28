@@ -268,6 +268,21 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
     if let Some(entry) = sections.iter_mut().find(|(name, _)| *name == "meta_mcp") {
         entry.1 = meta_mcp_restart_only(running) != meta_mcp_restart_only(wanted);
     }
+    // Presence alone can turn playbooks or events on while every serialised
+    // field stays equal, so each is compared beside its switch.
+    let switched: [(&str, fn(&Config) -> String); 2] = [
+        ("playbooks", |c| {
+            canonical_json(&(c.playbooks.is_enabled(), &c.playbooks))
+        }),
+        ("events", |c| {
+            canonical_json(&(c.events.is_enabled(), &c.events))
+        }),
+    ];
+    for (name, view) in switched {
+        if let Some(entry) = sections.iter_mut().find(|(n, _)| *n == name) {
+            entry.1 = view(running) != view(wanted);
+        }
+    }
     #[cfg(feature = "cost-governance")]
     if let Some(entry) = sections
         .iter_mut()
