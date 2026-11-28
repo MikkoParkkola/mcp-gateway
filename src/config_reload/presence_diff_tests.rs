@@ -20,7 +20,10 @@ fn w11_a_presence_only_edit_is_a_restart_change() {
     let base = "server:\n  port: 18420\n";
     let edits = [
         ("playbooks", "playbooks: {}\n"),
-        ("events", "events:\n  store_dir: \"~/.mcp-gateway/events\"\n"),
+        (
+            "events",
+            "events:\n  store_dir: \"~/.mcp-gateway/events\"\n",
+        ),
         #[cfg(feature = "cost-governance")]
         ("cost_governance", "cost_governance:\n  budgets: {}\n"),
         (

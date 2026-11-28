@@ -200,10 +200,10 @@ mod replica_restart_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
-mod restart_required_tests;
+mod presence_diff_tests;
 #[cfg(tp3)]
 #[cfg(test)]
-mod presence_diff_tests;
+mod restart_required_tests;
 
 #[cfg(tp3)]
 #[cfg(all(test, feature = "firewall"))]
