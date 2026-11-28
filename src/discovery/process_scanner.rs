@@ -12,9 +12,12 @@ use crate::{Error, Result};
 use super::{DiscoveredServer, DiscoverySource, ServerMetadata};
 
 /// The command each platform's process listing runs through, so every scan
-/// starts its child the same way.
+/// starts its child the same way: killed when its wait is dropped, so a scan
+/// cut off by the cache's timeout leaves no listing process behind.
 pub(crate) fn listing_command(program: &str) -> tokio::process::Command {
-    tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    command.kill_on_drop(true);
+    command
 }
 
 /// Scans running processes for MCP servers
