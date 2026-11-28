@@ -23,6 +23,14 @@ export function gate() {
   return { shut, open };
 }
 
+/** Answer one faked request from `a`: a body, or `{code, body, hold, drop, raw}` (shared by every fake here). */
+export const replyWith = async (route, a) => {
+  const { code = 200, body = a, hold = null, drop = false, raw = null } = a && 'code' in a ? a : { body: a };
+  if (hold) await hold;
+  if (drop) return route.abort('failed');
+  return route.fulfill({ status: code, contentType: 'application/json', body: raw ?? JSON.stringify(body) });
+};
+
 /**
  * Fake the gateway for one page. `status` answers every status read after the
  * shell's own first one (a body, or `{code, body}`); `keys` and `config` answer
@@ -33,26 +41,20 @@ export function gate() {
 export async function fakeServerGateway(page, { status, keys = { code: 200, body: { keys: [] } }, config = { code: 200, body: {} }, backend = () => ({ code: 404, body: {} }) }) {
   const seen = { status: 0, config: 0, keys: 0, backend: [] };
   let boot = true;
-  const reply = async (route, a) => {
-    const { code = 200, body = a, hold = null, drop = false, raw = null } = a && 'code' in a ? a : { body: a };
-    if (hold) await hold;
-    if (drop) return route.abort('failed');
-    return route.fulfill({ status: code, contentType: 'application/json', body: raw ?? JSON.stringify(body) });
-  };
   await page.route('**/ui/api/status', (route) => {
     if (boot) { boot = false; return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); }
     seen.status += 1;
-    return reply(route, typeof status === 'function' ? status(seen.status) : status);
+    return replyWith(route, typeof status === 'function' ? status(seen.status) : status);
   });
-  await page.route('**/ui/api/config', (route) => { seen.config += 1; return reply(route, config); });
-  await page.route('**/ui/api/keys', (route) => { seen.keys += 1; return reply(route, keys); });
+  await page.route('**/ui/api/config', (route) => { seen.config += 1; return replyWith(route, config); });
+  await page.route('**/ui/api/keys', (route) => { seen.keys += 1; return replyWith(route, keys); });
   await page.route('**/ui/api/backends/**', (route) => {
     const req = route.request();
     const raw = new URL(req.url()).pathname;
     let body = null;
     try { body = req.postDataJSON(); } catch { body = req.postData(); }
     seen.backend.push({ method: req.method(), path: raw, body });
-    return reply(route, backend(req.method(), raw, body));
+    return replyWith(route, backend(req.method(), raw, body));
   });
   return seen;
 }
