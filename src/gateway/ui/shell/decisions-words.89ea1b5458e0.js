@@ -107,6 +107,38 @@ export const KIND_SUBLINE = Object.freeze({
 });
 export const subline = (d) => (KIND_SUBLINE[d.kind] ? KIND_SUBLINE[d.kind](d) : '');
 
+/** The term beside each fact in a decision's detail. */
+export const FACT_LABEL = Object.freeze({
+  tool: 'Tool',
+  off_since: 'Switched off at',
+  scan: 'Risk class',
+  refused_calls: 'Calls refused',
+  after: 'Content now',
+  before: 'Content before',
+  server: 'Server',
+  reason: 'Why',
+  who: 'Who',
+  agent: 'Agent',
+  scope: 'Asks for',
+  first: 'First asked at',
+  server_tools_total: 'Tools on the server',
+  note: 'Note',
+  policy: 'Policy',
+  severity: 'Severity',
+  transport: 'Transport',
+  source: 'Found in',
+  config_file: 'Config file',
+  command: 'Command',
+  url: 'Address',
+  file: 'File',
+});
+/** A pinned file's summary counts, e.g. "1 tools, 4 fields". */
+export const COUNTS = (summary) => Object.entries(summary).map(([k, v]) => `${v} ${k}`).join(', ');
+/** Who asks: an id at its issuer. */
+export const WHO = (subject) => `${subject?.id} at ${subject?.authority}`;
+/** One asked-for scope entry. */
+export const SCOPE_LINE = (s) => `${s.capability}, ${s.tool ?? EVERY_TOOL}, ${s.read_only ? READS_ONLY : READS_AND_WRITES}`;
+
 /** The row's severity mark for a kind that carries one; null otherwise. */
 export function severityMark(d) {
   if (d.kind === 'capability_changed') return typeof d.scan === 'string' ? d.scan : null;
