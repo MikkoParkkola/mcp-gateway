@@ -801,6 +801,9 @@ mod keychain_windows_tests;
 mod presence_switch_tests;
 #[cfg(tp3)]
 #[cfg(test)]
+mod presence_writer_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 mod secret_file_ref_tests;
 #[cfg(tp3)]
 #[cfg(test)]
