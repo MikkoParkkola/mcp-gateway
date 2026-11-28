@@ -302,3 +302,50 @@ export const announced = async (page) => (await writes(page)).filter(Boolean);
 export async function signedInAdmin(page) {
   await page.route('**/ui/api/status', (r) => r.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
 }
+
+// ---------------------------------------------------------------- Gateway › Settings, unused secret entries
+
+export const NAME_A = 'mcp-gateway.github.1731567600000.0123456789abcdef';
+export const NAME_B = 'mcp-gateway.slack.1731567700000.fedcba9876543210';
+
+export const ENTRIES = [
+  { name: NAME_A, store: 'files', written_at: '2026-11-10T08:00:00+00:00' },
+  { name: NAME_B, store: 'keychain', written_at: null },
+];
+
+const LIST = '**/ui/api/settings/secrets/unused';
+const ENTRY = '**/ui/api/settings/secrets/unused/*';
+
+/**
+ * A signed-in admin, the list answering `list` (or `listStatus` with a body),
+ * and DELETE answering `del(name, store)` -> {status, json | body}. Every
+ * DELETE is recorded in the returned array.
+ */
+export async function unusedScreen(page, { list = { entries: ENTRIES, errors: [] }, listStatus = 200, del } = {}) {
+  const deletes = [];
+  let current = list;
+  await page.route('**/ui/api/status', (r) => r.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
+  await page.route(LIST, (r) => (listStatus === 200
+    ? r.fulfill({ json: current })
+    : r.fulfill({ status: listStatus, json: { error: 'unreadable', message: 'The secret stores could not be read.' } })));
+  await page.route(ENTRY, async (r) => {
+    const url = new URL(r.request().url());
+    const name = decodeURIComponent(url.pathname.split('/').pop());
+    const store = url.searchParams.get('store');
+    deletes.push({ method: r.request().method(), name, store });
+    const answer = del ? del(name, store) : { status: 200, json: { deleted: name, already_gone: false } };
+    if (answer.status === 200 && !answer.keep) {
+      current = { ...current, entries: current.entries.filter((e) => e.name !== name) };
+    }
+    return answer.body !== undefined
+      ? r.fulfill({ status: answer.status, contentType: 'text/plain', body: answer.body })
+      : r.fulfill({ status: answer.status, json: answer.json });
+  });
+  return deletes;
+}
+
+export const section = (page) => page.locator('#content section#unused-secrets');
+export const rows = (page) => section(page).locator('tr.unused-entry');
+export const row = (page, name) => rows(page).filter({ hasText: name });
+export const dialog = (page) => page.locator('dialog.confirm');
+export const act = (page, name) => dialog(page).getByRole('button', { name: `Delete entry ${name}` });

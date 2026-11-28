@@ -7,61 +7,20 @@
 // listed. The shell document is served as the gateway serves it; /ui/api
 // answers are mocked for a signed-in admin.
 import { test, expect, WIDTHS, blockingViolations } from './base.mjs';
-import { shellReady } from './shell.mjs';
+import { shellReady, NAME_A, NAME_B, ENTRIES, unusedScreen, section, rows, row, dialog, act } from './shell.mjs';
 
-const NAME_A = 'mcp-gateway.github.1731567600000.0123456789abcdef';
-const NAME_B = 'mcp-gateway.slack.1731567700000.fedcba9876543210';
 const HOSTILE = '<img src=x onerror="window.__pwned=1">';
 
-const ENTRIES = [
-  { name: NAME_A, store: 'files', written_at: '2026-11-10T08:00:00+00:00' },
-  { name: NAME_B, store: 'keychain', written_at: null },
-];
-
-const LIST = '**/ui/api/settings/secrets/unused';
-const ENTRY = '**/ui/api/settings/secrets/unused/*';
-
-/**
- * A signed-in admin, the list answering `list` (or `listStatus` with a body),
- * and DELETE answering `del(name, store)` -> {status, json | body}. Every
- * DELETE is recorded in the returned array.
- */
-async function unusedScreen(page, { list = { entries: ENTRIES, errors: [] }, listStatus = 200, del } = {}) {
-  const deletes = [];
-  let current = list;
-  await page.route('**/ui/api/status', (r) => r.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
-  await page.route(LIST, (r) => (listStatus === 200
-    ? r.fulfill({ json: current })
-    : r.fulfill({ status: listStatus, json: { error: 'unreadable', message: 'The secret stores could not be read.' } })));
-  await page.route(ENTRY, async (r) => {
-    const url = new URL(r.request().url());
-    const name = decodeURIComponent(url.pathname.split('/').pop());
-    const store = url.searchParams.get('store');
-    deletes.push({ method: r.request().method(), name, store });
-    const answer = del ? del(name, store) : { status: 200, json: { deleted: name, already_gone: false } };
-    if (answer.status === 200 && !answer.keep) {
-      current = { ...current, entries: current.entries.filter((e) => e.name !== name) };
-    }
-    return answer.body !== undefined
-      ? r.fulfill({ status: answer.status, contentType: 'text/plain', body: answer.body })
-      : r.fulfill({ status: answer.status, json: answer.json });
-  });
-  return deletes;
-}
-
-const section = (page) => page.locator('#content section#unused-secrets');
-const rows = (page) => section(page).locator('tr.unused-entry');
-const row = (page, name) => rows(page).filter({ hasText: name });
-const dialog = (page) => page.locator('dialog.confirm');
-const act = (page, name) => dialog(page).getByRole('button', { name: `Delete entry ${name}` });
 const message = (page) => dialog(page).locator('.confirm-message');
 
 async function open(page) {
-  await page.goto('/ui/gateway/settings');
+  await page.goto('/ui/gateway/settings/advanced');
   await shellReady(page);
 }
 
 test('R-TABS: /ui/gateway, its Status link and the sidebar land on Actions; Settings keeps its own address; no empty tab is drawn', async ({ page }) => {
+  // Wide: the bare Settings address opens Advanced there; a phone shows the section list only.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await unusedScreen(page);
   for (const from of ['/ui/gateway', '/ui/gateway/status', '/ui/gateway/actions']) {
     await page.goto(from);
@@ -69,7 +28,8 @@ test('R-TABS: /ui/gateway, its Status link and the sidebar land on Actions; Sett
     await expect(page).toHaveURL('/ui/gateway/actions');
     await expect(page.locator('nav.tabs a')).toHaveText(['Actions', 'Settings']);
   }
-  await open(page);
+  await page.goto('/ui/gateway/settings');
+  await shellReady(page);
   await expect(page).toHaveURL('/ui/gateway/settings');
   await expect(page.locator('nav.tabs a')).toHaveText(['Actions', 'Settings']);
   await expect(section(page).getByRole('heading', { level: 2 })).toHaveText('Unused secret entries');
@@ -203,7 +163,7 @@ test('G8: a refusal whose body is not JSON keeps the shell\'s own words', async 
 
 test('G9: a list the gateway could not read is the page error, with no table', async ({ page }) => {
   await unusedScreen(page, { listStatus: 503 });
-  await page.goto('/ui/gateway/settings');
+  await page.goto('/ui/gateway/settings/advanced');
   await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   await expect(page.locator('#content table')).toHaveCount(0);
 });
