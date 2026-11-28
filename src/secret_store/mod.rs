@@ -111,9 +111,10 @@ impl StoreError {
             Self::TimedOut => "the secret store did not answer in time; an entry it may \
                 still write is kept and listed as unused"
                 .to_owned(),
-            // Red-stage seam: the sentence the lock wait had as a Failed.
+            // A save and an unused-secrets read take the same lock, so no
+            // holder is named.
             Self::Busy => {
-                "another save held the vault lock until the deadline; nothing was written".to_owned()
+                "the secret vault was busy until the deadline; nothing was written".to_owned()
             }
         }
     }

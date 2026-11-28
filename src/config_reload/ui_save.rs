@@ -387,8 +387,10 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
         }
         ReplaceError::Gated(down) => UiRefused::Down(down),
         ReplaceError::Secrets(SaveError::Refused(e) | SaveError::Store(e)) => match e {
-            StoreError::Failed(_) | StoreError::Busy => UiRefused::Failed(FAILED.to_owned()),
+            StoreError::Failed(_) => write_failed("store"),
             StoreError::TimedOut => UiRefused::SecretsRefused { timeout: true },
+            // The lock was never taken, so nothing was attempted: retryable.
+            StoreError::Busy => UiRefused::Busy(BusyReason::Vault),
             StoreError::Exists
             | StoreError::Unavailable(_)
             | StoreError::Empty
