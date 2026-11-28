@@ -124,16 +124,21 @@ def _receiver_start(code: str, at: int) -> int:
         if i == 0 or code[i - 1] != ".":
             return start
         i = len(code[: i - 1].rstrip())
-        if i and code[i - 1] == ")":
+        grouped = bool(i) and code[i - 1] == ")"
+        if grouped:
             depth = 0
             while i:
                 i -= 1
                 depth += {")": 1, "(": -1}.get(code[i], 0)
                 if depth == 0:
                     break
-        name = re.search(r"(?:\w+\s*::\s*)*\w+\s*$", code[:i])
+        # The group's callee: a function, a path or a macro (`factory!()`); none for a bare `(x)`.
+        name = re.search(r"(?:\w+\s*::\s*)*\w+\s*(?:!\s*)?$", code[:i])
         if name is None:
-            return start
+            if not grouped:
+                return start
+            start = i
+            continue
         start = name.start()
 
 
@@ -149,9 +154,11 @@ def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_en
     if not bound or not ENDS_STATEMENT.match(code, end):
         return None
     name, after = bound.group(1), ENDS_STATEMENT.match(code, end).end()
-    used = re.compile(rf"(?<![\w.]){name}\s*" + CHAINED.pattern.removeprefix(r"\s*"))
-    if (m := used.search(code, after, fn_end)) is not None:
-        return m.start()
+    used = re.compile(rf"\b{name}\s*" + CHAINED.pattern.removeprefix(r"\s*"))
+    for m in used.finditer(code, after, fn_end):
+        # A field or path item of that name (`holder . r`, `module::r`) is another value.
+        if code[: m.start()].rstrip()[-1:] not in (".", ":"):
+            return m.start()
     for a_start, _, first in asserts:
         if after <= a_start < fn_end and re.fullmatch(rf"{name}" + AS_ASSERTED, first, re.S):
             return a_start
