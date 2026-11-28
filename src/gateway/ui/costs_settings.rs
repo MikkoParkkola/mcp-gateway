@@ -72,8 +72,13 @@ pub(crate) fn at_limit_edit(written: Option<&[AlertRule]>) -> AtLimitEdit {
     }
 }
 
-/// The written members of the answer, from the document as the file has it.
-fn written_members(doc: &Value) -> Result<serde_json::Map<String, serde_json::Value>, UiRefused> {
+/// The answer, from the document as the file has it, whether an enforcer
+/// runs now, and the zone days count in.
+fn written_members(
+    doc: &Value,
+    running: bool,
+    day_zone: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, UiRefused> {
     use serde_json::json;
     let governance = doc.get("cost_governance");
     let budgets = governance.and_then(|g| g.get("budgets"));
@@ -141,13 +146,13 @@ fn written_members(doc: &Value) -> Result<serde_json::Map<String, serde_json::Va
         members.insert("alert_rules".to_owned(), json!("unordered"));
     }
     members.insert(
-        "written_enabled".to_owned(),
-        json!(
-            governance
-                .and_then(|g| g.get("enabled"))
-                .and_then(Value::as_bool)
-        ),
+        "governance".to_owned(),
+        json!({
+            "written": governance.and_then(|g| g.get("enabled")).and_then(Value::as_bool),
+            "running": running,
+        }),
     );
+    members.insert("day_zone".to_owned(), json!(day_zone));
     Ok(members)
 }
 
@@ -156,18 +161,19 @@ fn written_members(doc: &Value) -> Result<serde_json::Map<String, serde_json::Va
 /// tab to edit. Names and numbers only. A missing or unreadable file is
 /// refused as the settings diff refuses it.
 pub(super) async fn costs_settings(State(state): State<Arc<AppState>>, guard: Guard) -> Response {
-    use serde_json::json;
     if let Err(refused) = guard.admit() {
         return refused.into_response();
     }
     let Some(ctx) = state.meta_mcp.reload_context() else {
         return no_reload_read().into_response();
     };
+    let running = state.meta_mcp.budget_enforcer.is_some();
+    let day_zone = state.meta_mcp.day_zone();
     let read = tokio::task::spawn_blocking(move || {
-        written_document(&ctx).and_then(|doc| written_members(&doc))
+        written_document(&ctx).and_then(|doc| written_members(&doc, running, day_zone))
     })
     .await;
-    let mut members = match read {
+    let members = match read {
         Ok(Ok(members)) => members,
         Ok(Err(refusal)) => return answer(refusal, Asked::Diff),
         // The read itself panicked. The diff route reads on the handler's own task, so its
@@ -175,14 +181,6 @@ pub(super) async fn costs_settings(State(state): State<Arc<AppState>>, guard: Gu
         // to the same layer, so both routes answer a crashed read alike.
         Err(join) => std::panic::resume_unwind(join.into_panic()),
     };
-    let written = members
-        .remove("written_enabled")
-        .unwrap_or(serde_json::Value::Null);
-    members.insert(
-        "governance".to_owned(),
-        json!({"written": written, "running": state.meta_mcp.budget_enforcer.is_some()}),
-    );
-    members.insert("day_zone".to_owned(), json!(state.meta_mcp.day_zone()));
     Json(serde_json::Value::Object(members)).into_response()
 }
 

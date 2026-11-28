@@ -253,7 +253,8 @@ fn mounted(path: &str) -> bool {
     // The `/accounts/v1` mount exists only with hosted accounts and their
     // handles (src/gateway/router/accounts.rs:70-77); these gateways are built
     // by `create_router`, which passes none.
-    (!path.starts_with("/ui/api/costs") || cfg!(feature = "cost-governance"))
+    (!matches!(path, "/ui/api/costs" | "/ui/api/costs/settings")
+        || cfg!(feature = "cost-governance"))
         && !path.starts_with("/accounts/v1/")
 }
 

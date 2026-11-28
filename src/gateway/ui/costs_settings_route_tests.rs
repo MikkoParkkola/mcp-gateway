@@ -72,6 +72,23 @@ async fn read_ok(route: &Route) -> Value {
     body
 }
 
+/// `fields` pass the diff route, then are saved; the answer is the alert rules
+/// the saved file parses to, so a row checks what the edit means, not its lines.
+async fn saved_rules(route: &Route, fields: Value) -> Vec<(u32, AlertAction)> {
+    let (status, body) = route.diff(fields.clone()).await;
+    assert_eq!(status, StatusCode::OK, "diff: {body}");
+    let (status, body) = route.save(fields).await;
+    assert_eq!(status, StatusCode::OK, "save: {body}");
+    let doc: crate::yaml::Value = crate::yaml::from_str(&route.text()).expect("saved file parses");
+    let alerts = doc.get("cost_governance").and_then(|g| g.get("alerts"));
+    let rules: Vec<AlertRule> =
+        crate::yaml::from_value(alerts.expect("saved alerts").clone()).expect("saved alerts parse");
+    rules
+        .iter()
+        .map(|rule| (rule.at_percent, rule.action))
+        .collect()
+}
+
 #[tokio::test]
 async fn r1_the_read_lists_every_key_with_its_written_limit() {
     let text = format!(
@@ -109,8 +126,13 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
     assert!(body.get("alert_rules").is_none(), "{body}");
     let text = body.to_string();
     for sha in [SHA_CI, SHA_DOCS, SHA_CRON] {
-        assert!(!text.contains(sha), "no key secret: {body}");
+        let hex = sha.trim_start_matches("sha256:");
+        assert!(
+            !text.contains(hex),
+            "no key digest, prefixed or bare: {body}"
+        );
     }
+    assert!(!text.contains("scoped-key"), "no bearer credential: {body}");
 }
 
 /// The fields Design B2 stages for each `at_limit` shape, posted to the diff
@@ -124,15 +146,13 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     .await;
     let at = read_ok(&route).await["at_limit"].clone();
     assert_eq!(at["exists"], true, "{at}");
-    let (status, body) = route
-        .diff(json!([{"field": "cost_governance.alerts.action", "index": at["index"], "value": {"set": "notify"}}]))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let diff = body["diff"].as_str().unwrap_or_default();
-    assert!(
-        diff.contains("-      action: block\n") && diff.contains("+      action: \"notify\"\n"),
-        "{body}"
-    );
+    let rules = saved_rules(
+        &route,
+        json!([{"field": "cost_governance.alerts.action", "index": at["index"], "value": {"set": "notify"}}]),
+    )
+    .await;
+    use AlertAction::{Block, Log, Notify};
+    assert_eq!(rules, [(50, Log), (80, Notify), (100, Notify)]);
 
     // append: a new rule at the end, at 100 %.
     let route = admin(&governed(Some(
@@ -145,18 +165,15 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
         (json!(false), json!(1)),
         "{at}"
     );
-    let (status, body) = route
-        .diff(json!([
+    let rules = saved_rules(
+        &route,
+        json!([
             {"field": "cost_governance.alerts.at_percent", "index": 1, "value": {"set": 100}},
             {"field": "cost_governance.alerts.action", "index": 1, "value": {"set": "block"}},
-        ]))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let diff = body["diff"].as_str().unwrap_or_default();
-    assert!(
-        diff.contains("+    - at_percent: 100\n") && diff.contains("+      action: \"block\"\n"),
-        "{body}"
-    );
+        ]),
+    )
+    .await;
+    assert_eq!(rules, [(80, Notify), (100, Block)]);
 
     // defaults: the three default rules, the last with the choice.
     let route = admin(&governed(None)).await;
@@ -172,13 +189,39 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     }
     let (status, body) = route.diff(json!(fields)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let shown = body
-        .get("diff")
-        .map_or_else(|| body["patch"].to_string(), Value::to_string);
-    for word in ["50", "80", "100", "log", "notify"] {
-        assert!(shown.contains(word), "{word} in {body}");
+    // Three new list elements are not an in-place edit: the answer is the patch.
+    let rules = match body.get("patch") {
+        Some(steps) => patched_rules(steps),
+        None => saved_rules(&route, json!(fields)).await,
+    };
+    assert_eq!(rules, [(50, Log), (80, Notify), (100, Notify)]);
+}
+
+/// The rules a patch answer sets, by list index, each shown value read as YAML.
+fn patched_rules(steps: &Value) -> Vec<(u32, AlertAction)> {
+    let mut rules: Vec<(Option<u32>, Option<AlertAction>)> = Vec::new();
+    for step in steps.as_array().expect("patch steps") {
+        assert_eq!(step["op"], "set", "{step}");
+        let path = step["path"].as_str().expect("a path");
+        let rest = path
+            .strip_prefix("cost_governance.alerts[")
+            .expect("an alerts path");
+        let (at, field) = rest.split_once("].").expect("an element's field");
+        let at: usize = at.parse().expect("an index");
+        let value = step["value"].as_str().expect("a shown value");
+        if rules.len() <= at {
+            rules.resize(at + 1, (None, None));
+        }
+        match field {
+            "at_percent" => rules[at].0 = Some(crate::yaml::from_str(value).expect("a percent")),
+            "action" => rules[at].1 = Some(crate::yaml::from_str(value).expect("an action")),
+            other => panic!("a field the edit does not stage: {other}"),
+        }
     }
-    assert!(!shown.contains("block"), "{body}");
+    rules
+        .into_iter()
+        .map(|(percent, action)| (percent.expect("percent set"), action.expect("action set")))
+        .collect()
 }
 
 /// No config file and an unreadable one: the same answer as the diff route.
