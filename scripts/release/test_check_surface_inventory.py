@@ -347,8 +347,34 @@ HIDDEN_DOC = """## Surface: config
 """
 
 
-def table(*keys: str) -> str:
-    return "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+def table(*keys: str, env: tuple[str, ...] = ()) -> str:
+    config = "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+    return config + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[" + ", ".join(f'"{n}"' for n in env) + "];"
+
+
+HIDDEN_ENV_DOC = (
+    HIDDEN_DOC
+    + """## Surface: env
+| Item | Class | Reason | Migration | Defined at |
+|---|---|---|---|---|
+| `GW_SHOWN` | KEEP | needed | - | src/a.rs:4 |
+| `GW_HIDDEN` | INTERNAL | tuning | hidden variable | src/a.rs:5 |
+| `GW_AUTO` | AUTO | derived | hidden variable | src/a.rs:6 |
+"""
+)
+
+
+def test_hidden_env_table_must_match_the_inventory() -> None:
+    both = ("GW_HIDDEN", "GW_AUTO")
+    assert inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=both)) == []
+    lacks = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=("GW_HIDDEN",)))
+    assert any("lacks 'GW_AUTO'" in e for e in lacks), lacks
+    holds = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_SHOWN")))
+    assert any("holds 'GW_SHOWN'" in e for e in holds), holds
+    repeats = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_AUTO")))
+    assert any("repeats 'GW_AUTO'" in e for e in repeats), repeats
+    no_table = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto").split("\n")[0])
+    assert any("no HIDDEN_ENV_VARS table" in e for e in no_table), no_table
 
 
 def test_hidden_table_matches_internal_and_auto_rows() -> None:

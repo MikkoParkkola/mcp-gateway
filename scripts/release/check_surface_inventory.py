@@ -557,6 +557,9 @@ ENV_DOC_SKIP = re.compile(r"UPGRADING-|release-notes|CHANGELOG")
 def extract_env() -> list[Entry]:
     out: dict[str, Entry] = {}
     for path in src_files():
+        # doctor's tables list hidden names; the code that reads each lives elsewhere.
+        if path == HIDDEN_TABLE:
+            continue
         code, _ = prod_scan(path)
         for m in ENV_RE.finditer(code):
             name = m.group()
@@ -882,7 +885,20 @@ def check_hidden_table(doc_text: str, table_src: str) -> list[str]:
     errors = [f"hidden-key table lists {k!r} twice" for k in sorted({k for k in table if table.count(k) > 1})]
     errors += [f"hidden-key table misses {k!r} (an INTERNAL or AUTO config row)" for k in sorted(want - set(table))]
     errors += [f"hidden-key table lists {k!r}, which is not an INTERNAL or AUTO config row" for k in sorted(set(table) - want)]
-    return errors
+    return errors + hidden_env_errors(doc_text, table_src)
+
+
+def hidden_env_errors(doc_text: str, table_src: str) -> list[str]:
+    """`doctor`'s variable table must hold exactly the env rows the inventory hides."""
+    found = re.search(r"HIDDEN_ENV_VARS: &\[&str\] = &\[(.*?)\];", table_src, re.S)
+    if found is None:
+        return [f"{rel(HIDDEN_TABLE)}: no HIDDEN_ENV_VARS table"]
+    names = re.findall(r'"([^"]+)"', found.group(1))
+    hidden = {r.id for r in parse_doc(doc_text) if r.surface == "env" and r.cls in {"INTERNAL", "AUTO"}}
+    out = [f"variable table repeats {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
+    out += [f"variable table lacks {n!r}, a hidden env row" for n in sorted(hidden - set(names))]
+    out += [f"variable table holds {n!r}, not a hidden env row" for n in sorted(set(names) - hidden)]
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
