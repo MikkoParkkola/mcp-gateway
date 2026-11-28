@@ -109,6 +109,13 @@ function stepText(step) {
   return `${step.op} ${step.path}${value}`;
 }
 
+/**
+ * Whether an answer carries a patch to show. Every patch view is drawn only
+ * after this: an answer with neither a diff nor a patch (a stale save the
+ * gateway could not preview, a bare not_in_place) keeps the review instead.
+ */
+const hasPatch = (patch) => Array.isArray(patch) && patch.length > 0;
+
 /** The no-Save view: why it cannot be made in place, the patch to copy, and Back. */
 function patchView(patch, back) {
   const steps = Array.isArray(patch) ? patch : [];
@@ -133,6 +140,13 @@ function failedWords(err, fields) {
   const body = err instanceof ApiError && err.body && typeof err.body === 'object' ? err.body : {};
   const status = err?.status;
   if (status === 409 && body.error === 'stale') {
+    if (typeof body.diff !== 'string' && !hasPatch(body.patch)) {
+      // Changed and could not be previewed: there is no patch, so none is promised.
+      return {
+        reason: 'gateway.yaml changed and could not be previewed.',
+        next: 'Close to try again from your review; Reload page discards this review.',
+      };
+    }
     return {
       reason: 'gateway.yaml changed since you reviewed it.',
       next: typeof body.diff === 'string'
@@ -140,7 +154,7 @@ function failedWords(err, fields) {
         : 'Close to see the patch to copy; Reload page discards this review.',
     };
   }
-  if (status === 422 && body.error === 'not_in_place') {
+  if (status === 422 && body.error === 'not_in_place' && hasPatch(body.patch)) {
     return { reason: 'This change cannot be made in place.', next: 'Close to see the patch to copy.' };
   }
   const said = sentenceOf(err, fields);
@@ -202,7 +216,11 @@ function flow(f) {
   api(DIFF_PATH, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ fields: previewFields(items) }) })
     .then((answer) => {
       if (answer && typeof answer.diff === 'string') review(answer.revision, answer.diff, null);
-      else show(...patchView(answer?.patch, back()));
+      else if (hasPatch(answer?.patch)) show(...patchView(answer.patch, back()));
+      else {
+        show(line(WORDS.prepareFailed));
+        end({ outcome: 'preview_failed' });
+      }
     }, (err) => {
       const said = sentenceOf(err, items);
       const cause = causeOf(err);
@@ -257,10 +275,10 @@ function flow(f) {
         return;
       }
       case 'failed':
-        if (err?.status === 409 && body.error === 'stale') {
-          if (typeof body.diff === 'string') review(body.current, body.diff, WORDS.newer);
-          else show(...patchView(body.patch, back()));
-        } else if (err?.status === 422 && body.error === 'not_in_place') {
+        if (err?.status === 409 && body.error === 'stale' && typeof body.diff === 'string') {
+          review(body.current, body.diff, WORDS.newer);
+        } else if (((err?.status === 409 && body.error === 'stale') || (err?.status === 422 && body.error === 'not_in_place'))
+          && hasPatch(body.patch)) {
           show(...patchView(body.patch, back()));
         } else {
           review(revision, diff, sentenceOf(err, items) ?? defaultReason(err));
