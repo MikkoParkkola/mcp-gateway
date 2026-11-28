@@ -150,7 +150,11 @@ impl super::Config {
             text: text.to_owned(),
         };
         let tree = figment::Figment::from(file);
-        let config: Self = tree.extract().map_err(super::load_error::from_figment)?;
+        let mut config: Self = tree.extract().map_err(super::load_error::from_figment)?;
+        // As every load: the bit is serde-skipped, so the splice proof's two
+        // sides still compare equal, and a future check that reads
+        // `is_enabled()` sees what the loader sees.
+        super::presence::set_presence(&mut config, &tree);
         Ok(config)
     }
 }

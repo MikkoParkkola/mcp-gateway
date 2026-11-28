@@ -529,6 +529,10 @@ impl Config {
             Expansion::Literal => Self::yaml(path),
         };
         let mut config: Self = figment.extract().map_err(load_error::from_figment)?;
+        // Presence from the tree the config came from: merged with the
+        // environment on Resolve, the file alone on Literal (it round-trips
+        // the file; the bit is serde-skipped, so no write carries it).
+        presence::set_presence(&mut config, &figment);
         // Before any validation, so a misspelt key is reported rather than the
         // validation error its absence causes.
         strict_keys::refuse_unrecognised_keys(path, &figment)?;
