@@ -211,7 +211,8 @@ class DeadlineTreeWide(unittest.TestCase):
         found = guard.scan_text("src/backend/era.rs", product, {})
         self.assertEqual([(f.fn, f.rule) for f in found], [("t", RULE)], found)
 
-    # The four sites once fixed: an event wait under a named hang bound, or one attempt now.
+    # The five sites once fixed, by their two shapes: an event wait under a named hang bound (f1), or one attempt now
+    # (f2-f4, which is also the fifth site's shape, a lock on the test's own fresh config).
     def test_f1_an_event_wait_under_the_hang_bound(self):
         body = (
             "let held = lock::lock_config_blocking_deferred(\n    &live.path,\n"
