@@ -7,7 +7,7 @@
 // it built. The flow never renders a field value: only the server's masked
 // diff or patch text reaches the page, and a secret travels in the save body
 // alone (the preview sends `secret: true` in its place).
-import { el, api, ApiError, announce, causeOf, confirmAction } from '/ui/assets/shell.23eb92bf6df3.js';
+import { el, api, ApiError, announce, causeOf, confirmAction } from '/ui/assets/shell.509e3442f83e.js';
 
 const DIFF_PATH = '/ui/api/settings/diff';
 const SAVE_PATH = '/ui/api/settings';
