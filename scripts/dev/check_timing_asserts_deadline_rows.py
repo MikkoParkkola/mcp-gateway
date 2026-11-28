@@ -232,9 +232,11 @@ BODY = 4  # wrap(): line 1 prelude, 2 the fn, 3 its `let start`; the body starts
 class DeadlineNewCode(unittest.TestCase):
     """The 10 s floor, judged only when a line of the shape's statements changed."""
 
-    def refused(self, body, changed=None, prelude=""):
+    def refused(self, body, changed=None, prelude="", window=5.0):
         found = [f for f in new_code(body, prelude, changed) if f.rule == RULE]
         self.assertEqual(len(found), 1, new_code(body, prelude, changed))
+        # The resolved window, so a wrong or unresolved one cannot satisfy the row (half B review).
+        self.assertAlmostEqual(found[0].window, window)
         self.assertEqual(scan(body, prelude), [], "no tree-wide finding at 5 s")
 
     def clean(self, body, changed=None, prelude=""):
@@ -263,6 +265,10 @@ class DeadlineNewCode(unittest.TestCase):
 
     def test_d25_a_let_deadline_shortened(self):
         self.refused(self.LET5, changed={BODY})
+
+    def test_d37_an_unchanged_deadline_beside_a_changed_line(self):
+        # Half B review: the floor judges only a shape whose own statements changed.
+        self.clean("other();\n" + self.LET5, changed={BODY})
 
     def test_d35_a_receiver_line_above_a_block_is_the_calls_own(self):
         body = (
