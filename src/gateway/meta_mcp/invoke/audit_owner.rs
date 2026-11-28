@@ -77,6 +77,9 @@ fn hand_off(meta: Arc<MetaMcp>, pending: Vec<InvocationRecord>, verdict: AnswerV
 pub(crate) struct AuditJobs {
     open: AtomicUsize,
     idle: Notify,
+    /// Set as the shutdown drain returns: no drain reads `open` again, so a
+    /// job handed off after it is named in the log (D2.5).
+    drained: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     pub(crate) seams: JobSeams,
 }
@@ -139,7 +142,14 @@ impl AuditJobs {
             tracing::error!("an audit job was handed off with no runtime to run it");
             return;
         };
-        self.open.fetch_add(1, Ordering::AcqRel);
+        self.open.fetch_add(1, Ordering::SeqCst);
+        // SeqCst with the drain's store-then-load: a late job is either in
+        // the drain's last count or sees `drained` here; never neither.
+        if self.drained.load(Ordering::SeqCst) {
+            tracing::error!(
+                "an audit record write was handed off after the shutdown audit drain; it may not be written"
+            );
+        }
         #[cfg(test)]
         let gated = self.seams.gate_jobs.load(Ordering::SeqCst);
         let end = JobEnd(self);
@@ -181,7 +191,8 @@ impl AuditJobs {
             }
         })
         .await;
-        self.open.load(Ordering::Acquire)
+        self.drained.store(true, Ordering::SeqCst);
+        self.open.load(Ordering::SeqCst)
     }
 
     /// Park the request at its commit while `hold_commit` is set.

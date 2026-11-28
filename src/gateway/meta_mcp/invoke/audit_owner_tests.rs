@@ -72,6 +72,61 @@ async fn d2_5_a_panicking_job_still_ends() {
     assert_eq!(jobs.drain(Duration::from_secs(30)).await, 0);
 }
 
+/// The line a write handed off after the shutdown drain must leave: no drain
+/// counts it again, so it may never be written.
+const LATE: &str = "handed off after the shutdown audit drain";
+
+/// Run `rows` on a current-thread runtime under a WARN+ capture of this
+/// thread's log: the jobs it spawns log into the same capture.
+fn logged(rows: impl std::future::Future<Output = ()>) -> String {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    crate::test_log_capture::capture_warnings(|| runtime.block_on(rows)).1
+}
+
+/// D2.5: a write handed off once the drain has returned is named in the log,
+/// never lost silently. Sync point: the drain's return; the spawn follows it
+/// in the same task.
+#[test]
+fn d2_5_a_write_handed_off_after_the_drain_is_logged() {
+    let log = logged(async {
+        let jobs = Arc::new(AuditJobs::default());
+        assert_eq!(jobs.drain(Duration::ZERO).await, 0, "premise: none open");
+        Arc::clone(&jobs).spawn(async {});
+    });
+    assert!(log.contains(LATE), "a late hand-off left no line: {log}");
+}
+
+/// A write handed off while the drain still waits is one the drain awaits:
+/// it lands, and no late line is logged for it. Hook: the drain's `draining`
+/// notice, sent once it has started with one job held open.
+#[test]
+fn d2_5_a_write_handed_off_during_the_drain_is_awaited_not_flagged() {
+    let log = logged(async {
+        let jobs = Arc::new(AuditJobs::default());
+        let (gate, _) = held_job(&jobs);
+        let second = Arc::new(AtomicBool::new(false));
+        let (during, wrote) = (Arc::clone(&jobs), Arc::clone(&second));
+        let midway = tokio::spawn(async move {
+            during.seams.draining.notified().await;
+            Arc::clone(&during).spawn(async move { wrote.store(true, Ordering::SeqCst) });
+            gate.notify_one();
+        });
+        assert_eq!(jobs.drain(Duration::from_secs(30)).await, 0);
+        assert!(
+            second.load(Ordering::SeqCst),
+            "the drain ended before the second write"
+        );
+        midway.await.expect("the hook task joins");
+    });
+    assert!(
+        !log.contains(LATE),
+        "a write the drain awaited was flagged late: {log}"
+    );
+}
+
 /// D2.3: a request cancelled while its commit awaits one record's write still
 /// lands every record it held, once: every write is handed off before any is
 /// awaited.
