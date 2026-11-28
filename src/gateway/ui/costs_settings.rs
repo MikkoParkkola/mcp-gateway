@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 
 use super::costs_standing::ordered;
-use super::errors::{flat_error, no_reload_read};
+use super::errors::no_reload_read;
 use super::guard::Guard;
 use super::settings::{Asked, answer};
 use crate::config_reload::{UiRefused, written_document};
@@ -170,14 +170,10 @@ pub(super) async fn costs_settings(State(state): State<Arc<AppState>>, guard: Gu
     let mut members = match read {
         Ok(Ok(members)) => members,
         Ok(Err(refusal)) => return answer(refusal, Asked::Diff),
-        // The read itself panicked: not a refusal of the file, so not the diff's answer.
-        Err(_) => {
-            return flat_error(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "the cost settings could not be read",
-            )
-            .into_response();
-        }
+        // The read itself panicked. The diff route reads on the handler's own task, so its
+        // panic reaches the router's CatchPanicLayer (router/mod.rs); this one is handed back
+        // to the same layer, so both routes answer a crashed read alike.
+        Err(join) => std::panic::resume_unwind(join.into_panic()),
     };
     let written = members
         .remove("written_enabled")
