@@ -13,14 +13,12 @@
 // is not serial, so a failing row does not skip the others.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, shellReady } from '../tests/shell.mjs';
 import {
-  applyProfile, fast4gTransferMs, loadContextOptions, readRows, signedIn, signedOut, spread, writeRow,
+  LOADS, RESULTS, applyProfile, fast4gTransferMs, loadContextOptions, readRows, signedIn, signedOut, spread, writeRow,
 } from './profile.mjs';
 
-const RESULTS = fileURLToPath(new URL('../test-results/', import.meta.url));
 const PERF_DIR = `${RESULTS}perf/`;
 
 const LCP_BUDGET_MS = 2500;
@@ -50,7 +48,6 @@ function misses(row, blocking = BLOCKING) {
   check('cls', row.cls.p75, CLS_BUDGET, '');
   return found;
 }
-const LOADS = Number(process.env.PERF_LOADS ?? 5);
 const SETTLE_MS = 1000;
 
 // A body of this size, served by the fixture server as image/png. That type is

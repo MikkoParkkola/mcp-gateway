@@ -6,7 +6,13 @@
 // row reports, and the row files a run leaves for its summary. Moved here from
 // vitals.perf.mjs so the interaction rows measure under the same profiles.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test } from '../tests/base.mjs';
+
+/** The run's results folder (Playwright empties it when a run starts). */
+export const RESULTS = fileURLToPath(new URL('../test-results/', import.meta.url));
+/** Cold loads per row: PERF_LOADS, 20 in CI (ui-tests.yml), 5 by hand. */
+export const LOADS = Number(process.env.PERF_LOADS ?? 5);
 
 // Chrome for Testing 156.0.8078.4 (Playwright 1.64.1 browsers.json) is chromium
 // tag 156.0.8078.4, whose DEPS pins devtools-frontend
