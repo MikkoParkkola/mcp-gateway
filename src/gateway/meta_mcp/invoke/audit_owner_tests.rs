@@ -71,3 +71,43 @@ async fn d2_5_a_panicking_job_still_ends() {
     Arc::clone(&jobs).spawn(async { panic!("the write failed hard") });
     assert_eq!(jobs.drain(Duration::from_secs(30)).await, 0);
 }
+
+/// D2.3: a request cancelled while its commit awaits one record's write still
+/// lands every record it held, once: every write is handed off before any is
+/// awaited.
+#[tokio::test]
+async fn d2_3_a_commit_cancelled_mid_write_lands_every_record() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, _, path) = super::logged_meta_for_test(
+        dir.path(),
+        "d2-3-cancel",
+        crate::security::audit::AuditFailurePolicy::BestEffort,
+    );
+    let meta = Arc::new(meta);
+    meta.audit_jobs
+        .seams
+        .gate_jobs
+        .store(true, Ordering::SeqCst);
+    super::owned(Arc::clone(&meta), async {
+        for trace in ["d2-3-one", "d2-3-two"] {
+            super::hold_record_for_test(&meta, trace).await;
+        }
+        // The commit's first await is a held write; the request then goes away.
+        let commit = super::commit(None);
+        tokio::pin!(commit);
+        tokio::select! {
+            biased;
+            _ = &mut commit => panic!("the commit ended past a held write"),
+            () = tokio::task::yield_now() => {}
+        }
+    })
+    .await;
+    meta.audit_jobs.seams.open_gate();
+    assert_eq!(meta.audit_jobs.drain(Duration::from_secs(30)).await, 0);
+    let landed = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"request_hash\""))
+        .count();
+    assert_eq!(landed, 2, "every held record landed, once");
+}

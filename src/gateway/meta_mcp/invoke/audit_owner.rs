@@ -254,10 +254,11 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     let Some(meta) = meta else {
         return Ok(());
     };
-    let mut written = Ok(());
+    let mut verdicts = Vec::with_capacity(pending.len());
     for record in pending {
         // The write is a job of its own (D2.3): the request may be cancelled
-        // or dropped while it appends, and the record still lands, once.
+        // or dropped while it appends, and every record still lands, once: all
+        // are handed off before any is awaited.
         let (sent, received) = tokio::sync::oneshot::channel();
         let job = Arc::clone(&meta);
         // Counted and built here, in the request's scopes; only the append
@@ -266,6 +267,10 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
         Arc::clone(&meta.audit_jobs).spawn(async move {
             let _ = sent.send(job.append_prepared(prepared).await);
         });
+        verdicts.push(received);
+    }
+    let mut written = Ok(());
+    for received in verdicts {
         let landed = if let Ok(appended) = received.await {
             meta.settle_record(appended, lease)
         } else {
@@ -285,6 +290,49 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
         written = written.and(landed);
     }
     written
+}
+
+/// A Meta-MCP writing its transparency log under `dir` (key `key_id`), and
+/// the log's path: for rows that read the records it writes.
+#[cfg(test)]
+pub(crate) fn logged_meta_for_test(
+    dir: &std::path::Path,
+    key_id: &str,
+    policy: crate::security::audit::AuditFailurePolicy,
+) -> (
+    MetaMcp,
+    Arc<crate::security::TransparencyLogger>,
+    std::path::PathBuf,
+) {
+    let path = dir.join("audit.jsonl");
+    let log = crate::security::TransparencyLogger::open(std::sync::Arc::new(
+        crate::security::transparency_log::TransparencyLogConfig {
+            enabled: true,
+            path: path.to_string_lossy().into_owned(),
+            key_id: key_id.to_owned(),
+            ..Default::default()
+        },
+    ))
+    .expect("the log opens")
+    .with_failure_policy(policy);
+    let log = Arc::new(log);
+    let mut meta = crate::gateway::meta_mcp::MetaMcp::new(std::sync::Arc::new(
+        crate::backend::BackendRegistry::new(),
+    ));
+    meta.enable_transparency_log(Arc::clone(&log));
+    (meta, log, path)
+}
+
+/// Hold one delivered call's record in the open owner, as a finished `/mcp`
+/// call would, for rows that commit it.
+#[cfg(test)]
+pub(crate) async fn hold_record_for_test(meta: &MetaMcp, trace_id: &str) {
+    let caller = crate::gateway::meta_mcp::anonymous_caller();
+    let args = serde_json::json!({"server": "alpha", "tool": "t", "arguments": {}});
+    let notes = super::audit::DispatchNotes::default();
+    let delivered = Ok(serde_json::json!({"content": []}));
+    let held = meta.audit_invocation(&args, None, &caller, trace_id, delivered, notes, None);
+    held.await.expect("held for the commit");
 }
 
 #[cfg(tp4)]
