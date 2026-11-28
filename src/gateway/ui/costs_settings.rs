@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 
 use super::costs_standing::ordered;
-use super::errors::no_reload_read;
+use super::errors::{flat_error, no_reload_read};
 use super::guard::Guard;
 use super::settings::{Asked, answer};
 use crate::config_reload::{UiRefused, written_document};
@@ -170,7 +170,14 @@ pub(super) async fn costs_settings(State(state): State<Arc<AppState>>, guard: Gu
     let mut members = match read {
         Ok(Ok(members)) => members,
         Ok(Err(refusal)) => return answer(refusal, Asked::Diff),
-        Err(_) => return no_reload_read().into_response(),
+        // The read itself panicked: not a refusal of the file, so not the diff's answer.
+        Err(_) => {
+            return flat_error(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "the cost settings could not be read",
+            )
+            .into_response();
+        }
     };
     let written = members
         .remove("written_enabled")
