@@ -160,3 +160,16 @@ export async function screenFor(page, request, testInfo) {
 
 /** A filter change: an outcome button, which commits at once (the search waits 300 ms). */
 export const pickOutcome = (page, name) => page.locator('#content').getByRole('button', { name, exact: true }).click();
+
+/** Clipboard for this page: 'ok' records the text; 'none', 'denied' and 'rejected' each fail one way. */
+export async function clipboard(page, mode) {
+  await page.addInitScript((m) => {
+    window.__copied = [];
+    let clip;
+    if (m === 'ok') clip = { writeText: async (text) => { window.__copied.push(text); } };
+    if (m === 'denied') clip = { writeText: () => Promise.reject(new DOMException('write denied', 'NotAllowedError')) };
+    if (m === 'rejected') clip = { writeText: () => Promise.reject(new Error('write failed')) };
+    Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true });
+  }, mode);
+}
+export const copyButton = (page) => page.locator('#content').getByRole('button', { name: /copy as json/i });

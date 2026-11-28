@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect, blockingViolations } from './base.mjs';
 import { shellReady, heldStream, frame, aborted } from './shell.mjs';
+import { clipboard, copyButton } from './activity-harness.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -508,18 +509,6 @@ test.describe('R receipt', () => {
     });
   }
 
-  /** Clipboard for this page: 'ok' records the text; 'none', 'denied' and 'rejected' each fail one way. */
-  async function clipboard(page, mode) {
-    await page.addInitScript((m) => {
-      window.__copied = [];
-      let clip;
-      if (m === 'ok') clip = { writeText: async (text) => { window.__copied.push(text); } };
-      if (m === 'denied') clip = { writeText: () => Promise.reject(new DOMException('write denied', 'NotAllowedError')) };
-      if (m === 'rejected') clip = { writeText: () => Promise.reject(new Error('write failed')) };
-      Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true });
-    }, mode);
-  }
-  const copyButton = (page) => page.locator('#content').getByRole('button', { name: /copy as json/i });
   const fallback = (page) => page.locator('#content textarea[readonly]');
 
   /** A full call whose top level and every listed sub-object carry a body-like extra key. */
