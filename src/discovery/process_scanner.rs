@@ -11,6 +11,12 @@ use crate::{Error, Result};
 
 use super::{DiscoveredServer, DiscoverySource, ServerMetadata};
 
+/// The command each platform's process listing runs through, so every scan
+/// starts its child the same way.
+pub(crate) fn listing_command(program: &str) -> tokio::process::Command {
+    tokio::process::Command::new(program)
+}
+
 /// Scans running processes for MCP servers
 pub struct ProcessScanner {
     /// Known MCP server process patterns
@@ -98,9 +104,7 @@ impl ProcessScanner {
     /// Scan processes on macOS using ps
     #[cfg(target_os = "macos")]
     async fn scan_macos(&self) -> Result<Vec<DiscoveredServer>> {
-        use tokio::process::Command;
-
-        let output = Command::new("ps")
+        let output = listing_command("ps")
             .args(["-ax", "-o", "pid,command"])
             .output()
             .await
@@ -113,9 +117,7 @@ impl ProcessScanner {
     /// Scan processes on Linux using ps
     #[cfg(target_os = "linux")]
     async fn scan_linux(&self) -> Result<Vec<DiscoveredServer>> {
-        use tokio::process::Command;
-
-        let output = Command::new("ps")
+        let output = listing_command("ps")
             .args(["-e", "-o", "pid,cmd", "--no-headers"])
             .output()
             .await
@@ -128,12 +130,10 @@ impl ProcessScanner {
     /// Scan processes on Windows
     #[cfg(target_os = "windows")]
     async fn scan_windows(&self) -> Result<Vec<DiscoveredServer>> {
-        use tokio::process::Command;
-
         // wmic is absent from current Windows images (removed from 11 24H2 and
         // Server 2025), so ask CIM. One "pid command" line per process behind
         // a header line, the shape `parse_ps_output` reads.
-        let output = Command::new("powershell")
+        let output = listing_command("powershell")
             // A PowerShell 7 parent leaks a module path Windows PowerShell cannot load.
             .env_remove("PSModulePath")
             .args([

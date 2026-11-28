@@ -82,6 +82,20 @@ pub(crate) trait ScanSource: Send + Sync {
     fn now(&self) -> Instant;
 }
 
+/// Where the radar's running-process finds come from: the host's process
+/// list in production, a scripted source in tests. A cache with none
+/// spawns nothing and has no process finds.
+pub(crate) trait ProcessSource: Send + Sync {
+    /// List the MCP servers running on this host.
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>>;
+}
+
+impl ProcessSource for super::process_scanner::ProcessScanner {
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>> {
+        Box::pin(super::process_scanner::ProcessScanner::scan(self))
+    }
+}
+
 /// The client config files on this host.
 pub(crate) struct ClientFiles(pub(crate) ConfigScanner);
 
@@ -114,6 +128,10 @@ pub(crate) struct DiscoveryCache {
     current: tokio::sync::Mutex<Cached>,
     /// Who hears of each new listing: the decision set. Set once.
     publisher: std::sync::OnceLock<Publisher>,
+    /// The running-process finds' source; none means no process scan at all.
+    /// Only start-up attaches the host's (`with_processes`), so a test cache
+    /// built any other way spawns nothing.
+    processes: Option<Arc<dyn ProcessSource>>,
 }
 
 /// Handed each new listing while the cache still holds its lock.
@@ -169,6 +187,7 @@ impl DiscoveryCache {
             record_key: Arc::new(crate::gateway::record_principal::one_run_key()),
             current: tokio::sync::Mutex::new(Cached::default()),
             publisher: std::sync::OnceLock::new(),
+            processes: None,
         }
     }
 
@@ -224,6 +243,44 @@ impl DiscoveryCache {
     /// lock. Set once; a second call is ignored.
     pub(crate) fn set_publisher(&self, publish: Publisher) {
         let _ = self.publisher.set(publish);
+    }
+
+    /// This cache with `source` as its running-process finds. Start-up calls
+    /// it with the host's process list; tests with a scripted source.
+    pub(crate) fn with_processes(mut self, source: Arc<dyn ProcessSource>) -> Self {
+        self.processes = Some(source);
+        self
+    }
+
+    /// The radar's running-process finds, already classified: entries, never
+    /// the scanned commands. No source: none, and nothing is spawned. A failed
+    /// scan is logged and gives none, as the inline scan's did.
+    pub(crate) async fn process_assets(&self) -> Arc<[ShadowAsset]> {
+        let Some(source) = self.processes.as_ref() else {
+            return Arc::from([]);
+        };
+        match source.scan().await {
+            Ok(found) => super::unique_by_name(found)
+                .iter()
+                .map(|server| ShadowAsset::from_server(server, None, &self.record_key))
+                .collect(),
+            Err(e) => {
+                tracing::warn!("{}", super::scan_failed("Process", &e));
+                Arc::from([])
+            }
+        }
+    }
+
+    /// Whether a process source is attached (tests: no fixture spawns one).
+    #[cfg(test)]
+    pub(crate) fn has_process_source(&self) -> bool {
+        self.processes.is_some()
+    }
+
+    /// Whether a process attempt is running now (tests).
+    #[cfg(test)]
+    pub(crate) fn process_attempt_running(&self) -> bool {
+        false
     }
 
     /// The find `find_id` names, from a fresh scan of the client files: the
