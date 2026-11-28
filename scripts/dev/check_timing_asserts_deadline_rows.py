@@ -1,0 +1,223 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Rows for a deadline handed to a call whose success the test asserts,
+for example `lock(p, Instant::now() + 2 s).expect(..)` waits for
+another thread's work against a real clock and goes red on a loaded runner.
+Each row asserts the rule by name, so a finding of another rule cannot
+satisfy it. Row ids are the design note's (D1-D28) and the test plan's.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from check_timing_asserts_fixtures import PATH, guard, scan, wrap
+
+# The rule's name as the checker reports it (guard.DEADLINE_SUCCESS once it exists).
+RULE = "deadline handed to a success-asserted call"
+UNDER_5 = "under 5 s"
+HANG = {"HANG_BOUND": [("src/gateway/mod.rs", "Duration::from_secs(30)")]}
+
+D1 = 'lock(p, Instant::now() + Duration::from_secs(2), |_| {}).expect("held");'
+
+
+def rules(found):
+    return [f.rule for f in found]
+
+
+def new_code(body, prelude="", changed=None):
+    """New-code findings for `body` in the shared fixture fn; `changed` are 1-based lines, default all."""
+    text = wrap(body, prelude)
+    if changed is None:
+        changed = set(range(1, len(text.splitlines()) + 1))
+    return guard.scan_new(PATH, text, HANG, {}, set(changed))
+
+
+class DeadlineTreeWide(unittest.TestCase):
+    """The 5 s / unresolvable part, judged in every mode."""
+
+    def refused(self, body, window=None, prelude="", consts=None):
+        found = [f for f in scan(body, prelude, consts) if f.rule == RULE]
+        self.assertEqual(len(found), 1, scan(body, prelude, consts))
+        if window is not None:
+            self.assertAlmostEqual(found[0].window, window)
+        return found[0]
+
+    def clean(self, body, prelude="", consts=None):
+        self.assertEqual(scan(body, prelude, consts), [])
+
+    def test_d1_a_direct_deadline_with_expect(self):
+        self.refused(D1, window=2.0)
+
+    def test_d2_a_let_bound_deadline_with_is_ok(self):
+        self.refused("let d = Instant::now() + Duration::from_millis(200);\nlet r = lock(p, d);\nassert!(r.is_ok());", window=0.2)
+
+    def test_d3_crash_d8s_own_form(self):
+        body = (
+            "let held = lock::lock_config_blocking_deferred(\n    &live.path,\n"
+            "    Instant::now() + Duration::from_secs(2),\n    |_| {},\n);\n"
+            'assert!(held.is_ok(), "{ROW}: task eventually releases the lock");'
+        )
+        self.refused(body, window=2.0)
+
+    def test_d12_inline_is_ok(self):
+        self.refused("assert!(lock(p, Instant::now() + Duration::from_secs(2)).is_ok());", window=2.0)
+
+    def test_d14_unwrap(self):
+        self.refused(D1.replace('.expect("held")', ".unwrap()"), window=2.0)
+
+    def test_d15_question_mark_after_await(self):
+        self.refused("lock_async(p, Instant::now() + Duration::from_secs(2)).await?;", window=2.0)
+
+    def test_d16_bool_success(self):
+        self.refused("assert!(ended_by(r, Instant::now() + Duration::from_secs(2)));", window=2.0)
+
+    def test_d20_let_mut(self):
+        self.refused("let mut d = Instant::now() + Duration::from_millis(200);\nlet r = lock(p, d);\nassert!(r.is_ok());", window=0.2)
+
+    def test_d20b_the_later_let_wins(self):
+        body = (
+            "let d = Instant::now() + Duration::from_secs(30);\n"
+            "let d = Instant::now() + Duration::from_secs(2);\n"
+            "let r = lock(p, d);\nassert!(r.is_ok());"
+        )
+        self.refused(body, window=2.0)
+
+    def test_d20c_the_binding_visible_at_the_call(self):
+        body = (
+            "let d = Instant::now() + Duration::from_secs(2);\n"
+            "{ let d = Instant::now() + Duration::from_secs(30); drop(d); }\n"
+            'lock(p, d).expect("held");'
+        )
+        self.refused(body, window=2.0)
+
+    def test_d21_beside_a_closure(self):
+        self.refused('wait(|| ready(), Instant::now() + Duration::from_secs(2)).expect("ready");', window=2.0)
+
+    def test_d21b_inside_a_closure(self):
+        self.refused("run(|| lock(p, Instant::now() + Duration::from_secs(2)).unwrap());", window=2.0)
+
+    def test_d22_a_const_window(self):
+        self.refused('lock(p, Instant::now() + W).expect("held");', window=2.0,
+                     prelude="const W: Duration = Duration::from_secs(2);")
+
+    def test_d22b_a_let_window(self):
+        self.refused('let w = Duration::from_millis(500);\nlock(p, Instant::now() + w).expect("held");', window=0.5)
+
+    def test_d27_a_later_expect_on_a_bound_result(self):
+        self.refused('let r = lock(p, Instant::now() + Duration::from_secs(2));\nr.expect("held");', window=2.0)
+
+    def test_d28_a_later_bool_assert_on_a_bound_result(self):
+        self.refused("let ok = ended_by(r, Instant::now() + Duration::from_secs(2));\nassert!(ok);", window=2.0)
+
+    def test_d9_an_unresolvable_window(self):
+        self.assertIsNone(self.refused('lock(p, Instant::now() + given).expect("held");').window)
+
+    def test_d8_a_std_instant_on_a_paused_clock_is_real_time(self):
+        self.refused('let d = std::time::Instant::now() + Duration::from_secs(2);\nlock(p, d).expect("held");',
+                     window=2.0, prelude="#[tokio::test(start_paused = true)]")
+
+    # Not flagged.
+    def test_d4_a_failure_asserted_deadline(self):
+        self.clean("let r = lock(p, Instant::now() + Duration::from_millis(30));\nassert!(matches!(r, Err(Busy)));")
+
+    def test_d4b_failure_asserted_let_bound(self):
+        self.clean("let d = Instant::now() + Duration::from_millis(30);\nlet r = lock(p, d);\nassert!(matches!(r, Err(Busy)));")
+
+    def test_d5_at_the_hang_bound(self):
+        self.clean(D1.replace("from_secs(2)", "from_secs(10)"))
+
+    def test_d6_five_seconds_is_not_under_five(self):
+        self.clean(D1.replace("from_secs(2)", "from_secs(5)"))
+
+    def test_d7_a_tokio_instant_on_a_paused_clock(self):
+        self.clean('let d = tokio::time::Instant::now() + Duration::from_secs(2);\nlock(p, d).expect("held");',
+                   prelude="#[tokio::test(start_paused = true)]")
+
+    def test_d10_the_five_second_rules_own_deadline_is_judged_once(self):
+        found = scan("let deadline = Instant::now() + Duration::from_secs(1);\nassert!(Instant::now() < deadline);")
+        self.assertEqual(rules(found), [UNDER_5], found)
+
+    def test_d10a_an_assert_macro_is_not_a_call(self):
+        self.clean("assert!(Instant::now() < Instant::now() + Duration::from_secs(1));")
+
+    def test_d13_a_comparison_is_not_a_deadline(self):
+        self.clean("validate(Instant::now() + Duration::from_secs(2) > other).unwrap();")
+
+    def test_d13b_a_let_bound_comparison_is_not_a_deadline(self):
+        self.clean("let d = Instant::now() + Duration::from_secs(2) > other;\nassert!(check(d));")
+
+    def test_d11_product_code_is_not_judged(self):
+        product = f"fn product() {{\n{D1}\n}}\n#[cfg(test)]\nmod tests {{\nfn t() {{\n{D1}\n}}\n}}\n"
+        found = guard.scan_text("src/backend/era.rs", product, {})
+        self.assertEqual([(f.fn, f.rule) for f in found], [("t", RULE)], found)
+
+
+BODY = 4  # wrap(): line 1 prelude, 2 the fn, 3 its `let start`; the body starts here
+
+
+class DeadlineNewCode(unittest.TestCase):
+    """The 10 s floor, judged only when a line of the shape's statements changed."""
+
+    def refused(self, body, changed=None, prelude=""):
+        found = [f for f in new_code(body, prelude, changed) if f.rule == RULE]
+        self.assertEqual(len(found), 1, new_code(body, prelude, changed))
+        self.assertEqual(scan(body, prelude), [], "no tree-wide finding at 5 s")
+
+    def clean(self, body, changed=None, prelude=""):
+        self.assertEqual(new_code(body, prelude, changed), [])
+
+    LET5 = 'let d = Instant::now() + Duration::from_secs(5);\nlet r = lock(p, d);\nassert!(r.is_ok());'
+    CALL5 = D1.replace("from_secs(2)", "from_secs(5)")
+
+    def test_d6_five_seconds_in_new_code(self):
+        self.refused(self.CALL5)
+
+    def test_d5n_ten_seconds_is_not_under_the_floor(self):
+        self.clean(D1.replace("from_secs(2)", "from_secs(10)"))
+
+    def test_d17_a_timing_tag_exempts_the_floor(self):
+        self.clean(self.CALL5 + " // timing: fixture")
+
+    def test_d18_new_code_by_the_let_line(self):
+        self.refused(self.LET5, changed={BODY})
+
+    def test_d23_new_code_by_the_assertion_line(self):
+        self.refused(self.LET5, changed={BODY + 2})
+
+    def test_d24_new_code_by_the_call_line(self):
+        self.refused(self.LET5, changed={BODY + 1})
+
+    def test_d25_a_let_deadline_shortened(self):
+        self.refused(self.LET5, changed={BODY})
+
+    MULTI = 'let held = lock(\n    p,\n    Instant::now()\n        + Duration::from_secs(5),\n    |_| {},\n);\nassert!(held.is_ok());'
+
+    def test_d19_a_multiline_call_judged_by_its_duration_line(self):
+        self.refused(self.MULTI, changed={BODY + 3})
+
+    def test_d19b_a_let_deadline_judged_by_its_continuation_line(self):
+        body = 'let d = Instant::now()\n    + Duration::from_secs(5);\nlet r = lock(p, d);\nassert!(r.is_ok());'
+        self.refused(body, changed={BODY + 1})
+
+    def test_d19c_an_assertion_judged_by_its_continuation_line(self):
+        body = 'let r = lock(p, Instant::now() + Duration::from_secs(5));\nassert!(\n    r.is_ok(),\n    "held"\n);'
+        self.refused(body, changed={BODY + 2})
+
+    def test_d7n_a_paused_tokio_deadline_at_the_floor(self):
+        self.clean('let d = tokio::time::Instant::now() + Duration::from_secs(5);\nlock(p, d).expect("held");',
+                   prelude="#[tokio::test(start_paused = true)]")
+
+    def test_d8n_a_std_deadline_on_a_paused_clock_at_the_floor(self):
+        self.refused('let d = std::time::Instant::now() + Duration::from_secs(5);\nlock(p, d).expect("held");',
+                     prelude="#[tokio::test(start_paused = true)]")
+
+    def test_d17b_a_tag_does_not_silence_the_tree_wide_part(self):
+        found = [f for f in scan(D1 + " // timing: fixture") if f.rule == RULE]
+        self.assertEqual(len(found), 1, found)
+
+    def test_d17c_an_oracle_exempts_only_the_floor(self):
+        oracle = " // timing-oracle: vs 5 s (why: the lock is the product's own wait)"
+        self.clean(self.CALL5 + oracle)
+        found = [f for f in scan(D1 + oracle) if f.rule == RULE]
+        self.assertEqual(len(found), 1, found)

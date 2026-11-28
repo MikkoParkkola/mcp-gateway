@@ -21,6 +21,7 @@ from pathlib import Path
 from check_timing_asserts_fixtures import PATH, guard, scan, ScratchGit
 from check_timing_asserts_moved_rows import MovedRows
 from check_timing_asserts_budget_rows import BudgetList, CodeReviewRows, Docstring, ProductBudgets, VisibleBinding
+from check_timing_asserts_deadline_rows import DeadlineNewCode, DeadlineTreeWide
 
 
 class Windows(unittest.TestCase):
