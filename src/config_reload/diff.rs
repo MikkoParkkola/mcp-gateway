@@ -176,7 +176,7 @@ pub(super) fn pending_restart_fields(running: &Config, wanted: &Config) -> Vec<&
     let control_plane_without_role_mapping = |c: &Config| {
         let mut cp = c.control_plane.clone();
         cp.role_mapping = crate::control_plane::ControlPlaneRoleMappingConfig::default();
-        canonical_json(&cp)
+        canonical_json(&(cp.export.is_enabled(), &cp))
     };
     if control_plane_without_role_mapping(running) != control_plane_without_role_mapping(wanted) {
         pending.push("control_plane");
@@ -292,7 +292,8 @@ fn cost_governance_differs(running: &Config, wanted: &Config) -> bool {
             governance.budgets = crate::cost_accounting::config::BudgetLimits::default();
             governance.alerts.clear();
         }
-        canonical_json(&governance)
+        // Its switch too: presence alone can turn governance on.
+        canonical_json(&(governance.is_enabled(), &governance))
     };
     view(running) != view(wanted)
 }
@@ -477,7 +478,7 @@ impl MetaFields {
             error_budget: canonical_json(&c.error_budget),
             capabilities: canonical_json(&c.capabilities),
             cache: canonical_json(&c.cache),
-            playbooks: canonical_json(&c.playbooks),
+            playbooks: canonical_json(&(c.playbooks.is_enabled(), &c.playbooks)),
             security: canonical_json(&c.security),
             webhooks: canonical_json(&c.webhooks),
             routing_profiles: canonical_json(&c.routing_profiles),
@@ -487,13 +488,13 @@ impl MetaFields {
             key_server: canonical_json(&c.key_server),
             agent_auth: canonical_json(&c.agent_auth),
             runtime: canonical_json(&c.runtime),
-            control_plane: canonical_json(&c.control_plane),
+            control_plane: canonical_json(&(c.control_plane.export.is_enabled(), &c.control_plane)),
             server_public_url: c.server.public_url.clone().unwrap_or_default(),
             #[cfg(feature = "cost-governance")]
-            cost_governance: canonical_json(&c.cost_governance),
+            cost_governance: canonical_json(&(c.cost_governance.is_enabled(), &c.cost_governance)),
             tasks: canonical_json(&c.tasks),
             idempotency: canonical_json(&c.idempotency),
-            events: canonical_json(&c.events),
+            events: canonical_json(&(c.events.is_enabled(), &c.events)),
             server: canonical_json(&c.server),
             environment: c.environment.clone(),
             accounts: canonical_json(&c.accounts),
