@@ -35,6 +35,8 @@ mod config_history;
 mod content_types_tests;
 pub mod control_plane;
 #[cfg(feature = "cost-governance")]
+mod costs_settings;
+#[cfg(feature = "cost-governance")]
 mod costs_standing;
 mod dashboard;
 pub(in crate::gateway) mod decisions;
