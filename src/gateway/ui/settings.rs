@@ -789,6 +789,10 @@ mod route_secret_tests;
 #[cfg(test)]
 #[path = "settings_route_tests.rs"]
 mod route_tests;
+#[cfg(tp3)]
+#[cfg(all(test, feature = "cost-governance"))]
+#[path = "costs_settings_route_tests.rs"]
+mod costs_read_tests;
 #[cfg(test)]
 #[path = "settings_support_tests.rs"]
 mod test_support;
