@@ -9,6 +9,7 @@ satisfy it. Row ids are the design note's (D1-D28) and the test plan's.
 
 from __future__ import annotations
 
+import itertools
 import unittest
 
 from check_timing_asserts_fixtures import PATH, guard, scan, wrap
@@ -103,6 +104,31 @@ class DeadlineTreeWide(unittest.TestCase):
 
     def test_d34b_a_parenthesized_receiver_in_an_assert(self):
         self.refused("assert!((factory()).lock(p, Instant::now() + Duration::from_secs(2)).is_ok());", window=2.0)
+
+    # The space the review rounds found holes in one by one, swept whole (gpt A3): every receiver shape with every
+    # success form is found, and no look-alike of a success is.
+    RECEIVERS = (
+        "lock", "lock::lock_config", "self.store.lock", "self . store . lock", "self.store.get(k).lock",
+        "factory!().lock", "(factory()).lock", "holders[0].lock", "self.holders[i + 1].get(k).lock",
+        "self\n    .store\n    .lock", "pick(|x| { x + 1 })\n    .lock", "Store::<T>::open(p).lock",
+    )
+    FORMS = (
+        '{call}.expect("held");', "{call}.unwrap();", "{call}?;", "{call}.await?;", "assert!({call}.is_ok());",
+        "assert!({call});", "let r = {call};\nr.unwrap();", 'let r = {call};\nother();\nr.expect("held");',
+        "let r = {call};\nassert!(r.is_ok());", "let ok = {call};\nassert!(ok);",
+    )
+
+    def test_d36_every_receiver_with_every_success_form(self):
+        for receiver, form in itertools.product(self.RECEIVERS, self.FORMS):
+            with self.subTest(receiver=receiver, form=form):
+                self.refused(form.format(call=f"{receiver}(p, Instant::now() + Duration::from_secs(2))"), window=2.0)
+
+    def test_d36b_no_look_alike_is_a_success(self):
+        failed = "let r = lock(p, Instant::now() + Duration::from_secs(2));\nassert!(r.is_err());\n"
+        for tail in ("holder.r.unwrap();", "holder . r.unwrap();", "module::r.unwrap();", "holder.\n    r.unwrap();",
+                     "holder.r#r.unwrap();", "rr.unwrap();", "x.r().unwrap();"):
+            with self.subTest(tail=tail):
+                self.clean(failed + tail)
 
     def test_d21_beside_a_closure(self):
         self.refused('wait(|| ready(), Instant::now() + Duration::from_secs(2)).expect("ready");', window=2.0)
@@ -237,6 +263,13 @@ class DeadlineNewCode(unittest.TestCase):
 
     def test_d25_a_let_deadline_shortened(self):
         self.refused(self.LET5, changed={BODY})
+
+    def test_d35_a_receiver_line_above_a_block_is_the_calls_own(self):
+        body = (
+            "let r = pick(|x| {\n    x + 1\n})\n"
+            ".lock(p, Instant::now() + Duration::from_secs(5));\nr.unwrap();"
+        )
+        self.refused(body, changed={BODY})
 
     MULTI = 'let held = lock(\n    p,\n    Instant::now()\n        + Duration::from_secs(5),\n    |_| {},\n);\nassert!(held.is_ok());'
 
