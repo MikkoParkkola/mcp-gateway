@@ -421,7 +421,7 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
 /// gateway.yaml as written, through the read the diff uses (an empty file is
 /// the empty root): for a page that shows what the file says, refused as the
 /// diff refuses.
-#[cfg(feature = "cost-governance")]
+#[cfg(all(feature = "webui", feature = "cost-governance"))]
 pub(crate) fn written_document(ctx: &ReloadContext) -> Result<Value, UiRefused> {
     let (_, text) = read(ctx)?;
     match crate::yaml::from_str::<Value>(&text) {
