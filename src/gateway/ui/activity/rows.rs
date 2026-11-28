@@ -259,9 +259,16 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
 /// Nothing of the body is shown. A body that does not read stays "change";
 /// the store names it where it reads the log.
 fn config_outcome(entry: &Value) -> &'static str {
-    // MUTANT M1: any ui_decision body reads "declined".
+    // MUTANT M4: a lenient read of only the three deciding fields, so a body
+    // missing the record's required fields still reads as a decline.
     let declined = entry.get("ui_decision").is_some_and(|body| {
-        UiDecisionRecord::deserialize(body).is_ok() || body.is_string() || true
+        body.is_object()
+            && body.get("decision").is_none_or(|d| d == "decline")
+            && body
+                .get("rows")
+                .is_none_or(|r| r.as_array().is_some_and(Vec::is_empty))
+            && body.get("expires_at").is_none_or(Value::is_null)
+            && UiDecisionRecord::deserialize(&Value::Null).is_err()
     });
     if declined { "declined" } else { "change" }
 }
@@ -338,10 +345,6 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
         Kind::Config => {
             copy(&mut row, e, &["action", "actor_id", "target_id"]);
             row.insert("outcome".into(), config_outcome(e).into());
-            // MUTANT M2: the body's subject is copied into the row.
-            if let Some(subject) = e.get("ui_decision").and_then(|b| b.get("subject")) {
-                row.insert("subject".into(), subject.clone());
-            }
         }
         Kind::AdminAction => {
             // A capability editor's record also says what changed; the file
@@ -496,11 +499,6 @@ pub(super) fn owned_by(line: &Line, kind: Kind, issuer: &str, subject: &str) -> 
 /// a call names its backend (`server`). Config rows are grant and policy
 /// changes and admin actions are gateway-wide, so neither is in any scope.
 pub(super) fn in_scope(line: &Line, kind: Kind, backends: &[String]) -> bool {
-    // MUTANT M3: a Config row is in scope when its target_id names a backend.
-    if kind == Kind::Config {
-        return str_field(&line.entry, "target_id")
-            .is_some_and(|target| backends.iter().any(|b| b == target));
-    }
     kind.is_call()
         && str_field(&line.entry, "server")
             .is_some_and(|server| BackendGrant::of_list(backends).admits(server))
