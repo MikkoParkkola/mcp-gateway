@@ -124,16 +124,18 @@ def _receiver_start(code: str, at: int) -> int:
         if i == 0 or code[i - 1] != ".":
             return start
         i = len(code[: i - 1].rstrip())
-        grouped = bool(i) and code[i - 1] == ")"
+        close = code[i - 1] if i else ""
+        grouped = close in (")", "]")
         if grouped:
-            depth = 0
+            opener, depth = {")": "(", "]": "["}[close], 0
             while i:
                 i -= 1
-                depth += {")": 1, "(": -1}.get(code[i], 0)
+                depth += {close: 1, opener: -1}.get(code[i], 0)
                 if depth == 0:
                     break
-        # The group's callee: a function, a path or a macro (`factory!()`); none for a bare `(x)`.
-        name = re.search(r"(?:\w+\s*::\s*)*\w+\s*(?:!\s*)?$", code[:i])
+        # The group's callee or the indexed value: a name, a path with its turbofish (`Store::<T>::open`) or a macro
+        # (`factory!()`); none for a bare `(x)`.
+        name = re.search(r"(?:\w+\s*(?:::\s*<[^;{}()]*?>\s*)?::\s*)*\w+\s*(?:!\s*)?$", code[:i])
         if name is None:
             if not grouped:
                 return start
@@ -156,8 +158,8 @@ def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_en
     name, after = bound.group(1), ENDS_STATEMENT.match(code, end).end()
     used = re.compile(rf"\b{name}\s*" + CHAINED.pattern.removeprefix(r"\s*"))
     for m in used.finditer(code, after, fn_end):
-        # A field or path item of that name (`holder . r`, `module::r`) is another value.
-        if code[: m.start()].rstrip()[-1:] not in (".", ":"):
+        # A field or path item of that name (`holder . r`, `module::r`, `holder.r#r`) is another value.
+        if code[: m.start()].rstrip()[-1:] not in (".", ":", "#"):
             return m.start()
     for a_start, _, first in asserts:
         if after <= a_start < fn_end and re.fullmatch(rf"{name}" + AS_ASSERTED, first, re.S):
@@ -202,7 +204,8 @@ def sites(path: str, text: str, tree_consts: dict[str, list[tuple[str, str]]], t
             seconds = value[0] if value is not None and value[1] else None
             if seconds is not None and seconds >= threshold:
                 continue
-            lines |= _statement(code, m.start()) | _statement(code, success)
+            # From the receiver's start: a block inside the receiver must not cut the statement's first lines off.
+            lines |= _statement(code, call_at) | _statement(code, success)
             call = " ".join(code[m.start() : end].split())
             found.append(Site(Finding(path, fn, call, _line(code, m.start()), seconds, DEADLINE_SUCCESS), frozenset(lines)))
     return found
