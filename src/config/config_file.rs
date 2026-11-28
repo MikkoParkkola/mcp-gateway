@@ -157,6 +157,18 @@ impl super::Config {
         super::presence::set_presence(&mut config, &tree);
         Ok(config)
     }
+
+    /// The tree a resolving load of `text` would read: the text (or no file)
+    /// merged with `overlay` and the process's `MCP_GATEWAY_*` variables. The
+    /// writer reads presence from it, so a feature on only through the
+    /// environment is not pinned off by a rewrite.
+    pub(crate) fn merged_tree(text: Option<&str>, overlay: &super::EnvOverlay) -> figment::Figment {
+        let file = text.map(|text| ConfigFile {
+            path: PathBuf::from("gateway.yaml"),
+            text: text.to_owned(),
+        });
+        Self::figment(file.as_ref(), overlay)
+    }
 }
 
 /// Parses the bytes already read, but reports them as the file they came from,
