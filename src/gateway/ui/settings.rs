@@ -695,6 +695,7 @@ fn answer(refusal: UiRefused, asked: Asked) -> Response {
             match reason {
                 BusyReason::Locked => "the config is being written; retry",
                 BusyReason::Restart => RESTART_BUSY,
+                BusyReason::Vault => RESTART_BUSY,
             },
         )
         .into_response(),
