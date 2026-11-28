@@ -458,7 +458,7 @@ fn row_findings_is_the_readers_line() {
 
 /// A deny's governance record: r1's Config entry, its reason text a sentinel,
 /// plus the `ui_decision` body given.
-fn governance(ui_decision: Value) -> Value {
+fn governance(ui_decision: &Value) -> Value {
     json!({
         "kind": "control_plane_audit", "counter": 3, "timestamp": null,
         "prev_entry_hash": HASH, "entry_hash": HASH,
@@ -499,7 +499,7 @@ fn config_row(entry: Value) -> Value {
 #[test]
 fn c1_a_decline_body_reads_declined() {
     for extra in [json!({}), json!({"decision": "decline"})] {
-        let entry = governance(decision_body(&extra));
+        let entry = governance(&decision_body(&extra));
         assert_eq!(
             entry["reason"], "reason-sentinel-9487",
             "the input holds it"
@@ -524,13 +524,13 @@ fn c2_an_accept_body_stays_a_change() {
         json!({"decision": "decline", "rows": [["row-1", "sha256:ee"]]}),
         json!({"decision": "decline", "expires_at": "2026-12-01T00:00:00Z"}),
     ] {
-        let r = config_row(governance(decision_body(&extra)));
+        let r = config_row(governance(&decision_body(&extra)));
         assert_eq!(r["outcome"], "change", "{extra}");
     }
 }
 
 #[test]
 fn c3_an_unreadable_body_stays_a_change() {
-    let r = config_row(governance(json!("not a decision body")));
+    let r = config_row(governance(&json!("not a decision body")));
     assert_eq!(r["outcome"], "change");
 }
