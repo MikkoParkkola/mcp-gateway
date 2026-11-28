@@ -6,7 +6,7 @@
 // priced calls are refused now, from one read of GET /ui/api/costs. A
 // figure the gateway does not know reads as words, never $0.00, and the page
 // never invents a limit or a warning percent. Key names go in as text.
-import { register, el as h } from '/ui/assets/shell.23eb92bf6df3.js';
+import { register, el as h } from '/ui/assets/shell.99de370cd2ec.js';
 
 const NA = 'not available';
 const money = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

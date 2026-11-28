@@ -23,11 +23,7 @@
    "costs.settings.at-14-05-12-answered",
    "costs.settings.at-the-limit",
    "costs.settings.gateway-yaml-diff-first-limits",
-   "costs.settings.notify-you-at",
-   "costs.status.keys-today-against-the-daily",
-   "costs.status.limit-at-about-18-40",
-   "costs.status.spend-per-day",
-   "costs.status.webhook-events"
+   "costs.settings.notify-you-at"
   ],
   "gateway": [
    "gateway.status.11-47-edit-not-applied",
@@ -93,6 +89,10 @@
   "activity.status.prompt-injection-medium-found-in": "Activity › Status: the call receipt",
   "activity.status.signature-valid": "Activity › Status: the call receipt",
   "activity.status.the-chart-shows-the-same": "Activity › Status: the firewall chart",
+  "costs.status.keys-today-against-the-daily": "Costs › Status: the key list's heading tip",
+  "costs.status.limit-at-about-18-40": "Costs › Status: the projected time to the limit",
+  "costs.status.spend-per-day": "Costs › Status: the per-key chart",
+  "costs.status.webhook-events": "Costs › Status: webhook events",
   "gateway.actions.configuration-versions": "Gateway › Actions: configuration versions",
   "gateway.settings.2-which-key-does-it": "Gateway › Settings: Connect a client",
   "gateway.settings.and-memory-just-brought-in": "Gateway › Settings: Connect a client",

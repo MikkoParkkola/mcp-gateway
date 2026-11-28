@@ -178,15 +178,15 @@ test('R9 a screen that arrives after the user moved on draws nothing into the pa
   await page.route(`**${asset('tools', 'js')}`, async (r) => { await gate; return r.continue(); });
   await page.goto('/ui/tools/status');
   await expect(page.locator('.head .plate')).toHaveText('Tools');
-  await page.click('nav.route-nav a[data-page="costs"]');
-  await expect(page.locator('.head .plate')).toHaveText('Costs');
+  await page.click('nav.route-nav a[data-page="access"]');
+  await expect(page.locator('.head .plate')).toHaveText('Access');
   release();
   // The palette lists the screen once it has registered: the load has settled.
   await page.keyboard.press('Control+KeyK');
   await expect(page.locator('dialog.palette [role="option"]', { hasText: 'All tools' })).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await expect(page).toHaveURL('/ui/costs');
-  await expect(page.locator('.head .plate')).toHaveText('Costs');
+  await expect(page).toHaveURL('/ui/access');
+  await expect(page.locator('.head .plate')).toHaveText('Access');
   await expect(page.locator('#content [data-state="not-built"]')).toBeVisible();
   await expect(page.locator('#content table.t')).toHaveCount(0);
 });

@@ -29,6 +29,7 @@ const CORE_JS_STEMS: &[&str] = &[
     "activity",
     "activity-list",
     "chart",
+    "costs",
     "gateway",
     "overview",
     "server-page",
