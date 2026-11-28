@@ -94,7 +94,13 @@ fn d2_5_a_write_handed_off_after_the_drain_is_logged() {
     let log = logged(async {
         let jobs = Arc::new(AuditJobs::default());
         assert_eq!(jobs.drain(Duration::ZERO).await, 0, "premise: none open");
-        Arc::clone(&jobs).spawn(async {});
+        let ran = Arc::new(Notify::new());
+        let signal = Arc::clone(&ran);
+        Arc::clone(&jobs).spawn(async move { signal.notify_one() });
+        // Best effort: the late job still runs; a log-and-drop fails here.
+        tokio::time::timeout(Duration::from_secs(30), ran.notified())
+            .await
+            .expect("the late job ran after its line");
     });
     assert!(log.contains(LATE), "a late hand-off left no line: {log}");
 }
@@ -124,6 +130,35 @@ fn d2_5_a_write_handed_off_during_the_drain_is_awaited_not_flagged() {
     assert!(
         !log.contains(LATE),
         "a write the drain awaited was flagged late: {log}"
+    );
+}
+
+/// The one interleaving the sidecar argues: a write handed off after the
+/// drain stored `drained` but before it read its last count. That spawn sees
+/// the flag and logs its line, and the drain's count still includes it (the
+/// job is held, so it cannot end first). Hook: `hold_after_store` parks the
+/// drain at exactly that point. Mutants: the drain reading its count before
+/// it stores the flag, or the spawn skipping the flag check, leave no line.
+#[test]
+fn d2_5_a_write_handed_off_between_the_drains_store_and_load_is_logged() {
+    let log = logged(async {
+        let jobs = Arc::new(AuditJobs::default());
+        jobs.seams.hold_after_store.store(true, Ordering::SeqCst);
+        let parked = Arc::clone(&jobs);
+        let between = tokio::spawn(async move {
+            parked.seams.between_store_and_load.notified().await;
+            let late = held_job(&parked);
+            parked.seams.resume_load.notify_one();
+            late
+        });
+        let counted = jobs.drain(Duration::ZERO).await;
+        let (gate, _) = between.await.expect("the hook task joins");
+        gate.notify_one();
+        assert_eq!(counted, 1, "the drain's last read missed the held late job");
+    });
+    assert!(
+        log.contains(LATE),
+        "a write between the store and the load left no line: {log}"
     );
 }
 
@@ -183,7 +218,18 @@ async fn d2_1_a_withheld_call_whose_answer_the_scan_refuses_records_the_firewall
     ));
     meta.set_counters(Arc::clone(&store));
     let meta = Arc::new(meta);
-    super::owned(Arc::clone(&meta), async {
+    // The route stage's refusal of the target, kept with the check that made
+    // it, as a withheld target's is.
+    let withheld_then_refused = super::owned(Arc::clone(&meta), async {
+        crate::gateway::meta_mcp::visible::memo::note_denial_code(
+            "ghost",
+            "t",
+            -32001,
+            Some((
+                crate::security::decision_record::DecisionKind::NotFound,
+                None,
+            )),
+        );
         let mut notes = super::super::audit::DispatchNotes::default();
         notes.mark_not_found();
         let ghost = serde_json::json!({"server": "ghost", "tool": "t", "arguments": {}});
@@ -193,8 +239,8 @@ async fn d2_1_a_withheld_call_whose_answer_the_scan_refuses_records_the_firewall
         held.await.expect("held for the commit");
         super::answer_refused();
         super::commit(None).await.expect("the record is written");
-    })
-    .await;
+    });
+    crate::gateway::meta_mcp::visible::memo::with_visibility_memo(withheld_then_refused).await;
     let text = std::fs::read_to_string(&path).expect("the log reads");
     let record: serde_json::Value = text
         .lines()
@@ -206,6 +252,10 @@ async fn d2_1_a_withheld_call_whose_answer_the_scan_refuses_records_the_firewall
         (serde_json::json!("denied"), serde_json::json!(-32600)),
         "{record}"
     );
+    // A refused answer keeps no success hash; the decision still names the
+    // check that refused first.
+    assert!(record["response_hash"].is_null(), "{record}");
+    assert_eq!(record["decision"]["kind"], "not_found", "{record}");
     // Calls, blocks, errors, firewall catches, cache hits.
     assert_eq!(
         crate::counters::test_totals::totals(&store),

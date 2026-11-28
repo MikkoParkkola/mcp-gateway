@@ -98,6 +98,11 @@ pub(crate) struct JobSeams {
     pub(crate) job_gate: Notify,
     pub(crate) drains: std::sync::Mutex<Vec<usize>>,
     pub(crate) draining: Notify,
+    /// Set to park the drain between its `drained` store and its last count
+    /// read: it signals `between_store_and_load`, then waits for `resume_load`.
+    pub(crate) hold_after_store: std::sync::atomic::AtomicBool,
+    pub(crate) between_store_and_load: Notify,
+    pub(crate) resume_load: Notify,
 }
 
 /// Ends one job when dropped, so a job that panics still ends.
@@ -192,6 +197,11 @@ impl AuditJobs {
         })
         .await;
         self.drained.store(true, Ordering::SeqCst);
+        #[cfg(test)]
+        if self.seams.hold_after_store.load(Ordering::SeqCst) {
+            self.seams.between_store_and_load.notify_one();
+            self.seams.resume_load.notified().await;
+        }
         self.open.load(Ordering::SeqCst)
     }
 
