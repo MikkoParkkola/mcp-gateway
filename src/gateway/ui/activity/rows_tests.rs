@@ -531,6 +531,24 @@ fn c2_an_accept_body_stays_a_change() {
 
 #[test]
 fn c3_an_unreadable_body_stays_a_change() {
-    let r = config_row(governance(&json!("not a decision body")));
-    assert_eq!(r["outcome"], "change");
+    // Each shape fails to read as a record: a string, null, an object missing
+    // the required fields, an unknown decision word, an expiry that is no time.
+    let mut wrong_word = decision_body(&json!({}));
+    wrong_word["decision"] = json!("maybe");
+    let mut bad_expiry = decision_body(&json!({}));
+    bad_expiry["expires_at"] = json!("not a time");
+    for body in [
+        json!("not a decision body"),
+        Value::Null,
+        json!({}),
+        wrong_word,
+        bad_expiry,
+    ] {
+        assert!(
+            serde_json::from_value::<crate::control_plane::UiDecisionRecord>(body.clone()).is_err(),
+            "the fixture must not read: {body}"
+        );
+        let r = config_row(governance(&body));
+        assert_eq!(r["outcome"], "change", "{body}");
+    }
 }
