@@ -412,6 +412,12 @@ async fn meta_mcp_dispatch(
                     response
                 }
                 Some(Err(response)) => {
+                    if let Some(withheld) =
+                        super::judged_answer::commit_before_early_answer(&answer_id, session_id)
+                            .await
+                    {
+                        return withheld;
+                    }
                     // Refused before dispatch: recorded here, as the tail is skipped.
                     let correlation = crate::security::response_policy::ResponseCorrelation {
                         session_id,
@@ -441,6 +447,12 @@ async fn meta_mcp_dispatch(
                     .await;
                 }
                 None => {
+                    if let Some(withheld) =
+                        super::judged_answer::commit_before_early_answer(&answer_id, session_id)
+                            .await
+                    {
+                        return withheld;
+                    }
                     // Not counted against the client: the cancel was its
                     // own choice. The admission lease settles on drop as
                     // dispatched, so a retry never re-runs the call.
