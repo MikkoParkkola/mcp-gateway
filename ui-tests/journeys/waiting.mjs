@@ -17,7 +17,7 @@ export const WAITING = Object.freeze([
   { id: 'J3', waitsFor: 'the add-a-server screen', release: 'v4.0.0' },
   { id: 'J5a', waitsFor: 'the To do decision list and its read-only detail', release: 'v4.0.0' },
   { id: 'J5b', waitsFor: 'the To do decline and accept actions (moved to 4.0.1 by an operator decision)', release: 'v4.0.1' },
-  { id: 'J6', waitsFor: 'the Policies status screen', release: 'v4.0.0' },
+  { id: 'J6', waitsFor: 'its redesign: the receipt rule link opens the Activity list, so its comparison line and fault are being rewritten', release: 'v4.0.0' },
   { id: 'J7', waitsFor: 'the Activity export screen', release: 'v4.0.0' },
   { id: 'J8a', waitsFor: 'the Costs limits screen', release: 'v4.0.0' },
   { id: 'J8b', waitsFor: 'per-key limits and the at-limit action on the Costs page', release: 'v4.0.0' },
