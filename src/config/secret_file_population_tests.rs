@@ -5,7 +5,9 @@
 //! the file it opens holds a secret or decides whom the gateway trusts.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::test_source_files::rust_files;
 
 /// (path, why its raw file I/O needs no mode check, or where the check is).
 const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
@@ -134,6 +136,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the shared atomic writer: creates its own private scratch; opens the target only to probe its ACL, never reads it",
     ),
     (
+        "src/config_persistence_atomic_unix.rs",
+        "the atomic writer's unix half: looks at the save target without reading it (O_PATH, or events-only on macOS) to pin it; a backup reads its source's bytes once, through the descriptor it models, into a closed scratch",
+    ),
+    (
         "src/config_persistence_atomic_windows.rs",
         "the atomic writer's Windows half: opens the save target with READ_CONTROL only, to read its access list; never reads its bytes",
     ),
@@ -238,6 +244,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/transport/stdio_sweep_linux.rs",
         "the descendant sweep's Linux process table: reads /proc/<pid>/stat (pid, parent, state, start time); no file of the operator's, nothing secret",
+    ),
+    (
+        "src/transport/stdio_sweep_linux_pinned.rs",
+        "the descendant sweep's walk: opens /proc/<pid> as a directory and reads its task list, task stat and children files through it; no file of the operator's, nothing secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/packaged.rs",
@@ -385,6 +395,14 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "test-only (cfg(test)): copies the real uv and uvx into a fixture Python's scratch bin; no secret",
     ),
     (
+        "src/preview_sandbox/linux/helper.rs",
+        "debug builds only, at a row's request: /dev/null opened and kept as a stray descriptor the helper's own checks must catch; reads nothing, no secret",
+    ),
+    (
+        "src/preview_sandbox/linux/status_rows.rs",
+        "test-only (cfg(test)): /proc/<pid>/stat for the helper's pid and a target's marker, and a plain file written into a scratch dir; no secret",
+    ),
+    (
         "src/preview_sandbox/mod.rs",
         "the sandboxed child's stderr pipe, capped at 64 KiB, to classify a refusal; not a file",
     ),
@@ -507,17 +525,6 @@ fn is_test_path(path: &Path) -> bool {
             let name = name.to_string_lossy();
             name.contains("e2e") || name.contains("fixture")
         })
-}
-
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("read src") {
-        let path = entry.expect("dir entry").path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
 }
 
 /// Whether a source file's non-test code has a raw read or write. Each
