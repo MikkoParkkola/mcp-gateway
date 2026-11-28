@@ -218,6 +218,8 @@ mod test_pause;
 #[cfg(test)]
 mod test_ports;
 #[cfg(test)]
+pub(crate) mod test_process_alive;
+#[cfg(test)]
 #[allow(dead_code, reason = "parts without a scan never call it")]
 pub(crate) mod test_source_files;
 #[cfg(tp3)]

@@ -1,0 +1,464 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! PLAN SEAT PENDING: committed locally only; not pushed or queued until the
+//! test plan's last reviews are seated.
+//!
+//! The process half of the discovery cache: one attempt per window, owned by
+//! the cache and not by a reader, bounded by the scan timeout, never serving
+//! an old result, and never more than one at a time. Times are literals on a
+//! paused clock; P0 pins the constants they stand for.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tokio::sync::{Notify, Semaphore};
+use tokio::time::{Duration as TDuration, advance};
+
+use super::*;
+use crate::discovery::listing::ProcessSource;
+
+/// What the scripted process source answers once its gate is open.
+#[derive(Clone)]
+enum Outcome {
+    Finds(Vec<&'static str>),
+    Fail,
+}
+
+/// A process source the test drives: a gate it waits on, what it answers,
+/// and counts of starts and of attempts running at once.
+struct Proc {
+    gate: Semaphore,
+    outcome: std::sync::Mutex<Outcome>,
+    starts: AtomicUsize,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    started: Notify,
+}
+
+impl Proc {
+    fn new(outcome: Outcome) -> Arc<Self> {
+        Arc::new(Self {
+            gate: Semaphore::new(0),
+            outcome: std::sync::Mutex::new(outcome),
+            starts: AtomicUsize::new(0),
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            started: Notify::new(),
+        })
+    }
+    /// Open the gate for good: every attempt from now on answers.
+    fn open(&self) {
+        self.gate.add_permits(1);
+    }
+    fn set(&self, outcome: Outcome) {
+        *self.outcome.lock().expect("outcome") = outcome;
+    }
+    fn starts(&self) -> usize {
+        self.starts.load(Ordering::SeqCst)
+    }
+}
+
+/// Counts an attempt as running until it is dropped, finished or not.
+struct Running<'a>(&'a AtomicUsize);
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl ProcessSource for Proc {
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>> {
+        Box::pin(async move {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+            let _running = Running(&self.in_flight);
+            self.started.notify_one();
+            // The permit goes back on drop, so an open gate stays open.
+            let _permit = self.gate.acquire().await.expect("gate");
+            match self.outcome.lock().expect("outcome").clone() {
+                Outcome::Finds(names) => Ok(names
+                    .into_iter()
+                    .map(|name| find(name, &json!({"command": "npx"})))
+                    .map(|mut server| {
+                        server.source = DiscoverySource::RunningProcess;
+                        server
+                    })
+                    .collect()),
+                Outcome::Fail => Err(crate::Error::Internal(
+                    "scripted process scan failure".into(),
+                )),
+            }
+        })
+    }
+}
+
+fn process_cache(proc: &Arc<Proc>) -> (DiscoveryCache, tempfile::TempDir) {
+    let (fake, dir) = fake_in_dir(Vec::new());
+    let cache = cache(&fake).with_processes(Arc::clone(proc) as Arc<dyn ProcessSource>);
+    (cache, dir)
+}
+
+/// The names of the process assets one read returns, in order.
+async fn names(cache: &DiscoveryCache) -> Vec<String> {
+    cache
+        .process_assets()
+        .await
+        .iter()
+        .map(|asset| asset.name.clone())
+        .collect()
+}
+
+/// P0: the literals below stand for these two constants.
+#[test]
+fn the_window_and_the_timeout_are_thirty_and_ten_seconds() {
+    assert_eq!(CACHE_WINDOW, Duration::from_secs(30));
+    assert_eq!(SCAN_TIMEOUT, Duration::from_secs(10));
+}
+
+/// P2(a): an answer serves its window; the first read after it starts again.
+#[tokio::test(start_paused = true)]
+async fn an_answer_serves_thirty_seconds_and_no_longer() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    proc.open();
+    let (cache, _dir) = process_cache(&proc);
+    assert_eq!(names(&cache).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 1);
+    advance(TDuration::from_millis(29_999)).await;
+    assert_eq!(names(&cache).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 1, "inside the window nothing starts");
+    advance(TDuration::from_millis(2)).await;
+    assert_eq!(names(&cache).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 2, "past the window one attempt starts");
+}
+
+/// P2(b): a timed-out attempt counts for its window too.
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_attempt_holds_its_window() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let (cache, _dir) = process_cache(&proc);
+    let first = names(&cache);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("a shut gate answered"),
+        () = proc.started.notified() => {}
+    }
+    advance(TDuration::from_millis(10_001)).await;
+    assert!(first.await.is_empty(), "a timed-out attempt gives no finds");
+    advance(TDuration::from_millis(29_999 - 10_001)).await;
+    assert!(names(&cache).await.is_empty());
+    assert_eq!(
+        proc.starts(),
+        1,
+        "inside the window a timeout is not retried"
+    );
+    advance(TDuration::from_millis(2)).await;
+    proc.open();
+    assert_eq!(names(&cache).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 2);
+}
+
+/// P2(c): two readers at once share one attempt and one answer.
+#[tokio::test(start_paused = true)]
+async fn two_readers_at_once_share_one_attempt() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let (cache, _dir) = process_cache(&proc);
+    let (a, b) = (names(&cache), names(&cache));
+    let opener = async {
+        proc.started.notified().await;
+        proc.open();
+    };
+    let (a, b, ()) = tokio::join!(a, b, opener);
+    assert_eq!(
+        (a.as_slice(), b.as_slice()),
+        (["p-alpha"].as_slice(), ["p-alpha"].as_slice())
+    );
+    assert_eq!(proc.starts(), 1);
+}
+
+/// P2(d): readers dropped one after another leave the attempt running for the
+/// reader still waiting, and start nothing new.
+#[tokio::test(start_paused = true)]
+async fn dropped_readers_leave_the_attempt_to_the_one_waiting() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let (cache, _dir) = process_cache(&proc);
+    let cache = Arc::new(cache);
+    let reader = |cache: &Arc<DiscoveryCache>| {
+        let cache = Arc::clone(cache);
+        tokio::spawn(async move { names(&cache).await })
+    };
+    let a = reader(&cache);
+    proc.started.notified().await;
+    advance(TDuration::from_secs(1)).await;
+    a.abort();
+    let _ = a.await;
+    let d = reader(&cache);
+    for _ in 0..2 {
+        let dropped = reader(&cache);
+        advance(TDuration::from_secs(1)).await;
+        dropped.abort();
+        let _ = dropped.await;
+    }
+    advance(TDuration::from_secs(2)).await;
+    proc.open();
+    assert_eq!(d.await.expect("reader d"), ["p-alpha"]);
+    assert_eq!(proc.starts(), 1, "no dropped reader restarted the attempt");
+}
+
+/// P2(e): an old answer is never served once a later attempt fails.
+#[tokio::test(start_paused = true)]
+async fn a_failed_later_attempt_drops_the_old_finds() {
+    for later in [Outcome::Fail, Outcome::Finds(vec!["p-never"])] {
+        let timed_out = matches!(later, Outcome::Finds(_));
+        let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+        proc.open();
+        let (cache, _dir) = process_cache(&proc);
+        assert_eq!(names(&cache).await, ["p-alpha"]);
+        advance(TDuration::from_millis(30_001)).await;
+        proc.set(later);
+        if timed_out {
+            // Shut again: forget the one permit, so this attempt waits out its timeout.
+            proc.gate.acquire().await.expect("gate").forget();
+            let read = names(&cache);
+            tokio::pin!(read);
+            tokio::select! {
+                _ = &mut read => panic!("a shut gate answered"),
+                () = proc.started.notified() => {}
+            }
+            advance(TDuration::from_millis(10_001)).await;
+            assert!(read.await.is_empty(), "a timeout serves no old finds");
+        } else {
+            assert!(
+                names(&cache).await.is_empty(),
+                "a failure serves no old finds"
+            );
+        }
+        assert_eq!(proc.starts(), 2);
+    }
+}
+
+/// P2(f): a scan that fails at once waits out its window before the next.
+#[tokio::test(start_paused = true)]
+async fn a_failing_scan_is_not_retried_inside_its_window() {
+    let proc = Proc::new(Outcome::Fail);
+    proc.open();
+    let (cache, _dir) = process_cache(&proc);
+    assert!(names(&cache).await.is_empty());
+    advance(TDuration::from_millis(29_999)).await;
+    assert!(names(&cache).await.is_empty());
+    assert_eq!(
+        proc.starts(),
+        1,
+        "a failure is not retried inside the window"
+    );
+    advance(TDuration::from_millis(2)).await;
+    assert!(names(&cache).await.is_empty());
+    assert_eq!(proc.starts(), 2);
+}
+
+/// P5: the two halves keep apart. A process attempt held open does not hold
+/// up a listing read, and a changed client file does not drop process finds.
+#[tokio::test(start_paused = true)]
+async fn the_process_half_and_the_listing_keep_apart() {
+    let (fake, dir) = fake_in_dir(vec![find("c-alpha", &json!({"command": "npx"}))]);
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let cache = Arc::new(cache(&fake).with_processes(Arc::clone(&proc) as Arc<dyn ProcessSource>));
+    let held = {
+        let cache = Arc::clone(&cache);
+        tokio::spawn(async move { names(&cache).await })
+    };
+    proc.started.notified().await;
+    // The first listing read on a fresh cache, so it is a scan and not a hit.
+    let (listing, _stale) = cache.listing().await.expect("listing");
+    let client: Vec<&str> = listing
+        .finds
+        .iter()
+        .map(|find| find.radar.name.as_str())
+        .collect();
+    assert_eq!(
+        client,
+        ["c-alpha"],
+        "the listing answered while the process attempt was held"
+    );
+    proc.open();
+    assert_eq!(held.await.expect("held reader"), ["p-alpha"]);
+
+    advance(TDuration::from_secs(5)).await;
+    crate::gateway::test_helpers::write_owner_only(&dir.path().join("w.json"), "{}")
+        .expect("touch");
+    cache.listing().await.expect("listing");
+    assert_eq!(
+        fake.scans(),
+        2,
+        "the client file change rescanned the listing"
+    );
+    assert_eq!(names(&cache).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 1, "and left the process finds in place");
+}
+
+/// P8: never two attempts at once, the window counting from an attempt's start.
+#[tokio::test(start_paused = true)]
+async fn at_most_one_attempt_runs_at_a_time() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let (cache, _dir) = process_cache(&proc);
+    let cache = Arc::new(cache);
+    let reader = |cache: &Arc<DiscoveryCache>| {
+        let cache = Arc::clone(cache);
+        tokio::spawn(async move { names(&cache).await })
+    };
+    let t0 = reader(&cache);
+    proc.started.notified().await;
+    advance(TDuration::from_secs(5)).await;
+    let t5 = reader(&cache);
+    advance(TDuration::from_millis(10_001 - 5_000)).await;
+    assert!(t0.await.expect("t0").is_empty());
+    assert!(t5.await.expect("t5").is_empty());
+    advance(TDuration::from_millis(15_000 - 10_001)).await;
+    assert!(
+        names(&cache).await.is_empty(),
+        "15 s: inside the window, nothing starts"
+    );
+    advance(TDuration::from_millis(30_001 - 15_000)).await;
+    let t30 = reader(&cache);
+    proc.started.notified().await;
+    proc.open();
+    assert_eq!(t30.await.expect("t30"), ["p-alpha"]);
+    assert_eq!(proc.starts(), 2);
+    assert_eq!(proc.max_in_flight.load(Ordering::SeqCst), 1);
+}
+
+/// The long sleep P3 and P7 run in place of a scan, on each platform: on
+/// Windows the scan's own program.
+fn long_sleep() -> tokio::process::Command {
+    #[cfg(windows)]
+    let mut command = crate::discovery::process_scanner::listing_command("powershell");
+    #[cfg(windows)]
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Start-Sleep 60",
+    ]);
+    #[cfg(not(windows))]
+    let mut command = crate::discovery::process_scanner::listing_command("sleep");
+    #[cfg(not(windows))]
+    command.arg("60");
+    command
+}
+
+/// A process source whose attempt is a real child that outlives the timeout;
+/// it records the child's pid.
+struct Child {
+    pid: std::sync::Mutex<Option<u32>>,
+    started: Notify,
+}
+
+impl ProcessSource for Child {
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>> {
+        Box::pin(async move {
+            let child = long_sleep().spawn().expect("spawn the long sleep");
+            *self.pid.lock().expect("pid") = child.id();
+            self.started.notify_one();
+            let _ = child.wait_with_output().await;
+            Ok(Vec::new())
+        })
+    }
+}
+
+/// P9: a failed and a timed-out attempt each leave the warning an operator
+/// reads, naming the process scan. A current-thread runtime keeps the cache's
+/// spawned attempt on the capturing thread.
+#[test]
+fn a_failed_or_timed_out_attempt_warns() {
+    for outcome in [Outcome::Fail, Outcome::Finds(vec!["p-alpha"])] {
+        let timed_out = matches!(outcome, Outcome::Finds(_));
+        let ((), warnings) = crate::test_log_capture::capture_warnings(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .start_paused(true)
+                .build()
+                .expect("runtime");
+            runtime.block_on(async {
+                let proc = Proc::new(outcome);
+                if !timed_out {
+                    proc.open();
+                }
+                let (cache, _dir) = process_cache(&proc);
+                assert!(names(&cache).await.is_empty());
+            });
+        });
+        assert!(
+            warnings.contains("Process"),
+            "timed out: {timed_out}; the warning names the process scan: {warnings}"
+        );
+    }
+}
+
+/// P4: a cache built with `new`, as every test fixture builds one, has no
+/// process source; one attached with `with_processes` has, and is used.
+#[tokio::test]
+async fn a_new_cache_runs_no_process_scan_until_one_is_attached() {
+    let (fake, _dir) = fake_in_dir(Vec::new());
+    let bare = DiscoveryCache::new(Arc::clone(&fake) as Arc<dyn ScanSource>);
+    assert!(!bare.has_process_source(), "a new cache spawns nothing");
+    assert!(names(&bare).await.is_empty());
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    proc.open();
+    let attached = DiscoveryCache::new(Arc::clone(&fake) as Arc<dyn ScanSource>)
+        .with_processes(Arc::clone(&proc) as Arc<dyn ProcessSource>);
+    assert!(
+        attached.has_process_source(),
+        "the accessor is not a constant"
+    );
+    assert_eq!(names(&attached).await, ["p-alpha"]);
+    assert_eq!(proc.starts(), 1);
+}
+
+/// P3: a child built by the scans' shared helper is killed when its wait is
+/// dropped, as a timed-out attempt drops it. Real time: the poll must not be
+/// skipped by a paused clock.
+#[tokio::test]
+async fn a_dropped_wait_kills_the_child_the_helper_built() {
+    let child = long_sleep().spawn().expect("spawn the long sleep");
+    let pid = child.id().expect("a running child has a pid");
+    let waited = tokio::time::timeout(TDuration::from_millis(100), child.wait_with_output()).await;
+    assert!(waited.is_err(), "the long sleep outlived its 100 ms");
+    assert!(
+        crate::test_process_alive::gone_within_five_seconds(pid).await,
+        "the helper's child was killed when its wait was dropped"
+    );
+}
+
+/// P7: an attempt left with no reader still ends at the timeout and kills its child.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_with_no_reader_left_ends_at_the_timeout_and_kills_its_child() {
+    let source = Arc::new(Child {
+        pid: std::sync::Mutex::new(None),
+        started: Notify::new(),
+    });
+    let (fake, _dir) = fake_in_dir(Vec::new());
+    let cache =
+        Arc::new(cache(&fake).with_processes(Arc::clone(&source) as Arc<dyn ProcessSource>));
+    let reader = {
+        let cache = Arc::clone(&cache);
+        tokio::spawn(async move { names(&cache).await })
+    };
+    source.started.notified().await;
+    reader.abort();
+    let _ = reader.await;
+    let pid = source.pid.lock().expect("pid").expect("the child started");
+    advance(TDuration::from_millis(9_999)).await;
+    assert!(
+        crate::test_process_alive::alive(pid),
+        "before the timeout the child runs"
+    );
+    advance(TDuration::from_millis(2)).await;
+    tokio::time::resume();
+    assert!(
+        crate::test_process_alive::gone_within_five_seconds(pid).await,
+        "past the timeout the attempt killed its child with no reader left"
+    );
+    assert!(
+        !cache.process_attempt_running(),
+        "and the attempt has ended"
+    );
+}
