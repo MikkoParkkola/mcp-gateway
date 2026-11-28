@@ -144,26 +144,36 @@ function gate() {
 
 /**
  * Init script: one Event Timing observer for the load, and every trusted click's
- * timestamp. Per interaction it keeps the longest entry and the longest
- * processing span (processingEnd - processingStart).
+ * timestamp with the pointerdown before it. Per interaction it keeps the
+ * longest entry, the longest processing span (processingEnd - processingStart),
+ * and the start of each pointer and click entry, so a click is found by either
+ * its own entry or its pointerdown's (a fast click after a slow press has only
+ * the latter).
  */
 function installMeter(threshold) {
   const byId = new Map();
   const clicks = [];
+  const downs = [];
+  let lastDown = null;
   const take = (list) => {
     for (const e of list) {
       if (!e.interactionId) continue;
       const had = byId.get(e.interactionId) ?? { duration: 0, processing: 0, starts: [] };
       had.duration = Math.max(had.duration, e.duration);
       had.processing = Math.max(had.processing, e.processingEnd - e.processingStart);
-      if (e.name === 'click') had.starts.push(e.startTime);
+      if (['pointerdown', 'pointerup', 'click'].includes(e.name)) had.starts.push(e.startTime);
       byId.set(e.interactionId, had);
     }
   };
   const observer = new PerformanceObserver((list) => take(list.getEntries()));
   observer.observe({ type: 'event', durationThreshold: threshold, buffered: true });
-  document.addEventListener('click', (e) => { if (e.isTrusted) clicks.push(e.timeStamp); }, true);
-  window.__meter = { byId, clicks, take, observer };
+  document.addEventListener('pointerdown', (e) => { if (e.isTrusted) lastDown = e.timeStamp; }, true);
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    clicks.push(e.timeStamp);
+    downs.push(lastDown);
+  }, true);
+  window.__meter = { byId, clicks, downs, take, observer };
 }
 
 /**
@@ -174,9 +184,12 @@ function installMeter(threshold) {
  */
 function watchSwitch(mark) {
   const BANNER = '[data-state="error"], [data-state="forbidden"], [data-state="not-built"]';
+  // A hidden element's innerText is its text all the same, so a control counts only when
+  // checkVisibility() says it and its ancestors are shown.
   const shows = (content) => (mark.text !== undefined
     ? content.innerText.includes(mark.text)
-    : [...content.querySelectorAll('button')].some((b) => b.innerText.trim() === mark.control));
+    : [...content.querySelectorAll('button')]
+      .some((b) => b.checkVisibility({ visibilityProperty: true }) && b.innerText.trim() === mark.control));
   const first = document.querySelector('#content [data-rendered]');
   // A not-built state already on screen (the tab just left) is not this switch's answer.
   const stale = document.querySelector('#content [data-state="not-built"]');
@@ -190,7 +203,12 @@ function watchSwitch(mark) {
         const body = content?.querySelector('[data-rendered]');
         if (body && body !== first) return requestAnimationFrame((t) => done({ end: t, unmarked: true }));
       } else if (content && shows(content) && !content.querySelector(BANNER)) {
-        return requestAnimationFrame((t) => done({ end: t }));
+        // For a control mark, also say whether it is visible at the end frame (I14 checks).
+        return requestAnimationFrame((t) => done({
+          end: t,
+          controlVisible: mark.control === undefined ? null
+            : [...content.querySelectorAll('button')].some((b) => b.innerText.trim() === mark.control && b.checkVisibility({ visibilityProperty: true })),
+        }));
       }
       return requestAnimationFrame(frame);
     };
@@ -201,17 +219,19 @@ function watchSwitch(mark) {
 }
 
 /**
- * The INP reading for the click at `clickTs`: wait two frames, then up to
- * `flushMs` for its entry, draining the observer as it goes. No entry by then
- * means the click took under the threshold, so it reads as the threshold.
+ * The INP reading for the click at `clickTs` (its pointerdown at `downTs`):
+ * wait two frames, then up to `flushMs` for an entry of its interaction,
+ * draining the observer as it goes. No entry by then means the click took
+ * under the threshold, so it reads as the threshold.
  */
-async function flushClick({ clickTs, flushMs, threshold }) {
+async function flushClick({ clickTs, downTs = null, flushMs, threshold }) {
   const meter = window.__meter;
   await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
   const deadline = performance.now() + flushMs;
+  const ours = (s) => Math.abs(s - clickTs) < 1 || (downTs !== null && Math.abs(s - downTs) < 1);
   const find = () => {
     meter.take(meter.observer.takeRecords());
-    for (const [id, got] of meter.byId) if (got.starts.some((s) => Math.abs(s - clickTs) < 1)) return { id, ...got };
+    for (const [id, got] of meter.byId) if (got.starts.some(ours)) return { id, ...got };
     return null;
   };
   let hit = find();
@@ -270,9 +290,9 @@ async function timedSwitch(page, target, mark, apiReads, afterClick) {
   await target.click();
   const released = afterClick ? afterClick(page) : null;
   const out = await withTimeout(page.evaluate(() => window.__switch), WAIT_MS, `no end on ${JSON.stringify(mark)} after the click`);
-  const clickTs = await page.evaluate((n) => window.__meter.clicks[n], clicks);
-  if (clickTs === undefined) throw new Error('the click never reached the page');
-  return { ...out, clickTs, ms: out.end - clickTs, released: await released, reads: () => apiReads.slice(asked) };
+  const [clickTs, downTs] = await page.evaluate((n) => [window.__meter.clicks[n], window.__meter.downs[n]], clicks);
+  if (clickTs === undefined || clickTs === null) throw new Error('the click never reached the page');
+  return { ...out, clickTs, downTs, ms: out.end - clickTs, released: await released, reads: () => apiReads.slice(asked) };
 }
 
 /** What measureLoad times: both switches, or the tab switch alone (I13's fixture page has no route mark). */
@@ -318,7 +338,7 @@ async function measureLoad(browser, id, profile, { prepare = async () => {}, lat
         result.tabReason = 'second tab static';
       } else {
         result.tab = { ms: sw.ms, loading: sw.ms >= LOADING_MS, tab: tabs[1], clickTs: sw.clickTs, end: sw.end, released: sw.released };
-        result.clicks.push(sw.clickTs);
+        result.clicks.push({ clickTs: sw.clickTs, downTs: sw.downTs });
       }
     }
 
@@ -332,13 +352,15 @@ async function measureLoad(browser, id, profile, { prepare = async () => {}, lat
       const link = page.locator(`nav.route-nav a[data-page="${to}"]`);
       const sw = await timedSwitch(page, link, endMark(to, firstTab(to)), apiReads, afterClick.route);
       if (sw.notBuilt) throw new Error(`the route to ${to} drew the not-built state`);
-      result.route = { ms: sw.ms, loading: sw.ms >= LOADING_MS, to, clickTs: sw.clickTs, end: sw.end, released: sw.released };
-      result.clicks.push(sw.clickTs);
+      result.route = {
+        ms: sw.ms, loading: sw.ms >= LOADING_MS, to, clickTs: sw.clickTs, end: sw.end, released: sw.released, controlVisible: sw.controlVisible,
+      };
+      result.clicks.push({ clickTs: sw.clickTs, downTs: sw.downTs });
     }
 
     const reads = [];
-    for (const clickTs of result.clicks) {
-      reads.push(await page.evaluate(flushClick, { clickTs, flushMs: FLUSH_MS, threshold: ET_THRESHOLD_MS }));
+    for (const click of result.clicks) {
+      reads.push(await page.evaluate(flushClick, { ...click, flushMs: FLUSH_MS, threshold: ET_THRESHOLD_MS }));
     }
     result.interactions = reads;
     result.inp = reads.length ? Math.max(...reads.map((r) => r.ms)) : null;
@@ -389,33 +411,39 @@ for (const id of BUILT) {
           errors.push(err instanceof Error ? err.message : String(err));
         }
       }
-      const reasons = [...new Set(loads.map((l) => l.tabReason).filter(Boolean))];
-      const of = (pick) => loads.map(pick).filter(Number.isFinite);
-      const result = {
-        page: id,
-        profile,
-        loadsAttempted: LOADS,
-        loadsMeasured: loads.length,
-        errors,
-        tab: reasons.length
-          ? { reason: reasons.join(', ') }
-          : { ...spread(of((l) => l.tab?.ms)), loading: loads.filter((l) => l.tab?.loading).length, budget: BUDGET_MS.tab, blocks: BLOCKING.tab },
-        route: {
-          ...spread(of((l) => l.route?.ms)), loading: loads.filter((l) => l.route?.loading).length, to: nextBuilt(id),
-          budget: BUDGET_MS.route, blocks: BLOCKING.route,
-        },
-        inp: { ...spread(of((l) => l.inp)), budget: BUDGET_MS.inp, blocks: BLOCKING.inp },
-      };
-      const missed = misses(result);
-      result.blocking = missed.blocking;
-      result.reported = missed.reported;
+      const result = rowOf(id, profile, loads, errors);
       writeRow(DIR, result);
       console.log(JSON.stringify(result));
       // A dead meter fails: no load of this row reached a click.
       expect(loads.length, `every load failed: ${errors.join(' | ')}`).toBeGreaterThan(0);
-      expect(missed.blocking).toEqual([]);
+      expect(result.blocking).toEqual([]);
     });
   }
+}
+
+/** A (page, profile) row from its loads: the spreads, the tab reason when there is one, and the misses. */
+function rowOf(id, profile, loads, errors) {
+  const reasons = [...new Set(loads.map((l) => l.tabReason).filter(Boolean))];
+  const of = (pick) => loads.map(pick).filter(Number.isFinite);
+  const result = {
+    page: id,
+    profile,
+    loadsAttempted: loads.length + errors.length,
+    loadsMeasured: loads.length,
+    errors,
+    tab: reasons.length
+      ? { reason: reasons.join(', ') }
+      : { ...spread(of((l) => l.tab?.ms)), loading: loads.filter((l) => l.tab?.loading).length, budget: BUDGET_MS.tab, blocks: BLOCKING.tab },
+    route: {
+      ...spread(of((l) => l.route?.ms)), loading: loads.filter((l) => l.route?.loading).length, to: nextBuilt(id),
+      budget: BUDGET_MS.route, blocks: BLOCKING.route,
+    },
+    inp: { ...spread(of((l) => l.inp)), budget: BUDGET_MS.inp, blocks: BLOCKING.inp },
+  };
+  const missed = misses(result);
+  result.blocking = missed.blocking;
+  result.reported = missed.reported;
+  return result;
 }
 
 // ------------------------------------------------------------ the meter can fail
@@ -521,6 +549,20 @@ test('I7 the gate: at, under and missing values; a click with no entry reads 16 
   };
   expect(await flush(null)).toEqual({ ms: 16, processing: null, interactionId: null });
   expect(await flush(120)).toEqual({ ms: 72, processing: 1, interactionId: 9 });
+  // A slow press with a fast click: only the pointerdown has an entry, and it is the click's interaction.
+  const pressOnly = await page.evaluate(() => {
+    const at = performance.now();
+    const entry = { interactionId: 11, duration: 256, startTime: at - 40 };
+    const byId = new Map();
+    window.__meter = {
+      byId,
+      observer: { takeRecords: () => [] },
+      take: () => byId.set(11, { duration: entry.duration, processing: 250, starts: [entry.startTime] }),
+    };
+    return { clickTs: at, downTs: entry.startTime };
+  });
+  expect(await page.evaluate(flushClick, { ...pressOnly, flushMs: FLUSH_MS, threshold: ET_THRESHOLD_MS }))
+    .toEqual({ ms: 256, processing: 250, interactionId: 11 });
 });
 
 test('I10 a body marked rendered before its answer is not an end; the shell starts no view transition', async ({ browser }) => {
@@ -612,17 +654,35 @@ test('I12 a served first tab settles only on its mark, not on the body the shell
 });
 
 test('I13 the summary says why a page has no tab reading', async ({ browser }) => {
-  const tabOf = async (id, opts) => {
-    const load = await measureLoad(browser, id, 'desktop', opts);
-    return load.tabReason ?? (Number.isFinite(load.tab?.ms) ? 'measured' : 'nothing');
-  };
-  expect(await tabOf('overview')).toBe('no second tab');
-  expect(await tabOf('activity')).toBe('no second tab');
-  expect(await tabOf('servers')).toBe('second tab not built');
-  expect(await tabOf('tools')).toBe('measured');
-  expect(await tabOf('gateway')).toBe('measured');
+  // One desktop load per page, folded the way the run's summary is, so a lost reason shows here.
+  const row = async (id, opts) => rowOf(id, 'desktop', [await measureLoad(browser, id, 'desktop', opts)], []);
+  const rows = [];
+  for (const id of ['overview', 'activity', 'servers', 'tools', 'gateway']) rows.push(await row(id));
   // A fixture page whose second tab paints text and reads nothing.
-  expect(await tabOf('costs', { prepare: (page) => withFixturePages(page), steps: STEPS.tabOnly })).toBe('second tab static');
+  rows.push(await row('costs', { prepare: (page) => withFixturePages(page), steps: STEPS.tabOnly }));
+  const summary = JSON.parse(JSON.stringify(foldSummary(rows)));
+  const tab = (id) => summary[id].desktop.tab;
+  expect(tab('overview')).toEqual({ reason: 'no second tab' });
+  expect(tab('activity')).toEqual({ reason: 'no second tab' });
+  expect(tab('servers')).toEqual({ reason: 'second tab not built' });
+  expect(tab('costs')).toEqual({ reason: 'second tab static' });
+  for (const id of ['tools', 'gateway']) {
+    expect(Object.keys(tab(id)).sort()).toEqual(['blocks', 'budget', 'loading', 'loads', 'max', 'p50', 'p75']);
+    expect(tab(id).loads).toBe(1);
+    expect(Number.isFinite(tab(id).p75)).toBe(true);
+  }
+});
+
+test('I14 a static tab ends on its control only once the control is visible, not while an ancestor hides it', async ({ page }) => {
+  // The shell shows Gateway's button by the time a switch ends (CI and local runs), so this
+  // stages the case directly: the same watcher, a button whose ancestor is hidden.
+  await page.setContent('<div id="content"><div id="wrap" hidden><button>Reload now</button></div></div>');
+  expect(await page.evaluate(watchSwitch, { control: 'Reload now' })).toBe(false);
+  await page.evaluate(() => { window.__ended = false; window.__switch.then(() => { window.__ended = true; }); });
+  await new Promise((ok) => setTimeout(ok, 300));
+  expect(await page.evaluate(() => window.__ended), 'ended on a hidden button').toBe(false);
+  await page.evaluate(() => { document.getElementById('wrap').hidden = false; });
+  expect(await page.evaluate(() => window.__switch)).toMatchObject({ controlVisible: true });
 });
 
 /** The run's interaction rows, by page then profile. */
