@@ -250,6 +250,25 @@ pub fn answers_livez(port: u16) -> bool {
         && answer.starts_with("HTTP/1.1 200")
 }
 
+/// Starts the gateway on `config` from the working directory `cwd`, with
+/// `home` as its isolated home and `state` as `MCP_GATEWAY_CONFIG_DIR`, both
+/// of its output streams going to the file `log`. The child is killed if the
+/// returned owner drops while it still runs. A pure addition: no existing
+/// caller changes.
+pub fn spawn_logged(home: &Path, state: &Path, config: &Path, cwd: &Path, log: &Path) -> Reaped {
+    let stdout = std::fs::File::create(log).expect("the gateway's log file");
+    let stderr = stdout.try_clone().expect("a second handle on the log file");
+    let mut gateway = tokio::process::Command::from(command(home, Inherit::Environment));
+    gateway.env("MCP_GATEWAY_CONFIG_DIR", state);
+    gateway.current_dir(cwd).arg("--config").arg(config);
+    gateway
+        .stdin(std::process::Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr);
+    gateway.kill_on_drop(true);
+    Reaped::new(gateway.spawn().expect("the gateway binary spawns"))
+}
+
 /// A spawned gateway together with every folder it, or a backend it started,
 /// writes into. Folders are removed only after the gateway drained on a
 /// SIGTERM and exited by itself: then its own shutdown has ended its
@@ -443,4 +462,30 @@ fn wait_blocking(child: &mut tokio::process::Child, bound: std::time::Duration) 
     while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// Starts the CLI in a throwaway isolated home, which is also where it looks
+/// for configuration, adds just the given variables, waits for it to exit and
+/// hands back its output. Given bytes are piped to stdin and the pipe closed;
+/// with none, stdin is closed from the start. Not for `serve`, which runs on.
+pub fn run_cli(args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> std::process::Output {
+    use std::io::Write as _;
+    let home = tempfile::tempdir().expect("isolated home for the command");
+    let mut cmd = command(home.path(), Inherit::Nothing);
+    cmd.stdin(if stdin.is_some() {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    });
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    cmd.env("MCP_GATEWAY_CONFIG_DIR", home.path());
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    let mut child = cmd.args(args).spawn().expect("start mcp-gateway");
+    if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), stdin) {
+        let _ = pipe.write_all(bytes);
+    }
+    child.wait_with_output().expect("wait for mcp-gateway")
 }

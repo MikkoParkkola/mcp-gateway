@@ -133,6 +133,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -195,6 +196,20 @@ jobs:
         run: |
           python3 scripts/ci/test_coverage_probe_concurrency.py --self-test
           python3 scripts/ci/test_coverage_probe_concurrency.py
+      # The affected-tests map: its builder's rules (weight split, trace, unit record, age guard) and its workflow.
+      # strace: the real-trace row runs the builder's exact trace command, and fails here if strace is missing.
+      - name: The affected-tests map builder and workflow
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+          command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
+          python3 scripts/ci/test_affected_map.py
+          python3 scripts/ci/test_affected_map_plan.py
+      # The shadow selection the four Linux test legs run (scripts/ci/affected_select.py) and their wiring.
+      - name: The affected-tests selection and its leg steps
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+          python3 scripts/ci/test_affected_select.py
+          python3 scripts/ci/test_affected_select_depth.py
       # Under pipefail `x | grep -q` fails the pipeline on a match (MIK-8333).
       - name: No piped quiet grep
         run: |
@@ -310,7 +325,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       - name: The installed compiler is the pinned one
         run: python3 scripts/ci/check_toolchain_pin.py --runtime
       # Here because this job already has the pinned compiler and is cheap:
@@ -334,7 +350,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       - name: Validate first-use smoke scripts
         # One file per `bash -n`: it checks only its first argument.
         run: for f in scripts/dev/usability-smoke.sh scripts/dev/first-run-smoke.sh scripts/dev/smoke-fixture-capability.sh; do bash -n "$f"; done
@@ -376,7 +393,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       # rg, PyYAML, lsof and shasum are all called by the script; a missing rg
       # would read as a missing downgrade warning, not as a missing tool.
       - name: Install and check the script's tools
@@ -592,7 +610,7 @@ jobs:
       # restores only caches saved on its base branch (or its own ref), and this job's cache was
       # saved on pull-request refs alone, so every lane run rebuilt the ~350 dependencies for each
       # of the job's eight cargo steps from cold (all of 3 runs sampled logged "No cache found").
-      # Restore on every run, save only on a push: a save on each PR ref wrote a 310 MB cache nothing
+      # Restore on every run, save only on a release-line push: a save on each PR ref wrote a 310 MB cache nothing
       # else can read (33 such caches held the repository at its 10 GB limit, where eviction can push
       # out the line's own cache).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -677,14 +695,16 @@ jobs:
   # runner slots is the exception.
   windows-shards:
     name: Windows shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    # Anchored: windows-lib-build runs under exactly this guard (*windows-pr-guard).
+    if: &windows-pr-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # Selections and floors: scripts/ci/shard_tests.py.
-        shard: [lib-a, lib-b, lib-c, int-a, int-b]
+        # Selections and floors: scripts/ci/shard_tests.py. The lib legs run from one shared
+        # build in windows-lib-shards; these two compile the integration targets they run.
+        shard: [int-a, int-b]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -692,7 +712,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       # Symlink creation for the no-follow row (W-T6): Developer Mode lets a
       # non-elevated token create symlinks, so the row runs rather than skips.
       # Every shard: the W-T6 rows can land in any of them.
@@ -701,9 +722,9 @@ jobs:
         run: >-
           New-ItemProperty -Force -PropertyType DWORD -Value 1 -Name AllowDevelopmentWithoutDevLicense
           -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock
-      # Together the shards are every test target: library, binary and the
-      # integration targets under tests/ (`--tests`), and the examples build.
-      # Each shard compiles the targets it runs, so a unix-only API slipping
+      # These two run the binary, the integration targets under tests/
+      # (`--tests`) and the examples build; the library runs in windows-lib-shards.
+      # Each compiles the targets it runs, so a unix-only API slipping
       # into any target still fails here. The store suites are included: both
       # stores run on Windows with owner-only DACLs (ADR-016). Windows-only
       # limits are `cfg(unix)` gates.
@@ -737,50 +758,6 @@ jobs:
           rc=$?
           echo "hash-key on an empty key exited $rc"
           [[ $rc -eq 2 ]]
-      # Owner-only rows that need real Windows state: a second, non-admin
-      # account (the runner is an administrator, whose rights bypass DACLs), a
-      # mapped network drive, and FAT32/exFAT volumes. Runs after the suite
-      # even when it failed, so no evidence hides behind an earlier failure.
-      # lib-a: the rows are library tests, and that shard has the lib built.
-      - name: Privileged owner-only rows
-        id: privileged
-        if: ${{ !cancelled() && matrix.shard == 'lib-a' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Add-MpPreference -ExclusionPath $env:RUNNER_TEMP
-          $free = 68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "${_}:\") }
-          # Second user: Users only, never Administrators.
-          $pass = 'Mg1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
-          $account = New-LocalUser -Name mgw-probe -Password (ConvertTo-SecureString $pass -AsPlainText -Force) -AccountNeverExpires
-          if ((Get-LocalGroupMember Administrators).Name -match 'mgw-probe') { throw 'mgw-probe is an administrator' }
-          $sid = $account.SID.Value
-          secedit /export /cfg "$env:RUNNER_TEMP\sec.inf" /areas USER_RIGHTS | Out-Null
-          (Get-Content "$env:RUNNER_TEMP\sec.inf") -replace '^(SeInteractiveLogonRight = .*)$', "`$1,*$sid" | Set-Content "$env:RUNNER_TEMP\sec.inf"
-          secedit /configure /db "$env:RUNNER_TEMP\sec.sdb" /cfg "$env:RUNNER_TEMP\sec.inf" /areas USER_RIGHTS | Out-Null
-          Set-Service seclogon -StartupType Manual; Start-Service seclogon
-          # Mapped network drive.
-          $net = $free[0]
-          net use "${net}:" \\localhost\C$
-          if ($LASTEXITCODE -ne 0) { throw 'net use failed' }
-          New-Item -ItemType Directory -Force "${net}:\mgw-net-root" | Out-Null
-          # FAT32 and exFAT volumes.
-          $vols = @(@{ fs = 'FAT32'; letter = $free[1] }, @{ fs = 'exFAT'; letter = $free[2] })
-          foreach ($v in $vols) {
-            $vhd = "$env:RUNNER_TEMP\mgw-$($v.fs).vhdx"
-            @("create vdisk file=`"$vhd`" maximum=64 type=expandable", "select vdisk file=`"$vhd`"",
-              'attach vdisk', 'create partition primary', "format fs=$($v.fs) quick",
-              "assign letter=$($v.letter)") | Set-Content "$env:RUNNER_TEMP\dp.txt"
-            diskpart /s "$env:RUNNER_TEMP\dp.txt"
-            if ($LASTEXITCODE -ne 0) { throw "diskpart $($v.fs) failed" }
-          }
-          $env:MGW_PROBE_USER = 'mgw-probe'
-          $env:MGW_PROBE_PASS = $pass
-          $env:MGW_NET_ROOT = "${net}:\mgw-net-root"
-          $env:MGW_FAT32_ROOT = "$($free[1]):\"
-          $env:MGW_EXFAT_ROOT = "$($free[2]):\"
-          cargo test --all-features --lib -- --ignored --show-output win_privileged::
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # Moved out of the Windows suite so the lint does not sit on its critical
   # path (MIK-8482). The Windows-only modules (`win_acl`, the one module
@@ -801,7 +778,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       - run: cargo clippy --all-targets --all-features -- -D warnings
       # MIK-8449: the registry-ban pass (MIK-8387) over the Windows build, so
       # `cfg(windows)` production code is linted like the Linux job's; only
@@ -834,7 +812,7 @@ jobs:
   # it on the train.
   windows-check:
     name: Windows check
-    needs: [windows-shards, windows-clippy]
+    needs: [windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
@@ -844,7 +822,7 @@ jobs:
       - name: Every Windows shard and the clippy job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          ROLLUP_EXPECTS: windows-shards windows-clippy
+          ROLLUP_EXPECTS: windows-shards windows-clippy windows-lib-shards windows-lib-build
         run: |
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
           python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
@@ -864,7 +842,7 @@ jobs:
   # scripts/ci/test_heavy_train_gating.py pins the routing.
   heavy-gate:
     name: Heavy checks (merge train)
-    needs: [scope, windows-shards, windows-clippy, windows-check, release-script-tests, task-sdk-recovery, gws-dry-run, linux-keychain, kani, upgrade-rehearsal, feature-combos-pr]
+    needs: [scope, windows-shards, windows-lib-build, windows-lib-shards, windows-clippy, windows-check, release-script-tests, task-sdk-recovery, gws-dry-run, linux-keychain, kani, upgrade-rehearsal, feature-combos-pr]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -881,7 +859,7 @@ jobs:
           DOCS_ONLY: ${{ needs.scope.result == 'success' && needs.scope.outputs.docs_only == 'true' }}
           # Data, not shell text: merge-train reads both from the base copy of this file.
           DOCS_ONLY_SKIPPABLE: task-sdk-recovery,gws-dry-run,linux-keychain,kani,upgrade-rehearsal,feature-combos-pr
-          ROLLUP_EXPECTS: scope windows-shards windows-clippy windows-check release-script-tests task-sdk-recovery gws-dry-run linux-keychain kani upgrade-rehearsal feature-combos-pr
+          ROLLUP_EXPECTS: scope windows-shards windows-lib-build windows-lib-shards windows-clippy windows-check release-script-tests task-sdk-recovery gws-dry-run linux-keychain kani upgrade-rehearsal feature-combos-pr
         run: |
           if [ "$TRAIN" != true ]; then
             echo "Heavy checks are judged on the merge train; on this pull request each heavy job's own check decides." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -905,19 +883,20 @@ jobs:
     runs-on: macos-latest
     # Each leg builds lib test parts, never the whole lib test binary (it
     # swapped this 3-core, 7 GB runner: 19 to 86 min of build): lib-b builds
-    # and runs parts 1-4 one at a time, int runs its suite and then builds and
+    # and runs parts 1 and 3, lib-c parts 2 and 4, int runs its suite and then builds and
     # runs part 5. The step limits below plus a 10-min reserve stay under this
     # job limit (scripts/ci/test_macos_parts.py).
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        # Two jobs: about two macOS runners serve trains. Which parts each
+        # Three jobs: GitHub runs up to 5 macOS jobs at once for this account,
+        # and trains plus pull requests peaked at 3 (measured 2026-11-27). Which parts each
         # leg builds comes from scripts/ci/shard_tests.py's PARTS alone.
         # A lane PR labelled os-sensitive runs lib-b alone, and that job builds
         # and runs every part: these runners serve every train
         # (test_os_label_routing.py).
-        shard: ${{ fromJSON(contains(github.event.pull_request.labels.*.name, 'os-sensitive') && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) && '["lib-b"]' || '["lib-b","int"]') }}
+        shard: ${{ fromJSON(contains(github.event.pull_request.labels.*.name, 'os-sensitive') && !(startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) && '["lib-b"]' || '["lib-b","lib-c","int"]') }}
     permissions:
       contents: read
     env:
@@ -936,7 +915,11 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves; the
+          # train's macOS legs build cold. A warm cache would save only the
+          # dependency build, about 2.5 of 78-95 min (measured 2026-11-25): not worth a macOS
+          # runner on every landing.
+          save-if: false
       # macOS is a shipped target (Homebrew, release binaries), so its tests
       # run here, not only compile (MIK-8174): signals, process groups, file
       # locks and paths behave differently on a Mac. The two skips are the
@@ -957,17 +940,77 @@ jobs:
               sleep 30
             done
           ) &
-      # lib-b: parts 1-4, each built, run and deleted before the next (the solo
+      # lib-b: parts 1 and 3, lib-c: parts 2 and 4, each built, run and deleted before the next (the solo
       # lane: every part). The runner holds each part to its list less the OS
       # skips.
+      # The part holding the writer's root rows runs them again under sudo
+      # (shard_tests.py run_built_parts): they need the local users, and each
+      # starts its child as mcpg-c from the part binary itself, which sits in
+      # $RUNNER_TEMP/parts, outside the workspace path the composite opens.
+      - name: Local users for the writer's root rows
+        timeout-minutes: 2
+        if: matrix.shard == 'lib-b' || matrix.shard == 'lib-c'
+        uses: ./.github/actions/access-rows-setup
+      - name: mcpg-c can reach the part binaries
+        timeout-minutes: 1
+        if: matrix.shard == 'lib-b' || matrix.shard == 'lib-c'
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/parts"
+          mkdir -p "$p"
+          while [ "$p" != / ]; do sudo chmod o+x "$p"; p="$(dirname "$p")"; done
+          # Fail here, in seconds, rather than as a root row 90 minutes in: the part binaries do not exist yet
+          # (each is built, run and deleted in the next step), so a stand-in sits where one will, in a pK folder
+          # made the same way, mode 0755 as run_built_parts leaves them.
+          probe="$RUNNER_TEMP/parts/p0/lib-tests-p0"
+          mkdir -p "${probe%/*}"
+          printf '#!/bin/sh\n' > "$probe"
+          chmod 0755 "$probe"
+          if ! sudo -u mcpg-c test -x "$probe"; then
+            d="$probe"
+            until [ "$d" = / ]; do
+              sudo -u mcpg-c test -x "$d" || bad="$d"
+              d="$(dirname "$d")"
+            done
+            echo "::error::mcpg-c cannot reach a part binary under $RUNNER_TEMP/parts; first closed path from the top: ${bad:-unknown} ($(ls -ld "${bad:-/}"))"
+            exit 1
+          fi
+          rm -r "${probe%/*}"
       - name: Lib test parts, built and run one at a time
         if: matrix.shard == 'lib-b'
         timeout-minutes: 150
         run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos lib-b --build "$RUNNER_TEMP/parts"
+      - name: Lib test parts 2 and 4, built and run one at a time
+        if: matrix.shard == 'lib-c'
+        timeout-minutes: 150
+        run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos lib-c --build "$RUNNER_TEMP/parts"
       - name: Shard suite
         if: matrix.shard == 'int'
         timeout-minutes: 110
         run: python3 scripts/ci/shard_tests.py run macos ${{ matrix.shard }}
+      # The writer's refusal rows that need root, from the targets the suite just built. Before part 5: its build
+      # sets the part variable, and the next plain cargo call would rebuild the crate.
+      - name: Local users for the writer's refusal rows
+        timeout-minutes: 2
+        if: ${{ !cancelled() && matrix.shard == 'int' }}
+        uses: ./.github/actions/access-rows-setup
+      - name: The writer's refusal rows binary
+        timeout-minutes: 2
+        id: refusal-rows
+        if: ${{ !cancelled() && matrix.shard == 'int' }}
+        run: |
+          set -euo pipefail
+          exe="$(cargo test --all-features --test writer_refusals --no-run --message-format=json-render-diagnostics \
+            | jq -r 'select(.target.name == "writer_refusals" and .executable != null) | .executable')"
+          [ -x "$exe" ]
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+      - name: Writer root rows (refusal surfaces)
+        timeout-minutes: 5
+        if: ${{ !cancelled() && matrix.shard == 'int' && steps.refusal-rows.outcome == 'success' }}
+        uses: ./.github/actions/ignored-rows
+        with:
+          binary: sudo -E ${{ steps.refusal-rows.outputs.exe }}
+          filter: ""
       # int: part 5, after its own suite, in the same job; it runs when the
       # suite failed too, so part 5's tests still report.
       - name: Lib test part 5, built and run
@@ -1019,6 +1062,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -1033,6 +1077,12 @@ jobs:
         run: scripts/gate-env/.venv/bin/python scripts/dev/test_parts.py expect aarch64-apple-darwin "$RUNNER_TEMP/expected"
       - name: Each part lists exactly the tests the source puts in it
         run: python3 scripts/ci/lib_union.py "$RUNNER_TEMP/lists" "$RUNNER_TEMP/expected"
+      # Complete lists from a leg whose tests went red (or a skipped or
+      # cancelled leg) must not pass: only an exact success of every leg does.
+      - name: Every macOS leg succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/check_needs.py macos-shards
 
   # Gated like its shards: on a pull request that is not a train it is
   # skipped, never red, and no required check needs it. On a train it runs
@@ -1141,7 +1191,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Runs on pull requests only, never the release-line push, so it never saves.
+          save-if: false
       - name: Shard suite
         timeout-minutes: 145
         run: python3 scripts/ci/shard_tests.py run macos int
@@ -1172,7 +1223,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       - name: Build the shared lib test binary
         # Healthy builds take about 11 min; a stall ends here with its log (check_swap_jobs.py). The phase line
         # (numbers only: the runner user's process count and `free -m` rows) tells a build that waits on a lock from
@@ -1205,7 +1257,8 @@ jobs:
   linux-lib-union:
     name: Linux lib test binary
     needs: [linux-lib-build]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    # Anchored: windows-lib-shards runs under exactly this guard (*pr-guard-after-build).
+    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1218,6 +1271,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -1232,6 +1286,93 @@ jobs:
         run: |
           scripts/gate-env/.venv/bin/python scripts/dev/test_parts.py expect x86_64-unknown-linux-gnu "$RUNNER_TEMP/expected"
           python3 scripts/ci/lib_union.py "$RUNNER_TEMP/lib-bin" "$RUNNER_TEMP/expected"
+
+  # Windows compiles the library's test exe once, here, and its four lib legs (windows-lib-shards) only run it: each
+  # leg used to compile the same exe for itself. The export writes lib-tests.exe and a .root file naming the checkout
+  # it was built in; the legs refuse an exe from another root. scripts/ci/check_shared_lib.py pins the wiring.
+  windows-lib-build:
+    name: Windows lib test exe
+    if: *windows-pr-guard
+    runs-on: windows-2025
+    # The build step's own 50 min plus the 10 min reserve the step-limit rule keeps.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # No later step pushes or calls the API.
+        with:
+          persist-credentials: false
+      # The compiler rust-toolchain.toml names (check_toolchain_pin.py).
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      # Restored everywhere, never saved: this job skips the release-line push (POST_MERGE_SKIPPED).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Keyed by job, compiler and lock file (the action's default).
+        with:
+          save-if: false
+      # pwsh, as the legs: the same shell builds and runs the exe.
+      - name: Build the shared lib test exe
+        shell: pwsh
+        timeout-minutes: 50
+        run: python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\lib-bin"
+      - name: Hand the exe to the lib legs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One name per run: a rerun of a single leg finds this attempt's exe.
+          name: windows-lib-tests
+          retention-days: 1
+          path: ${{ runner.temp }}/lib-bin
+          if-no-files-found: error
+          overwrite: true
+
+  # The Windows lib legs, from the shared exe: no compile here. `!cancelled()` runs them when the build failed too,
+  # so they end red, never skipped. Same check names as windows-shards.
+  windows-lib-shards:
+    name: Windows shard ${{ matrix.shard }}
+    needs: [windows-lib-build]
+    if: *pr-guard-after-build
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Selections and floors: scripts/ci/shard_tests.py (SHARED_BUILD).
+        shard: [lib-a, lib-b, lib-c, lib-d]
+    steps:
+      - name: The shared lib test exe was built
+        shell: bash
+        run: '[ "$BUILD" = success ] || { echo "::error::windows-lib-build $BUILD"; exit 1; }'
+        env:
+          BUILD: ${{ needs.windows-lib-build.result }}
+      # The checkout is the root the exe was built in (shard_tests.py checks its .root file).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The no-follow rows (W-T6) need symlinks, which Developer Mode lets an unelevated token create; any lib leg
+      # can hold them.
+      - name: Developer Mode, for the symlink rows
+        shell: pwsh
+        run: >-
+          New-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock
+          -Name AllowDevelopmentWithoutDevLicense -PropertyType DWORD -Value 1 -Force
+      - name: Fetch the shared lib test exe
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-lib-tests
+          path: ${{ runner.temp }}/lib-bin
+      # pwsh for the reason windows-shards gives: Git Bash's MSYS2 writes through a DACL deny.
+      - name: Shard suite from the shared exe
+        shell: pwsh
+        env:
+          LIB_EXE: ${{ runner.temp }}\lib-bin\lib-tests.exe
+        run: python scripts/ci/shard_tests.py run-prebuilt windows ${{ matrix.shard }} "$env:LIB_EXE"
+      # The owner-only rows that need a second account, a mapped drive and FAT32/exFAT volumes, from the same exe.
+      # One leg is enough; it runs when the suite failed too, so these rows still report.
+      - name: Privileged owner-only rows
+        id: privileged
+        if: ${{ !cancelled() && matrix.shard == 'lib-a' }}
+        shell: pwsh
+        env:
+          LIB_EXE: ${{ runner.temp }}\lib-bin\lib-tests.exe
+        run: scripts/ci/windows-privileged-rows.ps1 "$env:LIB_EXE"
 
   # The preview sandbox's fetch rows run in the lib's own tests (their fake resolver and dialer are cfg(test), so no
   # shipped build carries a seam) and launch the real gateway binary as the helper. The lib shards run only prebuilt
@@ -1252,7 +1393,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       - name: Build the gateway binary for the lib shards' sandbox rows
         timeout-minutes: 15
         run: |
@@ -1288,7 +1430,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
+          save-if: false
       # Each skip names the job that runs the test in full, and its ticket:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
       #   mik_7479_full_burst: workflow mrtr7b-full-burst.yml, MIK-7479;
@@ -1303,12 +1446,73 @@ jobs:
       # refused sandbox into a failure instead of a skip.
       - name: Allow unprivileged user namespaces (preview sandbox tests)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Affected tests, shadow only (scripts/ci/affected_select.py): on a lane PR this leg records which of its
+      # tests the change can reach, then runs all of them anyway. The four steps may fail without failing the
+      # leg, and no other step reads what they produce.
+      - name: Affected tests map
+        id: affected-map
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && hashFiles('map/**') == '' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: map/affected-map.json
+          key: affected-map-none-${{ github.run_id }}
+          restore-keys: affected-map-
+      - name: Affected tests (shadow)
+        id: select
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          LEG: ${{ matrix.shard }}
+          RECORD: ${{ runner.temp }}/affected-select/${{ matrix.shard }}.json
+          RESTORED: ${{ steps.affected-map.outputs.cache-matched-key }}
+        run: python3 scripts/ci/affected_select.py "$LEG" "$RECORD"
+      - name: Affected tests record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          LEG: ${{ matrix.shard }}
+          OUTCOME: ${{ steps.select.outcome }}
+          ATTEMPT: ${{ github.run_attempt }}
+          RESTORED: ${{ steps.affected-map.outputs.cache-matched-key }}
+        # No repository file is used here: when an earlier step failed, checkout may never have run.
+        run: |
+          f="$RUNNER_TEMP/affected-select/$LEG.json"
+          mkdir -p "$RUNNER_TEMP/affected-select"
+          if ! python3 -c 'import json, sys; sys.exit(sorted(json.load(open(sys.argv[1]))) != ["leg", "map_sha", "mode", "names", "reason", "run_attempt"])' "$f" 2>/dev/null; then
+            printf '{"leg": "%s", "map_sha": null, "mode": "full", "names": [], "reason": "select %s", "run_attempt": %s}\n' "$LEG" "$OUTCOME" "$ATTEMPT" > "$f"
+          fi
+          # Only a map the restore wrote is removed (with its folder); without a restore, map/ is the PR's own.
+          if [ -n "$RESTORED" ]; then
+            rm -f map/affected-map.json
+            rmdir map 2> /dev/null || true
+          fi
+      - name: Upload the affected tests record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: affected-select-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/affected-select/${{ matrix.shard }}.json
+          retention-days: 30
+          if-no-files-found: warn
       - name: Shard suite
         env:
           PREVIEW_SANDBOX_REQUIRED: "1"
         # Memory every 30 s while it builds (scripts/ci/with-memory-log.sh). No step limit yet: a healthy lib-b run
         # took 52 min on 2026-11-13, so it logs only until its tail is measured (check_swap_jobs.py LOG_ONLY).
         run: scripts/ci/with-memory-log.sh python3 scripts/ci/shard_tests.py run linux ${{ matrix.shard }}
+      # The #[ignore] rows of tests/integration_tests.rs need a live gateway and an admin caller. int-a built both
+      # binaries just above, so this starts that gateway with a per-run admin key, waits for /readyz, and runs the
+      # rows in required mode (a row that cannot reach the gateway fails instead of skipping). The live-API caching
+      # row stays opt-in; the script says why.
+      - name: Ignored integration rows against a live gateway
+        if: matrix.shard == 'int-a'
+        timeout-minutes: 10
+        run: scripts/ci/ignored-integration-rows.sh
       # MIK-8185: the UPGRADING checks again, on the guide as release
       # preparation will assemble it from upgrading.d/, so a fragment that
       # would break a check at release breaks its own PR. A run that selects
@@ -1341,6 +1545,30 @@ jobs:
               exit 1
             fi
           done
+      # The writer's refusal rows that need root (#[ignore], so the suite above left them out). This leg has already
+      # built their target and the gateway binary they start as user C.
+      - name: Local users for the writer's refusal rows
+        timeout-minutes: 2
+        if: ${{ !cancelled() && matrix.shard == 'int-b' }}
+        uses: ./.github/actions/access-rows-setup
+      - name: The writer's refusal rows binary
+        timeout-minutes: 2
+        id: refusal-rows
+        if: ${{ !cancelled() && matrix.shard == 'int-b' }}
+        run: |
+          set -euo pipefail
+          # Built by the suite already: cargo only names the executable here.
+          exe="$(cargo test --all-features --test writer_refusals --no-run --message-format=json-render-diagnostics \
+            | jq -r 'select(.target.name == "writer_refusals" and .executable != null) | .executable')"
+          [ -x "$exe" ]
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+      - name: Writer root rows (refusal surfaces)
+        timeout-minutes: 5
+        if: ${{ !cancelled() && matrix.shard == 'int-b' && steps.refusal-rows.outcome == 'success' }}
+        uses: ./.github/actions/ignored-rows
+        with:
+          binary: sudo -E ${{ steps.refusal-rows.outputs.exe }}
+          filter: ""
 
   # The lib halves of the Linux shards, from the shared binary: no compile here. `!cancelled()` runs them even when
   # the build failed, so they end red instead of skipped (a skipped shard would read as passing).
@@ -1381,6 +1609,58 @@ jobs:
       # The artifact round trip drops the exec bit.
       - name: The gateway binary is executable
         run: chmod +x "$RUNNER_TEMP/gateway-bin/mcp-gateway"
+      # Affected tests, shadow only, as in test-shards. Here the select step comes after the part binaries are
+      # fetched, because a lib leg must list them to see tests the map has never met.
+      - name: Affected tests map
+        id: affected-map
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && hashFiles('map/**') == '' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: map/affected-map.json
+          key: affected-map-none-${{ github.run_id }}
+          restore-keys: affected-map-
+      - name: Affected tests (shadow)
+        id: select
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          LEG: ${{ matrix.shard }}
+          RECORD: ${{ runner.temp }}/affected-select/${{ matrix.shard }}.json
+          RESTORED: ${{ steps.affected-map.outputs.cache-matched-key }}
+        run: python3 scripts/ci/affected_select.py "$LEG" "$RECORD" --lib-bin "$RUNNER_TEMP/lib-bin"
+      - name: Affected tests record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          LEG: ${{ matrix.shard }}
+          OUTCOME: ${{ steps.select.outcome }}
+          ATTEMPT: ${{ github.run_attempt }}
+          RESTORED: ${{ steps.affected-map.outputs.cache-matched-key }}
+        # No repository file is used here: when an earlier step failed, checkout may never have run.
+        run: |
+          f="$RUNNER_TEMP/affected-select/$LEG.json"
+          mkdir -p "$RUNNER_TEMP/affected-select"
+          if ! python3 -c 'import json, sys; sys.exit(sorted(json.load(open(sys.argv[1]))) != ["leg", "map_sha", "mode", "names", "reason", "run_attempt"])' "$f" 2>/dev/null; then
+            printf '{"leg": "%s", "map_sha": null, "mode": "full", "names": [], "reason": "select %s", "run_attempt": %s}\n' "$LEG" "$OUTCOME" "$ATTEMPT" > "$f"
+          fi
+          # Only a map the restore wrote is removed (with its folder); without a restore, map/ is the PR's own.
+          if [ -n "$RESTORED" ]; then
+            rm -f map/affected-map.json
+            rmdir map 2> /dev/null || true
+          fi
+      - name: Upload the affected tests record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: affected-select-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/affected-select/${{ matrix.shard }}.json
+          retention-days: 30
+          if-no-files-found: warn
       # Each part binary runs this half under today's guards; the five are checked first (exactly 1..N, each one
       # listing what its list.txt recorded, no test in two parts) and the floor applies to the sum.
       - name: Shard suite from the part binaries
@@ -1405,6 +1685,35 @@ jobs:
             echo "::error::upgrade_notice_tests selected no test"
             exit 1
           fi
+      # The shared writer's rows that need root and two more local users. The shard run above leaves them out
+      # (#[ignore]); here they run from the same part binaries, as root, after the users exist.
+      - name: Local users for the writer's root rows
+        timeout-minutes: 2
+        if: ${{ !cancelled() && matrix.shard == 'lib-b' }}
+        uses: ./.github/actions/access-rows-setup
+      - name: The part holding the writer's root rows, where user C can run it
+        timeout-minutes: 2
+        if: ${{ !cancelled() && matrix.shard == 'lib-b' }}
+        run: |
+          set -euo pipefail
+          # The parts' own lists say which part holds them, so no part number is pinned here.
+          holder="$(grep -l -F 'config_persistence_access_tests::root::' "$RUNNER_TEMP"/lib-bin/*/p*/list.txt)" \
+            || { echo "::error::no lib test part's list names a root row"; exit 1; }
+          part_dir="$(dirname "$holder")"
+          sudo mkdir -p -m 0755 /opt/writer-rows
+          sudo cp "$part_dir/lib-tests-$(basename "$part_dir")" /opt/writer-rows/lib-tests
+          sudo chmod 0755 /opt/writer-rows/lib-tests
+          # C starts it once here, so a red row means a refusal and never a binary C could not start.
+          sudo setpriv --reuid "$ACCESS_ROWS_UID_C" --regid "$ACCESS_ROWS_GID_G" --init-groups \
+            /opt/writer-rows/lib-tests --list --ignored config_persistence_access_tests::child::save | grep -F ': test'
+      - name: Writer root rows (library)
+        timeout-minutes: 5
+        if: ${{ !cancelled() && matrix.shard == 'lib-b' }}
+        uses: ./.github/actions/ignored-rows
+        with:
+          binary: sudo -E /opt/writer-rows/lib-tests
+          # Quoted: a plain YAML value may not end in a colon.
+          filter: "config_persistence_access_tests::root::"
 
   test:
     name: Tests
@@ -1612,6 +1921,8 @@ jobs:
   # reads an entry stored by `secret-tool` byte-exact; the writer creates,
   # reads back, refuses a taken name and deletes; each is refused once the
   # collection is locked. The shards run both against stub programs only.
+  # The job also runs the Docker runtime provider's two #[ignore] rows against the runner's own Docker daemon
+  # (start, inspect, logs, restart, rm, and the restart policy); a missing daemon fails it, never skips.
   linux-keychain:
     name: Linux keychain against gnome-keyring
     needs: [scope, linux-lib-build]
@@ -1634,6 +1945,7 @@ jobs:
           pattern: linux-lib-tests-p*
           path: ${{ runner.temp }}/lib-bin
           merge-multiple: false
+        id: lib_parts
       - name: Install gnome-keyring, secret-tool and gdbus
         run: |
           sudo apt-get update
@@ -1668,6 +1980,14 @@ jobs:
             "$LIB_TEST_BIN" --ignored --exact config::keychain_linux::writer_tests::b18_the_real_secret_service_round_trips_then_refuses_locked 2>&1 | tee "$RUNNER_TEMP/b18.log"
             grep -Eq "^test result: ok\. 1 passed" "$RUNNER_TEMP/b18.log"
           '
+      # Runs after a red keychain step too, so one cannot hide the other; skipped only when the part binaries never
+      # arrived, and then the shared-build gate above has already failed the job.
+      - name: "Docker runtime provider: both rows pass against the runner's daemon"
+        if: ${{ !cancelled() && steps.lib_parts.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          CARGO_MANIFEST_DIR: ${{ github.workspace }}
+        run: scripts/dev/runtime-provider-docker-smoke.sh --prebuilt "$RUNNER_TEMP/lib-bin"
 
   # Runs one SDK journey test that reads no documentation file, so a docs-only
   # pull request skips it; a failed scope decision runs it (fail-open).
@@ -1720,7 +2040,9 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          # A dispatch-only rehearsal: it never runs on a push to the release line
+          # or main, the runs allowed to save (test_docs_only_gating.py), so it does not save.
+          save-if: false
       - name: Install cargo-auditable
         run: cargo install cargo-auditable --locked --version 0.7.6
       - name: Install cosign
@@ -1988,9 +2310,12 @@ jobs:
       # checkout the test fetches that one commit itself (and fails, rather than skipping, if it cannot).
       - name: Test the release coverage grade script
         run: python3 scripts/release/test_coverage_grade.py
+      - name: Test the gate-day C6 build-host script
+        run: python3 scripts/release/test_c6_build_host_batch.py
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment (the inventory check reads Rust with tree-sitter)
         env:
           UV_MALWARE_CHECK: "1"
@@ -2267,6 +2592,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -2317,6 +2643,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -2391,6 +2718,7 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.1"
+          save-cache: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') }}
       - name: The gates' pinned environment
         env:
           UV_MALWARE_CHECK: "1"
@@ -2574,7 +2902,9 @@ jobs:
           # Scoped per arch: an unscoped scope has both legs writing one cache
           # entry, so each run thrashes the other's layers.
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+          # Written only on the release line or main, the refs every PR can restore; a PR or tag entry
+          # would be restored by nothing and only push the line's entries toward eviction.
+          cache-to: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') && format('type=gha,mode=max,scope=docker-{0}', matrix.arch) || '' }}
 
       - name: Pull the pushed digest
         env:
@@ -2602,6 +2932,9 @@ jobs:
 
       - name: Build and push the full variant by digest (no tag)
         id: build_full
+        env:
+          # Empty off the release line and main: the expansion below then adds no --cache-to.
+          CACHE_TO: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') && format('type=gha,mode=max,scope=docker-full-{0}', matrix.arch) || '' }}
         run: |
           set -euo pipefail
           META="${RUNNER_TEMP}/full-build-meta.json"
@@ -2613,7 +2946,7 @@ jobs:
             --build-arg "APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}" \
             --cache-from "type=gha,scope=docker-${{ matrix.arch }}" \
             --cache-from "type=gha,scope=docker-full-${{ matrix.arch }}" \
-            --cache-to "type=gha,mode=max,scope=docker-full-${{ matrix.arch }}" \
+            ${CACHE_TO:+--cache-to "$CACHE_TO"} \
             --output "type=image,name=ghcr.io/mikkoparkkola/mcp-gateway,push-by-digest=true,name-canonical=true,push=true" \
             .
           DIGEST="$(jq -r '."containerimage.digest"' "${META}")"

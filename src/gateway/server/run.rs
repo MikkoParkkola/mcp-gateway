@@ -113,6 +113,8 @@ impl Gateway {
         // served; it never stops the start.
         let (health, health_saver) =
             health_wiring::start(&data_dir, &counters, shutdown_tx.subscribe());
+        #[cfg(feature = "webui")]
+        meta_mcp.set_health_history(Arc::clone(&health.history));
         // F24: this mode delivers tools/list_changed, so it may advertise it.
         meta_mcp.set_change_feed(crate::gateway::ChangeFeed::Http);
         let (tools_changed_tx, tools_changed_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -542,6 +544,7 @@ impl Gateway {
             .map(|enforcer| {
                 persistence::spawn_cost_saver(
                     Arc::clone(enforcer),
+                    meta_mcp_for_shutdown.cost_tracker(),
                     data_dir.clone(),
                     persistence::COST_SAVE_INTERVAL,
                     Some(shutdown_tx.subscribe()),
@@ -583,7 +586,13 @@ impl Gateway {
         let cost_state = meta_mcp_for_shutdown
             .budget_enforcer
             .clone()
-            .map(|enforcer| (enforcer, data_dir.clone()));
+            .map(|enforcer| {
+                (
+                    enforcer,
+                    meta_mcp_for_shutdown.cost_tracker(),
+                    data_dir.clone(),
+                )
+            });
         #[cfg(not(feature = "cost-governance"))]
         let cost_state = None;
         let checkpoints = Arc::new(stop_checkpoints::Checkpoints::new(
@@ -639,7 +648,13 @@ impl Gateway {
         let cost = meta_mcp_for_shutdown
             .budget_enforcer
             .clone()
-            .map(|enforcer| (enforcer, data_dir.clone()));
+            .map(|enforcer| {
+                (
+                    enforcer,
+                    meta_mcp_for_shutdown.cost_tracker(),
+                    data_dir.clone(),
+                )
+            });
         // It ends on the shutdown broadcast; a write in flight finishes or
         // is abandoned on its own thread.
         #[cfg(feature = "cost-governance")]

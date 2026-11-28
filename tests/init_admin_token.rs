@@ -5,6 +5,8 @@
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
+#[path = "../src/test_stub.rs"]
+mod test_stub;
 
 use mcp_gateway::config::{Config, secret_slot};
 use mcp_gateway::gateway::{ResolvedAuthConfig, test_helpers::write_owner_only};
@@ -230,7 +232,6 @@ fn admintok_2_doctor_does_not_read_a_config_the_mode_check_refuses() {
 /// (`auto`) does reach the fake, so the row proves the pin and not an idle fake.
 #[test]
 fn admintok_1_the_harness_pin_keeps_init_off_the_os_keychain() {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().expect("isolated init");
     std::fs::create_dir(root.path().join("home")).expect("home");
     let bin = root.path().join("fake-bin");
@@ -238,13 +239,11 @@ fn admintok_1_the_harness_pin_keeps_init_off_the_os_keychain() {
     let mark = root.path().join("keychain-touched");
     for tool in ["gdbus", "secret-tool"] {
         let path = bin.join(tool);
-        std::fs::write(
+        test_stub::write_executable(
             &path,
             // A shell redirect, not `touch`: the shim's PATH holds only this directory.
-            format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
-        )
-        .expect("shim");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
+        );
     }
     let run = |name: &str, pinned: bool| {
         let out_dir = root.path().join(name);
@@ -370,7 +369,7 @@ fn admintok_1_existing_config_refusal_preserves_all_files_and_store_bytes() {
     let before = output_files(root.path());
     let out = failed_init(root.path(), &path, true);
     let expected = format!(
-        "Error: {} already exists. Remove it first or choose a different path with --output.\n",
+        "error: {} already exists.\nRemove it first or choose a different path with --output.\n",
         path.display()
     );
     assert!(
@@ -400,7 +399,7 @@ fn admintok_1_sample_create_failure_removes_owned_files_and_entry_preserving_com
     std::fs::write(&competitor, b"competing bytes").expect("competitor");
     let path = root.path().join("gateway.yaml");
     let out = failed_init(root.path(), &path, true);
-    let error = format!("Error: {}: {collision}", blocked.display());
+    let error = format!("error: {}: {collision}", blocked.display());
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .lines()
@@ -449,7 +448,7 @@ fn admintok_1_chosen_store_create_failure_leaves_no_config_samples_or_literal_fa
     no_token_leaks(root.path(), &out, None);
 }
 
-const STORE_FAILURE: &str = "Error: init store failed; inspect unused entries with doctor \
+const STORE_FAILURE: &str = "error: init store failed; inspect unused entries with doctor \
                             and remove any orphan before retrying";
 
 /// R5 / A2: a handled store-probe failure prints the helper's entire message.
@@ -461,7 +460,12 @@ fn admintok_1_handled_failure_reports_whole_helper_message_without_write_wrapper
     let path = root.path().join("gateway.yaml");
     let out = failed_init(root.path(), &path, false);
     assert!(
-        out.stderr == format!("{STORE_FAILURE}\n").as_bytes(),
+        out.stderr
+            == format!(
+                "{STORE_FAILURE}\nCheck that the folder of {} exists and that you can write to it.\n",
+                path.display()
+            )
+            .as_bytes(),
         "whole helper message"
     );
     assert!(!String::from_utf8_lossy(&out.stderr).contains("Failed to write"));

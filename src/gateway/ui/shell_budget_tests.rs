@@ -27,8 +27,13 @@ const GZIP_LEVEL: u32 = 6;
 /// sorts both sides.
 const CORE_JS_STEMS: &[&str] = &[
     "activity",
+    "activity-list",
+    "chart",
     "gateway",
     "overview",
+    "server-page",
+    "server-paths",
+    "servers",
     "settingsave",
     "shell",
     "tools",
