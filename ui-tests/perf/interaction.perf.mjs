@@ -369,8 +369,9 @@ function misses(row, blocking = BLOCKING) {
   return found;
 }
 
-// A phone load measured 2.6 s locally (overview, 3 loads in 7.9 s: context,
-// settle, route switch, flush); the row's time limit is that per load, plus 20%.
+// A phone load measured 2.6 s locally (overview, 3 loads in 7.9 s) and 2.5 s in
+// CI (UI tests run 46171137514: overview phone, 20 loads in 50.4 s); the row's
+// time limit is 2.6 s per load, plus 20%.
 const PHONE_LOAD_MS = 2600;
 const ROW_TIMEOUT_MS = Math.ceil(LOADS * PHONE_LOAD_MS * 1.2);
 
