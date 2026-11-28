@@ -127,6 +127,23 @@ class DeadlineTreeWide(unittest.TestCase):
     def test_d29_a_macro_other_than_an_assert_is_a_call(self):
         self.refused('wait_held!(p, Instant::now() + Duration::from_secs(2)).expect("held");', window=2.0)
 
+    # Code review half A (register: the three gpt findings), each red before its fix.
+    def test_d30_a_field_of_that_name_is_not_the_result(self):
+        self.clean("let r = lock(p, Instant::now() + Duration::from_secs(2));\nassert!(r.is_err());\nholder.r.unwrap();")
+
+    def test_d31_a_method_call_in_an_assert(self):
+        self.refused("assert!(store.lock(p, Instant::now() + Duration::from_secs(2)).is_ok());", window=2.0)
+
+    def test_d31b_a_method_call_through_a_let(self):
+        self.refused("let r = self.store.lock(p, Instant::now() + Duration::from_secs(2));\nr.unwrap();", window=2.0)
+
+    def test_d32_the_window_is_read_where_the_deadline_is_bound(self):
+        body = (
+            "let w = Duration::from_secs(2);\nlet d = Instant::now() + w;\n"
+            'let w = Duration::from_secs(30);\nlock(p, d).expect("held");'
+        )
+        self.refused(body, window=2.0)
+
     def test_d5_at_the_hang_bound(self):
         self.clean(D1.replace("from_secs(2)", "from_secs(10)"))
 
