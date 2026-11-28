@@ -325,21 +325,18 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
 #[tokio::test]
 async fn a_person_driven_rebuild_adopts_the_refresh_it_queued_behind() {
     let parked = parked_rebuild(Rebuild::Person).await;
-    let (at_refresh, go_on) = crate::transport::start_hook::hold(
+    let (queued, _) = crate::transport::start_hook::hold(
         &parked.origin,
-        crate::transport::start_hook::Point::BeforeRefresh,
+        crate::transport::start_hook::Point::AtFlight,
     );
     parked.gate.release.notify_one();
+    // Raised in the same poll as the flight's lock, so once this wakes, the rebuild's refresh is queued there. A
+    // start that does not queue never raises it, and this wait fails.
     within(
-        "the replacement start reaching its refresh",
-        at_refresh.notified(),
+        "the rebuild's refresh queuing on the credential flight",
+        queued.notified(),
     )
     .await;
-    go_on.notify_one();
-    // Nothing is awaited between that pause and the credential flight, and this runtime runs one task at a time:
-    // one yield lets the start take its turn at the flight before the call's refresh is let go. A start that did not
-    // queue then answers AuthorizationRequired or opens a second login, and both fail the checks below.
-    tokio::task::yield_now().await;
     parked.stall.release();
     let outcome = within(
         "the queued rebuild finishing on the adopted token",

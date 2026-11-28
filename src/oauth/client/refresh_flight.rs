@@ -305,16 +305,19 @@ pub(super) async fn refresh_stored_with(
     // waiter queued behind an in-process holder answers the same busy error
     // at the deadline instead of queuing unbounded (MIK-8619).
     let deadline = contention_deadline();
-    let guard = match wait {
-        crate::oauth::login_gate::FlightWait::Queue => lock_flight_until(&flight, deadline).await?,
-        crate::oauth::login_gate::FlightWait::IfFree => {
-            Arc::clone(&flight.lock)
+    let guard =
+        match wait {
+            crate::oauth::login_gate::FlightWait::Queue => {
+                #[cfg(test)]
+                crate::transport::start_hook::at_flight(resource_url);
+                lock_flight_until(&flight, deadline).await?
+            }
+            crate::oauth::login_gate::FlightWait::IfFree => Arc::clone(&flight.lock)
                 .try_lock_owned()
                 .map_err(|_| Error::AuthorizationRequired {
                     backend: label.to_string(),
-                })?
-        }
-    };
+                })?,
+        };
     let across = hold_across_processes(&token_path, deadline).await?;
 
     let stored = storage.load(key, resource_url);
