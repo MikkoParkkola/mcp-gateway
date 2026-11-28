@@ -242,3 +242,50 @@ async fn r7_unordered_rules_are_said_by_the_read() {
     }
     assert_eq!(said, [true, false, false, false]);
 }
+
+/// A file emptied after start reads as the empty document: no keys, no
+/// limits, and the defaults' at-the-limit edit.
+#[tokio::test]
+async fn r9_an_emptied_file_reads_as_the_empty_document() {
+    let route = admin(&governed(None)).await;
+    route.write("");
+    let body = read_ok(&route).await;
+    assert_eq!(body["keys"], json!([]), "{body}");
+    assert_eq!(body["stale_limits"], json!([]), "{body}");
+    assert_eq!(body["daily_usd"], Value::Null, "{body}");
+    assert_eq!(body["governance"]["written"], Value::Null, "{body}");
+    assert_eq!(
+        body["at_limit"],
+        json!({"action": "block", "index": 0, "exists": false, "defaults": true}),
+        "{body}"
+    );
+}
+
+/// YAML that does not parse is refused as the diff refuses it.
+#[tokio::test]
+async fn r10_yaml_that_does_not_parse_refuses_like_the_diff_route() {
+    let field = json!([{"field": "cost_governance.budgets.daily", "value": {"set": 5}}]);
+    let route = admin(&governed(None)).await;
+    route.write("cost_governance: [enabled: true\n");
+    let (status, body) = read(&route).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert_eq!((status, body), route.diff(field).await);
+}
+
+/// Alert rules that do not parse are refused, and the refusal never repeats
+/// what the file holds: a value written into a rule stays out of the answer.
+#[tokio::test]
+async fn r11_alert_rules_that_do_not_parse_never_echo_the_file() {
+    const CANARY: &str = "CANARY-5502-DO-NOT-ECHO";
+    // The gateway starts on a valid file; the bad rule is written after, as an outside edit would.
+    let route = admin(&governed(None)).await;
+    route.write(&governed(Some(&format!(
+        "    - at_percent: \"{CANARY}\"\n      action: block\n"
+    ))));
+    let (status, body) = read(&route).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body.to_string().contains(CANARY),
+        "the refusal repeats the file: {body}"
+    );
+}

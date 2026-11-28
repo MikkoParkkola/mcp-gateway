@@ -51,6 +51,24 @@ fn cases() -> Vec<(&'static str, Option<Vec<AlertRule>>, AtLimitEdit)> {
             edit(Some("log"), 0, true, false),
         ),
         ("empty", Some(vec![]), edit(None, 0, false, false)),
+        // The file's order is the list's order; nothing sorts it.
+        (
+            "100 block, 50 log, 80 notify (unsorted)",
+            Some(vec![rule(100, Block), rule(50, Log), rule(80, Notify)]),
+            edit(Some("block"), 0, true, false),
+        ),
+        (
+            "100 notify, 50 log, 100 block (two rules at 100, apart)",
+            Some(vec![rule(100, Notify), rule(50, Log), rule(100, Block)]),
+            edit(Some("block"), 2, true, false),
+        ),
+        // Only the settings field bounds at_percent to 0-100 (ui_fields.rs:135); a hand-written
+        // file may hold more, and the limit is then reached before that rule is.
+        (
+            "80 notify, 150 block (above 100, written by hand)",
+            Some(vec![rule(80, Notify), rule(150, Block)]),
+            edit(Some("notify"), 2, false, false),
+        ),
     ]
 }
 
