@@ -47,6 +47,32 @@ pub(crate) enum TokenEndpoint {
     RefreshStallsCounted(&'static AtomicUsize),
 }
 
+/// The `Authorization` header of each `tools/call` an issuing server's MCP endpoint received, by the server's origin,
+/// so a row can read what the provider side saw rather than what the client holds.
+static BEARERS: std::sync::LazyLock<
+    parking_lot::Mutex<std::collections::HashMap<String, Vec<String>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn record_bearer(origin: &str, sent: &axum::http::HeaderMap, request: &Value) {
+    if request["method"] == "tools/call" {
+        let auth = sent
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        BEARERS
+            .lock()
+            .entry(origin.to_owned())
+            .or_default()
+            .push(auth);
+    }
+}
+
+/// Every `Authorization` header a `tools/call` to the server at `origin` carried, oldest first.
+pub(crate) fn bearers_seen(origin: &str) -> Vec<String> {
+    BEARERS.lock().get(origin).cloned().unwrap_or_default()
+}
+
 /// An authorization server that issues a token good for `expires_in` seconds
 /// (a refresh token too under [`TokenEndpoint::RefreshStalls`]), and an MCP endpoint at `/mcp` that answers the
 /// handshake and behaves as `upstream` says. Returns its origin.
@@ -64,48 +90,52 @@ pub(crate) async fn issuing_server_with(
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
     });
-    let mcp = move |Json(request): Json<Value>| async move {
-        let Some(id) = request.get("id").cloned() else {
-            return (StatusCode::ACCEPTED, HeaderMap::new(), Json(Value::Null));
-        };
-        let mut headers = HeaderMap::new();
-        let body = match (upstream, request["method"].as_str()) {
-            (Upstream::SessionExpires(..) | Upstream::SessionHeld(_), Some("initialize")) => {
-                headers.insert("mcp-session-id", "login-window-session".parse().unwrap());
-                json!({"jsonrpc": "2.0", "id": id, "result": {
+    let calls_from = origin.clone();
+    let mcp = move |sent: HeaderMap, Json(request): Json<Value>| {
+        record_bearer(&calls_from, &sent, &request);
+        async move {
+            let Some(id) = request.get("id").cloned() else {
+                return (StatusCode::ACCEPTED, HeaderMap::new(), Json(Value::Null));
+            };
+            let mut headers = HeaderMap::new();
+            let body = match (upstream, request["method"].as_str()) {
+                (Upstream::SessionExpires(..) | Upstream::SessionHeld(_), Some("initialize")) => {
+                    headers.insert("mcp-session-id", "login-window-session".parse().unwrap());
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "login-window", "version": "1"},
+                    }})
+                }
+                (Upstream::SessionExpires(delay, seen), _) => {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    sleep(delay).await;
+                    json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32600, "message": "session not found"}})
+                }
+                (_, Some("initialize")) => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "protocolVersion": "2025-06-18",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "login-window", "version": "1"},
-                }})
-            }
-            (Upstream::SessionExpires(delay, seen), _) => {
-                seen.fetch_add(1, Ordering::SeqCst);
-                sleep(delay).await;
-                json!({"jsonrpc": "2.0", "id": id,
-                    "error": {"code": -32600, "message": "session not found"}})
-            }
-            (_, Some("initialize")) => json!({"jsonrpc": "2.0", "id": id, "result": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "login-window", "version": "1"},
-            }}),
-            (_, Some("tools/list")) => match (upstream, request["params"].get("cursor")) {
-                (Upstream::ListStallsCounted(first, pages), None) => {
-                    pages.first.fetch_add(1, Ordering::SeqCst);
-                    sleep(first).await;
-                    json!({"jsonrpc": "2.0", "id": id,
+                }}),
+                (_, Some("tools/list")) => match (upstream, request["params"].get("cursor")) {
+                    (Upstream::ListStallsCounted(first, pages), None) => {
+                        pages.first.fetch_add(1, Ordering::SeqCst);
+                        sleep(first).await;
+                        json!({"jsonrpc": "2.0", "id": id,
                         "result": {"tools": [], "nextCursor": "page-2"}})
-                }
-                (Upstream::ListStallsCounted(_, pages), Some(_)) => {
-                    pages.second.fetch_add(1, Ordering::SeqCst);
-                    std::future::pending().await
-                }
-                _ => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}}),
-            },
-            _ => json!({"jsonrpc": "2.0", "id": id,
+                    }
+                    (Upstream::ListStallsCounted(_, pages), Some(_)) => {
+                        pages.second.fetch_add(1, Ordering::SeqCst);
+                        std::future::pending().await
+                    }
+                    _ => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}}),
+                },
+                _ => json!({"jsonrpc": "2.0", "id": id,
                 "error": {"code": -32601, "message": "method not found"}}),
-        };
-        (StatusCode::OK, headers, Json(body))
+            };
+            (StatusCode::OK, headers, Json(body))
+        }
     };
     let app = Router::new()
         .route(

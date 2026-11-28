@@ -16,14 +16,14 @@ use crate::oauth::client::refresh_flight::{
 use crate::security::ssrf::is_ssrf_refusal;
 use crate::transport::HttpTransport;
 
-/// `client`'s transport, counting each browser open it attempts.
-fn start_of(mut client: OAuthClient) -> (Arc<HttpTransport>, Arc<AtomicUsize>) {
+/// `client`'s transport, counting each browser open it attempts through the `with_open_browser` seam.
+fn start_of(client: OAuthClient) -> (Arc<HttpTransport>, Arc<AtomicUsize>) {
     let opened = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&opened);
-    client.open_browser = Box::new(move |_| {
+    let client = client.with_open_browser(Arc::new(move |_: &str| {
         count.fetch_add(1, Ordering::SeqCst);
         true
-    });
+    }));
     let transport = HttpTransport::new_with_oauth(
         "http://127.0.0.1:1/mcp",
         std::collections::HashMap::new(),
@@ -84,11 +84,19 @@ async fn b13_a_busy_lock_at_a_start_ends_it_without_a_login() {
     );
 }
 
+/// Refresh grants B11's provider has received (it never answers them).
+static B11_REFRESHES: AtomicUsize = AtomicUsize::new(0);
+
 /// A signed-in client whose grant has lapsed, against a loopback issuer whose refresh grant never answers.
 async fn lapsed_with_a_hung_refresh(dir: &std::path::Path) -> OAuthClient {
     use crate::backend::tests::login_server::{TokenEndpoint, Upstream, issuing_server_with};
     use crate::security::ssrf::DestinationPolicy;
-    let issuer = issuing_server_with(3600, Upstream::Plain, TokenEndpoint::RefreshStalls).await;
+    let issuer = issuing_server_with(
+        3600,
+        Upstream::Plain,
+        TokenEndpoint::RefreshStallsCounted(&B11_REFRESHES),
+    )
+    .await;
     let mut client = OAuthClient::with_destination(
         DestinationPolicy::Private,
         crate::oauth::client::destination::http_client(DestinationPolicy::Private).unwrap(),
@@ -122,10 +130,16 @@ async fn lapsed_with_a_hung_refresh(dir: &std::path::Path) -> OAuthClient {
 async fn b11_a_hung_refresh_at_a_start_ends_at_its_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let (transport, opened) = start_of(lapsed_with_a_hung_refresh(dir.path()).await);
+    let before = B11_REFRESHES.load(Ordering::SeqCst);
     let start = tokio::spawn(async move { transport.connect().await });
-    // Real time for discovery on loopback and the refresh to go out; then the refresh waits on a server that
-    // never answers, so no I/O can race the jump.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Real time until the refresh is at the provider, which never answers it; from then on no I/O can race the jump.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while B11_REFRESHES.load(Ordering::SeqCst) == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the start's refresh reached the provider");
     tokio::time::pause();
     tokio::time::advance(crate::oauth::login_gate::DETACHED_DEADLINE + Duration::from_secs(1))
         .await;

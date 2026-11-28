@@ -64,6 +64,35 @@ fn count(logs: &[serde_json::Value], text: &str) -> usize {
     logs.iter().filter(|r| r.to_string().contains(text)).count()
 }
 
+/// How many sign-in lines the warm start logged; each must be a WARN naming `backend` and carrying all three facts:
+/// a sign-in is needed, no login was started, and the two ways to sign in.
+fn sign_in_lines(logs: &[serde_json::Value], backend: &Backend) -> usize {
+    let lines: Vec<_> = logs
+        .iter()
+        .filter(|r| r.to_string().contains(SIGN_IN_LINE))
+        .collect();
+    for line in &lines {
+        assert_eq!(line["level"], "WARN", "the sign-in line's level: {line}");
+        assert_eq!(
+            line["fields"]["backend"],
+            backend.name.as_str(),
+            "the sign-in line's backend: {line}"
+        );
+        let message = line["fields"]["message"].as_str().unwrap_or_default();
+        for fact in [
+            SIGN_IN_LINE,
+            "open this backend's Actions tab under Servers in the dashboard",
+            "have an MCP client call one of its tools, which opens the login",
+        ] {
+            assert!(
+                message.contains(fact),
+                "the sign-in line lacks {fact:?}: {message}"
+            );
+        }
+    }
+    lines.len()
+}
+
 /// The warm start opened no browser beyond `opens_before`, reads `state`, logged the sign-in line once (or not at
 /// all when `asks` is false), never the generic failure or a login announcement, and ended.
 fn assert_waited(
@@ -85,7 +114,7 @@ fn assert_waited(
         "the sign-in state after the warm start"
     );
     assert_eq!(
-        count(&logs, SIGN_IN_LINE),
+        sign_in_lines(&logs, backend),
         usize::from(asks),
         "the sign-in line: {logs:?}"
     );
@@ -222,13 +251,34 @@ fn boot1_an_expired_grant_waits_for_a_sign_in_at_warm_start() {
 
 static B6_REFRESHES: AtomicUsize = AtomicUsize::new(0);
 
-/// B6: an expired, refreshable grant: the start refreshes it with nobody present: one refresh grant, the new token
-/// in use, signed in, no browser, no sign-in line.
+/// The access token the test provider issues on a refresh grant.
+const REFRESHED: &str = "login-window-refreshed";
+
+/// Send one tool call on `backend` and return the `Authorization` header its MCP server received for it.
+fn next_call_carries(rt: &tokio::runtime::Runtime, backend: &Arc<Backend>, origin: &str) -> String {
+    let before = crate::backend::tests::login_server::bearers_seen(origin).len();
+    rt.block_on(async {
+        within("the next tool call", spawn_call(backend))
+            .await
+            .expect("call task")
+            .expect("the call answers");
+    });
+    let seen = crate::backend::tests::login_server::bearers_seen(origin);
+    assert_eq!(
+        seen.len(),
+        before + 1,
+        "the call reached the MCP server once"
+    );
+    seen.last().cloned().unwrap_or_default()
+}
+
+/// B6: an expired, refreshable grant: the start refreshes it with nobody present: one refresh grant, the next
+/// request carries the refreshed token to the MCP server, signed in, no browser, no sign-in line.
 #[test]
 fn boot1_a_refreshable_grant_refreshes_at_warm_start() {
     let rt = runtime();
-    let (backend, browser, _dir) =
-        restarted_with_aged_token(&rt, TokenEndpoint::Refreshes(&B6_REFRESHES));
+    let (origin, backend, browser, _dir) =
+        restarted(&rt, TokenEndpoint::Refreshes(&B6_REFRESHES), Stored::Lapsed);
     let before = B6_REFRESHES.load(Ordering::SeqCst);
     let (logs, ended) = warm(&rt, &backend);
     assert_eq!(
@@ -236,12 +286,10 @@ fn boot1_a_refreshable_grant_refreshes_at_warm_start() {
         before + 1,
         "one refresh grant"
     );
-    // The held-token read is a dashboard-feature test accessor; the full row run builds every feature.
-    #[cfg(feature = "webui")]
     assert_eq!(
-        held_access(&rt, &backend),
-        "login-window-refreshed",
-        "the refreshed token in use"
+        next_call_carries(&rt, &backend, &origin),
+        format!("Bearer {REFRESHED}"),
+        "the next request's token"
     );
     assert!(matches!(backend.sign_in(), SignIn::SignedIn { .. }));
     assert_eq!(browser.opens(), 1);
@@ -262,19 +310,6 @@ fn boot1_a_failed_refresh_at_warm_start_asks_for_a_sign_in() {
         true,
         warm(&rt, &backend),
     );
-}
-
-/// The access token the backend's newest OAuth client holds.
-#[cfg(feature = "webui")]
-fn held_access(rt: &tokio::runtime::Runtime, backend: &Backend) -> String {
-    let client = backend
-        .last_oauth_client
-        .lock()
-        .clone()
-        .expect("a start built a client");
-    rt.block_on(async { client.lock().await.cached_token_for_test() })
-        .expect("a held token")
-        .access_token
 }
 
 /// B3: after the warm start that asked for a sign-in, a client's tool call still logs in: one browser, approved.
@@ -298,26 +333,25 @@ fn boot2_a_request_after_the_warm_start_still_logs_in() {
 
 static B8_REFRESHES: AtomicUsize = AtomicUsize::new(0);
 
-/// B8: a request-time start with a refreshable grant refreshes it: no browser.
+/// B8: a request-time start with a refreshable grant refreshes it: no browser, and the request goes out with the
+/// refreshed token.
 #[test]
 fn boot2_a_request_time_start_refreshes_without_a_browser() {
     let rt = runtime();
-    let (backend, browser, _dir) =
-        restarted_with_aged_token(&rt, TokenEndpoint::Refreshes(&B8_REFRESHES));
+    let (origin, backend, browser, _dir) =
+        restarted(&rt, TokenEndpoint::Refreshes(&B8_REFRESHES), Stored::Lapsed);
     let before = B8_REFRESHES.load(Ordering::SeqCst);
-    rt.block_on(async {
-        within("the tool call", spawn_call(&backend))
-            .await
-            .expect("call task")
-            .expect("the call answers after a refresh");
-    });
+    // The call that starts the backend is the one that must carry the refreshed token.
+    assert_eq!(
+        next_call_carries(&rt, &backend, &origin),
+        format!("Bearer {REFRESHED}"),
+        "the request's token"
+    );
     assert_eq!(
         B8_REFRESHES.load(Ordering::SeqCst),
         before + 1,
         "one refresh grant"
     );
-    #[cfg(feature = "webui")]
-    assert_eq!(held_access(&rt, &backend), "login-window-refreshed");
     assert_eq!(browser.opens(), 1, "a refresh opened a browser");
 }
 
