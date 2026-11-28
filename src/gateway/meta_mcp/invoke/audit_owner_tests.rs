@@ -166,3 +166,49 @@ async fn d2_3_a_commit_cancelled_mid_write_lands_every_record() {
         .count();
     assert_eq!(landed, 2, "every held record landed, once");
 }
+
+/// D2.1: the scan's refusal is the call's audit input, even for a target
+/// already withheld (here a missing backend, -32001): the record carries the
+/// firewall's -32600, and the call counts once, blocked, as a firewall catch.
+#[tokio::test]
+async fn d2_1_a_withheld_call_whose_answer_the_scan_refuses_records_the_firewall_code() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, _, path) = super::fixture::logged_meta_for_test(
+        dir.path(),
+        "withheld-then-refused",
+        crate::security::audit::AuditFailurePolicy::BestEffort,
+    );
+    let store = Arc::new(crate::counters::CounterStore::new(
+        crate::clock::unix_secs().expect("a readable clock"),
+    ));
+    meta.set_counters(Arc::clone(&store));
+    let meta = Arc::new(meta);
+    super::owned(Arc::clone(&meta), async {
+        let mut notes = super::super::audit::DispatchNotes::default();
+        notes.mark_not_found();
+        let ghost = serde_json::json!({"server": "ghost", "tool": "t", "arguments": {}});
+        let caller = crate::gateway::meta_mcp::anonymous_caller();
+        let answered = Ok(serde_json::json!({"content": []}));
+        let held = meta.audit_invocation(&ghost, None, &caller, "ghost", answered, notes, None);
+        held.await.expect("held for the commit");
+        super::answer_refused();
+        super::commit(None).await.expect("the record is written");
+    })
+    .await;
+    let text = std::fs::read_to_string(&path).expect("the log reads");
+    let record: serde_json::Value = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .find(|entry: &serde_json::Value| entry.get("request_hash").is_some())
+        .unwrap_or_else(|| panic!("an invocation record: {text}"));
+    assert_eq!(
+        (record["outcome"].clone(), record["error_code"].clone()),
+        (serde_json::json!("denied"), serde_json::json!(-32600)),
+        "{record}"
+    );
+    // Calls, blocks, errors, firewall catches, cache hits.
+    assert_eq!(
+        crate::counters::test_totals::totals(&store),
+        [1, 1, 0, 1, 0]
+    );
+}

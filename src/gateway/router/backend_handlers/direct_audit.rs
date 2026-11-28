@@ -371,6 +371,9 @@ pub(super) async fn record(
         .tool
         .as_deref()
         .and_then(|tool| crate::gateway::meta_mcp::visible::memo::denial_code(server, tool))
+        .filter(|_| !notes.response_refused())
+        // D2.1: a refusal by the scan is the audit input over the memo's
+        // code; the memo's check stays in the notes below.
         .map_or_else(
             || answered_outcome(*status, body, &notes),
             AuditOutcome::Denied,
