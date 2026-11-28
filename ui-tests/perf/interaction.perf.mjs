@@ -5,7 +5,14 @@
 // desktop profiles that vitals.perf.mjs uses (profile.mjs). Reported only on
 // hosted runners; any gate belongs to a fixed runner, not to these rows.
 //
-// BOUNDARY
+// BOUNDARY (the END CONDITION of delegate/9612/design.md:95, in short): a
+// reading stops only once what the fixture answered can be seen in #content.
+// That is the answer's marker text, or the tab's own button for a tab that
+// fetches nothing, with no error, forbidden or not-built state beside it. The
+// stop is the frame after the first frame where that holds. The shell tags a
+// body data-rendered before its answer arrives, so that tag alone stops
+// nothing; a cached copy already showing the marker does stop it. The shell
+// uses no view transitions (I10 checks); adding one reopens this rule.
 //
 // Pages with a tab switch are found from the shell's tab bar, not from a list
 // here. Run with one worker, as vitals.perf.mjs says.
