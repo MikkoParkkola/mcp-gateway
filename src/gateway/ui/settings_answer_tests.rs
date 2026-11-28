@@ -50,6 +50,7 @@ async fn check(refusal: UiRefused, asked: Asked, status: StatusCode, code: &str,
         code,
         "the config write is recovering; retry"
             | "the config is being written; retry"
+            | "the secret store is busy; retry"
             | "the secret store did not answer; retry"
             | "the secret store refused the value"
     ) {
@@ -245,6 +246,14 @@ row!(
     "the config is being written; retry",
     true
 );
+// SAVE.5 (S5a-3): the vault lock's wait ran out before anything was written.
+row!(
+    vault_busy,
+    UiRefused::Busy(BusyReason::Vault),
+    CONFLICT,
+    "the secret store is busy; retry",
+    true
+);
 row!(
     busy_restart,
     UiRefused::Busy(BusyReason::Restart),
@@ -334,6 +343,50 @@ async fn vault_failed() {
     let (status, body) = decode(*response).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(!body.to_string().contains(CANARY));
+}
+
+/// SAVE.6 (S6b): an unopenable vault answers 500 and logs the word
+/// "vault_open", never what the opener said.
+#[test]
+fn s6b_a_vault_that_cannot_open_logs_its_word() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let files = crate::secret_store::FilesStore::new(scratch.path());
+    let damaged = crate::secret_store::StoreError::Failed(CANARY.into());
+    let openings = [
+        Ok((
+            Arc::new(files) as super::super::secret_slots::Store,
+            Err(damaged),
+        )),
+        Err(super::super::secret_slots::Unopened::Failed),
+    ];
+    for opening in openings {
+        let mut answered = None;
+        let warns = crate::test_log_capture::warn_variants(|| {
+            answered = secret_target(opening).err().map(|r| r.status());
+        });
+        assert_eq!(answered, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+        assert_eq!(words, ["vault_open"], "{warns:?}");
+        assert!(
+            warns.iter().all(|(_, line)| !line.contains(CANARY)),
+            "{warns:?}"
+        );
+    }
+}
+
+/// SAVE.6 (S6c, reload half): an internal reload failure stays told apart in
+/// the refusal warn, by variant and by class.
+#[test]
+fn s6c_an_internal_reload_failure_logs_its_class() {
+    let refusal = UiRefused::ReloadRefused {
+        class: RefusalClass::Internal,
+    };
+    let warns = crate::test_log_capture::warn_variants(|| {
+        drop(answer_for(refusal, &[], Asked::Save));
+    });
+    let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+    assert_eq!(words, ["reload_refused"], "{warns:?}");
+    assert!(warns[0].1.contains("Internal"), "{warns:?}");
 }
 
 /// A save with no reload context attempted nothing: through the save handler, 409,
