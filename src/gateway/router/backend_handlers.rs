@@ -558,3 +558,7 @@ mod direct_audit_subject_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod direct_unpinned_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod direct_withheld_tests;
