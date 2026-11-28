@@ -14,6 +14,8 @@ mod guards;
 mod leaves_b;
 #[path = "common/provenance_fixture.rs"]
 mod provenance_fixture;
+#[path = "common/pty.rs"]
+mod pty;
 #[path = "cli_local_errors/scenarios.rs"]
 mod scenarios;
 

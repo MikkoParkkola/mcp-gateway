@@ -1,0 +1,328 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Rows T2a and T3a-g. The terminal ones are Linux only, through tests/common/pty.rs.
+
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
+#[path = "common/pty.rs"]
+mod pty;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(10);
+const CONFIG: &str = "backends:\n  a:\n    command: echo a\n  b:\n    command: echo b\n";
+const REGISTRY: &str =
+    r#"{"schema":1,"skills":{"s":{"name":"s","description":"a skill","body":"b\n"}}}"#;
+
+/// A private home holding a gateway.yaml with backends a and b, and a skills registry with skill s.
+fn home() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().expect("home");
+    let config = dir.path().join("gateway.yaml");
+    std::fs::write(&config, CONFIG).expect("config");
+    let registry = dir.path().join("skills.json");
+    std::fs::write(&registry, REGISTRY).expect("registry");
+    (dir, config, registry)
+}
+
+/// The binary in `home` with `args`, nothing inherited, the home as its working directory.
+fn gateway(home: &Path, args: &[&str]) -> Command {
+    let mut command = gateway_bin::command(home, gateway_bin::Inherit::Nothing);
+    command.current_dir(home).args(args);
+    if let Ok(profile) = std::env::var("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command
+}
+
+/// Run with stdin a pipe the row holds open and never writes to, so a read would block rather than see the end of
+/// input; the child must finish within LIMIT, or the row fails with what it printed.
+fn piped_open(mut command: Command) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let held = child.stdin.take();
+    let started = Instant::now();
+    while child.try_wait().expect("poll").is_none() {
+        if started.elapsed() > LIMIT {
+            let _ = child.kill();
+            let out = child.wait_with_output().expect("reap");
+            panic!(
+                "waited past {LIMIT:?} for an answer off a terminal; stderr:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(held);
+    child.wait_with_output().expect("output")
+}
+
+/// Run with stdin from /dev/null (piped, closed): the scripted case.
+fn piped(mut command: Command) -> Output {
+    command.stdin(Stdio::null()).output().expect("run")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// T2a: off a terminal, without --yes, each deleting or picking command stops at once with exit 2 and ONE line that
+/// names --yes; nothing it would change has changed.
+#[test]
+fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
+    let (dir, config, registry) = home();
+    let out_file = dir.path().join("wizard.yaml");
+    let cases: [(&str, Vec<String>); 3] = [
+        (
+            "remove",
+            vec![
+                "--config".into(),
+                config.display().to_string(),
+                "remove".into(),
+                "a".into(),
+            ],
+        ),
+        (
+            "skills remove",
+            vec![
+                "skills".into(),
+                "remove".into(),
+                "s".into(),
+                "--registry".into(),
+                registry.display().to_string(),
+            ],
+        ),
+        (
+            "setup wizard",
+            vec![
+                "setup".into(),
+                "wizard".into(),
+                "--output".into(),
+                out_file.display().to_string(),
+            ],
+        ),
+    ];
+    for (label, args) in cases {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = piped_open(gateway(dir.path(), &args));
+        let stderr = text(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{label}: exit; stderr:\n{stderr}"
+        );
+        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(lines.len(), 1, "{label}: one line; stderr:\n{stderr}");
+        assert!(
+            lines[0].contains("--yes") && lines[0].contains("not a terminal"),
+            "{label}: names --yes; {stderr}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&config).expect("config"),
+            CONFIG,
+            "{label}: the config is unchanged"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&registry).expect("registry"),
+            REGISTRY,
+            "{label}: the registry is unchanged"
+        );
+        assert!(!out_file.exists(), "{label}: the wizard wrote nothing");
+    }
+}
+
+/// T3d: --yes removes with stdin piped, and asks nothing.
+#[test]
+fn t3d_yes_removes_piped_without_asking() {
+    let (dir, config, registry) = home();
+    let out = piped(gateway(
+        dir.path(),
+        &[
+            "--config",
+            &config.display().to_string(),
+            "remove",
+            "--yes",
+            "a",
+        ],
+    ));
+    assert!(out.status.success(), "remove --yes: {}", text(&out.stderr));
+    assert!(
+        !std::fs::read_to_string(&config)
+            .expect("config")
+            .contains("\n  a:\n"),
+        "a is gone"
+    );
+    assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+    let reg = registry.display().to_string();
+    let out = piped(gateway(
+        dir.path(),
+        &["skills", "remove", "--yes", "s", "--registry", &reg],
+    ));
+    assert!(
+        out.status.success(),
+        "skills remove --yes: {}",
+        text(&out.stderr)
+    );
+    assert!(
+        !std::fs::read_to_string(&registry)
+            .expect("registry")
+            .contains("\"s\""),
+        "s is gone"
+    );
+    assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+}
+
+/// T3e: --force on remove is consent: removed piped, nothing asked.
+#[test]
+fn t3e_force_is_consent() {
+    let (dir, config, _) = home();
+    let out = piped(gateway(
+        dir.path(),
+        &[
+            "--config",
+            &config.display().to_string(),
+            "remove",
+            "--force",
+            "a",
+        ],
+    ));
+    assert!(
+        out.status.success(),
+        "remove --force: {}",
+        text(&out.stderr)
+    );
+    assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+}
+
+/// T3g: a command whose own flag states consent asks nothing more (here `add --force`; the `validate --fix` and
+/// `import apply --force` legs join at green, from the fixtures their own rows use).
+#[test]
+fn t3g_add_force_asks_nothing() {
+    let (dir, config, _) = home();
+    let out = piped(gateway(
+        dir.path(),
+        &[
+            "--config",
+            &config.display().to_string(),
+            "add",
+            "--force",
+            "c",
+            "--command",
+            "echo c",
+        ],
+    ));
+    assert!(out.status.success(), "add --force: {}", text(&out.stderr));
+    assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+}
+
+#[cfg(target_os = "linux")]
+mod on_a_terminal {
+    use super::*;
+
+    fn remove_on_terminal(typed: &str) -> (pty::Ran, PathBuf, tempfile::TempDir) {
+        let (dir, config, _) = home();
+        let ran = pty::run(
+            gateway(
+                dir.path(),
+                &["--config", &config.display().to_string(), "remove", "a"],
+            ),
+            typed,
+        );
+        (ran, config, dir)
+    }
+
+    /// T3a: answering no, or an empty line, changes nothing and exits 7.
+    #[test]
+    fn t3a_no_or_empty_changes_nothing() {
+        for typed in ["n\n", "\n"] {
+            let (ran, config, _dir) = remove_on_terminal(typed);
+            assert_eq!(
+                ran.status.code(),
+                Some(7),
+                "answer {typed:?}; screen:\n{}",
+                ran.screen
+            );
+            assert!(
+                ran.screen.contains("Nothing was changed."),
+                "{}",
+                ran.screen
+            );
+            assert_eq!(std::fs::read_to_string(&config).expect("config"), CONFIG);
+        }
+    }
+
+    /// T3b: yes removes; the question is shown exactly once.
+    #[test]
+    fn t3b_yes_removes_after_one_question() {
+        let (ran, config, _dir) = remove_on_terminal("y\n");
+        assert!(ran.status.success(), "screen:\n{}", ran.screen);
+        assert!(ran.screen.contains("Removed 'a'."), "{}", ran.screen);
+        assert_eq!(
+            ran.screen.matches("Remove backend 'a'").count(),
+            1,
+            "one question:\n{}",
+            ran.screen
+        );
+        assert!(
+            !std::fs::read_to_string(&config)
+                .expect("config")
+                .contains("\n  a:\n")
+        );
+    }
+
+    /// T3c: skills remove asks the same way: no keeps the registry, yes removes.
+    #[test]
+    fn t3c_skills_remove_asks() {
+        let (dir, _, registry) = home();
+        let reg = registry.display().to_string();
+        let no = pty::run(
+            gateway(dir.path(), &["skills", "remove", "s", "--registry", &reg]),
+            "n\n",
+        );
+        assert_eq!(no.status.code(), Some(7), "{}", no.screen);
+        assert_eq!(
+            std::fs::read_to_string(&registry).expect("registry"),
+            REGISTRY
+        );
+        let yes = pty::run(
+            gateway(dir.path(), &["skills", "remove", "s", "--registry", &reg]),
+            "y\n",
+        );
+        assert!(yes.status.success(), "{}", yes.screen);
+        assert_eq!(
+            yes.screen.matches("Remove skill 's'").count(),
+            1,
+            "{}",
+            yes.screen
+        );
+    }
+
+    /// T3f: a backend that is not there is refused as today, exit 1, before any question.
+    #[test]
+    fn t3f_missing_is_refused_before_asking() {
+        let (dir, config, _) = home();
+        let ran = pty::run(
+            gateway(
+                dir.path(),
+                &[
+                    "--config",
+                    &config.display().to_string(),
+                    "remove",
+                    "missing",
+                ],
+            ),
+            "y\n",
+        );
+        assert_eq!(ran.status.code(), Some(1), "{}", ran.screen);
+        assert!(
+            !ran.screen.contains("[y/N]"),
+            "no question for nothing:\n{}",
+            ran.screen
+        );
+    }
+}

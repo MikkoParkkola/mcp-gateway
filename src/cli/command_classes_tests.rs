@@ -587,3 +587,131 @@ fn cli_reference_lists_every_json_form() {
         assert!(doc.contains(sentence), "docs/CLI.md must say: {sentence}");
     }
 }
+
+// ── the safety family: which leaves confirm, preview, both or neither ───────
+
+/// The reviewed copies for the first PR: remove, setup wizard and skills remove confirm; the four leaves with a
+/// dry-run flag today preview; nothing does both until the dry-run PR; every other leaf is in NEITHER.
+const WANT_CONFIRMS: &[&str] = &["remove", "setup wizard", "skills remove"];
+const WANT_PREVIEWS: &[&str] = &[
+    "cap import-url",
+    "setup export",
+    "skills generate",
+    "upgrade",
+];
+const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &[];
+
+/// T4a: two families now; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, and the
+/// checker accepts the real tree.
+#[test]
+fn safety_family_covers_the_real_tree() {
+    let found = families();
+    assert_eq!(
+        found.iter().map(|f| f.name).collect::<Vec<_>>(),
+        vec!["classes", "safety"],
+        "two families"
+    );
+    let safety = found
+        .iter()
+        .find(|f| f.name == "safety")
+        .expect("a safety family");
+    let lists: Vec<(&str, Vec<String>)> =
+        safety.lists.iter().map(|(n, m)| (*n, sorted(m))).collect();
+    let mut neither: Vec<&str> = LEAVES.to_vec();
+    neither.retain(|l| {
+        !WANT_CONFIRMS.contains(l)
+            && !WANT_PREVIEWS.contains(l)
+            && !WANT_CONFIRMS_AND_PREVIEWS.contains(l)
+    });
+    assert_eq!(
+        lists,
+        vec![
+            ("CONFIRMS", sorted(WANT_CONFIRMS)),
+            ("PREVIEWS", sorted(WANT_PREVIEWS)),
+            ("CONFIRMS_AND_PREVIEWS", sorted(WANT_CONFIRMS_AND_PREVIEWS)),
+            ("NEITHER", sorted(&neither)),
+        ]
+    );
+    assert_eq!(
+        check(&crate::cli::Cli::command(), &families(), FORMAT_RUN_PROVEN),
+        Ok(())
+    );
+}
+
+fn yes_flag() -> Arg {
+    Arg::new("yes").long("yes").action(ArgAction::SetTrue)
+}
+
+fn dry_run_flag() -> Arg {
+    Arg::new("dry_run")
+        .long("dry-run")
+        .action(ArgAction::SetTrue)
+}
+
+/// The safety family alone, with `a` in `list_of_a` and `b` in NEITHER.
+fn check_safety(root: &clap::Command, list_of_a: &str) -> Result<(), Vec<String>> {
+    let lists: Vec<(&str, Vec<&str>)> =
+        ["CONFIRMS", "PREVIEWS", "CONFIRMS_AND_PREVIEWS", "NEITHER"]
+            .into_iter()
+            .map(|name| {
+                let mut members = Vec::new();
+                if name == list_of_a {
+                    members.push("a");
+                }
+                if name == "NEITHER" {
+                    members.push("b");
+                }
+                (name, members)
+            })
+            .collect();
+    let borrowed: Vec<(&str, &[&str])> = lists.iter().map(|(n, m)| (*n, m.as_slice())).collect();
+    check(
+        root,
+        &[Family {
+            name: "safety",
+            lists: &borrowed,
+        }],
+        &[],
+    )
+}
+
+/// T4b: each safety defect, staged alone on a synthetic tree, is named; a clean tree passes.
+#[test]
+fn safety_checker_names_each_defect() {
+    assert_eq!(
+        check_safety(&tree(vec![]), "CONFIRMS"),
+        refused("CONFIRMS: a has no yes argument")
+    );
+    assert_eq!(
+        check_safety(&tree(vec![yes_flag()]), "NEITHER"),
+        refused("NEITHER: a has a yes argument")
+    );
+    assert_eq!(
+        check_safety(&tree(vec![]), "PREVIEWS"),
+        refused("PREVIEWS: a has no dry_run argument")
+    );
+    assert_eq!(
+        check_safety(&tree(vec![dry_run_flag()]), "NEITHER"),
+        refused("NEITHER: a has a dry_run argument")
+    );
+    assert_eq!(
+        check_safety(&tree(vec![yes_flag()]), "CONFIRMS_AND_PREVIEWS"),
+        refused("CONFIRMS_AND_PREVIEWS: a has no dry_run argument")
+    );
+    assert_eq!(
+        check_safety(&tree(vec![dry_run_flag()]), "CONFIRMS_AND_PREVIEWS"),
+        refused("CONFIRMS_AND_PREVIEWS: a has no yes argument")
+    );
+    assert_eq!(
+        check_safety(
+            &tree(vec![yes_flag(), dry_run_flag()]),
+            "CONFIRMS_AND_PREVIEWS"
+        ),
+        Ok(())
+    );
+    assert_eq!(check_safety(&tree(vec![yes_flag()]), "CONFIRMS"), Ok(()));
+    assert_eq!(
+        check_safety(&tree(vec![dry_run_flag()]), "PREVIEWS"),
+        Ok(())
+    );
+}
