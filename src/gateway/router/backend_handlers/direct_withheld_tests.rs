@@ -29,6 +29,10 @@ async fn d2_1_a_withheld_direct_call_whose_answer_the_scan_refuses_records_the_f
     Arc::get_mut(&mut state)
         .expect("the state is not shared yet")
         .transparency_log = Some(log);
+    let store = Arc::new(crate::counters::CounterStore::new(
+        crate::clock::unix_secs().expect("a readable clock"),
+    ));
+    state.meta_mcp.set_counters(Arc::clone(&store));
     let sent = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                       "params": {"name": "t", "arguments": {}}});
     let call = DirectCall::of(&sent, None, None, &state.record_key()).expect("a tools/call");
@@ -53,5 +57,11 @@ async fn d2_1_a_withheld_direct_call_whose_answer_the_scan_refuses_records_the_f
         (line["outcome"].clone(), line["error_code"].clone()),
         (json!("denied"), json!(-32600)),
         "{line}"
+    );
+    // Counted once, blocked, as a firewall catch: calls, blocks, errors,
+    // firewall catches, cache hits.
+    assert_eq!(
+        crate::counters::test_totals::totals(&store),
+        [1, 1, 0, 1, 0]
     );
 }
