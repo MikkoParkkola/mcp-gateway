@@ -41,6 +41,7 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "backends.<name>.a2a_agent_card_path",
     "backends.<name>.http_url",
     "backends.<name>.max_frame_bytes",
+    "backends.<name>.oauth.enabled",
     "backends.<name>.oauth.token_refresh_buffer_secs",
     "backends.<name>.protocol_version",
     "backends.<name>.streamable_http",
@@ -50,11 +51,14 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "cache.max_entries",
     "capabilities.files.downloads_quota_bytes",
     "capabilities.name",
+    "control_plane.export.enabled",
     "control_plane.export.max_batch",
     "control_plane.export.poll_interval_secs",
+    "cost_governance.enabled",
     "events.dead_letter_max_bytes",
     "events.dead_letter_max_records",
     "events.default_ttl",
+    "events.enabled",
     "events.max_in_flight",
     "events.max_outbox",
     "events.max_outbox_per_subscription",
@@ -102,6 +106,7 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "meta_mcp.cache_ttl",
     "meta_mcp.projection_mode",
     "meta_mcp.prompts_resources_fetch_timeout",
+    "playbooks.enabled",
     "security.firewall.anomaly_min_observations",
     "security.firewall.anomaly_threshold",
     "security.firewall.collusion.common_principals",
@@ -230,8 +235,7 @@ pub(super) fn set_hidden_env<'a>(names: impl IntoIterator<Item = &'a str>) -> Ve
             out.push((*name).to_owned());
         }
     }
-    // Red-stage seam: nothing is named yet.
-    out.into_iter().filter(|_| false).collect()
+    out
 }
 
 /// One presence-switched feature, as doctor reads it from the file alone: its
@@ -394,8 +398,6 @@ fn read_key_names(path: &Path) -> Option<(String, Dict)> {
 /// adds nothing; the configuration check already reports it).
 pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<CheckResult> {
     let env = set_hidden_env(env_names.iter().map(String::as_str));
-    // Red-stage seam: no variable is named yet.
-    let env: Vec<String> = env.into_iter().filter(|_| false).collect();
     let file = path.and_then(|path| read_key_names(path).map(|read| (path, read)));
     let mut sentences = Vec::new();
     if let Some((path, (text, dict))) = &file {
@@ -422,8 +424,7 @@ pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<
             });
         }
         if let Ok(tree) = crate::yaml::from_str::<serde_json::Value>(text) {
-            // Red-stage seam: no switched-off line yet.
-            sentences.extend(switched_off(&tree).into_iter().filter(|_| false));
+            sentences.extend(switched_off(&tree));
         }
     }
     if !env.is_empty() {
