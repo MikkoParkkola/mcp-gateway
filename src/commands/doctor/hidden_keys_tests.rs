@@ -39,7 +39,7 @@ fn doctor_names_the_hidden_keys_a_config_file_sets() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, "meta_mcp:\n  projection_mode: true\n").expect("write config");
-    let row = check_hidden_keys(&path).expect("a row when a hidden key is set");
+    let row = check_hidden(Some(&path), &[]).expect("a row when a hidden key is set");
     assert!(
         row.detail.contains("meta_mcp.projection_mode"),
         "{}",
@@ -62,7 +62,7 @@ fn doctor_adds_no_row_when_no_hidden_key_is_set() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, "server:\n  port: 39400\n").expect("write config");
-    assert!(check_hidden_keys(&path).is_none());
+    assert!(check_hidden(Some(&path), &[]).is_none());
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn doctor_adds_no_hidden_settings_row_for_a_fresh_init_config() {
                 .unwrap_or_else(|e| panic!("init --profile {profile} writes invalid YAML: {e}"));
             std::fs::write(&path, &config).expect("write init config");
             assert!(
-                check_hidden_keys(&path).is_none(),
+                check_hidden(Some(&path), &[]).is_none(),
                 "init --profile {profile} (examples: {with_examples}) writes a hidden key: {:?}",
                 set_hidden_keys(&parsed)
             );
@@ -125,7 +125,7 @@ fn doctor_never_prints_a_config_value() {
         ),
     )
     .expect("write config");
-    let row = check_hidden_keys(&path).expect("hidden keys are set");
+    let row = check_hidden(Some(&path), &[]).expect("hidden keys are set");
     let out = rendered(&row);
     assert!(out.contains("meta_mcp.projection_mode"), "{out}");
     assert!(!out.contains(SECRET), "a config value leaked: {out}");
@@ -138,7 +138,7 @@ fn a_malformed_config_produces_no_row_and_no_parse_text() {
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, format!("auth:\n  bearer_token: \"{SECRET}\n  : [\n"))
         .expect("write config");
-    assert!(check_hidden_keys(&path).is_none());
+    assert!(check_hidden(Some(&path), &[]).is_none());
 }
 
 /// The keys a row names, read back from its detail ("<path> sets a, b").
@@ -161,7 +161,7 @@ fn a_repeated_key_is_read_the_way_the_loader_reads_it() {
         "meta_mcp:\n  projection_mode: false\nmeta_mcp:\n  projection_mode: true\n",
     )
     .expect("write config");
-    let row = check_hidden_keys(&path).expect("a row for a file the loader accepts");
+    let row = check_hidden(Some(&path), &[]).expect("a row for a file the loader accepts");
     assert_eq!(named_keys(&row), vec!["meta_mcp.projection_mode"]);
 
     // Last wins, not a merge: a hidden key only in the first copy is gone.
@@ -171,7 +171,7 @@ fn a_repeated_key_is_read_the_way_the_loader_reads_it() {
     )
     .expect("write config");
     assert!(
-        check_hidden_keys(&path).is_none(),
+        check_hidden(Some(&path), &[]).is_none(),
         "the first copy was kept"
     );
 }
@@ -184,7 +184,7 @@ fn a_symlinked_config_is_read_like_the_loader_reads_it() {
     std::fs::write(&target, "meta_mcp:\n  projection_mode: true\n").expect("write config");
     let link = dir.path().join("gateway.yaml");
     std::os::unix::fs::symlink(&target, &link).expect("symlink");
-    let row = check_hidden_keys(&link).expect("a symlinked config gets its row");
+    let row = check_hidden(Some(&link), &[]).expect("a symlinked config gets its row");
     assert_eq!(named_keys(&row), vec!["meta_mcp.projection_mode"]);
 }
 
@@ -194,7 +194,7 @@ fn a_parent_key_is_not_listed_beside_its_child() {
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, "accounts:\n  limits:\n    authority_bytes: 4096\n")
         .expect("write config");
-    let row = check_hidden_keys(&path).expect("a row when a hidden key is set");
+    let row = check_hidden(Some(&path), &[]).expect("a row when a hidden key is set");
     assert_eq!(named_keys(&row), vec!["accounts.limits.authority_bytes"]);
 }
 
@@ -244,7 +244,7 @@ fn a_fifo_at_the_config_path_returns_at_once_with_no_row() {
     let (tx, rx) = std::sync::mpsc::channel();
     let probe = path.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(check_hidden_keys(&probe).is_none());
+        let _ = tx.send(check_hidden(Some(&probe), &[]).is_none());
     });
     let no_row = rx
         .recv_timeout(std::time::Duration::from_secs(5))
@@ -252,13 +252,13 @@ fn a_fifo_at_the_config_path_returns_at_once_with_no_row() {
     assert!(no_row, "a FIFO produced a row");
 }
 
-/// `check_hidden_keys` on `path`, which must answer within `limit`.
+/// `check_hidden` on `path`, which must answer within `limit`.
 #[cfg(unix)]
 fn answers_within(path: &std::path::Path, limit: std::time::Duration) -> Option<CheckResult> {
     let (tx, rx) = std::sync::mpsc::channel();
     let probe = path.to_path_buf();
     std::thread::spawn(move || {
-        let _ = tx.send(check_hidden_keys(&probe));
+        let _ = tx.send(check_hidden(Some(&probe), &[]));
     });
     rx.recv_timeout(limit)
         .unwrap_or_else(|_| panic!("doctor kept reading {}", path.display()))
@@ -302,7 +302,7 @@ fn an_older_url_key_names_the_command_that_rewrites_it() {
         "backends:\n  fs:\n    http_url: \"https://fs.example.com/mcp\"\n",
     )
     .expect("write config");
-    let row = check_hidden_keys(&path).expect("an older url key is listed");
+    let row = check_hidden(Some(&path), &[]).expect("an older url key is listed");
     assert!(
         row.detail
             .contains("backends.<name>.http_url (run mcp-gateway upgrade to rewrite it as url)"),
@@ -318,7 +318,7 @@ fn an_older_url_key_holding_a_variable_names_no_upgrade() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, "backends:\n  fs:\n    http_url: \"${FS_URL}\"\n").expect("write config");
-    let row = check_hidden_keys(&path).expect("an older url key is listed");
+    let row = check_hidden(Some(&path), &[]).expect("an older url key is listed");
     assert!(
         row.detail.contains("backends.<name>.http_url") && !row.detail.contains("upgrade"),
         "{}",
@@ -337,7 +337,7 @@ fn an_older_url_key_upgrade_cannot_edit_names_no_upgrade() {
         "backends: {fs: {http_url: \"https://fs.example.test/mcp\"}}\n",
     )
     .expect("write config");
-    let row = check_hidden_keys(&path).expect("an older url key is listed");
+    let row = check_hidden(Some(&path), &[]).expect("an older url key is listed");
     assert!(
         row.detail.contains("backends.<name>.http_url") && !row.detail.contains("upgrade"),
         "{}",
@@ -360,12 +360,12 @@ fn a_file_that_does_not_parse_prints_nothing_from_it() {
     )
     .expect("write config");
     assert!(
-        check_hidden_keys(&path).is_none(),
+        check_hidden(Some(&path), &[]).is_none(),
         "an unparsable file must give no row"
     );
     std::fs::write(&path, format!("meta_mcp:\n  projection_mode: {SENTINEL}\n"))
         .expect("write config");
-    let row = check_hidden_keys(&path).expect("the control parses and sets a hidden key");
+    let row = check_hidden(Some(&path), &[]).expect("the control parses and sets a hidden key");
     let shown = format!("{row:?}");
     assert!(
         shown.contains("projection_mode"),
@@ -424,7 +424,7 @@ fn a_newly_hidden_key_and_variable_still_take_effect_and_doctor_names_the_key() 
     };
     let loud = crate::security::policy::ToolPolicy::from_config(&default);
     assert_eq!(warnings(&loud), 1, "control: the default warns once");
-    let row = check_hidden_keys(&path).expect("doctor names a set hidden key");
+    let row = check_hidden(Some(&path), &[]).expect("doctor names a set hidden key");
     assert!(
         row.detail.contains("security.tool_policy.log_denied"),
         "{}",
@@ -456,7 +456,7 @@ fn a_section_holding_only_a_retired_key_names_no_hidden_setting() {
     let path = dir.path().join("gateway.yaml");
     write_owner_only(&path, "cache:\n  enabled: false\n").expect("config");
     assert!(
-        check_hidden_keys(&path).is_none(),
+        check_hidden(Some(&path), &[]).is_none(),
         "doctor names no hidden cache setting"
     );
     let logs = crate::test_log_capture::records(|| {
@@ -491,13 +491,13 @@ fn doctor_names_an_explicit_feature_switch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, "playbooks:\n  enabled: true\n").expect("write config");
-    let row = check_hidden_keys(&path).expect("a row when a feature switch is written");
+    let row = check_hidden(Some(&path), &[]).expect("a row when a feature switch is written");
     assert!(row.detail.contains("playbooks.enabled"), "{}", row.detail);
 
     let cases = [
         (
             "control_plane:\n  export:\n    enabled: false\n",
-            "control_plane.export.is_enabled()",
+            "control_plane.export.enabled",
         ),
         (
             "cost_governance:\n  enabled: false\n",
@@ -517,4 +517,179 @@ fn doctor_names_an_explicit_feature_switch() {
             "{key} is not named for:\n{text}{named:?}"
         );
     }
+}
+
+/// A config file holding `text`, with the directory that keeps it alive.
+fn file_with(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("gateway.yaml");
+    std::fs::write(&path, text).expect("write config");
+    (dir, path)
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|n| (*n).to_owned()).collect()
+}
+
+#[test]
+fn a_set_hidden_variable_is_listed_and_a_keep_variable_is_not() {
+    // MCP_GATEWAY_CONFIG_DIR is the inventory's KEEP env row for the config folder.
+    let got = set_hidden_env(["MCP_GATEWAY_HOST", "MCP_GATEWAY_CONFIG_DIR"]);
+    assert_eq!(got, ["MCP_GATEWAY_HOST"]);
+}
+
+#[test]
+fn doctor_names_hidden_variables_in_the_advanced_settings_row() {
+    let (_dir, path) = file_with("cache:\n  max_entries: 5\n");
+    let row = check_hidden(Some(&path), &names(&["MCP_GATEWAY_KIND_KEEP"])).expect("a row");
+    assert_eq!(row.label, "Advanced settings");
+    for named in ["cache.max_entries", "MCP_GATEWAY_KIND_KEEP"] {
+        assert!(row.detail.contains(named), "{named}: {}", row.detail);
+    }
+}
+
+#[test]
+fn a_hidden_variable_alone_still_gets_the_row() {
+    let row = check_hidden(None, &names(&["MCP_GATEWAY_HOST"])).expect("a row with no file");
+    assert!(row.detail.contains("MCP_GATEWAY_HOST"), "{}", row.detail);
+}
+
+#[test]
+fn no_hidden_variable_changes_nothing() {
+    let (_dir, path) = file_with("cache:\n  max_entries: 5\n");
+    let row = check_hidden(Some(&path), &[]).expect("a row");
+    let want = format!(
+        "{} sets cache.max_entries. Each value is applied; these keys are not in the configuration reference.",
+        path.display()
+    );
+    assert_eq!(row.detail, want);
+}
+
+#[test]
+fn a_hidden_config_key_set_through_the_environment_is_named() {
+    let got = set_hidden_env(["MCP_GATEWAY_EVENTS__ENABLED", "MCP_GATEWAY_SERVER__PORT"]);
+    assert_eq!(got, ["MCP_GATEWAY_EVENTS__ENABLED"]);
+    let got = set_hidden_env([
+        "MCP_GATEWAY_BACKENDS__GH__OAUTH__ENABLED",
+        "MCP_GATEWAY_BACKENDS____OAUTH__ENABLED",
+    ]);
+    assert_eq!(
+        got,
+        ["MCP_GATEWAY_BACKENDS__GH__OAUTH__ENABLED"],
+        "an empty segment is no name"
+    );
+}
+
+#[test]
+fn a_key_set_in_both_places_claims_nothing_false() {
+    let (_dir, path) = file_with("events:\n  enabled: true\n");
+    let row = check_hidden(Some(&path), &names(&["MCP_GATEWAY_EVENTS__ENABLED"])).expect("a row");
+    assert!(
+        !row.detail.contains("Each value is applied"),
+        "{}",
+        row.detail
+    );
+    assert!(row.detail.contains("overrides the file"), "{}", row.detail);
+    assert_eq!(
+        row.detail.matches("MCP_GATEWAY_EVENTS__ENABLED").count(),
+        1,
+        "{}",
+        row.detail
+    );
+    let twice = names(&[
+        "MCP_GATEWAY_SECRETS__STORE",
+        "MCP_GATEWAY_HOST",
+        "MCP_GATEWAY_SECRETS__STORE",
+    ]);
+    let row = check_hidden(None, &twice).expect("a row");
+    assert_eq!(
+        row.detail.matches("MCP_GATEWAY_SECRETS__STORE").count(),
+        1,
+        "{}",
+        row.detail
+    );
+}
+
+/// The switched-off line `text` gives, if any.
+fn switched_off_line(text: &str) -> Option<String> {
+    let (_dir, path) = file_with(text);
+    let row = check_hidden(Some(&path), &[])?;
+    row.detail
+        .split(". ")
+        .find(|s| s.contains("switched off by enabled: false"))
+        .map(str::to_owned)
+}
+
+#[test]
+fn doctor_names_a_configured_feature_switched_off_by_the_file() {
+    let cases = [
+        (
+            "control_plane:\n  export:\n    enabled: false\n    sink_path: /tmp/x.ndjson\n",
+            "sink_path",
+        ),
+        #[cfg(feature = "cost-governance")]
+        (
+            "cost_governance:\n  enabled: false\n  budgets:\n    daily: 5.0\n",
+            "budgets",
+        ),
+        #[cfg(feature = "cost-governance")]
+        (
+            "cost_governance:\n  enabled: false\n  tool_costs:\n    t: 0.1\n",
+            "tool_costs",
+        ),
+        (
+            "events:\n  enabled: false\n  store_dir: /tmp/e\n",
+            "store_dir",
+        ),
+        (
+            "events:\n  enabled: false\n  sources:\n    schedule: true\n",
+            "sources",
+        ),
+        (
+            "playbooks:\n  enabled: false\n  directories: [books]\n",
+            "directories",
+        ),
+    ];
+    for (text, key) in cases {
+        let line = switched_off_line(text).unwrap_or_else(|| panic!("no line for:\n{text}"));
+        assert!(line.contains(key), "{key}: {line}");
+    }
+    for quiet in [
+        "events:\n  enabled: false\n",
+        "events:\n  store_dir: /tmp/e\n",
+    ] {
+        assert_eq!(switched_off_line(quiet), None, "{quiet}");
+    }
+}
+
+#[test]
+fn doctor_reads_a_default_written_in_short_form_as_default() {
+    let defaults = [
+        #[cfg(feature = "cost-governance")]
+        "cost_governance:\n  enabled: false\n  budgets: {}\n",
+        "playbooks:\n  enabled: false\n  directories: [playbooks]\n",
+        "control_plane:\n  export:\n    enabled: false\n    sink_path: \"~/.mcp-gateway/export/siem.ndjson\"\n",
+        "events:\n  enabled: false\n  store_dir: \"~/.mcp-gateway/events\"\n",
+    ];
+    for text in defaults {
+        assert_eq!(switched_off_line(text), None, "{text}");
+    }
+}
+
+#[test]
+fn doctor_is_silent_after_a_rewrite_of_an_unconfigured_file() {
+    use crate::config_persistence::{CommentLoss, edit_config};
+    let (_dir, path) =
+        file_with("# a comment only an in-place edit keeps\nserver:\n  port: 18420\n");
+    edit_config(&path, CommentLoss::Rewrite, |config| {
+        config.server.port = 18_421;
+        Ok(())
+    })
+    .expect("the rewrite");
+    let text = std::fs::read_to_string(&path).expect("written");
+    assert!(
+        !text.contains("a comment only"),
+        "the fallback wrote it:\n{text}"
+    );
+    assert_eq!(switched_off_line(&text), None, "{text}");
 }
