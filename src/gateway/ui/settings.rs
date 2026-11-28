@@ -500,6 +500,7 @@ fn answer_for(refusal: UiRefused, fields: &[&str], asked: Asked) -> Response {
         UiRefused::Stale(_) => "stale",
         UiRefused::StaleUnpreviewable(_) => "stale_unpreviewable",
         UiRefused::Preview(_) => "preview",
+        UiRefused::Busy(BusyReason::Vault) => "failed",
         UiRefused::Busy(_) => "busy",
         UiRefused::Down(_) => "down",
         UiRefused::SecretsRefused { .. } => "secrets_refused",
