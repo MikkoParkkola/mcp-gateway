@@ -3,6 +3,7 @@
 /* Costs › Status. Tokens and components (.tk, table.t) are the shell's; this file only lays out the key list. */
 
 .cost-card { margin-bottom: var(--space-4); }
+.cost-title { margin: 0 0 var(--space-2); }
 .cost-table td { vertical-align: top; }
 .cost-table td:first-child { overflow-wrap: anywhere; }
 .cost-warn { color: var(--color-status-warning-fg); white-space: nowrap; }

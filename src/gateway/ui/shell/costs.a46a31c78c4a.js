@@ -6,7 +6,7 @@
 // priced calls are refused now, from one read of GET /ui/api/costs. A
 // figure the gateway does not know reads as words, never $0.00, and the page
 // never invents a limit or a warning percent. Key names go in as text.
-import { register, el as h } from '/ui/assets/shell.99de370cd2ec.js';
+import { register, el as h } from '/ui/assets/shell.e7ce2560e625.js';
 
 const NA = 'not available';
 const money = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -113,6 +113,18 @@ const COLUMNS = ['Key', 'Today', '7 days', '30 days', 'At the limit'];
 
 const cell = (label, ...content) => h('td', { 'data-label': label }, ...content);
 
+/**
+ * The list's heading, the frame's words, with its (i) explanation. The tooltip
+ * module is imported only after the list is drawn; when it cannot load, the
+ * heading stays plain and nothing else changes.
+ */
+function keysHeading() {
+  const heading = h('h2', { class: 'cost-title' }, 'Keys, today against the daily limit');
+  import('/ui/assets/tooltip.1b93b020463b.js')
+    .then(({ tip }) => heading.append(' ', tip('costs.status.keys-today-against-the-daily')), () => {});
+  return heading;
+}
+
 function keyRow(row, body, nowSecs, dated) {
   const name = String(row.api_key_name);
   const link = h('a', { class: 'lnk', href: `/ui/access/${encodeURIComponent(name)}/status` }, name);
@@ -149,7 +161,7 @@ async function statusTab(body, ctx) {
     h('thead', {}, h('tr', {}, ...COLUMNS.map((c) => h('th', { scope: 'col' }, c)))),
     h('tbody', {}, ...ordered(rows, dated).map((row) => keyRow(row, answer, nowSecs, dated))));
   if (answer.alert_rules === 'unordered') body.append(h('p', { class: 'cost-unordered' }, UNORDERED));
-  body.append(h('section', { class: 'tk cost-card' }, table));
+  body.append(h('section', { class: 'tk cost-card' }, keysHeading(), table));
 }
 
 register('costs', {

@@ -9,9 +9,9 @@
 // events that arrive during a read ask for one more read after it. The
 // listener goes away at the first event after the screen has left the page
 // (the shell gives a screen no leave hook). Gateway strings go in as text.
-import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.99de370cd2ec.js';
+import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.e7ce2560e625.js';
 import { serverPath, addressable } from '/ui/assets/server-paths.15a075bb0cb1.js';
-import { leave, statusTab as serverStatus, actionsTab as serverActions } from '/ui/assets/server-page.9a7dd318005b.js';
+import { leave, statusTab as serverStatus, actionsTab as serverActions } from '/ui/assets/server-page.62967127e5f8.js';
 
 /** Registry category to group label; a server with no labelled category goes under Other. */
 export const GROUP_LABELS = {
@@ -94,7 +94,7 @@ function memberBadge(state) {
 // fails, the headings stand without their (i). Each caller names its id literally.
 let tipModule = null;
 function withTip(node, make) {
-  (tipModule ??= import('/ui/assets/tooltip.2decff0b1558.js'))
+  (tipModule ??= import('/ui/assets/tooltip.1b93b020463b.js'))
     .then((mod) => node.append(' ', make(mod.tip)), () => {});
   return node;
 }
