@@ -162,8 +162,6 @@ src/gateway/meta_mcp/invoke/audit_owner.rs	drain	-	shutdown only: the wait for h
 src/gateway/meta_mcp/invoke/audit_owner.rs	before_commit_for_test	-	test-only seam (cfg(test))
 src/gateway/meta_mcp/invoke/audit_owner.rs	open_gate	-	test-only seam (cfg(test))
 src/gateway/meta_mcp/invoke/audit_owner.rs	wait_for_gate	-	test-only seam (cfg(test))
-src/gateway/meta_mcp/invoke/audit_owner.rs	logged_meta_for_test	-	test-only helper (cfg(test)): a Meta-MCP with a log, for rows reading its records
-src/gateway/meta_mcp/invoke/audit_owner.rs	hold_record_for_test	-	test-only helper (cfg(test)): holds one record in the open owner
 src/gateway/meta_mcp/invoke/audit.rs	decision_for_test	-	test-only helper
 src/gateway/meta_mcp/invoke/audit.rs	in_dispatch_scope_for_test	-	test-only helper
 src/gateway/meta_mcp/invoke/audit.rs	preload_allow_for_test	-	test-only helper
