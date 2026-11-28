@@ -61,10 +61,11 @@ from check_timing_asserts_newcode import (
 
 DEADLINE_SUCCESS = "deadline handed to a success-asserted call"
 
-# A plain call or method call: a name (or path), then `(`. A macro (`name!(`)
-# never matches, so an assert's own operand is the 5 s rule's, not this one's.
-CALL = re.compile(r"(?<![\w!])((?:\w+\s*::\s*)*\w+)\s*\(")
+# A call, method call or macro call: a name (or path), an optional `!`, then `(`. An assert
+# macro is never the call (its operand is the 5 s rule's); any other macro is, as a function is.
+CALL = re.compile(r"(?<![\w!])((?:\w+\s*::\s*)*\w+)\s*(!?)\s*\(")
 NOT_A_CALL = frozenset({"if", "while", "match", "for", "return", "loop", "in", "as", "let", "move", "fn"})
+ASSERT_MACROS = frozenset({"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne"})
 # What a top-level operator in W makes the argument: a bool, not a deadline.
 OPERATORS = ("<=", ">=", "==", "!=", "&&", "||", "<", ">")
 # The call's own result consumed so that a failure fails the test.
@@ -145,7 +146,7 @@ def sites(path: str, text: str, tree_consts: dict[str, list[tuple[str, str]]], t
     asserts = _asserts(code)
     found = []
     for m in CALL.finditer(code):
-        if m.group(1) in NOT_A_CALL or _line(code, m.start()) not in tested:
+        if m.group(1) in NOT_A_CALL or (m.group(2) and m.group(1) in ASSERT_MACROS) or _line(code, m.start()) not in tested:
             continue
         open_paren = m.end() - 1
         args, end = call_args(code, open_paren)

@@ -124,6 +124,9 @@ class DeadlineTreeWide(unittest.TestCase):
     def test_d4b_failure_asserted_let_bound(self):
         self.clean("let d = Instant::now() + Duration::from_millis(30);\nlet r = lock(p, d);\nassert!(matches!(r, Err(Busy)));")
 
+    def test_d29_a_macro_other_than_an_assert_is_a_call(self):
+        self.refused('wait_held!(p, Instant::now() + Duration::from_secs(2)).expect("held");', window=2.0)
+
     def test_d5_at_the_hang_bound(self):
         self.clean(D1.replace("from_secs(2)", "from_secs(10)"))
 
