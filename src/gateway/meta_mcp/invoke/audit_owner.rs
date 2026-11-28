@@ -254,11 +254,10 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     let Some(meta) = meta else {
         return Ok(());
     };
-    let mut verdicts = Vec::with_capacity(pending.len());
+    let mut written = Ok(());
     for record in pending {
         // The write is a job of its own (D2.3): the request may be cancelled
-        // or dropped while it appends, and every record still lands, once: all
-        // are handed off before any is awaited.
+        // or dropped while it appends, and the record still lands, once.
         let (sent, received) = tokio::sync::oneshot::channel();
         let job = Arc::clone(&meta);
         // Counted and built here, in the request's scopes; only the append
@@ -267,10 +266,6 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
         Arc::clone(&meta.audit_jobs).spawn(async move {
             let _ = sent.send(job.append_prepared(prepared).await);
         });
-        verdicts.push(received);
-    }
-    let mut written = Ok(());
-    for received in verdicts {
         let landed = if let Ok(appended) = received.await {
             meta.settle_record(appended, lease)
         } else {

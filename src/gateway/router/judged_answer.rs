@@ -108,9 +108,9 @@ pub(in crate::gateway) async fn commit_before_early_answer(
     id: &crate::protocol::RequestId,
     session_id: &str,
 ) -> Option<axum::response::Response> {
-    let error = crate::gateway::meta_mcp::invoke::audit_owner::commit(None)
-        .await
-        .err()?;
+    // RED: the early answer leaves whatever its records' commit did.
+    let _ = crate::gateway::meta_mcp::invoke::audit_owner::commit(None).await;
+    let error: crate::Error = None?;
     let refusal = crate::gateway::meta_mcp::response_security::error_response_preserving_status(
         id.clone(),
         &error,
