@@ -38,7 +38,10 @@ impl OAuthClient {
             }
         }
 
-        if let Some(refreshed) = self.refresh_before_login().await {
+        if let Some(refreshed) = self
+            .refresh_before_login(crate::oauth::login_gate::FlightWait::Queue)
+            .await
+        {
             return refreshed;
         }
 
@@ -62,12 +65,15 @@ impl OAuthClient {
     /// The refresh a caller tries before it would log in: `None` when there is no grant to refresh or the refresh
     /// failed in a way a login can fix; otherwise the refreshed token, or the error that a login must not walk past.
     /// The token step and a backend start both call it, so they treat a lapsed grant alike.
-    pub(crate) async fn refresh_before_login(&self) -> Option<Result<String>> {
+    pub(crate) async fn refresh_before_login(
+        &self,
+        wait: crate::oauth::login_gate::FlightWait,
+    ) -> Option<Result<String>> {
         // Try to refresh if we have a refresh token
         // A refresh sends the stored refresh token; a cached one
         // only says this client has a grant to refresh.
         if self.has_refresh_token() {
-            let refreshed = self.refresh_token().await;
+            let refreshed = self.refresh_token_with(wait).await;
             self.publish_sign_in();
             match refreshed {
                 Ok(new_token) => return Some(self.handed_back(new_token)),

@@ -283,6 +283,16 @@ pub(crate) async fn refresh_stored(
     caller: &impl RefreshCaller,
     at: StoredCredential<'_>,
 ) -> crate::Result<Refreshed> {
+    refresh_stored_with(caller, at, crate::oauth::login_gate::FlightWait::Queue).await
+}
+
+/// [`refresh_stored`] with the caller choosing how a held flight is met: a
+/// start nobody waits for passes `IfFree` and never queues behind another refresh.
+pub(super) async fn refresh_stored_with(
+    caller: &impl RefreshCaller,
+    at: StoredCredential<'_>,
+    wait: crate::oauth::login_gate::FlightWait,
+) -> crate::Result<Refreshed> {
     let StoredCredential {
         storage,
         key,
@@ -295,7 +305,16 @@ pub(crate) async fn refresh_stored(
     // waiter queued behind an in-process holder answers the same busy error
     // at the deadline instead of queuing unbounded (MIK-8619).
     let deadline = contention_deadline();
-    let guard = lock_flight_until(&flight, deadline).await?;
+    let guard = match wait {
+        crate::oauth::login_gate::FlightWait::Queue => lock_flight_until(&flight, deadline).await?,
+        crate::oauth::login_gate::FlightWait::IfFree => {
+            Arc::clone(&flight.lock)
+                .try_lock_owned()
+                .map_err(|_| Error::AuthorizationRequired {
+                    backend: label.to_string(),
+                })?
+        }
+    };
     let across = hold_across_processes(&token_path, deadline).await?;
 
     let stored = storage.load(key, resource_url);

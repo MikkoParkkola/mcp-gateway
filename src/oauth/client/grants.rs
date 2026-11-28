@@ -294,7 +294,16 @@ impl OAuthClient {
     /// record, or one without a refresh token (spent, or never issued), needs a
     /// login, and an in-memory copy is never a fallback.
     pub(super) async fn refresh_token(&self) -> Result<String> {
-        use super::refresh_flight::{Refreshed, StoredCredential, refresh_stored};
+        self.refresh_token_with(crate::oauth::login_gate::FlightWait::Queue)
+            .await
+    }
+
+    /// [`Self::refresh_token`], meeting a held flight as `wait` says.
+    pub(super) async fn refresh_token_with(
+        &self,
+        wait: crate::oauth::login_gate::FlightWait,
+    ) -> Result<String> {
+        use super::refresh_flight::{Refreshed, StoredCredential, refresh_stored_with};
         if self.auth_metadata.is_none() {
             return Err(Error::OAuth("OAuth not initialized".to_string()));
         }
@@ -305,7 +314,7 @@ impl OAuthClient {
             resource_url: &self.resource_url,
             label: &self.backend_name,
         };
-        match refresh_stored(self, at).await? {
+        match refresh_stored_with(self, at, wait).await? {
             Refreshed::Adopted(access) => Ok(access),
             Refreshed::Exchanged(token) => {
                 let access = token.access_token.clone();
