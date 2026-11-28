@@ -34,6 +34,18 @@ test('C9 Tools draws its Status note, and Run as is no longer pending (it moved 
   expect(copy._pending_rows).not.toContain('tools.actions.run-as');
 });
 
+test('C9b the Transport tip stays pending later, with its copy and its row', () => {
+  // The one id kept from the trim of tips whose features left 4.0: the server Settings tab (#5441)
+  // shipped the Transport field it explains, so the tip waits for the part that draws tips on a
+  // server's own page, in _pending_later only, as #5441 left it.
+  const id = 'servers.settings.transport';
+  const copy = readCopy();
+  expect(copy._pending_later[id]).toBe("Servers › Settings: tips on a server's own page");
+  expect(Object.values(copy._pending).some((ids) => ids.includes(id))).toBe(false);
+  expect(copy._pending_rows).toContain(id);
+  expect(copy[id]?.title).toBe('Transport');
+});
+
 test('S1 the tooltip module imports nothing from the shell', () => {
   const name = readdirSync(SHELL_DIR).find((f) => /^tooltip\.[0-9a-f]{12}\.js$/.test(f));
   expect(name, 'no tooltip module').toBeTruthy();
