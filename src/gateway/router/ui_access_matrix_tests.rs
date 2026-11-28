@@ -295,7 +295,10 @@ fn paths() -> Vec<&'static str> {
         .files
         .iter()
         .map(|file| file.path.as_str())
-        .filter(|path| cfg!(feature = "cost-governance") || !routes::UI_COST_GATED.contains(path))
+        .filter(|path| {
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(path)
+        })
         .collect()
 }
 
@@ -606,7 +609,7 @@ fn expected() -> Matrix {
         .iter()
         .filter(|file| {
             cfg!(feature = "cost-governance")
-                || !routes::UI_COST_GATED.contains(&file.path.as_str())
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(&file.path.as_str())
         })
         .flat_map(|file| &file.rows)
         .fold(Matrix::new(), |mut matrix, row| {
@@ -669,7 +672,10 @@ fn every_ui_api_path_is_in_the_matrix() {
         .iter()
         .copied()
         .filter(|p| p.starts_with("/ui/api/") || *p == routes::DASHBOARD)
-        .filter(|p| cfg!(feature = "cost-governance") || !routes::UI_COST_GATED.contains(p))
+        .filter(|p| {
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(p)
+        })
         .filter(|p| !STREAMED.contains(p))
         .collect();
     let mut probed = paths();

@@ -143,8 +143,3 @@ owned_routes! {
     /// The UI's live event feed (server-sent events).
     UI_STREAM = "/ui/api/stream",
 }
-
-/// The UI routes mounted only with the `cost-governance` feature: the access
-/// tests leave them out of a build without it.
-#[cfg(test)]
-pub(crate) const UI_COST_GATED: &[&str] = &[UI_COSTS, UI_COSTS_SETTINGS];

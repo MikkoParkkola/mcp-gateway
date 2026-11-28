@@ -336,8 +336,10 @@ pub(crate) use reload_context::replace::{
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::ui_diff::{
     BusyReason, Patch, PatchStep, PreviewRefused, Shown, UiPreview, UiRefused, path_text, ui_diff,
-    written_document,
 };
+// The Costs Settings read is mounted only with cost governance.
+#[cfg(all(feature = "webui", feature = "cost-governance"))]
+pub(crate) use reload_context::replace::ui_diff::written_document;
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::ui_save::{
     SaveEdit, SaveOutcome, SaveValue, SecretTarget, UiSaved, ui_save,

@@ -29,7 +29,8 @@ fn registered() -> BTreeSet<(String, Verb)> {
                 .then(|| (path.clone(), verb))
         })
         .filter(|(path, _)| {
-            cfg!(feature = "cost-governance") || !routes::UI_COST_GATED.contains(&path.as_str())
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(&path.as_str())
         })
         .chain(std::iter::once(stream))
         .collect()

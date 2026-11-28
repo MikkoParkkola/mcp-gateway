@@ -525,6 +525,14 @@ pub(crate) fn full_admin_auth_config() -> AuthConfig {
     auth
 }
 
+/// The UI routes mounted only with the `cost-governance` feature: the access
+/// tests leave them out of a build without it.
+#[cfg(feature = "webui")]
+pub(crate) const UI_COST_GATED: &[&str] = &[
+    crate::gateway::routes::UI_COSTS,
+    crate::gateway::routes::UI_COSTS_SETTINGS,
+];
+
 struct RouterNotificationTestTransport {
     request_methods: Mutex<Vec<String>>,
     notify_methods: Mutex<Vec<String>>,

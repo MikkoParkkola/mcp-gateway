@@ -248,12 +248,12 @@ fn doc_internal_paths(md: &str) -> BTreeSet<String> {
     paths
 }
 
-/// `/ui/api/costs` is mounted only with `cost-governance`.
+/// `/ui/api/costs` and `/ui/api/costs/settings` are mounted only with `cost-governance`.
 fn mounted(path: &str) -> bool {
     // The `/accounts/v1` mount exists only with hosted accounts and their
     // handles (src/gateway/router/accounts.rs:70-77); these gateways are built
     // by `create_router`, which passes none.
-    (path != "/ui/api/costs" || cfg!(feature = "cost-governance"))
+    (!path.starts_with("/ui/api/costs") || cfg!(feature = "cost-governance"))
         && !path.starts_with("/accounts/v1/")
 }
 
@@ -410,6 +410,15 @@ const ROWS: &[Row] = &[
         "/ui/api/costs",
         Payload::None,
         [401, 401, 401, 200],
+    ),
+    // src/gateway/ui/costs_settings.rs (costs_settings; no reload context in the fixture, so the
+    // admin's read answers the settings reads' no-reload 503)
+    row(
+        "/ui/api/costs/settings",
+        Method::GET,
+        "/ui/api/costs/settings",
+        Payload::None,
+        [401, 401, 401, 503],
     ),
     // src/gateway/ui/backends.rs:132 (add_backend; no config path in the fixture)
     row(
