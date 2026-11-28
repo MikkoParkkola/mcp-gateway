@@ -10,9 +10,9 @@ test, so this shape had no rule.
 
 A deadline is `Instant::now() + W` (std or tokio) written whole as one
 argument of a call, or a `let` of that form whose name is the argument (the
-binding visible at the call). An argument whose W holds a top-level
+binding visible at the call; its W is read where it is bound). An argument whose W holds a top-level
 comparison or logical operator is a bool, not a deadline. The call is a
-plain call, never an assert macro or an `if`/`while` header. Its success is
+function, method (read with its receiver) or macro call, never an assert macro or an `if`/`while` header. Its success is
 asserted when its result, directly or through one `let`, is followed by
 `.expect(`, `.unwrap(` or `?` (after an optional `.await`), or is the first
 argument of `assert!` as `<r>.is_ok()` or as a bool. A result asserted to
@@ -115,6 +115,28 @@ def _asserts(code: str) -> list[tuple[int, int, str]]:
     return found
 
 
+def _receiver_start(code: str, at: int) -> int:
+    """Where the receiver of a method call named at `at` starts (`self.store.get(k).lock(`), or `at`
+    for a plain call, so that an assert or a `let` over the whole chain is read as over the call."""
+    start = at
+    while True:
+        i = len(code[:start].rstrip())
+        if i == 0 or code[i - 1] != ".":
+            return start
+        i = len(code[: i - 1].rstrip())
+        if i and code[i - 1] == ")":
+            depth = 0
+            while i:
+                i -= 1
+                depth += {")": 1, "(": -1}.get(code[i], 0)
+                if depth == 0:
+                    break
+        name = re.search(r"(?:\w+\s*::\s*)*\w+\s*$", code[:i])
+        if name is None:
+            return start
+        start = name.start()
+
+
 def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_end: int) -> int | None:
     """Where the call spanning [start, end) has its success asserted, or None."""
     if CHAINED.match(code, end):
@@ -127,7 +149,7 @@ def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_en
     if not bound or not ENDS_STATEMENT.match(code, end):
         return None
     name, after = bound.group(1), ENDS_STATEMENT.match(code, end).end()
-    used = re.compile(rf"\b{name}\s*" + CHAINED.pattern.removeprefix(r"\s*"))
+    used = re.compile(rf"(?<![\w.]){name}\s*" + CHAINED.pattern.removeprefix(r"\s*"))
     if (m := used.search(code, after, fn_end)) is not None:
         return m.start()
     for a_start, _, first in asserts:
@@ -151,20 +173,22 @@ def sites(path: str, text: str, tree_consts: dict[str, list[tuple[str, str]]], t
         open_paren = m.end() - 1
         args, end = call_args(code, open_paren)
         fn_at, fn, _, fn_end = next((s for s in spans if s[2] < m.start() < s[3]), (0, "<file>", 0, len(code)))
+        call_at = _receiver_start(code, m.start())
         for _, arg in split_top(args, (",",)):
-            arg, lines = arg.strip(), set()
+            arg, lines, read_at = arg.strip(), set(), m.start()
             window = _a_deadline(arg)
             if window is None and re.fullmatch(r"\w+", arg) and (bound := visible_binding(code, arg, open_paren)) is not None:
                 rhs = right_side(code, bound)
                 if rhs is not None and (window := _a_deadline(rhs[0])) is not None:
                     lines |= _statement(code, bound)
-                    arg = rhs[0].strip()
+                    arg, read_at = rhs[0].strip(), bound
             if window is None:
                 continue
-            success = _asserted_at(code, code[m.start() : end], m.start(), end, asserts, fn_end)
+            success = _asserted_at(code, code[call_at:end], call_at, end, asserts, fn_end)
             if success is None:
                 continue
-            scope = _scope_at(path, code, m.start(), tree_consts)
+            # A bound deadline's W is the one visible at its `let`, not at the call.
+            scope = _scope_at(path, code, read_at, tree_consts)
             if paused_clock(code, fn_at, fn_end) and tokio_measured(arg, scope.lets, code):
                 continue
             value = resolve(window, scope)
