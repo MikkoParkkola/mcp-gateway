@@ -50,7 +50,10 @@ async fn get(state: &Arc<AppState>, uri: &str) -> (StatusCode, Value) {
     (status, body)
 }
 
-const SHA: &str = "sha256:581cc5aa280d8cd5950c2a9089b25380499625535d3d0e54ea71cc8fa93cc199";
+/// One credential digest per key: the config refuses two keys that share one.
+const SHA_CI: &str = "sha256:dcf1f059cedd01b2d9347bd1010bbabdbc54616cf25e2d6c5d103e63b64f0def";
+const SHA_DOCS: &str = "sha256:46b42b4229cd7a39c564e780bb665a8bde4fdf722007e8473f167fe53ed4b995";
+const SHA_CRON: &str = "sha256:c374eea599bb3c50ed4432ef57aee1263cdc3c83d1c1a3c4d7e19eef1af8439b";
 
 /// A file with cost governance on and `alerts` written as `alerts` (None:
 /// no alerts key).
@@ -72,7 +75,7 @@ async fn read_ok(route: &Route) -> Value {
 #[tokio::test]
 async fn r1_the_read_lists_every_key_with_its_written_limit() {
     let text = format!(
-        "secrets:\n  store: files\nauth:\n  enabled: true\n  api_keys:\n    - name: ci-bot\n      key_sha256: \"{SHA}\"\n    - name: docs\n      key_sha256: \"{SHA}\"\n    - name: cron\n      key_sha256: \"{SHA}\"\ncost_governance:\n  enabled: true\n  budgets:\n    daily: 40\n    per_key:\n      docs: 7.5\n      ci-bot: 25\n      gone: 3\nbackends: {{}}\n"
+        "secrets:\n  store: files\nauth:\n  enabled: true\n  api_keys:\n    - name: ci-bot\n      key_sha256: \"{SHA_CI}\"\n    - name: docs\n      key_sha256: \"{SHA_DOCS}\"\n    - name: cron\n      key_sha256: \"{SHA_CRON}\"\ncost_governance:\n  enabled: true\n  budgets:\n    daily: 40\n    per_key:\n      docs: 7.5\n      ci-bot: 25\n      gone: 3\nbackends: {{}}\n"
     );
     let route = admin(&text).await;
     let body = read_ok(&route).await;
@@ -105,7 +108,9 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
     assert!(body["day_zone"].is_string(), "{body}");
     assert!(body.get("alert_rules").is_none(), "{body}");
     let text = body.to_string();
-    assert!(!text.contains(SHA), "no key secret: {body}");
+    for sha in [SHA_CI, SHA_DOCS, SHA_CRON] {
+        assert!(!text.contains(sha), "no key secret: {body}");
+    }
 }
 
 /// The fields Design B2 stages for each `at_limit` shape, posted to the diff
