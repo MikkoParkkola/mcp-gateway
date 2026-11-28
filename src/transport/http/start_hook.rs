@@ -41,7 +41,8 @@ pub(crate) fn hold(origin: &str, point: Point) -> (Arc<Notify>, Arc<Notify>) {
 
 /// A refresh of the backend at `resource_url` is about to wait for its credential's flight: says so and goes on.
 /// Synchronous on purpose: the caller's next step, in the same poll, is the flight's lock, so a row woken by this
-/// runs only after that refresh is queued there.
+/// runs only after that refresh is queued there. That holds on a current-thread runtime, where the woken row waits for
+/// the refresh's task to yield; RACE.2 pins that flavor. On a multi-thread runtime it would prove nothing.
 pub(crate) fn at_flight(resource_url: &str) {
     if let Some(held) = take(resource_url, Point::AtFlight) {
         held.reached.notify_one();

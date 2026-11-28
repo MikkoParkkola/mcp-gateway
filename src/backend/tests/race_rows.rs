@@ -322,7 +322,9 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
 /// RACE.2: the same interleaving with a person driving the rebuild. Its start queues behind the call's stalled
 /// refresh instead of answering at once, and once that refresh lands, adopts the token it stored: the rebuild
 /// succeeds, no second refresh reaches the server, and no login opens.
-#[tokio::test]
+// Current-thread on purpose: the start hook's AtFlight signal certifies queueing only when the row cannot run until
+// the rebuild's task has polled the flight's lock and yielded (the start runs on this runtime: a plain tokio::spawn).
+#[tokio::test(flavor = "current_thread")]
 async fn a_person_driven_rebuild_adopts_the_refresh_it_queued_behind() {
     let parked = parked_rebuild(Rebuild::Person).await;
     let (queued, _) = crate::transport::start_hook::hold(

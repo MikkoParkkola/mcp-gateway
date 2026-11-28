@@ -156,7 +156,9 @@ pub(crate) enum FlightWait {
     /// Wait for the flight, up to the contention budget, then adopt or exchange.
     Queue,
     /// Take the flight only if it is free; a held flight answers
-    /// `AuthorizationRequired` without a request.
+    /// `AuthorizationRequired` without a request. Only the in-process flight is
+    /// skipped: another process's lease is still waited for, within the
+    /// contention budget, and a held one ends with the busy error.
     IfFree,
 }
 
