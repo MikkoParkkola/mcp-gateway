@@ -77,6 +77,10 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/server-add.2796e5d82a48.js"),
     ),
     (
+        "server-import.7f30ddaccc6d.js",
+        include_bytes!("shell/server-import.7f30ddaccc6d.js"),
+    ),
+    (
         "server-page.a71a1077ec7f.js",
         include_bytes!("shell/server-page.a71a1077ec7f.js"),
     ),
