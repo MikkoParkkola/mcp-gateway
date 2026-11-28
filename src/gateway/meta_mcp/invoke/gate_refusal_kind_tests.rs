@@ -238,7 +238,7 @@ async fn an_ambiguous_backend_is_not_recorded_as_a_refusal() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unavailable_audit_log_classes_and_counts_nothing() {
     let dir = crate::test_dir_keep::kept_tempdir();
-    let (meta, _, path) = super::super::audit_owner::logged_meta_for_test(
+    let (meta, _, path) = super::super::audit_owner::fixture::logged_meta_for_test(
         dir.path(),
         "r5-unavailable",
         crate::security::audit::AuditFailurePolicy::BestEffort,

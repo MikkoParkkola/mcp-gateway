@@ -78,7 +78,7 @@ async fn d2_5_a_panicking_job_still_ends() {
 #[tokio::test]
 async fn d2_3_a_commit_cancelled_mid_write_lands_every_record() {
     let dir = crate::test_dir_keep::kept_tempdir();
-    let (meta, _, path) = super::logged_meta_for_test(
+    let (meta, _, path) = super::fixture::logged_meta_for_test(
         dir.path(),
         "d2-3-cancel",
         crate::security::audit::AuditFailurePolicy::BestEffort,
@@ -90,7 +90,7 @@ async fn d2_3_a_commit_cancelled_mid_write_lands_every_record() {
         .store(true, Ordering::SeqCst);
     super::owned(Arc::clone(&meta), async {
         for trace in ["d2-3-one", "d2-3-two"] {
-            super::hold_record_for_test(&meta, trace).await;
+            super::fixture::hold_record_for_test(&meta, trace).await;
         }
         // The commit's first await is a held write; the request then goes away.
         let commit = super::commit(None);

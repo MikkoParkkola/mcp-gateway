@@ -292,47 +292,52 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     written
 }
 
-/// A Meta-MCP writing its transparency log under `dir` (key `key_id`), and
-/// the log's path: for rows that read the records it writes.
+/// Test setup shared by rows in several modules; an inline test module, so
+/// the production scans skip it.
 #[cfg(test)]
-pub(crate) fn logged_meta_for_test(
-    dir: &std::path::Path,
-    key_id: &str,
-    policy: crate::security::audit::AuditFailurePolicy,
-) -> (
-    MetaMcp,
-    Arc<crate::security::TransparencyLogger>,
-    std::path::PathBuf,
-) {
-    let path = dir.join("audit.jsonl");
-    let log = crate::security::TransparencyLogger::open(std::sync::Arc::new(
-        crate::security::transparency_log::TransparencyLogConfig {
-            enabled: true,
-            path: path.to_string_lossy().into_owned(),
-            key_id: key_id.to_owned(),
-            ..Default::default()
-        },
-    ))
-    .expect("the log opens")
-    .with_failure_policy(policy);
-    let log = Arc::new(log);
-    let mut meta = crate::gateway::meta_mcp::MetaMcp::new(std::sync::Arc::new(
-        crate::backend::BackendRegistry::new(),
-    ));
-    meta.enable_transparency_log(Arc::clone(&log));
-    (meta, log, path)
-}
+pub(crate) mod fixture {
+    use super::*;
 
-/// Hold one delivered call's record in the open owner, as a finished `/mcp`
-/// call would, for rows that commit it.
-#[cfg(test)]
-pub(crate) async fn hold_record_for_test(meta: &MetaMcp, trace_id: &str) {
-    let caller = crate::gateway::meta_mcp::anonymous_caller();
-    let args = serde_json::json!({"server": "alpha", "tool": "t", "arguments": {}});
-    let notes = super::audit::DispatchNotes::default();
-    let delivered = Ok(serde_json::json!({"content": []}));
-    let held = meta.audit_invocation(&args, None, &caller, trace_id, delivered, notes, None);
-    held.await.expect("held for the commit");
+    /// A Meta-MCP writing its transparency log under `dir` (key `key_id`), and
+    /// the log's path: for rows that read the records it writes.
+    pub(crate) fn logged_meta_for_test(
+        dir: &std::path::Path,
+        key_id: &str,
+        policy: crate::security::audit::AuditFailurePolicy,
+    ) -> (
+        MetaMcp,
+        Arc<crate::security::TransparencyLogger>,
+        std::path::PathBuf,
+    ) {
+        let path = dir.join("audit.jsonl");
+        let log = crate::security::TransparencyLogger::open(std::sync::Arc::new(
+            crate::security::transparency_log::TransparencyLogConfig {
+                enabled: true,
+                path: path.to_string_lossy().into_owned(),
+                key_id: key_id.to_owned(),
+                ..Default::default()
+            },
+        ))
+        .expect("the log opens")
+        .with_failure_policy(policy);
+        let log = Arc::new(log);
+        let mut meta = crate::gateway::meta_mcp::MetaMcp::new(std::sync::Arc::new(
+            crate::backend::BackendRegistry::new(),
+        ));
+        meta.enable_transparency_log(Arc::clone(&log));
+        (meta, log, path)
+    }
+
+    /// Hold one delivered call's record in the open owner, as a finished `/mcp`
+    /// call would, for rows that commit it.
+    pub(crate) async fn hold_record_for_test(meta: &MetaMcp, trace_id: &str) {
+        let caller = crate::gateway::meta_mcp::anonymous_caller();
+        let args = serde_json::json!({"server": "alpha", "tool": "t", "arguments": {}});
+        let notes = super::super::audit::DispatchNotes::default();
+        let delivered = Ok(serde_json::json!({"content": []}));
+        let held = meta.audit_invocation(&args, None, &caller, trace_id, delivered, notes, None);
+        held.await.expect("held for the commit");
+    }
 }
 
 #[cfg(tp4)]

@@ -14,11 +14,12 @@ use crate::security::audit::AuditFailurePolicy;
 /// for request 7 becomes (`None`: it leaves as it was).
 async fn early_answer_under(policy: AuditFailurePolicy) -> Option<axum::response::Response> {
     let dir = crate::test_dir_keep::kept_tempdir();
-    let (meta, log, _) = audit_owner::logged_meta_for_test(dir.path(), "early-answer", policy);
+    let (meta, log, _) =
+        audit_owner::fixture::logged_meta_for_test(dir.path(), "early-answer", policy);
     log.set_append_failure_for_test(true);
     let meta = Arc::new(meta);
     audit_owner::owned(Arc::clone(&meta), async {
-        audit_owner::hold_record_for_test(&meta, "early").await;
+        audit_owner::fixture::hold_record_for_test(&meta, "early").await;
         super::commit_before_early_answer(&RequestId::Number(7), "early-session").await
     })
     .await
