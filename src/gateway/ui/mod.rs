@@ -203,6 +203,11 @@ pub fn api_router() -> Router<Arc<AppState>> {
 
     #[cfg(feature = "cost-governance")]
     let router = router.route(routes::UI_COSTS, get(costs));
+    #[cfg(feature = "cost-governance")]
+    let router = router.route(
+        routes::UI_COSTS_SETTINGS,
+        get(costs_settings::costs_settings),
+    );
     // Test builds: a guarded handler that answers without admitting its
     // caller fails the test that sent the request.
     #[cfg(test)]

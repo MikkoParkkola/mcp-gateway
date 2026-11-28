@@ -117,4 +117,11 @@ fn r8_the_warning_threshold_after_each_save_shape() {
     );
     // A list with no rule at 100 % gains one, and its choice counts.
     assert_eq!(threshold(Some(vec![rule(50, Log)]), Notify), 100.0);
+    // An empty list is the append shape (r2): its new rule at 100 % notifies.
+    assert_eq!(threshold(Some(vec![]), Notify), 100.0);
+    // A Notify rule below 80 is the threshold, whatever the limit's rule becomes.
+    assert_eq!(
+        threshold(Some(vec![rule(60, Notify), rule(100, Block)]), Block),
+        60.0
+    );
 }

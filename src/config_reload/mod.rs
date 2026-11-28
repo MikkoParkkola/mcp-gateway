@@ -336,6 +336,7 @@ pub(crate) use reload_context::replace::{
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::ui_diff::{
     BusyReason, Patch, PatchStep, PreviewRefused, Shown, UiPreview, UiRefused, path_text, ui_diff,
+    written_document,
 };
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::ui_save::{

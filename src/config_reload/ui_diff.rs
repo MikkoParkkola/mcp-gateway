@@ -418,6 +418,20 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
     }
 }
 
+/// gateway.yaml as written, through the read the diff uses (an empty file is
+/// the empty root): for a page that shows what the file says, refused as the
+/// diff refuses.
+pub(crate) fn written_document(ctx: &ReloadContext) -> Result<Value, UiRefused> {
+    let (_, text) = read(ctx)?;
+    match crate::yaml::from_str::<Value>(&text) {
+        Ok(Value::Null) => Ok(Value::Mapping(crate::yaml::Mapping::new())),
+        Ok(doc) => Ok(doc),
+        Err(e) => Err(UiRefused::Invalid(format!(
+            "gateway.yaml does not parse: {e}"
+        ))),
+    }
+}
+
 /// The writer's own check before any write, on stand-ins for the slots.
 async fn validate(
     ctx: &ReloadContext,

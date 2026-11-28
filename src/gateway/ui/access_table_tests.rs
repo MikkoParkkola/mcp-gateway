@@ -28,7 +28,9 @@ fn registered() -> BTreeSet<(String, Verb)> {
             (*caller == "AdminKey" && *answer != "405" && method != axum::http::Method::HEAD)
                 .then(|| (path.clone(), verb))
         })
-        .filter(|(path, _)| cfg!(feature = "cost-governance") || path != routes::UI_COSTS)
+        .filter(|(path, _)| {
+            cfg!(feature = "cost-governance") || !routes::UI_COST_GATED.contains(&path.as_str())
+        })
         .chain(std::iter::once(stream))
         .collect()
 }

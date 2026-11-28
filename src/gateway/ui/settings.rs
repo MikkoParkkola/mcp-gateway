@@ -627,7 +627,7 @@ fn reload_refused(class: RefusalClass) -> Response {
     }
 }
 
-fn answer(refusal: UiRefused, asked: Asked) -> Response {
+pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
     let retryable = retryable(&refusal);
     let class = save_class(&refusal, asked);
     let error = |status, code, text| structured_error(status, code, text).into_response();
@@ -769,6 +769,10 @@ mod answer_tests;
 #[cfg(test)]
 #[path = "settings_cli_tests.rs"]
 mod cli_tests;
+#[cfg(tp3)]
+#[cfg(all(test, feature = "cost-governance"))]
+#[path = "settings_costs_read_tests.rs"]
+mod costs_read_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "settings_floor_tests.rs"]
