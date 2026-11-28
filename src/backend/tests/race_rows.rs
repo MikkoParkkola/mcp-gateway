@@ -152,6 +152,7 @@ async fn started(
     Arc<Browser>,
     tempfile::TempDir,
     std::time::Instant,
+    String,
 ) {
     let origin = refreshing_server(Arc::clone(stall), 3600).await;
     let dir = tempfile::tempdir().unwrap();
@@ -165,7 +166,7 @@ async fn started(
         .await
         .expect("start task")
         .expect("the approved login starts the backend");
-    (backend, browser, dir, spawned)
+    (backend, browser, dir, spawned, origin)
 }
 
 /// Who drives the parked rebuild: the health probe (no person waits for it) or a person.
@@ -187,13 +188,15 @@ struct Parked {
     gate: Arc<MarkWindowGate>,
     restarting: tokio::task::JoinHandle<Result<RestartOutcome>>,
     call: tokio::task::JoinHandle<Result<JsonRpcResponse>>,
+    /// The backend's origin, which keys the start hook.
+    origin: String,
 }
 
 /// A signed-in backend whose stored token has lapsed; a rebuild driven `by` the probe or a person, parked past its
 /// login check; and a call whose refresh is stalled at the token server, holding the credential's flight.
 async fn parked_rebuild(by: Rebuild) -> Parked {
     let stall = Arc::new(RefreshStall::default());
-    let (backend, browser, _dir, spawned) = started(&stall).await;
+    let (backend, browser, _dir, spawned, origin) = started(&stall).await;
     let _release = ReleaseOnDrop(Arc::clone(&stall));
     let old = pooled(&backend).expect("premise: the backend started");
     within(
@@ -248,6 +251,7 @@ async fn parked_rebuild(by: Rebuild) -> Parked {
         gate,
         restarting,
         call,
+        origin,
     }
 }
 
@@ -269,6 +273,7 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
         gate,
         restarting,
         call,
+        origin: _,
     } = parked_rebuild(Rebuild::Probe).await;
     gate.release.notify_one();
 
@@ -320,13 +325,21 @@ async fn a_probe_rebuild_leaves_a_transport_whose_token_is_being_refreshed() {
 #[tokio::test]
 async fn a_person_driven_rebuild_adopts_the_refresh_it_queued_behind() {
     let parked = parked_rebuild(Rebuild::Person).await;
-    parked.gate.release.notify_one();
-    // Queued, not answered: a start with someone waiting must not give up on a refresh in flight.
-    sleep(Duration::from_millis(300)).await;
-    assert!(
-        !parked.restarting.is_finished(),
-        "the person-driven rebuild answered before the refresh it should wait for"
+    let (at_refresh, go_on) = crate::transport::start_hook::hold(
+        &parked.origin,
+        crate::transport::start_hook::Point::BeforeRefresh,
     );
+    parked.gate.release.notify_one();
+    within(
+        "the replacement start reaching its refresh",
+        at_refresh.notified(),
+    )
+    .await;
+    go_on.notify_one();
+    // Nothing is awaited between that pause and the credential flight, and this runtime runs one task at a time:
+    // one yield lets the start take its turn at the flight before the call's refresh is let go. A start that did not
+    // queue then answers AuthorizationRequired or opens a second login, and both fail the checks below.
+    tokio::task::yield_now().await;
     parked.stall.release();
     let outcome = within(
         "the queued rebuild finishing on the adopted token",

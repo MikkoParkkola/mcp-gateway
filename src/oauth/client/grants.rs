@@ -7,6 +7,7 @@
 use super::super::callback;
 use super::super::metadata::AuthorizationServerMetadata;
 use super::super::storage::TokenInfo;
+use crate::oauth::login_gate::FlightWait;
 use crate::security::http_diagnostics::oauth_request_error;
 use crate::security::{safe_oauth_http_error, safe_reqwest_message};
 use crate::{Error, Result};
@@ -293,16 +294,7 @@ impl OAuthClient {
     /// The stored record is the only source of the refresh token: a missing
     /// record, or one without a refresh token (spent, or never issued), needs a
     /// login, and an in-memory copy is never a fallback.
-    pub(super) async fn refresh_token(&self) -> Result<String> {
-        self.refresh_token_with(crate::oauth::login_gate::FlightWait::Queue)
-            .await
-    }
-
-    /// [`Self::refresh_token`], meeting a held flight as `wait` says.
-    pub(super) async fn refresh_token_with(
-        &self,
-        wait: crate::oauth::login_gate::FlightWait,
-    ) -> Result<String> {
+    pub(super) async fn refresh_token(&self, wait: FlightWait) -> Result<String> {
         use super::refresh_flight::{Refreshed, StoredCredential, refresh_stored_with};
         if self.auth_metadata.is_none() {
             return Err(Error::OAuth("OAuth not initialized".to_string()));

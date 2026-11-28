@@ -455,7 +455,10 @@ fn boot2_a_stop_after_a_start_refresh_answers_ends_it() {
         Stored::Lapsed,
     );
     rt.block_on(async {
-        let (reached, release) = crate::transport::start_hook::hold(&origin);
+        let (reached, release) = crate::transport::start_hook::hold(
+            &origin,
+            crate::transport::start_hook::Point::AfterRefresh,
+        );
         let held = spawn_call(&backend);
         within("the start's refresh answering", reached.notified()).await;
         within("the stop during the pause", backend.stop())
@@ -485,7 +488,10 @@ fn boot2_a_restart_after_a_start_refresh_answers_ends_it() {
         Stored::Lapsed,
     );
     rt.block_on(async {
-        let (reached, release) = crate::transport::start_hook::hold(&origin);
+        let (reached, release) = crate::transport::start_hook::hold(
+            &origin,
+            crate::transport::start_hook::Point::AfterRefresh,
+        );
         let held = spawn_call(&backend);
         within("the start's refresh answering", reached.notified()).await;
         // The restart moves the epoch at once, then queues on the start lock the held start owns.

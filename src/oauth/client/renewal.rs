@@ -48,7 +48,9 @@ impl OAuthClient {
             .is_some_and(|t| t.refresh_token.is_some());
 
         if has_refresh_token {
-            let refreshed = self.refresh_token().await;
+            let refreshed = self
+                .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
+                .await;
             // Every outcome: a refresh that failed may have retired the stored
             // refresh token, which the status must show without a dispatch.
             self.publish_sign_in();

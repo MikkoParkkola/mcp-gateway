@@ -160,6 +160,17 @@ pub(crate) enum FlightWait {
     IfFree,
 }
 
+impl FlightWait {
+    /// A start's mode: it queues only when someone waits for it.
+    pub(crate) fn for_start(interactive: bool) -> Self {
+        if interactive {
+            Self::Queue
+        } else {
+            Self::IfFree
+        }
+    }
+}
+
 /// Run `work` as a caller that never begins or waits on a login (the health
 /// probe, MIK-7982 C2): where it would, it gets `AuthorizationRequired`.
 /// It keeps the caller's contention class: Long by default, Short inside [`short_contention`].

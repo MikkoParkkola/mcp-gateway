@@ -131,13 +131,10 @@ impl HttpTransport {
                 // If we don't have a valid token, trigger authorization flow
                 if !oauth.has_valid_token() {
                     // A lapsed grant that refreshes needs nobody, so the start refreshes it before any login,
-                    // bounded like discovery. With nobody waiting it never queues behind another refresh of this
-                    // credential (a call's, say): a held flight leaves the grant to that refresh.
-                    let wait = if interactive {
-                        crate::oauth::login_gate::FlightWait::Queue
-                    } else {
-                        crate::oauth::login_gate::FlightWait::IfFree
-                    };
+                    // bounded like discovery. With nobody waiting it never queues behind another refresh.
+                    let wait = crate::oauth::login_gate::FlightWait::for_start(interactive);
+                    #[cfg(test)]
+                    crate::transport::start_hook::before_refresh(&base_url_for_task).await;
                     if let Some(refreshed) = stage.run(oauth.refresh_before_login(wait)).await? {
                         refreshed?;
                         #[cfg(test)]

@@ -73,7 +73,7 @@ impl OAuthClient {
         // A refresh sends the stored refresh token; a cached one
         // only says this client has a grant to refresh.
         if self.has_refresh_token() {
-            let refreshed = self.refresh_token_with(wait).await;
+            let refreshed = self.refresh_token(wait).await;
             self.publish_sign_in();
             match refreshed {
                 Ok(new_token) => return Some(self.handed_back(new_token)),
@@ -143,10 +143,19 @@ impl OAuthClient {
             let refreshed = match &self.login_gate {
                 Some(gate) => {
                     let backend = &self.backend_name;
-                    gate.bounded(since, cohort, backend, deadline, self.refresh_token())
-                        .await?
+                    gate.bounded(
+                        since,
+                        cohort,
+                        backend,
+                        deadline,
+                        self.refresh_token(crate::oauth::login_gate::FlightWait::Queue),
+                    )
+                    .await?
                 }
-                None => self.refresh_token().await,
+                None => {
+                    self.refresh_token(crate::oauth::login_gate::FlightWait::Queue)
+                        .await
+                }
             };
             // Every outcome republishes, as in `get_token`.
             self.publish_sign_in();
