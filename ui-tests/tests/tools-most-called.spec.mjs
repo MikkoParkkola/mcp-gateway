@@ -10,12 +10,12 @@ import { test, expect, WIDTHS, blockingViolations } from './base.mjs';
 
 const HOSTILE = '<img src=x onerror="window.__pwned=1">';
 
-async function toolsScreen(page, { tools, status = 200, hold } = {}) {
+async function toolsScreen(page, { tools, status = 200, hold, answer = {} } = {}) {
   await page.route('**/ui/api/status', (r) => r.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
   await page.route('**/ui/api/tools**', async (r) => {
     if (hold) await hold;
     return status === 200
-      ? r.fulfill({ json: { tools, total: tools.length } })
+      ? r.fulfill({ json: { tools, total: tools.length, ...answer } })
       : r.fulfill({ status, json: { error: 'refused' } });
   });
 }
@@ -56,6 +56,13 @@ const RANKED = [
   tool('ember', 'alpha', 800, 10),
   tool('quartz', 'alpha', 900, 10),
 ];
+
+// The sparkline rows' clock: 12:15 UTC, the middle of the 12:00 half hour; the newest entry starts at
+// NEWEST and the oldest of the twelve eleven half hours before it. Counting began earlier still.
+const NOW = Date.UTC(2026, 10, 28, 12, 15);
+const NEWEST = Date.UTC(2026, 10, 28, 12, 0) / 1000;
+const HALF = 1800;
+const SERIES_TIMES = { series_start: NEWEST - 11 * HALF, counts_since: NEWEST - 20 * HALF };
 
 test('M1: landing lists the ten most-called tools, highest first', async ({ page }) => {
   await toolsScreen(page, { tools: RANKED });
@@ -264,7 +271,7 @@ test('M21: Enter in the empty panel search opens every tool, whatever server the
 for (const width of WIDTHS) {
   test(`M10: the landing panel passes axe and never scrolls sideways at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await toolsScreen(page, { tools: RANKED });
+    await toolsScreen(page, { tools: RANKED.map((t, i) => ({ ...t, calls_series: Array.from({ length: 12 }, (_, j) => (i + j) % 7) })), answer: SERIES_TIMES });
     await page.goto('/ui/tools/status');
     await expect(mostCalled(page).locator('tbody tr')).toHaveCount(10);
     expect(await blockingViolations(page)).toEqual([]);
@@ -421,4 +428,109 @@ test('M20: Back to all tools returns to the catalogue as it was narrowed', async
   await expect(catalogueRows(page)).toHaveText([/^▸ quiet_two\s*bravo/]);
   await expect(page.locator('#tools-search')).toHaveValue('quiet');
   await expect(page.locator('#tools-server')).toHaveValue('bravo');
+});
+
+// ---- The trend column (frame 48s): one sparkline per most-called row, between Calls and Change. ----
+test.describe('trend column', () => {
+  // A zone that is not UTC (Helsinki is UTC+2 in November), so "Since HH:MM" is the browser's own time.
+  test.use({ timezoneId: 'Europe/Helsinki', locale: 'en-GB' });
+  const trendCell = (row) => row.locator('td').nth(3);
+  const series = (name, values) => ({ ...tool(name, 'alpha', 50, 10), calls_series: values });
+  /** Open Tools › Status at `now` (ms) on the given tools and answer times. */
+  async function trend(page, tools, times = SERIES_TIMES, now = NOW) {
+    await page.clock.install({ time: now });
+    await toolsScreen(page, { tools, answer: times });
+    await page.goto('/ui/tools/status');
+    await expect(mostCalled(page).locator('tbody tr')).toHaveCount(tools.length);
+  }
+  /** Every point of a row's line, across its polylines. */
+  const points = (row) => trendCell(row).locator('svg polyline').evaluateAll((ls) => ls.flatMap((l) => l.getAttribute('points').trim().split(/\s+/)));
+  const twelve = (top) => Array.from({ length: 12 }, (_, i) => (i === 5 ? top : (i % 4) + 1));
+
+  test('M22 each most-called row draws its series between Calls and Change', async ({ page }) => {
+    const gap = [1, 2, 3, 4, 5, null, 2, 3, 4, 5, 6, 7];
+    await trend(page, [series('ash', twelve(9)), series('oak', twelve(40)), series('elm', twelve(5)), series('gap', gap)]);
+    await expect(mostCalled(page).locator('thead th')).toHaveText(['Tool', 'Server', 'Calls, last hour', 'Since 08:30', 'Change']);
+    for (const name of ['ash', 'oak', 'elm']) {
+      await expect(trendCell(panelRow(page, name)).locator('svg')).toHaveCount(1);
+      expect(await points(panelRow(page, name)), name).toHaveLength(12);
+    }
+    // Per-row scale: two rows with different maxima both reach the top of their own box.
+    for (const name of ['ash', 'oak']) expect(Math.min(...(await points(panelRow(page, name))).map((p) => Number(p.split(',')[1]))), name).toBe(1);
+    // A null breaks the line: two runs, no segment across the gap.
+    await expect(trendCell(panelRow(page, 'gap')).locator('svg polyline')).toHaveCount(2);
+    // The line's look is the chart module's stylesheet, loaded on this page too.
+    const look = await trendCell(panelRow(page, 'ash')).locator('svg polyline').first().evaluate((l) => ({ fill: getComputedStyle(l).fill, stroke: getComputedStyle(l).stroke }));
+    expect(look.fill).toBe('none');
+    expect(look.stroke).not.toBe('none');
+  });
+
+  // SPARK.2: the column names its true period (a start time from the answer), and each line has one
+  // text alternative. The column's words are read from the screen module itself (its one copy).
+  const wordsOf = (page) => page.evaluate(async () => (await import(JSON.parse(document.getElementById('screens').textContent).tools.js)).TREND_WORDS ?? null);
+  const V = [5, 3, 4, 6, 9, 7, 5, 4, 6, 8, 7, 3];
+  const late = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 6, 2];
+  const at = (sec) => ({ series_start: SERIES_TIMES.series_start, counts_since: sec });
+  const CASES = [
+    // [case, times, now, values, header, points (null: no line), lowest and highest in the hidden text]
+    ['counting began before the series', SERIES_TIMES, NOW, V, 'Since 08:30', 12, [3, 9]],
+    ['counting began 70 minutes ago', at(NOW / 1000 - 70 * 60), NOW, late, 'Since 13:05', 3, [2, 6]],
+    ['the series began yesterday evening', { series_start: Date.UTC(2026, 10, 27, 19, 30) / 1000, counts_since: Date.UTC(2026, 10, 27, 12, 0) / 1000 }, Date.UTC(2026, 10, 28, 1, 15), V, 'Since 27 Nov 21:30', 12, null],
+    ['no counter store', { series_start: null, counts_since: null }, NOW, V, 'Trend', null, null],
+    ['counting began exactly as the ninth entry ended', at(NEWEST - 2 * HALF), NOW, V, 'Since 13:00', 3, null],
+    ['counting began one second before the ninth entry ended', at(NEWEST - 2 * HALF - 1), NOW, V, 'Since 12:59', 4, null],
+    ['no counts_since', at(null), NOW, V, 'Since 08:30', 12, null],
+    ['counting began exactly as the newest half hour', at(NEWEST), NOW, V, 'Trend', null, null],
+    ['counting began one second before the newest half hour', at(NEWEST - 1), NOW, V, 'Since 13:59', 2, null],
+    ['counting began ten minutes into the newest half hour', at(NEWEST + 600), NOW, V, 'Trend', null, null],
+  ];
+  for (const [name, times, now, values, header, count, range] of CASES) {
+    test(`M23 the column names its true period and each line has one text alternative: ${name}`, async ({ page }) => {
+      await trend(page, [series('ash', values), series('oak', V)], times, now);
+      const words = await wordsOf(page);
+      expect(words, 'the screen module exports its trend words').not.toBeNull();
+      await expect(mostCalled(page).locator('thead th').nth(3)).toHaveText(header);
+      const cell = trendCell(panelRow(page, 'ash'));
+      // One visually hidden element per cell, whatever it says.
+      await expect(cell.locator('.sr-only')).toHaveCount(1);
+      if (count === null) {
+        await expect(mostCalled(page).locator('tbody svg')).toHaveCount(0);
+        for (const n of ['ash', 'oak']) await expect(trendCell(panelRow(page, n)).locator('.sr-only')).toHaveText(words.none);
+        await expect(mostCalled(page).getByText(words.note)).toHaveCount(0);
+        return;
+      }
+      expect(await points(panelRow(page, 'ash'))).toHaveLength(count);
+      await expect(cell.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+      await expect(cell.locator('.sr-only')).toContainText(header);
+      if (range) await expect(cell.locator('.sr-only')).toHaveText(`${header}: between ${range[0]} and ${range[1]}; ${words.partial}, calls per 30 min`);
+      await expect(mostCalled(page).getByText(words.note)).toHaveCount(1);
+    });
+  }
+
+  // SPARK.3: a row with no trend says so and keeps the height of a row with a line. A series the trimming
+  // cuts to one entry cannot share an answer with a line (the two times are the answer's): that is M23's
+  // "Trend" cases, where every row reads the no-trend words.
+  test('M24 a tool with no series shows no line, says so, and keeps its height', async ({ page }) => {
+    const nulls = Array(12).fill(null);
+    const one = [...Array(11).fill(null), 4];
+    await trend(page, [{ ...tool('bare', 'alpha', 50, 10) }, series('nil', null), series('blank', nulls), series('single', one), series('drawn', V)]);
+    const words = await wordsOf(page);
+    for (const n of ['bare', 'nil', 'blank', 'single']) {
+      await expect(trendCell(panelRow(page, n)).locator('svg'), n).toHaveCount(0);
+      await expect(trendCell(panelRow(page, n)).locator('.sr-only'), n).toHaveText(words.none);
+    }
+    await expect(trendCell(panelRow(page, 'drawn')).locator('svg')).toHaveCount(1);
+    const heights = await mostCalled(page).locator('tbody tr').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+    expect(new Set(heights).size, `row heights ${heights}`).toBe(1);
+  });
+
+  // SPARK.4: the line is drawn complete; nothing moves, with or without reduced motion.
+  for (const motion of ['no-preference', 'reduce']) {
+    test(`M25 nothing in the trend column animates (${motion})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: motion });
+      await trend(page, [series('ash', V), series('oak', twelve(8))]);
+      await expect(trendCell(panelRow(page, 'ash')).locator('svg')).toHaveCount(1);
+      expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    });
+  }
 });
