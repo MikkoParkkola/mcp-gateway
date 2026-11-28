@@ -152,6 +152,20 @@ class DeadlineTreeWide(unittest.TestCase):
         found = guard.scan_text("src/backend/era.rs", product, {})
         self.assertEqual([(f.fn, f.rule) for f in found], [("t", RULE)], found)
 
+    # The four sites once fixed: an event wait under a named hang bound, or one attempt now.
+    def test_f1_an_event_wait_under_the_hang_bound(self):
+        body = (
+            "let held = lock::lock_config_blocking_deferred(\n    &live.path,\n"
+            "    Instant::now() + HANG_BOUND,\n    |_| {},\n);\n"
+            'assert!(held.is_ok(), "{ROW}: hung: the detached repair still held the lock at the hang bound");'
+        )
+        self.clean(body, consts=HANG)
+
+    def test_f2_to_f4_one_attempt_now_is_no_window(self):
+        self.clean('let again = lock::lock_config_blocking_deferred(&config, Instant::now(), |_| {});\n'
+                   'assert!(again.is_ok(), "the refusal left the lock held");')
+        self.clean('lock::lock_config_blocking_deferred(path, Instant::now(), |_| {}).expect("fixture raw lock");')
+
 
 BODY = 4  # wrap(): line 1 prelude, 2 the fn, 3 its `let start`; the body starts here
 

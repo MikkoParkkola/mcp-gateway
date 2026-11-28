@@ -22,6 +22,7 @@ from check_timing_asserts_fixtures import PATH, guard, scan, ScratchGit
 from check_timing_asserts_moved_rows import MovedRows
 from check_timing_asserts_budget_rows import BudgetList, CodeReviewRows, Docstring, ProductBudgets, VisibleBinding
 from check_timing_asserts_deadline_rows import DeadlineNewCode, DeadlineTreeWide
+from check_timing_asserts_deadline_rows import RULE as DEADLINE_RULE
 
 
 class Windows(unittest.TestCase):
@@ -1127,6 +1128,55 @@ class TestSection(unittest.TestCase):
 
     def test_a_product_file_without_test_items_has_no_test_code(self):
         self.assertEqual(self.timeouts(self.product_after("fn other() {}")), [])
+
+
+class DeadlineUnchangedShape(unittest.TestCase):
+    """D26, D26b: a short deadline handed to a success-asserted call is reported by a pull-request
+    run even when none of its lines changed, exactly as the whole-tree run reports it."""
+
+    REL = "src/deadline_rows_tests.rs"
+
+    def setUp(self):
+        self.scratch = ScratchGit()
+        self.addCleanup(self.scratch.close)
+
+    def both_runs(self, deadline):
+        """Commit a test fn handing `deadline` to a lock on the line, branch with an unrelated change,
+        then return (rc, FAIL lines) of the pull-request run and of the whole-tree run."""
+        git, root = self.scratch.git, self.scratch.root
+        git("init", "-q", "-b", "line")
+        guard.ALLOWLIST.parent.mkdir(parents=True)
+        guard.ALLOWLIST.write_text("")
+        (root / "src").mkdir()
+        (root / self.REL).write_text(
+            "#[test]\nfn hands_a_deadline() {\n"
+            f'    lock(p, Instant::now() + {deadline}).expect("held");\n}}\n'
+        )
+        git("add", ".")
+        git("commit", "-q", "-m", "the row file")
+        git("checkout", "-q", "-b", "feature")
+        (root / "NOTES").write_text("unrelated\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "an unrelated change")
+        results = []
+        for argv in (["--base", "line", "--compare", "merge-base"], []):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                rc = guard.main(argv)
+            results.append((rc, [x for x in printed.getvalue().splitlines() if x.startswith("FAIL")]))
+        return results
+
+    def test_d26_an_unresolvable_deadline_is_reported_by_both_runs(self):
+        (pr, tree) = self.both_runs("given")
+        self.assertEqual(pr, tree)
+        self.assertEqual(pr[0], 1)
+        self.assertTrue(pr[1] and all(DEADLINE_RULE in x for x in pr[1]), pr)
+
+    def test_d26b_a_resolved_two_second_deadline_is_reported_by_both_runs(self):
+        (pr, tree) = self.both_runs("Duration::from_secs(2)")
+        self.assertEqual(pr, tree)
+        self.assertEqual(pr[0], 1)
+        self.assertTrue(pr[1] and all(DEADLINE_RULE in x for x in pr[1]), pr)
 
 
 if __name__ == "__main__":
