@@ -276,6 +276,10 @@ test.describe('unconfirmed', () => {
     for (const status of [404, 500]) {
       expect(await read(status, { error: 'no_such_thing' }), `a flat code at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: null });
       expect(await read(status, { error: 'Nothing is there.' }), `a flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'Nothing is there.' });
+      // Lowercase prose is still prose: it is the spaces, not the first letter, that make it a sentence.
+      expect(await read(status, { error: 'nothing is there' }), `a lowercase flat sentence at ${status}`).toEqual({ code: null, serverMessage: 'nothing is there' });
+      // A code beside a message: both kept (server-page reads the code, the screens the sentence).
+      expect(await read(status, { error: 'no_such_thing', message: 'Nothing is there.' }), `a code and a message at ${status}`).toEqual({ code: 'no_such_thing', serverMessage: 'Nothing is there.' });
     }
   });
 });
