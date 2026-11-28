@@ -189,11 +189,10 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     }
     let (status, body) = route.diff(json!(fields)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // Three new list elements are not an in-place edit: the answer is the patch.
-    let rules = match body.get("patch") {
-        Some(steps) => patched_rules(steps),
-        None => saved_rules(&route, json!(fields)).await,
-    };
+    // Three new list elements are not an in-place edit (one new element, at the
+    // list's end, is): the answer is the patch, never a diff.
+    assert!(body.get("diff").is_none(), "{body}");
+    let rules = patched_rules(body.get("patch").expect("a patch answer"));
     assert_eq!(rules, [(50, Log), (80, Notify), (100, Notify)]);
 }
 
@@ -295,8 +294,13 @@ async fn r9_an_emptied_file_reads_as_the_empty_document() {
     let body = read_ok(&route).await;
     assert_eq!(body["keys"], json!([]), "{body}");
     assert_eq!(body["stale_limits"], json!([]), "{body}");
-    assert_eq!(body["daily_usd"], Value::Null, "{body}");
-    assert_eq!(body["governance"]["written"], Value::Null, "{body}");
+    // Present and null, not absent: indexing a missing member also reads null.
+    assert_eq!(body.get("daily_usd"), Some(&Value::Null), "{body}");
+    assert_eq!(
+        body.get("governance").and_then(|g| g.get("written")),
+        Some(&Value::Null),
+        "{body}"
+    );
     assert_eq!(
         body["at_limit"],
         json!({"action": "block", "index": 0, "exists": false, "defaults": true}),

@@ -303,4 +303,8 @@ async fn s14_warn_at_percent_is_the_overviews_threshold() {
         "the member is sent: {body}"
     );
     assert_eq!(body["warn_at_percent"], Value::Null, "{body}");
+    assert!(
+        overview_warned(&bare).await.is_empty(),
+        "no enforcer, no limit warning"
+    );
 }
