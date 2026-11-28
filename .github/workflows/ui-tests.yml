@@ -44,7 +44,8 @@ jobs:
     runs-on: ubuntu-24.04
     # 15, not 5: a cold Chromium install exceeds 5 min, and the cache saves only on success.
     # 30 since the page budgets' spread run: 20 loads per page, phone loads at 4x CPU.
-    timeout-minutes: 30
+    timeout-minutes: 40
+    # 40 with the scroll rows: last green job 18.9 min (run 46194523651) + two S1 caps of 5 x 95 s + 10 s (16.2 min) + ~2 min S2/S4.
     defaults:
       run:
         working-directory: ui-tests
@@ -138,7 +139,7 @@ jobs:
         # Reporting only: a failed write to the summary page must not fail the job.
         continue-on-error: true
         run: |
-          for f in test-results/perf/interaction/summary.json test-results/perf-summary.json; do
+          for f in test-results/perf/interaction/summary.json test-results/perf/scroll/summary.json test-results/perf-summary.json; do
             {
               echo "### ${f}"
               if [ -s "$f" ]; then
