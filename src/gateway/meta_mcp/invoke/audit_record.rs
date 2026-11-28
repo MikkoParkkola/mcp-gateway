@@ -76,12 +76,13 @@ pub(crate) struct Appended {
 }
 
 impl Appended {
-    /// Nothing was appended (no log, or no class), so nothing failed.
-    fn unwritten(args: &Value, reading: DeliveredReading) -> Self {
+    /// Nothing was appended (no log, or no class), so nothing failed. Takes
+    /// the record's own arguments: no copy of them is made.
+    fn unwritten(args: Value, reading: DeliveredReading) -> Self {
         Self {
             written: Ok(()),
             facts: None,
-            args: args.clone(),
+            args,
             reading,
         }
     }
@@ -211,7 +212,7 @@ impl MetaMcp {
             mut response_hash,
             mut delivered,
             succeeded,
-            args,
+            args: owned_args,
             session_id,
             trace_id,
             who,
@@ -230,7 +231,7 @@ impl MetaMcp {
         let reading = (verdict == AnswerVerdict::Delivered && succeeded)
             .then_some(reading)
             .flatten();
-        let (args, session_id, trace_id) = (&args, session_id.as_deref(), trace_id.as_str());
+        let (args, session_id, trace_id) = (&owned_args, session_id.as_deref(), trace_id.as_str());
         // D4: counted before the log check, so auth off still counts.
         // The record's class is worked out once, the refusal
         // rule applied, and both counts take it.
@@ -238,10 +239,10 @@ impl MetaMcp {
         super::super::denial::count_meta_denial(withheld.is_some(), class, denial);
         self.count_invocation(args, &who, firewall, &notes, class);
         let Some(log) = self.transparency_logger.as_ref() else {
-            return Prepared::Done(Appended::unwritten(args, reading));
+            return Prepared::Done(Appended::unwritten(owned_args, reading));
         };
         let Some(outcome) = class else {
-            return Prepared::Done(Appended::unwritten(args, reading));
+            return Prepared::Done(Appended::unwritten(owned_args, reading));
         };
         // Boxed: held across the write, it would grow every dispatch future.
         let decision = Box::new(notes.decided(self, outcome, credential_kind));
@@ -256,7 +257,7 @@ impl MetaMcp {
             .with_request_hash(sha256_of(args));
         Prepared::Append(Box::new(Entry {
             log: std::sync::Arc::clone(log),
-            args: args.clone(),
+            args: owned_args,
             session_id: session_id.map(str::to_owned),
             who,
             trace_id: trace_id.to_owned(),
