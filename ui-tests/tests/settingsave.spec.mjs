@@ -31,12 +31,13 @@ const HELD = "An earlier save's outcome is not confirmed. Reload the page before
 const UNCONFIRMED = 'The outcome is not confirmed. Reload the page to see what gateway.yaml holds now.';
 const NEXT_409 = 'Close to keep this review; Reload page discards it.';
 
-/** /ui/assets/ path of the hashed settingsave module, found in the shell directory. */
+/** /ui/assets/ path of the hashed settingsave module, found in the shell directory; exactly one may exist. */
 function moduleUrl() {
   const shellDir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-  const file = readdirSync(shellDir).find((f) => /^settingsave\.[0-9a-f]{12}\.js$/.test(f));
-  if (!file) throw new Error('src/gateway/ui/shell has no settingsave.<hash>.js');
-  return `/ui/assets/${file}`;
+  const files = readdirSync(shellDir).filter((f) => /^settingsave\.[0-9a-f]{12}\.js$/.test(f));
+  if (files.length === 0) throw new Error('src/gateway/ui/shell has no settingsave.<hash>.js');
+  if (files.length > 1) throw new Error(`src/gateway/ui/shell has more than one settingsave module: ${files.join(', ')}`);
+  return `/ui/assets/${files[0]}`;
 }
 
 const box = (page) => page.locator('dialog.confirm');
@@ -202,6 +203,24 @@ test('T5 a patch answer: no Save, the reasons and the patch, an announced banner
   await expect.poll(() => heard(page)).toContain('Nothing saved: this change cannot be made in place.');
 });
 
+// A patch as the gateway sends it (settings.rs patch_steps): op, path, code, reason, the value and the source line.
+const PATCH_REAL = [
+  { op: 'set', path: 'server.log_level', code: 'anchor', reason: 'the value has an anchor, a tag or an alias', value: 'debug', line: 3 },
+  { op: 'remove', path: 'server.extra', code: 'anchor', reason: 'the value has an anchor, a tag or an alias', line: 3 },
+];
+
+test('T5b a real patch: each reason names its line, and Copy puts exactly the steps on the clipboard', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await screen(page, { diff: () => ({ json: { revision: REV1, patch: PATCH_REAL } }) });
+  await start(page);
+  await expect(host(page).locator('.settingsave-reasons li')).toHaveText([
+    'server.log_level: the value has an anchor, a tag or an alias (line 3)',
+    'server.extra: the value has an anchor, a tag or an alias (line 3)',
+  ]);
+  await host(page).getByRole('button', { name: 'Copy' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('set server.log_level = "debug"\nremove server.extra');
+});
+
 test('T6 stale with a newer diff: both buttons and words for both; after Close the newer diff, and the next save sends its revision', async ({ page }) => {
   let answered = 0;
   const seen = await screen(page, {
@@ -233,6 +252,26 @@ test('T6b stale with a patch: the confirm says the patch is next; after Close th
   await expect(host(page).getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 });
 
+// The gateway's own answer when gateway.yaml changed and could not be previewed
+// (settings.rs, UiRefused::StaleUnpreviewable): a sentence, no diff, no patch.
+// The two confirm sentences are the module's failedWords stale branch.
+const STALE_UNPREVIEWABLE = { error: 'stale', message: 'gateway.yaml changed and could not be previewed; retry' };
+
+test('T6c stale that could not be previewed: the confirm promises no patch; after Close the review stays with the gateway sentence', async ({ page }) => {
+  const seen = await screen(page, { save: () => ({ status: 409, json: STALE_UNPREVIEWABLE }) });
+  await toConfirm(page);
+  await action(page).click();
+  await expect(box(page)).toContainText('gateway.yaml changed and could not be previewed.');
+  await expect(box(page)).toContainText('Close to try again from your review; Reload page discards this review.');
+  await expect(box(page)).not.toContainText('patch');
+  await box(page).getByRole('button', { name: 'Close' }).click();
+  await expect(host(page).locator('pre.diff')).toBeVisible();
+  await expect(host(page)).toContainText('gateway.yaml changed and could not be previewed; retry');
+  await expect(host(page).getByText('Nothing saved: this change cannot be made in place.')).toHaveCount(0);
+  await expect(host(page).getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  expect(saves(seen)).toHaveLength(1);
+});
+
 test('T7 busy: the gateway sentence, the shared next line and both buttons; the review stays and nothing is resent', async ({ page }) => {
   const seen = await screen(page, { save: () => ({ status: 409, json: { error: 'the config is being written; retry' } }) });
   await toConfirm(page);
@@ -254,6 +293,17 @@ test('T8 not_in_place on save: after Close the patch view, its first line announ
   await box(page).getByRole('button', { name: 'Close' }).click();
   await expect(host(page).getByText('Nothing saved: this change cannot be made in place.')).toBeVisible();
   await expect.poll(() => heard(page)).toContain('Nothing saved: this change cannot be made in place.');
+});
+
+test('T8b not_in_place without a patch: the confirm promises no patch; after Close the review stays, with no empty patch view', async ({ page }) => {
+  await screen(page, { save: () => ({ status: 422, json: { error: 'not_in_place' } }) });
+  await toConfirm(page);
+  await action(page).click();
+  await expect(box(page)).not.toContainText('patch');
+  await box(page).getByRole('button', { name: 'Close' }).click();
+  await expect(host(page).locator('pre.diff')).toBeVisible();
+  await expect(host(page)).toContainText('The gateway refused the request (HTTP 422).');
+  await expect(host(page).getByText('Nothing saved: this change cannot be made in place.')).toHaveCount(0);
 });
 
 const AUDIT_SENTENCE = 'saves need the audit log; turn it on, then retry';
@@ -445,6 +495,18 @@ for (const f of PREVIEW_FAILURES) {
   });
 }
 
+test('T15b a preview answer with neither a diff nor a patch is a preview failure: no empty patch view, no save, locks nothing', async ({ page }) => {
+  let calls = 0;
+  const seen = await screen(page, { diff: () => (calls++ === 0 ? { json: { revision: REV1 } } : { json: { revision: REV1, diff: DIFF } }) });
+  await start(page);
+  await expect(host(page)).toContainText('Could not prepare the change.');
+  await expect(host(page).getByText('Nothing saved: this change cannot be made in place.')).toHaveCount(0);
+  await expect(host(page).getByRole('button', { name: 'Copy' })).toHaveCount(0);
+  await expect.poll(async () => (await results(page)).map((r) => r?.outcome)).toEqual(['preview_failed']);
+  expect(saves(seen)).toHaveLength(0);
+  await toConfirm(page);
+});
+
 test('T16 the diff header lines carry no add or del class; hunk, add and del lines do', async ({ page }) => {
   await screen(page);
   await start(page);
@@ -457,6 +519,11 @@ test('T16 the diff header lines carry no add or del class; hunk, add and del lin
   expect(classOf('@@ -3 +3 @@')).toMatch(/\bhunk\b/);
   expect(classOf('+  log_level: debug')).toMatch(/\badd\b/);
   expect(classOf('-  log_level: info')).toMatch(/\bdel\b/);
+  // The page's own stylesheet carries the diff rules, so a stale link or a lost rule fails here.
+  const rules = await page.evaluate(() => [...document.styleSheets].flatMap((s) => {
+    try { return [...s.cssRules].map((r) => r.selectorText ?? ''); } catch { return []; }
+  }));
+  for (const selector of ['.diff', '.diff .add', '.diff .del', '.diff .hunk']) expect(rules).toContain(selector);
 });
 
 test('T17 one flow per host: a second call while the first is open declines untouched, and the first still ends normally', async ({ page }) => {
@@ -502,9 +569,10 @@ test('T18 the shell refuses to open a second confirm: no save request, the not-s
   expect(saves(seen)).toHaveLength(0);
 });
 
+/** Focus is on the replacement view's first focus target (its first tabindex=-1 heading or status), else the host. */
 const focusIn = (page, id = 'ss-a') => page.evaluate((id) => {
-  const active = document.activeElement;
-  return active !== document.body && document.getElementById(id).contains(active);
+  const hostEl = document.getElementById(id);
+  return document.activeElement === (hostEl.querySelector('[tabindex="-1"]') ?? hostEl);
 }, id);
 
 test('T19 focus: Back goes back to the calling button, or to the host once that button is gone; a landed save focuses inside the host', async ({ page }) => {
