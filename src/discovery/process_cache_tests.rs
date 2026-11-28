@@ -170,10 +170,8 @@ async fn two_readers_at_once_share_one_attempt() {
         proc.open();
     };
     let (a, b, ()) = tokio::join!(a, b, opener);
-    assert_eq!(
-        (a.as_slice(), b.as_slice()),
-        (["p-alpha"].as_slice(), ["p-alpha"].as_slice())
-    );
+    assert_eq!(a, ["p-alpha"]);
+    assert_eq!(b, ["p-alpha"]);
     assert_eq!(proc.starts(), 1);
 }
 
