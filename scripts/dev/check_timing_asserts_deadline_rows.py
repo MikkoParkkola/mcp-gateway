@@ -91,6 +91,19 @@ class DeadlineTreeWide(unittest.TestCase):
         )
         self.refused(body, window=2.0)
 
+    # Code review half A round 2 (gpt): the same two holes in other spellings, each red before its fix.
+    def test_d33_a_spaced_field_or_a_path_of_that_name_is_not_the_result(self):
+        failed = "let r = lock(p, Instant::now() + Duration::from_secs(2));\nassert!(r.is_err());\n"
+        self.clean(failed + "holder . r.unwrap();")
+        self.clean(failed + "module::r.unwrap();")
+        self.clean(failed + "holder.\n    r.unwrap();")
+
+    def test_d34_a_macro_receiver_through_a_let(self):
+        self.refused("let r = factory!().lock(p, Instant::now() + Duration::from_secs(2));\nr.unwrap();", window=2.0)
+
+    def test_d34b_a_parenthesized_receiver_in_an_assert(self):
+        self.refused("assert!((factory()).lock(p, Instant::now() + Duration::from_secs(2)).is_ok());", window=2.0)
+
     def test_d21_beside_a_closure(self):
         self.refused('wait(|| ready(), Instant::now() + Duration::from_secs(2)).expect("ready");', window=2.0)
 
