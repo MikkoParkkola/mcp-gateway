@@ -126,6 +126,7 @@ async fn an_answer_serves_thirty_seconds_and_no_longer() {
     advance(TDuration::from_millis(29_999)).await;
     assert_eq!(names(&cache).await, ["p-alpha"]);
     assert_eq!(proc.starts(), 1, "inside the window nothing starts");
+    // limit-under-test (paused-clock): a manual step past the window or timeout edge
     advance(TDuration::from_millis(2)).await;
     assert_eq!(names(&cache).await, ["p-alpha"]);
     assert_eq!(proc.starts(), 2, "past the window one attempt starts");
@@ -151,6 +152,7 @@ async fn a_timed_out_attempt_holds_its_window() {
         1,
         "inside the window a timeout is not retried"
     );
+    // limit-under-test (paused-clock): a manual step past the window or timeout edge
     advance(TDuration::from_millis(2)).await;
     proc.open();
     assert_eq!(names(&cache).await, ["p-alpha"]);
@@ -220,9 +222,15 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
             proc.gate.acquire().await.expect("gate").forget();
             let read = names(&cache);
             tokio::pin!(read);
+            // Wait on the start count, not the Notify: the first attempt's
+            // signal may still be stored, and would pass this wait early.
             tokio::select! {
                 _ = &mut read => panic!("a shut gate answered"),
-                () = proc.started.notified() => {}
+                () = async {
+                    while proc.starts() < 2 {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
             }
             advance(TDuration::from_millis(10_001)).await;
             assert!(read.await.is_empty(), "a timeout serves no old finds");
@@ -250,6 +258,7 @@ async fn a_failing_scan_is_not_retried_inside_its_window() {
         1,
         "a failure is not retried inside the window"
     );
+    // limit-under-test (paused-clock): a manual step past the window or timeout edge
     advance(TDuration::from_millis(2)).await;
     assert!(names(&cache).await.is_empty());
     assert_eq!(proc.starts(), 2);
@@ -420,6 +429,7 @@ async fn a_new_cache_runs_no_process_scan_until_one_is_attached() {
 async fn a_dropped_wait_kills_the_child_the_helper_built() {
     let child = long_sleep().spawn().expect("spawn the long sleep");
     let pid = child.id().expect("a running child has a pid");
+    // limit-under-test (fires-only): the row asserts only that this wait expires
     let waited = tokio::time::timeout(TDuration::from_millis(100), child.wait_with_output()).await;
     assert!(waited.is_err(), "the long sleep outlived its 100 ms");
     assert!(
@@ -451,6 +461,7 @@ async fn an_attempt_with_no_reader_left_ends_at_the_timeout_and_kills_its_child(
         crate::test_process_alive::alive(pid),
         "before the timeout the child runs"
     );
+    // limit-under-test (paused-clock): a manual step past the window or timeout edge
     advance(TDuration::from_millis(2)).await;
     tokio::time::resume();
     assert!(

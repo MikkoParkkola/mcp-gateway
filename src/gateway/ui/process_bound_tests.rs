@@ -76,7 +76,9 @@ async fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
         !read.is_finished(),
         "before the timeout the read still waits"
     );
+    // limit-under-test (paused-clock): a manual step past the scan timeout
     advance(Duration::from_millis(2)).await;
+    // limit-under-test (paused-clock): the answer is already due on the paused clock
     let (status, body) = tokio::time::timeout(Duration::from_millis(1), read)
         .await
         .expect("answered by 10_001 ms")
@@ -95,11 +97,13 @@ async fn the_two_halves_start_together() {
         let state = Arc::clone(&state);
         tokio::spawn(async move { admin_get(&state, "/ui/api/control-plane").await })
     };
+    // limit-under-test (paused-clock): no time passes before both halves start
     tokio::time::timeout(Duration::from_millis(1), silent.started.notified())
         .await
         .expect("the process half started while the client scan hung");
     assert_eq!(client.scans(), 1, "and the client scan had started too");
     read.abort();
+    let _ = read.await;
 }
 
 /// P6: the cache the gateway's own start-up builds carries the real process
