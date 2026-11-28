@@ -389,6 +389,21 @@ fn s6c_an_internal_reload_failure_logs_its_class() {
     assert!(warns[0].1.contains("Internal"), "{warns:?}");
 }
 
+/// SAVE.6 (S6d, glm code seat): a vault lock wait's 409 logs the busy word,
+/// never "failed", so a lock wait is told apart from a write that failed.
+#[test]
+fn s6d_a_vault_busy_refusal_logs_the_busy_word() {
+    let warns = crate::test_log_capture::warn_variants(|| {
+        drop(answer_for(
+            UiRefused::Busy(BusyReason::Vault),
+            &[],
+            Asked::Save,
+        ));
+    });
+    let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+    assert_eq!(words, ["busy"], "{warns:?}");
+}
+
 /// A save with no reload context attempted nothing: through the save handler, 409,
 /// no Retry-After, gateway.yaml unchanged. The diff route, a read, keeps the 503 below.
 #[tokio::test]
