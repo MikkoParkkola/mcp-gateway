@@ -143,10 +143,9 @@ enum Stored {
     Lapsed,
 }
 
-/// A backend signed in once by a tool call's login, its stored token kept or lapsed as `stored`, then stopped.
-/// Returns a FRESH backend over the same token store and browser, as a gateway restart meets it (a stopped backend
-/// never starts again), with the issuer's origin.
-fn restarted(
+/// A backend signed in once by a tool call's login, its stored token kept or lapsed as `stored`, still running, with
+/// the issuer's origin.
+fn signed_in(
     rt: &tokio::runtime::Runtime,
     token: TokenEndpoint,
     stored: Stored,
@@ -162,6 +161,19 @@ fn restarted(
         if matches!(stored, Stored::Lapsed) {
             lapse(&backend).await;
         }
+    });
+    (origin, backend, browser, dir)
+}
+
+/// [`signed_in`], then stopped. Returns a FRESH backend over the same token store and browser, as a gateway restart
+/// meets it (a stopped backend never starts again), with the issuer's origin.
+fn restarted(
+    rt: &tokio::runtime::Runtime,
+    token: TokenEndpoint,
+    stored: Stored,
+) -> (String, Arc<Backend>, Arc<Browser>, tempfile::TempDir) {
+    let (origin, backend, browser, dir) = signed_in(rt, token, stored);
+    rt.block_on(async {
         within("the stop", backend.stop()).await.expect("stopped");
     });
     let fresh = login_backend(&origin, dir.path(), &browser, Duration::from_secs(5), None);
@@ -354,6 +366,43 @@ fn boot2_a_stop_during_a_start_refresh_ends_it() {
         );
     });
     assert_eq!(browser.opens(), 1, "the stopped start opened a login");
+}
+
+static B15_REFRESHES: AtomicUsize = AtomicUsize::new(0);
+
+/// B15: a stop ends a start's refresh that is still waiting on the provider. A restart's start meets a lapsed,
+/// refreshable grant and refreshes it from a provider that never answers; the stop ends that start, so the restart
+/// reports the stop instead of waiting on the provider. (B10 cannot show this: there the call's own bound ends it.)
+#[test]
+fn boot2_a_stop_ends_an_in_flight_start_refresh() {
+    let rt = runtime();
+    let (_origin, backend, browser, _dir) = signed_in(
+        &rt,
+        TokenEndpoint::RefreshStallsCounted(&B15_REFRESHES),
+        Stored::Lapsed,
+    );
+    let before = B15_REFRESHES.load(Ordering::SeqCst);
+    rt.block_on(async {
+        let restart = {
+            let backend = Arc::clone(&backend);
+            tokio::spawn(async move { backend.force_restart().await })
+        };
+        within("the restart's refresh reaching the provider", async {
+            while B15_REFRESHES.load(Ordering::SeqCst) == before {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        within("the stop", backend.stop()).await.expect("stopped");
+        let outcome = within("the restart ending after the stop", restart)
+            .await
+            .expect("restart task");
+        assert!(
+            matches!(outcome, Ok(crate::backend::RestartOutcome::SkippedStopping)),
+            "the stop did not end the start's refresh: {outcome:?}"
+        );
+    });
+    assert_eq!(browser.opens(), 1, "the stopped restart opened a login");
 }
 
 // B11 (a start refresh past the start's deadline) lives in oauth/client/refresh_flight_start_tests.rs: it reads the
