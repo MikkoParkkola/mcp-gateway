@@ -1,17 +1,54 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! `GET /ui/api/costs/settings` on real files: what the Costs Settings tab
-//! reads, and that it refuses a missing or unreadable file as the diff does.
+//! `GET /ui/api/costs/settings` over HTTP on real files, as an admin of a
+//! gateway with auth on: what the Costs Settings tab reads, and that a
+//! missing or unreadable file is refused as the settings diff refuses it.
+//! Every read goes through the router, so the rows run before the route
+//! exists and fail there for want of it.
 
-use super::super::costs_settings::costs_settings;
-use super::super::costs_standing::ordered;
-use super::super::guard::Guard;
-use super::test_support::{Route, client, decode};
-use crate::cost_accounting::config::{AlertAction, AlertRule};
-use crate::gateway::routes;
-use axum::extract::State;
-use axum::http::{Method, StatusCode};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
 use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use super::super::costs_standing::ordered;
+use super::test_support::Route;
+use crate::cost_accounting::config::{AlertAction, AlertRule};
+use crate::gateway::router::tests::full_admin_auth_config;
+use crate::gateway::router::{AppState, create_router};
+
+/// The route under test, by its path: the rows compile where it is absent.
+const COSTS_SETTINGS: &str = "/ui/api/costs/settings";
+
+/// The settings fixture on `text`, on a gateway with auth on, so the read's
+/// admin is a real caller.
+async fn admin(text: &str) -> Route {
+    Route::with_reload(text, false, &full_admin_auth_config()).await
+}
+
+/// One admin GET through the router; a body that is not JSON comes back as a
+/// JSON string, so a missing route reads as a failed row, not a panic.
+async fn get(state: &Arc<AppState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header("authorization", "Bearer scoped-key")
+        .body(Body::empty())
+        .expect("request");
+    let response = create_router(Arc::clone(state))
+        .oneshot(request)
+        .await
+        .expect("response");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let body = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, body)
+}
 
 const SHA: &str = "sha256:581cc5aa280d8cd5950c2a9089b25380499625535d3d0e54ea71cc8fa93cc199";
 
@@ -23,8 +60,7 @@ fn governed(alerts: Option<&str>) -> String {
 }
 
 async fn read(route: &Route) -> (StatusCode, Value) {
-    let guard = Guard::for_route(routes::UI_COSTS_SETTINGS, &Method::GET, Some(client(true)));
-    decode(costs_settings(State(route.state.clone()), guard).await).await
+    get(&route.state, COSTS_SETTINGS).await
 }
 
 async fn read_ok(route: &Route) -> Value {
@@ -38,7 +74,7 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
     let text = format!(
         "secrets:\n  store: files\nauth:\n  enabled: true\n  api_keys:\n    - name: ci-bot\n      key_sha256: \"{SHA}\"\n    - name: docs\n      key_sha256: \"{SHA}\"\n    - name: cron\n      key_sha256: \"{SHA}\"\ncost_governance:\n  enabled: true\n  budgets:\n    daily: 40\n    per_key:\n      docs: 7.5\n      ci-bot: 25\n      gone: 3\nbackends: {{}}\n"
     );
-    let route = Route::new(&text).await;
+    let route = admin(&text).await;
     let body = read_ok(&route).await;
     assert_eq!(
         body["keys"],
@@ -77,7 +113,7 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
 #[tokio::test]
 async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     // exists: the last rule at 100 % gets the new action.
-    let route = Route::new(&governed(Some(
+    let route = admin(&governed(Some(
         "    - at_percent: 50\n      action: log\n    - at_percent: 80\n      action: notify\n    - at_percent: 100\n      action: block\n",
     )))
     .await;
@@ -94,7 +130,7 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     );
 
     // append: a new rule at the end, at 100 %.
-    let route = Route::new(&governed(Some(
+    let route = admin(&governed(Some(
         "    - at_percent: 80\n      action: notify\n",
     )))
     .await;
@@ -118,7 +154,7 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
     );
 
     // defaults: the three default rules, the last with the choice.
-    let route = Route::new(&governed(None)).await;
+    let route = admin(&governed(None)).await;
     let at = read_ok(&route).await["at_limit"].clone();
     assert_eq!(at["defaults"], true, "{at}");
     let mut fields = Vec::new();
@@ -144,7 +180,7 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
 #[tokio::test]
 async fn r6_no_config_file_and_an_unreadable_file_refuse_like_the_diff_route() {
     let field = json!([{"field": "cost_governance.budgets.daily", "value": {"set": 5}}]);
-    let route = Route::new(&governed(None)).await;
+    let route = admin(&governed(None)).await;
     std::fs::remove_file(route.path()).expect("remove");
     let (status, body) = read(&route).await;
     assert_ne!(status, StatusCode::OK, "{body}");
@@ -154,7 +190,7 @@ async fn r6_no_config_file_and_an_unreadable_file_refuse_like_the_diff_route() {
         "no config file"
     );
 
-    let route = Route::new(&governed(None)).await;
+    let route = admin(&governed(None)).await;
     std::fs::remove_file(route.path()).expect("remove");
     std::fs::create_dir(route.path()).expect("a directory where the file was");
     let (status, body) = read(&route).await;
@@ -194,7 +230,7 @@ async fn r7_unordered_rules_are_said_by_the_read() {
     ];
     let mut said = Vec::new();
     for (written, rules) in cases {
-        let body = read_ok(&Route::new(&governed(written)).await).await;
+        let body = read_ok(&admin(&governed(written)).await).await;
         let present = body.get("alert_rules") == Some(&json!("unordered"));
         assert_eq!(present, !ordered(&rules), "{written:?}: {body}");
         said.push(present);

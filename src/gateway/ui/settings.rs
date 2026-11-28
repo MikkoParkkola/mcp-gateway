@@ -771,7 +771,7 @@ mod answer_tests;
 mod cli_tests;
 #[cfg(tp3)]
 #[cfg(all(test, feature = "cost-governance"))]
-#[path = "settings_costs_read_tests.rs"]
+#[path = "costs_settings_route_tests.rs"]
 mod costs_read_tests;
 #[cfg(tp3)]
 #[cfg(test)]
