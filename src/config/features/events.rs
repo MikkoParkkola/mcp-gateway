@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn defaults_validate_and_are_off() {
         let config = EventsConfig::default();
-        assert!(!config.enabled);
+        assert!(!config.is_enabled());
         config.validate().expect("defaults validate");
     }
 

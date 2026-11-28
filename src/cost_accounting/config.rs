@@ -146,7 +146,7 @@ mod tests {
     #[allow(clippy::float_cmp)]
     fn default_config_is_disabled() {
         let cfg = CostGovernanceConfig::default();
-        assert!(!cfg.enabled);
+        assert!(!cfg.is_enabled());
         assert_eq!(cfg.default_cost, 0.0);
         assert!(cfg.tool_costs.is_empty());
         assert!(cfg.alternatives.is_none());
@@ -186,7 +186,7 @@ mod tests {
 
         let json = serde_json::to_string(&cfg).unwrap();
         let back: CostGovernanceConfig = serde_json::from_str(&json).unwrap();
-        assert!(back.enabled);
+        assert_eq!(back.enabled, Some(true));
         assert_eq!(back.budgets.daily, Some(10.0));
         assert_eq!(back.tool_costs.get("brave_search"), Some(&0.005));
     }

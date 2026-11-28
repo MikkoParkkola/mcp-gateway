@@ -28,7 +28,7 @@ fn wire(events: bool, operational: bool) -> Wired {
     // The gateway's events opener keeps the registered dir its store lives in.
     let dir = crate::test_dir_keep::kept_tempdir();
     let mut config = Config::default();
-    config.events.enabled = events;
+    config.events.enabled = Some(events);
     config.events.sources.operational = operational;
     config.events.store_dir = dir.path().to_string_lossy().into_owned();
     install_from(&config, dir)
