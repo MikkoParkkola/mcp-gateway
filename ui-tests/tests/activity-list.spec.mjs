@@ -10,7 +10,7 @@
 //       activity frames sent on the fixture server's held stream.
 import { isDeepStrictEqual } from 'node:util';
 import { test, expect, blockingViolations, WIDTHS } from './base.mjs';
-import { shellReady, heldStream, frame, countListeners } from './shell.mjs';
+import { shellReady, heldStream, frame, countListeners, aborted } from './shell.mjs';
 import { served } from './copy-check.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -746,7 +746,7 @@ class Screen {
 
   /** The request ended aborted on the wire. */
   async aborted(req, what) {
-    await expect.poll(() => this.failed.get(req.href) ?? 'not failed', { message: `${what}: aborted on the wire`, timeout: 5_000 }).toBe('net::ERR_ABORTED');
+    await aborted(this.failed, req, what);
   }
 
   rows() { return this.page.locator('#content .activity-rows a'); }

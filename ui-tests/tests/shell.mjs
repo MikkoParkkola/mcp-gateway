@@ -302,3 +302,8 @@ export const announced = async (page) => (await writes(page)).filter(Boolean);
 export async function signedInAdmin(page) {
   await page.route('**/ui/api/status', (r) => r.fulfill({ json: { auth: { enabled: true, signed_in: true, admin: true } } }));
 }
+
+/** The request `req` ended aborted on the wire; `failed` maps a URL to the error Chromium raised. */
+export async function aborted(failed, req, what) {
+  await expect.poll(() => failed.get(req.href) ?? 'not failed', { message: `${what}: aborted on the wire`, timeout: 5_000 }).toBe('net::ERR_ABORTED');
+}

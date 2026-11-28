@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect, blockingViolations } from './base.mjs';
-import { shellReady, heldStream, frame } from './shell.mjs';
+import { shellReady, heldStream, frame, aborted } from './shell.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -228,7 +228,7 @@ class Receipts {
   }
 
   async aborted(req, what) {
-    await expect.poll(() => this.failed.get(req.href) ?? 'not failed', { message: `${what}: aborted on the wire`, timeout: 5_000 }).toBe('net::ERR_ABORTED');
+    await aborted(this.failed, req, what);
   }
 
   async open(id) {
