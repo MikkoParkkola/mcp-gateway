@@ -299,6 +299,8 @@ test('T8b not_in_place without a patch: the confirm promises no patch; after Clo
   await screen(page, { save: () => ({ status: 422, json: { error: 'not_in_place' } }) });
   await toConfirm(page);
   await action(page).click();
+  // The refusal's words first: a negative text check passes at once while the confirm still says "Saving…".
+  await expect(box(page).getByRole('button', { name: 'Close' })).toBeVisible();
   await expect(box(page)).not.toContainText('patch');
   await box(page).getByRole('button', { name: 'Close' }).click();
   await expect(host(page).locator('pre.diff')).toBeVisible();
@@ -664,6 +666,8 @@ for (const c of OTHER_409S) {
     await expect(box(page).getByRole('button', { name: 'Close' })).toBeVisible();
     await expect(box(page)).not.toContainText('undefined');
     await box(page).getByRole('button', { name: 'Close' }).click();
+    // The review's re-render first: a negative text check passes at once on the host's old content.
+    await expect(host(page)).toContainText(c.sentence);
     await expect(host(page)).not.toContainText('undefined');
   });
 }
