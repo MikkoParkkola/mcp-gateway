@@ -87,7 +87,7 @@ pub(super) const ALLOWED: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/oauth/client/refresh_flight.rs",
-        "refresh_stored",
+        "refresh_stored_with",
         "warn!: Refresh state unreadable; retiring the stored token",
         "the cause precedes the retirement that runs under the guard; the lossy writer never waits",
     ),
