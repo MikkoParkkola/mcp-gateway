@@ -101,6 +101,11 @@ async fn a_tree_in_its_waits_is_killed_by_a_later_gateway_stop_deadline() {
     tokio::time::timeout(HANG_BOUND / 2, assert_killed(pid))
         .await
         .expect("the kill waited for the tree's own plan");
+    // Scratch probe (never merged): C3's kill time after the cut, for C5's record.
+    super::super::super::reaper::probe_line(&format!(
+        "C3 kill_ms={}",
+        started_at.elapsed().as_millis()
+    ));
     close.await.expect("close task").expect("close");
     gone(child).await;
 }
