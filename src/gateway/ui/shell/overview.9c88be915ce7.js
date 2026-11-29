@@ -12,7 +12,7 @@
 // draws from the calls series and the markers with the shared chart module. The
 // flow map is its own slice; every panel takes its place through place().
 import { register, go, el as h } from '/ui/assets/shell.509e3442f83e.js';
-import { chart, spark } from '/ui/assets/chart.a1a6fa79811b.js';
+import { chart, spark, isCount } from '/ui/assets/chart.e75b2f6c8ede.js';
 
 const NOT_YET = 'Not available yet';
 const CLOCK = "Not available right now: the counter clock can't be read";
@@ -28,7 +28,6 @@ const PHONE = '(max-width: 639px)';
 const COUNTER_FIELDS = ['kpi.calls_24h', 'kpi.blocks_24h', 'kpi.errors_24h', 'servers.calls_24h', 'edges', 'markers', 'checklist.tool_tried', 'latency'];
 
 const n = (v) => v.toLocaleString('en');
-const isCount = (v) => Number.isInteger(v) && v >= 0;
 const degraded = (data, field) => Array.isArray(data.degraded) && data.degraded.includes(field);
 /** Whether the overview carries the counter field `f` (one of COUNTER_FIELDS). */
 function carries(data, f) {
