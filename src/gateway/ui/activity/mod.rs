@@ -460,6 +460,7 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         if sees_saves {
             next.open = counts.open_ids();
         } else {
+            next.open = parsed.cursor.as_ref().map(|c| c.open.clone()).unwrap_or_default();
             next.open_withheld = true;
         }
         next.as_of = as_of.map(|t| t.to_rfc3339());
