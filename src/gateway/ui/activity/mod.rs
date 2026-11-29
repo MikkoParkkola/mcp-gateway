@@ -422,7 +422,7 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         && page.cursor_reset
     {
         cursor_reset = true;
-        if parsed.cursor.as_ref().is_some_and(|c| !c.open.is_empty()) {
+        if false && parsed.cursor.as_ref().is_some_and(|c| !c.open.is_empty()) {
             first = read(None);
         }
     }
