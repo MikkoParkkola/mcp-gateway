@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, PAGES, shellReady, withFixturePages } from '../tests/shell.mjs';
 import { LOADS, RESULTS, applyProfile, fulfillApi, loadContextOptions, readRows, spread, writeRow } from './profile.mjs';
+import { P50_NOTE } from './profile.mjs';
 
 const DIR = `${RESULTS}perf/interaction/`;
 const SHELL_DIR = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
@@ -725,6 +726,8 @@ function foldSummary(rows) {
 
 test.afterAll(() => {
   const summary = foldSummary(readRows(DIR).filter((r) => r.page));
+  // The p50 definition, so a shift in the tab, route or INP p50 series at this change is read as the definition.
+  summary.p50 = P50_NOTE;
   mkdirSync(DIR, { recursive: true });
   const text = JSON.stringify(summary, null, 2);
   writeFileSync(`${DIR}summary.json`, `${text}\n`);

@@ -67,6 +67,9 @@ function median(sorted) {
   return sorted.length % 2 ? sorted[Math.floor(half)] : (sorted[half - 1] + sorted[half]) / 2;
 }
 
+/** Written into each perf summary, so a shift in a p50 series at this change is read as the definition, not the page. */
+export const P50_NOTE = 'p50 is the true median for every metric: the middle reading, or for an even count (20 loads in CI) the mean of the two middle readings; before this, the lower of the two.';
+
 /**
  * Viewport for a cold context. Phone also sets the scale and the mobile flag
  * here: Playwright reapplies the context's device metrics on navigation, which

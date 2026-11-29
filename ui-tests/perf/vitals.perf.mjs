@@ -13,6 +13,7 @@
 // is not serial, so a failing row does not skip the others.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
+import { P50_NOTE } from './profile.mjs';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, shellReady } from '../tests/shell.mjs';
 import {
@@ -87,6 +88,11 @@ function fcpWarnings(page, profile, reported) {
 function hostEntry() {
   const all = cpus();
   return { cpuModel: all[0]?.model ?? '', cores: all.length };
+}
+
+/** The file the CI step prints: the rows by page and profile, the measuring host (HOSTED.3) and the p50 note. */
+function vitalsSummary(rows) {
+  return { ...foldSummary(rows), host: hostEntry(), p50: P50_NOTE };
 }
 const SETTLE_MS = 1000;
 
@@ -460,8 +466,12 @@ test('R7 the summary carries fcp per row and the measuring host', () => {
   expect(host.cpuModel.length).toBeGreaterThan(0);
   expect(host.cores).toBeGreaterThanOrEqual(1);
   const fcp = { loads: 19, p50: 1200, p75: 1200, max: 1200, blocks: false };
-  const folded = foldSummary([{ page: 'tools', profile: 'phone', loadsAttempted: 20, loadsMeasured: 20, errors: [], lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp }]);
+  const folded = vitalsSummary([{ page: 'tools', profile: 'phone', loadsAttempted: 20, loadsMeasured: 20, errors: [], lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp }]);
   expect(folded.tools.phone.fcp).toEqual(fcp);
+  // The file the step prints carries the host and the p50 note, not only the helpers that make them.
+  expect(Object.keys(folded).sort()).toEqual(['host', 'p50', 'tools']);
+  expect(Object.keys(folded.host).sort()).toEqual(['cores', 'cpuModel']);
+  expect(folded.p50).toMatch(/^p50 is the true median for every metric: .* the mean of the two middle readings/);
 });
 
 test('R11 measure() fcp is the page\'s own first-contentful-paint, in every load', async ({ browser }) => {
@@ -636,9 +646,7 @@ function foldSummary(rows) {
 
 test.afterAll(() => {
   // Each row file is one (page, profile) row this run wrote (profile.mjs readRows).
-  const summary = foldSummary(readRows(PERF_DIR));
-  // The measuring VM beside the rows (HOSTED.3); no page row is named host.
-  summary.host = hostEntry();
+  const summary = vitalsSummary(readRows(PERF_DIR));
   const path = `${RESULTS}perf-summary.json`;
   mkdirSync(RESULTS, { recursive: true });
   const text = JSON.stringify(summary, null, 2);
