@@ -447,7 +447,8 @@ fn preview_body(preview: UiPreview) -> serde_json::Value {
 fn show(body: &mut serde_json::Value, shown: Shown) {
     match shown {
         Shown::Diff(diff) => body["diff"] = json!(diff.render()),
-        Shown::Patch(patch) => body["patch"] = patch_steps(patch),
+        // MUTANT (P2-a red only, never merged): a patch answer is shown under "diff".
+        Shown::Patch(patch) => body["diff"] = patch_steps(patch),
     }
 }
 
