@@ -470,16 +470,25 @@ fn masked(text: &str, references: &[String]) -> String {
     })
 }
 
-/// The text an adoption of the kept server alone writes over `original`, references masked.
+/// The text TODAY's writer leaves for an adoption of the kept server alone over `original`, references masked: today's
+/// `edit_config` with today's `adopt_with` over the same recording fake, settled by the write's result as today's
+/// callers do. Independent of plan/apply at the red, and nothing is guessed (gpt red confirm r6 MEDIUM; lead ruling).
+/// G4: frozen as a literal from the first Spark red log, since the green may make `edit_config` delegate to plan/apply.
 fn kept_only(original: &str) -> String {
     let home = Home::new(original);
     let servers = [offered("kept", "API_KEY", LITERAL)];
-    plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
-        super::plan::plan_adopt_literals(config, &servers)
-    })
-    .expect("a plan")
-    .apply_with(home.store(30))
-    .expect("the kept server alone is adopted");
+    let mut adoption = None;
+    let saved = crate::config_persistence::edit_config(
+        &home.config,
+        CommentLoss::Refuse,
+        |config: &mut Config| {
+            adoption = Some(super::adopt_with(config, &servers, home.store(30))?);
+            Ok(())
+        },
+    )
+    .map(|_| ());
+    adoption.expect("today's adoption ran").settle(&saved);
+    saved.expect("today's writer adopts the kept server alone");
     masked(&home.text(), &home.references())
 }
 
@@ -532,12 +541,14 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
 #[test]
 fn d14_an_unwind_keeps_the_entries() {
     let home = Home::new(WITH_KEY);
+    let before = home.text();
     let plan = plan_a(&home);
     let open = home.store(4096);
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
         plan.apply_with_panic_before_write(open)
     }));
     assert!(unwound.is_err(), "the seam panics after the entries exist");
+    assert_eq!(home.text(), before, "the unwind came before the write");
     let calls = home.calls();
     let created: Vec<&String> = calls
         .iter()
@@ -578,6 +589,15 @@ fn d15_a_literal_left_in_its_planned_field_is_refused() {
         home.snapshot(),
         folder,
         "no file in the config folder is written"
+    );
+    // The store's side too (grok red review r6 MEDIUM): no entry the refused apply created is left in the store.
+    assert!(
+        home.calls()
+            .iter()
+            .filter(|call| call.starts_with("create "))
+            .all(|call| !home.holds(call)),
+        "the refused apply leaves no entry behind: {:?}",
+        home.calls()
     );
 
     let before = home.references().len();

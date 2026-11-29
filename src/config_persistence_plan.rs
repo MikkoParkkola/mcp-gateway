@@ -78,21 +78,40 @@ impl ConfigPlan {
         self,
         _open: impl FnOnce() -> Result<crate::cli_support::Opened, String>,
     ) -> Result<Applied, String> {
+        // The store step runs here in the green; then the test-only panic point (row D14), still inside apply_with,
+        // while the save is unsettled and before the write; then the write.
+        #[cfg(test)]
+        if PANIC_BEFORE_WRITE.with(std::cell::Cell::get) {
+            panic!("the seam unwinds after the entries exist, before the write");
+        }
         Ok(Applied::default())
     }
 
-    /// Test seam (row D14): `apply_with`, panicking after the entries exist and before the write.
+    /// Test seam (row D14): `apply_with` with its panic point armed, so it unwinds INSIDE `apply_with`, after the store
+    /// step and before the write (grok red review r6 CRITICAL: a panic after `apply_with` returned would come after a
+    /// real write and never cross the unsettled save).
     #[cfg(test)]
     pub(crate) fn apply_with_panic_before_write(
         self,
         open: impl FnOnce() -> Result<crate::cli_support::Opened, String>,
     ) -> Result<Applied, String> {
-        // Red stage: the stub step creates nothing, then the seam unwinds, so D14 fails on its entries-survive
-        // assertion. The green must panic INSIDE apply_with, after the entries exist and before the write; a panic
-        // after apply_with returns would come after a real write.
-        let _ = self.apply_with(open);
-        panic!("the seam unwinds after the entries exist, before the write");
+        /// Disarms the panic point however the call ends.
+        struct Disarm;
+        impl Drop for Disarm {
+            fn drop(&mut self) {
+                PANIC_BEFORE_WRITE.with(|armed| armed.set(false));
+            }
+        }
+        PANIC_BEFORE_WRITE.with(|armed| armed.set(true));
+        let _disarm = Disarm;
+        self.apply_with(open)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
+    static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Test seam (row D15): a plan whose substitution step skips its planned fields, so `apply` must catch a literal
