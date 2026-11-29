@@ -228,7 +228,7 @@ impl Default for EventsConfig {
 
 impl EventsConfig {
     /// Whether events run: an explicit switch wins, else the configuration's
-    /// presence decides (surface-4.0 AUTO).
+    /// presence decides, settled by the loader: an unset switch is on (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)

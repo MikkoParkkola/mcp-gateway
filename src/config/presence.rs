@@ -115,7 +115,7 @@ pub(crate) fn decide(
 /// switch decided with no file, so the environment alone gives presence.
 pub(crate) fn unwritten() -> Config {
     let mut config = Config::default();
-    let presence = Config::merged_tree(None, &config.env_overlay());
+    let presence = Config::merged_tree(None);
     decide(&mut config, &figment::Figment::new(), &presence);
     config
 }

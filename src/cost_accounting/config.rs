@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CostGovernanceConfig {
-    /// Master switch, `Some` exactly when the file or the environment spells
-    /// it; `None` lets the configuration decide ([`Self::is_enabled`]).
+    /// Master switch: `Some` as spelled, `Some(false)` when nothing configures
+    /// governance, `None` (on) when the loader found budgets or tool costs and
+    /// no spelled switch (`config::presence::decide`).
     #[serde(
         default = "crate::config::presence::switched_off",
         deserialize_with = "crate::config::presence::null_is_off",
@@ -72,7 +73,7 @@ impl Default for CostGovernanceConfig {
 #[cfg(feature = "cost-governance")]
 impl CostGovernanceConfig {
     /// Whether governance runs: an explicit switch wins, else the
-    /// configuration's presence decides (surface-4.0 AUTO).
+    /// configuration's presence decides, settled by the loader: an unset switch is on (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)

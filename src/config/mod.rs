@@ -429,6 +429,16 @@ impl Config {
         )
     }
 
+    /// The env files a load of `path` uses: the file's `env_files`, or the
+    /// `MCP_GATEWAY_*` variable that replaces them. One chooser for the
+    /// loader and for the presence tree of a load that skips the environment.
+    fn chosen_env_files(path: Option<&ConfigFile>) -> Result<EnvFileConfig> {
+        let spec: EnvFileConfig = Self::figment(path, &EnvOverlay::none())
+            .extract()
+            .map_err(load_error::from_figment)?;
+        Ok(spec)
+    }
+
     /// Resolve `~` and apply env files in sequence, then build the config.
     ///
     /// Sequential by construction: each entry is applied to the overlay before
@@ -441,9 +451,7 @@ impl Config {
         tolerance: Tolerance,
         expansion: Expansion,
     ) -> Result<Evaluated> {
-        let spec: EnvFileConfig = Self::figment(path, &EnvOverlay::none())
-            .extract()
-            .map_err(load_error::from_figment)?;
+        let spec = Self::chosen_env_files(path)?;
 
         let mut overlay = EnvOverlay::none();
         let mut paths = Vec::with_capacity(spec.env_files.len());

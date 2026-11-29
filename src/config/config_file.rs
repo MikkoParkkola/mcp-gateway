@@ -154,20 +154,29 @@ impl super::Config {
         // Switches as a literal load decides them, so the splice proof's two
         // sides agree: a spelled bool from the file, presence from the file
         // merged with the env files it names (`env_overlay` reads them).
-        let presence = Self::merged_tree(Some(text), &config.env_overlay());
+        let presence = Self::merged_tree(Some(text));
         super::presence::decide(&mut config, &tree, &presence);
         Ok(config)
     }
 
     /// The tree a resolving load of `text` would read: the text (or no file)
-    /// merged with `overlay` and the process's `MCP_GATEWAY_*` variables: the
-    /// presence tree of a load that takes its values from the file alone.
-    pub(crate) fn merged_tree(text: Option<&str>, overlay: &super::EnvOverlay) -> figment::Figment {
+    /// merged with the process's `MCP_GATEWAY_*` variables and the env files
+    /// the loader chooses: the presence tree of a load that takes its values
+    /// from the file alone.
+    pub(crate) fn merged_tree(text: Option<&str>) -> figment::Figment {
         let file = text.map(|text| ConfigFile {
             path: PathBuf::from("gateway.yaml"),
             text: text.to_owned(),
         });
-        Self::figment(file.as_ref(), overlay)
+        // The env files the loader would choose, applied in order; a list
+        // that does not read gives no overlay (the load reports it).
+        let chosen = Self::chosen_env_files(file.as_ref()).unwrap_or_default();
+        let overlay = Self {
+            env_files: chosen.env_files,
+            ..Self::default()
+        }
+        .env_overlay();
+        Self::figment(file.as_ref(), &overlay)
     }
 }
 

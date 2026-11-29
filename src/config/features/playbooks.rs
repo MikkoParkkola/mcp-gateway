@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybooksConfig {
-    /// Enable the playbook engine, `Some` exactly when the file or the
-    /// environment spells it; `None` lets the section's presence decide
-    /// ([`Self::is_enabled`]).
+    /// Enable the playbook engine: `Some` as spelled, `Some(false)` when nothing
+    /// configures it, `None` (on) when the loader found the section and no
+    /// spelled switch (`config::presence::decide`).
     #[serde(
         default = "crate::config::presence::switched_off",
         deserialize_with = "crate::config::presence::null_is_off",
@@ -34,7 +34,7 @@ impl Default for PlaybooksConfig {
 
 impl PlaybooksConfig {
     /// Whether the engine runs: an explicit switch wins, else the section's
-    /// presence decides (surface-4.0 AUTO).
+    /// presence decides, settled by the loader: an unset switch is on (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)
