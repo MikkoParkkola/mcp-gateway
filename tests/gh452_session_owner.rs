@@ -458,15 +458,31 @@ async fn gh452_session_7_public_anonymous_delete_requires_a_validated_principal(
     let expected = response_parts(delete(&state, None, Some("gh452-unknown-public")).await).await;
     assert_eq!(expected.0, StatusCode::UNAUTHORIZED);
     assert_eq!(expected.1["www-authenticate"], "Bearer");
-    for (key, id) in [
-        (None, Some(public.id.as_str())),
-        (None, None),
-        (Some("gh452-invalid-credential"), Some(public.id.as_str())),
-    ] {
+    for (key, id) in [(None, Some(public.id.as_str())), (None, None)] {
         let actual = response_parts(delete(&state, key, id).await).await;
         assert_eq!(actual, expected, "no credential means no session lookup");
     }
     assert_eq!(state.multiplexer.session_count(), 1);
+    // A credential that does not validate no longer falls back to the public
+    // identity: the middleware refuses it as a protected path does, before
+    // any session is looked up, and the public session is untouched.
+    let refused = delete(&state, Some("gh452-invalid-credential"), Some(&public.id)).await;
+    let refused = response_parts(refused).await;
+    assert_eq!(
+        refused.0,
+        StatusCode::UNAUTHORIZED,
+        "a bad credential is refused"
+    );
+    let body: serde_json::Value = serde_json::from_slice(&refused.2).expect("a JSON-RPC body");
+    assert_eq!(
+        body["error"]["message"], "Invalid token",
+        "the middleware answers it"
+    );
+    assert_eq!(
+        state.multiplexer.session_count(),
+        1,
+        "no session was touched"
+    );
     prove_original_stream(&state, &mut public, "public-session-survives").await;
 }
 
