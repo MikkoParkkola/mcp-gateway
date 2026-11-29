@@ -688,15 +688,19 @@ axeEachLook('A37 no blocking axe findings with the counts and the window note sh
   const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'window_passed') });
   await open(page, urls, '/ui/activity/status');
   await expect(countNote(page), 'the premise: the note is shown').toHaveText(NOTE_WINDOW);
+  // axe waits on timers, and install() paused the clock: let time run before the check.
+  await page.clock.resume();
 });
 
 test('A39 every count word is a named constant of the one shared module', async ({ page }) => {
+  // The page's own requests: install()'s fake clock also fakes `performance`, whose entry list is empty.
+  const requested = [];
+  page.on('request', (r) => requested.push(r.url()));
   const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'cap') });
   await open(page, urls, '/ui/activity/status');
   await expect(countNote(page), 'the premise: the page drew a note').toBeVisible();
   // The shared module itself, by its own served name, never a screen module.
-  const url = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name)
-    .find((n) => /\/ui\/assets\/count-words\.[0-9a-f]{12}\.js$/.test(n)));
+  const url = requested.find((n) => /\/ui\/assets\/count-words\.[0-9a-f]{12}\.js$/.test(n));
   expect(url, 'the page loaded the words module').toBeTruthy();
   const words = await page.evaluate(async (u) => ({ ...(await import(u)) }), url);
   expect(words).toEqual({
