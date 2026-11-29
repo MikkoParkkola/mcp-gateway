@@ -11,8 +11,8 @@
 // read: the first-run checklist, Needs you and Last actions. The 24 h calls chart
 // draws from the calls series and the markers with the shared chart module. The
 // flow map is its own slice; every panel takes its place through place().
-import { register, go, el as h } from '/ui/assets/shell.0b737b2f3188.js';
-import { chart, spark } from '/ui/assets/chart.a89801b90304.js';
+import { register, go, el as h } from '/ui/assets/shell.cf2986986931.js';
+import { chart, spark } from '/ui/assets/chart.5e17d193df82.js';
 
 const NOT_YET = 'Not available yet';
 const CLOCK = "Not available right now: the counter clock can't be read";
@@ -423,7 +423,10 @@ function fillChart(section, data, read) {
     const [glyph, words] = (own(MARKER_WORDS, m.kind) ?? SOME_EVENT)(str(m.subject));
     return { t: m.t, glyph, words };
   });
-  section.replaceChildren(chart({ caption: 'Calls per 30 min', unit: CALLS_UNIT, series, markers, x: clock, y: n, summary }));
+  const fig = chart({ caption: 'Calls per 30 min', unit: CALLS_UNIT, series, markers, x: clock, y: n, summary });
+  section.replaceChildren(fig);
+  // The frame's (i) follows the heading, before the legend. No tooltip module, no (i): the chart stands alone.
+  import('/ui/assets/tooltip.4d66682e5e5e.js').then(({ tip }) => fig.querySelector('.chart-caption').after(tip('overview.status.calls-per-30-min')), () => {});
   if (!before && isCount(read.since)) section.append(h('p', { class: 'chart-note chart-since' }, `counting since ${when(read.since)}`));
   if (degraded(data, 'markers')) section.append(h('p', { class: 'chart-note' }, CLOCK));
   const earlier = data.markers?.more?.count;

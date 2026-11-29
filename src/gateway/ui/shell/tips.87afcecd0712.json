@@ -57,7 +57,6 @@
   "gateway.settings.environment-name": "Gateway › Settings: the editable environment name",
   "gateway.settings.sentry-the-server-you-just": "Gateway › Settings: Connect a client",
   "overview.status.answering-grouped-by-the-gateway": "Overview › Status: the flow map",
-  "overview.status.calls-per-30-min": "Overview › Status: the 24 h chart",
   "overview.status.caught-last-hour": "Overview › Status: the KPI tiles' info tips",
   "overview.status.environment": "Overview › Status: the environment line",
   "overview.status.from-cache-last-hour": "Overview › Status: the KPI tiles' info tips",
