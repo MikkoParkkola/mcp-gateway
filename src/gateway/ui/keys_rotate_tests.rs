@@ -441,7 +441,7 @@ fn bad_body() -> Value {
 const PASTED: &str = "mcpgw_rotate-row-pasted-value-0123456789abcd";
 
 /// Posts `body` to rotate `root`: a fixed 422 that never repeats the body.
-fn refused_body(body: Value) {
+fn refused_body(body: &Value) {
     let fx = Fixture::new(Setup::default());
     let mut call = rotation(&fx, "root");
     call.body = body.to_string();
@@ -462,14 +462,14 @@ fn refused_body(body: Value) {
 #[test]
 fn r4_a_grace_in_the_body_is_refused() {
     let fx = Fixture::new(Setup::default());
-    refused_body(json!({"reason": "routine", "revision": fx.revision(), "grace": PASTED}));
+    refused_body(&json!({"reason": "routine", "revision": fx.revision(), "grace": PASTED}));
 }
 
 /// R5: a reason that is neither routine nor leaked is refused the same way.
 #[test]
 fn r5_an_unknown_reason_is_refused() {
     let fx = Fixture::new(Setup::default());
-    refused_body(json!({"reason": PASTED, "revision": fx.revision()}));
+    refused_body(&json!({"reason": PASTED, "revision": fx.revision()}));
 }
 
 /// R8b: a clock that cannot be read while the route decides is the clock's
