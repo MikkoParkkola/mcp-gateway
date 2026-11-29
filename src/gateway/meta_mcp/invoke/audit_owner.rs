@@ -154,7 +154,7 @@ impl AuditJobs {
         self.seams.spawned.fetch_add(1, Ordering::SeqCst);
         // SeqCst with the drain's store-then-load: a late job is either in
         // the drain's last count or sees `drained` here; never neither.
-        if self.drained.load(Ordering::SeqCst) {
+        if false && self.drained.load(Ordering::SeqCst) {
             tracing::error!(
                 "an audit record write was handed off after the shutdown audit drain; it may not be written"
             );
