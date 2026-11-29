@@ -139,6 +139,9 @@ function installVitals(pickFcp) {
       }
     }).observe({ type: 'layout-shift', buffered: true });
     // First paint: the first-contentful-paint entry, picked by name; first-paint is never taken.
+    // A browser without paint timing has no first paint to record: fcp stays null and the load
+    // still counts. No try/catch: where 'paint' is listed, a throw is a real fault and must surface.
+    if (!PerformanceObserver.supportedEntryTypes?.includes('paint')) return;
     new PerformanceObserver((list) => {
       const at = pickFcp(list.getEntries());
       if (at !== null && vitals.fcp === null) vitals.fcp = at;
@@ -405,11 +408,29 @@ test('R9 pickFcp takes first-contentful-paint by name, never first-paint', () =>
 });
 
 test('R6 a phone load with no paint entry records fcp null, adds no error, and the row stays green', async ({ page }) => {
-  // The test-only prelude runs first inside measure()'s one init script (G2), and turns the paint observer off.
-  const prelude = `{ const observe = PerformanceObserver.prototype.observe;
-    PerformanceObserver.prototype.observe = function (options) { if (options && options.type === 'paint') return; return observe.call(this, options); }; }`;
+  // The test-only prelude runs first inside measure()'s one init script (G2). It makes the page a browser
+  // without paint timing (D2): 'paint' leaves supportedEntryTypes and observing it throws. The shell
+  // handles that state through its own fallback; a silent no-op would also stall the shell's paint wait.
+  // The paint timeline itself stays intact: this injects a fault into the observer API only.
+  const prelude = `{ const listed = PerformanceObserver.supportedEntryTypes.filter((t) => t !== 'paint');
+    Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get: () => listed, configurable: true });
+    const observe = PerformanceObserver.prototype.observe;
+    PerformanceObserver.prototype.observe = function (options) {
+      if (options && options.type === 'paint') throw new TypeError('paint timing is not supported');
+      return observe.call(this, options);
+    }; }`;
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
   await signedOut(page, { profile: 'phone' });
   const reading = await measure(page, '/ui/overview/status', 'phone', readySignIn, { prelude });
+  // The premise first (both halves), then the page errors: a broken fixture fails here, not further on.
+  const state = await page.evaluate(() => {
+    let throws = false;
+    try { new PerformanceObserver(() => {}).observe({ type: 'paint' }); } catch { throws = true; }
+    return { listed: PerformanceObserver.supportedEntryTypes.includes('paint'), throws };
+  });
+  expect(state, 'premise: the page has no paint timing').toEqual({ listed: false, throws: true });
+  expect(pageErrors, 'no uncaught page error').toEqual([]);
   expect(Object.keys(reading).sort(), 'a reading carries fcp').toEqual(['cls', 'fcp', 'lcp']);
   expect(reading.fcp).toBe(null);
   const missed = misses({ profile: 'phone', lcp: { p75: reading.lcp }, cls: { p75: reading.cls }, fcp: fcpSpread([reading.fcp]) });
