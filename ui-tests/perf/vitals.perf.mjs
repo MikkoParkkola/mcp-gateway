@@ -407,6 +407,15 @@ test('R9 pickFcp takes first-contentful-paint by name, never first-paint', () =>
   expect(pickFcp([])).toBe(null);
 });
 
+// PROBE (throwaway branch only, never merged): the real misses() and fcpWarnings() on a phone fixture whose
+// median is over the budget, printed through the same reporter, so the run shows OUR annotation line.
+test('PROBE first-paint annotation delivery', () => {
+  const missed = misses({ profile: 'phone', lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp: { p50: 950, p75: 950 } });
+  const lines = fcpWarnings('probe', 'phone', missed.reported);
+  expect(lines).toHaveLength(1);
+  for (const line of lines) console.log(line);
+});
+
 test('R6 a phone load with no paint entry records fcp null, adds no error, and the row stays green', async ({ page }) => {
   // The test-only prelude runs first inside measure()'s one init script (G2). It makes the page a browser
   // without paint timing (D2): 'paint' leaves supportedEntryTypes and observing it throws. The shell
