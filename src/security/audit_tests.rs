@@ -308,3 +308,33 @@ fn a_backends_own_codes_are_audited_as_the_backends() {
     let gateway = Err(crate::Error::json_rpc(-32001, "not found"));
     assert_eq!(label(&gateway), Some(("denied", Some(-32001))));
 }
+
+/// W1 (ROTATE.2), a guard row: a `who` written before the old-secret flag
+/// existed reads back and writes out byte for byte, so old records keep
+/// their bytes and hashes. It passes before the route lands; its red is the
+/// mutant M8 (the flag written when false).
+#[test]
+fn w1_a_who_without_the_flag_keeps_its_bytes() {
+    let old = r#"{"credential_kind":"api_key","principal":"0a1b2c3d4e5f","account":"ops"}"#;
+    let read = super::AuditWho::from_persisted(old.as_bytes()).expect("an old who reads");
+    assert!(!read.previous_secret, "an old who read as flagged");
+    assert_eq!(serde_json::to_string(&read).expect("a who"), old);
+}
+
+/// W2 (ROTATE.2), a guard row: the flag is left out when false and written
+/// when true, and the strict reader takes both. Its red is the mutants M8
+/// (the flag written when false) and "the reader drops previous_secret".
+#[test]
+fn w2_the_flag_is_written_only_when_set() {
+    let mut who = super::AuditWho::gateway();
+    let plain = serde_json::to_value(&who).expect("a who");
+    assert!(plain.get("previous_secret").is_none(), "{plain}");
+    who.previous_secret = true;
+    let flagged = serde_json::to_value(&who).expect("a who");
+    assert_eq!(flagged["previous_secret"], true, "{flagged}");
+    for written in [plain, flagged] {
+        let bytes = serde_json::to_vec(&written).expect("bytes");
+        let read = super::AuditWho::from_persisted(&bytes).expect("the reader takes it");
+        assert_eq!(serde_json::to_value(&read).expect("a who"), written);
+    }
+}
