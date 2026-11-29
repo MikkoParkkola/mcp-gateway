@@ -240,7 +240,7 @@ fn w13_an_env_file_that_does_not_read_refuses_the_write() {
 }
 
 /// W13's guard: a read that writes nothing (doctor's literal load) still loads
-/// such a config, warning about the env file, exactly as before.
+/// such a config, as before, with the file's own values; only writes refuse it.
 #[test]
 fn w13_a_read_still_loads_past_an_env_file_that_does_not_read() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
