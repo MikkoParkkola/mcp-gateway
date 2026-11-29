@@ -7,7 +7,7 @@ Two checks, one rule: Cargo.toml's version is the only version.
 
 The sites: every machine-read line that carries the version (Cargo.lock's own package, server.json's three
 fields, both charts' appVersion, the values image tag, the two helm-golden image lines, npm/package.json).
-Each must equal Cargo.toml's version; a site file that is gone, or holds no version line, fails too, so a
+Each must equal Cargo.toml's version; a site file that is gone, or does not hold all its version lines, fails too, so a
 renamed chart cannot drop out quietly. A chart's own `version:` is not a site.
 
 The sweep: every tracked file is searched for `<base>-alpha`, `<base>-beta` or `<base>-rc` (with or without
@@ -79,21 +79,25 @@ SITES = {
     "tests/fixtures/helm-golden/mesh.yaml": lambda t: line_versions(t, IMAGE),
     "npm/package.json": lambda t: line_versions(t, r'^  "version": "([^"]+)"'),
 }
+# How many version lines each site file holds; one unless listed. A field the reader no longer finds
+# (renamed, moved) then fails instead of leaving the other fields to pass for it.
+SITE_LINES = {"server.json": 3}
 
 
 def site_findings(root, version):
-    """Findings for the site table, and the (path, line) of every site line, which the sweep then leaves alone."""
-    findings, judged = [], set()
+    """Findings for the site table, and {(path, line): the version read there}, which the sweep then passes."""
+    findings, judged = [], {}
     for path, read in SITES.items():
         target = root / path
         if not target.is_file():
             findings.append(f"{path}: site file is missing")
             continue
         found = read(target.read_text())
-        if not found:
-            findings.append(f"{path}: no version line found")
+        want = SITE_LINES.get(path, 1)
+        if len(found) != want:
+            findings.append(f"{path}: {len(found)} version lines found, {want} expected")
         for number, value in found:
-            judged.add((path, number))
+            judged[(path, number)] = value
             if value != version:
                 findings.append(f"{path}:{number}: {value}, but Cargo.toml says {version}")
     return findings, judged
@@ -113,10 +117,18 @@ def phrases(version):
 
 
 def read_lines(path):
+    """The file's lines, or None when it cannot be read. Bytes that are not UTF-8 are replaced, so a file in
+    another encoding is still swept: every literal looked for is ASCII."""
     try:
-        return path.read_bytes().decode("utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
+        return path.read_bytes().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+
+
+def tracked_files(root):
+    """Every tracked path, read NUL-separated so a name git would quote (non-ASCII, a space) stays whole."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
+    return [p for p in out.decode("utf-8").split("\0") if p]
 
 
 def line_digest(line):
@@ -140,7 +152,11 @@ def run(root, files, history=(), quoting=(), quoted_lines=(), counted=()):
     for path in files:
         if path == LISTS_PATH:
             continue
-        for number, line in enumerate(read_lines(root / path), 1):
+        lines = read_lines(root / path)
+        if lines is None:
+            findings.append(f"{path}: cannot be read")
+            continue
+        for number, line in enumerate(lines, 1):
             tokens = set(token.findall(line))
             phrase = any(p.search(line) for p in bound)
             if not (tokens or phrase):
@@ -150,12 +166,13 @@ def run(root, files, history=(), quoting=(), quoted_lines=(), counted=()):
             hit_lines.add(named)
             for lit in tokens:
                 seen[(path, lit)] = seen.get((path, lit), 0) + 1
-            free = (path in history or path in quoting or path.startswith(FRAGMENT_DIRS) or named in quoted
-                    or (path, number) in judged)
+            free = (path in history or path in quoting or path.startswith(FRAGMENT_DIRS) or named in quoted)
+            # A site line passes only the version its site reader took from it; that one the site check judged.
+            site_value = judged.get((path, number))
             for lit in sorted(tokens):
-                if lit != version and not free and (path, lit) not in counts:
+                if lit != version and lit != site_value and not free and (path, lit) not in counts:
                     findings.append(f"{path}:{number}: stale pre-release literal {lit}")
-            if phrase and path not in history and named not in quoted:
+            if phrase and path not in history:
                 findings.append(f"{path}:{number}: pre-release wording on the final version {version}")
     for (path, lit), want in sorted(counts.items()):
         got = seen.get((path, lit), 0)
@@ -171,8 +188,7 @@ def run(root, files, history=(), quoting=(), quoted_lines=(), counted=()):
 def main():
     root = pathlib.Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                        check=True).stdout.strip())
-    files = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True,
-                           check=True).stdout.splitlines()
+    files = tracked_files(root)
     code, findings = run(root, files, *load_lists())
     for finding in findings:
         print(finding)

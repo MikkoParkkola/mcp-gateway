@@ -18,7 +18,6 @@ Prints one line per class with its line and file counts, then the totals. Exit 0
 import importlib.util
 import json
 import pathlib
-import subprocess
 import sys
 import tomllib
 
@@ -66,7 +65,7 @@ def classify(path, older):
 
 def main():
     root = pathlib.Path.cwd()
-    files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
+    files = cvs.tracked_files(root)
     version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
     token = cvs.prerelease_tokens(version.split("+", 1)[0].split("-", 1)[0])
     lists = {"history": [], "quoting": [], "quoted_lines": [], "counted": []}
@@ -74,7 +73,7 @@ def main():
     for path in files:
         if path == cvs.LISTS_PATH:
             continue
-        hits = [(n, line, set(token.findall(line))) for n, line in enumerate(cvs.read_lines(root / path), 1)]
+        hits = [(n, line, set(token.findall(line))) for n, line in enumerate(cvs.read_lines(root / path) or [], 1)]
         hits = [h for h in hits if h[2]]
         if not hits:
             continue
