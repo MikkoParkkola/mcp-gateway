@@ -360,11 +360,15 @@ impl ProcessTable for MacTable {
             .ok()
             .and_then(Pid::from_raw)
             .ok_or(SignalError::Failed)?;
-        match Libproc.info(id.pid) {
+        let gate = match Libproc.info(id.pid) {
             Lookup::Found(info) if info.start == id.start => by_pid_gate(sig, info.state)?,
             Lookup::Found(_) | Lookup::Missing(Miss::Gone) => return Err(SignalError::Mismatch),
             Lookup::Missing(Miss::Foreign) => return Err(SignalError::Denied),
             Lookup::Missing(Miss::Failed) => return Err(SignalError::Failed),
+        };
+        // A zombie is sent nothing (`by_pid_gate`).
+        if gate == super::Gate::Done {
+            return Ok(Handle::ByPid);
         }
         let signal = match sig {
             Sig::Stop => Signal::STOP,

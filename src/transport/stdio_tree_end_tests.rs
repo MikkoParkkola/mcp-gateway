@@ -77,12 +77,11 @@ impl Ports for Fake {
             .map_or(Ok(()), |errno| Err(*errno))
     }
 
-    fn member_is_same(&self, member: Member) -> bool {
-        self.clock.set(self.clock.get() + self.gate_cost);
-        !self.stale.contains(&raw(member.pid))
-    }
-
     fn kill_member(&self, member: Member, _by: Instant) -> Result<(), MemberRefused> {
+        self.clock.set(self.clock.get() + self.gate_cost);
+        if self.stale.contains(&raw(member.pid)) {
+            return Err(MemberRefused::Identity);
+        }
         self.calls.borrow_mut().push(Call::Member(raw(member.pid)));
         Ok(())
     }

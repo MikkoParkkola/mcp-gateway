@@ -79,8 +79,6 @@ pub(super) trait Ports {
     fn probe(&self, leader: Pid) -> Probe;
     /// One first-escalation group SIGKILL to the leader's group; `Err` carries the errno.
     fn kill_group(&self, leader: Pid) -> Result<(), i32>;
-    /// A cheap first look: true when the member's start time still matches. Never proof enough to send.
-    fn member_is_same(&self, member: Member) -> bool;
     /// SIGKILL to one member by the sweep's own gate (a handle, or a stopped process by pid), giving up at `by`.
     fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused>;
 }
@@ -170,7 +168,7 @@ pub(super) fn kill_published(
     deadline: Instant,
 ) -> Report {
     let mut report = Report::default();
-    let mut members = Vec::new();
+    let mut members = Queue::default();
     let mut held = Vec::new();
     for entry in published {
         if ports.now() >= deadline {
@@ -181,14 +179,41 @@ pub(super) fn kill_published(
             held.push(entry);
         }
     }
-    walk_members(&mut members, ports, deadline, &mut report);
+    members.walk(ports, deadline, &mut report);
     while !held.is_empty() && ports.now() < deadline {
         std::thread::yield_now();
         held.retain(|entry| !try_leader(entry, ports, &mut report, &mut members));
-        walk_members(&mut members, ports, deadline, &mut report);
+        members.walk(ports, deadline, &mut report);
     }
     report.busy = held.iter().map(|(pid, _)| *pid).collect();
     report
+}
+
+/// The members K still has to walk: those of the trees it signalled itself come first, since they have no
+/// other owner in time; those of trees found already signalled (their sweep ran and may have left survivors)
+/// have had one try already and come after.
+#[derive(Default)]
+struct Queue {
+    now: Vec<Member>,
+    later: Vec<Member>,
+}
+
+impl Queue {
+    /// Kill the queued members, each through the sweep's one-member kill, until the deadline; the rest are
+    /// `unvisited`.
+    fn walk(&mut self, ports: &impl Ports, deadline: Instant, report: &mut Report) {
+        for member in self.now.drain(..).chain(self.later.drain(..)) {
+            if ports.now() >= deadline {
+                report.unvisited.push(member.pid);
+                continue;
+            }
+            match ports.kill_member(member, deadline) {
+                Ok(()) => {}
+                Err(MemberRefused::Identity) => report.skipped_identity.push(member.pid),
+                Err(MemberRefused::Failed) => report.failed.push(member.pid),
+            }
+        }
+    }
 }
 
 /// One try at a leader's lock: `false` when it is held.
@@ -196,7 +221,7 @@ fn try_leader(
     entry: &(Pid, Arc<Mutex<TreeEnd>>),
     ports: &impl Ports,
     report: &mut Report,
-    members: &mut Vec<Member>,
+    members: &mut Queue,
 ) -> bool {
     match entry.1.try_lock() {
         Ok(mut end) => kill_leader(&mut end, ports, report, members),
@@ -208,38 +233,17 @@ fn try_leader(
     true
 }
 
-/// Kill the queued members, each only through the identity gate, until the deadline; the rest are `unvisited`.
-fn walk_members(
-    members: &mut Vec<Member>,
-    ports: &impl Ports,
-    deadline: Instant,
-    report: &mut Report,
-) {
-    for member in members.drain(..) {
-        if ports.now() >= deadline {
-            report.unvisited.push(member.pid);
-        } else if !ports.member_is_same(member) {
-            report.skipped_identity.push(member.pid);
-        } else {
-            match ports.kill_member(member, deadline) {
-                Ok(()) => {}
-                Err(MemberRefused::Identity) => report.skipped_identity.push(member.pid),
-                Err(MemberRefused::Failed) => report.failed.push(member.pid),
-            }
+/// One leader's turn: nothing for a reaped tree; for one already signalled, its members queued after the
+/// others; the gated group kill for a pending one whose leader is still ours, with its members queued first;
+/// the reason named otherwise.
+fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, members: &mut Queue) {
+    match end.state {
+        EndState::Reaped => return,
+        EndState::Signalled => {
+            members.later.extend_from_slice(&end.members);
+            return;
         }
-    }
-}
-
-/// One leader's turn: nothing for a tree already signalled or reaped; the gated group kill for a pending one
-/// whose leader is still ours, with its members queued for the identity walk; the reason named otherwise.
-fn kill_leader(
-    end: &mut TreeEnd,
-    ports: &impl Ports,
-    report: &mut Report,
-    members: &mut Vec<Member>,
-) {
-    if end.state != EndState::Pending {
-        return;
+        EndState::Pending => {}
     }
     match ports.probe(end.pid) {
         Probe::Gone => report.refused_gone.push(end.pid),
@@ -259,7 +263,7 @@ fn kill_leader(
                 end.hurried = true;
                 report.hurried.push(end.pid);
             }
-            members.extend_from_slice(&end.members);
+            members.now.extend_from_slice(&end.members);
         }
     }
 }
@@ -445,55 +449,43 @@ impl Ports for HostPorts {
         landed
     }
 
-    fn member_is_same(&self, member: Member) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            u32::try_from(member.pid.as_raw_nonzero().get())
-                .ok()
-                .and_then(super::sweep::PlatformTable::identity_of)
-                .is_some_and(|now| now.start == member.start_time)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            let _ = member;
-            false
-        }
-    }
-
-    /// The sweep's own gate, as its terminal kills use it: through a held handle (a pidfd, opened before the
-    /// identity check, so it names exactly this process) when a budget slot is free; else by pid, which the table
-    /// sends only to a stopped process or a zombie, since a stopped process cannot exit and free its pid. A running
-    /// member with no handle is refused, never killed by bare pid.
+    /// The sweep's own one-member kill (`sweep::kill_one_member`): through a handle when a slot gives one, else
+    /// stopped by pid, confirmed stopped and then killed by pid, so a running member is never killed by bare pid.
     fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused> {
-        let _ = by;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            use super::sweep::{Identity, ProcessTable as _, Sig, SignalError};
-            let refused = |error| match error {
-                SignalError::Mismatch => MemberRefused::Identity,
-                SignalError::Denied | SignalError::Failed | SignalError::NotStopped => {
-                    MemberRefused::Failed
-                }
-            };
+            use super::sweep::{Identity, NotKilled, PidfdBudget};
             let pid = u32::try_from(member.pid.as_raw_nonzero().get())
                 .map_err(|_| MemberRefused::Identity)?;
             let id = Identity {
                 pid,
                 start: member.start_time,
             };
-            let mut table = super::sweep::PlatformTable::new();
-            let slot = super::sweep::process_budget().take();
             // A row may withhold the handle, to reach the by-pid route on any host.
             #[cfg(test)]
-            let slot = slot.filter(|_| !super::signal_log::member_handles_withheld());
-            table
-                .signal(id, Sig::Kill, slot.is_some())
-                .map(drop)
-                .map_err(refused)
+            let none = PidfdBudget::new(0);
+            #[cfg(test)]
+            let budget = if super::signal_log::member_handles_withheld() {
+                &none
+            } else {
+                super::sweep::process_budget()
+            };
+            #[cfg(not(test))]
+            let budget: &PidfdBudget = super::sweep::process_budget();
+            super::sweep::kill_one_member(
+                &mut super::sweep::PlatformTable::new(),
+                budget,
+                id,
+                by.saturating_duration_since(Instant::now()),
+            )
+            .map_err(|lost| match lost {
+                NotKilled::Identity => MemberRefused::Identity,
+                NotKilled::Failed => MemberRefused::Failed,
+            })
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            let _ = member;
+            let _ = (member, by);
             Err(MemberRefused::Identity)
         }
     }

@@ -83,6 +83,12 @@ struct Fake {
     /// A by-pid Stop to this pid lands on a process that took the pid just
     /// before it arrived (the member exited): (pid, start of the reuser).
     reuse_after_stop: Option<(u32, u64)>,
+    /// With `reuse_after_stop`: the stop reaches the reuser only after this many
+    /// more operations, so it reads Running with the stop still pending. 0: at once.
+    reuser_stop_lag: u32,
+    /// This pid exits (a zombie) just as a signal to it arrives: after the
+    /// caller's last read, before the table's own re-read.
+    dies_at_signal: Option<u32>,
     /// A by-pid Kill to this pid finds a running stranger there instead (the
     /// member exited and its pid was reused): (pid, start of the stranger).
     swap_before_kill: Option<(u32, u64)>,
@@ -141,6 +147,8 @@ impl Fake {
             foreign: None,
             released: Vec::new(),
             reuse_after_stop: None,
+            reuser_stop_lag: 0,
+            dies_at_signal: None,
             swap_before_kill: None,
             blind: false,
             unreadable: None,
@@ -344,8 +352,14 @@ impl ProcessTable for Fake {
         if self.procs[index].id != who || self.procs[index].state == ProcState::Gone {
             return Err(SignalError::Mismatch);
         }
-        if handle == Handle::ByPid && self.strict_by_pid {
-            by_pid_gate(sig, self.procs[index].state)?;
+        if self.dies_at_signal == Some(who.pid) {
+            self.procs[index].state = ProcState::Zombie;
+        }
+        if handle == Handle::ByPid
+            && self.strict_by_pid
+            && by_pid_gate(sig, self.procs[index].state)? == Gate::Done
+        {
+            return Ok(handle);
         }
         if handle == Handle::ByPid
             && sig == Sig::Stop
@@ -356,7 +370,12 @@ impl ProcessTable for Fake {
             // stop arrived: the stop lands on the stranger.
             self.procs[index].id = Identity { pid, start };
             self.procs[index].ppid = 1;
-            self.procs[index].state = ProcState::Stopped;
+            if self.reuser_stop_lag == 0 {
+                self.procs[index].state = ProcState::Stopped;
+            } else {
+                self.procs[index].state = ProcState::Running;
+                self.procs[index].stop_in = Some(self.reuser_stop_lag);
+            }
             self.wrong.push((pid, sig));
             return Ok(handle);
         }
@@ -429,7 +448,9 @@ impl ProcessTable for Fake {
         if cont_fails {
             return Rescue::Failed;
         }
+        // A SIGCONT also discards a stop still pending on the process.
         found.state = ProcState::Running;
+        found.stop_in = None;
         Rescue::Resumed
     }
 }

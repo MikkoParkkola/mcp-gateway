@@ -57,13 +57,24 @@ pub(super) enum SignalError {
     NotStopped,
 }
 
+/// What the by-pid gate lets a table do with a signal it may deliver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gate {
+    Send,
+    /// Send nothing and answer Ok: a Kill to a zombie, which is already dead.
+    Done,
+}
+
 /// The gate every by-pid path (no pidfd) applies before it signals, after the
-/// identity re-read: a Kill goes only to a process that is stopped or already a
-/// zombie, since a stopped process cannot exit and free its pid on its own. A
-/// signal through a pidfd needs no such gate.
-pub(super) fn by_pid_gate(sig: Sig, state: ProcState) -> Result<(), SignalError> {
+/// identity re-read: a Kill goes only to a stopped process, since a stopped
+/// process cannot exit and free its pid on its own. A zombie gets no Kill at all:
+/// it is dead, the signal would do nothing to it, and its pid can be reaped and
+/// reused at any moment, so only a stranger could feel it. A signal through a
+/// pidfd needs no such gate.
+pub(super) fn by_pid_gate(sig: Sig, state: ProcState) -> Result<Gate, SignalError> {
     match (sig, state) {
-        (Sig::Kill, ProcState::Stopped | ProcState::Zombie) | (Sig::Stop | Sig::Cont, _) => Ok(()),
+        (Sig::Kill, ProcState::Stopped) | (Sig::Stop | Sig::Cont, _) => Ok(Gate::Send),
+        (Sig::Kill, ProcState::Zombie) => Ok(Gate::Done),
         (Sig::Kill, _) => Err(SignalError::NotStopped),
     }
 }
@@ -110,21 +121,25 @@ pub(super) fn full_scan_gone(seeds: &[Identity], listing: &Listing) -> Vec<Ident
 /// What a rescue did for a member whose pid no longer names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rescue {
-    /// A stopped process, born after the member, was resumed.
+    /// A later-born process at the pid, stopped or running, was resumed.
     Resumed,
-    /// Nothing at that pid needed resuming (it is gone, or running).
+    /// Nothing at that pid needed resuming (it is gone, or not later-born).
     NothingToDo,
-    /// A stopped reuser was found and could not be resumed, or the pid could
+    /// A later-born process was found and could not be resumed, or the pid could
     /// not be read: it may be left stopped.
     Failed,
 }
 
-/// Whether `found`, the process now at a member's pid, is a stopped reuser the
-/// sweep's stray SIGSTOP may have hit: the member was alive when the sweep read
-/// it, so any other process at its pid was created after that read; one that is
-/// stopped within the sweep's window can only have been stopped by us.
+/// Whether `found`, the process now at a member's pid, is a reuser the sweep's
+/// stray SIGSTOP may have hit: the member was alive when the sweep read it, so any
+/// other process at its pid was created after that read. One that reads Stopped
+/// was stopped by us; one that reads Running may still have our stop pending, and
+/// a SIGCONT discards it. That a later-born process was stopped by us is an
+/// inference, not proof: the price of never leaving a stranger stopped.
 pub(super) fn is_stray_stop(member: Identity, found: Identity, state: ProcState) -> bool {
-    found.pid == member.pid && found.start > member.start && state == ProcState::Stopped
+    found.pid == member.pid
+        && found.start > member.start
+        && matches!(state, ProcState::Stopped | ProcState::Running)
 }
 
 /// Resume the stranger a stray by-pid stop may have landed on, and count what
@@ -160,9 +175,9 @@ pub(super) trait ProcessTable {
     /// Wait `pause` between two polls of a state or two readings, so waiting
     /// for the tree to change does not spin a core.
     fn idle(&mut self, _pause: Duration) {}
-    /// A by-pid signal to `member` found its pid taken by another process: if
-    /// that one is stopped (the sweep's SIGSTOP landed on it), resume it. Only a
-    /// process created after the member qualifies (see [`is_stray_stop`]).
+    /// A by-pid signal to `member` found its pid taken by another process: resume
+    /// that one (the sweep's SIGSTOP may have landed on it, or be pending on it).
+    /// Only a process created after the member qualifies (see [`is_stray_stop`]).
     fn rescue(&mut self, _member: Identity) -> Rescue {
         Rescue::NothingToDo
     }
@@ -551,10 +566,15 @@ impl Sweep {
                 Err(_) => {}
             }
             if entry.is_some_and(|f| f.ours) {
-                if table.signal(who, Sig::Cont, held).is_ok() {
-                    report.continued.push(who);
-                } else {
-                    report.stuck_stopped += 1;
+                match table.signal(who, Sig::Cont, held) {
+                    Ok(_) => report.continued.push(who),
+                    // By pid, the pid changed hands after the last look: the
+                    // stop may sit on its new holder, so that one is rescued.
+                    Err(SignalError::Mismatch) if !held => {
+                        rescue_stray(table, who, report);
+                        continue;
+                    }
+                    Err(_) => report.stuck_stopped += 1,
                 }
             }
             match table.state(who) {
@@ -575,6 +595,95 @@ impl Sweep {
                 rescue_stray(table, entry.id, report);
             }
         }
+    }
+}
+
+/// Why [`kill_one_member`] did not kill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NotKilled {
+    /// Nothing of ours is at that pid any more: gone, another process, or a
+    /// stranger our stop hit that the rescue then dealt with.
+    Identity,
+    /// It may still be ours and alive (did not stop in time, unreadable, a send
+    /// refused), or a stranger our stop hit could not be resumed.
+    Failed,
+}
+
+/// One member, killed the sweep's way, for the stop's return: through a handle
+/// when a slot gives one; else stopped by pid, confirmed Stopped, then killed by
+/// pid, so no by-pid Kill reaches a running process. `left` is the time the
+/// caller has; the polling for the stop gets at most [`PAUSE_CAP`] of it. A stop
+/// of ours that is not followed by a kill is undone (a Cont, or the rescue when
+/// the pid changed hands), and those sends are never cut by the limit.
+pub(super) fn kill_one_member(
+    table: &mut dyn ProcessTable,
+    budget: &PidfdBudget,
+    id: Identity,
+    left: Duration,
+) -> Result<(), NotKilled> {
+    let until = table.now().saturating_add(left.min(PAUSE_CAP));
+    let running = match table.state(id) {
+        ProcState::Gone => return Err(NotKilled::Identity),
+        ProcState::Zombie => return Ok(()),
+        ProcState::Unknown => return Err(NotKilled::Failed),
+        ProcState::Running => true,
+        ProcState::Stopped => false,
+    };
+    if let Some(_slot) = budget.take() {
+        let held = table.signal(id, Sig::Kill, true);
+        table.release(id);
+        match held {
+            Ok(_) => return Ok(()),
+            // No handle could be had and it is running: the stop route below.
+            Err(SignalError::NotStopped) => {}
+            Err(SignalError::Mismatch) => return Err(NotKilled::Identity),
+            Err(SignalError::Denied | SignalError::Failed) => return Err(NotKilled::Failed),
+        }
+    }
+    // A member found Stopped was stopped by someone else: never ours to continue.
+    let ours = running;
+    if ours {
+        match table.signal(id, Sig::Stop, false) {
+            Ok(_) => {}
+            Err(SignalError::Mismatch) => return Err(NotKilled::Identity),
+            Err(_) => return Err(NotKilled::Failed),
+        }
+        loop {
+            match table.state(id) {
+                ProcState::Stopped => break,
+                ProcState::Zombie => return Ok(()),
+                ProcState::Gone => return Err(lost(table, id)),
+                ProcState::Running | ProcState::Unknown if table.now() < until => {
+                    table.idle(PAUSE_FLOOR);
+                }
+                ProcState::Running | ProcState::Unknown => return Err(undo(table, id)),
+            }
+        }
+    }
+    match table.signal(id, Sig::Kill, false) {
+        Ok(_) => Ok(()),
+        Err(SignalError::Mismatch) if ours => Err(lost(table, id)),
+        Err(SignalError::Mismatch) => Err(NotKilled::Identity),
+        Err(_) if ours => Err(undo(table, id)),
+        Err(_) => Err(NotKilled::Failed),
+    }
+}
+
+/// Our stop went to `id` and no kill followed: continue it, or rescue the new
+/// holder of the pid when the Cont finds it changed hands.
+fn undo(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
+    match table.signal(id, Sig::Cont, false) {
+        Err(SignalError::Mismatch) => lost(table, id),
+        _ => NotKilled::Failed,
+    }
+}
+
+/// The pid stopped naming `id` after our stop: the stop may sit on whoever holds
+/// the pid now, so the rescue looks.
+fn lost(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
+    match table.rescue(id) {
+        Rescue::Resumed | Rescue::NothingToDo => NotKilled::Identity,
+        Rescue::Failed => NotKilled::Failed,
     }
 }
 
