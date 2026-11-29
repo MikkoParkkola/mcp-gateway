@@ -86,6 +86,8 @@ mod plain_refusals_tests;
 #[cfg(tp2)]
 mod presend_exits;
 #[cfg(tp2)]
+mod raw_byte_copies;
+#[cfg(tp2)]
 mod raw_kill_pin_tests;
 #[cfg(tp2)]
 mod read_history_access;
