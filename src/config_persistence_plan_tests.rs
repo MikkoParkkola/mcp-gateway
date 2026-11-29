@@ -118,7 +118,7 @@ fn d5_the_view_names_what_the_write_would_do() {
 }
 
 /// D5: an added, a removed and an unchanged backend: the plan's view, nothing written by the plan or by dropping it,
-/// and `apply` writing it; a missing file in an existing folder; a missing folder.
+/// and `apply` writing it; a missing file in an existing folder (the missing folder has its own row below).
 #[test]
 fn d5_a_plan_writes_nothing_and_apply_writes_it() {
     let (home, config) = holding(AB);
@@ -208,13 +208,28 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
     assert!(!fresh.exists(), "the plan does not create the file");
     creates.apply().expect("applied");
     assert!(fresh.exists(), "apply creates it");
+}
 
+/// D5, a missing folder: the plan (or its apply) ends with the error today's `edit_config` gives for that path. Split
+/// from the row above so the red run reaches it (grok red review r8 part 3 MEDIUM).
+/// GUARD ROW: it PASSES on the red by construction (the red stub's `plan_config` IS today's `edit_config`), so its red
+/// is not evidence; its evidence is the mutant `m-missing-folder-message` (the new path's missing-folder message
+/// changed), which must fail it.
+/// G3: the first Spark run's "G3-TODAY:" line gives today's message; its text BEFORE the OS-error part is frozen here
+/// as a `starts_with` literal (with a non-empty OS part after it), no OS-specific text is frozen, and the `eprintln!`
+/// below is removed in that same commit.
+#[test]
+fn d5_a_missing_folder_ends_as_todays_writer_ends() {
+    let home = tempfile::tempdir().expect("a folder");
     let nowhere = home.path().join("missing").join("gateway.yaml");
-    let today = edit_config(&nowhere, CommentLoss::Refuse, |_| Ok(())).err();
-    assert!(today.is_some(), "today's writer refuses a missing folder");
+    let today = edit_config(&nowhere, CommentLoss::Refuse, |_| Ok(()))
+        .err()
+        .expect("today's writer refuses a missing folder");
+    eprintln!("G3-TODAY: {today}");
     let planned = plan_config(&nowhere, CommentLoss::Refuse, |_| Ok(SecretPlan::none()))
         .and_then(super::plan::ConfigPlan::apply)
-        .err();
+        .err()
+        .expect("the plan or its apply refuses a missing folder");
     assert_eq!(
         planned, today,
         "a missing folder ends as today's writer ends"
