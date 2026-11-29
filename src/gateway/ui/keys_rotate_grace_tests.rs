@@ -549,3 +549,56 @@ fn p2b_a_file_a_start_would_refuse_is_the_writers_refusal() {
         );
     }
 }
+
+/// R9: a key whose digest an environment reference gives rotates, and the
+/// previous digest it gets is a literal one. So when the variable later
+/// changes and the file reloads, the old value still works inside the grace.
+/// The variable lives in an env file of the fixture's own, never in the
+/// process environment.
+#[test]
+fn r9_an_env_referenced_key_keeps_a_literal_previous_digest() {
+    const VAR: &str = "ZQ_ROTATE_R9_ROOT";
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(Setup::default());
+    let env_path = fx.dir.path().join("rotate.env");
+    crate::gateway::test_helpers::write_owner_only(&env_path, format!("{VAR}={}\n", spec(ROOT)))
+        .expect("the env file");
+    let overlay = Arc::new(crate::config::EnvOverlay::from_paths(std::slice::from_ref(
+        &env_path,
+    )));
+    let files = crate::config::ResolvedEnvFiles::new(vec![env_path.clone()], false);
+    let env = Arc::new(crate::config::LiveEnv::new(overlay, files));
+    let quoted = serde_json::to_string(&env_path.to_string_lossy().as_ref()).expect("a path");
+    let body = fx.text().replace(&spec(ROOT), &format!("env:{VAR}"));
+    crate::gateway::test_helpers::write_owner_only(
+        fx.path(),
+        format!("env_files:\n  - {quoted}\n{body}"),
+    )
+    .expect("the referencing file");
+    let context = crate::test_reload::reloader(&fx.state, &fx.path()).with_env(env);
+    fx.state.meta_mcp.set_reload_context(Arc::new(context));
+    rotated(&fx, rotation(&fx, "root"));
+    let previous = entry(&fx, "root").previous_key_sha256.unwrap_or_default();
+    assert_eq!(
+        previous,
+        spec(ROOT),
+        "the previous digest is not the literal old digest"
+    );
+    crate::gateway::test_helpers::write_owner_only(
+        &env_path,
+        format!("{VAR}={}\n", spec("rotate-row-r9-other-value")),
+    )
+    .expect("the env change");
+    let reload = fx
+        .state
+        .meta_mcp
+        .reload_context()
+        .expect("a reload context");
+    fx.rt
+        .block_on(reload.reload_outcome())
+        .expect("the reload applies");
+    assert!(
+        accepted_at(&fx, ROOT, NOW + 1),
+        "the old value stopped working inside the grace"
+    );
+}
