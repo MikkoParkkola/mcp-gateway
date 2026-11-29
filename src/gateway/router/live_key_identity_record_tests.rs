@@ -6,7 +6,9 @@
 
 use serde_json::Value;
 
-use super::ui_tool_call_tests::{ADMIN, Fx, fixture, invoke, post_mcp, records};
+use super::ui_tool_call_tests::{
+    ADMIN, Fx, fixture, install_slow_gated, invoke, post_mcp, records, sent,
+};
 
 /// The admin key `fixture` starts with, as a reload writes it: `name` and
 /// `principal` as given, the secret still `ADMIN`.
@@ -205,5 +207,59 @@ fn l1_the_old_secret_line_names_only_the_key() {
                 "the line spells {spelling}: {text}"
             );
         }
+    }
+}
+
+/// W3b (ROTATE.2): the flag records the call's own match, not what the key
+/// table says when the record is finally written. A call made with the old
+/// secret inside the grace is parked at the backend, so no record of it
+/// exists yet; a leaked rotation then drops that secret from the table; the
+/// call is let go, and the record it writes still says it came with the old
+/// secret.
+#[tokio::test]
+async fn w3b_the_flag_is_the_calls_own_match() {
+    use std::ops::ControlFlow;
+    let fx = fixture().await;
+    let dir = crate::test_dir_keep::kept_tempdir();
+    reload(&fx, dir.path(), rotated_yaml(ADMIN)).await;
+    let gate = install_slow_gated(&fx).await;
+    let first_record = records(&fx).len();
+    let calls_before = sent(&fx);
+    let dropped = format!(
+        "auth:\n  enabled: true\n  api_keys:\n    - name: {ADMIN}\n      key_sha256: \"{}\"\n      \
+         backends: [\"*\"]\n      admin: true\n",
+        crate::config::api_key_digest_spec(ROTATED.as_bytes())
+    );
+    let leak_then_release = async {
+        let parked = crate::test_wait::wait_until(crate::test_wait::HANG_BOUND, || async {
+            if sent(&fx) > calls_before {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue("the parked call has not reached the backend".to_owned())
+            }
+        })
+        .await;
+        parked.expect("premise: the call reached the backend");
+        reload(&fx, dir.path(), dropped).await;
+        gate.notify_one();
+    };
+    let _ = tokio::join!(
+        post_mcp(&fx, ADMIN, invoke("slow"), None),
+        leak_then_release
+    );
+    let whos: Vec<Value> = records(&fx)
+        .into_iter()
+        .skip(first_record)
+        .filter_map(|record| record.get("who").cloned())
+        .collect();
+    assert!(
+        !whos.is_empty(),
+        "premise: the parked call wrote a record with a who"
+    );
+    for who in whos {
+        assert_eq!(
+            who["previous_secret"], true,
+            "the parked call lost its own match: {who}"
+        );
     }
 }
