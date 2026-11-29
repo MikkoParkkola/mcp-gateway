@@ -52,6 +52,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_write;
 mod overview;
 mod policies;
 #[cfg(feature = "firewall")]
