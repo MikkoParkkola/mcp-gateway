@@ -4,6 +4,6 @@
 # Other targets read nothing from this file.
 [target.aarch64-unknown-linux-gnu]
 linker = "scripts/ci/aarch64-lld-cc.sh"
-# Scratch branch only (the child_tree load measurement, never pushed): every test binary runs on CPUs 16-19, the cores the
-# measurement's stress-ng is pinned to, so the test is starved while the host's other cores stay free.
-runner = ["taskset", "-c", "16-19"]
+# Scratch branch only (the child_tree load measurement, never pushed): every test binary runs in a user CPU-quota
+# scope, so it is starved without raising the host's load (the slot scheduler's load gate holds every lane's jobs).
+runner = ["scripts/dev/ctree-quota-runner.sh"]
