@@ -404,6 +404,24 @@ def test_a_debug_only_hook_entry_is_compiled_out_of_release_builds() -> None:
     assert sorted(m.split("'")[1] for m in misplaced) == ["GW_HIDDEN", "GW_TEST_HOOK"], misplaced
 
 
+def test_a_commented_entry_is_still_checked() -> None:
+    """An entry with a trailing comment is read like a bare one, a comment line between the cfg line and its entry
+    does not ungate it (a Rust attribute applies to the next item), and an entry line that cannot be read is named."""
+    head = table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n"
+
+    def errors(body: str) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, head + body + "];") if "variable table:" in e]
+
+    ungated = errors('    "GW_AUTO",\n    "GW_HIDDEN",\n    "GW_TEST_HOOK", // the clock hook\n')
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    wrongly = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", // a plain entry\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(wrongly) == 1 and "'GW_AUTO'" in wrongly[0], wrongly
+    across = errors(f'    "GW_AUTO",\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    // read by the clock seam\n    "GW_TEST_HOOK",\n')
+    assert across == [], across
+    unread = errors(f'    "GW_AUTO", "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(unread) == 1 and "cannot read" in unread[0], unread
+
+
 def test_hidden_table_matches_internal_and_auto_rows() -> None:
     assert inv.check_hidden_table(HIDDEN_DOC, table("a.hidden", "a.auto")) == []
     missing = inv.check_hidden_table(HIDDEN_DOC, table("a.hidden"))
