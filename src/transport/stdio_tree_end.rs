@@ -315,6 +315,37 @@ impl Published {
     }
 }
 
+/// Whether a group kill landed, given its errno (`None` when the syscall returned Ok): Ok; ESRCH, no member left
+/// to signal; or, on macOS, EPERM from a group with no live member left, which its killpg answers for a group of
+/// zombies. Any other errno is a kill that failed: the tree stays pending, so a later step tries again.
+pub(super) fn group_kill_landed(leader: Option<Pid>, errno: Option<i32>) -> bool {
+    match errno {
+        None => true,
+        Some(errno) if errno == rustix::io::Errno::SRCH.raw_os_error() => true,
+        Some(errno) if errno == rustix::io::Errno::PERM.raw_os_error() => {
+            leader.is_some_and(only_zombies_left)
+        }
+        Some(_) => false,
+    }
+}
+
+/// Whether `leader`'s group holds no live member: macOS only, where EPERM can mean that. A table that cannot be
+/// read counts as live.
+fn only_zombies_left(leader: Pid) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        u32::try_from(leader.as_raw_nonzero().get())
+            .ok()
+            .and_then(super::sweep::PlatformTable::group_has_live_member)
+            == Some(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = leader;
+        false
+    }
+}
+
 /// The calls K makes on this host: the same ownership probe, group kill and identity gate the reaper uses.
 pub(super) struct HostPorts;
 
@@ -337,12 +368,13 @@ impl Ports for HostPorts {
         }
     }
 
-    /// ESRCH (no member left to signal) counts as landed, as it does for `start_kill`.
+    /// A kill that found the group already ended counts as landed, as it does for `start_kill`.
     fn kill_group(&self, leader: Pid) -> Result<(), i32> {
         let sent = rustix::process::kill_process_group(leader, rustix::process::Signal::KILL);
-        let landed = match sent {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-            Err(error) => Err(error.raw_os_error()),
+        let errno = sent.err().map(rustix::io::Errno::raw_os_error);
+        let landed = match errno {
+            Some(errno) if !group_kill_landed(Some(leader), Some(errno)) => Err(errno),
+            _ => Ok(()),
         };
         #[cfg(test)]
         {

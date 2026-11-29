@@ -311,14 +311,14 @@ impl ChildTree {
         let exited = exited_before
             || (signal_log::is_esrch(&sent)
                 && matches!(self.leader_state(), Leader::Zombie | Leader::Gone));
-        // The gate closes once the kill landed, or found no member left to
-        // signal (ESRCH). Any other failure leaves it open, so a later step
-        // retries the kill rather than leaving the group unsignalled.
+        // The gate closes once the kill landed, or found the group already
+        // ended. Any other failure leaves it open, so a later step retries the
+        // kill rather than leaving the group unsignalled.
         #[cfg(unix)]
-        let landed = match &sent {
-            Ok(()) => true,
-            Err(error) => error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()),
-        };
+        let landed = super::tree_end::group_kill_landed(
+            self.pid,
+            sent.as_ref().err().and_then(std::io::Error::raw_os_error),
+        );
         #[cfg(not(unix))]
         let landed = true;
         if landed {
