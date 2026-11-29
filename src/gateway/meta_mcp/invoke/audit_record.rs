@@ -253,7 +253,7 @@ impl MetaMcp {
         // The settle notes tenants only for an answered, delivered call in a
         // read scope (cache_reads.rs).
         let read_scoped = result.is_ok()
-            && reading.as_ref().is_some_and(|(_, responded)| *responded)
+            && reading.is_some()
             && crate::security::tenant_reads::in_read_scope();
         let mut record_args = RecordArgs::named(args);
         if logged {
