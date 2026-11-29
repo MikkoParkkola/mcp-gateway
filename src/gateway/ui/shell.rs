@@ -29,8 +29,8 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/activity.237d685089d2.css"),
     ),
     (
-        "activity.26ab06c13b36.js",
-        include_bytes!("shell/activity.26ab06c13b36.js"),
+        "activity.f87ffdf9fffa.js",
+        include_bytes!("shell/activity.f87ffdf9fffa.js"),
     ),
     (
         "chart.812bfa2e8150.css",
