@@ -492,16 +492,17 @@ fn kept_only(original: &str) -> String {
     masked(&home.text(), &home.references())
 }
 
-/// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend whose `cwd` line
-/// carries an inline comment. The offered server has no `cwd`, so the plan's in-place replace removes that line with
-/// its comment and the plan's view names it (a removed key takes its own line's comment,
-/// `config_persistence_splice.rs:372`; a standalone comment line would be kept, gpt and grok red reviews r6). The
-/// server is skipped at apply, so the final render keeps the old backend and its comment, and `Applied.dropped` is
-/// the final render's (empty) list, not the plan's. The text is the one today's writer leaves for the kept server
-/// alone from the same original. UNVERIFIED until the first Spark run: that `cwd` is the backend key the line names.
+/// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend whose `owner` line
+/// carries an inline comment. The offered server has no owner, and an unset owner is omitted when serialized (unlike
+/// `cwd`, written as `cwd: null`, whose line the splice would replace and keep its comment: gpt and grok r2 confirms),
+/// so the plan's in-place replace removes that line with its comment and the plan's view names it (a removed key takes
+/// its own line's comment, `config_persistence_splice.rs:372`; a standalone comment line would be kept, gpt and grok
+/// red reviews r6). The server is skipped at apply, so the final render keeps the old backend and its comment, and
+/// `Applied.dropped` is the final render's (empty) list, not the plan's. The text is the one today's writer leaves for
+/// the kept server alone from the same original.
 #[test]
 fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
-    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    command: echo old\n    cwd: /tmp  # the old note\n";
+    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    command: echo old\n    owner: team-a  # the old note\n";
     let home = Home::new(original);
     let mut skipped = offered("skipped", "API_KEY", LITERAL);
     skipped.env = [
@@ -518,7 +519,7 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
     assert_eq!(
         plan.view().dropped_comments,
         ["line 6"],
-        "the plan's replace removes the commented cwd line, the fixture's line 6: {:?}",
+        "the plan's replace removes the commented owner line, the fixture's line 6: {:?}",
         plan.view()
     );
     let applied = plan
