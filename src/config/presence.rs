@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! surface-4.0 AUTO: a feature whose `enabled` is not spelled runs when its own
 //! configuration is present, and an explicit `enabled` always wins. The
-//! conditions live in [`PRESENCE_SWITCHES`] and nowhere else; the loader, the
-//! writer and doctor all read them from here.
+//! conditions live in [`PRESENCE_SWITCHES`] and nowhere else, and [`decide`]
+//! applies them on every load, so every serialiser of a loaded config writes
+//! each switch as the load decided it.
 
 use super::Config;
 
@@ -85,21 +86,27 @@ where
 
 /// Decides every feature's switch on `config`, extracted from `spelling`.
 /// When `spelling` gives the switch's own key a value (not null), the bool
-/// serde read from it stays; otherwise the switch is `Some(false)`, as before
-/// presence switched anything. `presence` is the file merged with the
-/// environment overlay.
+/// serde read from it stays. Otherwise the switch is `None` (on) when
+/// `presence`, the file merged with the environment overlay, holds any of the
+/// feature's presence keys, and `Some(false)` when it holds none. A literal
+/// load passes the file alone as `spelling`, so it never takes a switch from
+/// the environment, while the environment's presence keeps it from writing a
+/// switch that would turn an environment-configured feature off.
 pub(crate) fn decide(
     config: &mut Config,
     spelling: &figment::Figment,
     presence: &figment::Figment,
 ) {
-    let _ = presence;
     for switch in PRESENCE_SWITCHES {
         let spelled = spelling
             .find_value(switch.key)
             .is_ok_and(|value| !matches!(value, figment::value::Value::Empty(..)));
         if !spelled {
-            *(switch.slot)(config) = switched_off();
+            *(switch.slot)(config) = if any_present(presence, switch.presence) {
+                None
+            } else {
+                switched_off()
+            };
         }
     }
 }
@@ -111,23 +118,4 @@ pub(crate) fn unwritten() -> Config {
     let presence = Config::merged_tree(None, &config.env_overlay());
     decide(&mut config, &figment::Figment::new(), &presence);
     config
-}
-
-/// `config` as a full rewrite over `text` writes it: each feature with no
-/// explicit switch whose configuration the merged tree at write time (`text`
-/// merged with `config`'s own environment overlay) does not hold is written
-/// `enabled: false`, as every rewrite wrote before. A feature on by presence
-/// keeps no switch, so the next load decides by presence again, and an
-/// explicit switch is kept. Without this a rewrite would write each default
-/// section's presence key unswitched and turn all four on.
-pub(crate) fn pinned_for_rewrite(config: &Config, text: Option<&str>) -> Config {
-    let tree = Config::merged_tree(text, &config.env_overlay());
-    let mut pinned = config.clone();
-    for switch in PRESENCE_SWITCHES {
-        let enabled = (switch.slot)(&mut pinned);
-        if enabled.is_none() && !any_present(&tree, switch.presence) {
-            *enabled = Some(false);
-        }
-    }
-    pinned
 }

@@ -707,11 +707,7 @@ fn render(
         return Err(Unwritten::CommentLoss(why));
     }
     let commented = text.filter(|t| t.contains('#'));
-    // A full serialise writes every default section, each with its presence
-    // key: pin off each unswitched feature the file and environment do not
-    // configure (on a clone; the caller's config is untouched).
-    let pinned = crate::config::presence::pinned_for_rewrite(config, text);
-    let yaml = url_spelling::render(&pinned, text)?;
+    let yaml = url_spelling::render(config, text)?;
     let dropped = commented
         .map(|text| comments::dropped_comment_lines(text, &yaml))
         .unwrap_or_default();
