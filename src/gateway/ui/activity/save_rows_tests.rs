@@ -71,6 +71,12 @@ fn saves_log(
     (logs, hashes)
 }
 
+/// One finished save in `dir`: its intent at `T1`, applied at `done`.
+/// Returns the log and both records' hashes (the intent's first).
+fn finished_save(dir: &tempfile::TempDir, done: &str) -> (Logs, Vec<String>) {
+    saves_log(dir, vec![intent(T1), outcome("applied", done)], &[(1, 0)])
+}
+
 async fn json_of(response: Response) -> Value {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -133,7 +139,7 @@ const T4: &str = "2026-11-20T10:00:03+00:00";
 #[tokio::test]
 async fn r1_a_finished_save_on_one_page_is_its_outcome_row() {
     let dir = tempfile::tempdir().expect("a dir");
-    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T2)], &[(1, 0)]);
+    let (logs, ids) = finished_save(&dir, T2);
     let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
     let save = for_save(&rows, &ids[0]);
     assert_eq!(save.len(), 1, "one row for the save: {rows:?}");
@@ -149,7 +155,7 @@ async fn r1_a_finished_save_on_one_page_is_its_outcome_row() {
 #[tokio::test]
 async fn r1_a_save_split_across_two_pages_is_one_row() {
     let dir = tempfile::tempdir().expect("a dir");
-    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T2)], &[(1, 0)]);
+    let (logs, ids) = finished_save(&dir, T2);
     let pages = pages(&logs, ListQuery::default(), 1).await;
     assert!(
         pages.len() >= 2,
@@ -186,7 +192,7 @@ async fn r1_interleaved_saves_pair_by_id_not_position() {
 #[tokio::test]
 async fn r1_a_window_holding_only_the_intent_lists_no_row_for_the_save() {
     let dir = tempfile::tempdir().expect("a dir");
-    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T3)], &[(1, 0)]);
+    let (logs, ids) = finished_save(&dir, T3);
     let before = ListQuery {
         to: Some(T2.to_owned()),
         ..ListQuery::default()
