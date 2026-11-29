@@ -206,6 +206,32 @@ fn w10_an_environment_only_feature_survives_a_rewrite() {
     );
 }
 
+/// W14 (red; its design is pending): a feature on only through the environment
+/// must not latch on through a full rewrite. Once the variable is gone, the
+/// rewritten file alone must leave the feature off.
+#[test]
+fn w14_an_environment_only_feature_does_not_latch_on_through_a_rewrite() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let vars = scratch.path().join("vars.env");
+    write_owner_only(&vars, "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n").expect("vars");
+    let body = format!("env_files:\n  - '{}'\n", quoted_path(&vars));
+    let after = rewrite(&body, new_port);
+    assert!(
+        after.config.events.is_enabled(),
+        "on through the environment before the variable goes:\n{}",
+        after.text
+    );
+    std::fs::remove_file(&vars).expect("the variable is gone");
+    let file = scratch.path().join("gateway.yaml");
+    write_owner_only(&file, &after.text).expect("the rewritten file");
+    let reloaded = Config::load(Some(&file)).expect("reloads");
+    assert!(
+        !reloaded.events.is_enabled(),
+        "latched on by the rewrite:\n{}",
+        after.text
+    );
+}
+
 /// W13: a write that cannot read an env file the config names refuses, as a
 /// serve does, rather than decide the switches without it: an
 /// environment-configured feature would otherwise be written off, and stay off
