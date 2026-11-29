@@ -424,7 +424,7 @@ fn c4a_the_export_carries_declined() {
         .unwrap();
     assert_eq!(config["outcome"], "declined");
     for out in [&table, &bundle] {
-        // Every value the record or its body holds: none may be exported.
+        // The reason text and every value of the decline body: none may be exported.
         for planted in [
             "subject-9487",
             "agent:9487",

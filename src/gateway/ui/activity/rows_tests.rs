@@ -487,7 +487,7 @@ fn decision_body(extra: &Value) -> Value {
     body
 }
 
-/// Every value the record or its body holds that no surface may serve.
+/// The reason text and every value of the decline body: no surface may serve one.
 const PLANTED: [&str; 7] = [
     "subject-9487",
     "agent:9487",

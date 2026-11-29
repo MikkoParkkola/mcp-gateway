@@ -291,7 +291,7 @@ fn c4b_the_receipt_carries_declined() {
     .unwrap();
     assert_eq!(body["outcome"], "declined");
     let text = body.to_string();
-    // Every value the record or its body holds: none may be served.
+    // The reason text and every value of the decline body: none may be served.
     for planted in [
         "subject-9487",
         "agent:9487",
