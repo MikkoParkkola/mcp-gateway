@@ -218,7 +218,7 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
 /// `plan_config` is today's writer), which makes CI confirm the template words against today's code; the evidence
 /// against the new path is the mutant `m-missing-folder-message`, which must fail it.
 #[test]
-fn d5_a_missing_folder_ends_as_todays_writer_ends() {
+fn d5_a_missing_folder_refusal_names_paths_and_os_error() {
     let home = tempfile::tempdir().expect("a folder");
     let nowhere = home.path().join("missing").join("gateway.yaml");
     let lock = nowhere.with_file_name(".gateway.yaml.lock");
