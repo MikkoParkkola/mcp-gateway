@@ -1048,10 +1048,8 @@ test.describe('LE list screen', () => {
     const { second, endInView } = await drawMadeWait(screen, stream);
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
-    await page.waitForTimeout(200);
-    const { width, height } = page.viewportSize();
-    await page.mouse.move(width / 2, height / 2);
-    await page.mouse.wheel(0, 100_000);
+    // Back to the bottom by a scroll the page makes itself: a wheel's distance is not certain on every runner.
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(endInView, { message: 'LE5 back: the end is in view again' }).toBe(true);
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
     await screen.aborted(second, 'LE5 back: the trailing refresh');
@@ -1116,9 +1114,7 @@ test.describe('LE list screen', () => {
     await observed.hold();
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 replay re-arm: the end left view' }).toBe(false);
-    const { width, height } = page.viewportSize();
-    await page.mouse.move(width / 2, height / 2);
-    await page.mouse.wheel(0, 100_000);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(observed.held, { message: 'LE5 replay re-arm: the exit and the way back are held' }).toEqual([false, true]);
     // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
     await stream.send(activityFrame(callRow('a.live3')));
