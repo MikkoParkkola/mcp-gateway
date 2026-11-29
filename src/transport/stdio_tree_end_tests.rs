@@ -145,7 +145,7 @@ fn r_member_gate_k_kills_a_member_only_through_the_identity_gate() {
     assert_eq!(raws(&report.skipped_identity), [2102]);
 }
 
-/// R-kill-failed (i): K's group send fails (EPERM): the tree stays Pending, so start_kill retries it, and R counts
+/// R-kill-failed (i): K's group send fails (EPERM): the tree stays Pending, so `start_kill` retries it, and R counts
 /// it as failed; another tree's send succeeds (what did arrive). Sabotage: Signalled regardless -> red.
 #[test]
 fn r_kill_failed_a_failed_send_leaves_the_tree_pending_and_is_counted() {
@@ -303,9 +303,9 @@ fn r_report_the_key_set_and_when_the_warn_line_is_written() {
     );
 }
 
-/// R-cutoff-hurried: a SIGTERM 50 ms before slack_end pulls the kill below term_sent_at + 100 ms: cut to slack_end
-/// and hurried. Both sides (A1): 150 ms before slack_end -> cut to slack_end, not hurried. 100 ms is a literal,
-/// asserted equal to MIN_PHASE (A8). Sabotage: no hurried mark on the cutoff -> red.
+/// R-cutoff-hurried: a SIGTERM 50 ms before `slack_end` pulls the kill below `term_sent_at` + 100 ms: cut to
+/// `slack_end` and hurried. Both sides (A1): 150 ms before `slack_end` -> cut to `slack_end`, not hurried. 100 ms is
+/// a literal, asserted equal to `MIN_PHASE` (A8). Sabotage: no hurried mark on the cutoff -> red.
 #[test]
 fn r_cutoff_hurried_a_kill_cut_below_min_phase_after_sigterm_is_hurried() {
     // limit-under-test (injected-clock): MIN_PHASE pinned as a literal (A8), no wait
@@ -322,8 +322,8 @@ fn r_cutoff_hurried_a_kill_cut_below_min_phase_after_sigterm_is_hurried() {
 }
 
 /// R-K-hurried, the in-memory half (the PEER half with a real reaper is in the real rows): K's kill 40 ms after a
-/// tree's SIGTERM marks it hurried, in the TreeEnd and in R; 150 ms after does not (A1). Sabotage: K does not check
-/// term_sent_at -> red.
+/// tree's SIGTERM marks it hurried, in the `TreeEnd` and in R; 150 ms after does not (A1). Sabotage: K does not check
+/// `term_sent_at` -> red.
 #[test]
 fn r_k_hurried_k_marks_a_tree_it_kills_too_soon_after_its_sigterm() {
     let fake = Fake::new();

@@ -14,9 +14,9 @@ use rustix::process::Pid;
 /// Where a handed tree's ending stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EndState {
-    /// Not yet signalled by K or start_kill, not yet reaped.
+    /// Not yet signalled by K or `start_kill`, not yet reaped.
     Pending,
-    /// One first-escalation group SIGKILL went out (K or start_kill).
+    /// One first-escalation group SIGKILL went out (K or `start_kill`).
     Signalled,
     /// The reaper reaped the leader; nothing may be sent to its pid again.
     Reaped,
@@ -30,7 +30,7 @@ pub(super) struct Member {
 }
 
 /// One handed tree's ending: the leader pid, its state, the members of the newest snapshot or collect, the real
-/// SIGTERM time, and whether its kill came less than MIN_PHASE after that SIGTERM.
+/// SIGTERM time, and whether its kill came less than `MIN_PHASE` after that SIGTERM.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TreeEnd {
     pub(super) pid: Pid,
@@ -53,7 +53,7 @@ impl TreeEnd {
     }
 }
 
-/// What a leader probe shows: start_kill's waitid(NOWAIT) kinds.
+/// What a leader probe shows: `start_kill`'s `waitid(NOWAIT)` kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Probe {
     Running,
@@ -124,7 +124,7 @@ pub(super) fn kill_at_return(
 }
 
 /// A kill planned at `kill_at` after a SIGTERM at `term_sent_at`, cut to `slack_end` when that is earlier: the
-/// kill instant and whether the tree is hurried (its kill less than MIN_PHASE after its SIGTERM). Red-first stub:
+/// kill instant and whether the tree is hurried (its kill less than `MIN_PHASE` after its SIGTERM). Red-first stub:
 /// never cuts, never hurried.
 pub(super) fn cut_kill(
     term_sent_at: Instant,
