@@ -11,8 +11,10 @@ use crate::fs_lock::ExclusiveFileLock;
 #[path = "config_persistence_data_dir.rs"]
 mod data_dir;
 #[path = "config_persistence_plan.rs"]
-pub(crate) mod plan;
+mod plan;
 pub use data_dir::gateway_data_dir;
+#[cfg(test)]
+pub(crate) use plan::plan_skipping_substitution;
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
 
 /// Load config from `path`, returning `Config::default()` when the file is absent.

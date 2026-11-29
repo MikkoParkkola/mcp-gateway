@@ -38,6 +38,29 @@ fn names_in(home: &Path) -> Vec<String> {
     found
 }
 
+/// Every name in the folder, lock files included, with its bytes and modification time.
+fn everything_in(home: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
+    let mut found: Vec<_> = std::fs::read_dir(home)
+        .expect("read the folder")
+        .map(|entry| {
+            let path = entry.expect("an entry").path();
+            let meta = std::fs::metadata(&path).expect("meta");
+            let name = path
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned();
+            (
+                name,
+                std::fs::read(&path).unwrap_or_default(),
+                meta.modified().expect("an mtime"),
+            )
+        })
+        .collect();
+    found.sort_by(|left, right| left.0.cmp(&right.0));
+    found
+}
+
 /// Adds backend `c`, a copy of `a`.
 fn add_c(config: &mut Config) -> Result<SecretPlan, String> {
     let a = config.backends.get("a").cloned().ok_or("no a")?;
@@ -56,6 +79,40 @@ fn backends(config: &Path) -> Vec<String> {
     let mut found: Vec<String> = loaded.backends.keys().cloned().collect();
     found.sort();
     found
+}
+
+/// D5, every view field: a removal that drops a comment inside the removed entry names it, and `apply` reports the
+/// same lines; an unchanged plan changes, creates, drops and stores nothing.
+#[test]
+fn d5_the_view_names_what_the_write_would_do() {
+    let commented =
+        "backends:\n  a:\n    command: echo a\n  b:\n    # b's own note\n    command: echo b\n";
+    let (_home, config) = holding(commented);
+    let removal = plan_config(&config, CommentLoss::Refuse, drop_b).expect("a plan");
+    let view = removal.view().clone();
+    assert_eq!(
+        view,
+        super::PlanView {
+            creates: false,
+            changes: true,
+            dropped_comments: vec!["line 5".to_owned()],
+            stored_fields: Vec::new(),
+        },
+        "the removal's view"
+    );
+    let applied = removal.apply().expect("applied");
+    assert_eq!(
+        applied.dropped, view.dropped_comments,
+        "apply reports the lines the plan named"
+    );
+
+    let unchanged =
+        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    assert_eq!(
+        unchanged.view(),
+        &super::PlanView::default(),
+        "an unchanged plan does nothing"
+    );
 }
 
 /// D5: an added, a removed and an unchanged backend: the plan's view, nothing written by the plan or by dropping it,
@@ -203,6 +260,10 @@ fn d11_a_second_plan_waits_for_the_first() {
 fn d17_plan_text_needs_no_file() {
     let home = tempfile::tempdir().expect("a folder");
     let config = home.path().join("gateway.yaml");
+    // A sentinel, and the folder's every name with its bytes and mtime, lock files included: plan_text may touch
+    // nothing at all.
+    std::fs::write(home.path().join("keep.txt"), "sentinel").expect("a sentinel");
+    let untouched = everything_in(home.path());
     let view = plan_text(&config, Some(AB), CommentLoss::Refuse, add_c).expect("a view");
     assert!(view.changes && !view.creates, "{view:?}");
     let view = plan_text(&config, None, CommentLoss::Refuse, |_| {
@@ -210,11 +271,17 @@ fn d17_plan_text_needs_no_file() {
     })
     .expect("a view");
     assert!(view.creates, "{view:?}");
-    assert!(names_in(home.path()).is_empty(), "no file is created");
+    assert_eq!(
+        everything_in(home.path()),
+        untouched,
+        "no file is created or touched"
+    );
 
+    // An owner holding a control character: the validator refuses it (`validate_backend_owners`,
+    // src/config/backend_config.rs:375-378, "backends.<name>.owner must not contain a control character").
     let invalid = |config: &mut Config| -> Result<SecretPlan, String> {
-        let a = config.backends.get("a").cloned().ok_or("no a")?;
-        config.backends.insert("not a name".into(), a);
+        let a = config.backends.get_mut("a").ok_or("no a")?;
+        a.owner = Some("team\u{7}bell".to_owned());
         Ok(SecretPlan::none())
     };
     let from_text = plan_text(&config, Some(AB), CommentLoss::Refuse, invalid).err();
@@ -229,32 +296,33 @@ fn d17_plan_text_needs_no_file() {
         from_file.map(|m| m.replace(&on_disk.display().to_string(), "<path>")),
         "in the words plan_config uses"
     );
-    assert!(
-        names_in(home.path()).is_empty(),
-        "still nothing in the folder"
+    assert_eq!(
+        everything_in(home.path()),
+        untouched,
+        "still nothing touched"
     );
 }
 
-/// D20: an unchanged plan on a path retargeted before `apply` (the config replaced by a link to another file) is
-/// refused by `may_write` and writes nothing.
-#[cfg(unix)]
+/// D20: an unchanged plan whose config is deleted before `apply` is refused by `may_write`, in its own words, and
+/// nothing is written: `may_write` is checked even when the final text is unchanged (the tip's order).
 #[test]
-fn d20_an_unchanged_plan_on_a_retargeted_path_is_refused() {
+fn d20_an_unchanged_plan_on_a_deleted_config_is_refused() {
     let (home, config) = holding(AB);
-    let other = home.path().join("other.yaml");
-    std::fs::write(&other, AB).expect("the other file");
     let unchanged =
         plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
-    std::fs::remove_file(&config).expect("the config moved away");
-    std::os::unix::fs::symlink(&other, &config).expect("the path now names another file");
-    let other_before = std::fs::read(&other).expect("bytes");
-    assert!(
-        unchanged.apply().is_err(),
-        "apply refuses a path that no longer names the config"
-    );
+    std::fs::remove_file(&config).expect("the config deleted under the plan");
+    let refused = unchanged.apply().err().expect("apply refuses");
     assert_eq!(
-        std::fs::read(&other).expect("bytes"),
-        other_before,
-        "and writes nothing"
+        refused,
+        format!(
+            "Not saved: {} was deleted during the write; nothing was written",
+            config.display()
+        ),
+        "may_write's own refusal"
+    );
+    assert!(!config.exists(), "nothing is written in its place");
+    assert!(
+        names_in(home.path()).is_empty(),
+        "the folder holds nothing but the lock"
     );
 }

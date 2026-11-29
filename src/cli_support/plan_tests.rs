@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::Opened;
+use super::SecretPlan;
 use super::plan::plan_backend_literals;
 use crate::config::Config;
 use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
@@ -49,6 +50,8 @@ struct Home {
     _dir: tempfile::TempDir,
     config: PathBuf,
     log: Arc<Mutex<Vec<String>>>,
+    /// The fake store's own folder, outside the config folder the rows watch.
+    store_dir: tempfile::TempDir,
 }
 
 impl Home {
@@ -60,25 +63,52 @@ impl Home {
             _dir: dir,
             config,
             log: Arc::default(),
+            store_dir: tempfile::tempdir().expect("a store folder"),
         }
     }
     fn folder(&self) -> &Path {
         self.config.parent().expect("a parent")
     }
-    /// The store `apply_with` opens: the recording fake, with `limit`.
+    /// The store `apply_with` opens: the recording fake, with `limit`, kept in its own folder.
     fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
         move || {
-            let folder = self.folder();
+            let at = self.store_dir.path();
             let store = Recording {
-                inner: FilesStore::new(folder),
+                inner: FilesStore::new(at),
                 log: Arc::clone(&self.log),
                 limit,
             };
-            Ok((
-                Vault::with_lock(folder, folder.join("vault.lock")),
-                Arc::new(store),
-            ))
+            Ok((Vault::with_lock(at, at.join("vault.lock")), Arc::new(store)))
         }
+    }
+    /// Whether the store still holds the entry a logged `create <name>` made.
+    fn holds(&self, created: &str) -> bool {
+        let name = created.strip_prefix("create ").expect("a create");
+        FilesStore::new(self.store_dir.path())
+            .exists(name)
+            .expect("asks the store")
+    }
+    /// Every file in the config folder with its bytes, but the config lock a plan creates.
+    fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
+        let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(self.folder())
+            .expect("read the folder")
+            .map(|entry| entry.expect("an entry").path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name != ".gateway.yaml.lock")
+            })
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned();
+                let bytes = std::fs::read(&path).unwrap_or_default();
+                (name, bytes)
+            })
+            .collect();
+        found.sort();
+        found
     }
     fn calls(&self) -> Vec<String> {
         self.log.lock().expect("log").clone()
@@ -114,8 +144,24 @@ fn d16_debug_never_prints_a_literal() {
     let home = Home::new(WITH_KEY);
     let shown = format!("{:?}", plan_a(&home));
     assert!(
+        shown.contains("backends.a.env.API_KEY"),
+        "the field is named: {shown}"
+    );
+    assert!(
         !shown.contains(LITERAL) && !shown.contains("echo a"),
         "{shown}"
+    );
+    let reached = Home::new("backends:\n  u:\n    url: https://canary-16.test/mcp\n");
+    let shown = format!(
+        "{:?}",
+        plan_config(&reached.config, CommentLoss::Refuse, |_: &mut Config| Ok(
+            SecretPlan::none()
+        ))
+        .expect("a plan")
+    );
+    assert!(
+        !shown.contains("canary-16.test"),
+        "a backend's URL is never printed: {shown}"
     );
 }
 
@@ -124,7 +170,15 @@ fn d16_debug_never_prints_a_literal() {
 #[test]
 fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
     let home = Home::new(WITH_KEY);
+    let folder = home.snapshot();
     let plan = plan_a(&home);
+    // A planner that opened the real store would create its files beside the config (the files store and its vault
+    // lock live in the config folder); the fake is only reachable through apply, so the folder is the observable.
+    assert_eq!(
+        home.snapshot(),
+        folder,
+        "planning opened no store and wrote nothing"
+    );
     assert!(
         home.calls().is_empty(),
         "the plan called the store: {:?}",
@@ -175,32 +229,53 @@ fn d12_a_value_over_the_limit_refuses_at_apply() {
     assert_eq!(home.text(), before, "nothing is written");
 }
 
-/// D12: when the write fails after the entries exist (the path retargeted before apply), apply removes them: a create,
-/// then a delete for the same field, in that order.
+/// D12: when the write fails after the entries exist (the config deleted under the plan, or a folder that refuses
+/// the atomic write's new file), apply removes them: a create, then a delete for the same field, in that order.
 #[cfg(unix)]
 #[test]
 fn d12_a_failed_write_removes_the_entries_it_made() {
+    use std::os::unix::fs::PermissionsExt;
+    // Two failures after the entries exist: may_write refuses a config deleted under the plan; the atomic write
+    // itself fails in a folder that refuses new files. Each removes the entry it made: a create, then a delete.
+    let removed = |home: &Home, why: &str| {
+        let calls = home.calls();
+        assert_eq!(calls.len(), 2, "{why}: {calls:?}");
+        assert!(
+            calls[0].starts_with("create ") && calls[1].starts_with("delete "),
+            "{why}: {calls:?}"
+        );
+        assert_eq!(
+            calls[0]["create ".len()..],
+            calls[1]["delete ".len()..],
+            "{why}: {calls:?}"
+        );
+    };
+
     let home = Home::new(WITH_KEY);
-    let other = home.folder().join("other.yaml");
-    std::fs::write(&other, WITH_KEY).expect("the other file");
     let plan = plan_a(&home);
-    std::fs::remove_file(&home.config).expect("moved away");
-    std::os::unix::fs::symlink(&other, &home.config).expect("retargeted");
+    std::fs::remove_file(&home.config).expect("the config deleted under the plan");
     assert!(
         plan.apply_with(home.store(4096)).is_err(),
-        "the path no longer names the config"
+        "may_write refuses"
     );
-    let calls = home.calls();
-    assert_eq!(calls.len(), 2, "{calls:?}");
+    removed(&home, "a deleted config");
+
+    let home = Home::new(WITH_KEY);
+    let before = home.text();
+    let plan = plan_a(&home);
+    let mode = std::fs::metadata(home.folder())
+        .expect("meta")
+        .permissions();
+    std::fs::set_permissions(home.folder(), std::fs::Permissions::from_mode(0o555))
+        .expect("read-only");
+    let failed = plan.apply_with(home.store(4096));
+    std::fs::set_permissions(home.folder(), mode).expect("writable again");
     assert!(
-        calls[0].starts_with("create ") && calls[1].starts_with("delete "),
-        "{calls:?}"
+        failed.is_err(),
+        "the write itself fails in a read-only folder"
     );
-    assert_eq!(
-        calls[0]["create ".len()..],
-        calls[1]["delete ".len()..],
-        "{calls:?}"
-    );
+    removed(&home, "a failed write");
+    assert_eq!(home.text(), before, "the config is unchanged");
 }
 
 /// A discovered stdio server named `name` with one env pair.
@@ -258,13 +333,17 @@ fn d14_an_unwind_keeps_the_entries() {
     }));
     assert!(unwound.is_err(), "the seam panics after the entries exist");
     let calls = home.calls();
+    let created: Vec<&String> = calls
+        .iter()
+        .filter(|call| call.starts_with("create "))
+        .collect();
     assert!(
-        calls.iter().any(|call| call.starts_with("create ")),
-        "{calls:?}"
+        !created.is_empty(),
+        "entries were created before the unwind: {calls:?}"
     );
     assert!(
-        calls.iter().all(|call| !call.starts_with("delete ")),
-        "an unwind deletes nothing: {calls:?}"
+        created.iter().all(|call| home.holds(call)),
+        "each entry still exists after the unwind (a saved file may name it): {calls:?}"
     );
 }
 
@@ -274,8 +353,8 @@ fn d14_an_unwind_keeps_the_entries() {
 fn d15_a_literal_left_in_its_planned_field_is_refused() {
     let both = format!("{WITH_KEY}  b:\n    command: echo b\n    env:\n      NOTE: {LITERAL}\n");
     let home = Home::new(&both);
-    let before = home.text();
-    let skipping = crate::config_persistence::plan::plan_skipping_substitution(
+    let folder = home.snapshot();
+    let skipping = crate::config_persistence::plan_skipping_substitution(
         &home.config,
         CommentLoss::Refuse,
         |config: &mut Config| plan_backend_literals(config, &["a"], &[]),
@@ -289,7 +368,11 @@ fn d15_a_literal_left_in_its_planned_field_is_refused() {
         refused,
         "Not saved: a value bound for the secret store is still in the config"
     );
-    assert_eq!(home.text(), before, "nothing is written");
+    assert_eq!(
+        home.snapshot(),
+        folder,
+        "no file in the config folder is written"
+    );
 
     let kept = plan_a(&home).apply_with(home.store(4096)).expect("applied");
     assert_eq!(kept.stored.len(), 1, "{kept:?}");

@@ -85,7 +85,10 @@ impl ConfigPlan {
         self,
         open: impl FnOnce() -> Result<crate::cli_support::Opened, String>,
     ) -> Result<Applied, String> {
-        self.apply_with(open)
+        // Red stage: the stub step creates nothing, then the seam unwinds, so D14 fails on its entries-survive
+        // assertion. The green panics inside apply, after the entries exist and before the write.
+        let _ = self.apply_with(open);
+        panic!("the seam unwinds after the entries exist, before the write");
     }
 }
 
