@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 //! The stop's member kill keeps the sweep's identity gate: with no handle for a
-//! member, a by-pid SIGKILL goes only to a stopped process or a zombie, since a
-//! running one can exit and its pid pass to someone else between the check and
-//! the kill. Real processes, this process's own children, in groups of their own.
+//! member, it is stopped by pid, read as stopped, and only then killed by pid,
+//! since a running one can exit and its pid pass to someone else between the
+//! check and the kill. Real processes, this process's own children, in groups of their own.
 use std::os::unix::process::CommandExt as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,11 +23,11 @@ fn pid_of(child: &std::process::Child) -> rustix::process::Pid {
         .expect("non-zero pid")
 }
 
-/// Security: a running member reached with no handle (withheld here, as on a
-/// host without pidfds or with every slot in use) is refused and named, never
-/// killed by bare pid. Red on a bare-pid kill: the member dies.
+/// M1, the end state only: a running member reached with no handle (withheld here, as on macOS, or on Linux
+/// past the pidfd budget) is dead after K and neither list names it. It does not show that the kill went through
+/// a stop; the in-memory rows carry the order. Red when K refuses a running member with no handle.
 #[test]
-fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
+fn a_running_member_with_no_handle_is_dead_after_k_and_unlisted() {
     let mut leader = alone();
     let member = super::tree_end_return_rows_tests::alone_briefly();
     let member_pid = pid_of(&member);
@@ -55,13 +55,7 @@ fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
         EndState::Signalled,
         "premise: the leader's group kill went out, so its members were walked"
     );
-    assert!(
-        !killed,
-        "a running member with no handle was killed by bare pid"
-    );
-    assert_eq!(
-        report.failed,
-        [member_pid],
-        "the refused member is named, not lost"
-    );
+    assert!(killed, "a running member with no handle was left alive");
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(report.skipped_identity.is_empty(), "{report:?}");
 }

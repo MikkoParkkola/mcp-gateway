@@ -349,3 +349,68 @@ fn r_k_hurried_k_marks_a_tree_it_kills_too_soon_after_its_sigterm() {
     );
     assert_eq!(raws(&report.hurried), [7001]);
 }
+
+/// A tree in `state` whose members are `pids` (start time = pid).
+fn end_with(n: i32, state: EndState, pids: &[i32]) -> Arc<Mutex<TreeEnd>> {
+    let tree = end(n, state);
+    tree.lock().expect("lock").members = pids
+        .iter()
+        .map(|&p| Member {
+            pid: pid(p),
+            start_time: u64::try_from(p).expect("positive"),
+        })
+        .collect();
+    tree
+}
+
+/// F5a: a tree already Signalled before K ran (its sweep may have left survivors) gets no second group kill, but
+/// its members are still walked, and one K kills is in neither list. Red when K skips every tree not Pending.
+#[test]
+fn f5a_k_walks_the_members_of_a_tree_signalled_before_it() {
+    let fake = Fake::new();
+    let ends = [end_with(8001, EndState::Signalled, &[8101])];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(
+        fake.calls(),
+        [Call::Member(8101)],
+        "the surviving member of a signalled tree was not walked"
+    );
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(report.skipped_identity.is_empty(), "{report:?}");
+    assert!(
+        report.signalled.is_empty(),
+        "no second group kill: {report:?}"
+    );
+}
+
+/// F5b: the members of a tree K signals now are walked before those of a tree found already Signalled, whatever
+/// the order of publication; with time for two members only, `unvisited` names exactly the other tree's two.
+/// Red when the members are walked in the order the trees were met.
+#[test]
+fn f5b_members_of_trees_k_signals_come_before_those_signalled_earlier() {
+    let mut fake = Fake::new();
+    // limit-under-test (injected-clock): the fake clock advances by this per member, no real wait
+    fake.gate_cost = Duration::from_secs(1);
+    let ends = [
+        end_with(8201, EndState::Signalled, &[8211, 8212]),
+        end_with(8202, EndState::Pending, &[8221, 8222]),
+    ];
+    let deadline = fake.clock.get() + Duration::from_millis(1500);
+    let report = kill_at_return(&ends, &fake, deadline);
+    assert_eq!(
+        fake.calls(),
+        [Call::Group(8202), Call::Member(8221), Call::Member(8222)],
+        "a member of the tree signalled earlier went first"
+    );
+    assert_eq!(raws(&report.unvisited), [8211, 8212]);
+}
+
+/// F5c: a Reaped tree's members get nothing at all. Red when K walks the members of a reaped tree.
+#[test]
+fn f5c_k_never_touches_the_members_of_a_reaped_tree() {
+    let fake = Fake::new();
+    let ends = [end_with(8301, EndState::Reaped, &[8311, 8312])];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    assert_eq!(report, Report::default());
+}

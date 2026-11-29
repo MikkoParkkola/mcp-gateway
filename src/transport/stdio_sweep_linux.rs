@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
 
 use super::{
-    Gate, Handle, Identity, Listing, ProcState, ProcessTable, Rescue, Sig, SignalError, by_pid_gate,
-    is_stray_stop,
+    Gate, Handle, Identity, Listing, ProcState, ProcessTable, Rescue, Sig, SignalError,
+    by_pid_gate, is_stray_stop,
 };
 
 #[path = "stdio_sweep_linux_pinned.rs"]
