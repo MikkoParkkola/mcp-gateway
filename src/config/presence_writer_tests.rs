@@ -190,9 +190,10 @@ fn w10_an_environment_only_feature_survives_a_rewrite() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
     let vars = scratch.path().join("vars.env");
     let store = scratch.path().join("events");
+    // Quoted so a Windows path's backslashes are not read as escapes.
     write_owner_only(
         &vars,
-        format!("MCP_GATEWAY_EVENTS__STORE_DIR={}\n", store.display()),
+        format!("MCP_GATEWAY_EVENTS__STORE_DIR='{}'\n", store.display()),
     )
     .expect("vars");
     let body = format!("env_files:\n  - \"{}\"\n", quoted_path(&vars));

@@ -69,14 +69,24 @@ fn events_configured_by_a_store_alone_are_wired() {
     let yaml = format!("events:\n  store_dir: \"{store}\"\n");
     crate::gateway::test_helpers::write_owner_only(&file, &yaml).expect("the config file");
     let config = Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
-    // Starting the events service spawns its tasks, so the install runs on a runtime this test owns.
+    // Starting the events service spawns its tasks, so the install runs on a runtime this test owns. As in t30, the
+    // hub and the webhook registry hold each other, so the loop is broken before the runtime goes, and the store's
+    // directory must go with it.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("runtime");
-    let wired = runtime.block_on(async { install_from(&config, dir).0.events().is_some() });
+    let (wired, path) = runtime.block_on(async {
+        let (meta, registry, store, dir, webhooks) = install_from(&config, dir);
+        let wired = meta.events().is_some();
+        let path = dir.path().to_path_buf();
+        webhooks.write().clear_events();
+        drop((meta, registry, store, dir, webhooks));
+        (wired, path)
+    });
     drop(runtime);
     assert!(wired, "a store alone should run events: {yaml}");
+    assert!(!path.exists(), "the store directory outlived its owners");
 }
 
 fn marks(store: &CounterStore) -> Vec<(MarkerKind, Option<String>)> {
