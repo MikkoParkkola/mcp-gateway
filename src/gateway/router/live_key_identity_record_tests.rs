@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 
+use super::live_key_authz_tests::FIXTURE_SETTINGS;
 use super::ui_tool_call_tests::{
     ADMIN, Fx, fixture, install_slow_gated, invoke, post_mcp, records, sent,
 };
@@ -134,12 +135,25 @@ const ROTATED: &str = "k-admin-rotated";
 fn rotated_yaml(name: &str) -> String {
     let spec = |secret: &str| crate::config::api_key_digest_spec(secret.as_bytes());
     format!(
-        "auth:\n  enabled: true\n  api_keys:\n    - name: {name}\n      key_sha256: \"{}\"\n      \
+        "{FIXTURE_SETTINGS}auth:\n  enabled: true\n  api_keys:\n    - name: {name}\n      key_sha256: \"{}\"\n      \
          previous_key_sha256: \"{}\"\n      previous_expires_at: \"2099-01-01T00:00:00Z\"\n      \
          backends: [\"*\"]\n      admin: true\n",
         spec(ROTATED),
         spec(ADMIN)
     )
+}
+
+/// [`call_whos_as`] for a call that must reach the backend: a refused call
+/// writes records too, so a row judging them proves nothing about a call.
+async fn reaching_whos(fx: &Fx, key: &str) -> Vec<Value> {
+    let before = sent(fx);
+    let whos = call_whos_as(fx, key).await;
+    assert_eq!(
+        sent(fx),
+        before + 1,
+        "premise: the call reached the backend"
+    );
+    whos
 }
 
 /// W3 (ROTATE.2): inside a rotation's grace, a call made with the old secret
@@ -150,13 +164,13 @@ async fn w3_a_call_with_the_old_secret_in_the_grace_is_flagged() {
     let fx = fixture().await;
     let dir = crate::test_dir_keep::kept_tempdir();
     reload(&fx, dir.path(), rotated_yaml(ADMIN)).await;
-    for who in call_whos_as(&fx, ADMIN).await {
+    for who in reaching_whos(&fx, ADMIN).await {
         assert_eq!(
             who["previous_secret"], true,
             "the old secret's call is not flagged: {who}"
         );
     }
-    for who in call_whos_as(&fx, ROTATED).await {
+    for who in reaching_whos(&fx, ROTATED).await {
         assert!(
             who.get("previous_secret").is_none(),
             "the new secret's call is flagged: {who}"
@@ -181,7 +195,7 @@ fn l1_the_old_secret_line_names_only_the_key() {
             let fx = fixture().await;
             let dir = crate::test_dir_keep::kept_tempdir();
             reload(&fx, dir.path(), rotated_yaml("l1-ops")).await;
-            let _ = call_whos_as(&fx, ADMIN).await;
+            let _ = reaching_whos(&fx, ADMIN).await;
         });
     });
     let sentence = "API key authenticated with its previous secret";
@@ -226,7 +240,7 @@ async fn w3b_the_flag_is_the_calls_own_match() {
     let first_record = records(&fx).len();
     let calls_before = sent(&fx);
     let dropped = format!(
-        "auth:\n  enabled: true\n  api_keys:\n    - name: {ADMIN}\n      key_sha256: \"{}\"\n      \
+        "{FIXTURE_SETTINGS}auth:\n  enabled: true\n  api_keys:\n    - name: {ADMIN}\n      key_sha256: \"{}\"\n      \
          backends: [\"*\"]\n      admin: true\n",
         crate::config::api_key_digest_spec(ROTATED.as_bytes())
     );
