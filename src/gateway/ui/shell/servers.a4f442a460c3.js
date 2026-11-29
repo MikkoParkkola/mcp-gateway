@@ -9,9 +9,9 @@
 // events that arrive during a read ask for one more read after it. The
 // listener goes away at the first event after the screen has left the page
 // (the shell gives a screen no leave hook). Gateway strings go in as text.
-import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.509e3442f83e.js';
+import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.52a3a7584ac3.js';
 import { serverPath, addressable } from '/ui/assets/server-paths.15a075bb0cb1.js';
-import { leave, statusTab as serverStatus, actionsTab as serverActions, settingsTab as serverSettings } from '/ui/assets/server-page.ef547f8f43d2.js';
+import { leave, statusTab as serverStatus, actionsTab as serverActions, settingsTab as serverSettings } from '/ui/assets/server-page.61cb2bb1a232.js';
 
 /** Registry category to group label; a server with no labelled category goes under Other. */
 export const GROUP_LABELS = {

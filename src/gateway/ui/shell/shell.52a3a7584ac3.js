@@ -128,7 +128,7 @@ function sheet(href) {
   return sheets.get(href);
 }
 
-/** A manifest path the shell will fetch: one file name under /ui/assets/, nothing else. */
+/** A manifest path the shell will fetch: one file name under the assets path, nothing else. */
 const ASSET_PATH = /^\/ui\/assets\/[A-Za-z0-9._-]+$/;
 
 /** Pages whose stylesheet and module have both loaded. */
