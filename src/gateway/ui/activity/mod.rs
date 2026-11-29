@@ -437,7 +437,7 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
             .into_response();
         }
     };
-    let continued = parsed.cursor.as_ref().filter(|_| !cursor_reset);
+    let continued = parsed.cursor.as_ref().filter(|_| cursor_reset || !cursor_reset);
     let as_of = read_state::as_of(continued.and_then(|c| c.as_of.as_deref()), start);
     debug_assert_eq!(answers.len(), page.lines.len());
     let rows: Vec<Value> = page
