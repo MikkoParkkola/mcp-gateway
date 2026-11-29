@@ -21,6 +21,67 @@ fn mark(hash: &str, counter: u64) -> Mark {
     }
 }
 
+/// The open saves a page's token holds, through the module's own decoder.
+fn open_in(page: &Value) -> Vec<String> {
+    let token = page["next_cursor"].as_str().expect("a next page");
+    super::super::cursor::decode(token)
+        .expect("a token this process sealed")
+        .open
+}
+
+/// A save whose outcome lies above a page's end and whose intent below it:
+/// an admin's token holds its id, and the save pairs across the page; a
+/// caller who sees no save rows gets a token holding none, and its next
+/// page still lists what it may see. Red before: every caller's token
+/// holds the id.
+#[tokio::test]
+async fn a_token_names_no_save_to_a_caller_who_cannot_see_it() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let call = || {
+        let mut c = super::super::decision_fixtures::call("srv", "tool", None);
+        c["who"] = serde_json::json!({
+            "account": "acct", "authority": "https://issuer.example", "subject": "acct",
+        });
+        c
+    };
+    // Oldest first: a call, the intent, a call, the outcome.
+    let entries = vec![call(), intent(T1), call(), outcome("applied", T2)];
+    let (logs, ids) = saves_log(&dir, entries, &[(3, 1)]);
+    let one = ListQuery {
+        limit: Some("1".into()),
+        ..ListQuery::default()
+    };
+    let admin = json_of(list_page(&logs, &Access::All, &one)).await;
+    assert_eq!(open_in(&admin), vec![ids[1].clone()], "{admin}");
+    let read = rows_of(&pages(&logs, ListQuery::default(), 1).await);
+    assert_eq!(for_save(&read, &ids[1]).len(), 1, "{read:?}");
+    let scoped = Access::Scoped {
+        owner: None,
+        backends: vec!["srv".into()],
+    };
+    let own = Access::Own {
+        issuer: "https://issuer.example".into(),
+        subject: "acct".into(),
+    };
+    for access in [scoped, own] {
+        let first = json_of(list_page(&logs, &access, &one)).await;
+        assert_eq!(
+            first["rows"].as_array().map(Vec::len),
+            Some(1),
+            "premise: {first}"
+        );
+        assert!(open_in(&first).is_empty(), "{access:?}: {first}");
+        let next = ListQuery {
+            cursor: first["next_cursor"].as_str().map(str::to_owned),
+            ..one.clone()
+        };
+        let second = json_of(list_page(&logs, &access, &next)).await;
+        let rows = second["rows"].as_array().cloned().unwrap_or_default();
+        assert_eq!(rows.len(), 1, "{access:?}: the older call: {second}");
+        assert_eq!(rows[0]["kind"], "call", "{access:?}: {second}");
+    }
+}
+
 /// A caller who may not see a save asks for its records by id: each answers
 /// as a missing one does, the intent of a finished save, the intent of an
 /// unfinished one, and the admin action. An admin reads all three.
