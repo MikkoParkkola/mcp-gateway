@@ -202,13 +202,13 @@ impl AppliedInputs {
     }
 }
 
-impl<V: AsRef<[u8]>> fmt::Debug for ConsumedInput<V> {
+impl<V> fmt::Debug for ConsumedInput<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConsumedInput")
             .field("source", &self.source)
             .field("name", &self.name)
-            .field("value_len", &self.value.expose_bytes().len())
-            .finish()
+            // The value is never shown, its length neither.
+            .finish_non_exhaustive()
     }
 }
 
