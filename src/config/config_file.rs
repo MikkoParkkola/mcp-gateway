@@ -186,7 +186,7 @@ impl super::Config {
             env_files: chosen.env_files,
             ..Self::default()
         }
-        .overlay_with(super::Tolerance::Fail)?;
+        .overlay_with(super::Tolerance::Warn)?; // MUTANT: the proof's tree reads env files tolerantly
         Ok(Self::figment(file.as_ref(), &overlay))
     }
 }
