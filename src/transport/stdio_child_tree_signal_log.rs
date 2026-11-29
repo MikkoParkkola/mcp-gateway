@@ -55,6 +55,7 @@ pub(crate) fn arm(pid: Pid) {
     log().insert(raw, Vec::new());
     kills_at().remove(&raw);
     terms_at().remove(&raw);
+    return_kills().remove(&raw);
     forget_injection(pid);
     // Read while the leader runs: macOS refuses getpgid once it is exiting.
     if rustix::process::getpgid(Some(pid)) == Ok(pid) {
@@ -121,6 +122,29 @@ fn terms_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, 
 /// When the armed `pid`'s first SIGTERM was recorded, if one was.
 pub(crate) fn term_recorded_at(pid: Pid) -> Option<std::time::Instant> {
     terms_at().get(&pid.as_raw_nonzero().get()).copied()
+}
+
+/// Armed pids whose group kill the stop's return sent (K or its final pass),
+/// beside the record, so a row can tell that sender from the reaper's.
+static RETURN_KILLS: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn return_kills() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<i32>> {
+    RETURN_KILLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The stop's return sent `pid`'s group kill: noted when a row armed `pid`.
+pub(crate) fn record_return_kill(pid: Pid) {
+    if log().contains_key(&pid.as_raw_nonzero().get()) {
+        return_kills().insert(pid.as_raw_nonzero().get());
+    }
+}
+
+/// Whether the stop's return sent the armed `pid`'s group kill.
+pub(crate) fn killed_by_return(pid: Pid) -> bool {
+    return_kills().contains(&pid.as_raw_nonzero().get())
 }
 
 fn kills_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>

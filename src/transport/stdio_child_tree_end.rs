@@ -51,6 +51,12 @@ impl ChildTree {
         self.kill_first
     }
 
+    /// Test-only: the leader's pid, as the seams key it.
+    #[cfg(test)]
+    pub(in crate::transport::stdio) fn leader_for_test(&self) -> Option<rustix::process::Pid> {
+        self.pid
+    }
+
     /// The ending's lock, a poisoned one included: an ending is plain data.
     fn locked(end: &Mutex<TreeEnd>) -> std::sync::MutexGuard<'_, TreeEnd> {
         end.lock().unwrap_or_else(PoisonError::into_inner)
@@ -102,6 +108,11 @@ impl ChildTree {
         let mut end = Self::locked(&end);
         match end.state {
             EndState::Pending => {
+                #[cfg(test)]
+                super::super::tree_end::seam::here(
+                    super::super::tree_end::seam::At::StartKillBeforeSend,
+                    self.pid,
+                );
                 self.send_group_signal();
                 if self.signals_closed {
                     end.state = EndState::Signalled;
@@ -116,6 +127,13 @@ impl ChildTree {
     pub(super) fn reap_under_end(&mut self) -> Option<ExitStatus> {
         let end = self.end.clone();
         let mut end = end.as_deref().map(Self::locked);
+        #[cfg(test)]
+        if end.is_some() {
+            super::super::tree_end::seam::here(
+                super::super::tree_end::seam::At::BeforeReap,
+                self.pid,
+            );
+        }
         let status =
             native_child(&mut *self.wrapper).and_then(|child| child.try_wait().ok().flatten());
         if status.is_some()

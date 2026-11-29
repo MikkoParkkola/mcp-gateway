@@ -401,10 +401,13 @@ impl ChildTree {
     /// stretches any reading. The time it took is charged to the stop's plan.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn sweep_snapshot(&mut self, limit: std::time::Duration) {
-        // A row may stage a slow snapshot.
+        // A row may stage a slow snapshot, or park a handover inside it.
         #[cfg(test)]
-        if let Some(cost) = self.snapshot_cost_for_test {
-            std::thread::sleep(cost);
+        {
+            if let Some(cost) = self.snapshot_cost_for_test {
+                std::thread::sleep(cost);
+            }
+            super::tree_end::seam::here(super::tree_end::seam::At::InSnapshot, self.pid);
         }
         if self.sweep.is_none()
             && !self.signals_closed

@@ -321,6 +321,11 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     // its waits here; its caller waits for the reap. The reaper takes the
     // rest of the order.
     let more = step(&mut job);
+    #[cfg(all(test, unix))]
+    super::tree_end::seam::here(
+        super::tree_end::seam::At::BeforeInflightDrop,
+        job.tree.leader_for_test(),
+    );
     #[cfg(unix)]
     job.tree.first_step_ran();
     if !more {
@@ -531,6 +536,18 @@ impl super::StdioTransport {
     /// it) has nothing to publish to.
     #[cfg(unix)]
     fn publish_tree(&self) {
+        // A row may park a handover before it publishes; never under the
+        // slot's lock, which the stop's own retire takes.
+        #[cfg(test)]
+        {
+            let pid = self
+                .child
+                .lock()
+                .tree
+                .as_ref()
+                .and_then(ChildTree::leader_for_test);
+            super::tree_end::seam::here(super::tree_end::seam::At::BeforePublish, pid);
+        }
         if let Some(deadline) = self.stop_deadline.get()
             && let Some(tree) = self.child.lock().tree.as_mut()
         {
