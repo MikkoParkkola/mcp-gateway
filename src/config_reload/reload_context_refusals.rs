@@ -7,7 +7,8 @@
 use crate::config::Config;
 use crate::config_reload::{ConfigPatch, POSTURE_REFUSED_PREFIX};
 
-use super::{EvaluatedReload, ReloadContext};
+use super::{EvaluatedReload, ReloadContext, ReloadRefusal, ReloadRefusalKind, nothing_published};
+use crate::config_reload::first_key;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BeforeApplyKind {
@@ -175,6 +176,32 @@ impl ReloadContext {
 }
 
 #[cfg(tp3)]
+/// A reload's refusal for the first-key question's answer: a clean first key is
+/// a status change naming its keys; a faulty one is refused by its own fault.
+pub(super) fn first_key_refusal(answer: first_key::Waiting) -> ReloadRefusal {
+    let (kind, text, waiting) = match answer {
+        first_key::Waiting::No => {
+            // invariant: check_before_apply returns FirstKey only for a Yes or Faulty answer.
+            unreachable!("check_before_apply hands back only a Yes or Faulty answer")
+        }
+        first_key::Waiting::Yes { keys, .. } => (
+            ReloadRefusalKind::StatusChange,
+            first_key::held_refusal(&keys),
+            keys,
+        ),
+        first_key::Waiting::Faulty { reason, .. } => (
+            ReloadRefusalKind::Faulty,
+            nothing_published(&reason),
+            Vec::new(),
+        ),
+    };
+    ReloadRefusal {
+        kind,
+        text,
+        waiting,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

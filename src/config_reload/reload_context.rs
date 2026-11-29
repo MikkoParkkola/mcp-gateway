@@ -40,7 +40,7 @@ pub(super) use evaluate::IMPLICIT_STARTUP_ENV_KEYS;
 use evaluate::nothing_published;
 pub(super) use evaluate::{EvaluatedReload, changed_startup_env_keys, load_config_patch};
 use lock_api::{ReloadRefusal, ReloadRefusalKind};
-use refusals::BeforeApplyKind;
+use refusals::{BeforeApplyKind, first_key_refusal};
 
 // ============================================================================
 // ReloadContext — imperative reload handle for the meta-tool
@@ -520,7 +520,7 @@ impl ReloadContext {
 
     async fn reload_transaction(
         &self,
-        path: &std::path::Path,
+        config_file: &std::path::Path,
         source: Source,
         slot: &mut crate::config_reload::history::RecordSlot,
         judged: &mut Option<super::live_config::FirstKeyWait>,
@@ -528,7 +528,7 @@ impl ReloadContext {
     ) -> std::result::Result<ReloadOutcome, ReloadRefusal> {
         #[cfg(test)]
         super::reload_pause::pause_here(&self.config_path).await;
-        let evaluated = self.load_off_worker(path.to_path_buf()).await?;
+        let evaluated = self.load_off_worker(config_file.to_path_buf()).await?;
         *judged = self.wait_judged_on(&evaluated.config);
         // Measured against the overlay startup captured, so a requirement stays
         // reported on every reload until the process actually restarts.
@@ -642,7 +642,7 @@ pub(super) enum Checked {
 impl ReloadContext {
     /// The refusals a reload answers before it applies anything, and the generation
     /// build, in one order: posture, restart-only, the marking step, the empty-patch
-    /// return, before_apply, the first-key question, prepare. The reload and the config
+    /// return, `before_apply`, the first-key question, prepare. The reload and the config
     /// writer's check before any write both call it, so neither keeps a copy.
     pub(super) fn check_before_apply(
         &self,
@@ -730,31 +730,6 @@ impl ReloadContext {
             keys,
             start_refusal: crate::gateway::next_start_refusal(file),
         })
-    }
-}
-
-/// A reload's refusal for the first-key question's answer: a clean first key is
-/// a status change naming its keys; a faulty one is refused by its own fault.
-fn first_key_refusal(answer: super::first_key::Waiting) -> ReloadRefusal {
-    let (kind, text, waiting) = match answer {
-        super::first_key::Waiting::No => {
-            unreachable!("check_before_apply hands back only a Yes or Faulty answer")
-        }
-        super::first_key::Waiting::Yes { keys, .. } => (
-            ReloadRefusalKind::StatusChange,
-            super::first_key::held_refusal(&keys),
-            keys,
-        ),
-        super::first_key::Waiting::Faulty { reason, .. } => (
-            ReloadRefusalKind::Faulty,
-            nothing_published(&reason),
-            Vec::new(),
-        ),
-    };
-    ReloadRefusal {
-        kind,
-        text,
-        waiting,
     }
 }
 

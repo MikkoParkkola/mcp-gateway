@@ -154,11 +154,8 @@ impl ReloadContext {
             Waiting::Faulty { reason, .. } => return Err(invalid(reason)),
             Waiting::No | Waiting::Yes { .. } => {}
         }
-        // Held: the question already built its key table and judged its start.
-        if held {
-            return Ok(());
-        }
-        // A Yes that is not held was answered by the decision above; `No` never comes here.
+        // Held: the question already built its key table and judged its start. A Yes that
+        // is not held was answered by the decision above; `No` never comes here.
         Ok(())
     }
 
