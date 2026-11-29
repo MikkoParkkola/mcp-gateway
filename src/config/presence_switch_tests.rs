@@ -89,10 +89,16 @@ impl Feature {
     }
 }
 
+/// `path` as the text of a double-quoted YAML scalar: the rows quote their paths, and a Windows path's
+/// backslashes would otherwise read as escapes (`\U` wants hex digits).
+pub(super) fn quoted_path(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\\', "\\\\")
+}
+
 /// Loads `yaml` (with `{dir}` replaced by a scratch directory) through the real loader.
 fn load(yaml: &str) -> Config {
     let scratch = tempfile::tempdir().expect("a scratch dir");
-    let text = yaml.replace("{dir}", &scratch.path().display().to_string());
+    let text = yaml.replace("{dir}", &quoted_path(scratch.path()));
     let file = scratch.path().join("gateway.yaml");
     write_owner_only(&file, &text).expect("the config file");
     Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}\n{text}"))
@@ -108,8 +114,8 @@ fn load_with_vars(yaml: &str, vars: &str) -> Config {
     write_owner_only(&env_file, vars.replace("{dir}", &dir)).expect("the env file");
     let text = format!(
         "env_files:\n  - \"{}\"\n{}",
-        env_file.display(),
-        yaml.replace("{dir}", &dir)
+        quoted_path(&env_file),
+        yaml.replace("{dir}", &quoted_path(scratch.path()))
     );
     let file = scratch.path().join("gateway.yaml");
     write_owner_only(&file, &text).expect("the config file");

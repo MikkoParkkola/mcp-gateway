@@ -270,7 +270,8 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
     }
     // Presence alone can turn playbooks or events on while every serialised
     // field stays equal, so each is compared beside its switch.
-    let switched: [(&str, fn(&Config) -> String); 2] = [
+    type SectionView = fn(&Config) -> String;
+    let switched: [(&str, SectionView); 2] = [
         ("playbooks", |c| {
             canonical_json(&(c.playbooks.is_enabled(), &c.playbooks))
         }),

@@ -64,14 +64,19 @@ fn events_configured_by_a_store_alone_are_wired() {
     let dir = crate::test_dir_keep::kept_tempdir();
     let files = tempfile::tempdir().expect("a config dir");
     let file = files.path().join("gateway.yaml");
-    let yaml = format!("events:\n  store_dir: \"{}\"\n", dir.path().display());
+    // Backslashes escaped: a Windows path inside a double-quoted YAML scalar would read as escapes.
+    let store = dir.path().display().to_string().replace('\\', "\\\\");
+    let yaml = format!("events:\n  store_dir: \"{store}\"\n");
     crate::gateway::test_helpers::write_owner_only(&file, &yaml).expect("the config file");
     let config = Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
-    let (meta, ..) = install_from(&config, dir);
-    assert!(
-        meta.events().is_some(),
-        "a store alone should run events: {yaml}"
-    );
+    // Starting the events service spawns its tasks, so the install runs on a runtime this test owns.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let wired = runtime.block_on(async { install_from(&config, dir).0.events().is_some() });
+    drop(runtime);
+    assert!(wired, "a store alone should run events: {yaml}");
 }
 
 fn marks(store: &CounterStore) -> Vec<(MarkerKind, Option<String>)> {

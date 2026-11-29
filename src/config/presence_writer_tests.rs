@@ -6,6 +6,7 @@
 //! cannot express it and the serialising fallback writes the file; the
 //! comment it drops proves which writer ran.
 
+use super::presence_switch_tests::quoted_path;
 use crate::config_persistence::{CommentLoss, edit_config};
 use crate::gateway::test_helpers::write_owner_only;
 
@@ -43,7 +44,14 @@ fn rewrite(body: &str, edit: impl FnOnce(&mut Config, &str)) -> After {
     let scratch = tempfile::tempdir().expect("a scratch dir");
     let dir = scratch.path().display().to_string();
     let file = scratch.path().join("gateway.yaml");
-    write_owner_only(&file, format!("{COMMENT}{}", body.replace("{dir}", &dir))).expect("file");
+    write_owner_only(
+        &file,
+        format!(
+            "{COMMENT}{}",
+            body.replace("{dir}", &quoted_path(scratch.path()))
+        ),
+    )
+    .expect("file");
     edit_config(&file, CommentLoss::Rewrite, |config| {
         edit(config, &dir);
         Ok(())
@@ -187,7 +195,7 @@ fn w10_an_environment_only_feature_survives_a_rewrite() {
         format!("MCP_GATEWAY_EVENTS__STORE_DIR={}\n", store.display()),
     )
     .expect("vars");
-    let body = format!("env_files:\n  - \"{}\"\n", vars.display());
+    let body = format!("env_files:\n  - \"{}\"\n", quoted_path(&vars));
     let after = rewrite(&body, new_port);
     assert_eq!(after.written_switch(&["events"]), None, "{}", after.text);
     assert!(
@@ -214,7 +222,7 @@ fn w12_a_first_write_of_a_missing_file_switches_nothing_on() {
 #[test]
 fn w5_the_splice_proof_holds_on_a_presence_on_file() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
-    let dir = scratch.path().display().to_string();
+    let dir = quoted_path(scratch.path());
     let file = scratch.path().join("gateway.yaml");
     let body = format!(
         "{COMMENT}events:\n  store_dir: \"{dir}/events\"\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n"
