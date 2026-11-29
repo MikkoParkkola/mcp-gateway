@@ -6,7 +6,7 @@
 #![cfg(target_os = "linux")]
 #![allow(dead_code, reason = "each test crate uses part of this helper")]
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -55,19 +55,8 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
         .stderr(Stdio::from(follower));
     let mut child = command.spawn().expect("start the child on the terminal");
     drop(command); // the follower copies held by the command go, so the leader reaches its end with the child
-    let mut reader = leader.try_clone().expect("leader for reading");
-    let (sent, screen) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            match reader.read(&mut chunk) {
-                Ok(0) | Err(_) => break, // end of output: EOF, or EIO once the follower is closed
-                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-            }
-        }
-        let _ = sent.send(String::from_utf8_lossy(&bytes).into_owned());
-    });
+    let reader = leader.try_clone().expect("leader for reading");
+    let screen = crate::stream::start(reader, follower_closed);
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll the child") {
@@ -77,20 +66,28 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
             let _ = child.kill();
             let _ = child.wait();
             drop(leader);
-            let shown = screen
-                .recv_timeout(Duration::from_secs(1))
-                .unwrap_or_default();
+            let shown = screen.shown(Instant::now() + Duration::from_secs(1));
             panic!("the child ran past {DEADLINE:?} on the terminal; it showed:\n{shown}");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     drop(leader);
-    // A reader that never sees the end (a leftover copy of the follower) fails the row instead of hanging the suite.
-    let left = DEADLINE
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_secs(1));
-    let screen = screen
-        .recv_timeout(left)
-        .expect("the terminal's output ended within the deadline");
-    Ran { status, screen }
+    // The terminal must end by the deadline too (a leftover follower copy fails the row instead of hanging the
+    // suite), with at least a second after a child that exits right at it.
+    let until = (started + DEADLINE).max(Instant::now() + Duration::from_secs(1));
+    let screen = screen.wait(until).unwrap_or_else(|(why, bytes)| {
+        panic!(
+            "the terminal: {why}; it showed:\n{}",
+            String::from_utf8_lossy(&bytes)
+        )
+    });
+    Ran {
+        status,
+        screen: String::from_utf8_lossy(&screen).into_owned(),
+    }
+}
+
+/// On Linux a terminal leader's read fails with EIO once every follower copy is closed: that is its end of output.
+fn follower_closed(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error())
 }

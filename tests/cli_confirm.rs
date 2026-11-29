@@ -6,8 +6,9 @@
 mod gateway_bin;
 #[path = "common/pty.rs"]
 mod pty;
+#[path = "common/stream.rs"]
+mod stream;
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -48,8 +49,14 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
         .expect("spawn");
     let held = child.stdin.take();
     // Read both pipes while the child runs, so a full pipe cannot stall it until the deadline.
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = stream::start(
+        child.stdout.take().expect("stdout pipe"),
+        stream::no_error_ends,
+    );
+    let stderr = stream::start(
+        child.stderr.take().expect("stderr pipe"),
+        stream::no_error_ends,
+    );
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll") {
@@ -60,28 +67,28 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
             let _ = child.wait();
             panic!(
                 "waited past {LIMIT:?} for an answer off a terminal; stderr:\n{}",
-                String::from_utf8_lossy(&stderr.join().unwrap_or_default())
+                stderr.shown(Instant::now() + Duration::from_secs(1))
             );
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     drop(held);
+    // The pipes must end by the deadline too (a grandchild holding one fails the row), with at least a second after a
+    // child that exits right at it.
+    let until = (started + LIMIT).max(Instant::now() + Duration::from_secs(1));
+    let read = |name: &str, reading: stream::Reading| {
+        reading.wait(until).unwrap_or_else(|(why, bytes)| {
+            panic!(
+                "{name}: {why}; it carried:\n{}",
+                String::from_utf8_lossy(&bytes)
+            )
+        })
+    };
     Output {
         status,
-        stdout: stdout.join().expect("stdout"),
-        stderr: stderr.join().expect("stderr"),
+        stdout: read("stdout", stdout),
+        stderr: read("stderr", stderr),
     }
-}
-
-/// Read `pipe` to its end on a thread.
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    })
 }
 
 /// Run with stdin a pipe held open and never written to (T2a: a read would block, not see the end of input).

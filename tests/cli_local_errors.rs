@@ -18,6 +18,8 @@ mod provenance_fixture;
 mod pty;
 #[path = "cli_local_errors/scenarios.rs"]
 mod scenarios;
+#[path = "common/stream.rs"]
+mod stream;
 
 use std::path::Path;
 use std::process::Output;
