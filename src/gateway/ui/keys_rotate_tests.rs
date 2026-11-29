@@ -30,7 +30,7 @@ pub(super) fn untouched(fx: &Fixture, call: Call) -> Sent {
     sent
 }
 
-fn retry_after(sent: &Sent) -> Option<&str> {
+pub(super) fn retry_after(sent: &Sent) -> Option<&str> {
     sent.headers
         .iter()
         .find(|(header, _)| header.eq_ignore_ascii_case("retry-after"))

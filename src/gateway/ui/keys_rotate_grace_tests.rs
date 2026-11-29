@@ -9,9 +9,11 @@ use serde_json::{Value, json};
 
 use super::keys_create::InjectWriter;
 use super::keys_create_fixture_tests::{
-    Call, Fixture, KNOWN, ROOT, Setup, admin_client, item, spec,
+    Call, Fixture, KNOWN, ROOT, Setup, admin_client, item, single_user_solo, spec,
 };
-use super::keys_rotate_tests::{generation_count, rotation, uncertain_recovery, untouched};
+use super::keys_rotate_tests::{
+    generation_count, retry_after, rotation, uncertain_recovery, untouched,
+};
 use crate::config::ApiKeyConfig;
 use crate::config_reload::{FileRevision, ReplaceOutcome};
 use std::sync::Arc;
@@ -496,4 +498,54 @@ fn p2b_a_reload_held_for_a_restart_is_uncertain() {
         json!({"error": "state_uncertain", "recovery": recovery})
     );
     assert!(!held.body.contains(KNOWN), "{}", held.body);
+}
+
+/// P2b (erratum r2 to frozen :127): a hand-added key that would wait, in a
+/// file a start would refuse though it loads (two replicas under the modern
+/// protocol). The first-key question finds that file faulty, not waiting, so
+/// the route goes on and the writer refuses the candidate: its plain 409,
+/// never the waiting-key answer. The premise is asserted before the request,
+/// so a wrong reading of the loader fails here, not in the answer.
+#[test]
+fn p2b_a_file_a_start_would_refuse_is_the_writers_refusal() {
+    for reason in ["routine", "leaked"] {
+        let fx = Fixture::new(single_user_solo());
+        let late = item("late", "rotate-row-late-value-0123456789", "");
+        let edited = format!("{}{late}server:\n  replicas: 2\n", fx.text());
+        crate::gateway::test_helpers::write_owner_only(fx.path(), &edited).expect("the hand edit");
+        let path = fx.path();
+        let Ok(super::config_file::Gateway::File { config, .. }) =
+            super::config_file::load_gateway(Some(&path))
+        else {
+            panic!("premise: the hand-edited file does not load through the route's read");
+        };
+        let published = fx.live.generation();
+        let overlay = crate::config::EnvOverlay::none();
+        match crate::config_reload::waiting_first_key(
+            fx.live.running(),
+            &published,
+            &config,
+            &overlay,
+        ) {
+            crate::config_reload::Waiting::Faulty { cause, .. } => {
+                assert_eq!(
+                    format!("{cause:?}"),
+                    "Start",
+                    "premise: faulty for another cause"
+                );
+            }
+            other => panic!("premise: the first-key question did not find it faulty: {other:?}"),
+        }
+        let names = crate::config_reload::waiting_names(&published, &config);
+        assert_eq!(names, ["late"], "premise: the waiting names");
+        let sent = untouched(&fx, because(rotation(&fx, "solo"), reason));
+        let refused = (StatusCode::CONFLICT, json!({"error": "reload_refused"}));
+        assert_eq!((sent.status, sent.json()), refused, "{reason}");
+        assert_eq!(retry_after(&sent), None, "{reason}: {:?}", sent.headers);
+        assert!(
+            !sent.body.contains("waiting_keys"),
+            "{reason}: {}",
+            sent.body
+        );
+    }
 }
