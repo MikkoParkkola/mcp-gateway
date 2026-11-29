@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows T2a and T3a-g. The terminal ones are Linux only, through tests/common/pty.rs.
+//! Rows T1a-c, T2a and T3a-g. The terminal ones are Linux only, through tests/common/pty.rs.
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
@@ -205,7 +205,7 @@ fn t3e_force_is_consent() {
 }
 
 /// T3g: a command whose own flag states consent asks nothing more (here `add --force`; the `validate --fix` and
-/// `import apply --force` legs join at green, from the fixtures their own rows use).
+/// `import apply --force` legs are the next row).
 #[test]
 fn t3g_add_force_asks_nothing() {
     let (dir, config, _) = home();
@@ -225,9 +225,110 @@ fn t3g_add_force_asks_nothing() {
     assert!(!text(&out.stderr).contains("[y/N]"), "no question");
 }
 
+/// A shipped capability the validator reports on; rows copy it so `--fix` never touches the tree.
+const CAPABILITY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/capabilities/automation/agent_search.yaml"
+);
+
+/// A one-operation OpenAPI document `import apply` turns into drafts.
+const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getX","responses":{"200":{"description":"ok"}}}}}}"#;
+
+/// T3g, the other legs: `validate --fix` and `import apply --force` already state consent, so piped they run as
+/// today and ask nothing.
+#[test]
+fn t3g_fix_and_force_legs_ask_nothing() {
+    let dir = tempfile::tempdir().expect("home");
+    let capability = dir.path().join("agent_search.yaml");
+    std::fs::copy(CAPABILITY, &capability).expect("copy capability");
+    let fixed = piped(gateway(
+        dir.path(),
+        &["validate", "--fix", &capability.display().to_string()],
+    ));
+    assert_eq!(
+        fixed.status.code(),
+        Some(0),
+        "validate --fix: {}",
+        text(&fixed.stderr)
+    );
+    assert!(!text(&fixed.stderr).contains("[y/N]"), "no question");
+
+    let source = dir.path().join("api.json");
+    std::fs::write(&source, OPENAPI).expect("openapi");
+    let drafts = dir.path().join("drafts").display().to_string();
+    let source = source.display().to_string();
+    let args = [
+        "import", "apply", "--kind", "openapi", &source, "--output", &drafts, "--force",
+    ];
+    // Twice: the second run overwrites the first one's drafts, which is what --force consents to.
+    for run in ["first", "second"] {
+        let out = piped(gateway(dir.path(), &args));
+        assert!(
+            out.status.success(),
+            "import apply --force, {run} run: {}",
+            text(&out.stderr)
+        );
+        assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+    }
+}
+
+/// T1a: `validate` with stdout piped prints no colour.
+#[test]
+fn t1a_piped_validate_has_no_colour() {
+    let dir = tempfile::tempdir().expect("home");
+    let out = piped(gateway(dir.path(), &["validate", CAPABILITY]));
+    assert!(
+        !out.stdout.contains(&0x1b),
+        "no escape byte on a pipe:\n{}",
+        text(&out.stdout)
+    );
+}
+
 #[cfg(target_os = "linux")]
 mod on_a_terminal {
     use super::*;
+
+    /// `validate` of the shipped capability on a terminal, with `NO_COLOR` set to `no_color` or left unset.
+    fn validate_on_terminal(no_color: Option<&str>) -> pty::Ran {
+        let dir = tempfile::tempdir().expect("home");
+        let mut command = gateway(dir.path(), &["validate", CAPABILITY]);
+        if let Some(value) = no_color {
+            command.env("NO_COLOR", value);
+        }
+        pty::run(command, "")
+    }
+
+    /// T1b: on a terminal, `NO_COLOR=1` turns colour off.
+    #[test]
+    fn t1b_no_color_on_a_terminal_has_no_colour() {
+        let ran = validate_on_terminal(Some("1"));
+        assert!(
+            ran.screen.contains("AX-001"),
+            "the report is shown:\n{}",
+            ran.screen
+        );
+        assert!(
+            !ran.screen.contains('\u{1b}'),
+            "no escape byte:\n{}",
+            ran.screen
+        );
+    }
+
+    /// T1c: on a terminal with `NO_COLOR` unset, the report is coloured.
+    #[test]
+    fn t1c_a_terminal_gets_colour() {
+        let ran = validate_on_terminal(None);
+        assert!(
+            ran.screen.contains("AX-001"),
+            "the report is shown:\n{}",
+            ran.screen
+        );
+        assert!(
+            ran.screen.contains('\u{1b}'),
+            "an escape byte:\n{}",
+            ran.screen
+        );
+    }
 
     fn remove_on_terminal(typed: &str) -> (pty::Ran, PathBuf, tempfile::TempDir) {
         let (dir, config, _) = home();

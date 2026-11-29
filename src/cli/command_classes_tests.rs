@@ -431,7 +431,7 @@ fn cli_reference_matches_the_code() {
         ("4", "not found"),
         ("5", "network"),
         ("6", "gateway"),
-        ("7", "declined (reserved)"),
+        ("7", "declined"),
         ("8", "uncertain outcome"),
         ("130", "interrupted (reserved)"),
     ]

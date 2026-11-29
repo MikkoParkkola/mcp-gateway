@@ -75,7 +75,7 @@ That is it. Your AI clients now talk to the gateway, and the gateway routes to e
 
 > Read https://github.com/MikkoParkkola/mcp-gateway and install mcp-gateway to consolidate all my MCP servers behind one gateway
 
-Your agent will install the binary, run the setup wizard, import your existing MCP servers, and wire itself up. It is written for any agent with terminal access, such as Claude Code, Cursor, Windsurf or Codex; which clients have a recorded 4.0 run is in [Supported clients](docs/CLIENTS.md).
+Your agent will install the binary, run the setup wizard, import your existing MCP servers, and wire itself up. An agent's shell is not a terminal, so it runs the wizard as `mcp-gateway setup wizard --yes --configure-client`, which imports every server found. It is written for any agent with terminal access, such as Claude Code, Cursor, Windsurf or Codex; which clients have a recorded 4.0 run is in [Supported clients](docs/CLIENTS.md).
 
 ## What's new in 4.0
 
