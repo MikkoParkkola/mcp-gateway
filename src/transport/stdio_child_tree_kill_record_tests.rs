@@ -146,9 +146,14 @@ async fn r_silent_end_the_sweeps_kill_of_the_root_is_recorded() {
 async fn r_skip_warn_a_skipped_sigterm_logs_one_warn_line_and_sends_nothing() {
     use super::super::super::reaper::{KILL_RESERVE, MIN_PHASE};
     use super::super::grace::SIGTERM_SKIPPED;
-    let slack = KILL_RESERVE - super::super::REAP_DEADLINE;
+    let slack = KILL_RESERVE
+        .checked_sub(super::super::REAP_DEADLINE)
+        .expect("the kill reserve holds the reap deadline");
+    let last_fit = slack
+        .checked_sub(MIN_PHASE)
+        .expect("the slack holds a minimum phase");
     let (eof, term) = (Duration::from_secs(10), Duration::from_secs(1));
-    for (late, skipped) in [(slack, true), (slack - MIN_PHASE, false)] {
+    for (late, skipped) in [(slack, true), (last_fit, false)] {
         let (_w, t) = started(RUNS, None).await;
         let pid = leader(&t).await;
         signal_log::arm(pid);
