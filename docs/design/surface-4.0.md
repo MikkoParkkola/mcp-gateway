@@ -30,7 +30,7 @@ cannot read is added to the extractor, with a planted-source test, when the code
 |---|---|---|
 | KEEP | A normal user needs it to set up or run the gateway. | Documented in the user reference. |
 | AUTO | The gateway derives or tunes it. Each row names the derivation. | Gone from the reference. Unset, the gateway derives it; a set value stays honoured as a hidden key. |
-| INTERNAL | Crate-private, hidden, a fixed default, or dev/test-only. | Gone from the reference. A config key or variable becomes a hidden key: still read and validated, so nothing an operator set stops applying, and `doctor` lists it when set. A command is hidden from `--help`; a route stays mounted and leaves the reference; a lib item leaves docs.rs. |
+| INTERNAL | Crate-private, hidden, a fixed default, or dev/test-only. | Gone from the reference. A config key or variable becomes a hidden key: still read and validated, so nothing an operator set stops applying, and `doctor` lists it when set. Doctor in a release build stays silent about the debug-only test hooks, which such a build neither reads nor compiles in. A command is hidden from `--help`; a route stays mounted and leaves the reference; a lib item leaves docs.rs. |
 | REMOVE | Dead or redundant. | Refused with a message naming the replacement; `upgrade` deletes it. |
 
 So in 4.0 no config key or variable that a 3.x user set stops applying unless it already had no effect

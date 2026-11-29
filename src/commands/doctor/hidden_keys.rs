@@ -159,7 +159,8 @@ pub(super) fn set_hidden_keys(config: &Dict) -> Vec<&'static str> {
 
 /// Hidden environment variables: the inventory's INTERNAL and AUTO env rows,
 /// sorted. Some are read only by test builds or repository scripts, so doctor
-/// names them as set, never as applied.
+/// names them as set, never as applied. The test hooks a debug build reads are
+/// under that build's cfg here too: a release binary holds none of their names.
 pub(super) const HIDDEN_ENV_VARS: &[&str] = &[
     "MCP_GATEWAY_AUTH__ENABLED",
     "MCP_GATEWAY_CAPABILITIES",
@@ -177,12 +178,19 @@ pub(super) const HIDDEN_ENV_VARS: &[&str] = &[
     "MCP_GATEWAY_RUNTIME_DOCKER_SMOKE",
     "MCP_GATEWAY_SECRETS__STORE",
     "MCP_GATEWAY_SERVER__PUBLIC_URL",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_CLOCK",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_ERA_PROBE_CAP_MS",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_HOLD_CAPABILITY_SCAN",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_HOME_DIR",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_PAUSE_AT_PUBLISHED",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_SANDBOX_FAULT",
+    #[cfg(debug_assertions)]
     "MCP_GATEWAY_TEST_TRUST_CA",
 ];
 
