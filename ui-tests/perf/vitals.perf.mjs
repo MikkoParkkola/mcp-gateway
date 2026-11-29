@@ -407,6 +407,21 @@ test('R9 pickFcp takes first-contentful-paint by name, never first-paint', () =>
   expect(pickFcp([])).toBe(null);
 });
 
+// G1: p50 is the true median for every metric (profile.mjs spread()).
+test('R1b an even count takes the mean of the two middle readings: ten 899 and ten 1101 give 1000', () => {
+  const values = [...Array(10).fill(899), ...Array(10).fill(1101)];
+  const fcp = fcpSpread(values);
+  expect([fcp.loads, fcp.p50, fcp.p75, fcp.max]).toEqual([20, 1000, 1101, 1101]);
+  expect(misses(fcpRow('phone', fcp))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+});
+
+test('G1 odd counts take the middle reading, and p75 does not move with the median', () => {
+  const odd3 = spread([3, 1, 2]);
+  const odd5 = spread([5, 1, 4, 2, 3]);
+  expect([odd3.p50, odd3.p75]).toEqual([2, 3]);
+  expect([odd5.p50, odd5.p75]).toEqual([3, 4]);
+});
+
 test('R6 a phone load with no paint entry records fcp null, adds no error, and the row stays green', async ({ page }) => {
   // The test-only prelude runs first inside measure()'s one init script (G2). It makes the page a browser
   // without paint timing (D2): 'paint' leaves supportedEntryTypes and observing it throws. The shell
@@ -510,7 +525,7 @@ test('the moved profile helpers send, write and fold exactly what they did befor
       retried: [], incomplete: true,
     } },
   });
-  // The ranks the rows report: p50 index ceil(0.5n)-1, p75 index ceil(0.75n)-1.
+  // What the rows report: p50 the true median (an even count takes the mean of the two middle readings), p75 index ceil(0.75n)-1.
   expect(spread([5, 1, 4, 2, 3])).toEqual({ loads: 5, p50: 3, p75: 4, max: 5 });
   expect(spread([])).toEqual({ loads: 0, p50: null, p75: null, max: null });
   // A folder given without its trailing slash still gets the row file inside it.

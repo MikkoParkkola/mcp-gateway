@@ -49,7 +49,7 @@ export function fast4gTransferMs(bytes) {
   return FAST_4G.latency + (bytes / FAST_4G.downloadThroughput) * 1000;
 }
 
-// Rank in the sorted list. p75 is index ceil(0.75 * n) - 1. p50 is index ceil(0.5 * n) - 1.
+// Rank in the sorted list. p75 is index ceil(0.75 * n) - 1. spread()'s p50 is the true median, not a rank.
 export function rank(sorted, fraction) {
   return sorted[Math.ceil(fraction * sorted.length) - 1];
 }
@@ -57,7 +57,14 @@ export function rank(sorted, fraction) {
 export function spread(values) {
   if (values.length === 0) return { loads: 0, p50: null, p75: null, max: null };
   const sorted = [...values].sort((a, b) => a - b);
-  return { loads: sorted.length, p50: rank(sorted, 0.5), p75: rank(sorted, 0.75), max: sorted.at(-1) };
+  return { loads: sorted.length, p50: median(sorted), p75: rank(sorted, 0.75), max: sorted.at(-1) };
+}
+
+// p50 is the true median for every metric: the middle reading, or the mean of the two middle readings
+// for an even count (20 loads in CI), not the lower of them that rank(sorted, 0.5) gives.
+function median(sorted) {
+  const half = sorted.length / 2;
+  return sorted.length % 2 ? sorted[Math.floor(half)] : (sorted[half - 1] + sorted[half]) / 2;
 }
 
 /**
