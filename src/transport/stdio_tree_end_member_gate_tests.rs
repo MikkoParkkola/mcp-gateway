@@ -29,7 +29,7 @@ fn pid_of(child: &std::process::Child) -> rustix::process::Pid {
 #[test]
 fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
     let mut leader = alone();
-    let member = alone();
+    let member = super::tree_end_return_rows_tests::alone_briefly();
     let member_pid = pid_of(&member);
     let identity = super::sweep::PlatformTable::identity_of(member.id())
         .expect("premise: the member's start time reads");

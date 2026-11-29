@@ -44,12 +44,19 @@ fn reap(children: &mut [std::process::Child]) {
     }
 }
 
-/// Whether something other than this row sent `child` a SIGKILL: the row ends it with
-/// SIGTERM and reads how it died, so a kill still in flight when the row looks
-/// is not taken for a process left running.
+/// A `sleep` in a process group of its own that ends by itself after a few
+/// seconds, for [`killed_by_someone_else`].
+pub(super) fn alone_briefly() -> std::process::Child {
+    let mut cmd = std::process::Command::new("sleep");
+    cmd.arg("5").process_group(0);
+    cmd.spawn().expect("spawn a sleep")
+}
+
+/// Whether something sent `child` (from [`alone_briefly`]) a SIGKILL: the row waits
+/// for it to end and reads how, so a kill still in flight when the row looks is not
+/// taken for a process left running, and the row itself sends it nothing.
 pub(super) fn killed_by_someone_else(mut child: std::process::Child) -> bool {
     use std::os::unix::process::ExitStatusExt as _;
-    let _ = rustix::process::kill_process(pid_of(&child), rustix::process::Signal::TERM);
     let status = child.wait().expect("wait");
     status.signal() == Some(rustix::process::Signal::KILL.as_raw())
 }
@@ -95,7 +102,7 @@ fn one_held_lock_costs_no_other_tree_its_members() {
 /// unvisited and leaves it running. Red when the leaders are killed regardless.
 #[test]
 fn a_pass_past_its_deadline_kills_no_leader_and_names_it() {
-    let leader = alone();
+    let leader = alone_briefly();
     let late = entry(pid_of(&leader));
     let report = kill_published(std::slice::from_ref(&late), &HostPorts, Instant::now());
     assert!(
