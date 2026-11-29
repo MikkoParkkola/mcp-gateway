@@ -1,0 +1,4 @@
+# Reviewed rows of the wire-error inventory (wire_error_inventory.rs). Two shapes, tab-separated:
+# definition	file	owner	name	field|param N	class	reason	(class: SENDS, FORWARDS or NOT WIRE)
+# site	file	function	what	numbers it can send, or "forward" for a backend's or peer's own code	reason
+# Empty until the inventory has run once: its failure message lists every row to add.
