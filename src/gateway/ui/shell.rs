@@ -253,6 +253,10 @@ struct BuildError {
 /// C1 stub: it builds nothing yet, so every row that needs a built set fails at its assertion. C2
 /// implements it. Each source is (file name, path under shell/, bytes); the path only names a name collision.
 #[cfg(test)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "red-first stub: C2 returns the build's failures"
+)]
 fn build_set(
     sources: &[(&str, &str, &[u8])],
     document: &str,
@@ -263,14 +267,14 @@ fn build_set(
     Ok(ServedSet::default())
 }
 
-/// C1 stub of the C2-only normaliser: it hands its inputs back unchanged, so T2 fails. It goes at C3.
-/// Returns the sources as (file name, path, bytes), the document, frame.css and the written screens text.
+/// What the normaliser hands back: the sources as (file name, path, bytes), the document, frame.css and the
+/// written screens text.
 #[cfg(test)]
-fn normalise(
-    assets: &[(&str, &[u8])],
-    document: &str,
-    frame_css: &str,
-) -> (Vec<(String, String, Vec<u8>)>, String, String, String) {
+type Normalised = (Vec<(String, String, Vec<u8>)>, String, String, String);
+
+/// C1 stub of the C2-only normaliser: it hands its inputs back unchanged, so T2 fails. It goes at C3.
+#[cfg(test)]
+fn normalise(assets: &[(&str, &[u8])], document: &str, frame_css: &str) -> Normalised {
     let sources = assets
         .iter()
         .map(|(name, bytes)| ((*name).to_owned(), (*name).to_owned(), bytes.to_vec()))

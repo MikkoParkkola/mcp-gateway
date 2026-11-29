@@ -51,7 +51,7 @@ fn plain_names_on_disk() -> Vec<String> {
 }
 
 /// The real tree, normalised (C2) and built with `manifest`.
-fn real_built(manifest: Manifest) -> Result<ServedSet, BuildError> {
+fn real_built(manifest: &Manifest) -> Result<ServedSet, BuildError> {
     let (sources, document, frame_css, written) = normalise(ASSETS, DOCUMENT, FRAME_CSS);
     let manifest = match manifest {
         Manifest::AsWritten(_) => Manifest::AsWritten(written),
@@ -82,7 +82,7 @@ fn asset_references(text: &str) -> Vec<String> {
 
 #[test]
 fn t1_every_served_name_is_its_hash_and_every_reference_resolves() {
-    let set = real_built(Manifest::Derive).expect("the real tree builds");
+    let set = real_built(&Manifest::Derive).expect("the real tree builds");
     let mut plains: Vec<String> = set.assets.iter().map(|a| a.plain.clone()).collect();
     plains.sort();
     assert_eq!(
@@ -107,7 +107,10 @@ fn t1_every_served_name_is_its_hash_and_every_reference_resolves() {
     let texts = set
         .assets
         .iter()
-        .filter(|a| a.plain.ends_with(".css") || a.plain.ends_with(".js"))
+        .filter(|a| {
+            let ext = std::path::Path::new(&a.plain).extension();
+            ext.is_some_and(|e| e.eq_ignore_ascii_case("css") || e.eq_ignore_ascii_case("js"))
+        })
         .map(|a| {
             (
                 a.plain.clone(),
@@ -142,7 +145,7 @@ fn frame_of(document: &str) -> &str {
 /// committed table, document and policy exactly.
 #[test]
 fn t2_the_built_set_equals_todays_table_document_and_policy() {
-    let set = real_built(Manifest::AsWritten(String::new())).expect("the real tree builds");
+    let set = real_built(&Manifest::AsWritten(String::new())).expect("the real tree builds");
     let mut built: Vec<&str> = set.assets.iter().map(|a| a.served.as_str()).collect();
     built.sort_unstable();
     let mut committed: Vec<&str> = ASSETS.iter().map(|(name, _)| *name).collect();
@@ -254,6 +257,7 @@ struct Tree {
 }
 
 /// Every small tree T4 and T3 run.
+#[allow(clippy::too_many_lines)] // one table of trees, one entry per case
 fn small_trees() -> Vec<Tree> {
     let tree =
         |what: &str, files: Vec<(&'static str, &'static str)>, document: String, manifest, want| {
@@ -473,7 +477,7 @@ const BASE: &[(&str, &str)] = &[
 
 #[test]
 fn t5_the_real_manifest_is_exactly_the_five_screens() {
-    let set = real_built(Manifest::Derive).expect("the real tree builds");
+    let set = real_built(&Manifest::Derive).expect("the real tree builds");
     let stems: Vec<&str> = set
         .manifest
         .iter()
@@ -586,7 +590,7 @@ fn tree_input(files: &[(&str, &str)], document: &str, manifest: &Manifest) -> se
 fn t3_node_computes_the_same_set_for_the_real_tree() {
     // Node first: on a broken or missing module the row fails at node's exit-status assertion.
     let node = node_outcome(&serde_json::json!({ "real": true }));
-    let rust = outcome(&real_built(Manifest::Derive));
+    let rust = outcome(&real_built(&Manifest::Derive));
     assert_eq!(
         node, rust,
         "Rust and node agree on the real (normalised) tree"
