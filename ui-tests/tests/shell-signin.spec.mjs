@@ -82,6 +82,16 @@ test('S4 a refused key keeps the sign-in view, says so, and is not kept', async 
   await page.keyboard.press('Enter');
   await expect(page.locator('.signin-error')).toHaveText('Paste an API key, or use the sign-in link.');
   expect(seen.length).toBe(before);
+  // R14(b): a public status path now answers a key it cannot validate with
+  // 401 rather than a signed-out 200; the page reacts in the same words.
+  await page.unroute('**/ui/api/status');
+  await page.route('**/ui/api/status', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.locator('#signin-key').fill('mcpg_stale');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.signin-error'), 'R14(b): a 401 key check gives the refusal sentence')
+    .toHaveText('That key was not accepted.');
+  await expect(page.locator('#signin-key'), 'R14(b): the field is marked refused')
+    .toHaveAttribute('aria-invalid', 'true');
 });
 
 for (const width of WIDTHS) {
