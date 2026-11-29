@@ -289,33 +289,63 @@ pub(crate) fn read_guarded_file(
 /// judged one by one (the grant-change journal: one torn append must not make
 /// every later line unreadable).
 fn read_guarded_bytes(path: &Path, what: SecretFile) -> std::result::Result<Vec<u8>, GuardedRead> {
-    use std::io::Read as _;
-
     let noun = what.noun();
     let mut file = open_for_guarded_read(path).map_err(GuardedRead::Io)?;
     #[cfg(unix)]
     check_mode(&file, path, what)?;
     #[cfg(windows)]
     check_acl(&file, path, what)?;
+    // Bounded on the handle the mode was judged on: a size taken from a
+    // separate `stat` could describe a different file than the one read.
+    read_limited(&mut file, None, what.max_bytes()).map_err(|fault| match fault {
+        ReadFault::Io(e) => GuardedRead::Io(e),
+        ReadFault::OverLimit(limit) => GuardedRead::Refused(format!(
+            "Refusing to load {noun} {}: it is larger than {} KiB, the limit for one secret.",
+            path.display(),
+            limit / 1024
+        )),
+    })
+}
+
+/// Why [`read_limited`] returned no bytes.
+#[derive(Debug)]
+pub(crate) enum ReadFault {
+    /// The handle failed part-way.
+    Io(std::io::Error),
+    /// More than the class's limit (carried, in bytes) was there to read.
+    OverLimit(u64),
+}
+
+/// The one read loop of the guarded readers: everything `reader` yields, or a
+/// refusal once more than `limit` bytes were read. `reported` is the length
+/// the handle's own metadata gives, when it gives one.
+///
+/// # Errors
+///
+/// [`ReadFault::Io`] when a read fails, [`ReadFault::OverLimit`] past `limit`.
+pub(crate) fn read_limited(
+    reader: impl std::io::Read,
+    reported: Option<u64>,
+    limit: Option<u64>,
+) -> std::result::Result<Vec<u8>, ReadFault> {
+    use std::io::Read as _;
+
+    // RED BASE: today's loop, unchanged; `reported` is not used yet.
+    let _ = reported;
     let mut bytes = Vec::new();
-    match what.max_bytes() {
-        // Bounded on the handle the mode was judged on: a size taken from a
-        // separate `stat` could describe a different file than the one read.
+    match limit {
         Some(limit) => {
-            (&mut file)
+            reader
                 .take(limit + 1)
                 .read_to_end(&mut bytes)
-                .map_err(GuardedRead::Io)?;
+                .map_err(ReadFault::Io)?;
             if bytes.len() as u64 > limit {
-                return Err(GuardedRead::Refused(format!(
-                    "Refusing to load {noun} {}: it is larger than {} KiB, the limit for one secret.",
-                    path.display(),
-                    limit / 1024
-                )));
+                return Err(ReadFault::OverLimit(limit));
             }
         }
         None => {
-            file.read_to_end(&mut bytes).map_err(GuardedRead::Io)?;
+            let mut reader = reader;
+            reader.read_to_end(&mut bytes).map_err(ReadFault::Io)?;
         }
     }
     Ok(bytes)
@@ -793,3 +823,9 @@ mod type_tests;
 #[cfg(all(test, windows))]
 #[path = "secret_file_windows_tests.rs"]
 mod windows_tests;
+
+/// The read keeps the secret in a wiping owner (rows W10 and W4d).
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "secret_file_read_tests.rs"]
+mod read_tests;
