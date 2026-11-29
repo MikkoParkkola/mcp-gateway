@@ -356,9 +356,7 @@ pub(crate) fn store_backend_with(
             .map(|(header, key, _)| format!("backends.{}.{}", c.name, field_of(*header, key)))
     });
     if let Some(field) = over {
-        return Err(format!(
-            "{field} is larger than the secret store keeps; nothing was written"
-        ));
+        return Err(too_large(&field));
     }
     let fields: Vec<(usize, bool, String)> = candidates
         .iter()
@@ -487,10 +485,7 @@ pub(crate) fn adopt_with(
     // Nothing adopted fails the run only when a server was refused; a run
     // whose only finds were left out by rule writes nothing and succeeds.
     if candidates.is_empty() && refused {
-        return Err(format!(
-            "no discovered server could be adopted; nothing was written: {}",
-            describe_skipped(&outcomes)
-        ));
+        return Err(nothing_adoptable(&outcomes));
     }
 
     // Outside an `Adoption` until the end: an `Err` before then drops it
@@ -507,13 +502,7 @@ pub(crate) fn adopt_with(
     for Candidate { name, backend, .. } in &candidates {
         backend
             .check_secret_references(name, &overlay)
-            .map_err(|refused| {
-                format!(
-                    "discovered server \"{}\" has secret references that do not resolve: {}",
-                    shown(name),
-                    shown(&refused.join("; "))
-                )
-            })?;
+            .map_err(|refused| unresolved_references(name, &refused))?;
     }
     for Candidate { name, backend, .. } in candidates {
         config.backends.insert(name, backend);
@@ -644,6 +633,31 @@ fn store_literals(
         }
     }
     Ok(Some(pending))
+}
+
+/// The refusal when no offered server is left to adopt and one was refused: one home for its words, which both the
+/// adoption that writes today and the plan-then-apply adoption print.
+fn nothing_adoptable(outcomes: &[Outcome]) -> String {
+    format!(
+        "no discovered server could be adopted; nothing was written: {}",
+        describe_skipped(outcomes)
+    )
+}
+
+/// The refusal for a discovered server whose secret references do not resolve (`refused` names them): one home for
+/// its words, shared as [`nothing_adoptable`]'s are.
+fn unresolved_references(name: &str, refused: &[String]) -> String {
+    format!(
+        "discovered server \"{}\" has secret references that do not resolve: {}",
+        shown(name),
+        shown(&refused.join("; "))
+    )
+}
+
+/// The refusal for a value the secret store cannot keep, by `field` (`backends.<name>.env.KEY`): one home for its
+/// words, shared by the write of today and `apply`.
+fn too_large(field: &str) -> String {
+    format!("{field} is larger than the secret store keeps; nothing was written")
 }
 
 /// A server that passed the rule, before its literals are stored.
