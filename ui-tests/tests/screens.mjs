@@ -343,24 +343,30 @@ async function openReload(page, answers) {
 }
 
 /** Press Reload now and wait for an outcome holding every one of `words`; focus stays on the button. */
-async function reloadOnce(page, words) {
+async function reloadOnce(page, words, shape = {}) {
+  // This press's own answer, so a second press is proven to have run to its end.
+  const answered = page.waitForResponse((r) => r.url().endsWith('/ui/api/reload') && r.request().method() === 'POST');
   await button(page).click();
+  await answered;
   for (const w of words) await expect(reloadOutcome(page)).toContainText(w);
+  // The shape, not only the words: the marked line (waiting or warning) and the start command as one exact code line.
+  if (shape.tone) await expect(reloadOutcome(page).locator(`[data-tone="${shape.tone}"]`)).toHaveCount(1);
+  if (shape.code) expect(await reloadOutcome(page).locator('code').evaluate((c) => c.textContent)).toBe(shape.code);
   await expect(button(page)).toBeEnabled();
   await expect(button(page)).toBeFocused();
 }
 
 /** One outcome shape: the step presses once; the main action presses again and the outcome is replaced in place. */
-const reloadState = (name, answer, words) => ({
+const reloadState = (name, answer, words, shape = {}) => ({
   name,
   action: 'pressing Reload now again',
   async step(page, data = { answer, words }) {
     await openReload(page, [data.answer]);
-    await reloadOnce(page, data.words);
+    await reloadOnce(page, data.words, shape);
     await settled(page);
   },
   async act(page) {
-    await reloadOnce(page, words);
+    await reloadOnce(page, words, shape);
   },
 });
 
@@ -549,9 +555,9 @@ export const SCREENS = [
     id: 'gateway',
     states: [
       reloadState('reload-applied', CLASS2, [RELOADED, SUMMARY]),
-      reloadState('reload-restart', ADVICE_ANSWER, [RELOADED, ADDR, ADVICE, CMD]),
-      reloadState('reload-start-refused', REFUSAL_ANSWER, [REFUSAL, NOT_APPLIED, WARNED]),
-      reloadState('reload-refused', A409, [REFUSED_409]),
+      reloadState('reload-restart', ADVICE_ANSWER, [RELOADED, ADDR, ADVICE, CMD], { tone: 'waiting', code: CMD }),
+      reloadState('reload-start-refused', REFUSAL_ANSWER, [REFUSAL, NOT_APPLIED, WARNED], { tone: 'warning' }),
+      reloadState('reload-refused', A409, [REFUSED_409, A409.json.error]),
     ],
     journeys: [
       {
@@ -568,7 +574,7 @@ export const SCREENS = [
           await button(page).click();
           await expect(reloadOutcome(page)).toContainText(PENDING);
           await expect(reloadOutcome(page)).toContainText(ADVICE);
-          await expect(reloadOutcome(page).locator('code')).toHaveText(CMD);
+          expect(await reloadOutcome(page).locator('code').evaluate((c) => c.textContent)).toBe(CMD);
           await expect(button(page)).toBeFocused();
           expect(requests).toEqual([{ method: 'POST', postData: null }]);
         },

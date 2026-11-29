@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, expect, WIDTHS, blockingViolations } from './base.mjs';
 import { SHELL_DIR } from './copy-check.mjs';
-import { shellReady, shellModuleUrl, recordAnnouncements, announced, signedInAdmin } from './shell.mjs';
+import { shellReady, shellModuleUrl, recordAnnouncements, announced } from './shell.mjs';
 import {
   RELOAD, INTRO, NOTHING, RELOADED, NOT_APPLIED, REFUSED_409, REFUSED, UNCONFIRMED,
   RR, RS, SUMMARY, PENDING, ADDR, ADVICE, CMD, REFUSAL, WARNED, H,
