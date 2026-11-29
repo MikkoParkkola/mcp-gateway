@@ -25,20 +25,20 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/activity-list.3e4eec96100d.js"),
     ),
     (
+        "activity.1a5ac3a7834d.js",
+        include_bytes!("shell/activity.1a5ac3a7834d.js"),
+    ),
+    (
         "activity.237d685089d2.css",
         include_bytes!("shell/activity.237d685089d2.css"),
     ),
     (
-        "activity.26ab06c13b36.js",
-        include_bytes!("shell/activity.26ab06c13b36.js"),
+        "chart.5e17d193df82.js",
+        include_bytes!("shell/chart.5e17d193df82.js"),
     ),
     (
         "chart.812bfa2e8150.css",
         include_bytes!("shell/chart.812bfa2e8150.css"),
-    ),
-    (
-        "chart.a1a6fa79811b.js",
-        include_bytes!("shell/chart.a1a6fa79811b.js"),
     ),
     (
         "BigShoulders-700.5faff1f81ec2.woff2",
@@ -57,24 +57,24 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/fonts/OverpassMono-400.9b51e031ff0d.woff2"),
     ),
     (
-        "gateway.0f946406c5f4.js",
-        include_bytes!("shell/gateway.0f946406c5f4.js"),
+        "gateway.2cc818da982c.js",
+        include_bytes!("shell/gateway.2cc818da982c.js"),
     ),
     (
         "gateway.896c5131000b.css",
         include_bytes!("shell/gateway.896c5131000b.css"),
     ),
     (
-        "overview.03592d53b5f3.js",
-        include_bytes!("shell/overview.03592d53b5f3.js"),
-    ),
-    (
         "overview.29422e52622e.css",
         include_bytes!("shell/overview.29422e52622e.css"),
     ),
     (
-        "server-page.ef547f8f43d2.js",
-        include_bytes!("shell/server-page.ef547f8f43d2.js"),
+        "overview.d00495068c1b.js",
+        include_bytes!("shell/overview.d00495068c1b.js"),
+    ),
+    (
+        "server-page.bfbb39da7210.js",
+        include_bytes!("shell/server-page.bfbb39da7210.js"),
     ),
     (
         "server-paths.15a075bb0cb1.js",
@@ -85,40 +85,40 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/servers.6a5b5d4dc8df.css"),
     ),
     (
-        "servers.856ec41a03a7.js",
-        include_bytes!("shell/servers.856ec41a03a7.js"),
+        "servers.802a118fd428.js",
+        include_bytes!("shell/servers.802a118fd428.js"),
     ),
     (
         "shell.41809b035384.css",
         include_bytes!("shell/shell.41809b035384.css"),
     ),
     (
-        "shell.509e3442f83e.js",
-        include_bytes!("shell/shell.509e3442f83e.js"),
+        "shell.cf2986986931.js",
+        include_bytes!("shell/shell.cf2986986931.js"),
     ),
     (
         "shell.nojs.4e34f233c1ba.css",
         include_bytes!("shell/shell.nojs.4e34f233c1ba.css"),
     ),
     (
-        "tips.beb206330845.json",
-        include_bytes!("shell/tips.beb206330845.json"),
+        "tips.87afcecd0712.json",
+        include_bytes!("shell/tips.87afcecd0712.json"),
+    ),
+    (
+        "tools.023407fe426d.js",
+        include_bytes!("shell/tools.023407fe426d.js"),
     ),
     (
         "tools.49b4ad43fcf0.css",
         include_bytes!("shell/tools.49b4ad43fcf0.css"),
     ),
     (
-        "tools.65fcdfd479e3.js",
-        include_bytes!("shell/tools.65fcdfd479e3.js"),
+        "tooltip.4d66682e5e5e.js",
+        include_bytes!("shell/tooltip.4d66682e5e5e.js"),
     ),
     (
         "tooltip.5251c22696fd.css",
         include_bytes!("shell/tooltip.5251c22696fd.css"),
-    ),
-    (
-        "tooltip.fb009a93019b.js",
-        include_bytes!("shell/tooltip.fb009a93019b.js"),
     ),
 ];
 

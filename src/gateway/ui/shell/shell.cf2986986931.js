@@ -1919,7 +1919,7 @@ async function showEnvironment(auth) {
   // The tooltip module and its stylesheet load only when a fallback name needs them.
   let m;
   try {
-    m = await import('/ui/assets/tooltip.fb009a93019b.js');
+    m = await import('/ui/assets/tooltip.4d66682e5e5e.js');
   } catch {
     return;
   }
