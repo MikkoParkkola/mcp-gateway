@@ -417,7 +417,7 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
     // gets a token marked as made without it. A seeing caller who presents
     // such a token restarts at the head: continuing with no set would list a
     // save whose outcome that read passed as unfinished.
-    let sees_saves = matches!(access, Access::All);
+    let sees_saves = !matches!(access, Access::All);
     let withheld = sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld);
     let mut cursor_reset = withheld;
     let mut first = read(parsed.cursor.as_ref().filter(|_| !withheld));
