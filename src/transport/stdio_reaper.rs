@@ -300,7 +300,7 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     // already signalled the backend's group. A graceful ending only starts
     // its waits here; its caller waits for the reap. The reaper takes the
     // rest of the order.
-    if !step(&mut job, Instant::now()) {
+    if !step(&mut job) {
         return receiver;
     }
     let refused = match REAPER.get() {
@@ -332,15 +332,22 @@ fn run(receiver: &mpsc::Receiver<Job>) {
             Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
         }
         jobs.extend(receiver.try_iter());
-        let now = Instant::now();
-        jobs.retain_mut(|job| step(job, now));
+        pass(&mut jobs);
     }
 }
 
+/// One pass over every job. Each step reads its own clock, never one reading
+/// for the pass: a tree stepped late in a long pass is judged at its own
+/// instant, so its SIGTERM keeps the minimum phase before its kill.
+fn pass(jobs: &mut Vec<Job>) {
+    jobs.retain_mut(step);
+}
+
 /// One step of one job; `false` once it is done (the tree is then dropped).
-fn step(job: &mut Job, now: Instant) -> bool {
-    let stepped =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.tree.reap_step(now)));
+fn step(job: &mut Job) -> bool {
+    let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        job.tree.reap_step_clocked(&Instant::now)
+    }));
     match stepped {
         Ok(Reap::Pending) => true,
         Ok(Reap::Done(status)) => {
@@ -722,3 +729,10 @@ mod handed_reap_tests;
 #[cfg(test)]
 #[path = "stdio_reaper_plan_tests.rs"]
 mod plan_tests;
+
+/// One pass reads the clock per step: a tree stepped late in a slow pass still
+/// plans its kill a minimum phase after its own SIGTERM.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "stdio_reaper_step_clock_tests.rs"]
+mod step_clock_tests;

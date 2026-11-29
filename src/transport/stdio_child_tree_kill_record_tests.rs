@@ -136,3 +136,83 @@ async fn r_silent_end_the_sweeps_kill_of_the_root_is_recorded() {
     })
     .await;
 }
+
+/// R-skip-warn A2: a planned SIGTERM first reached on a step past its last
+/// fitting instant (`kill_at` + the slack, less the minimum phase) is skipped
+/// with one warn line naming the pid and how late, and nothing is sent. Both
+/// sides: reached at exactly that last instant it fits, goes out, and no skip
+/// line is logged. Sabotage: the line logged for a SIGTERM that fits -> red.
+#[tokio::test]
+async fn r_skip_warn_a_skipped_sigterm_logs_one_warn_line_and_sends_nothing() {
+    use super::super::super::reaper::{KILL_RESERVE, MIN_PHASE};
+    use super::super::grace::SIGTERM_SKIPPED;
+    let slack = KILL_RESERVE - super::super::REAP_DEADLINE;
+    let (eof, term) = (Duration::from_secs(10), Duration::from_secs(1));
+    for (late, skipped) in [(slack, true), (slack - MIN_PHASE, false)] {
+        let (_w, t) = started(RUNS, None).await;
+        let pid = leader(&t).await;
+        signal_log::arm(pid);
+        let mut tree = t.child.lock().tree.take().expect("a started tree");
+        tree.reap_deadline_for_test = Some(HANG_BOUND);
+        tree.set_ending(Ending::Graceful { eof, term }, None);
+        let t0 = std::time::Instant::now();
+        let kill_at = t0 + eof + term;
+        let ((), warnings) = crate::test_log_capture::capture_warnings(|| {
+            assert!(
+                matches!(tree.reap_step(t0), Reap::Pending),
+                "premise: the first step only starts the waits"
+            );
+            let _ = tree.reap_step(kill_at + late);
+        });
+        let sent = signal_log::take(pid);
+        let lines: Vec<&str> = warnings
+            .lines()
+            .filter(|line| line.contains(SIGTERM_SKIPPED))
+            .collect();
+        let raw = pid.as_raw_nonzero().get().to_string();
+        if skipped {
+            assert_eq!(lines.len(), 1, "one skip line: {warnings}");
+            assert!(
+                lines[0].contains(&raw) && lines[0].contains("late_ms"),
+                "the skip line names the pid and how late: {}",
+                lines[0]
+            );
+            assert!(
+                !sent.contains(&Sent::Term),
+                "a skipped SIGTERM is not sent: {sent:?}"
+            );
+        } else {
+            assert!(
+                lines.is_empty(),
+                "no skip line for a SIGTERM that fits: {warnings}"
+            );
+            assert!(
+                sent.contains(&Sent::Term),
+                "a SIGTERM that fits is sent: {sent:?}"
+            );
+        }
+    }
+}
+
+/// R-skip-warn A1: the skip's warn call is compiled into the release build:
+/// in the production text of the grace module (every test-only item blanked)
+/// exactly one `tracing::warn!` call names the skip line's constant. Sabotage:
+/// the warn under cfg(test) only -> blanked -> red.
+#[test]
+fn r_skip_warn_the_skip_warn_is_in_the_production_build() {
+    let code = crate::test_source_text::sanitize(&crate::test_source_text::production_text(
+        include_str!("stdio_child_tree_grace.rs"),
+    ));
+    let calls = code
+        .split("tracing::warn!(")
+        .skip(1)
+        .filter(|call| {
+            call.split_once(");")
+                .is_some_and(|(args, _)| args.contains("SIGTERM_SKIPPED"))
+        })
+        .count();
+    assert_eq!(
+        calls, 1,
+        "one production warn call carries the skip line's constant"
+    );
+}

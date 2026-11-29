@@ -54,6 +54,7 @@ pub(crate) fn arm(pid: Pid) {
     let raw = pid.as_raw_nonzero().get();
     log().insert(raw, Vec::new());
     kills_at().remove(&raw);
+    terms_at().remove(&raw);
     forget_injection(pid);
     // Read while the leader runs: macOS refuses getpgid once it is exiting.
     if rustix::process::getpgid(Some(pid)) == Ok(pid) {
@@ -88,6 +89,11 @@ fn forget_injection(pid: Pid) {
 pub(super) fn record(pid: Pid, sent: Sent) {
     if let Some(entries) = log().get_mut(&pid.as_raw_nonzero().get()) {
         entries.push(sent);
+        if sent == Sent::Term {
+            terms_at()
+                .entry(pid.as_raw_nonzero().get())
+                .or_insert_with(std::time::Instant::now);
+        }
         if matches!(sent, Sent::Kill | Sent::KillGone | Sent::KillFailed { .. }) {
             kills_at()
                 .entry(pid.as_raw_nonzero().get())
@@ -96,9 +102,26 @@ pub(super) fn record(pid: Pid, sent: Sent) {
     }
 }
 
-/// When the reaper sent its first kill to each armed pid's group.
+/// When the reaper's first kill to each armed pid's group was recorded.
 static KILLS_AT: std::sync::Mutex<std::collections::BTreeMap<i32, std::time::Instant>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// When each armed pid's first SIGTERM was recorded: right after its syscall
+/// returned Ok, read by the record itself, not by the step that sent it.
+static TERMS_AT: std::sync::Mutex<std::collections::BTreeMap<i32, std::time::Instant>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn terms_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>
+{
+    TERMS_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// When the armed `pid`'s first SIGTERM was recorded, if one was.
+pub(crate) fn term_recorded_at(pid: Pid) -> Option<std::time::Instant> {
+    terms_at().get(&pid.as_raw_nonzero().get()).copied()
+}
 
 fn kills_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>
 {

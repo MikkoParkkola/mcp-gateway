@@ -68,6 +68,13 @@ pub(super) struct ChildTree {
     /// (MIK-8360).
     #[cfg(test)]
     pub(super) hold_for_test: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Test-only: what this tree's snapshot costs (a sleep before it reads),
+    /// and how long its SIGTERM waits before the syscall, so a row stages a
+    /// slow pass by construction rather than by host load.
+    #[cfg(all(test, unix))]
+    pub(super) snapshot_cost_for_test: Option<std::time::Duration>,
+    #[cfg(all(test, unix))]
+    pub(super) term_delay_for_test: Option<std::time::Duration>,
 }
 
 /// How a tree handed to the reaper is ended.
@@ -108,6 +115,9 @@ struct Grace {
     /// cut left less than the minimum phase.
     #[cfg(unix)]
     term_owed: bool,
+    /// Test record only: the kill instant the last SIGTERM step planned.
+    #[cfg(all(test, unix))]
+    kill_due: Option<std::time::Instant>,
 }
 
 /// What the kernel says about the leader, without reaping it.
@@ -213,6 +223,10 @@ impl ChildTree {
             reap_deadline_for_test: None,
             #[cfg(test)]
             hold_for_test: None,
+            #[cfg(all(test, unix))]
+            snapshot_cost_for_test: None,
+            #[cfg(all(test, unix))]
+            term_delay_for_test: None,
         }
     }
 
@@ -365,6 +379,11 @@ impl ChildTree {
     /// stretches any reading. The time it took is charged to the stop's plan.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn sweep_snapshot(&mut self, limit: std::time::Duration) {
+        // A row may stage a slow snapshot.
+        #[cfg(test)]
+        if let Some(cost) = self.snapshot_cost_for_test {
+            std::thread::sleep(cost);
+        }
         if self.sweep.is_none()
             && !self.signals_closed
             && let Some(root) = self
@@ -432,7 +451,17 @@ impl ChildTree {
     /// then (Unix) up to `PRE_REAP_GRACE` for the leader to exit, the A5
     /// signal, the gate closed, then the reap. Past [`REAP_DEADLINE`] it
     /// gives up unreaped, with the gate closed, and the caller drops the tree.
+    /// One fixed `now` for the whole step: what a hand-driven row passes.
+    #[cfg(test)]
     pub(super) fn reap_step(&mut self, now: std::time::Instant) -> Reap {
+        self.reap_step_clocked(&|| now)
+    }
+
+    /// One step on a clock, as the reaper steps a tree: the clock is
+    /// read after this step's snapshot for its decisions, and again right after
+    /// a SIGTERM lands, so neither a slow snapshot nor a slow send shortens the
+    /// minimum phase before the kill.
+    pub(super) fn reap_step_clocked(&mut self, clock: &dyn Fn() -> std::time::Instant) -> Reap {
         if let Some(status) = self.status {
             return Reap::Done(Some(status));
         }
@@ -448,16 +477,19 @@ impl ChildTree {
         // sweep's picture of the tree is taken while the backend still holds it.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.reaping.is_none() {
+            let before = clock();
             let left = self
                 .stop_deadline
                 .as_ref()
                 .and_then(|deadline| deadline.get())
                 .map_or(std::time::Duration::MAX, |at| {
-                    at.saturating_duration_since(now)
+                    at.saturating_duration_since(before)
                 });
             self.sweep_snapshot(left);
         }
-        if self.reaping.is_none() && self.in_grace(now) {
+        // This step's decisions read the clock after its snapshot.
+        let now = clock();
+        if self.reaping.is_none() && self.in_grace(now, clock) {
             return Reap::Pending;
         }
         // Whether this step sends the first close signal: a retry waits for
@@ -585,6 +617,15 @@ impl ChildTree {
     #[cfg(all(test, unix))]
     pub(super) fn pid(&self) -> Option<u32> {
         self.wrapper.id()
+    }
+
+    /// Test-only: this tree's SIGTERM instant as its step recorded it, and the
+    /// kill instant that step planned from it.
+    #[cfg(all(test, unix))]
+    pub(super) fn term_plan_for_test(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.grace.map(|grace| (grace.term_sent_at, grace.kill_due))
     }
 }
 
