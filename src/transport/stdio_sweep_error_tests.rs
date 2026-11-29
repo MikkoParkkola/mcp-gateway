@@ -137,10 +137,10 @@ fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_or_zombie_process() {
         assert_eq!(by_pid_gate(Sig::Kill, state).is_ok(), kill_ok, "{state:?}");
         assert_eq!(
             by_pid_gate(Sig::Kill, state),
-            if kill_ok {
-                Ok(())
-            } else {
-                Err(SignalError::NotStopped)
+            match state {
+                ProcState::Stopped => Ok(Gate::Send),
+                ProcState::Zombie => Ok(Gate::Done),
+                _ => Err(SignalError::NotStopped),
             },
             "{state:?}"
         );
