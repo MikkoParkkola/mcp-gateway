@@ -16,6 +16,7 @@ mod export;
 pub(in crate::gateway::ui) mod forward;
 mod joiner;
 mod key_lookup;
+mod read_state;
 mod reader;
 mod receipt;
 mod receipt_scan;
@@ -750,3 +751,7 @@ mod sigstate_tests;
 #[cfg(test)]
 #[path = "key_lookup_route_tests.rs"]
 mod key_lookup_route_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "save_rows_tests.rs"]
+mod save_rows_tests;

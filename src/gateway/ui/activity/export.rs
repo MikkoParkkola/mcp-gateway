@@ -84,6 +84,9 @@ pub(super) struct Collected {
     /// Each log's anchor state (invocation, governance), reported even when
     /// no row fails, so a broken anchor is never a clean-looking export.
     pub(super) signing_anchor: [&'static str; 2],
+    /// When the export's read began (RFC 3339), or null on a clock before
+    /// 1970: an unfinished save's age is judged against it.
+    pub(super) as_of: Option<String>,
 }
 
 /// Read matching rows newest first until a cap. `size` is a row's encoded
@@ -123,6 +126,7 @@ pub(super) fn collect(
         answer_integrity_unattributed: Value::Null,
         delivery_beyond_window: 0,
         signing_anchor: [Which::Invocation, Which::Governance].map(|w| check.report(w)),
+        as_of: None,
     };
     // The report is taken when the export ends, after every row was judged,
     // so a legacy fault a row met is in it.
@@ -262,6 +266,7 @@ pub(super) fn ndjson(
     );
     manifest.insert("delivery_window_bytes".into(), DELIVERY_WINDOW.into());
     manifest.insert("answer_integrity_scope".into(), SCOPE_LABEL.into());
+    manifest.insert("as_of".into(), collected.as_of.clone().into());
     manifest.insert("truncated".into(), collected.truncated.as_str().into());
     manifest.insert("sha256".into(), hex::encode(Sha256::digest(&bytes)).into());
     manifest.insert("kid".into(), signer.kid().into());

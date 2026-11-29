@@ -282,6 +282,8 @@ fn a_cursor_expiring_while_resolving_fails_then_restarts_on_retry() {
         }),
         gov: None,
         gov_bound: None,
+        open: Vec::new(),
+        as_of: None,
     };
     let doomed = sealed_path(&path, oldest);
     crate::security::transparency_log::pager::seam::after_active_seq(move || {
