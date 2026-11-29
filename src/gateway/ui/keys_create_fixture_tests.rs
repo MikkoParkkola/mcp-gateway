@@ -50,6 +50,31 @@ pub(super) fn root_item() -> String {
     item("root", ROOT, "      admin: true\n")
 }
 
+/// A single-user gateway whose one key, `solo`, is live and in gateway.yaml.
+pub(super) fn single_user_solo() -> Setup {
+    let solo = "solo-key-route-secret";
+    let text = format!(
+        "secrets:\n  store: files\nbackends: {{}}\nauth:\n  enabled: true\n  single_user: true\n  api_keys:\n    - name: solo\n      key_sha256: \"{}\"\n      backends: [\"*\"]\n",
+        spec(solo)
+    );
+    let running = AuthConfig {
+        enabled: true,
+        single_user: true,
+        api_keys: vec![crate::config::ApiKeyConfig {
+            name: "solo".into(),
+            key_sha256: Some(spec(solo)),
+            backends: vec!["*".into()],
+            ..Default::default()
+        }],
+        ..AuthConfig::default()
+    };
+    Setup {
+        text,
+        running,
+        ..Setup::default()
+    }
+}
+
 /// How a row's gateway is built.
 pub(super) struct Setup {
     pub(super) text: String,
