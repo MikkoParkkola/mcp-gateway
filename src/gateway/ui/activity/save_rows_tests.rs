@@ -599,3 +599,6 @@ async fn r7c_a_read_judges_an_unfinished_save_as_of_its_start() {
         assert_eq!(once[0]["kind"], "admin_action", "{word}: {}", once[0]);
     }
 }
+
+#[path = "save_cover_tests.rs"]
+mod cover;
