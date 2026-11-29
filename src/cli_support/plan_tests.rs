@@ -367,8 +367,8 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
 /// D12, the mixed skip (gpt red review M2): a skipped server whose small `API_KEY` comes before an oversized `TOKEN`,
 /// beside an accepted server. The skipped server is absent from the written file and no entry is created for any of
 /// its fields (only the kept server's one field is stored); the outcomes name its `value_too_large`; the written text
-/// is the one an adoption of the kept server alone writes from the same original, references masked (no renderer
-/// output is guessed: both sides are rendered by the code under test).
+/// is the one TODAY's writer leaves for an adoption of the kept server alone from the same original, references masked
+/// (`kept_only`: no renderer output is guessed, and the oracle is not plan/apply).
 #[test]
 fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     let home = Home::new(NO_BACKENDS);
@@ -492,15 +492,16 @@ fn kept_only(original: &str) -> String {
     masked(&home.text(), &home.references())
 }
 
-/// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend holding a comment.
-/// The plan's edit replaces that backend, so its view names the comment; the server is skipped at apply, so the final
-/// render keeps the old backend and its comment, and `Applied.dropped` is the final render's (empty) list, not the
-/// plan's. The text is the one an adoption of the kept server alone writes from the same original.
-/// UNVERIFIED until the first Spark run: that `CommentLoss::Refuse` lets the plan replace a commented entry in place
-/// (as D5's removal of a commented entry is allowed and reported).
+/// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend whose `cwd` line
+/// carries an inline comment. The offered server has no `cwd`, so the plan's in-place replace removes that line with
+/// its comment and the plan's view names it (a removed key takes its own line's comment,
+/// `config_persistence_splice.rs:372`; a standalone comment line would be kept, gpt and grok red reviews r6). The
+/// server is skipped at apply, so the final render keeps the old backend and its comment, and `Applied.dropped` is
+/// the final render's (empty) list, not the plan's. The text is the one today's writer leaves for the kept server
+/// alone from the same original. UNVERIFIED until the first Spark run: that `cwd` is the backend key the line names.
 #[test]
 fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
-    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    # the old note\n    command: echo old\n";
+    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    command: echo old\n    cwd: /tmp  # the old note\n";
     let home = Home::new(original);
     let mut skipped = offered("skipped", "API_KEY", LITERAL);
     skipped.env = [
@@ -514,9 +515,10 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
         super::plan::plan_adopt_literals(config, &servers)
     })
     .expect("a plan");
-    assert!(
-        !plan.view().dropped_comments.is_empty(),
-        "the plan replaces the commented backend: {:?}",
+    assert_eq!(
+        plan.view().dropped_comments,
+        ["line 6"],
+        "the plan's replace removes the commented cwd line, the fixture's line 6: {:?}",
         plan.view()
     );
     let applied = plan
@@ -533,6 +535,59 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
         masked(&written, &home.references()),
         kept_only(original),
         "the original plus the kept server only"
+    );
+}
+
+/// D18 (the frozen row, staged by its erratum's fixture route): an adoption whose plan splices but whose final render cannot. The
+/// file already holds the kept server as ONE flow-style line, value-equal to what discovery offers, so the plan has no
+/// step for it and only adds the skipped server (`splice` appends after the mapping's last indented line). At apply
+/// the skipped server is taken out for size and kept's literal becomes a reference: a REPLACE, which the splice
+/// refuses for a flow entry (`edit_block` finds no content line under its key, `config_persistence_splice.rs:332`), so
+/// the final render refuses under `CommentLoss::Refuse` with the "Not saved" text (`not_in_place`). Apply returns that
+/// text, the file is unchanged, and the fake shows kept's field created and then deleted.
+/// RED AT THE PLAN PREMISE: `plan_adopt_literals` is still a stub returning an empty plan, so the plan's view shows
+/// no change; the refusal half is reachable only once the green plans for real.
+#[test]
+fn d18_a_skip_at_apply_whose_final_render_cannot_be_made_in_place_is_refused() {
+    let original = format!(
+        "secrets:\n  store: files\nbackends:\n  kept: {{command: npx, env: {{API_KEY: {LITERAL}}}}}\n"
+    );
+    let home = Home::new(&original);
+    let before = home.text();
+    let mut skipped = offered("skipped", "API_KEY", LITERAL);
+    skipped.env = [("TOKEN".to_owned(), "x".repeat(64))].into_iter().collect();
+    let servers = [offered("kept", "API_KEY", LITERAL), skipped];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    });
+    // PREMISE (erratum r2 step 2): the plan is Ok and changes the file, or the row proves nothing (a file that does
+    // not load, or a `kept` that is not value-equal, would be refused here, at plan).
+    let plan = plan.expect("the plan splices: kept is no step, skipped is one add");
+    assert!(
+        plan.view().changes,
+        "the plan adds the skipped server: {:?}",
+        plan.view()
+    );
+    let refused = plan
+        .apply_with(home.store(30))
+        .err()
+        .expect("the final render cannot replace a flow entry in place");
+    assert!(
+        refused.starts_with("Not saved: the change cannot be made in place in"),
+        "the final render's own refusal: {refused}"
+    );
+    assert_eq!(home.text(), before, "the file is unchanged");
+    let calls = home.calls();
+    assert!(
+        calls.len() == 2
+            && calls[0].starts_with("create ")
+            && calls[1].starts_with("delete ")
+            && calls[0]["create ".len()..] == calls[1]["delete ".len()..],
+        "kept's field is created, then deleted after the refusal: {calls:?}"
+    );
+    assert!(
+        !home.holds(&calls[0]),
+        "no entry is left in the store: {calls:?}"
     );
 }
 
