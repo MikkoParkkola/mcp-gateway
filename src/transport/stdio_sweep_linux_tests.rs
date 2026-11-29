@@ -320,7 +320,7 @@ fn a_held_kill_needs_no_stop_first() {
 /// the "member" is the child under an earlier start time, the same pid.
 /// Red if the rescue does not signal, or signals a process older than the member.
 #[test]
-fn a_rescue_resumes_a_stopped_reuser_and_leaves_a_running_one() {
+fn a_rescue_resumes_a_later_reuser_and_leaves_an_older_one() {
     let mut child = sleeper();
     let real = identity(&child);
     let member = Identity {
