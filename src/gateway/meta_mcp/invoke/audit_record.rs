@@ -5,6 +5,7 @@
 //! appended (inline, or by the request's audit owner's job).
 
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 use super::{DispatchNotes, sha256_of};
 use crate::gateway::meta_mcp::{MetaMcp, MetaMcpCallerContext};
@@ -26,6 +27,81 @@ fn response_hash(delivered: &Value) -> String {
     #[cfg(test)]
     RESPONSE_HASHES.with(|taken| taken.set(taken.get() + 1));
     sha256_of(delivered)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many request hashes and argument parses `RecordArgs` made on this
+    /// thread: rows pin that a record needing neither makes none.
+    pub(crate) static REQUEST_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static ARGUMENT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where a record's log entry gets its request hash.
+#[derive(Clone, Copy)]
+pub(crate) enum RequestHash {
+    /// Hash the arguments now, from the borrow.
+    Derive,
+    /// The replay facts the entry is written with carry one: hash nothing.
+    Carried,
+}
+
+/// The parts of a call's arguments its record reads later, taken from the
+/// borrow as the record is built, so the record holds no copy of the
+/// arguments (the bound of two deep copies per call). Each part is taken only when a
+/// later step will read it.
+pub(crate) struct RecordArgs {
+    /// `server` as text; absent or not text reads as empty, which is how the
+    /// counters and the log entry read it.
+    server: String,
+    /// `tool` as text: `None` when absent or not text, kept apart from empty.
+    tool: Option<String>,
+    /// The `_meta` OpenTelemetry trace id, for the entry's correlation key.
+    otel_trace_id: Option<String>,
+    request_hash: Option<String>,
+    /// The tenants the call's own arguments name.
+    tenants: Option<BTreeSet<String>>,
+}
+
+impl RecordArgs {
+    /// The server and the tool, which every record counts.
+    pub(crate) fn named(args: &Value) -> Self {
+        Self {
+            server: args
+                .get("server")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            tool: args.get("tool").and_then(Value::as_str).map(str::to_owned),
+            otel_trace_id: None,
+            request_hash: None,
+            tenants: None,
+        }
+    }
+
+    /// Adds what only a log entry reads: the trace id, and the request hash
+    /// unless `hash` says the facts carry one.
+    pub(crate) fn for_log(mut self, args: &Value, hash: RequestHash) -> Self {
+        let meta = args.get("_meta");
+        self.otel_trace_id = meta
+            .and_then(crate::protocol::trace::TraceContext::from_meta)
+            .and_then(|context| context.trace_id().map(str::to_string));
+        if matches!(hash, RequestHash::Derive) {
+            #[cfg(test)]
+            REQUEST_HASHES.with(|taken| taken.set(taken.get() + 1));
+            self.request_hash = Some(sha256_of(args));
+        }
+        self
+    }
+
+    /// Adds the tenants the arguments name, from one parse.
+    pub(crate) fn with_tenants(mut self, owner: &MetaMcp, args: &Value) -> Self {
+        #[cfg(test)]
+        ARGUMENT_PARSES.with(|taken| taken.set(taken.get() + 1));
+        let parsed = crate::gateway::meta_mcp_helpers::parse_tool_arguments(args);
+        self.tenants = Some(owner.request_tenants(parsed.as_ref().unwrap_or(&Value::Null)));
+        self
+    }
 }
 
 /// What a delivered call notes about its reads once its record is written:
@@ -55,7 +131,7 @@ pub(crate) struct InvocationRecord {
     /// The delivered value, kept only for a cache or replay attribution.
     delivered: Option<Value>,
     succeeded: bool,
-    args: Value,
+    args: RecordArgs,
     session_id: Option<String>,
     trace_id: String,
     who: AuditWho,
@@ -71,14 +147,14 @@ pub(crate) struct InvocationRecord {
 pub(crate) struct Appended {
     written: Result<()>,
     facts: Option<super::super::super::admission::ReplayAudit>,
-    args: Value,
+    args: RecordArgs,
     reading: DeliveredReading,
 }
 
 impl Appended {
     /// Nothing was appended (no log, or no class), so nothing failed. Takes
     /// the record's own arguments: no copy of them is made.
-    fn unwritten(args: Value, reading: DeliveredReading) -> Self {
+    fn unwritten(args: RecordArgs, reading: DeliveredReading) -> Self {
         Self {
             written: Ok(()),
             facts: None,
@@ -97,10 +173,14 @@ pub(crate) enum Prepared {
 impl Prepared {
     /// The record's outcome when it has nothing to append (no log, or no
     /// class), so the request settles it at once; else the entry to append.
+    #[expect(
+        clippy::result_large_err,
+        reason = "both arms hand the record over by value; a boxed error would cost one heap allocation on every logged call"
+    )]
     pub(crate) fn done(self) -> std::result::Result<Appended, Self> {
         match self {
             Self::Done(appended) => Ok(appended),
-            append => Err(append),
+            append @ Self::Append(_) => Err(append),
         }
     }
 }
@@ -109,7 +189,7 @@ impl Prepared {
 /// nothing more from the request.
 pub(crate) struct Entry {
     log: std::sync::Arc<crate::security::TransparencyLogger>,
-    args: Value,
+    args: RecordArgs,
     session_id: Option<String>,
     who: AuditWho,
     trace_id: String,
@@ -159,6 +239,25 @@ impl MetaMcp {
         {
             notes.refused_by_memo(refusal);
         }
+        // Derived, not copied (fix note (1)). A log entry is built for a
+        // record with a class; a held record may still be classed by the
+        // answer's scan, so it takes the entry's parts whenever a log exists.
+        let logged = self.transparency_logger.is_some()
+            && (withheld.is_some()
+                || AuditOutcome::from_result(&result).is_some()
+                || super::super::audit_owner::is_open());
+        // The settle notes tenants only for an answered, delivered call in a
+        // read scope (cache_reads.rs).
+        let noted = result.is_ok()
+            && reading.as_ref().is_some_and(|(_, responded)| *responded)
+            && crate::security::tenant_reads::in_read_scope();
+        let mut record_args = RecordArgs::named(args);
+        if logged {
+            record_args = record_args.for_log(args, RequestHash::Derive);
+        }
+        if logged || noted {
+            record_args = record_args.with_tenants(self, args);
+        }
         let record = InvocationRecord {
             withheld,
             answered: AuditOutcome::from_result(&result),
@@ -172,7 +271,7 @@ impl MetaMcp {
                 .map(response_hash),
             delivered: notes.cached.and(result.as_ref().ok()).cloned(),
             succeeded: result.is_ok(),
-            args: args.clone(),
+            args: record_args,
             session_id: session_id.map(str::to_owned),
             trace_id: trace_id.to_owned(),
             who: AuditWho::from_caller(caller),
@@ -223,7 +322,7 @@ impl MetaMcp {
             mut response_hash,
             mut delivered,
             succeeded,
-            args: owned_args,
+            mut args,
             session_id,
             trace_id,
             who,
@@ -245,33 +344,44 @@ impl MetaMcp {
         let reading = (verdict == AnswerVerdict::Delivered && succeeded)
             .then_some(reading)
             .flatten();
-        let args = &owned_args;
         // D4: counted before the log check, so auth off still counts.
         // The record's class is worked out once, the refusal
         // rule applied, and both counts take it.
         let class = withheld.or(answered).map(|outcome| notes.outcome(outcome));
         super::super::denial::count_meta_denial(withheld.is_some(), class, denial);
-        self.count_invocation(args, &who, firewall, &notes, class);
+        self.count_invocation(
+            &args.server,
+            args.tool.as_deref(),
+            &who,
+            firewall,
+            &notes,
+            class,
+        );
         let Some(log) = self.transparency_logger.as_ref() else {
-            return Prepared::Done(Appended::unwritten(owned_args, reading));
+            return Prepared::Done(Appended::unwritten(args, reading));
         };
         let Some(outcome) = class else {
-            return Prepared::Done(Appended::unwritten(owned_args, reading));
+            return Prepared::Done(Appended::unwritten(args, reading));
         };
         // Boxed: held across the write, it would grow every dispatch future.
         let decision = Box::new(notes.decided(self, outcome, credential_kind));
-        // The tool's own arguments, as the firewall walks them.
-        let arguments = crate::gateway::meta_mcp_helpers::parse_tool_arguments(args);
-        let tenants = self.request_tenants(arguments.as_ref().unwrap_or(&Value::Null));
+        // The tenants the tool's own arguments name, parsed as the record was
+        // built; the settle may still read them, so the entry takes a copy.
+        let tenants = args.tenants.clone().unwrap_or_default();
         let mut attribution = notes.attribution(self, tenants, delivered.as_ref());
         if let Some(id) = notes.upstream_task {
             attribution.insert("task_id".into(), id.into());
         }
-        let facts = super::super::super::admission::ReplayAudit::new(outcome, response_hash)
-            .with_request_hash(sha256_of(args));
+        let facts = super::super::super::admission::ReplayAudit::new(outcome, response_hash);
+        // Taken as the record was built (a log exists here); the entry then
+        // writes the facts' hash and keeps none of its own.
+        let facts = match args.request_hash.take() {
+            Some(hash) => facts.with_request_hash(hash),
+            None => facts,
+        };
         Prepared::Append(Box::new(Entry {
             log: std::sync::Arc::clone(log),
-            args: owned_args,
+            args,
             session_id,
             who,
             trace_id,
@@ -345,16 +455,16 @@ impl MetaMcp {
             lease.note_audit(facts);
         }
         if written.is_ok() {
-            self.note_reading(&args, reading);
+            self.note_reading(args.tenants, reading);
         }
         written
     }
 
     // Only a delivered call counts: its own reading, and the tenants its
     // arguments name when a backend answered it, with or without a log.
-    fn note_reading(&self, args: &Value, reading: DeliveredReading) {
+    fn note_reading(&self, tenants: Option<BTreeSet<String>>, reading: DeliveredReading) {
         if let Some((reading, responded)) = reading {
-            self.note_delivered_reading(args, reading, responded);
+            self.note_delivered_reading(tenants, reading, responded);
         }
     }
 
@@ -369,7 +479,7 @@ impl MetaMcp {
     pub(super) async fn write_invocation(
         &self,
         log: &std::sync::Arc<crate::security::TransparencyLogger>,
-        args: &Value,
+        args: &RecordArgs,
         session_id: Option<&str>,
         who: AuditWho,
         trace_id: &str,
@@ -378,18 +488,12 @@ impl MetaMcp {
         decision: Box<crate::security::decision_record::Decision>,
         recorded: Option<super::super::super::grant_audit::RecordedSet>,
     ) -> Result<()> {
-        let server = args
-            .get("server")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let tool = args.get("tool").and_then(Value::as_str).unwrap_or_default();
+        let server = args.server.as_str();
+        let tool = args.tool.as_deref().unwrap_or_default();
         let outcome = facts.outcome();
         let response_hash = facts.response_hash().map(str::to_string);
         // See `CorrelationKey::ladder`.
-        let otel_trace_id = args
-            .get("_meta")
-            .and_then(crate::protocol::trace::TraceContext::from_meta)
-            .and_then(|tc| tc.trace_id().map(str::to_string));
+        let otel_trace_id = args.otel_trace_id.clone();
         let key = CorrelationKey::ladder(otel_trace_id.as_deref(), session_id, trace_id);
         let envelope = AuditEnvelope {
             trace_id: Some(trace_id.to_string()),
@@ -401,10 +505,13 @@ impl MetaMcp {
         // instead of pinning a runtime worker.
         let (key_id, key_source) = (key.id.to_string(), key.source);
         // A replay records the hash its first execution's record
-        // carried; only facts with none are hashed from `args` here.
+        // carried; facts with none take the hash `args` derived from the
+        // arguments (`RequestHash::Derive`), so one is always written.
         let request_hash = facts
             .request_hash()
-            .map_or_else(|| sha256_of(args), str::to_owned);
+            .or(args.request_hash.as_deref())
+            .unwrap_or_default()
+            .to_owned();
         let (srv, tl) = (server.to_string(), tool.to_string());
         // The open slot's set, taken by the caller where the slot is open: the
         // blocking op below has no task-locals.

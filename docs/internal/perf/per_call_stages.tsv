@@ -147,11 +147,15 @@ src/gateway/meta_mcp/invoke/audit_record.rs	note_reading	http_invoke_tiny	on the
 src/gateway/meta_mcp/invoke/audit_record.rs	unwritten	http_invoke_tiny	on the HTTP gateway_invoke path: the no-log record the harness takes
 src/gateway/meta_mcp/invoke/audit_record.rs	write_record	-	on-path, untimed: the inline write of a call with no open audit owner (stdio, nested steps); the timed HTTP call commits through its owner
 src/gateway/meta_mcp/invoke/audit_record.rs	response_hash	-	on-path, untimed: a delivered value's record hash, taken only with a transparency logger
+src/gateway/meta_mcp/invoke/audit_record.rs	named	http_invoke_tiny	on the HTTP gateway_invoke path: every record takes its server and tool from the borrowed arguments
+src/gateway/meta_mcp/invoke/audit_record.rs	for_log	-	on-path, untimed: a record's trace id and request hash, taken only with a transparency logger
+src/gateway/meta_mcp/invoke/audit_record.rs	with_tenants	-	on-path, untimed: one parse of the arguments, only with a transparency logger or for an answered call in a read scope
 src/gateway/meta_mcp/invoke/audit.rs	note_response_refused	-	on-path, untimed: only when the response firewall refuses an answer; the timed answers pass
 src/gateway/meta_mcp/invoke/audit.rs	refused_by_answer_scan	-	on-path, untimed: only for an answer the response firewall refused
 src/gateway/meta_mcp/invoke/audit.rs	response_refused	-	on-path, untimed: read by the direct writer only, off the timed meta path
 src/gateway/meta_mcp/invoke/audit_owner.rs	owned	http_invoke_tiny	the HTTP /mcp request's audit owner scope
 src/gateway/meta_mcp/invoke/audit_owner.rs	defer	http_invoke_tiny	on the HTTP gateway_invoke path: the record is held for the commit
+src/gateway/meta_mcp/invoke/audit_owner.rs	is_open	-	on-path, untimed: read while building a record only when a transparency logger is configured
 src/gateway/meta_mcp/invoke/audit_owner.rs	commit	http_invoke_tiny	on the HTTP gateway_invoke path: right after finalize
 src/gateway/meta_mcp/invoke/audit_owner.rs	verdict	http_invoke_tiny	on the HTTP gateway_invoke path: read at the commit
 src/gateway/meta_mcp/invoke/audit_owner.rs	spawn	http_invoke_tiny	on the HTTP gateway_invoke path: each record's write is one job

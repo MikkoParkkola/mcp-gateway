@@ -222,21 +222,23 @@ impl AuditJobs {
 /// Run one HTTP `/mcp` request as the owner of its calls' records. A record
 /// the request's answer path never committed (an early answer) is written
 /// when `request` ends.
-pub(crate) async fn owned<F: Future>(meta: Arc<MetaMcp>, request: F) -> F::Output {
+pub(crate) fn owned<F: Future>(meta: Arc<MetaMcp>, request: F) -> impl Future<Output = F::Output> {
     let owner = Owner {
         meta: Some(meta),
         pending: RefCell::default(),
         refused: Cell::new(false),
     };
-    OWNER
-        .scope(owner, async {
-            let output = request.await;
+    // A combinator, not an `async` block: the request future is stored once,
+    // then the tail in its place. The `async fn` form held it three times.
+    OWNER.scope(
+        owner,
+        futures::FutureExt::then(request, |output| async move {
             if let Err(error) = commit(None).await {
                 tracing::error!(%error, "invocation record of an early answer not written");
             }
             output
-        })
-        .await
+        }),
+    )
 }
 
 /// Run a nested step: its records are written inline, never held by the
@@ -248,6 +250,14 @@ pub(crate) fn inline<F: Future>(step: F) -> impl Future<Output = F::Output> {
         refused: Cell::new(false),
     };
     OWNER.scope(owner, step)
+}
+
+/// Whether a request's owner is open here, so a record built now is held
+/// for the answer's scan rather than written at once.
+pub(super) fn is_open() -> bool {
+    OWNER
+        .try_with(|owner| owner.meta.is_some())
+        .unwrap_or(false)
 }
 
 /// Hold `record` for the open owner; with none open it comes back to be

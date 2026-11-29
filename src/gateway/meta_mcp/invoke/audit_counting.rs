@@ -4,8 +4,6 @@
 //! meta writer's counting step, which runs beside its "counted before the log
 //! check" step so a gateway with no audit log counts the same calls.
 
-use serde_json::Value;
-
 use super::{DispatchNotes, note};
 use crate::counters::Outcome;
 use crate::gateway::meta_mcp::MetaMcp;
@@ -54,11 +52,12 @@ impl DispatchNotes {
 }
 
 impl MetaMcp {
-    /// Count the call `args` names, made by `caller`; `firewall`: a firewall refused its answer.
+    /// Count the call to `server`'s `tool`, made by `caller`; `firewall`: a firewall refused its answer.
     /// `class` is the outcome its record carries; `None` counts nothing.
     pub(super) fn count_invocation(
         &self,
-        args: &Value,
+        server: &str,
+        tool: Option<&str>,
         caller: &AuditWho,
         firewall: bool,
         notes: &DispatchNotes,
@@ -68,10 +67,8 @@ impl MetaMcp {
             return;
         };
         self.count_call(
-            args.get("server")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            args.get("tool").and_then(Value::as_str),
+            server,
+            tool,
             caller,
             notes.counted(outcome, firewall),
             notes.backend_sample(),

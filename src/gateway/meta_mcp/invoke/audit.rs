@@ -61,6 +61,13 @@ mod record;
     reason = "its reader compiles only in its own test part"
 )]
 pub(crate) use record::RESPONSE_HASHES;
+// Read by the audit owner's rows on what a record derives from its arguments.
+#[cfg(test)]
+#[allow(
+    unused_imports,
+    reason = "its reader compiles only in the audit owner's test part"
+)]
+pub(crate) use record::{ARGUMENT_PARSES, REQUEST_HASHES, RecordArgs, RequestHash};
 pub(crate) use record::{AnswerVerdict, InvocationRecord};
 
 /// What one call's gates saw, handed out of [`with_dispatch_scope`] as an

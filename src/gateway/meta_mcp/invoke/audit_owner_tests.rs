@@ -284,3 +284,254 @@ async fn d2_1_a_withheld_call_whose_answer_the_scan_refuses_records_the_firewall
         [1, 1, 0, 1, 0]
     );
 }
+
+/// How many invocation records the log at `path` holds now.
+fn records_in(path: &std::path::Path) -> usize {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"request_hash\""))
+        .count()
+}
+
+/// A logged owner whose records are written under `dir`.
+fn logged_owner(
+    dir: &std::path::Path,
+    key: &str,
+) -> (Arc<crate::gateway::meta_mcp::MetaMcp>, std::path::PathBuf) {
+    let (meta, _, path) = super::fixture::logged_meta_for_test(
+        dir,
+        key,
+        crate::security::audit::AuditFailurePolicy::BestEffort,
+    );
+    (Arc::new(meta), path)
+}
+
+/// Fix note r9: `owned` commits before it hands back the request's output.
+/// The owner is open inside the request, and the tail's commit finds the
+/// record the request held: it has landed once the output is back, with no
+/// drain. Mutants killed: "commit after output" (the tail returns the output
+/// before its commit lands), and "owner invisible in phase 2" (the scope wraps
+/// the request only, so the tail's commit finds no owner and the record waits
+/// for the `Owner`'s drop): either leaves no record when the output is back.
+#[tokio::test]
+async fn owned_commits_before_it_returns_the_output() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "r9-order");
+    let output = super::owned(Arc::clone(&meta), async {
+        assert!(super::is_open(), "the owner is open inside the request");
+        super::fixture::hold_record_for_test(&meta, "r9-order").await;
+        41 + 1
+    })
+    .await;
+    assert_eq!(output, 42, "the request's output comes back unchanged");
+    assert_eq!(
+        records_in(&path),
+        1,
+        "the record landed before the output came back"
+    );
+    assert!(
+        !super::is_open(),
+        "no owner outlives its request's scope here"
+    );
+}
+
+/// Fix note r9: a request dropped after it held a record, before its tail
+/// ran, hands that record off once (the `Owner`'s drop). Mutant killed:
+/// "double handoff on mid-request drop" (the drop hands its pending records
+/// off twice), and a drop that hands nothing off: two records, or none.
+#[tokio::test]
+async fn owned_dropped_mid_request_hands_its_record_off_once() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "r9-drop-request");
+    {
+        let request = super::owned(Arc::clone(&meta), async {
+            super::fixture::hold_record_for_test(&meta, "r9-drop-request").await;
+            std::future::pending::<()>().await;
+        });
+        tokio::pin!(request);
+        tokio::select! {
+            biased;
+            () = &mut request => panic!("the request ended past a pending await"),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    assert_eq!(meta.audit_jobs.drain(Duration::from_secs(30)).await, 0);
+    assert_eq!(
+        records_in(&path),
+        1,
+        "the dropped request's record landed once"
+    );
+}
+
+/// Fix note r9: a request dropped while its tail's commit awaits a held
+/// write still writes its record once: the write was handed off first.
+/// Mutant killed: "double write on drop during commit" (the commit reads the
+/// pending records without taking them, so the `Owner`'s drop hands the same
+/// record off again): two records.
+#[tokio::test]
+async fn owned_dropped_during_its_commit_writes_the_record_once() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "r9-drop-commit");
+    meta.audit_jobs
+        .seams
+        .gate_jobs
+        .store(true, Ordering::SeqCst);
+    {
+        let request = super::owned(Arc::clone(&meta), async {
+            super::fixture::hold_record_for_test(&meta, "r9-drop-commit").await;
+        });
+        tokio::pin!(request);
+        // Polled until the tail's commit has handed the write to its job.
+        for _ in 0..64 {
+            if meta.audit_jobs.seams.spawned.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::select! {
+                biased;
+                () = &mut request => panic!("the commit ended past a held write"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        assert_eq!(
+            meta.audit_jobs.seams.spawned.load(Ordering::SeqCst),
+            1,
+            "premise: the tail's commit handed its write off"
+        );
+    }
+    meta.audit_jobs.seams.open_gate();
+    assert_eq!(meta.audit_jobs.drain(Duration::from_secs(30)).await, 0);
+    assert_eq!(records_in(&path), 1, "the record landed once");
+}
+
+/// The record builder's request hashes and argument parses on this thread.
+fn derived() -> (usize, usize) {
+    (
+        super::super::audit::REQUEST_HASHES.with(std::cell::Cell::get),
+        super::super::audit::ARGUMENT_PARSES.with(std::cell::Cell::get),
+    )
+}
+
+/// One finished call with `args` and `result`, recorded where it ends.
+async fn record_call(
+    meta: &crate::gateway::meta_mcp::MetaMcp,
+    args: serde_json::Value,
+    result: crate::Result<serde_json::Value>,
+) {
+    let caller = crate::gateway::meta_mcp::anonymous_caller();
+    let notes = super::super::audit::DispatchNotes::default();
+    let _ = meta
+        .audit_invocation(&args, None, &caller, "fix-1", result, notes, None)
+        .await;
+}
+
+/// Every record in the log at `path`, as JSON.
+fn logged_records(path: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry.get("request_hash").is_some())
+        .collect()
+}
+
+/// Fix note (1): with no log and no read scope a record derives nothing from
+/// its arguments: no request hash, no parse.
+#[tokio::test]
+async fn fix1_no_log_and_no_read_scope_derives_nothing() {
+    let unlogged =
+        crate::gateway::meta_mcp::MetaMcp::new(Arc::new(crate::backend::BackendRegistry::new()));
+    let before = derived();
+    let args = serde_json::json!({"server": "alpha", "tool": "t", "arguments": {"a": 1}});
+    record_call(&unlogged, args, Ok(serde_json::json!({"content": []}))).await;
+    assert_eq!(
+        derived(),
+        before,
+        "(request hashes, parses) taken with nothing to read them"
+    );
+}
+
+/// Fix note (1): a logged call with no class writes no entry, so it hashes
+/// and parses nothing.
+#[tokio::test]
+async fn fix1_a_logged_call_with_no_class_derives_nothing() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "fix1-no-class");
+    let before = derived();
+    let args = serde_json::json!({"server": "alpha", "tool": "t"});
+    record_call(&meta, args, Err(crate::Error::AuditUnavailable)).await;
+    assert_eq!(
+        derived(),
+        before,
+        "a call with no class derived its entry's parts"
+    );
+    assert_eq!(
+        records_in(&path),
+        0,
+        "premise: no entry for a call with no class"
+    );
+}
+
+/// Fix note (1): a logged refusal still carries a request hash, as today.
+#[tokio::test]
+async fn fix1_a_logged_refusal_keeps_its_request_hash() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "fix1-refusal");
+    let args = serde_json::json!({"server": "alpha", "tool": "t"});
+    record_call(
+        &meta,
+        args,
+        Err(crate::Error::json_rpc(-32001, "refused".to_string())),
+    )
+    .await;
+    let records = logged_records(&path);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["outcome"], "denied", "{}", records[0]);
+    assert!(
+        records[0]["request_hash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()),
+        "a logged refusal lost its request hash: {}",
+        records[0]
+    );
+}
+
+/// Fix note (1): a missing, an empty and a non-text `server`, and a missing
+/// `tool`, log as they did when the entry read the arguments themselves.
+#[tokio::test]
+async fn fix1_server_and_tool_log_as_before() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, path) = logged_owner(dir.path(), "fix1-names");
+    for args in [
+        serde_json::json!({"tool": "t"}),
+        serde_json::json!({"server": "", "tool": "t"}),
+        serde_json::json!({"server": 5}),
+    ] {
+        record_call(&meta, args, Ok(serde_json::json!({"content": []}))).await;
+    }
+    let names: Vec<_> = logged_records(&path)
+        .iter()
+        .map(|entry| (entry["server"].clone(), entry["tool"].clone()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (serde_json::json!(""), serde_json::json!("t")),
+            (serde_json::json!(""), serde_json::json!("t")),
+            (serde_json::json!(""), serde_json::json!("")),
+        ]
+    );
+}
+
+/// Fix note (1): replay facts that carry a stored hash make the builder
+/// derive none; facts with none derive exactly one.
+#[test]
+fn fix1_a_carried_request_hash_is_not_derived_again() {
+    use super::super::audit::{RecordArgs, RequestHash};
+    let args = serde_json::json!({"server": "alpha", "tool": "t"});
+    let before = derived().0;
+    let _carried = RecordArgs::named(&args).for_log(&args, RequestHash::Carried);
+    assert_eq!(derived().0, before, "a carried hash was derived again");
+    let _derived = RecordArgs::named(&args).for_log(&args, RequestHash::Derive);
+    assert_eq!(derived().0, before + 1, "facts with no hash derive one");
+}
