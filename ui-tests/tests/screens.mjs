@@ -22,6 +22,10 @@
 //             [x, y, w, h], painted one colour on both images and left out of the ratio
 //   frames_deferred  a non-blank string saying why `frames` is still [], given only then
 import { expect } from './base.mjs';
+import {
+  ok, CLASS2, ADVICE_ANSWER, REFUSAL_ANSWER, A409, RELOADED, SUMMARY, ADDR, ADVICE, CMD, PENDING, RS,
+  REFUSAL, NOT_APPLIED, WARNED, REFUSED_409, reloadScreen, section, button,
+} from './gateway-fixtures.mjs';
 
 const ADMIN = { auth: { signed_in: true, admin: true, enabled: true } };
 
@@ -248,6 +252,44 @@ function frame48fData() {
 
 const mostCalledRows = (page) => page.getByRole('region', { name: 'Most called tools', exact: true }).locator('tbody tr');
 
+// ---- Reload now (Gateway › Actions): the parity states, on the Reload rows' own fixtures ----
+
+const reloadOutcome = (page) => section(page).locator('.reload-outcome');
+
+/** Open Gateway › Actions with the reload route answering `answers` in turn; the requests it saw. */
+async function openReload(page, answers) {
+  const { requests } = await reloadScreen(page, answers);
+  await page.goto('/ui/gateway/actions');
+  await expect(button(page)).toHaveText('Reload now');
+  await settled(page);
+  return requests;
+}
+
+/** Press Reload now and wait for an outcome holding every one of `words`; focus stays on the button. */
+async function reloadOnce(page, words) {
+  await button(page).click();
+  for (const w of words) await expect(reloadOutcome(page)).toContainText(w);
+  await expect(button(page)).toBeEnabled();
+  await expect(button(page)).toBeFocused();
+}
+
+/** One outcome shape: the step presses once; the main action presses again and the outcome is replaced in place. */
+const reloadState = (name, answer, words) => ({
+  name,
+  action: 'pressing Reload now again',
+  async step(page, data = { answer, words }) {
+    await openReload(page, [data.answer]);
+    await reloadOnce(page, data.words);
+    await settled(page);
+  },
+  async act(page) {
+    await reloadOnce(page, words);
+  },
+});
+
+// A restart is waiting for named settings, with the advice and the start command (the journey's answer).
+const PENDING_ANSWER = ok({ changes: PENDING, restart_required: true, restart_reason: RS, restart_advice: ADVICE, start_command: CMD });
+
 export const SCREENS = [
   {
     id: 'tools',
@@ -418,5 +460,38 @@ export const SCREENS = [
         masks: [],
       },
     ],
+  },
+  {
+    // The Reload now parity states. The screen's other states are its own gate ticket's.
+    id: 'gateway',
+    states: [
+      reloadState('reload-applied', CLASS2, [RELOADED, SUMMARY]),
+      reloadState('reload-restart', ADVICE_ANSWER, [RELOADED, ADDR, ADVICE, CMD]),
+      reloadState('reload-start-refused', REFUSAL_ANSWER, [REFUSAL, NOT_APPLIED, WARNED]),
+      reloadState('reload-refused', A409, [REFUSED_409]),
+    ],
+    journeys: [
+      {
+        // The sidebar, Actions, one press: one POST with no body, the waiting settings, the advice and the command.
+        name: 'J-reload',
+        async step(page) {
+          const { requests } = await reloadScreen(page, [PENDING_ANSWER]);
+          await page.goto('/ui/overview/status');
+          await settled(page);
+          await page.locator('nav.route-nav').getByRole('link', { name: 'Gateway', exact: true }).click();
+          await expect(page).toHaveURL(/\/ui\/gateway\//);
+          await page.getByRole('link', { name: 'Actions', exact: true }).click();
+          await expect(page).toHaveURL('/ui/gateway/actions');
+          await button(page).click();
+          await expect(reloadOutcome(page)).toContainText(PENDING);
+          await expect(reloadOutcome(page)).toContainText(ADVICE);
+          await expect(reloadOutcome(page).locator('code')).toHaveText(CMD);
+          await expect(button(page)).toBeFocused();
+          expect(requests).toEqual([{ method: 'POST', postData: null }]);
+        },
+      },
+    ],
+    frames: [],
+    frames_deferred: 'U13: the frame comparison moves to v4.0.1',
   },
 ];
