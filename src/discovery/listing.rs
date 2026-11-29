@@ -314,6 +314,11 @@ impl DiscoveryCache {
         let half = Arc::clone(&self.process);
         let key = Arc::clone(&self.record_key);
         let task = tokio::spawn(async move {
+            // MUTANT M-P2e (throwaway, never merged): a failed or timed-out attempt serves the previous answer.
+            let previous = half
+                .lock()
+                .ok()
+                .and_then(|s| s.last.as_ref().map(|(_, a)| Arc::clone(a)));
             // The deadline counts from the recorded start, not from this
             // task's first poll, so a task queued behind other work gets no
             // more than its one timeout.
@@ -325,14 +330,14 @@ impl DiscoveryCache {
                         .collect(),
                     Ok(Err(e)) => {
                         tracing::warn!("{}", super::scan_failed("Process", &e));
-                        Arc::from([])
+                        previous.clone().unwrap_or_else(|| Arc::from([]))
                     }
                     Err(_) => {
                         tracing::warn!(
                             "{}",
                             super::scan_failed("Process", &"no answer within 10 s")
                         );
-                        Arc::from([])
+                        previous.unwrap_or_else(|| Arc::from([]))
                     }
                 };
             let mut state = half
