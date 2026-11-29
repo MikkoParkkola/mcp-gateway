@@ -69,8 +69,8 @@ fn d19_a_removal_nobody_consented_to_is_refused_by_the_plan() {
     .expect("a consented removal plans");
     plan.apply().expect("and applies");
     let after = std::fs::read_to_string(&config).expect("the config");
-    assert!(
-        !after.contains("  a:"),
-        "the consented removal is written:\n{after}"
-    );
+    // The splice empties the mapping to `backends: {}` (config_persistence_splice.rs, remove_entry): the fixture's one
+    // backend gone and nothing else rewritten (grok red review r5 IMP). UNVERIFIED until the first run: the trailing
+    // newline the splice keeps.
+    assert_eq!(after, "backends: {}\n", "the consented removal is written");
 }

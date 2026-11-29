@@ -88,14 +88,16 @@ impl ConfigPlan {
         open: impl FnOnce() -> Result<crate::cli_support::Opened, String>,
     ) -> Result<Applied, String> {
         // Red stage: the stub step creates nothing, then the seam unwinds, so D14 fails on its entries-survive
-        // assertion. The green panics inside apply, after the entries exist and before the write.
+        // assertion. The green must panic INSIDE apply_with, after the entries exist and before the write; a panic
+        // after apply_with returns would come after a real write.
         let _ = self.apply_with(open);
         panic!("the seam unwinds after the entries exist, before the write");
     }
 }
 
 /// Test seam (row D15): a plan whose substitution step skips its planned fields, so `apply` must catch a literal
-/// still in the config by its planned field.
+/// still in the config by its planned field. RED STAGE: this body only calls `plan_config` and skips nothing; the
+/// green must make it really skip the substitution.
 #[cfg(test)]
 pub(crate) fn plan_skipping_substitution<F>(
     path: &Path,

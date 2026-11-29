@@ -15,10 +15,12 @@ use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault}
 
 const LITERAL: &str = "sk-plan-0123456789";
 
-/// A files store that logs each create and delete, with a limit the row sets.
+/// A files store that logs each create and delete, and each reference a create returned, with a limit the row sets.
+/// The rows take their expected references from this record, never from what `apply` reports.
 struct Recording {
     inner: FilesStore,
     log: Arc<Mutex<Vec<String>>>,
+    refs: Arc<Mutex<Vec<String>>>,
     limit: usize,
 }
 
@@ -37,7 +39,11 @@ impl SecretStore for Recording {
     }
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
         self.log.lock().expect("log").push(format!("create {name}"));
-        self.inner.create(name, value)
+        let created = self.inner.create(name, value);
+        if let Ok(reference) = &created {
+            self.refs.lock().expect("refs").push(reference.clone());
+        }
+        created
     }
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.log.lock().expect("log").push(format!("delete {name}"));
@@ -50,6 +56,7 @@ struct Home {
     _dir: tempfile::TempDir,
     config: PathBuf,
     log: Arc<Mutex<Vec<String>>>,
+    refs: Arc<Mutex<Vec<String>>>,
     /// The fake store's own folder, outside the config folder the rows watch.
     store_dir: tempfile::TempDir,
 }
@@ -63,6 +70,7 @@ impl Home {
             _dir: dir,
             config,
             log: Arc::default(),
+            refs: Arc::default(),
             store_dir: tempfile::tempdir().expect("a store folder"),
         }
     }
@@ -76,6 +84,7 @@ impl Home {
             let store = Recording {
                 inner: FilesStore::new(at),
                 log: Arc::clone(&self.log),
+                refs: Arc::clone(&self.refs),
                 limit,
             };
             Ok((Vault::with_lock(at, at.join("vault.lock")), Arc::new(store)))
@@ -112,6 +121,10 @@ impl Home {
     }
     fn calls(&self) -> Vec<String> {
         self.log.lock().expect("log").clone()
+    }
+    /// Every reference the fake's creates returned, in order: the rows' independent oracle for references.
+    fn references(&self) -> Vec<String> {
+        self.refs.lock().expect("refs").clone()
     }
     fn text(&self) -> String {
         std::fs::read_to_string(&self.config).expect("the config")
@@ -198,15 +211,24 @@ fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
         home.calls()
     );
     assert!(home.calls()[0].starts_with("create "), "{:?}", home.calls());
-    assert_eq!(applied.stored.len(), 1, "{applied:?}");
+    // The expected reference is the one the fake's create returned, never what apply reports (gpt red review r5).
+    let created = home.references();
+    assert_eq!(created.len(), 1, "the fake returned one reference");
+    assert_eq!(
+        applied.stored,
+        [("backends.a.env.API_KEY".to_owned(), created[0].clone())],
+        "apply reports the field with the reference the store returned"
+    );
     assert!(
         !home.text().contains(LITERAL),
         "only the reference is written:\n{}",
         home.text()
     );
-    assert!(
-        home.text().contains(&applied.stored[0].1),
-        "{}",
+    let written: Config = crate::yaml::from_str(&home.text()).expect("the written config");
+    assert_eq!(
+        written.backends["a"].env.get("API_KEY"),
+        Some(&created[0]),
+        "the saved field holds the store's reference:\n{}",
         home.text()
     );
 }
@@ -375,13 +397,18 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
             ],
             "the plan's fields"
         );
-        assert!(
-            secrets.outcomes().len() == 2
-                && secrets
-                    .outcomes()
-                    .iter()
-                    .all(|outcome| matches!(outcome, super::Outcome::Adopted { .. })),
-            "the plan has both adopted: {:?}",
+        let adopted: Vec<&str> = secrets
+            .outcomes()
+            .iter()
+            .filter_map(|outcome| match outcome {
+                super::Outcome::Adopted { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            (adopted, secrets.outcomes().len()),
+            (vec!["kept", "skipped"], 2),
+            "the plan has both adopted, by name and in input order: {:?}",
             secrets.outcomes()
         );
         Ok(secrets)
@@ -421,15 +448,24 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
         applied.outcomes
     );
     assert_eq!(
-        masked(&written, &applied.stored),
+        applied.stored,
+        [(
+            "backends.kept.env.API_KEY".to_owned(),
+            home.references()[0].clone()
+        )],
+        "apply reports the kept field with the reference the store returned"
+    );
+    assert_eq!(
+        masked(&written, &home.references()),
         kept_only(NO_BACKENDS),
         "the original plus the kept server only"
     );
 }
 
-/// `text` with each stored reference replaced by `<ref>`: two homes' references differ, their texts must not.
-fn masked(text: &str, stored: &[(String, String)]) -> String {
-    stored.iter().fold(text.to_owned(), |text, (_, reference)| {
+/// `text` with each reference the fake's creates returned replaced by `<ref>`: two homes' references differ, their
+/// texts must not. The references come from the fake's record, never from what `apply` reports.
+fn masked(text: &str, references: &[String]) -> String {
+    references.iter().fold(text.to_owned(), |text, reference| {
         text.replace(reference.as_str(), "<ref>")
     })
 }
@@ -438,13 +474,13 @@ fn masked(text: &str, stored: &[(String, String)]) -> String {
 fn kept_only(original: &str) -> String {
     let home = Home::new(original);
     let servers = [offered("kept", "API_KEY", LITERAL)];
-    let applied = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+    plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
         super::plan::plan_adopt_literals(config, &servers)
     })
     .expect("a plan")
     .apply_with(home.store(30))
     .expect("the kept server alone is adopted");
-    masked(&home.text(), &applied.stored)
+    masked(&home.text(), &home.references())
 }
 
 /// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend holding a comment.
@@ -485,7 +521,7 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
     let written = home.text();
     assert!(written.contains("# the old note"), "{written}");
     assert_eq!(
-        masked(&written, &applied.stored),
+        masked(&written, &home.references()),
         kept_only(original),
         "the original plus the kept server only"
     );
@@ -544,8 +580,15 @@ fn d15_a_literal_left_in_its_planned_field_is_refused() {
         "no file in the config folder is written"
     );
 
+    let before = home.references().len();
     let kept = plan_a(&home).apply_with(home.store(4096)).expect("applied");
-    assert_eq!(kept.stored.len(), 1, "{kept:?}");
+    let created = home.references()[before..].to_vec();
+    assert_eq!(created.len(), 1, "the store returned one reference");
+    assert_eq!(
+        kept.stored,
+        [("backends.a.env.API_KEY".to_owned(), created[0].clone())],
+        "only a's field is stored, with the store's reference"
+    );
     let written = home.text();
     assert!(
         written.contains(&format!("NOTE: {LITERAL}")),

@@ -101,9 +101,11 @@ fn d5_the_view_names_what_the_write_would_do() {
         "the removal's view"
     );
     let applied = removal.apply().expect("applied");
+    // From the fixture, not from the plan: b's comment is the file's line 5 (gpt red review r5 sweep).
     assert_eq!(
-        applied.dropped, view.dropped_comments,
-        "apply reports the lines the plan named"
+        applied.dropped,
+        ["line 5"],
+        "apply reports the line the fixture's comment is on, as the plan named it"
     );
 
     let unchanged =
@@ -302,8 +304,10 @@ fn d17_plan_text_needs_no_file() {
     let (_held, on_disk) = holding(AB);
     let from_file = plan_config(&on_disk, CommentLoss::Refuse, invalid).err();
     assert!(
-        from_text.is_some(),
-        "an edit that does not validate is refused"
+        from_text
+            .as_deref()
+            .is_some_and(|m| m.contains("backends.a.owner must not contain a control character")),
+        "an edit that does not validate is refused, in the validator's own words: {from_text:?}"
     );
     assert_eq!(
         from_text.map(|m| m.replace(&config.display().to_string(), "<path>")),
