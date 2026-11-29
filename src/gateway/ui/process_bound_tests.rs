@@ -38,7 +38,12 @@ fn names_owned_by(body: &Value, ownership: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("no control_plane_assets array: {body}"))
         .iter()
         .filter(|asset| asset["ownership"] == ownership)
-        .filter_map(|asset| asset["display_name"].as_str().map(str::to_string))
+        .map(|asset| {
+            asset["display_name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a {ownership} asset with no display_name: {asset}"))
+                .to_string()
+        })
         .collect()
 }
 
