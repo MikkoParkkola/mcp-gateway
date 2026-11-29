@@ -463,7 +463,7 @@ impl Joiner<'_, '_> {
                 }
             }
             Kind::ConfigSave => {
-                if save_intent_id(line, kind).is_some_and(|id| self.open.remove(id)) {
+                if save_intent_id(line, kind).is_some_and(|id| self.open.remove(id)) && false {
                     return None;
                 }
             }
