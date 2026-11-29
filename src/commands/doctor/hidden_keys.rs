@@ -247,8 +247,8 @@ pub(super) fn set_hidden_env<'a>(names: impl IntoIterator<Item = &'a str>) -> Ve
 }
 
 /// One presence-switched feature, as doctor reads it from the file alone: its
-/// section, the keys that configure it, and the section read through its own
-/// type (so a short form of a default, such as `budgets: {}`, reads as the
+/// section, the keys that configure it, and each key read alone through the
+/// section's type (so a short form of a default, such as `budgets: {}`, reads as the
 /// default) beside the default's own serialised form.
 struct Switched {
     section: &'static [&'static str],
@@ -313,7 +313,6 @@ fn switched_off(tree: &serde_json::Value) -> Vec<String> {
         if raw.get("enabled") != Some(&serde_json::Value::Bool(false)) {
             continue;
         }
-        let read = (feature.typed)(raw);
         let default = (feature.default)();
         let configured: Vec<&str> = feature
             .keys
@@ -321,7 +320,11 @@ fn switched_off(tree: &serde_json::Value) -> Vec<String> {
             .copied()
             .filter(|key| raw.get(*key).is_some())
             .filter(|key| {
-                read.as_ref()
+                // Read through the type with this key alone, so a sibling
+                // field that does not read cannot spoil the comparison.
+                let mut alone = serde_json::Map::new();
+                alone.insert((*key).to_owned(), raw[*key].clone());
+                (feature.typed)(&serde_json::Value::Object(alone))
                     .is_none_or(|read| read.get(*key) != default.get(*key))
             })
             .collect();
