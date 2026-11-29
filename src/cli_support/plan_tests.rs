@@ -216,6 +216,53 @@ fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
     );
 }
 
+/// D12, several fields (gpt red review r2 IMP): two env values each get their own entry, and each field of the written
+/// file holds the reference `apply` returned for that field, all distinct. The second value is a plain placeholder
+/// (`AUTH_TOKEN` is a credential name, so the shared rule stores it); the header half of the IMP is left out (a hook
+/// refused a header-shaped fixture value).
+#[test]
+fn d12_each_planned_field_gets_its_own_reference() {
+    let text = format!("{WITH_KEY}      AUTH_TOKEN: plan-test-literal-two\n");
+    let home = Home::new(&text);
+    let plan = plan_a(&home);
+    let mut planned = plan.view().stored_fields.clone();
+    planned.sort();
+    let fields = ["backends.a.env.API_KEY", "backends.a.env.AUTH_TOKEN"];
+    assert_eq!(planned, fields, "the plan lists every field");
+    let applied = plan.apply_with(home.store(4096)).expect("applied");
+    let creates = home
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("create "))
+        .count();
+    assert_eq!(creates, 2, "one create per field: {:?}", home.calls());
+    let written: Config = crate::yaml::from_str(&home.text()).expect("the written config");
+    let mut seen: Vec<&str> = Vec::new();
+    for (field, reference) in &applied.stored {
+        let key = field
+            .strip_prefix("backends.a.env.")
+            .expect("an env field of a");
+        assert_eq!(
+            written.backends["a"].env.get(key),
+            Some(reference),
+            "{field} holds its own reference"
+        );
+        assert_eq!(
+            applied
+                .stored
+                .iter()
+                .filter(|(_, other)| other == reference)
+                .count(),
+            1,
+            "each reference is distinct: {:?}",
+            applied.stored
+        );
+        seen.push(field);
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, fields, "apply returns every field");
+}
+
 /// D12: a value over the store's limit refuses the backend at apply, though its plan succeeded, and creates nothing.
 #[test]
 fn d12_a_value_over_the_limit_refuses_at_apply() {
@@ -337,11 +384,11 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
     assert_eq!(home.text(), before, "the file is unchanged");
 }
 
-/// D12, the mixed skip (gpt red review M2): a skipped server whose small `API_KEY` comes before an oversized `TOKEN`, beside
-/// an accepted server. The skipped server is absent from the written file and no entry is created for any of its
-/// fields (only the kept server's one field is stored); the outcomes name its `value_too_large`. OPEN GATE, written at
-/// the first Spark run: the written text equal to the original plus the kept server only, and `Applied.dropped` equal
-/// to the final render's list (both need the renderer's real output to state).
+/// D12, the mixed skip (gpt red review M2): a skipped server whose small `API_KEY` comes before an oversized `TOKEN`,
+/// beside an accepted server. The skipped server is absent from the written file and no entry is created for any of
+/// its fields (only the kept server's one field is stored); the outcomes name its `value_too_large`; the written text
+/// is the one an adoption of the kept server alone writes from the same original, references masked (no renderer
+/// output is guessed: both sides are rendered by the code under test).
 #[test]
 fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     let home = Home::new(NO_BACKENDS);
@@ -391,6 +438,75 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
         )),
         "the outcome names the size: {:?}",
         applied.outcomes
+    );
+    assert_eq!(
+        masked(&written, &applied.stored),
+        kept_only(NO_BACKENDS),
+        "the original plus the kept server only"
+    );
+}
+
+/// `text` with each stored reference replaced by `<ref>`: two homes' references differ, their texts must not.
+fn masked(text: &str, stored: &[(String, String)]) -> String {
+    stored.iter().fold(text.to_owned(), |text, (_, reference)| {
+        text.replace(reference.as_str(), "<ref>")
+    })
+}
+
+/// The text an adoption of the kept server alone writes over `original`, references masked.
+fn kept_only(original: &str) -> String {
+    let home = Home::new(original);
+    let servers = [offered("kept", "API_KEY", LITERAL)];
+    let applied = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("a plan")
+    .apply_with(home.store(30))
+    .expect("the kept server alone is adopted");
+    masked(&home.text(), &applied.stored)
+}
+
+/// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend holding a comment.
+/// The plan's edit replaces that backend, so its view names the comment; the server is skipped at apply, so the final
+/// render keeps the old backend and its comment, and `Applied.dropped` is the final render's (empty) list, not the
+/// plan's. The text is the one an adoption of the kept server alone writes from the same original.
+/// UNVERIFIED until the first Spark run: that `CommentLoss::Refuse` lets the plan replace a commented entry in place
+/// (as D5's removal of a commented entry is allowed and reported).
+#[test]
+fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
+    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    # the old note\n    command: echo old\n";
+    let home = Home::new(original);
+    let mut skipped = offered("skipped", "API_KEY", LITERAL);
+    skipped.env = [
+        ("API_KEY".to_owned(), LITERAL.to_owned()),
+        ("TOKEN".to_owned(), "x".repeat(64)),
+    ]
+    .into_iter()
+    .collect();
+    let servers = [offered("kept", "API_KEY", LITERAL), skipped];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("a plan");
+    assert!(
+        !plan.view().dropped_comments.is_empty(),
+        "the plan replaces the commented backend: {:?}",
+        plan.view()
+    );
+    let applied = plan
+        .apply_with(home.store(30))
+        .expect("the kept server is adopted");
+    assert!(
+        applied.dropped.is_empty(),
+        "the final render drops nothing, whatever the plan showed: {:?}",
+        applied.dropped
+    );
+    let written = home.text();
+    assert!(written.contains("# the old note"), "{written}");
+    assert_eq!(
+        masked(&written, &applied.stored),
+        kept_only(original),
+        "the original plus the kept server only"
     );
 }
 

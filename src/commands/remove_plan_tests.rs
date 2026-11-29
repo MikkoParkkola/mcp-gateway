@@ -60,4 +60,17 @@ fn d19_a_removal_nobody_consented_to_is_refused_by_the_plan() {
         folder,
         "the folder gains nothing but the lock file"
     );
+
+    // With consent the same edit proceeds (grok red review r2 IMP): an edit that refused every removal, or that
+    // swapped the consent check, fails here.
+    let plan = plan_config(&config, CommentLoss::Refuse, |gateway| {
+        remove_edit(gateway, "a", &config, Consent::Given).map(|()| SecretPlan::none())
+    })
+    .expect("a consented removal plans");
+    plan.apply().expect("and applies");
+    let after = std::fs::read_to_string(&config).expect("the config");
+    assert!(
+        !after.contains("  a:"),
+        "the consented removal is written:\n{after}"
+    );
 }
