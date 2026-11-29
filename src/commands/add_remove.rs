@@ -185,6 +185,13 @@ pub async fn run_add_command(
 
 // ── remove ────────────────────────────────────────────────────────────────────
 
+/// Whether `remove` of `name` would succeed on the config as it stands, judged read-only: the question is asked only
+/// then, so a backend that is not there, or a config that cannot be read, fails exactly as before and asks nothing.
+pub(crate) fn remove_would_succeed(name: &str, config: &Path) -> bool {
+    load_existing_or_default(config)
+        .is_ok_and(|mut loaded| remove_backend(&mut loaded, name).is_ok())
+}
+
 /// Run `mcp-gateway remove`.
 pub fn run_remove_command(name: &str, config: &Path, mode: CommentLoss) -> ExitCode {
     let written = super::config_write::write(config, mode, |gateway_config| {

@@ -46,7 +46,6 @@ pub(crate) enum CliExit {
         allow(dead_code, reason = "raised by the remote commands only")
     )]
     Gateway,
-    #[allow(dead_code, reason = "reserved by the shared exit table")]
     Declined,
     #[cfg_attr(
         not(feature = "webui"),

@@ -292,6 +292,12 @@ pub fn run_skills_show(
     ExitCode::SUCCESS
 }
 
+/// Whether `skills remove` of `name` would succeed, judged read-only (see `remove_would_succeed`).
+pub(crate) fn skills_remove_would_succeed(name: &str, registry_path: Option<&PathBuf>) -> bool {
+    SkillRegistry::load(&resolve_registry_path(registry_path.cloned()))
+        .is_ok_and(|registry| registry.skills.contains_key(name))
+}
+
 /// Run `mcp-gateway skills remove <name>`.
 pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>) -> ExitCode {
     let path = resolve_registry_path(registry_path);

@@ -194,7 +194,18 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             registry,
             crate::cli::output::Render::from_json_flag(json),
         ),
-        Some(Command::Skills(SkillsCommand::Remove { name, registry })) => {
+        Some(Command::Skills(SkillsCommand::Remove {
+            name,
+            registry,
+            yes,
+        })) => {
+            // Asked only when the removal would succeed, so a skill that is not there fails as before.
+            if commands::skills_remove_would_succeed(&name, registry.as_ref())
+                && let Some(stop) =
+                    commands::confirm::confirm(&format!("Remove skill '{name}'?"), yes)
+            {
+                return stop;
+            }
             commands::run_skills_remove(&name, registry)
         }
         Some(Command::Setup(SetupCommand::Wizard {
@@ -203,6 +214,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             configure_client,
             force,
         })) => {
+            // On a terminal the wizard's own server selection is the question; off one only --yes may go on.
+            if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return commands::confirm::refuse_off_terminal(
+                    "Which discovered servers should be imported?",
+                );
+            }
             let mode = commands::config_write::comment_loss(force);
             commands::run_setup_command(yes, &output, configure_client, mode).await
         }
@@ -270,10 +287,20 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force }) => {
+        Some(Command::Remove { name, force, yes }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
+                // Asked only when the removal would succeed, so a backend that is not there fails as before;
+                // --force already consents to the write, so it consents to the removal too.
+                if commands::remove_would_succeed(&name, &config)
+                    && let Some(stop) = commands::confirm::confirm(
+                        &format!("Remove backend '{name}'?"),
+                        yes || force,
+                    )
+                {
+                    return stop;
+                }
                 commands::run_remove_command(
                     &name,
                     &config,
@@ -282,7 +309,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             }
             #[cfg(not(feature = "webui"))]
             {
-                let _ = (name, config, force);
+                let _ = (name, config, force, yes);
                 without_webui("remove")
             }
         }

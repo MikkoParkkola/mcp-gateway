@@ -56,6 +56,8 @@ mod upgrade;
 
 pub use accounts::run_accounts_command;
 #[cfg(feature = "webui")]
+pub(crate) use add_remove::remove_would_succeed;
+#[cfg(feature = "webui")]
 pub use add_remove::{
     AddValues, run_add_command, run_get_command, run_list_available_command, run_list_command,
     run_remove_command,
@@ -77,6 +79,7 @@ pub use kubernetes::run_kubernetes_command;
 pub use protocol_import::run_protocol_import_command;
 pub use ranking::run_ranking_command;
 pub use setup::run_setup_command;
+pub(crate) use skills::skills_remove_would_succeed;
 pub use skills::{
     run_skills_generate, run_skills_import, run_skills_list, run_skills_remove, run_skills_search,
     run_skills_show,
