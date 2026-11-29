@@ -82,7 +82,7 @@ impl Ports for Fake {
         !self.stale.contains(&raw(member.pid))
     }
 
-    fn kill_member(&self, member: Member) -> Result<(), i32> {
+    fn kill_member(&self, member: Member, _by: Instant) -> Result<(), MemberRefused> {
         self.calls.borrow_mut().push(Call::Member(raw(member.pid)));
         Ok(())
     }

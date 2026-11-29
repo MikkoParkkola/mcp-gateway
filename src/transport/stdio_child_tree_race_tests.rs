@@ -184,17 +184,22 @@ async fn r_inflight_the_return_waits_for_a_handover_in_flight() {
 
 /// R-inflight, held side: a handover never released before the deadline does
 /// not hold the return past it (bounded, so a hang fails as this assertion),
-/// and R names its pid in `in_flight`. Sabotage: the wait without its cap ->
-/// red.
+/// and R names its pid in `in_flight`, in the pass and in the warn line the
+/// return logs. Sabotage: the wait without its cap, or the line built without
+/// the final pass's `in_flight` -> red.
 #[tokio::test]
 async fn r_inflight_a_handover_parked_past_the_deadline_is_named_and_does_not_hold_the_return() {
     let (_w, t) = started(STAYS, None).await;
     let deadline = joined(&t);
     let pid = leader(&t).await;
     let (park, handing) = parked_in_flight(&t, pid);
+    let named: &'static str =
+        Box::leak(format!("in_flight=[{}]", pid.as_raw_nonzero().get()).into_boxed_str());
+    let (capture, seen) = crate::test_log_capture::live_count(named);
     let stop = tokio::time::Instant::now() + Duration::from_secs(1);
     let returned =
         tokio::time::timeout(Duration::from_secs(30), deadline.end_at_return(stop)).await;
+    drop(capture);
     assert!(
         returned.is_ok(),
         "the return waited past its deadline for a parked handover"
@@ -203,6 +208,11 @@ async fn r_inflight_a_handover_parked_past_the_deadline_is_named_and_does_not_ho
         listed(&deadline, 1, "in_flight"),
         [pid.as_raw_nonzero().get()],
         "R names the handover still in flight"
+    );
+    assert_eq!(
+        *seen.borrow(),
+        1,
+        "the return's warn line names the handover still in flight"
     );
     park.release();
     handing.join().expect("the handing thread");

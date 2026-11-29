@@ -64,16 +64,25 @@ pub(super) enum Probe {
     Unproven,
 }
 
+/// Why a member was not killed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MemberRefused {
+    /// Its pid no longer names it, or it could not be shown to be the same process.
+    Identity,
+    /// The signal failed, or the member could not be held still in time.
+    Failed,
+}
+
 /// The calls K makes, so the in-memory rows can stage each one.
 pub(super) trait Ports {
     fn now(&self) -> Instant;
     fn probe(&self, leader: Pid) -> Probe;
     /// One first-escalation group SIGKILL to the leader's group; `Err` carries the errno.
     fn kill_group(&self, leader: Pid) -> Result<(), i32>;
-    /// The sweep's identity gate: true when the member's start time still matches (or its pidfd holds).
+    /// A cheap first look: true when the member's start time still matches. Never proof enough to send.
     fn member_is_same(&self, member: Member) -> bool;
-    /// SIGKILL to one member that passed the gate; `Err` carries the errno.
-    fn kill_member(&self, member: Member) -> Result<(), i32>;
+    /// SIGKILL to one member by the sweep's own gate (a handle, or a stopped process by pid), giving up at `by`.
+    fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused>;
 }
 
 /// R: every list a pid list, absent kinds empty.
@@ -149,10 +158,12 @@ pub(super) fn kill_at_return(
 }
 
 /// K: kill every published tree not yet signalled or reaped, leaders first, then members by identity until the
-/// deadline. Each entry carries its leader pid beside its lock, as published. A lock never blocks the stop: each
-/// entry is tried once per round with `try_lock`, a held one is revisited only after every free one, and one
-/// still held at the deadline is named `busy` by that pid, never counted as signalled (its holder is the reaper
-/// inside `try_reap` or `start_kill`, which reaps or signals it).
+/// deadline. Each entry carries its leader pid beside its lock, as published. A lock never blocks the stop: one
+/// pass tries every leader once with `try_lock` (the deadline checked before each), then the members of every
+/// tree it could reach are walked, then the held entries are tried again until the deadline, so one held lock
+/// costs no other tree its members. An entry still held then is named `busy` by that pid, never counted as
+/// signalled (its holder is the reaper inside `try_reap` or `start_kill`, which reaps or signals it); one the
+/// pass never reached is named `unvisited`.
 pub(super) fn kill_published(
     published: &[(Pid, Arc<Mutex<TreeEnd>>)],
     ports: &impl Ports,
@@ -160,47 +171,81 @@ pub(super) fn kill_published(
 ) -> Report {
     let mut report = Report::default();
     let mut members = Vec::new();
-    let mut pending: Vec<&(Pid, Arc<Mutex<TreeEnd>>)> = published.iter().collect();
-    loop {
-        let mut held = Vec::new();
-        for entry in pending {
-            match entry.1.try_lock() {
-                Ok(mut end) => kill_leader(&mut end, ports, &mut report, &mut members),
-                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                    kill_leader(&mut poisoned.into_inner(), ports, &mut report, &mut members);
-                }
-                Err(std::sync::TryLockError::WouldBlock) => held.push(entry),
-            }
+    let mut held = Vec::new();
+    for entry in published {
+        if ports.now() >= deadline {
+            report.unvisited.push(entry.0);
+            continue;
         }
-        if held.is_empty() || ports.now() >= deadline {
-            report.busy = held.iter().map(|(pid, _)| *pid).collect();
-            break;
+        if !try_leader(entry, ports, &mut report, &mut members) {
+            held.push(entry);
         }
-        pending = held;
-        std::thread::yield_now();
     }
-    for member in members {
+    walk_members(&mut members, ports, deadline, &mut report);
+    while !held.is_empty() && ports.now() < deadline {
+        std::thread::yield_now();
+        held.retain(|entry| !try_leader(entry, ports, &mut report, &mut members));
+        walk_members(&mut members, ports, deadline, &mut report);
+    }
+    report.busy = held.iter().map(|(pid, _)| *pid).collect();
+    report
+}
+
+/// One try at a leader's lock: `false` when it is held.
+fn try_leader(
+    entry: &(Pid, Arc<Mutex<TreeEnd>>),
+    ports: &impl Ports,
+    report: &mut Report,
+    members: &mut Vec<Member>,
+) -> bool {
+    match entry.1.try_lock() {
+        Ok(mut end) => kill_leader(&mut end, ports, report, members),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            kill_leader(&mut poisoned.into_inner(), ports, report, members);
+        }
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+    }
+    true
+}
+
+/// Kill the queued members, each only through the identity gate, until the deadline; the rest are `unvisited`.
+fn walk_members(
+    members: &mut Vec<Member>,
+    ports: &impl Ports,
+    deadline: Instant,
+    report: &mut Report,
+) {
+    for member in members.drain(..) {
         if ports.now() >= deadline {
             report.unvisited.push(member.pid);
         } else if !ports.member_is_same(member) {
             report.skipped_identity.push(member.pid);
-        } else if ports.kill_member(member).is_err() {
-            report.failed.push(member.pid);
+        } else {
+            match ports.kill_member(member, deadline) {
+                Ok(()) => {}
+                Err(MemberRefused::Identity) => report.skipped_identity.push(member.pid),
+                Err(MemberRefused::Failed) => report.failed.push(member.pid),
+            }
         }
     }
-    report
 }
 
-/// One leader's turn: nothing for a tree already signalled or reaped; the gated group kill for one whose
-/// leader is still ours, with its members queued for the identity walk; the reason named otherwise.
+/// One leader's turn: nothing for a reaped tree; the gated group kill for a pending one whose leader is still
+/// ours, the reason named otherwise; and the members of every tree killed now or before (its group kill cannot
+/// reach a member that left the group), queued for the identity walk.
 fn kill_leader(
     end: &mut TreeEnd,
     ports: &impl Ports,
     report: &mut Report,
     members: &mut Vec<Member>,
 ) {
-    if end.state != EndState::Pending {
-        return;
+    match end.state {
+        EndState::Reaped => return,
+        EndState::Signalled => {
+            members.extend_from_slice(&end.members);
+            return;
+        }
+        EndState::Pending => {}
     }
     match ports.probe(end.pid) {
         Probe::Gone => report.refused_gone.push(end.pid),
@@ -273,11 +318,16 @@ pub(super) struct Published {
 
 impl Published {
     /// A handover's first action: publish its tree's ending, before any snapshot, and learn how far the stop's
-    /// return has got. Entries whose tree is gone (only this list still holds their ending) are dropped here, so
-    /// the list stays as long as the live handovers.
+    /// return has got. Only entries proven reaped are dropped here: one the reaper gave up on, or whose tree is
+    /// gone unreaped, stays for the return to kill and to name, so the list is as long as the live handovers.
     pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, Admission) {
-        self.entries
-            .retain(|entry| entry.in_flight || Arc::strong_count(&entry.end) > 1);
+        self.entries.retain(|entry| {
+            entry.in_flight
+                || !entry
+                    .end
+                    .try_lock()
+                    .is_ok_and(|end| end.state == EndState::Reaped)
+        });
         let end = Arc::new(Mutex::new(TreeEnd::new(pid)));
         self.entries.push(Entry {
             pid,
@@ -416,9 +466,51 @@ impl Ports for HostPorts {
         }
     }
 
-    fn kill_member(&self, member: Member) -> Result<(), i32> {
-        rustix::process::kill_process(member.pid, rustix::process::Signal::KILL)
-            .map_err(rustix::io::Errno::raw_os_error)
+    /// The sweep's own gate, as its terminal kills use it: through a held handle (a pidfd, opened before the
+    /// identity check, so it names exactly this process) when a budget slot is free; else by pid, which the table
+    /// sends only to a stopped process, since a stopped process cannot exit and free its pid. A running member is
+    /// stopped first (the table re-reads its identity before that too), the kill follows once it shows Stopped, and
+    /// one never stopped by `by` is resumed rather than left stopped.
+    fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use super::sweep::{Identity, ProcState, ProcessTable as _, Sig, SignalError};
+            let refused = |error| match error {
+                SignalError::Mismatch => MemberRefused::Identity,
+                SignalError::Denied | SignalError::Failed | SignalError::NotStopped => {
+                    MemberRefused::Failed
+                }
+            };
+            let pid = u32::try_from(member.pid.as_raw_nonzero().get())
+                .map_err(|_| MemberRefused::Identity)?;
+            let id = Identity {
+                pid,
+                start: member.start_time,
+            };
+            let mut table = super::sweep::PlatformTable::new();
+            let slot = super::sweep::process_budget().take();
+            match table.signal(id, Sig::Kill, slot.is_some()) {
+                Ok(_) => return Ok(()),
+                Err(SignalError::NotStopped) => {}
+                Err(error) => return Err(refused(error)),
+            }
+            table.signal(id, Sig::Stop, false).map_err(refused)?;
+            while table.state(id) != ProcState::Stopped && Instant::now() < by {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            table
+                .signal(id, Sig::Kill, false)
+                .map(drop)
+                .map_err(|error| {
+                    let _ = table.signal(id, Sig::Cont, false);
+                    refused(error)
+                })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = (member, by);
+            Err(MemberRefused::Identity)
+        }
     }
 }
 
@@ -458,19 +550,26 @@ pub(super) async fn end_at_return(
     let mut last_pass = kill_published(&last, &HostPorts, deadline.into_std());
     last_pass.in_flight = in_flight;
     wait_until(deadline, || all_reaped(&last)).await;
-    let mut both = k_pass.clone();
-    both.merge(last_pass.clone());
-    if let Some(line) = both.line() {
+    // R tells what is left at the return, so it is read from the endings now, after the passes and the wait.
+    let mut left = k_pass.clone();
+    left.merge(last_pass.clone());
+    left.settle(&last);
+    if let Some(line) = left.line() {
         tracing::warn!("{line}");
     }
     [k_pass, last_pass]
 }
 
-/// Wait, looking again at the reaper's own tick, until `done` holds or `by` passes.
+/// Wait, looking again at the reaper's own tick (or at `by`, if that comes first), until `done` holds or `by`
+/// passes.
 async fn wait_until(by: tokio::time::Instant, mut done: impl FnMut() -> bool) {
     const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(10);
-    while !done() && tokio::time::Instant::now() < by {
-        tokio::time::sleep(LOOK_AGAIN).await;
+    while !done() {
+        let now = tokio::time::Instant::now();
+        if now >= by {
+            break;
+        }
+        tokio::time::sleep(LOOK_AGAIN.min(by - now)).await;
     }
 }
 
@@ -495,6 +594,7 @@ impl Report {
         self.unvisited.extend(last.unvisited);
         self.hurried.extend(last.hurried);
         self.busy = last.busy;
+        self.in_flight = last.in_flight;
         for list in [
             &mut self.signalled,
             &mut self.refused_gone,
@@ -510,6 +610,53 @@ impl Report {
         let signalled = self.signalled.clone();
         for list in [&mut self.refused_gone, &mut self.unproven, &mut self.failed] {
             list.retain(|pid| !signalled.contains(pid));
+        }
+    }
+
+    /// Bring the leader lists to what the endings show now: a reaped tree is named nowhere but `hurried`; a tree
+    /// any sender signalled and not yet reaped is `signalled`; one whose lock is held is `busy`; a hurried mark
+    /// is kept. Member lists stay as the passes left them: a reaped leader says nothing of its members.
+    fn settle(&mut self, ends: &[(Pid, Arc<Mutex<TreeEnd>>)]) {
+        let named = |list: &[Pid], pid: Pid| list.contains(&pid);
+        for (pid, end) in ends {
+            let pid = *pid;
+            let Ok(end) = end.try_lock() else {
+                if !named(&self.busy, pid) {
+                    self.busy.push(pid);
+                }
+                continue;
+            };
+            if end.hurried && !named(&self.hurried, pid) {
+                self.hurried.push(pid);
+            }
+            match end.state {
+                EndState::Reaped => {
+                    for list in [
+                        &mut self.signalled,
+                        &mut self.refused_gone,
+                        &mut self.unproven,
+                        &mut self.failed,
+                        &mut self.busy,
+                        &mut self.in_flight,
+                    ] {
+                        list.retain(|other| *other != pid);
+                    }
+                }
+                EndState::Signalled => {
+                    if !named(&self.signalled, pid) {
+                        self.signalled.push(pid);
+                    }
+                    for list in [
+                        &mut self.refused_gone,
+                        &mut self.unproven,
+                        &mut self.failed,
+                        &mut self.busy,
+                    ] {
+                        list.retain(|other| *other != pid);
+                    }
+                }
+                EndState::Pending => {}
+            }
         }
     }
 }
