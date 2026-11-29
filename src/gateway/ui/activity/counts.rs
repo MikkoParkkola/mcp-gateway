@@ -96,6 +96,9 @@ pub(super) fn scan_window(
     // This pass held a timed line; one of them at or after the start.
     let (timed, fresh) = (Cell::new(false), Cell::new(false));
     let mut keep = |line: &Line, seen: Seen| {
+        if timestamp(&line.entry).is_some_and(|t| !window.contains(&t)) {
+            return false;
+        }
         let admitted = joiner.borrow_mut().admit(line, seen, access);
         let Some(at) = timestamp(&line.entry) else {
             return false;
