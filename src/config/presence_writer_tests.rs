@@ -21,14 +21,19 @@ struct After {
 }
 
 impl After {
-    /// `section`'s `enabled` in the written file, if it spells one.
+    /// `section`'s `enabled` in the written file, if it spells one; a written
+    /// `enabled` that is not a bool (`null` included) fails the row.
     fn written_switch(&self, section: &[&str]) -> Option<bool> {
         let tree: serde_json::Value = crate::yaml::from_str(&self.text).expect("the written YAML");
         let mut node = &tree;
         for key in section {
             node = node.get(*key)?;
         }
-        node.get("enabled").and_then(serde_json::Value::as_bool)
+        node.get("enabled").map(|value| {
+            value
+                .as_bool()
+                .unwrap_or_else(|| panic!("`enabled` is written as {value}:\n{}", self.text))
+        })
     }
 }
 

@@ -31,13 +31,24 @@ fn w11_a_presence_only_edit_is_a_restart_change() {
             "control_plane:\n  export:\n    sink_path: \"~/.mcp-gateway/export/siem.ndjson\"\n",
         ),
     ];
-    let running = loaded(base);
+    let plain = loaded(base);
     for (section, added) in edits {
-        let wanted = loaded(&format!("{base}{added}"));
-        let pending = super::diff::pending_restart_fields(&running, &wanted);
-        assert!(
-            pending.contains(&section),
-            "adding {added:?} is not reported for a restart: {pending:?}"
-        );
+        let configured = loaded(&format!("{base}{added}"));
+        // Both directions: adding the key turns the feature on, removing it
+        // turns it off; each is a restart, and the public diff sees each.
+        for (way, running, wanted) in [
+            ("adding", &plain, &configured),
+            ("removing", &configured, &plain),
+        ] {
+            let pending = super::diff::pending_restart_fields(running, wanted);
+            assert!(
+                pending.contains(&section),
+                "{way} {added:?} is not reported for a restart: {pending:?}"
+            );
+            assert!(
+                !super::diff::compute_diff(running, wanted).is_empty(),
+                "{way} {added:?} is no change to the reload diff"
+            );
+        }
     }
 }

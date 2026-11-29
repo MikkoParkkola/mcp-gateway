@@ -202,26 +202,39 @@ fn feature_switches_follow_their_configuration() {
     );
 }
 
-/// W6: the presence bit lives only in memory. A config whose events run by
-/// presence serialises (JSON, and the YAML the writer uses) with neither a
-/// `present` nor an `enabled` key under `events`.
+/// W6: the presence bit lives only in memory. For each feature, a config that
+/// runs it by presence serialises (JSON, and the YAML the writer uses) with
+/// neither a `present` nor an `enabled` key in its section.
 #[test]
 fn w6_the_presence_bit_never_reaches_a_serialised_config() {
-    let config = load("events:\n  store_dir: \"{dir}/events\"\n");
-    assert!(
-        config.events.is_enabled(),
-        "the row's premise: events run by presence"
-    );
-    let json = serde_json::to_value(&config).expect("JSON");
-    let yaml =
-        serde_json::to_value(crate::yaml::to_value(&config).expect("YAML")).expect("as JSON");
-    for (form, tree) in [("json", &json), ("yaml", &yaml)] {
-        let events = tree["events"].as_object().expect("an events map");
-        for key in ["present", "enabled"] {
-            assert!(
-                !events.contains_key(key),
-                "{form} holds events.{key}: {events:?}"
-            );
+    for &feature in ALL {
+        let config = load(feature.configured());
+        assert!(
+            feature.is_on(&config),
+            "{feature:?}: the premise, on by presence"
+        );
+        let section: &[&str] = match feature {
+            Feature::Export => &["control_plane", "export"],
+            #[cfg(feature = "cost-governance")]
+            Feature::CostGovernance => &["cost_governance"],
+            Feature::Events => &["events"],
+            Feature::Playbooks => &["playbooks"],
+        };
+        let json = serde_json::to_value(&config).expect("JSON");
+        let yaml =
+            serde_json::to_value(crate::yaml::to_value(&config).expect("YAML")).expect("as JSON");
+        for (form, tree) in [("json", &json), ("yaml", &yaml)] {
+            let map = section
+                .iter()
+                .fold(tree, |node, key| &node[*key])
+                .as_object()
+                .unwrap_or_else(|| panic!("{form}: no {section:?} map"));
+            for key in ["present", "enabled"] {
+                assert!(
+                    !map.contains_key(key),
+                    "{form} holds {section:?}.{key}: {map:?}"
+                );
+            }
         }
     }
 }

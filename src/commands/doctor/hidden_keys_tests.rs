@@ -667,6 +667,9 @@ fn doctor_reads_a_default_written_in_short_form_as_default() {
     let defaults = [
         #[cfg(feature = "cost-governance")]
         "cost_governance:\n  enabled: false\n  budgets: {}\n",
+        #[cfg(feature = "cost-governance")]
+        "cost_governance:\n  enabled: false\n  tool_costs: {}\n",
+        "events:\n  enabled: false\n  sources: {}\n",
         "playbooks:\n  enabled: false\n  directories: [playbooks]\n",
         "control_plane:\n  export:\n    enabled: false\n    sink_path: \"~/.mcp-gateway/export/siem.ndjson\"\n",
         "events:\n  enabled: false\n  store_dir: \"~/.mcp-gateway/events\"\n",
