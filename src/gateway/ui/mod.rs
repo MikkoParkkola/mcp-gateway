@@ -915,3 +915,8 @@ mod keys_revoke_request_tests;
 #[cfg(test)]
 #[path = "keys_rotate_tests.rs"]
 mod keys_rotate_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "keys_rotate_grace_tests.rs"]
+mod keys_rotate_grace_tests;
