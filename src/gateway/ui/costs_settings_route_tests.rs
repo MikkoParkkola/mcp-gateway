@@ -124,6 +124,27 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
     );
     assert!(body["day_zone"].is_string(), "{body}");
     assert!(body.get("alert_rules").is_none(), "{body}");
+    // The allowlist: any member the read gains fails here until it is named.
+    let mut members: Vec<&str> = body
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(
+        members,
+        [
+            "at_limit",
+            "auth_enabled",
+            "daily_usd",
+            "day_zone",
+            "governance",
+            "keys",
+            "stale_limits"
+        ],
+        "{body}"
+    );
     let text = body.to_string();
     for sha in [SHA_CI, SHA_DOCS, SHA_CRON] {
         let hex = sha.trim_start_matches("sha256:");
