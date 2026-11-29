@@ -422,8 +422,9 @@ impl Ports for HostPorts {
     }
 }
 
-/// The stop's return, from `deadline - FINAL_RESERVE`: K over every tree published so far, the list marked
-/// returning in the same hold (a later handover kills on its own first step); then, until `deadline - MIN_PHASE`,
+/// The stop's return, from `deadline - FINAL_RESERVE`. Admission is `Open` until K copies the list, `Finalized`
+/// from that copy on, and `Closed` from the final pass's copy on (see [`Admission`] for what each asks of a late
+/// handover). K runs first; then, until `deadline - MIN_PHASE`,
 /// a wait that ends early only once no handover is in flight and every published tree is reaped; then the final
 /// pass over everything published by then, late ones included, until the deadline; then a wait, never past the
 /// deadline, for the reaps of what was killed. R's warn line is logged when any list is not empty. Returns K's
