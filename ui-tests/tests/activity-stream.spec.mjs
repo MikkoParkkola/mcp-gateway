@@ -6,8 +6,10 @@
 // from the keyboard. The shell document is served as the gateway serves it;
 // /ui/api answers are mocked. The clock is paused before the page loads so
 // from/to are exact UTC seconds.
-import { test, expect } from './base.mjs';
+import { test, expect, axeEachLook } from './base.mjs';
 import { shellReady } from './shell.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -645,8 +647,74 @@ for (const [why, reply] of [
     await expect.poll(() => urls.counts.length, 'the premise: a counts read went out').toBe(1);
     await expect.poll(async () => (await shownRows(page)).length).toBe(ROWS.length);
     await expect(outcomeButtons(page)).toHaveText(['All', 'ok', 'failed', 'blocked', 'cleaned']);
+    await expect(countNote(page), 'a failed read shows no note').toBeHidden();
   });
 }
+
+// The count words, pinned here as literals (A8): one shared module holds them.
+const NOTE_WINDOW = 'These counts go back to where the window starts; calls written to the log out of time order may be left out.';
+const NOTE_CAP = 'These counts stop where a single read stops, so the real numbers may be larger.';
+const HINT_NARROW = 'Choose a shorter range to get exact counts.';
+const NOTE_ROTATED = 'The log changed over while the count was running; reload the page for a fresh count.';
+const countNote = (page) => page.locator('#content .activity-line + p.muted');
+const PARTIAL = { all: 7, ok: 2, failed: 0, blocked: 5, cleaned: 0 };
+const UNFINISHED = ['All 7+', 'ok 2+', 'failed 0+', 'blocked 5+', 'cleaned 0+'];
+
+for (const [stopped, words, line] of [
+  ['window_passed', UNFINISHED, NOTE_WINDOW],
+  ['cap', UNFINISHED, `${NOTE_CAP} ${HINT_NARROW}`],
+  ['paused', UNFINISHED, `${NOTE_CAP} ${HINT_NARROW}`],
+  ['end', ['All 7', 'ok 2', 'failed 0', 'blocked 5', 'cleaned 0'], null],
+]) {
+  test(`A32 an incomplete count is never shown bare (stopped: ${stopped})`, async ({ page }) => {
+    // "paused" stands for any stop word this page does not list: it reads as the cap.
+    const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, stopped) });
+    await open(page, urls, '/ui/activity/status');
+    await expect(outcomeButtons(page)).toHaveText(words);
+    if (line === null) {
+      await expect(countNote(page)).toBeHidden();
+    } else {
+      // One line, exactly this text: the other stop's note never shows beside it.
+      await expect(countNote(page)).toBeVisible();
+      await expect(countNote(page)).toHaveText(line, { useInnerText: true });
+    }
+    const bare = (await outcomeButtons(page).allTextContents()).filter((t) => /\d$/.test(t));
+    expect(bare, 'a count ending in a digit').toEqual(stopped === 'end' ? words : []);
+  });
+}
+
+// A37: the counts and the window note shown, checked by axe in every look.
+axeEachLook('A37 no blocking axe findings with the counts and the window note shown,', async (page) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'window_passed') });
+  await open(page, urls, '/ui/activity/status');
+  await expect(countNote(page), 'the premise: the note is shown').toHaveText(NOTE_WINDOW);
+});
+
+test('A39 every count word is a named constant of the one shared module', async ({ page }) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'cap') });
+  await open(page, urls, '/ui/activity/status');
+  await expect(countNote(page), 'the premise: the page drew a note').toBeVisible();
+  // The shared module itself, by its own served name, never a screen module.
+  const url = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name)
+    .find((n) => /\/ui\/assets\/count-words\.[0-9a-f]{12}\.js$/.test(n)));
+  expect(url, 'the page loaded the words module').toBeTruthy();
+  const words = await page.evaluate(async (u) => ({ ...(await import(u)) }), url);
+  expect(words).toEqual({
+    COUNT_MORE: '+',
+    COUNT_NOTE_WINDOW_PASSED: NOTE_WINDOW,
+    COUNT_NOTE_CAP: NOTE_CAP,
+    COUNT_HINT_NARROW: HINT_NARROW,
+    COUNT_NOTE_ROTATED: NOTE_ROTATED,
+    COUNT_CELL_AT_LEAST: 'at least {n}',
+    COUNT_CELL_NONE_READ: 'no hits in the part read',
+  });
+  // Each shared literal once across the shipped shell JS: one module, no copy beside it.
+  const dir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
+  const shipped = readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => readFileSync(`${dir}${f}`, 'utf8')).join('\n');
+  for (const literal of [NOTE_WINDOW, NOTE_CAP, HINT_NARROW, NOTE_ROTATED, 'at least {n}', 'no hits in the part read']) {
+    expect(shipped.split(literal).length - 1, literal).toBe(1);
+  }
+});
 
 test('A38 the counts arrive with no animation', async ({ page }) => {
   const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(FIVE) });
