@@ -20,7 +20,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { chromium } from '@playwright/test';
 import { test, expect } from '../tests/base.mjs';
-import { LOADS, RESULTS, applyProfile, fulfillApi, loadContextOptions, rank, readRows, signedIn, writeRow } from './profile.mjs';
+import { LOADS, RESULTS, applyProfile, loadContextOptions, rank, readRows, signedIn, writeRow } from './profile.mjs';
 import { readFrames } from './scroll-read.mjs';
 
 const DIR = `${RESULTS}perf/scroll/`;
@@ -57,14 +57,19 @@ const fakeCall = (n) => ({
   outcome: 'ok', who: { credential_kind: 'api_key', account: 'ops' }, server: 'docs', tool: `tool.${n}`,
 });
 
-/** Activity's list, 20 pages of 500 rows, cursors p1..p19; on phone each answer waits its Fast 4G time. */
-async function serveActivity(page, profile, served) {
+/**
+ * Activity's list, 20 pages of 500 rows, cursors p1..p19. Answered with no Fast 4G wait on either profile
+ * (lead ruling 2026-11-29): the pages only fill the list before the gesture, which asks for nothing, and with the wait
+ * a hosted runner's phone fill ran out its 60 s bound at 7,500-8,000 rows on all 5 loads. The gesture keeps the full
+ * phone profile (4x CPU).
+ */
+async function serveActivity(page, served) {
   await page.route((url) => url.pathname === '/ui/api/activity', async (route) => {
     const cursor = new URL(route.request().url()).searchParams.get('cursor');
     const at = cursor ? Number(cursor.slice(1)) : 0;
     served.push(at);
     const rows = Array.from({ length: PER_PAGE }, (_, i) => fakeCall(at * PER_PAGE + i));
-    await fulfillApi(route, profile, { rows, next_cursor: at + 1 < PAGE_COUNT ? `p${at + 1}` : null }).catch(() => {});
+    await route.fulfill({ json: { rows, next_cursor: at + 1 < PAGE_COUNT ? `p${at + 1}` : null } }).catch(() => {});
   });
 }
 
@@ -202,7 +207,7 @@ async function measureLoad(baseURL, profile, { stress = STRESS.plain, hooks = {}
     const cdp = (await applyProfile(page, profile)) ?? await context.newCDPSession(page);
     await signedIn(page, 'activity', { profile });
     const served = [];
-    await serveActivity(page, profile, served);
+    await serveActivity(page, served);
     await byDeadline(load, 'navigation', hooks.navigate ? hooks.navigate(page) : page.goto('/ui/activity/status'));
     t = mark('launch+navigation', t);
     out.fill = await byDeadline(load, 'fill', hooks.fill ? hooks.fill(page) : fill(page, served));
