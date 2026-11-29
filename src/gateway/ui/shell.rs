@@ -37,8 +37,8 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/chart.812bfa2e8150.css"),
     ),
     (
-        "chart.a1a6fa79811b.js",
-        include_bytes!("shell/chart.a1a6fa79811b.js"),
+        "chart.e75b2f6c8ede.js",
+        include_bytes!("shell/chart.e75b2f6c8ede.js"),
     ),
     (
         "BigShoulders-700.5faff1f81ec2.woff2",
@@ -65,12 +65,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/gateway.896c5131000b.css"),
     ),
     (
-        "overview.03592d53b5f3.js",
-        include_bytes!("shell/overview.03592d53b5f3.js"),
-    ),
-    (
         "overview.29422e52622e.css",
         include_bytes!("shell/overview.29422e52622e.css"),
+    ),
+    (
+        "overview.9c88be915ce7.js",
+        include_bytes!("shell/overview.9c88be915ce7.js"),
     ),
     (
         "server-page.ef547f8f43d2.js",
@@ -105,12 +105,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/tips.beb206330845.json"),
     ),
     (
-        "tools.898b9ccc36a8.css",
-        include_bytes!("shell/tools.898b9ccc36a8.css"),
+        "tools.41e1b17ce7c5.css",
+        include_bytes!("shell/tools.41e1b17ce7c5.css"),
     ),
     (
-        "tools.a4a22014a6b2.js",
-        include_bytes!("shell/tools.a4a22014a6b2.js"),
+        "tools.bfd79f778155.js",
+        include_bytes!("shell/tools.bfd79f778155.js"),
     ),
     (
         "tooltip.5251c22696fd.css",

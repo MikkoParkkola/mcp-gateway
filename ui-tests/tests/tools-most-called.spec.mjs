@@ -445,9 +445,14 @@ test.describe('trend column', () => {
   }
   /** Every point of a row's line, across its polylines. */
   const points = (row) => trendCell(row).locator('svg polyline').evaluateAll((ls) => ls.flatMap((l) => l.getAttribute('points').trim().split(/\s+/)));
+  /** Each most-called row's height, in whole pixels. */
+  const rowHeights = (page) => mostCalled(page).locator('tbody tr').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
   const twelve = (top) => Array.from({ length: 12 }, (_, i) => (i === 5 ? top : (i % 4) + 1));
 
   test('M22 each most-called row draws its series between Calls and Change', async ({ page }) => {
+    // The shell preloads the other screens after first paint, and overview's stylesheet imports the chart's
+    // too; blocked, so the line's look below can only come from this screen's own stylesheet.
+    await page.route('**/ui/assets/overview.*.css', (r) => r.abort());
     const gap = [1, 2, 3, 4, 5, null, 2, 3, 4, 5, 6, 7];
     await trend(page, [series('ash', twelve(9)), series('oak', twelve(40)), series('elm', twelve(5)), series('gap', gap)]);
     await expect(mostCalled(page).locator('thead th')).toHaveText(['Tool', 'Server', 'Calls, last hour', 'Since 08:30', 'Change']);
@@ -459,6 +464,8 @@ test.describe('trend column', () => {
     for (const name of ['ash', 'oak']) expect(Math.min(...(await points(panelRow(page, name))).map((p) => Number(p.split(',')[1]))), name).toBe(1);
     // A null breaks the line: two runs, no segment across the gap.
     await expect(trendCell(panelRow(page, 'gap')).locator('svg polyline')).toHaveCount(2);
+    const runs = await trendCell(panelRow(page, 'gap')).locator('svg polyline').evaluateAll((ls) => ls.map((l) => l.getAttribute('points').trim().split(/\s+/).length));
+    expect(runs, 'points either side of the null').toEqual([5, 6]);
     // The line's look is the chart module's stylesheet, loaded on this page too.
     const look = await trendCell(panelRow(page, 'ash')).locator('svg polyline').first().evaluate((l) => ({ fill: getComputedStyle(l).fill, stroke: getComputedStyle(l).stroke }));
     expect(look.fill).toBe('none');
@@ -506,6 +513,15 @@ test.describe('trend column', () => {
       await expect(mostCalled(page).getByText(words.note)).toHaveCount(1);
     });
   }
+  // The header's form does not follow the browser's language: an en-US browser still reads the day first and a 24-hour clock.
+  test.describe('in an en-US browser', () => {
+    test.use({ locale: 'en-US' });
+    test('M23 the column names its true period in the same form whatever the browser language', async ({ page }) => {
+      const [, times, now, values, header] = CASES.find(([name]) => name === 'the series began yesterday evening');
+      await trend(page, [series('ash', values), series('oak', V)], times, now);
+      await expect(mostCalled(page).locator('thead th').nth(3)).toHaveText(header);
+    });
+  });
 
   // SPARK.3: a row with no trend says so and keeps the height of a row with a line. A series the trimming
   // cuts to one entry cannot share an answer with a line (the two times are the answer's): that is M23's
@@ -513,15 +529,33 @@ test.describe('trend column', () => {
   test('M24 a tool with no series shows no line, says so, and keeps its height', async ({ page }) => {
     const nulls = Array(12).fill(null);
     const one = [...Array(11).fill(null), 4];
-    await trend(page, [{ ...tool('bare', 'alpha', 50, 10) }, series('nil', null), series('blank', nulls), series('single', one), series('drawn', V)]);
+    // Counts are whole numbers: a fractional entry is no count, so this row has none to draw.
+    const frac = Array(12).fill(1.5);
+    await trend(page, [{ ...tool('bare', 'alpha', 50, 10) }, series('nil', null), series('blank', nulls), series('single', one), series('frac', frac), series('drawn', V)]);
     const words = await wordsOf(page);
-    for (const n of ['bare', 'nil', 'blank', 'single']) {
+    for (const n of ['bare', 'nil', 'blank', 'single', 'frac']) {
       await expect(trendCell(panelRow(page, n)).locator('svg'), n).toHaveCount(0);
       await expect(trendCell(panelRow(page, n)).locator('.sr-only'), n).toHaveText(words.none);
     }
     await expect(trendCell(panelRow(page, 'drawn')).locator('svg')).toHaveCount(1);
-    const heights = await mostCalled(page).locator('tbody tr').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+    // One drawn row among no-trend rows is enough for the note.
+    await expect(mostCalled(page).getByText(words.note)).toHaveCount(1);
+    const heights = await rowHeights(page);
     expect(new Set(heights).size, `row heights ${heights}`).toBe(1);
+  });
+
+  // SPARK.3 across answers: when no row can draw ("Trend"), rows keep the height of rows with lines.
+  test('M24 an answer with no trend keeps the row height of one with lines', async ({ page }) => {
+    const tools = [series('ash', V), series('oak', V)];
+    await trend(page, tools);
+    const drawn = await rowHeights(page);
+    // The same rows in an answer with no counter store: no row can draw.
+    await page.unroute('**/ui/api/tools**');
+    await toolsScreen(page, { tools, answer: { series_start: null, counts_since: null } });
+    await page.reload();
+    await expect(mostCalled(page).locator('thead th').nth(3)).toHaveText('Trend');
+    await expect(mostCalled(page).locator('tbody svg')).toHaveCount(0);
+    expect(await rowHeights(page)).toEqual(drawn);
   });
 
   // SPARK.4: the line is drawn complete; nothing moves, with or without reduced motion.

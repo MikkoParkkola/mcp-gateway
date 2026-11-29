@@ -8,7 +8,7 @@
 // string goes in with textContent. The shell is imported by its exact hashed
 // name, so this page registers in the same module instance the document loaded.
 import { go, register, ApiError } from '/ui/assets/shell.509e3442f83e.js';
-import { spark } from '/ui/assets/chart.a1a6fa79811b.js';
+import { spark, isCount } from '/ui/assets/chart.e75b2f6c8ede.js';
 
 /**
  * The trend column's words (frame 48s). This is their one copy: the ui-test rows read them from here.
@@ -193,7 +193,6 @@ function trendPeriod({ start, since }) {
   return { header: `Since ${day}${clock}`, first };
 }
 
-const isCount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 /** One row's trend cell: the shared sparkline when two counts are left, else the no-trend words. */
 function trendCell(t, period) {
   const kept = period && Array.isArray(t.calls_series) ? t.calls_series.slice(period.first).map((v) => (isCount(v) ? v : null)) : [];
