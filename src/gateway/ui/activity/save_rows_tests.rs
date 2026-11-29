@@ -599,3 +599,94 @@ async fn r7c_a_read_judges_an_unfinished_save_as_of_its_start() {
         assert_eq!(once[0]["kind"], "admin_action", "{word}: {}", once[0]);
     }
 }
+
+/// A log in `dir` holding one settings save's intent, appended by the
+/// gateway's own writer with the clock at `at`, and nothing after it: a save
+/// still running. Returns the log and the intent's id.
+fn written_intent(dir: &std::sync::Arc<tempfile::TempDir>, at: u64) -> (Logs, String) {
+    use crate::config_reload::{
+        Audit, AuditPosture, FileRevision, GatewayAuth, Intent, IntentKind,
+    };
+    let log = std::sync::Arc::new(
+        crate::security::TransparencyLogger::open(std::sync::Arc::new(
+            crate::security::transparency_log::TransparencyLogConfig {
+                enabled: true,
+                path: dir.path().join("inv.jsonl").to_string_lossy().into_owned(),
+                key_id: "unfinished-save".to_string(),
+                ..Default::default()
+            },
+        ))
+        .expect("open the log"),
+    );
+    log.keep_test_dir(std::sync::Arc::clone(dir));
+    let audit = AuditPosture::of(Some(std::sync::Arc::clone(&log)), GatewayAuth::Off)
+        .save_write(
+            IntentKind::Save {
+                fields: vec!["gateway.name".into()],
+            },
+            crate::security::audit::AuditWho::from_actor_id("acct"),
+        )
+        .expect("a posture with a log audits");
+    let Audit::Required {
+        mut sink,
+        kind,
+        writer,
+    } = audit
+    else {
+        panic!("a posture with a log requires its audit");
+    };
+    let intent = Intent {
+        kind,
+        base: FileRevision::of(b"before"),
+        outside_change: false,
+        recovery_intent_id: None,
+        writer,
+    };
+    let id = {
+        let _clock = crate::clock::test_clock::at_secs(at);
+        sink.append(&intent).expect("the intent is appended").0
+    };
+    let logs = Logs {
+        invocation: log.path(),
+        governance: None,
+        secret: None,
+    };
+    (logs, id)
+}
+
+/// A save the writer has just started is in progress on a read a second
+/// later, not unknown: the reader judges its age by the time the writer put
+/// on it. Red before: the writer puts none, so the save reads `unknown`.
+#[tokio::test]
+async fn a_save_the_writer_just_started_reads_in_progress() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let at = secs(T1);
+    let (logs, id) = written_intent(&dir, at);
+    let rows = {
+        let _clock = crate::clock::test_clock::at_secs(at + 1);
+        rows_of(&pages(&logs, ListQuery::default(), 50).await)
+    };
+    let save = for_save(&rows, &id);
+    assert_eq!(save.len(), 1, "{rows:?}");
+    assert_eq!(save[0]["save_outcome"], "in_progress", "{}", save[0]);
+}
+
+/// A time range around the moment a save started lists that save. Red
+/// before: an intent with no time is outside every range, so the save is on
+/// no page of the read.
+#[tokio::test]
+async fn a_time_range_holding_a_started_save_lists_it() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let at = secs(T2);
+    let (logs, id) = written_intent(&dir, at);
+    let around = ListQuery {
+        from: Some(T1.to_owned()),
+        to: Some(T3.to_owned()),
+        ..ListQuery::default()
+    };
+    let rows = {
+        let _clock = crate::clock::test_clock::at_secs(at + 1);
+        rows_of(&pages(&logs, around, 50).await)
+    };
+    assert_eq!(for_save(&rows, &id).len(), 1, "{rows:?}");
+}
