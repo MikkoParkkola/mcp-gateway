@@ -91,11 +91,21 @@ impl super::Config {
     /// bytes the strict checks ran on, from one read, for a caller that edits
     /// that text and must not edit any other.
     pub(crate) fn load_literal_with_text(path: &Path) -> Result<(Self, String)> {
+        Self::literal_with_text(path, super::Tolerance::Warn)
+    }
+
+    /// As [`Self::load_literal_with_text`], refusing a config whose env file
+    /// does not read, for a write or the base a write starts from.
+    pub(crate) fn load_literal_with_text_checked(path: &Path) -> Result<(Self, String)> {
+        Self::literal_with_text(path, super::Tolerance::Fail)
+    }
+
+    fn literal_with_text(path: &Path, tolerance: super::Tolerance) -> Result<(Self, String)> {
         let file = ConfigFile::read(path.to_path_buf())?;
         let evaluated = Self::evaluate(
             Some(&file),
             &super::SystemHome,
-            super::Tolerance::Warn,
+            tolerance,
             super::Expansion::Literal,
         )?;
         Ok((evaluated.config, file.text))
@@ -169,13 +179,14 @@ impl super::Config {
             path: PathBuf::from("gateway.yaml"),
             text: text.to_owned(),
         });
-        // The env files the loader would choose, applied in order.
+        // The env files the loader would choose, applied in order; one that
+        // does not read is the error, so no write decides on half the tree.
         let chosen = Self::chosen_env_files(file.as_ref())?;
         let overlay = Self {
             env_files: chosen.env_files,
             ..Self::default()
         }
-        .env_overlay();
+        .overlay_with(super::Tolerance::Fail)?;
         Ok(Self::figment(file.as_ref(), &overlay))
     }
 }

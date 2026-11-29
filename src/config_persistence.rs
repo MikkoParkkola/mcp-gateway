@@ -23,7 +23,7 @@ pub use data_dir::gateway_data_dir;
 /// cannot be inspected. A dangling symlink is an existing entry, not absence.
 pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Config::load_literal(Some(path)),
+        Ok(_) => Config::load_literal_checked(Some(path)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             crate::config::presence::unwritten()
         }
@@ -333,7 +333,7 @@ pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<C
     if locked.absent(path).map_err(crate::Error::Config)? {
         return crate::config::presence::unwritten();
     }
-    Config::load_literal(Some(&locked.target))
+    Config::load_literal_checked(Some(&locked.target))
 }
 
 /// Tell a CLI user, once, why their command is not finishing yet.
@@ -618,7 +618,7 @@ fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, Str
     if locked.absent(path)? {
         return Ok(None);
     }
-    Config::load_literal_with_text(&locked.target)
+    Config::load_literal_with_text_checked(&locked.target)
         .map(Some)
         .map_err(|e| format!("Failed to load {}: {e}", path.display()))
 }

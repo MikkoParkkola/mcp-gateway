@@ -358,11 +358,22 @@ impl Config {
     ///
     /// As [`Config::load`].
     pub fn load_literal(path: Option<&Path>) -> Result<Self> {
+        Self::literal(path, Tolerance::Warn)
+    }
+
+    /// As [`Config::load_literal`], refusing a config whose env file does not
+    /// read: the load a write starts from, since the write decides each
+    /// feature's switch from the file merged with the environment.
+    pub(crate) fn load_literal_checked(path: Option<&Path>) -> Result<Self> {
+        Self::literal(path, Tolerance::Fail)
+    }
+
+    fn literal(path: Option<&Path>, tolerance: Tolerance) -> Result<Self> {
         let resolved = Self::prepare(path)?;
         Ok(Self::evaluate(
             resolved.as_ref(),
             &SystemHome,
-            Tolerance::Warn,
+            tolerance,
             Expansion::Literal,
         )?
         .config)
@@ -374,12 +385,23 @@ impl Config {
     /// literally — still be validated against the environment it declares.
     #[must_use]
     pub fn env_overlay(&self) -> EnvOverlay {
+        // invariant: a tolerant read warns on a file it cannot use; it never fails.
+        self.overlay_with(Tolerance::Warn).expect("tolerant")
+    }
+
+    /// As [`Config::env_overlay`], with `tolerance` choosing what a file that
+    /// does not read does: `Fail` makes it the error, for a write, which must
+    /// not decide the switches on part of the environment.
+    fn overlay_with(&self, tolerance: Tolerance) -> Result<EnvOverlay> {
         let mut overlay = EnvOverlay::none();
         for entry in &self.env_files {
             let resolved = Self::expand_home(entry, &overlay, &SystemHome);
-            overlay.apply_file_tolerant(&resolved);
+            match tolerance {
+                Tolerance::Fail => overlay.apply_file(&resolved)?,
+                Tolerance::Warn => overlay.apply_file_tolerant(&resolved),
+            }
         }
-        overlay
+        Ok(overlay)
     }
 
     /// Load a config together with the environment it was evaluated against.
