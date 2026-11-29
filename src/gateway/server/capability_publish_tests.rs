@@ -62,7 +62,7 @@ fn keyed_live(config: &Config, key: [u8; 32]) -> Arc<LiveConfig> {
         LiveConfig::new(config.clone())
             .with_revision_key(key)
             .with_applied(RawInputs {
-                gateway_yaml: YAML.to_vec(),
+                gateway_yaml: YAML.to_vec().into(),
                 capabilities: CapabilityPart::NotLoaded,
                 ..RawInputs::default()
             }),

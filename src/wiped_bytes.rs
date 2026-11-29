@@ -2,8 +2,23 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Secret bytes that are overwritten when they are dropped.
 
-/// Secret bytes overwritten on drop. `Debug` shows only the length.
+/// Secret bytes overwritten on drop. `Debug` shows only the length. A clone is
+/// its own buffer and wipes itself when it drops. Equality compares plainly:
+/// the bytes compared are local files, which no remote caller can time.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct WipedBytes(Vec<u8>);
+
+impl AsRef<[u8]> for WipedBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for WipedBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
 
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {

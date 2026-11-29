@@ -46,7 +46,7 @@ impl Config {
                 Some(ConsumedInput {
                     source: ConsumedSource::EnvVar,
                     name: name.to_owned(),
-                    value: value.into_bytes(),
+                    value: RawBytes::from(value.into_bytes()),
                 })
             })
             .collect();
@@ -57,16 +57,16 @@ impl Config {
                 .map(|(name, _, value)| ConsumedInput {
                     source: ConsumedSource::ProcessOverride,
                     name,
-                    value: value.into_bytes(),
+                    value: RawBytes::from(value.into_bytes()),
                 }),
         );
         consumed.extend(files.iter().map(|(file, &digest)| ConsumedInput {
             source: ConsumedSource::SecretFile,
             name: file.to_string_lossy().into_owned(),
-            value: digest.map(Vec::from).unwrap_or_default(),
+            value: RawBytes::from(digest.map(Vec::from).unwrap_or_default()),
         }));
         RawInputs {
-            gateway_yaml: text.as_bytes().to_vec(),
+            gateway_yaml: RawBytes::from(text.as_bytes().to_vec()),
             grants: None,
             env_files: overlay.env_file_inputs(env_paths.as_paths()),
             capabilities: self.capability_part(),

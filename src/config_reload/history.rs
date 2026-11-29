@@ -428,14 +428,19 @@ impl HistoryHook {
     /// gateway.yaml, then each env file (design D-3 M6: the grants file is
     /// not part of a config version; grants versions are recorded separately).
     fn version_files(&self, raw: &RawInputs) -> Vec<StoredFile> {
+        // The one place raw input bytes leave the wiping type: a version's
+        // files are kept, and written to the history file.
+        let copy = |bytes: &crate::config_reload::revision::RawBytes| {
+            crate::config_reload::revision::raw_slice(bytes).to_vec()
+        };
         let mut files = Vec::with_capacity(raw.env_files.len() + 1);
         files.push(StoredFile {
             path: self.config_path.clone(),
-            bytes: Some(raw.gateway_yaml.clone()),
+            bytes: Some(copy(&raw.gateway_yaml)),
         });
         files.extend(raw.env_files.iter().map(|(path, bytes)| StoredFile {
             path: path.clone(),
-            bytes: bytes.clone(),
+            bytes: bytes.as_ref().map(copy),
         }));
         files
     }
