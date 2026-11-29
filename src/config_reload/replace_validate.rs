@@ -17,7 +17,7 @@ use crate::config_persistence::lock::Locked;
 use crate::config_reload::ReloadContext;
 use crate::config_reload::first_key::{
     Decision, FaultCause, KeyListRefusal, Waiting, pending_reason, restart_pending_decision,
-    waiting_first_key, waiting_names,
+    waiting_names,
 };
 
 /// A key list refused for one of the first-key question's own reasons: the
@@ -28,8 +28,9 @@ fn key_list(refusal: KeyListRefusal) -> ReplaceError {
         reason: refusal.sentence().to_owned(),
     }
 }
+use crate::config_reload::reload_context::Checked;
 use crate::config_reload::reload_context::EvaluatedReload;
-use crate::config_reload::reload_context::refusals::BeforeApplyKind;
+use crate::config_reload::reload_context::lock_api::ReloadRefusalKind;
 
 /// Each slot's `env:` reference and the stand-in its name resolves to: a
 /// fresh random value per slot per save, so two slots never stand in as
@@ -102,11 +103,10 @@ fn refuse_shared_credentials(
 }
 
 impl ReloadContext {
-    /// The refusals the reload transaction answers before it applies
-    /// anything, in its order, for a candidate the config writer validates
-    /// before any store entry exists. The reload still runs them again on the
-    /// written bytes; this only refuses earlier.
-    fn refuse_candidate(
+    /// The config writer's answer for a candidate, before any store entry exists:
+    /// the reload's own checks in the reload's own order (`check_before_apply`),
+    /// typed for the routes. The reload still runs them again on the written bytes.
+    fn answer_candidate(
         &self,
         evaluated: EvaluatedReload,
         status_change: StatusChange,
@@ -116,36 +116,21 @@ impl ReloadContext {
             class: RefusalClass::Invalid,
             reason,
         };
-        if let Some(refusal) =
-            crate::security::posture::reload_refusal(self.live_config.running(), &evaluated.config)
-        {
-            return Err(invalid(refusal));
-        }
-        self.restart_only_refusal(&evaluated).map_err(invalid)?;
-        if evaluated.patch.is_empty() {
-            return Ok(());
-        }
-        if let Some(refusal) = self.before_apply_refusal(&evaluated.config, &evaluated.patch) {
-            return Err(ReplaceError::ReloadRefused {
-                class: match refusal.kind {
-                    BeforeApplyKind::NetworkPosture => RefusalClass::Posture,
-                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
-                        RefusalClass::Invalid
-                    }
-                },
-                reason: refusal.text,
-            });
-        }
-        // The reload's order: the first-key question comes after before_apply, so
-        // a candidate with another real fault is refused by that fault and never
-        // told to restart (first_key.rs). An empty patch never reaches it: an equal
-        // key list cannot change the status, so its answer there is always `No`.
-        let waiting = waiting_first_key(
-            self.live_config.running(),
-            &self.live_config.generation(),
-            &evaluated.config,
-            &evaluated.overlay,
-        );
+        let waiting = match self.check_before_apply(evaluated) {
+            Ok(Checked::FirstKey(waiting)) => waiting,
+            Ok(Checked::Unchanged { .. } | Checked::Ready { .. }) => return Ok(()),
+            Err(refusal) => {
+                return Err(ReplaceError::ReloadRefused {
+                    class: match refusal.kind {
+                        ReloadRefusalKind::Posture => RefusalClass::Posture,
+                        ReloadRefusalKind::Other
+                        | ReloadRefusalKind::StatusChange
+                        | ReloadRefusalKind::Faulty => RefusalClass::Invalid,
+                    },
+                    reason: refusal.text,
+                });
+            }
+        };
         let held =
             status_change == StatusChange::HoldForRestart && matches!(waiting, Waiting::Yes { .. });
         if !held {
@@ -173,14 +158,8 @@ impl ReloadContext {
         if held {
             return Ok(());
         }
-        self.live_config
-            .prepare(evaluated.config, &evaluated.overlay)
-            .map(drop)
-            .map_err(|reason| {
-                invalid(crate::config_reload::reload_context::nothing_published(
-                    &reason,
-                ))
-            })
+        // A Yes that is not held was answered by the decision above; `No` never comes here.
+        Ok(())
     }
 
     /// Refuse `template`, before any entry exists, when the reload would
@@ -252,7 +231,7 @@ impl ReloadContext {
                 .map_err(refused)?;
         }
         let patch = crate::config_reload::compute_diff(&self.live_config.get(), &evaluated.config);
-        self.refuse_candidate(
+        self.answer_candidate(
             EvaluatedReload {
                 config: evaluated.config,
                 patch,
