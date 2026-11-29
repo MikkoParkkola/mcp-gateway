@@ -114,7 +114,9 @@ def message(file: str, line: int, hit: tuple[str, str]) -> str:
 
 # ── YAML: block walk plus a quote-aware flow parser ──────────────────────────
 
-KEY = re.compile(r"""^(?P<dash>-\s+)?(?P<q>["']?)(?P<key>[a-z_][A-Za-z0-9_-]*(?:\.[a-z0-9_<>\[\]-]+)*)(?P=q)\s*:(?:\s+(?P<val>.*))?$""")
+KEY = re.compile(r"""^(?P<dash>-\s+)?(?P<q>["']?)(?P<key>[a-z_][A-Za-z0-9_-]*)(?P=q)\s*:(?:\s+(?P<val>.*))?$""")
+# Tried only where KEY fails: a dotted key written as one YAML key, `a.b: 1`, names the path a.b.
+DOTTED_KEY = re.compile(r"^(?P<dash>-\s+)?(?P<key>[a-z_][a-z0-9_-]*(?:\.[a-z0-9_<>\[\]-]+)+)\s*:(?:\s+(?P<val>.*))?$")
 FLOW_ITEM = re.compile(r"^(?P<dash>-\s+)(?=[{\[])")
 BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*\s*(#.*)?$")
 
@@ -294,7 +296,7 @@ def yaml_paths(text: str, line0: int = 1) -> list[tuple[Seg, int, int]]:
         if is_comment and runs[n - 1] != run_seen:
             commented, run_seen = list(active), runs[n - 1]
         stack = commented if is_comment else active
-        m = KEY.match(body)
+        m = KEY.match(body) or DOTTED_KEY.match(body)
         item = None if m else FLOW_ITEM.match(body)
         if not m and not item:
             if body.startswith(("{", "[")) and not is_comment:
@@ -322,11 +324,8 @@ def yaml_paths(text: str, line0: int = 1) -> list[tuple[Seg, int, int]]:
         while stack and stack[-1][0] >= col:
             stack.pop()
         key, val = m.group("key"), (m.group("val") or "").strip()
-        parts, base = segs(key), tuple(s for _, s in stack)
-        # A dotted key stands for its nested form: each shorter prefix is a path too, as `a:` above `  b:` would be,
-        # so a block whose only line is `a.b: 1` still has its top-level key.
-        out += [(base + parts[:i], lineno, runs[lineno - line0]) for i in range(1, len(parts))]
-        path = base + parts
+        parts = segs(key)
+        path = tuple(s for _, s in stack) + parts
         run = runs[lineno - line0]
         out.append((path, lineno, run))
         stack += [(col, s) for s in parts]
@@ -364,6 +363,10 @@ def path_errors(found: list[tuple[Seg, int, int]], file: str, rows: Rows, whole_
     ]
     if not whole_file:
         tops = {p[0] for p, _, _ in found if len(p) == 1}
+        # A dotted key written at the block's top level (`a.b: 1`) has no one-segment parent path; its first
+        # segment is that block's top key all the same.
+        singles = {p for p, _, _ in found if len(p) == 1}
+        tops |= {p[0] for p, _, _ in found if len(p) > 1 and p[:1] not in singles}
         if not any(rows.top_level(k) for k in tops) or any(r < 0 for _, r in foreign_roots):
             return []
     errors: list[str] = []
