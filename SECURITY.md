@@ -82,7 +82,7 @@ setting that turns the sandbox off. On Linux, util-linux `unshare` creates fresh
 PID, network, IPC and UTS namespaces; the gateway's own helper builds a private read-only root
 (a fresh 1 GiB home and a 256 MiB `/tmp`; homes, `/run`, `/var` and the gateway's state, config
 and data paths absent or masked), drops every capability, sets resource limits and a seccomp
-filter, and runs the command with no network. The package fetch before it reaches the package
+filter, and runs the command with no network. Before the command starts, the package fetch reaches the package
 registries only, through an allowlist proxy the gateway starts for that one preview.
 
 Each preview is bounded. Fetching the package and running the server get 30 seconds together.
