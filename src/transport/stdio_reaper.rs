@@ -91,6 +91,10 @@ mod participant;
 
 #[path = "stdio_reaper_plan.rs"]
 mod plan;
+
+/// The stop deadline's part in the kill at the stop's return.
+#[path = "stdio_reaper_return.rs"]
+mod stop_return;
 #[cfg(test)]
 use plan::DEFAULT_STOP_BUDGET;
 // Production plans through `ending_around_snapshot`; the rows still call it.
@@ -162,59 +166,6 @@ impl StopDeadline {
         let mut all = self.handed.lock();
         all.retain(|receiver| *receiver.borrow() == Reaped::Pending);
         all.push(handed);
-    }
-
-    /// Publish a handover's ending; `true` when the stop's return has begun.
-    #[cfg(unix)]
-    pub(super) fn publish(
-        &self,
-        pid: rustix::process::Pid,
-    ) -> (
-        std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>,
-        bool,
-    ) {
-        self.published.lock().publish(pid)
-    }
-
-    /// A published handover has run its first step.
-    #[cfg(unix)]
-    pub(super) fn landed(&self, end: &std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>) {
-        self.published.lock().landed(end);
-    }
-
-    /// When a stop under `deadline` begins its return: `FINAL_RESERVE` before
-    /// it on Unix, kept for the kill at the return out of the stage's own
-    /// budget; at the deadline elsewhere, where a tree's Job ends it.
-    pub(crate) fn return_at(deadline: tokio::time::Instant) -> tokio::time::Instant {
-        #[cfg(unix)]
-        {
-            deadline
-                .checked_sub(super::tree_end::FINAL_RESERVE)
-                .unwrap_or(deadline)
-        }
-        #[cfg(not(unix))]
-        {
-            deadline
-        }
-    }
-
-    /// The kill at the stop's return, run from `deadline - FINAL_RESERVE`: see
-    /// `tree_end::end_at_return`. Never waits past `deadline`.
-    #[cfg(unix)]
-    pub(crate) async fn end_at_return(&self, deadline: tokio::time::Instant) {
-        let report = super::tree_end::end_at_return(&self.published, deadline).await;
-        #[cfg(test)]
-        {
-            *self.last_report.lock() = Some(report);
-        }
-        #[cfg(not(test))]
-        let _ = report;
-    }
-
-    /// Test-only: the report of the last return.
-    #[cfg(all(test, unix))]
-    pub(super) fn last_report(&self) -> Option<super::tree_end::Report> {
-        self.last_report.lock().clone()
     }
 
     /// How many handovers are tracked, finished or not.

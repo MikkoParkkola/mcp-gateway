@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+//! The stop deadline's part in the kill at the stop's return.
+#[cfg(unix)]
+use super::super::tree_end;
+use super::StopDeadline;
+
+impl StopDeadline {
+    /// Publish a handover's ending; `true` when the stop's return has begun.
+    #[cfg(unix)]
+    pub(in crate::transport::stdio) fn publish(
+        &self,
+        pid: rustix::process::Pid,
+    ) -> (std::sync::Arc<std::sync::Mutex<tree_end::TreeEnd>>, bool) {
+        self.published.lock().publish(pid)
+    }
+
+    /// A published handover has run its first step.
+    #[cfg(unix)]
+    pub(in crate::transport::stdio) fn landed(
+        &self,
+        end: &std::sync::Arc<std::sync::Mutex<tree_end::TreeEnd>>,
+    ) {
+        self.published.lock().landed(end);
+    }
+
+    /// When a stop under `deadline` begins its return: `FINAL_RESERVE` before
+    /// it on Unix, kept for the kill at the return out of the stage's own
+    /// budget; at the deadline elsewhere, where a tree's Job ends it.
+    pub(crate) fn return_at(deadline: tokio::time::Instant) -> tokio::time::Instant {
+        #[cfg(unix)]
+        {
+            deadline
+                .checked_sub(tree_end::FINAL_RESERVE)
+                .unwrap_or(deadline)
+        }
+        #[cfg(not(unix))]
+        {
+            deadline
+        }
+    }
+
+    /// The kill at the stop's return, run from `deadline - FINAL_RESERVE`: see
+    /// `tree_end::end_at_return`. Never waits past `deadline`.
+    #[cfg(unix)]
+    pub(crate) async fn end_at_return(&self, deadline: tokio::time::Instant) {
+        let report = tree_end::end_at_return(&self.published, deadline).await;
+        #[cfg(test)]
+        {
+            *self.last_report.lock() = Some(report);
+        }
+        #[cfg(not(test))]
+        let _ = report;
+    }
+
+    /// Test-only: the report of the last return.
+    #[cfg(all(test, unix))]
+    pub(in crate::transport::stdio) fn last_report(&self) -> Option<tree_end::Report> {
+        self.last_report.lock().clone()
+    }
+}

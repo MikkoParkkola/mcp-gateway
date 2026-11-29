@@ -237,8 +237,9 @@ pub(super) fn cut_kill(
 }
 
 /// What the stop keeps back before its deadline for K, the wait for handovers in flight and the final pass:
-/// two minimum phases, taken from the backend stage's own budget, never added to it. A process SIGKILLed outside
-/// an uninterruptible wait exits within milliseconds, so this is room for the reaper to collect what K killed.
+/// two minimum phases, taken from the backend stage's own budget, never added to it. A process killed by SIGKILL
+/// outside an uninterruptible wait exits within milliseconds, so this is room for the reaper to collect what K
+/// killed.
 pub(crate) const FINAL_RESERVE: std::time::Duration = super::reaper::MIN_PHASE.saturating_mul(2);
 
 /// One published handover: its leader pid beside its lock, and whether its first step is still to run.
