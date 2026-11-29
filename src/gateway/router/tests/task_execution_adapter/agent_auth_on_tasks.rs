@@ -213,3 +213,103 @@ async fn an_agent_only_caller_has_no_events_principal() {
         "{key}"
     );
 }
+
+/// R12's probe route: public, so the no-header leg reaches it.
+const R12_PROBE: &str = "/r12-probe";
+
+/// Whether the probe builder turns agent authentication on.
+#[derive(Clone, Copy)]
+enum AgentAuth {
+    #[expect(
+        dead_code,
+        reason = "R12's real checks build the probe with agent auth on"
+    )]
+    On,
+    Off,
+}
+
+/// Whether the probe builder adds `outermost()`; M19 leaves it out.
+#[derive(Clone, Copy)]
+enum Pin {
+    Outermost,
+    Missing,
+}
+
+/// R12's probe builder: one route answering the attached client's `name` and
+/// `authenticated`, wrapped by `authenticate` and then `outermost()`, so the
+/// probe sits inside both auth layers (a router passed as `extra` would not).
+async fn r12_probe_router(
+    agents: AgentAuth,
+    pin: Pin,
+) -> (axum::Router, crate::gateway::router::tests::FixtureDir) {
+    let mut auth = two_principal_auth();
+    auth.public_paths = vec![R12_PROBE.to_string()];
+    let registry = Arc::new(crate::gateway::oauth::AgentRegistry::new());
+    let agent_auth =
+        crate::gateway::oauth::AgentAuthState::new(matches!(agents, AgentAuth::On), registry);
+    let (state, store) = agent_fixture_state(&auth, agent_auth.clone()).await;
+    let probe = axum::Router::new().route(
+        R12_PROBE,
+        axum::routing::get(
+            |axum::Extension(client): axum::Extension<
+                crate::gateway::auth::AuthenticatedClient,
+            >| async move {
+                axum::Json(json!({ "name": client.name, "authenticated": client.authenticated }))
+            },
+        ),
+    );
+    let app = authenticate(probe, agent_auth, None, build_auth_state(&state))
+        .with_state(Arc::clone(&state));
+    let app = match pin {
+        Pin::Outermost => outermost(app, Arc::clone(&state.live_config)),
+        Pin::Missing => app,
+    };
+    (app, store)
+}
+
+/// GET the probe, with `bearer` as the credential when given.
+async fn r12_get(app: &axum::Router, bearer: Option<&str>) -> (axum::http::StatusCode, String) {
+    let mut request = axum::http::Request::builder().uri(R12_PROBE);
+    if let Some(bearer) = bearer {
+        request = request.header("authorization", format!("Bearer {bearer}"));
+    }
+    let request = request
+        .body(axum::body::Body::empty())
+        .expect("the probe request builds");
+    let response = tower::ServiceExt::oneshot(app.clone(), request)
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// R12 premise: with agent authentication off, a configured key reaches the
+/// probe as itself and no header reaches it as `public`.
+#[tokio::test]
+async fn r12_probe_premise_sees_the_key_caller_and_the_public_caller() {
+    let (app, _store) = r12_probe_router(AgentAuth::Off, Pin::Outermost).await;
+    let (status, body) = r12_get(&app, Some("key-a")).await;
+    std::assert_eq!(status.as_u16(), 200, "key-a on the probe: {body}");
+    let seen: Value = serde_json::from_str(&body).expect("the probe answers JSON");
+    std::assert_eq!(
+        seen,
+        json!({ "name": "principal-a", "authenticated": true }),
+        "key-a on the probe"
+    );
+    let (status, body) = r12_get(&app, None).await;
+    std::assert_eq!(status.as_u16(), 200, "no header on the probe: {body}");
+    let seen: Value = serde_json::from_str(&body).expect("the probe answers JSON");
+    std::assert_eq!(seen["name"], "public", "no header on the probe: {body}");
+}
+
+/// M19: the same builder without `outermost()` answers 500, so the premise
+/// catches a probe wired without the pinned generation.
+#[tokio::test]
+async fn r12_probe_without_outermost_answers_500() {
+    let (app, _store) = r12_probe_router(AgentAuth::Off, Pin::Missing).await;
+    let (status, body) = r12_get(&app, Some("key-a")).await;
+    std::assert_eq!(status.as_u16(), 500, "the unpinned probe: {body}");
+}
