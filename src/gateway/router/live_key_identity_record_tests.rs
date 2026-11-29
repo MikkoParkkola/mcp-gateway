@@ -42,11 +42,16 @@ async fn reload(fx: &Fx, dir: &std::path::Path, text: String) {
     .expect("the key edit applies");
 }
 
-/// One `gateway_invoke` call with the admin key; the `who` of every record it
-/// wrote.
+/// [`call_whos_as`] with the admin key.
 async fn call_whos(fx: &Fx) -> Vec<Value> {
+    call_whos_as(fx, ADMIN).await
+}
+
+/// One `gateway_invoke` call with `key` as the bearer; the `who` of every
+/// record it wrote.
+async fn call_whos_as(fx: &Fx, key: &str) -> Vec<Value> {
     let before = records(fx).len();
-    let _ = post_mcp(fx, ADMIN, invoke("read"), None).await;
+    let _ = post_mcp(fx, key, invoke("read"), None).await;
     let whos: Vec<Value> = records(fx)
         .into_iter()
         .skip(before)
@@ -126,4 +131,87 @@ async fn k5_a_principal_written_by_reload_keys_the_next_record() {
         second,
         "an unchanged principal recorded differently"
     );
+}
+
+/// The secret the admin key has after the hand rotation in the rows below.
+const ROTATED: &str = "k-admin-rotated";
+
+/// gateway.yaml with the fixture's admin key rotated by hand and named
+/// `name`: its secret is now `ROTATED`, and the old one, `ADMIN`, is still
+/// accepted in a grace that has not ended.
+fn rotated_yaml(name: &str) -> String {
+    let spec = |secret: &str| crate::config::api_key_digest_spec(secret.as_bytes());
+    format!(
+        "auth:\n  enabled: true\n  api_keys:\n    - name: {name}\n      key_sha256: \"{}\"\n      \
+         previous_key_sha256: \"{}\"\n      previous_expires_at: \"2099-01-01T00:00:00Z\"\n      \
+         backends: [\"*\"]\n      admin: true\n",
+        spec(ROTATED),
+        spec(ADMIN)
+    )
+}
+
+/// W3 (ROTATE.2): inside a rotation's grace, a call made with the old secret
+/// is recorded as such, and a call with the new one is not: the flag is in
+/// every record the old-secret call wrote and in none the other wrote.
+#[tokio::test]
+async fn w3_a_call_with_the_old_secret_in_the_grace_is_flagged() {
+    let fx = fixture().await;
+    let dir = crate::test_dir_keep::kept_tempdir();
+    reload(&fx, dir.path(), rotated_yaml(ADMIN)).await;
+    for who in call_whos_as(&fx, ADMIN).await {
+        assert_eq!(
+            who["previous_secret"], true,
+            "the old secret's call is not flagged: {who}"
+        );
+    }
+    for who in call_whos_as(&fx, ROTATED).await {
+        assert!(
+            who.get("previous_secret").is_none(),
+            "the new secret's call is flagged: {who}"
+        );
+    }
+}
+
+/// L1 (ROTATE.4): a call with the old secret inside the grace logs one DEBUG
+/// line, the fixed sentence naming the key, and nothing that identifies or
+/// spells either secret. The key is named apart from its old secret here, so
+/// "names the key" and "spells the secret" can be told apart.
+#[test]
+fn l1_the_old_secret_line_names_only_the_key() {
+    let logged = crate::test_log_capture::records(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let fx = fixture().await;
+            let dir = crate::test_dir_keep::kept_tempdir();
+            reload(&fx, dir.path(), rotated_yaml("l1-ops")).await;
+            let _ = call_whos_as(&fx, ADMIN).await;
+        });
+    });
+    let sentence = "API key authenticated with its previous secret";
+    let lines: Vec<&Value> = logged
+        .iter()
+        .filter(|line| line["fields"]["message"] == sentence)
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["level"], "DEBUG", "{}", lines[0]);
+    assert_eq!(lines[0]["fields"]["key"], "l1-ops", "{}", lines[0]);
+    let text = lines[0].to_string();
+    for secret in [ADMIN, ROTATED] {
+        let digest = crate::config::api_key_digest_spec(secret.as_bytes());
+        let hex = digest.trim_start_matches("sha256:");
+        for spelling in [
+            secret,
+            hex,
+            &hex[..12],
+            &crate::gateway::auth::secret_tag(secret),
+        ] {
+            assert!(
+                !text.contains(spelling),
+                "the line spells {spelling}: {text}"
+            );
+        }
+    }
 }
