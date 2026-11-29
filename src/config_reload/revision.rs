@@ -49,9 +49,10 @@ pub(crate) const TAG: &[u8] = b"mcp-gateway/config-revision/v1";
 const PART_TAG: &[u8] = b"mcp-gateway/config-revision/v1/part";
 
 /// Input bytes between the load and the publish: moved into the publish and
-/// dropped there. The buffer wipes its bytes when it drops, so no raw config
-/// input outlives its use in memory; the history's stored version files are
-/// the one copy taken out of it.
+/// dropped there. This buffer wipes its bytes when it drops, and the history's
+/// stored version files are the one copy taken out of it. It is not the only
+/// holder of the input: the loaded config file's text and the env overlay's
+/// sources and values are still plain strings, wiped by none of this.
 pub(crate) type RawBytes = crate::wiped_bytes::WipedBytes;
 
 /// A keyed digest of one input part.
