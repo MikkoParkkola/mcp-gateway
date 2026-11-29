@@ -472,26 +472,30 @@ async fn fix1_a_logged_call_with_no_class_derives_nothing() {
     );
 }
 
-/// Fix note (1): a logged refusal still carries a request hash, as today.
+/// Fix note (1): the request hash is gated by the log, not by the result: a
+/// logged call that failed still carries one. (A logged refusal keeping its
+/// hash is pinned by the D2.1 withheld-then-refused row above, which finds
+/// its denied record by `request_hash`; a bare refusal here would note no
+/// refusing check, which debug builds refuse.)
 #[tokio::test]
-async fn fix1_a_logged_refusal_keeps_its_request_hash() {
+async fn fix1_a_logged_failure_keeps_its_request_hash() {
     let dir = crate::test_dir_keep::kept_tempdir();
-    let (meta, path) = logged_owner(dir.path(), "fix1-refusal");
+    let (meta, path) = logged_owner(dir.path(), "fix1-failure");
     let args = serde_json::json!({"server": "alpha", "tool": "t"});
     record_call(
         &meta,
         args,
-        Err(crate::Error::json_rpc(-32001, "refused".to_string())),
+        Err(crate::Error::json_rpc(-32603, "failed".to_string())),
     )
     .await;
     let records = logged_records(&path);
     assert_eq!(records.len(), 1, "{records:?}");
-    assert_eq!(records[0]["outcome"], "denied", "{}", records[0]);
+    assert_eq!(records[0]["outcome"], "error", "{}", records[0]);
     assert!(
         records[0]["request_hash"]
             .as_str()
             .is_some_and(|hash| !hash.is_empty()),
-        "a logged refusal lost its request hash: {}",
+        "a logged failure lost its request hash: {}",
         records[0]
     );
 }
