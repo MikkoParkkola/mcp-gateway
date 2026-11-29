@@ -287,10 +287,10 @@ pub(crate) fn check(
                 for (want, id) in [(asks, "yes"), (previews, "dry_run")] {
                     match (want, has(id)) {
                         (Some(true), false) => {
-                            defects.push(format!("{list}: {path} has no {id} argument"))
+                            defects.push(format!("{list}: {path} has no {id} argument"));
                         }
                         (Some(false), true) => {
-                            defects.push(format!("{list}: {path} has a {id} argument"))
+                            defects.push(format!("{list}: {path} has a {id} argument"));
                         }
                         _ => {}
                     }

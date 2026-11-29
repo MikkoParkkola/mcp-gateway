@@ -23,9 +23,9 @@ const REGISTRY: &str =
 fn home() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("home");
     let config = dir.path().join("gateway.yaml");
-    std::fs::write(&config, CONFIG).expect("config");
+    mcp_gateway::gateway::test_helpers::write_owner_only(&config, CONFIG).expect("config");
     let registry = dir.path().join("skills.json");
-    std::fs::write(&registry, REGISTRY).expect("registry");
+    mcp_gateway::gateway::test_helpers::write_owner_only(&registry, REGISTRY).expect("registry");
     (dir, config, registry)
 }
 
@@ -46,7 +46,7 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn() // spawn-check: waits for exit: within_limit polls the child to its exit and kills it at the deadline
         .expect("spawn");
     let held = child.stdin.take();
     // Read both pipes while the child runs, so a full pipe cannot stall it until the deadline.
@@ -274,7 +274,7 @@ const CAPABILITY: &str = concat!(
     "/capabilities/automation/agent_search.yaml"
 );
 
-/// A one-operation OpenAPI document `import apply` turns into drafts.
+/// A one-operation `OpenAPI` document `import apply` turns into drafts.
 const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getX","responses":{"200":{"description":"ok"}}}}}}"#;
 
 /// T3g, the other legs: `validate --fix` and `import apply --force` already state consent, so piped they run as
@@ -461,7 +461,10 @@ mod stream_reader {
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
         assert!(
-            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256),
             "the kept bytes are the stream's first KEPT_BYTES, in order"
         );
     }
@@ -504,7 +507,10 @@ mod stream_reader {
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
         assert!(
-            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256),
             "the kept bytes are the writer's first KEPT_BYTES, in order"
         );
     }
@@ -540,7 +546,12 @@ mod stream_reader {
             .wait(Instant::now() + Duration::from_secs(60))
             .expect("exactly the cap is not over it");
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
-        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
+        assert!(
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256)
+        );
     }
 
     /// S8: a read that crosses the cap is cut inside the read: the wait reports the cap with exactly `KEPT_BYTES`.
@@ -560,7 +571,12 @@ mod stream_reader {
             format!("the stream carried more than {} bytes", stream::KEPT_BYTES)
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
-        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
+        assert!(
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256)
+        );
     }
 }
 

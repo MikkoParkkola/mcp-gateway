@@ -90,7 +90,7 @@ pub(crate) fn confirm(question: &str, consent: Consent) -> Option<ExitCode> {
         Answer::Proceed => None,
         Answer::Declined => {
             eprintln!("Nothing was changed.");
-            Some(ExitCode::from(CliExit::Declined.code()))
+            Some(super::verdict(CliExit::Declined.code()))
         }
         Answer::NoTerminal => Some(refuse_off_terminal(question)),
     }
