@@ -193,6 +193,27 @@ fn remove_would_succeed(name: &str, config: &Path) -> bool {
         .is_ok_and(|mut loaded| remove_backend(&mut loaded, name).is_ok())
 }
 
+/// The edit `remove` makes inside the locked write: drop `name`, and refuse when nobody consented (the read-only
+/// check found it absent, so nobody was asked, yet another writer has added it since). The one place the rule lives:
+/// `run_remove_command` and the plan row D19 both call it.
+pub(crate) fn remove_edit(
+    gateway_config: &mut mcp_gateway::config::Config,
+    name: &str,
+    config: &Path,
+    consent: Consent,
+) -> Result<(), String> {
+    remove_backend(gateway_config, name)
+        .map_err(|msg| format!("{msg} (in {})", config.display()))?;
+    if consent == Consent::Given {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{name}' appeared in {} after it was checked (another writer), so it was not removed unasked",
+            config.display()
+        ))
+    }
+}
+
 /// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
 /// check (another writer) is refused under the lock rather than removed unasked.
 pub fn run_remove_command(
@@ -201,27 +222,18 @@ pub fn run_remove_command(
     mode: CommentLoss,
     consent: Consent,
 ) -> ExitCode {
-    let consented = match consent {
-        Consent::Given => true,
+    let settled = match consent {
+        Consent::Given => Consent::Given,
         Consent::Ask if remove_would_succeed(name, config) => {
             if let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent) {
                 return stop;
             }
-            true
+            Consent::Given
         }
-        Consent::Ask => false,
+        Consent::Ask => Consent::Ask,
     };
     let written = super::config_write::write(config, mode, |gateway_config| {
-        remove_backend(gateway_config, name)
-            .map_err(|msg| format!("{msg} (in {})", config.display()))?;
-        if consented {
-            Ok(())
-        } else {
-            Err(format!(
-                "'{name}' appeared in {} after it was checked (another writer), so it was not removed unasked",
-                config.display()
-            ))
-        }
+        remove_edit(gateway_config, name, config, settled)
     });
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
