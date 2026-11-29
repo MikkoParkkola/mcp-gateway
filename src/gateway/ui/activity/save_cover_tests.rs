@@ -29,56 +29,188 @@ fn open_in(page: &Value) -> Vec<String> {
         .open
 }
 
-/// A save whose outcome lies above a page's end and whose intent below it:
-/// an admin's token holds its id, and the save pairs across the page; a
-/// caller who sees no save rows gets a token holding none, and its next
-/// page still lists what it may see. Red before: every caller's token
-/// holds the id.
-#[tokio::test]
-async fn a_token_names_no_save_to_a_caller_who_cannot_see_it() {
-    let dir = tempfile::tempdir().expect("a dir");
-    let call = || {
+const ISSUER: &str = "https://issuer.example";
+
+/// The token rows' log, oldest first: a call, a save's intent, a call, the
+/// save's outcome. Each call is owned by the restricted callers below and on
+/// their backend, so a page of one row ends with the outcome read above the
+/// edge and the intent below it. Returns the log and each record's hash.
+fn token_log(dir: &tempfile::TempDir) -> (Logs, Vec<String>) {
+    let owned = || {
         let mut c = super::super::decision_fixtures::call("srv", "tool", None);
-        c["who"] = serde_json::json!({
-            "account": "acct", "authority": "https://issuer.example", "subject": "acct",
-        });
+        c["who"] = serde_json::json!({"account": "acct", "authority": ISSUER, "subject": "acct"});
         c
     };
-    // Oldest first: a call, the intent, a call, the outcome.
-    let entries = vec![call(), intent(T1), call(), outcome("applied", T2)];
-    let (logs, ids) = saves_log(&dir, entries, &[(3, 1)]);
-    let one = ListQuery {
+    let records = vec![owned(), intent(T1), owned(), outcome("applied", T2)];
+    saves_log(dir, records, &[(3, 1)])
+}
+
+/// The three callers who may not see a save row.
+fn restricted() -> [Access; 3] {
+    [
+        Access::Own {
+            issuer: ISSUER.into(),
+            subject: "acct".into(),
+        },
+        Access::Scoped {
+            owner: Some((ISSUER.into(), "acct".into())),
+            backends: vec!["srv".into()],
+        },
+        Access::Scoped {
+            owner: None,
+            backends: vec!["srv".into()],
+        },
+    ]
+}
+
+/// A one-row page's query, continuing from `token` when there is one.
+fn one_row(token: Option<&str>) -> ListQuery {
+    ListQuery {
         limit: Some("1".into()),
+        cursor: token.map(str::to_owned),
         ..ListQuery::default()
-    };
-    let admin = json_of(list_page(&logs, &Access::All, &one)).await;
-    assert_eq!(open_in(&admin), vec![ids[1].clone()], "{admin}");
-    let read = rows_of(&pages(&logs, ListQuery::default(), 1).await);
-    assert_eq!(for_save(&read, &ids[1]).len(), 1, "{read:?}");
-    let scoped = Access::Scoped {
-        owner: None,
-        backends: vec!["srv".into()],
-    };
-    let own = Access::Own {
-        issuer: "https://issuer.example".into(),
-        subject: "acct".into(),
-    };
-    for access in [scoped, own] {
-        let first = json_of(list_page(&logs, &access, &one)).await;
+    }
+}
+
+/// A page's next token's body as text: the base64url JSON before the dot.
+fn body_text(page: &Value) -> String {
+    use base64::Engine as _;
+    let token = page["next_cursor"].as_str().expect("a next page");
+    let (body, _) = token.split_once('.').expect("a sealed token");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(body)
+        .expect("base64url");
+    String::from_utf8(bytes).expect("a JSON body")
+}
+
+/// The page `access` gets for `token`, and every page after it, in order.
+async fn read_from(logs: &Logs, access: &Access, token: Option<&str>) -> Vec<Value> {
+    let mut read = vec![json_of(list_page(logs, access, &one_row(token))).await];
+    while let Some(next) = read.last().and_then(|p| p["next_cursor"].as_str()) {
+        let next = next.to_owned();
+        read.push(json_of(list_page(logs, access, &one_row(Some(&next)))).await);
+        assert!(read.len() < 20, "the read never ended");
+    }
+    read
+}
+
+/// Record `i`'s row id, as the list writes it.
+fn row_id(hashes: &[String], i: usize) -> String {
+    let hex = hashes[i].strip_prefix("sha256:").expect("a sha256 hash");
+    format!("{}-{}", i + 1, &hex[..16])
+}
+
+/// The ids of every row over `read`, in order.
+fn ids_over(read: &[Value]) -> Vec<String> {
+    rows_of(read)
+        .iter()
+        .map(|r| r["id"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// Leg 1: a caller who may not see save rows, whose first page ends with a
+/// save's outcome passed above the edge and its intent below, is handed a
+/// token that holds no open save and names the intent nowhere.
+#[tokio::test]
+async fn r10_a_restricted_callers_token_holds_no_save() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, hashes) = token_log(&dir);
+    for access in restricted() {
+        let first = json_of(list_page(&logs, &access, &one_row(None))).await;
         assert_eq!(
-            first["rows"].as_array().map(Vec::len),
-            Some(1),
+            ids_over(&[first.clone()]),
+            [row_id(&hashes, 2)],
             "premise: {first}"
         );
+        assert!(
+            first["next_cursor"].is_string(),
+            "premise: a next page: {first}"
+        );
         assert!(open_in(&first).is_empty(), "{access:?}: {first}");
-        let next = ListQuery {
-            cursor: first["next_cursor"].as_str().map(str::to_owned),
-            ..one.clone()
-        };
-        let second = json_of(list_page(&logs, &access, &next)).await;
-        let rows = second["rows"].as_array().cloned().unwrap_or_default();
-        assert_eq!(rows.len(), 1, "{access:?}: the older call: {second}");
-        assert_eq!(rows[0]["kind"], "call", "{access:?}: {second}");
+        assert!(
+            !body_text(&first).contains(&hashes[1]),
+            "{access:?}: {first}"
+        );
+    }
+}
+
+/// Leg 2: an admin's first page is the save's admin action; its token holds
+/// exactly that save's intent id and no withheld flag; the next page is no
+/// restart; and over the whole read the save is one row and its intent none.
+#[tokio::test]
+async fn r10_an_admins_token_holds_the_open_save() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, hashes) = token_log(&dir);
+    let read = read_from(&logs, &Access::All, None).await;
+    assert_eq!(ids_over(&read[..1]), [row_id(&hashes, 3)], "{read:?}");
+    assert_eq!(open_in(&read[0]), [hashes[1].clone()], "{}", read[0]);
+    assert!(
+        !body_text(&read[0]).contains("open_withheld"),
+        "{}",
+        read[0]
+    );
+    assert_eq!(read[1]["cursor_reset"], false, "{}", read[1]);
+    let rows = rows_of(&read);
+    let save = for_save(&rows, &hashes[1]);
+    assert_eq!(save.len(), 1, "{rows:?}");
+    assert_eq!(save[0]["kind"], "admin_action", "{}", save[0]);
+}
+
+/// Leg 3: a restricted caller reads exactly its two calls, newest first,
+/// each once, and no save row.
+#[tokio::test]
+async fn r10_a_restricted_read_lists_exactly_its_calls() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, hashes) = token_log(&dir);
+    for access in restricted() {
+        let read = read_from(&logs, &access, None).await;
+        let expected = [row_id(&hashes, 2), row_id(&hashes, 0)];
+        assert_eq!(ids_over(&read), expected, "{access:?}: {read:?}");
+    }
+}
+
+/// Leg 4: a restricted caller's token says the set was withheld; presented
+/// by an admin it restarts the read at the newest row, which then holds the
+/// save once, as its admin action, and never as an unfinished save.
+#[tokio::test]
+async fn r10_a_withheld_token_restarts_an_admins_read() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, hashes) = token_log(&dir);
+    for access in restricted() {
+        let first = json_of(list_page(&logs, &access, &one_row(None))).await;
+        let body: Value = serde_json::from_str(&body_text(&first)).expect("JSON");
+        assert_eq!(body["open_withheld"], true, "{access:?}: {body}");
+        let token = first["next_cursor"].as_str().expect("a next page");
+        let read = read_from(&logs, &Access::All, Some(token)).await;
+        assert_eq!(read[0]["cursor_reset"], true, "{access:?}: {}", read[0]);
+        assert_eq!(ids_over(&read[..1]), [row_id(&hashes, 3)], "{access:?}");
+        let rows = rows_of(&read);
+        let save = for_save(&rows, &hashes[1]);
+        assert_eq!(save.len(), 1, "{access:?}: {rows:?}");
+        assert_eq!(save[0]["kind"], "admin_action", "{access:?}: {}", save[0]);
+    }
+}
+
+/// Leg 5: an admin's token presented by a restricted caller is no restart;
+/// the read from there is exactly the two calls, and the token it hands on
+/// holds no open save and names the intent nowhere.
+#[tokio::test]
+async fn r10_an_admins_token_replayed_restricted_hands_on_no_save() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, hashes) = token_log(&dir);
+    let admin = json_of(list_page(&logs, &Access::All, &one_row(None))).await;
+    let token = admin["next_cursor"].as_str().expect("a next page");
+    for access in restricted() {
+        let read = read_from(&logs, &access, Some(token)).await;
+        assert_eq!(read[0]["cursor_reset"], false, "{access:?}: {}", read[0]);
+        let expected = [row_id(&hashes, 2), row_id(&hashes, 0)];
+        assert_eq!(ids_over(&read), expected, "{access:?}: {read:?}");
+        assert!(open_in(&read[0]).is_empty(), "{access:?}: {}", read[0]);
+        assert!(
+            !body_text(&read[0]).contains(&hashes[1]),
+            "{access:?}: {}",
+            read[0]
+        );
     }
 }
 
