@@ -356,6 +356,11 @@ fn d20_an_unchanged_plan_on_a_re_pointed_config_is_refused() {
     std::fs::write(&other, AB).expect("the other file");
     let config = home.path().join("linked.yaml");
     std::os::unix::fs::symlink(&real, &config).expect("a link to the config");
+    // Bytes alone cannot show a same-bytes atomic replace: both files' inodes are taken before planning and must not
+    // change (grok red review r8 part 3 MEDIUM).
+    let inode =
+        |path: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).expect("meta"));
+    let (real_inode, other_inode) = (inode(&real), inode(&other));
     let unchanged =
         plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
     std::fs::remove_file(&config).expect("the link removed");
@@ -378,5 +383,10 @@ fn d20_an_unchanged_plan_on_a_re_pointed_config_is_refused() {
         std::fs::read(&other).expect("bytes"),
         AB.as_bytes(),
         "the other file is unchanged"
+    );
+    assert_eq!(
+        (inode(&real), inode(&other)),
+        (real_inode, other_inode),
+        "neither file is replaced"
     );
 }
