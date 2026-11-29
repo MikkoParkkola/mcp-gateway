@@ -1,0 +1,215 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// The key rotate route's successes and its grace: what a routine or leaked
+// rotation hands out, writes and keeps working, on a clock the rows hold.
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use super::keys_create_fixture_tests::{Call, Fixture, KNOWN, ROOT, Setup, item, spec};
+use super::keys_rotate_tests::{rotation, untouched};
+use crate::config::ApiKeyConfig;
+
+/// The instant the success rows' clock is held at.
+pub(super) const NOW: u64 = 1_793_880_000;
+/// What a routine rotation leaves the old value: a quarter of an hour.
+const GRACE: u64 = 15 * 60;
+
+pub(super) fn instant(secs: u64) -> chrono::DateTime<chrono::Utc> {
+    let secs = i64::try_from(secs).expect("an instant before 2262");
+    chrono::DateTime::from_timestamp(secs, 0).expect("a real instant")
+}
+
+/// `call` with its `reason` set.
+pub(super) fn because(mut call: Call, reason: &str) -> Call {
+    let mut body: Value = serde_json::from_str(&call.body).expect("a JSON body");
+    body["reason"] = json!(reason);
+    call.body = body.to_string();
+    call
+}
+
+/// Posts `call`, which must succeed, and gives back the 200's body.
+fn rotated(fx: &Fixture, call: Call) -> Value {
+    let sent = fx.post(call);
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.body);
+    assert_eq!(
+        sent.cache_control.as_deref(),
+        Some("no-store"),
+        "{:?}",
+        sent.headers
+    );
+    sent.json()
+}
+
+/// The file's entry for `name`, as the loader reads it.
+fn entry(fx: &Fixture, name: &str) -> ApiKeyConfig {
+    let keys = fx.file_keys();
+    keys.into_iter()
+        .find(|k| k.name == name)
+        .expect("the entry is in the file")
+}
+
+/// Whether the live table takes `secret` at `secs`.
+fn accepted_at(fx: &Fixture, secret: &str, secs: u64) -> bool {
+    fx.live
+        .generation()
+        .auth()
+        .validate_token_at(secret, instant(secs))
+        .is_some()
+}
+
+/// R1: a routine rotation hands out the new value once, keeps the old one for
+/// the grace, and writes the old digest back as a literal with its end.
+#[test]
+fn r1_routine_keeps_the_old_value_for_a_quarter_hour() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(Setup::default());
+    let answer = rotated(&fx, rotation(&fx, "root"));
+    assert_eq!(answer["secret"], KNOWN, "{answer}");
+    assert_eq!(answer["name"], "root", "{answer}");
+    assert_eq!(answer["ended_grace"], false, "{answer}");
+    assert_eq!(answer["revision"], fx.revision(), "{answer}");
+    let ends = instant(NOW + GRACE);
+    let said = answer["grace_ends"].as_str().expect("a grace end");
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(said).expect("RFC 3339"),
+        ends,
+        "{answer}"
+    );
+    let written = entry(&fx, "root");
+    assert_eq!(written.key_sha256.as_deref(), Some(spec(KNOWN).as_str()));
+    assert_eq!(
+        written.previous_key_sha256.as_deref(),
+        Some(spec(ROOT).as_str())
+    );
+    assert_eq!(written.previous_expires_at, Some(ends));
+    assert!(accepted_at(&fx, KNOWN, NOW + 1), "the new value is refused");
+    assert!(
+        accepted_at(&fx, ROOT, NOW + 1),
+        "the old value is refused inside the grace"
+    );
+}
+
+/// R3: a leaked rotation ends the old value at once and writes no grace.
+#[test]
+fn r3_leaked_ends_the_old_value_now() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(Setup::default());
+    let answer = rotated(&fx, because(rotation(&fx, "root"), "leaked"));
+    assert_eq!(answer["grace_ends"], Value::Null, "{answer}");
+    assert_eq!(answer["ended_grace"], false, "{answer}");
+    let written = entry(&fx, "root");
+    assert_eq!(
+        (written.previous_key_sha256, written.previous_expires_at),
+        (None, None)
+    );
+    assert!(accepted_at(&fx, KNOWN, NOW + 1), "the new value is refused");
+    assert!(
+        !accepted_at(&fx, ROOT, NOW + 1),
+        "the old value still works"
+    );
+}
+
+/// R2: the old value works up to the last second of the grace, not at its end.
+#[test]
+fn r2_the_old_value_stops_when_the_grace_ends() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(Setup::default());
+    rotated(&fx, rotation(&fx, "root"));
+    assert!(
+        accepted_at(&fx, ROOT, NOW + GRACE - 1),
+        "refused inside the grace"
+    );
+    assert!(
+        !accepted_at(&fx, ROOT, NOW + GRACE),
+        "still accepted at the grace's end"
+    );
+}
+
+/// The value a second rotation in the same row hands out.
+const SECOND: &str = "mcpgw_rotate-row-second-value-0123456789abcd";
+
+/// R6: a second routine rotation inside the first one's grace ends that
+/// grace: the original value stops at once, and the value the first rotation
+/// handed out becomes the one in grace.
+#[test]
+fn r6_a_second_rotation_ends_the_first_grace() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(Setup::default());
+    rotated(&fx, rotation(&fx, "root"));
+    let mut again = rotation(&fx, "root");
+    again.known = Some(SECOND.to_owned());
+    let answer = rotated(&fx, again);
+    assert_eq!(answer["ended_grace"], true, "{answer}");
+    let written = entry(&fx, "root");
+    assert_eq!(
+        written.previous_key_sha256.as_deref(),
+        Some(spec(KNOWN).as_str())
+    );
+    assert!(
+        !accepted_at(&fx, ROOT, NOW + 1),
+        "the original value still works"
+    );
+    assert!(
+        accepted_at(&fx, KNOWN, NOW + GRACE - 1),
+        "the first value is refused in its grace"
+    );
+    assert!(
+        !accepted_at(&fx, KNOWN, NOW + GRACE),
+        "the first value outlives the grace"
+    );
+    assert!(
+        accepted_at(&fx, SECOND, NOW + 1),
+        "the second value is refused"
+    );
+}
+
+/// The default gateway, its `root` entry ending at `secs` in the file and live.
+fn root_ending_at(secs: u64) -> Setup {
+    let ends = instant(secs);
+    let extra = format!(
+        "      admin: true\n      expires_at: \"{}\"\n",
+        ends.to_rfc3339()
+    );
+    let mut setup = Setup {
+        text: super::keys_create_fixture_tests::yaml_of(&[item("root", ROOT, &extra)]),
+        ..Setup::default()
+    };
+    setup.running.api_keys[0].expires_at = Some(ends);
+    setup
+}
+
+/// R7: a key that ends in five minutes cannot hand its old value a longer
+/// grace; the reply and the file both carry the key's own end.
+#[test]
+fn r7_the_grace_stops_at_the_keys_own_end() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(root_ending_at(NOW + 300));
+    let answer = rotated(&fx, rotation(&fx, "root"));
+    let said = answer["grace_ends"].as_str().expect("a grace end");
+    let said = chrono::DateTime::parse_from_rfc3339(said).expect("RFC 3339");
+    assert_eq!(said, instant(NOW + 300), "{answer}");
+    assert_eq!(
+        entry(&fx, "root").previous_expires_at,
+        Some(instant(NOW + 300))
+    );
+}
+
+/// R8: an entry already past its end is not rotated.
+#[test]
+fn r8_an_ended_key_is_refused() {
+    let _clock = crate::clock::test_clock::at_secs(NOW);
+    let fx = Fixture::new(root_ending_at(NOW - 1));
+    let sent = untouched(&fx, rotation(&fx, "root"));
+    assert_eq!(sent.status, StatusCode::CONFLICT, "{}", sent.body);
+    assert_eq!(sent.json()["error"], "expired", "{}", sent.body);
+}
+
+/// R15: the new digest is live on the next call, as create's new key is.
+#[test]
+fn r15_the_rotated_value_works_at_once() {
+    let fx = Fixture::new(Setup::default());
+    rotated(&fx, because(rotation(&fx, "root"), "leaked"));
+    assert!(fx.live.generation().auth().validate_token(KNOWN).is_some());
+}
