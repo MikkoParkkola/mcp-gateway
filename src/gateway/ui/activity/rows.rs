@@ -255,7 +255,8 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
 }
 
 /// A governance record's outcome: "declined" when its `ui_decision` body is a
-/// decline (`UiDecisionRecord::is_decline`), "change" for every other record.
+/// decline, "change" for every other record. A decline (`is_decline`) has no
+/// decision word or "decline", no grant rows and no expiry.
 /// Nothing of the body is shown. A body that does not read stays "change";
 /// the store names it where it reads the log.
 fn config_outcome(entry: &Value) -> &'static str {
