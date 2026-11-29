@@ -472,7 +472,7 @@ async function statusTab(body, ctx) {
     if (box.bottom < 0 || box.top > innerHeight) return;
     const live = out?.kind === 'live' ? out.handle : null;
     if (live && (prior ? prior === live : !scrolled)) {
-      endSeen.takeRecords();
+      if (prior !== live) endSeen.takeRecords();
       waitedOn = live;
       return;
     }
@@ -505,7 +505,6 @@ async function statusTab(body, ctx) {
 
   // Scrolling the list end into view reads on; the end leaving view ends a standing wait.
   const endSeen = new IntersectionObserver((changes) => {
-    if (changes.some((c) => !c.isIntersecting)) waitedOn = null;
     if (changes.some((c) => c.isIntersecting)) readOn(true);
   });
   endSeen.observe(sentinel);
