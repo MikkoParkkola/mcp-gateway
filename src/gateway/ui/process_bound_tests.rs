@@ -30,7 +30,7 @@ impl ProcessSource for Silent {
 
 /// The radar's asset names with one `ownership`, from one control-plane body.
 /// Filtered by ownership, so finds from the runner's own environment
-/// (MCP_SERVER_*_URL) cannot change the answer. A body with no asset array
+/// (`MCP_SERVER_*_URL`) cannot change the answer. A body with no asset array
 /// fails here, so a missing list is never read as "no process find".
 fn names_owned_by(body: &Value, ownership: &str) -> Vec<String> {
     body["shadow_radar"]["control_plane_assets"]
