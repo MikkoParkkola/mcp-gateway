@@ -231,7 +231,12 @@ pub(crate) async fn owned<F: Future>(meta: Arc<MetaMcp>, request: F) -> F::Outpu
     OWNER
         .scope(owner, async {
             let output = request.await;
-            if let Err(error) = commit(None).await {
+            let probe = commit(None);
+            eprintln!(
+                "SIZEPROBE S7_owned_commit {}",
+                std::mem::size_of_val(&probe)
+            );
+            if let Err(error) = probe.await {
                 tracing::error!(%error, "invocation record of an early answer not written");
             }
             output

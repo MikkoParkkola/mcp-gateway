@@ -53,10 +53,10 @@ pub(in crate::gateway) async fn meta_mcp_handler(
             crate::gateway::meta_mcp::grant_audit::slot_http(
                 logger.clone(),
                 // COLLUDE.1: one relay-receipt collector spans dispatch and finalize.
-                Box::pin(async move {
+                Box::pin(super::probe_size("S0a_outer_box", async move {
                     crate::gateway::outbound::read_scoped(
                         guard_for_scope,
-                        Box::pin(crate::gateway::meta_mcp::invoke::relay::collecting_http(
+                        Box::pin(super::probe_size("S0b_collecting_box", crate::gateway::meta_mcp::invoke::relay::collecting_http(
                             Arc::clone(&state.meta_mcp),
                             // One visibility judgement per request (MIK-8340),
                             // from intake's sanitize exemption (MIK-8154 D1) to
@@ -66,25 +66,25 @@ pub(in crate::gateway) async fn meta_mcp_handler(
                             // Boxed first: the memo then wraps a pointer, so no
                             // frame polled through the dispatch holds a copy of it.
                             // The minted-receipt scope rides outside the memo.
-                            crate::gateway::meta_mcp::invoke::with_minted_receipts(Box::pin(
+                            crate::gateway::meta_mcp::invoke::with_minted_receipts(Box::pin(super::probe_size("S0c_minted_box",
                                 // The caller's hiding judgment, filled at intake.
                                 crate::gateway::meta_mcp::hiding::with_caller_slot(
                                     crate::gateway::meta_mcp::visible::memo::with_visibility_memo(
                                         // One delivery's facts: the dispatch and its record.
-                                        Box::pin(crate::gateway::delivery_facts::scope(
-                                            crate::gateway::meta_mcp::invoke::audit_owner::owned(
+                                        Box::pin(super::probe_size("S1_delivery_scope_box", crate::gateway::delivery_facts::scope(
+                                            super::probe_size("S2_owned", crate::gateway::meta_mcp::invoke::audit_owner::owned(
                                                 Arc::clone(&state.meta_mcp),
-                                                meta_mcp_dispatch(state, http_request),
-                                            ),
-                                        )),
+                                                super::probe_size("S3_meta_mcp_dispatch", meta_mcp_dispatch(state, http_request)),
+                                            )),
+                                        ))),
                                     ),
                                 ),
-                            )),
-                        )),
+                            ))),
+                        ))),
                     )
                     .await
                     .0
-                }),
+                })),
             ),
         ),
     );

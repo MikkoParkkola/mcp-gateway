@@ -25,6 +25,12 @@ use crate::gateway::outbound::{OutboundReply, judged_reply, stream_reply};
 use crate::mtls::CertIdentity;
 use crate::protocol::JsonRpcResponse;
 
+/// THROWAWAY size probe: print a future's state size, then hand it back.
+pub(crate) fn probe_size<F>(site: &str, f: F) -> F {
+    eprintln!("SIZEPROBE {site} {}", std::mem::size_of_val(&f));
+    f
+}
+
 #[cfg(tp1)]
 #[cfg(test)]
 mod cacheable_field_tests;
@@ -381,16 +387,19 @@ async fn meta_mcp_dispatch(
             // The request's visibility memo is already open (see the handler).
             // In a route decision scope: a pre-check refusal's record names
             // the check that made it (MIK-8914.API2A.1).
-            let call = Box::pin(crate::gateway::meta_mcp::invoke::audit::with_route_scope(
-                dispatch_tools_call::tools_call(
-                    &state,
-                    &intake,
-                    id,
-                    &router_authorizer,
-                    invoke_scope,
-                    &mut signing_context,
-                    &mut response_targets,
-                    &mut execution,
+            let call = Box::pin(probe_size(
+                "S4_tools_call_box",
+                crate::gateway::meta_mcp::invoke::audit::with_route_scope(
+                    dispatch_tools_call::tools_call(
+                        &state,
+                        &intake,
+                        id,
+                        &router_authorizer,
+                        invoke_scope,
+                        &mut signing_context,
+                        &mut response_targets,
+                        &mut execution,
+                    ),
                 ),
             ));
             let called = match cancel_on {
@@ -412,9 +421,11 @@ async fn meta_mcp_dispatch(
                     response
                 }
                 Some(Err(response)) => {
-                    if let Some(withheld) =
-                        super::judged_answer::commit_before_early_answer(&answer_id, session_id)
-                            .await
+                    if let Some(withheld) = probe_size(
+                        "S5_commit_before_early_answer",
+                        super::judged_answer::commit_before_early_answer(&answer_id, session_id),
+                    )
+                    .await
                     {
                         return withheld;
                     }
@@ -668,8 +679,11 @@ async fn meta_mcp_dispatch(
     // a failed write under fail-closed withholds the answer (D1-f).
     #[cfg(test)]
     state.meta_mcp.audit_jobs.before_commit_for_test().await;
-    if let Err(error) =
-        crate::gateway::meta_mcp::invoke::audit_owner::commit(execution.as_ref()).await
+    if let Err(error) = probe_size(
+        "S6_tail_commit",
+        crate::gateway::meta_mcp::invoke::audit_owner::commit(execution.as_ref()),
+    )
+    .await
     {
         let trace = response.invocation_trace.take();
         response = match response.id.take() {
