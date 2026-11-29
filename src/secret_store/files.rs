@@ -36,6 +36,7 @@ impl FilesStore {
 }
 
 impl SecretStore for FilesStore {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Files
     }

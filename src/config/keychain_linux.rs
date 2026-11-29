@@ -133,6 +133,7 @@ impl LinuxKeychain {
 }
 
 impl SecretStore for LinuxKeychain {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }

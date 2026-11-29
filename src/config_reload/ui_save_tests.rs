@@ -33,6 +33,7 @@ struct Counting {
 }
 
 impl SecretStore for Counting {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }

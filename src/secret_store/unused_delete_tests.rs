@@ -83,6 +83,7 @@ impl Fault {
 }
 
 impl SecretStore for Fault {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }

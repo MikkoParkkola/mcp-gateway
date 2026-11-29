@@ -53,7 +53,7 @@ pub(crate) const BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 /// seam), and waits at most `bound`. A late answer is dropped unread, and a
 /// value in it wiped; the thread itself is left to finish. A write that
 /// times out may still land, which the store core plans for.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn bounded<T: Send + 'static>(
     bound: std::time::Duration,
     delay: std::time::Duration,
@@ -76,6 +76,37 @@ pub(crate) fn bounded<T: Send + 'static>(
             "the keychain call ended without an answer".into(),
         )),
     }
+}
+
+/// [`bounded`] for a delete: `held`, the name's in-flight lock, goes into the
+/// call itself, so it is freed when the native call ends (or its process dies),
+/// never just because the caller stopped waiting at `bound`.
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) fn bounded_holding<T: Send + 'static>(
+    bound: std::time::Duration,
+    delay: std::time::Duration,
+    held: crate::secret_store::InFlight,
+    call: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
+) -> Result<T, KeychainError> {
+    drop(held);
+    bounded(bound, delay, call)
+}
+
+/// A keychain's native removal of one entry, run on the bounded thread.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) type Removal = Box<dyn FnOnce() -> Result<(), KeychainError> + Send>;
+
+/// The one body of the macOS and Windows `delete_holding`: `removal` runs under
+/// [`bounded_holding`], keeping `held` until it ends, and its error is mapped by
+/// the keychain's own `to_store`.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn delete_holding_in(
+    (bound, delay): (std::time::Duration, std::time::Duration),
+    held: crate::secret_store::InFlight,
+    removal: Removal,
+    to_store: fn(KeychainError) -> crate::secret_store::StoreError,
+) -> Result<(), crate::secret_store::StoreError> {
+    bounded_holding(bound, delay, held, removal).map_err(to_store)
 }
 
 /// How many times a delete asks whether the entry is gone, and the wait

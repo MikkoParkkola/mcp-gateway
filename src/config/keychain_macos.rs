@@ -18,7 +18,7 @@ use security_framework::item::{
 use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};
 use security_framework::os::macos::passwords::find_generic_password;
 
-use super::keychain::{KeychainError, KeychainRead, WipedBytes, bounded};
+use super::keychain::{KeychainError, KeychainRead, Removal, WipedBytes, bounded, delete_holding_in};
 use crate::secret_store::{SecretStore, StoreError, StoreKind};
 
 /// The account every gateway entry is stored under (ADR-028 rule 1).
@@ -204,8 +204,24 @@ impl SecretStore for MacKeychain {
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         no_prompts().map_err(store_error)?;
+        bounded(self.bound, self.delay, self.removal(name)).map_err(store_error)
+    }
+
+    fn delete_holding(
+        &self,
+        name: &str,
+        held: crate::secret_store::InFlight,
+    ) -> Result<(), StoreError> {
+        no_prompts().map_err(store_error)?;
+        delete_holding_in((self.bound, self.delay), held, self.removal(name), store_error)
+    }
+}
+
+impl MacKeychain {
+    /// The native removal of `name`, to run on the bounded thread.
+    fn removal(&self, name: &str) -> Removal {
         let (keychains, name) = (self.keychains.clone(), name.to_owned());
-        bounded(self.bound, self.delay, move || {
+        Box::new(move || {
             match Self::query(keychains.as_deref(), &name).delete() {
                 Ok(()) => Ok(()),
                 // Already gone is durably gone.
@@ -213,7 +229,6 @@ impl SecretStore for MacKeychain {
                 Err(e) => Err(classify(e.code())),
             }
         })
-        .map_err(store_error)
     }
 }
 

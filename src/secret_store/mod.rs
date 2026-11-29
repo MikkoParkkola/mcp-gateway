@@ -51,7 +51,30 @@ pub(crate) trait SecretStore {
     /// Removes the entry `name`. `Ok` means the removal is durable: the
     /// index marks the name removed only after this returns `Ok`.
     fn delete(&self, name: &str) -> Result<(), StoreError>;
+    /// Like `delete`, with `held` (this name's in-flight lock) kept locked until
+    /// the store's own call is over, even once the caller has stopped waiting.
+    /// There is no default: every store states how it keeps the lock.
+    fn delete_holding(&self, name: &str, held: InFlight) -> Result<(), StoreError>;
 }
+
+/// The lock on one name that a delete keeps while its store call can still run.
+pub(crate) type InFlight = crate::fs_lock::ExclusiveFileLock;
+
+/// `delete_holding` for a store whose `delete` returns once the removal is
+/// over: the lock is kept across that call.
+macro_rules! sync_delete_holding {
+    () => {
+        fn delete_holding(
+            &self,
+            name: &str,
+            held: $crate::secret_store::InFlight,
+        ) -> Result<(), $crate::secret_store::StoreError> {
+            drop(held);
+            self.delete(name)
+        }
+    };
+}
+pub(crate) use sync_delete_holding;
 
 /// The store an entry lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
