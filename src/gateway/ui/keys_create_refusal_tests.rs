@@ -379,6 +379,20 @@ fn p6_the_clock_is_read_again_under_the_lock() {
     );
 }
 
+/// C1: only the second expiry check, the writer's under the lock, finds the
+/// clock unreadable; the route's first check read a working one. The answer
+/// is the clock's own 503, never the 422 that would blame the caller's date.
+#[test]
+fn c1_a_clock_that_fails_under_the_lock_is_the_clock_503() {
+    let (fx, before, sent, _unreadable) =
+        expiry_checked_while_the_writer_waits(crate::clock::test_clock::before_epoch);
+    let unreadable = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        &code("the clock cannot be read"),
+    );
+    assert_refusal(&fx, &before, &sent, unreadable, Reached::BeforeWriter);
+}
+
 /// The 409 of a file keyedit cannot edit in place: its path and the hand steps.
 fn not_written(fx: &Fixture) -> Value {
     let path = fx.path().display().to_string();
