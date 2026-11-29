@@ -60,8 +60,8 @@ const WIN_LINES = [head(RELOADED), changes(PENDING), waiting(ADVICE)];
 const WIN_SAID = `${RELOADED} ${PENDING}. ${ADVICE}`;
 const REFUSAL_LINES = [warning(REFUSAL), label(NOT_APPLIED), changes(WARNED)];
 const REFUSAL_SAID = `${REFUSAL} ${NOT_APPLIED} ${WARNED}.`;
-const L409 = [head(REFUSED_409), sentence('mock gate: the network posture refuses this file')];
-const S409 = `${REFUSED_409} mock gate: the network posture refuses this file.`;
+const L409 = [head(REFUSED_409), sentence(A409.json.error)];
+const S409 = `${REFUSED_409} ${A409.json.error}.`;
 const L500 = [head(UNCONFIRMED), sentence('mock internal failure')];
 const S500 = `${UNCONFIRMED} mock internal failure.`;
 
