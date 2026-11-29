@@ -78,6 +78,29 @@ impl ConfigPlan {
     ) -> Result<Applied, String> {
         Ok(Applied::default())
     }
+
+    /// Test seam (row D14): `apply_with`, panicking after the entries exist and before the write.
+    #[cfg(test)]
+    pub(crate) fn apply_with_panic_before_write(
+        self,
+        open: impl FnOnce() -> Result<crate::cli_support::Opened, String>,
+    ) -> Result<Applied, String> {
+        self.apply_with(open)
+    }
+}
+
+/// Test seam (row D15): a plan whose substitution step skips its planned fields, so `apply` must catch a literal
+/// still in the config by its planned field.
+#[cfg(test)]
+pub(crate) fn plan_skipping_substitution<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    plan_config(path, mode, edit)
 }
 
 /// Plan an edit of the config at `path`: take the lock, load, run `edit` on a copy, and work out the write it would

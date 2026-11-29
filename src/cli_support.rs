@@ -694,3 +694,8 @@ mod store_tests;
 #[cfg(test)]
 #[path = "cli_support/init_store_tests.rs"]
 mod init_store_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "cli_support/plan_tests.rs"]
+mod plan_tests;

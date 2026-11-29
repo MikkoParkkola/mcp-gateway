@@ -3,8 +3,9 @@
 //! The secret step's planning half: every check that needs no store, and the list of literals a write would move to
 //! it. Nothing here opens a store; `ConfigPlan::apply` does, and only then.
 //!
-//! RED-STAGE STUBS: both planners return an empty plan without checking anything. The green moves today's front halves
-//! of `store_backend_with` and `adopt_with` here.
+//! RED-STAGE STUBS: `plan_backend_literals` lists every env value of the named backends with no rule and no check;
+//! `plan_adopt_literals` returns an empty plan. The green moves today's front halves of `store_backend_with` and
+//! `adopt_with` here.
 
 use crate::config::Config;
 use crate::discovery::DiscoveredServer;
@@ -18,11 +19,19 @@ use super::SecretPlan;
     reason = "red-stage stub; the green's add and setup call it"
 )]
 pub(crate) fn plan_backend_literals(
-    _config: &Config,
-    _names: &[&str],
+    config: &Config,
+    names: &[&str],
     _keep_as_text: &[String],
 ) -> Result<SecretPlan, String> {
-    Ok(SecretPlan::none())
+    let mut literals = Vec::new();
+    for name in names {
+        if let Some(backend) = config.backends.get(*name) {
+            for (key, value) in &backend.env {
+                literals.push((format!("backends.{name}.env.{key}"), value.clone()));
+            }
+        }
+    }
+    Ok(SecretPlan::of(literals))
 }
 
 /// Plan an adoption: classify `servers`, put the adoptable ones into `config` with their literals still in place, and

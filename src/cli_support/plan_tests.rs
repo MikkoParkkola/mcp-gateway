@@ -1,0 +1,301 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The secret step of the plan-then-apply design: rows D12, D14, D15, D16 and D18. A plan never opens the store;
+//! `apply` opens it once, stores each planned field, and leaves no entry behind when it returns an error.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use super::Opened;
+use super::plan::plan_backend_literals;
+use crate::config::Config;
+use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
+use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault};
+
+const LITERAL: &str = "sk-plan-0123456789";
+
+/// A files store that logs each create and delete, with a limit the row sets.
+struct Recording {
+    inner: FilesStore,
+    log: Arc<Mutex<Vec<String>>>,
+    limit: usize,
+}
+
+impl SecretStore for Recording {
+    fn kind(&self) -> StoreKind {
+        self.inner.kind()
+    }
+    fn limit(&self) -> usize {
+        self.limit
+    }
+    fn probe(&self) -> Result<(), StoreError> {
+        self.inner.probe()
+    }
+    fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        self.inner.exists(name)
+    }
+    fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
+        self.log.lock().expect("log").push(format!("create {name}"));
+        self.inner.create(name, value)
+    }
+    fn delete(&self, name: &str) -> Result<(), StoreError> {
+        self.log.lock().expect("log").push(format!("delete {name}"));
+        self.inner.delete(name)
+    }
+}
+
+/// A folder with a gateway.yaml naming backend `a`, and a recording store over it.
+struct Home {
+    _dir: tempfile::TempDir,
+    config: PathBuf,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Home {
+    fn new(text: &str) -> Self {
+        let dir = tempfile::tempdir().expect("a folder");
+        let config = dir.path().join("gateway.yaml");
+        std::fs::write(&config, text).expect("the config");
+        Self {
+            _dir: dir,
+            config,
+            log: Arc::default(),
+        }
+    }
+    fn folder(&self) -> &Path {
+        self.config.parent().expect("a parent")
+    }
+    /// The store `apply_with` opens: the recording fake, with `limit`.
+    fn store(&self, limit: usize) -> impl FnOnce() -> Result<Opened, String> + use<'_> {
+        move || {
+            let folder = self.folder();
+            let store = Recording {
+                inner: FilesStore::new(folder),
+                log: Arc::clone(&self.log),
+                limit,
+            };
+            Ok((
+                Vault::with_lock(folder, folder.join("vault.lock")),
+                Arc::new(store),
+            ))
+        }
+    }
+    fn calls(&self) -> Vec<String> {
+        self.log.lock().expect("log").clone()
+    }
+    fn text(&self) -> String {
+        std::fs::read_to_string(&self.config).expect("the config")
+    }
+}
+
+/// `a` with one literal the shared rule stores.
+const WITH_KEY: &str =
+    "backends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
+
+/// Plan the store step for backend `a`, as `add` does.
+fn plan_a(home: &Home) -> ConfigPlan {
+    plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        plan_backend_literals(config, &["a"], &[])
+    })
+    .expect("a plan")
+}
+
+/// D16: `{:?}` of a secret plan and of a config plan names the field, never the literal.
+#[test]
+fn d16_debug_never_prints_a_literal() {
+    let config: Config = crate::yaml::from_str(WITH_KEY).expect("a config");
+    let plan = plan_backend_literals(&config, &["a"], &[]).expect("a plan");
+    let shown = format!("{plan:?}");
+    assert!(shown.contains("backends.a.env.API_KEY"), "{shown}");
+    assert!(
+        !shown.contains(LITERAL),
+        "the literal is never printed: {shown}"
+    );
+    let home = Home::new(WITH_KEY);
+    let shown = format!("{:?}", plan_a(&home));
+    assert!(
+        !shown.contains(LITERAL) && !shown.contains("echo a"),
+        "{shown}"
+    );
+}
+
+/// D12: a plan opens no store; `apply` creates one entry per planned field and writes only its reference; a value
+/// that moves to the store changes the file even when nothing else does.
+#[test]
+fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
+    let home = Home::new(WITH_KEY);
+    let plan = plan_a(&home);
+    assert!(
+        home.calls().is_empty(),
+        "the plan called the store: {:?}",
+        home.calls()
+    );
+    assert!(
+        plan.view().changes,
+        "a value moving to the store changes the file: {:?}",
+        plan.view()
+    );
+    assert_eq!(plan.view().stored_fields, ["backends.a.env.API_KEY"]);
+    let applied = plan.apply_with(home.store(4096)).expect("applied");
+    assert_eq!(
+        home.calls().len(),
+        1,
+        "one create per field: {:?}",
+        home.calls()
+    );
+    assert!(home.calls()[0].starts_with("create "), "{:?}", home.calls());
+    assert_eq!(applied.stored.len(), 1, "{applied:?}");
+    assert!(
+        !home.text().contains(LITERAL),
+        "only the reference is written:\n{}",
+        home.text()
+    );
+    assert!(
+        home.text().contains(&applied.stored[0].1),
+        "{}",
+        home.text()
+    );
+}
+
+/// D12: a value over the store's limit refuses the backend at apply, though its plan succeeded, and creates nothing.
+#[test]
+fn d12_a_value_over_the_limit_refuses_at_apply() {
+    let home = Home::new(WITH_KEY);
+    let before = home.text();
+    let plan = plan_a(&home);
+    assert!(
+        plan.apply_with(home.store(4)).is_err(),
+        "the store keeps 4 bytes; the value is longer"
+    );
+    assert!(
+        home.calls().iter().all(|call| !call.starts_with("create")),
+        "{:?}",
+        home.calls()
+    );
+    assert_eq!(home.text(), before, "nothing is written");
+}
+
+/// D12: when the write fails after the entries exist (the path retargeted before apply), apply removes them: a create,
+/// then a delete for the same field, in that order.
+#[cfg(unix)]
+#[test]
+fn d12_a_failed_write_removes_the_entries_it_made() {
+    let home = Home::new(WITH_KEY);
+    let other = home.folder().join("other.yaml");
+    std::fs::write(&other, WITH_KEY).expect("the other file");
+    let plan = plan_a(&home);
+    std::fs::remove_file(&home.config).expect("moved away");
+    std::os::unix::fs::symlink(&other, &home.config).expect("retargeted");
+    assert!(
+        plan.apply_with(home.store(4096)).is_err(),
+        "the path no longer names the config"
+    );
+    let calls = home.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls[0].starts_with("create ") && calls[1].starts_with("delete "),
+        "{calls:?}"
+    );
+    assert_eq!(
+        calls[0]["create ".len()..],
+        calls[1]["delete ".len()..],
+        "{calls:?}"
+    );
+}
+
+/// A discovered stdio server named `name` with one env pair.
+fn offered(name: &str, key: &str, value: &str) -> crate::discovery::DiscoveredServer {
+    let mut found = crate::discovery::DiscoveredServer::new(
+        name.to_owned(),
+        String::new(),
+        crate::discovery::DiscoverySource::ClaudeDesktop,
+        crate::config::TransportConfig::Stdio {
+            command: "npx".to_owned(),
+            cwd: None,
+            protocol_version: None,
+        },
+        crate::discovery::ServerMetadata::default(),
+    );
+    found.env = [(key.to_owned(), value.to_owned())].into_iter().collect();
+    found
+}
+
+/// D12, all over the limit: when every offered server holds a value the store cannot keep, apply fails as today's
+/// adoption fails, creates no entry, and leaves the file as it was.
+#[test]
+fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
+    let home = Home::new("backends: {}\n");
+    let before = home.text();
+    let servers = [
+        offered("one", "API_KEY", LITERAL),
+        offered("two", "API_KEY", LITERAL),
+    ];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("a plan: the size is known only to the store");
+    let refused = plan
+        .apply_with(home.store(4))
+        .err()
+        .expect("nothing can be adopted");
+    assert!(
+        refused.starts_with("no discovered server could be adopted; nothing was written"),
+        "{refused}"
+    );
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    assert_eq!(home.text(), before, "the file is unchanged");
+}
+
+/// D14: an unwind after the entries exist keeps them (a saved file may name them); a returned error removes them
+/// (the D12 failed-write row).
+#[test]
+fn d14_an_unwind_keeps_the_entries() {
+    let home = Home::new(WITH_KEY);
+    let plan = plan_a(&home);
+    let open = home.store(4096);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        plan.apply_with_panic_before_write(open)
+    }));
+    assert!(unwound.is_err(), "the seam panics after the entries exist");
+    let calls = home.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("create ")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().all(|call| !call.starts_with("delete ")),
+        "an unwind deletes nothing: {calls:?}"
+    );
+}
+
+/// D15: a planned field the substitution skipped is caught by apply, by field: the file is not written. The same text
+/// kept as text in another backend's field is no reason to refuse.
+#[test]
+fn d15_a_literal_left_in_its_planned_field_is_refused() {
+    let both = format!("{WITH_KEY}  b:\n    command: echo b\n    env:\n      NOTE: {LITERAL}\n");
+    let home = Home::new(&both);
+    let before = home.text();
+    let skipping = crate::config_persistence::plan::plan_skipping_substitution(
+        &home.config,
+        CommentLoss::Refuse,
+        |config: &mut Config| plan_backend_literals(config, &["a"], &[]),
+    )
+    .expect("a plan");
+    let refused = skipping
+        .apply_with(home.store(4096))
+        .err()
+        .expect("refused");
+    assert_eq!(
+        refused,
+        "Not saved: a value bound for the secret store is still in the config"
+    );
+    assert_eq!(home.text(), before, "nothing is written");
+
+    let kept = plan_a(&home).apply_with(home.store(4096)).expect("applied");
+    assert_eq!(kept.stored.len(), 1, "{kept:?}");
+    let written = home.text();
+    assert!(
+        written.contains(&format!("NOTE: {LITERAL}")),
+        "b's text is kept:\n{written}"
+    );
+}
