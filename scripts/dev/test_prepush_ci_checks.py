@@ -1482,6 +1482,11 @@ class CodeqlCfg(unittest.TestCase):
         self.assertNotIn("merge key", out)
         self.assertIn("`false check", out, f"stopped before the build\n{out}")
 
+    def test_g1_a_file_that_does_not_parse_is_refused_by_name(self):
+        # An unclosed flow list at the end, far from the setting: without its own refusal the parse error would end
+        # the run as a traceback, which names neither the file's fault nor the setting.
+        self.refused(self.with_job_env() + "x-broken: [\n", "a workflow that does not parse", "does not parse as YAML")
+
 
 if __name__ == "__main__":
     unittest.main()
