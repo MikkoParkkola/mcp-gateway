@@ -105,6 +105,11 @@ class SiteRows(unittest.TestCase):
                 self.assert_names(Tree(self, missing=(path,)), path)
 
 
+def q(path, text):
+    """A QUOTED_LINES entry for the exact line `text`."""
+    return (path, sites.line_digest(text))
+
+
 BETA4 = "Pin 1.2.3-beta.4 until the release.\n"
 
 
@@ -129,10 +134,18 @@ class SweepRows(unittest.TestCase):
     def test_v8e_a_quoted_line_exempts_only_itself(self):
         quoted = "[notes](docs/release/1.2.3-beta.4-notes.md)"
         text = f"{quoted}\nSee the 1.2.3-beta.4 release notes for the list\n"
-        code, out = Tree(self, extra={"docs/y.md": text}).run(quoted_lines=(("docs/y.md", quoted),))
+        code, out = Tree(self, extra={"docs/y.md": text}).run(quoted_lines=(q("docs/y.md", quoted),))
         self.assertEqual(code, 1, out)
         self.assertIn("docs/y.md:2", out)
         self.assertNotIn("docs/y.md:1", out)
+
+    def test_v8e_a_one_character_change_breaks_the_quote(self):
+        quoted = "[notes](docs/release/1.2.3-beta.4-notes.md)"
+        changed = quoted.replace("[notes]", "[Notes]")
+        code, out = Tree(self, extra={"docs/y.md": changed + "\n"}).run(quoted_lines=(q("docs/y.md", quoted),))
+        self.assertEqual(code, 1, out)
+        self.assertIn("docs/y.md:1", out)
+        self.assertIn("stale entry", out)
 
     def test_v8f_a_new_file_beside_a_history_file_fails(self):
         for folder in ("docs/release", "docs/requirements", "scripts/release"):
@@ -151,12 +164,12 @@ class SweepRows(unittest.TestCase):
             "include-list line": (
                 "Cargo.toml",
                 TEMPLATES["Cargo.toml"].format(toml="1.2.3") + 'include = [\n    "docs/release/1.2.3-beta.2-notes.md",\n]\n',
-                {"quoted_lines": (("Cargo.toml", '    "docs/release/1.2.3-beta.2-notes.md",'),)},
+                {"quoted_lines": (q("Cargo.toml", '    "docs/release/1.2.3-beta.2-notes.md",'),)},
             ),
             "notes link in prose": (
                 "docs/whats-new.md",
                 "Read the [beta notes](release/1.2.3-beta.3-notes.md).\n",
-                {"quoted_lines": (("docs/whats-new.md", "Read the [beta notes](release/1.2.3-beta.3-notes.md)."),)},
+                {"quoted_lines": (q("docs/whats-new.md", "Read the [beta notes](release/1.2.3-beta.3-notes.md)."),)},
             ),
         }
         for name, (path, text, lists) in cases.items():
@@ -176,7 +189,7 @@ class SweepRows(unittest.TestCase):
     def test_v8g_a_quoted_line_matches_the_whole_line(self):
         quoted = "A 1.2.3-beta.2 link"
         code, out = Tree(self, extra={"docs/z.md": f"{quoted}\n{quoted}, and more\n"}).run(
-            quoted_lines=(("docs/z.md", quoted),)
+            quoted_lines=(q("docs/z.md", quoted),)
         )
         self.assertEqual(code, 1, out)
         self.assertIn("docs/z.md:2", out)
@@ -185,7 +198,7 @@ class SweepRows(unittest.TestCase):
         cases = {
             "history": {"history": ("docs/gone.md",)},
             "quoting": {"quoting": ("scripts/release/gone.py",)},
-            "quoted line": {"quoted_lines": (("README.md", "a line no file holds 1.2.3-beta.1"),)},
+            "quoted line": {"quoted_lines": (q("README.md", "a line no file holds 1.2.3-beta.1"),)},
         }
         for name, lists in cases.items():
             with self.subTest(name):
