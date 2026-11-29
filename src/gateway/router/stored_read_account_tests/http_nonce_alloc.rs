@@ -249,6 +249,11 @@ fn verdict_share_is_capped(kind: &str, nonce: impl Fn(&str) -> Option<Value>, ex
     rt.block_on(async {
         let fx = prepared(kind, &nonce).await;
         let (empty_reply, empty) = refused(&fx, None, nonce(&format!("{kind}-0-0")), 0).await;
+        // PROBE (throwaway, never merged): print the large allocations, always.
+        let (sizes, n) = crate::gateway::alloc_meter::probe_large_sizes();
+        if std::hint::black_box(true) {
+            panic!("\nPROBE ALLOC.2 {kind}: {n} large allocations, in order {sizes:?}; {empty}");
+        }
         assert_eq!(
             empty_reply
                 .pointer("/error/message")
@@ -503,6 +508,10 @@ fn a_refused_meta_call_costs_its_parse_plus_a_fixed_cap() {
                  {OVER_PARSE} (parse {parse}, refusal {refusal})"
             );
             over.push(excess);
+        }
+        // PROBE (throwaway, never merged): print the excess, always.
+        if std::hint::black_box(true) {
+            panic!("\nPROBE INTAKE.2(a): over_parse per size {over:?}");
         }
         assert!(
             over[1].abs_diff(over[0]) <= OVER_PARSE_GROWTH,
