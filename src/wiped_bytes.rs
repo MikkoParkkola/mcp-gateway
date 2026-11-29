@@ -23,7 +23,7 @@ impl From<Vec<u8>> for WipedBytes {
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
         #[cfg(test)]
-        probe_took(&bytes);
+        probe_took(&bytes, bytes.capacity());
         Self(bytes)
     }
 
@@ -71,8 +71,8 @@ thread_local! {
 
 /// Test-only: an owner took `buffer`'s allocation.
 #[cfg(test)]
-fn probe_took(buffer: &Vec<u8>) {
-    let entry = (buffer.as_ptr() as usize, buffer.capacity());
+fn probe_took(buffer: &[u8], capacity: usize) {
+    let entry = (buffer.as_ptr() as usize, capacity);
     PROBE_TAKEN.with(|log| log.borrow_mut().push(entry));
 }
 
