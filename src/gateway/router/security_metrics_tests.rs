@@ -501,3 +501,45 @@ async fn r9_a_refused_public_dashboard_request_leaves_the_link_unspent() {
         "the link is unspent"
     );
 }
+
+/// R2 (`/mcp`): the key is served on public `/mcp`, then a reload removes
+/// it: the same bearer is refused and counted as an invalid credential, never
+/// served as the public caller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r2_a_removed_key_is_refused_on_public_mcp() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(key_for_alpha(None), "/mcp")),
+        ..Setup::default()
+    })
+    .await;
+    let (served, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
+    assert_eq!(served.0, StatusCode::OK, "premise: the key is served");
+    assert_eq!(sum_where(&text, AUTH, ""), 0, "premise: {text}");
+    fx.state
+        .live_config
+        .edit(|config| config.auth.api_keys.clear());
+    let (answer, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
+    assert_invalid_token(&answer);
+    assert_eq!(kinds(&text), INVALID, "{text}");
+}
+
+/// R6 (guard): a valid key whose own rate limit is used up is still served on
+/// a public path. The public branch runs no per-client preflight, and this
+/// change adds none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r6_a_rate_limited_key_is_still_served_on_a_public_path() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(expiring_key(None, 1), "/mcp")),
+        ..Setup::default()
+    })
+    .await;
+    for attempt in 0..3 {
+        let (status, _, body) = answered(&fx, "POST", "/mcp", header("Bearer k")).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+}
