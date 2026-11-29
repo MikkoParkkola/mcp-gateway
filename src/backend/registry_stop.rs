@@ -91,12 +91,12 @@ impl BackendRegistry {
         // Trees handed over gracefully before this stop (an idle close, a
         // restart) are cut to `deadline` by the reaper; wait for their kills.
         self.stop_deadline.wait_handed(return_at).await;
-        // The return. Every live tree is retired first, so its ending is
-        // published before the kill at the return reads the list; from the
-        // deadline's move on, a handover (an idle release racing this return)
-        // is killed on its own first step, on the handing-over thread.
-        sweep.retire();
+        // The return. From the deadline's move on, a handover (an idle
+        // release racing this return) is killed on its own first step, on the
+        // handing-over thread; then every live tree is retired, so its ending
+        // is published before the kill at the return reads the list.
         self.stop_deadline.move_earlier(std::time::Instant::now());
+        sweep.retire();
         // Every published tree not yet signalled or reaped is killed now, by
         // the gated group kill; the reaper still reaps them.
         #[cfg(unix)]

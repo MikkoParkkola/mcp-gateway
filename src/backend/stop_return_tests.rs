@@ -112,6 +112,23 @@ async fn r_return_backlog_every_held_tree_is_signalled_by_the_return() {
         .map(|(pid, _, _)| *pid)
         .collect();
     assert_eq!(running, Vec::<i32>::new(), "none is running at the return");
+    // R names the 8 as signalled, by K's pass (the first of the two).
+    let passes = registry
+        .stop_deadline()
+        .last_return_for_test()
+        .expect("the return made its report");
+    let mut signalled = passes[0]
+        .iter()
+        .find(|(name, _)| *name == "signalled")
+        .map(|(_, pids)| pids.clone())
+        .unwrap_or_default();
+    signalled.sort_unstable();
+    let mut held_pids: Vec<i32> = at_return.iter().map(|(pid, _, _)| *pid).collect();
+    held_pids.sort_unstable();
+    assert_eq!(
+        signalled, held_pids,
+        "R names every held pid as signalled by K"
+    );
 }
 
 /// [`PEER`] that first starts a member in a session of its own: outside the

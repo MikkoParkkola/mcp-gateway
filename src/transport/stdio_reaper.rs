@@ -77,9 +77,9 @@ pub(crate) struct StopDeadline {
     /// Every handover's ending, for the kill at the stop's return.
     #[cfg(unix)]
     published: parking_lot::Mutex<super::tree_end::Published>,
-    /// Test-only: the report of the last return.
+    /// Test-only: the reports of the last return, K's and the final pass's.
     #[cfg(all(test, unix))]
-    last_report: parking_lot::Mutex<Option<super::tree_end::Report>>,
+    last_report: parking_lot::Mutex<Option<[super::tree_end::Report; 2]>>,
     /// Test-only: a hold every tree spawned under this deadline carries, so a
     /// row keeps all of one registry's trees unstepped in the reaper.
     #[cfg(all(test, unix))]

@@ -288,6 +288,11 @@ impl Published {
     /// Mark the return begun and copy the list, in one hold.
     fn begin_return(&mut self) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
         self.returning = true;
+        self.copy()
+    }
+
+    /// The list as it stands.
+    fn copy(&self) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
         self.entries
             .iter()
             .map(|entry| (entry.pid, Arc::clone(&entry.end)))
@@ -366,34 +371,54 @@ impl Ports for HostPorts {
 }
 
 /// The stop's return, from `deadline - FINAL_RESERVE`: K over every tree published so far, the list marked
-/// returning in the same hold (a later handover kills on its own first step); then a wait for handovers still in
-/// flight, never past `deadline - MIN_PHASE`; then the final pass over everything published by then, late ones
-/// included, until the deadline. R's warn line is logged when any of its lists is not empty. Returns R.
+/// returning in the same hold (a later handover kills on its own first step); then, until `deadline - MIN_PHASE`,
+/// a wait that ends early only once no handover is in flight and every published tree is reaped; then the final
+/// pass over everything published by then, late ones included, until the deadline; then a wait, never past the
+/// deadline, for the reaps of what was killed. R's warn line is logged when any list is not empty. Returns K's
+/// report and the final pass's, apart.
 pub(super) async fn end_at_return(
     published: &parking_lot::Mutex<Published>,
     deadline: tokio::time::Instant,
-) -> Report {
-    // The reaper's own tick: how often the wait looks again.
-    const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(10);
+) -> [Report; 2] {
     let last_call = deadline
         .checked_sub(super::reaper::MIN_PHASE)
         .unwrap_or(deadline);
     let first = published.lock().begin_return();
-    let mut report = kill_published(&first, &HostPorts, last_call.into_std());
-    while !published.lock().in_flight().is_empty() && tokio::time::Instant::now() < last_call {
-        tokio::time::sleep(LOOK_AGAIN).await;
-    }
+    let k_pass = kill_published(&first, &HostPorts, last_call.into_std());
+    wait_until(last_call, || {
+        let published = published.lock();
+        published.in_flight().is_empty() && all_reaped(&published.copy())
+    })
+    .await;
     let (last, in_flight) = {
         let mut published = published.lock();
         (published.begin_return(), published.in_flight())
     };
-    let last_pass = kill_published(&last, &HostPorts, deadline.into_std());
-    report.merge(last_pass);
-    report.in_flight = in_flight;
-    if let Some(line) = report.line() {
+    let mut last_pass = kill_published(&last, &HostPorts, deadline.into_std());
+    last_pass.in_flight = in_flight;
+    wait_until(deadline, || all_reaped(&last)).await;
+    let mut both = k_pass.clone();
+    both.merge(last_pass.clone());
+    if let Some(line) = both.line() {
         tracing::warn!("{line}");
     }
-    report
+    [k_pass, last_pass]
+}
+
+/// Wait, looking again at the reaper's own tick, until `done` holds or `by` passes.
+async fn wait_until(by: tokio::time::Instant, mut done: impl FnMut() -> bool) {
+    const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(10);
+    while !done() && tokio::time::Instant::now() < by {
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+}
+
+/// Whether every one of `ends` is reaped; one whose lock is held is not known to be.
+fn all_reaped(ends: &[(Pid, Arc<Mutex<TreeEnd>>)]) -> bool {
+    ends.iter().all(|(_, end)| {
+        end.try_lock()
+            .is_ok_and(|end| end.state == EndState::Reaped)
+    })
 }
 
 impl Report {

@@ -54,9 +54,21 @@ impl StopDeadline {
         let _ = report;
     }
 
-    /// Test-only: the report of the last return.
+    /// Test-only: the last return's two passes, K's and then the final one's,
+    /// each as its lists by name with raw pids, so a row can tell which pass
+    /// sent a kill.
     #[cfg(all(test, unix))]
-    pub(in crate::transport::stdio) fn last_report(&self) -> Option<tree_end::Report> {
-        self.last_report.lock().clone()
+    pub(crate) fn last_return_for_test(&self) -> Option<[Vec<(&'static str, Vec<i32>)>; 2]> {
+        self.last_report.lock().as_ref().map(|passes| {
+            passes.each_ref().map(|pass| {
+                pass.fields()
+                    .iter()
+                    .map(|(name, pids)| {
+                        let raw = pids.iter().map(|pid| pid.as_raw_nonzero().get()).collect();
+                        (*name, raw)
+                    })
+                    .collect()
+            })
+        })
     }
 }
