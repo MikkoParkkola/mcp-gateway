@@ -242,6 +242,35 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
     }
 }
 
+/// P10: an attempt's deadline counts from its recorded start, not from its
+/// task's first poll. The read is polled once, which records the start and
+/// spawns the task without yielding; the paused clock then moves 9 s before
+/// the task runs at all (advance moves the clock, then yields). The read must
+/// answer once the clock passes start + 10 s; a timeout counted from the first
+/// poll would still be waiting until start + 19 s.
+#[tokio::test(start_paused = true)]
+async fn a_late_first_poll_does_not_stretch_the_deadline() {
+    let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
+    let (cache, _dir) = process_cache(&proc);
+    let read = names(&cache);
+    tokio::pin!(read);
+    assert!(
+        futures::poll!(&mut read).is_pending(),
+        "a shut gate answered"
+    );
+    assert_eq!(proc.starts(), 0, "the task has not run yet");
+    advance(TDuration::from_millis(9_000)).await;
+    assert_eq!(proc.starts(), 1, "the task ran only after the clock moved");
+    advance(TDuration::from_millis(1_001)).await;
+    // limit-under-test (paused-clock): the answer is already due on the paused clock
+    let answered = tokio::time::timeout(TDuration::from_millis(1), &mut read).await;
+    assert!(
+        answered
+            .expect("answered by start + 10 s, not first poll + 10 s")
+            .is_empty()
+    );
+}
+
 /// P2(f): a scan that fails at once waits out its window before the next.
 #[tokio::test(start_paused = true)]
 async fn a_failing_scan_is_not_retried_inside_its_window() {
