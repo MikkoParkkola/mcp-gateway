@@ -221,15 +221,27 @@ async fn r1_an_expired_key_and_its_previous_secret_are_refused_on_a_public_statu
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
     let grace_end = crate::clock::utc_now().expect("the test host clock reads")
         + crate::duration_bound::delta!(hours, 1);
-    reload_keys(
-        &state,
+    let rotated = |expires_at| {
         standard_key_as(|key| {
             key.previous_key_sha256 = key.key_sha256.take();
             key.key_sha256 = Some(crate::config::api_key_digest_spec(b"e5-rotated-key"));
             key.previous_expires_at = Some(grace_end);
-            key.expires_at = Some(past);
-        }),
+            key.expires_at = Some(expires_at);
+        })
+    };
+    // Premise: while the key and its grace are both live, the old secret signs
+    // in, so the 401 below comes from the expiry and not from a secret the
+    // gateway never knew.
+    reload_keys(&state, rotated(grace_end));
+    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    assert_eq!(reply.status, StatusCode::OK, "R1 premise: {}", reply.body);
+    assert_eq!(
+        auth_facts(&reply)["signed_in"],
+        true,
+        "R1 premise: {}",
+        reply.body
     );
+    reload_keys(&state, rotated(past));
     let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R1 previous secret", &reply);
 }

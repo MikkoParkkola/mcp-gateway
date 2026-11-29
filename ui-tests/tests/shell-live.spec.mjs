@@ -392,9 +392,25 @@ test('L16 a message queued as the session expires is not said over sign-in', asy
     if (!holding || path.startsWith('/ui/api/page-probe')) return route.fallback();
     return undefined;
   });
+  // The live stream opens during sign-in, before the hold, so each stream
+  // request from then on is tracked: the row must not pass on a stream 401.
+  const streams = [];
+  let tracking = false;
+  const isStream = (r) => new URL(r.url()).pathname === '/ui/api/stream';
+  const entry = (r) => streams.find((s) => s.request === r);
+  page.on('request', (r) => { if (tracking && isStream(r)) streams.push({ request: r, status: null, closed: false }); });
+  page.on('response', (res) => { const s = entry(res.request()); if (s) s.status = res.status(); });
+  for (const ended of ['requestfinished', 'requestfailed']) {
+    page.on(ended, (r) => { const s = entry(r); if (s) s.closed = true; });
+  }
   await page.goto('/ui/overview/status');
+  tracking = true;
   await signIn(page);
   await expect(page.locator('#signin')).toBeHidden();
+  // Premise: the stream is served and still open, so only the probe below can
+  // sign the session out.
+  await expect.poll(() => streams.filter((s) => s.status === 200 && !s.closed).length).toBeGreaterThan(0);
+  expect(streams.map((s) => s.status).filter((st) => st !== null && st !== 200)).toEqual([]);
   holding = true;
   const url = await shellModuleUrl(page);
   await page.evaluate(async (u) => {
