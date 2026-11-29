@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::plan::plan_text;
-use super::{CommentLoss, edit_config, plan_config, when_waiting_for_lock};
+use super::{CommentLoss, plan_config, when_waiting_for_lock};
 use crate::cli_support::SecretPlan;
 use crate::config::Config;
 
@@ -210,29 +210,37 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
     assert!(fresh.exists(), "apply creates it");
 }
 
-/// D5, a missing folder: the plan (or its apply) ends with the error today's `edit_config` gives for that path. Split
-/// from the row above so the red run reaches it (grok red review r8 part 3 MEDIUM).
-/// GUARD ROW: it PASSES on the red by construction (the red stub's `plan_config` IS today's `edit_config`), so its red
-/// is not evidence; its evidence is the mutant `m-missing-folder-message` (the new path's missing-folder message
-/// changed), which must fail it.
-/// G3: the first Spark run's "G3-TODAY:" line gives today's message; its text BEFORE the OS-error part is frozen here
-/// as a `starts_with` literal (with a non-empty OS part after it), no OS-specific text is frozen, and the `eprintln!`
-/// below is removed in that same commit.
+/// D5, a missing folder: the plan (or its apply) ends with today's lock refusal for that path, the WHOLE message:
+/// "Not saved: " (`not_locked`) then "cannot lock <config> (lock file <lock>): <error>" (`try_once`), both paths taken
+/// from the fixture (a missing folder resolves to itself; the lock sits beside it as `.<name>.lock`, `lock_path`) and
+/// `<error>` the io error this test gets creating that lock file, computed here and never frozen. It runs on its own
+/// so the red run reaches it (grok red review r8 part 3). GUARD ROW: on the red it passes by construction (the stub's
+/// `plan_config` is today's writer), which makes CI confirm the template words against today's code; the evidence
+/// against the new path is the mutant `m-missing-folder-message`, which must fail it.
 #[test]
 fn d5_a_missing_folder_ends_as_todays_writer_ends() {
     let home = tempfile::tempdir().expect("a folder");
     let nowhere = home.path().join("missing").join("gateway.yaml");
-    let today = edit_config(&nowhere, CommentLoss::Refuse, |_| Ok(()))
+    let lock = nowhere.with_file_name(".gateway.yaml.lock");
+    let error = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .read(true)
+        .open(&lock)
         .err()
-        .expect("today's writer refuses a missing folder");
-    eprintln!("G3-TODAY: {today}");
+        .expect("no lock file can be made in a missing folder");
+    let expected = format!(
+        "Not saved: cannot lock {} (lock file {}): {error}",
+        nowhere.display(),
+        lock.display()
+    );
     let planned = plan_config(&nowhere, CommentLoss::Refuse, |_| Ok(SecretPlan::none()))
         .and_then(super::plan::ConfigPlan::apply)
         .err()
         .expect("the plan or its apply refuses a missing folder");
     assert_eq!(
-        planned, today,
-        "a missing folder ends as today's writer ends"
+        planned, expected,
+        "a missing folder ends with today's lock refusal, whole"
     );
 }
 
