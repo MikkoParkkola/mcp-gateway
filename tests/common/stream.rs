@@ -59,7 +59,9 @@ pub fn start<R: Read + Send + 'static>(mut source: R, is_end: fn(&io::Error) -> 
                 Ok(_) if over => {
                     // Past the cap: keep reading and discarding, so a writer is never left blocked on a full pipe
                     // (a child that cannot exit would turn the cap into a false timeout), and queue nothing. The
-                    // thread still ends with its caller: once the `Reading` is dropped, the flag says so.
+                    // thread still ends with its caller: once the `Reading` is dropped, the flag says so. The flag is
+                    // seen only after a read returns, so it cannot interrupt a read that blocks: a stream that goes
+                    // quiet but stays open keeps this thread until it ends (the row's own wait is bounded regardless).
                     if !still_waited_on.load(Ordering::Relaxed) {
                         break;
                     }
