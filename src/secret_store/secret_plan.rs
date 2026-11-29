@@ -42,7 +42,11 @@ impl SecretPlan {
             .iter()
             .flat_map(|b| {
                 b.literals.iter().map(move |(header, key, _)| {
-                    format!("backends.{}.{}.{key}", b.name, if *header { "headers" } else { "env" })
+                    format!(
+                        "backends.{}.{}.{key}",
+                        b.name,
+                        if *header { "headers" } else { "env" }
+                    )
                 })
             })
             .collect();

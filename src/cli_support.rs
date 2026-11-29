@@ -454,34 +454,9 @@ pub(crate) fn adopt_with(
     if let Some((_, store)) = &opened {
         // A value the store cannot keep skips its server, not the import.
         let limit = store.limit();
-        candidates.retain(|candidate| {
-            let mut over: Vec<(&'static str, String)> = candidate
-                .literals
-                .iter()
-                .filter(|(_, _, value)| value.len() > limit)
-                .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
-                .collect();
-            if over.is_empty() {
-                return true;
-            }
-            over.sort_by(|a, b| a.1.cmp(&b.1));
-            outcomes[candidate.outcome] = Outcome::Skipped {
-                name: candidate.name.clone(),
-                reasons: over,
-                skip: Skip::Refused,
-            };
-            false
-        });
+        candidates.retain(|candidate| kept_by_size(candidate, &mut outcomes, limit));
     }
-    let refused = outcomes.iter().any(|outcome| {
-        matches!(
-            outcome,
-            Outcome::Skipped {
-                skip: Skip::Refused,
-                ..
-            }
-        )
-    });
+    let refused = any_refused(&outcomes);
     // Nothing adopted fails the run only when a server was refused; a run
     // whose only finds were left out by rule writes nothing and succeeds.
     if candidates.is_empty() && refused {
@@ -658,6 +633,40 @@ fn unresolved_references(name: &str, refused: &[String]) -> String {
 /// words, shared by the write of today and `apply`.
 fn too_large(field: &str) -> String {
     format!("{field} is larger than the secret store keeps; nothing was written")
+}
+
+/// Whether `candidate` keeps its place under a store that keeps `limit` bytes: a value over it skips the server,
+/// its outcome naming each such field (`value_too_large`), sorted by field.
+fn kept_by_size(candidate: &Candidate, outcomes: &mut [Outcome], limit: usize) -> bool {
+    let mut over: Vec<(&'static str, String)> = candidate
+        .literals
+        .iter()
+        .filter(|(_, _, value)| value.len() > limit)
+        .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
+        .collect();
+    if over.is_empty() {
+        return true;
+    }
+    over.sort_by(|a, b| a.1.cmp(&b.1));
+    outcomes[candidate.outcome] = Outcome::Skipped {
+        name: candidate.name.clone(),
+        reasons: over,
+        skip: Skip::Refused,
+    };
+    false
+}
+
+/// Whether any outcome is a refusal, not a skip by rule.
+fn any_refused(outcomes: &[Outcome]) -> bool {
+    outcomes.iter().any(|outcome| {
+        matches!(
+            outcome,
+            Outcome::Skipped {
+                skip: Skip::Refused,
+                ..
+            }
+        )
+    })
 }
 
 /// A server that passed the rule, before its literals are stored.
