@@ -1,0 +1,345 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+//! K and R rows that run in memory: TreeEnds built by hand, the leader probe, the kills and the identity gate
+//! staged through a fake `Ports`, whose call log records every send in order (the witness), and whose clock
+//! advances only by the staged gate cost (so a deadline is reached by construction, never by timing).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::time::Duration;
+
+use super::*;
+
+fn pid(n: i32) -> Pid {
+    Pid::from_raw(n).expect("non-zero pid")
+}
+
+fn raw(p: Pid) -> i32 {
+    p.as_raw_nonzero().get()
+}
+
+/// One send K made, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Call {
+    Group(i32),
+    Member(i32),
+}
+
+/// Staged answers for K's calls. Every leader probes Running unless staged; no send fails unless staged.
+struct Fake {
+    clock: Cell<Instant>,
+    gate_cost: Duration,
+    probes: HashMap<i32, Probe>,
+    refuse_group: HashMap<i32, i32>,
+    stale: Vec<i32>,
+    calls: RefCell<Vec<Call>>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            clock: Cell::new(Instant::now()),
+            gate_cost: Duration::ZERO,
+            probes: HashMap::new(),
+            refuse_group: HashMap::new(),
+            stale: Vec::new(),
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        self.calls.borrow().clone()
+    }
+
+    /// A deadline far enough away that only a staged cost can reach it.
+    fn far_deadline(&self) -> Instant {
+        self.clock.get() + Duration::from_secs(10)
+    }
+}
+
+impl Ports for Fake {
+    fn now(&self) -> Instant {
+        self.clock.get()
+    }
+
+    fn probe(&self, leader: Pid) -> Probe {
+        self.probes
+            .get(&raw(leader))
+            .copied()
+            .unwrap_or(Probe::Running)
+    }
+
+    fn kill_group(&self, leader: Pid) -> Result<(), i32> {
+        self.calls.borrow_mut().push(Call::Group(raw(leader)));
+        self.refuse_group
+            .get(&raw(leader))
+            .map_or(Ok(()), |errno| Err(*errno))
+    }
+
+    fn member_is_same(&self, member: Member) -> bool {
+        self.clock.set(self.clock.get() + self.gate_cost);
+        !self.stale.contains(&raw(member.pid))
+    }
+
+    fn kill_member(&self, member: Member) -> Result<(), i32> {
+        self.calls.borrow_mut().push(Call::Member(raw(member.pid)));
+        Ok(())
+    }
+}
+
+fn end(n: i32, state: EndState) -> Arc<Mutex<TreeEnd>> {
+    let mut end = TreeEnd::new(pid(n));
+    end.state = state;
+    Arc::new(Mutex::new(end))
+}
+
+fn state_of(end: &Arc<Mutex<TreeEnd>>) -> EndState {
+    end.lock().expect("the TreeEnd lock").state
+}
+
+fn raws(pids: &[Pid]) -> Vec<i32> {
+    pids.iter().copied().map(raw).collect()
+}
+
+/// R-reaped-not-signalled: the Reaped entry gets nothing even though its pid probes Running (a reused pid); the
+/// Pending one is killed (both sides). Sabotage: K skips the state check -> 1001 is signalled -> red.
+#[test]
+fn r_reaped_not_signalled_k_sends_nothing_to_a_reaped_tree_and_kills_a_pending_one() {
+    let fake = Fake::new();
+    let ends = [end(1001, EndState::Reaped), end(1002, EndState::Pending)];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(
+        fake.calls(),
+        [Call::Group(1002)],
+        "only the Pending tree is signalled"
+    );
+    assert_eq!(state_of(&ends[0]), EndState::Reaped);
+    assert_eq!(state_of(&ends[1]), EndState::Signalled);
+    assert_eq!(raws(&report.signalled), [1002]);
+}
+
+/// R-member-gate: a member whose start time changed (a reused pid) is skipped and named; one that matches is
+/// killed (both sides). Sabotage: K kills by bare pid -> 2102 is killed and not listed -> red.
+#[test]
+fn r_member_gate_k_kills_a_member_only_through_the_identity_gate() {
+    let mut fake = Fake::new();
+    fake.stale.push(2102);
+    let ends = [end(2001, EndState::Pending)];
+    ends[0].lock().expect("lock").members = vec![
+        Member {
+            pid: pid(2101),
+            start_time: 7,
+        },
+        Member {
+            pid: pid(2102),
+            start_time: 8,
+        },
+    ];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(
+        fake.calls(),
+        [Call::Group(2001), Call::Member(2101)],
+        "the leader, then the matching member only"
+    );
+    assert_eq!(raws(&report.skipped_identity), [2102]);
+}
+
+/// R-kill-failed (i): K's group send fails (EPERM): the tree stays Pending, so start_kill retries it, and R counts
+/// it as failed; another tree's send succeeds (what did arrive). Sabotage: Signalled regardless -> red.
+#[test]
+fn r_kill_failed_a_failed_send_leaves_the_tree_pending_and_is_counted() {
+    let mut fake = Fake::new();
+    fake.refuse_group
+        .insert(3001, rustix::io::Errno::PERM.raw_os_error());
+    let ends = [end(3001, EndState::Pending), end(3002, EndState::Pending)];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(fake.calls(), [Call::Group(3001), Call::Group(3002)]);
+    assert_eq!(
+        state_of(&ends[0]),
+        EndState::Pending,
+        "a failed send leaves the tree for start_kill"
+    );
+    assert_eq!(state_of(&ends[1]), EndState::Signalled);
+    assert_eq!(raws(&report.failed), [3001]);
+    assert_eq!(raws(&report.signalled), [3002]);
+}
+
+/// D5 for K: a leader whose ownership is not shown gets no send and its ending is named, Gone and Unproven apart;
+/// an owned one is killed. Sabotage: K sends on Gone -> red at the call log.
+#[test]
+fn r_silent_end_k_names_a_gone_or_unproven_leader_and_sends_it_nothing() {
+    let mut fake = Fake::new();
+    fake.probes.insert(4001, Probe::Gone);
+    fake.probes.insert(4002, Probe::Unproven);
+    let ends = [
+        end(4001, EndState::Pending),
+        end(4002, EndState::Pending),
+        end(4003, EndState::Pending),
+    ];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(fake.calls(), [Call::Group(4003)]);
+    assert_eq!(raws(&report.refused_gone), [4001]);
+    assert_eq!(raws(&report.unproven), [4002]);
+    assert_eq!(raws(&report.signalled), [4003]);
+}
+
+/// R-K-order: 50 trees of 10 members, each identity check costing 10 ms against a 2 s budget, so the member walk
+/// cannot finish. Every leader's kill precedes every member kill; K returns by the deadline (at most one check
+/// late: it never starts a check after it); and `unvisited` names exactly the members neither killed nor skipped,
+/// read from the witness log (A4). Sabotage: members walked per tree before the next leader -> red at the order.
+#[test]
+fn r_k_order_leaders_first_then_members_until_the_deadline_and_the_rest_unvisited() {
+    let mut fake = Fake::new();
+    fake.gate_cost = Duration::from_millis(10);
+    let start = fake.now();
+    let deadline = start + Duration::from_secs(2);
+    let mut all_members = Vec::new();
+    let ends: Vec<_> = (0..50)
+        .map(|t| {
+            let leader = 5000 + t * 100;
+            let end = end(leader, EndState::Pending);
+            let members: Vec<Member> = (1..=10)
+                .map(|m| Member {
+                    pid: pid(leader + m),
+                    start_time: 1,
+                })
+                .collect();
+            all_members.extend(members.iter().map(|m| raw(m.pid)));
+            end.lock().expect("lock").members = members;
+            end
+        })
+        .collect();
+    let report = kill_at_return(&ends, &fake, deadline);
+    let calls = fake.calls();
+    let groups = calls.iter().filter(|c| matches!(c, Call::Group(_))).count();
+    assert_eq!(groups, 50, "every leader is killed");
+    let first_member = calls
+        .iter()
+        .position(|c| matches!(c, Call::Member(_)))
+        .unwrap_or(calls.len());
+    assert!(
+        calls[..first_member]
+            .iter()
+            .all(|c| matches!(c, Call::Group(_))),
+        "leaders first: {calls:?}"
+    );
+    assert!(
+        calls[first_member..]
+            .iter()
+            .all(|c| matches!(c, Call::Member(_))),
+        "then members: {calls:?}"
+    );
+    assert!(
+        fake.now() <= deadline + fake.gate_cost,
+        "K returns by the deadline"
+    );
+    let killed: Vec<i32> = calls
+        .iter()
+        .filter_map(|c| {
+            if let Call::Member(p) = c {
+                Some(*p)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        !killed.is_empty() && killed.len() < all_members.len(),
+        "the walk started and was cut by the deadline"
+    );
+    let mut left: Vec<i32> = all_members
+        .iter()
+        .copied()
+        .filter(|m| !killed.contains(m))
+        .collect();
+    left.sort_unstable();
+    let mut unvisited = raws(&report.unvisited);
+    unvisited.sort_unstable();
+    assert_eq!(unvisited, left, "unvisited names exactly the members left");
+}
+
+/// R-report: the exact key set (A2, a pin: the names are fixed here), and when the line is written. Hurried-only:
+/// the line exists and names the pid. Signalled: the line names the pid. Nothing to report: no line. Sabotage:
+/// the line written only when something was signalled -> red at the hurried-only case.
+#[test]
+fn r_report_the_key_set_and_when_the_warn_line_is_written() {
+    let names: Vec<&str> = Report::default()
+        .fields()
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "signalled",
+            "refused_gone",
+            "unproven",
+            "failed",
+            "busy",
+            "in_flight",
+            "skipped_identity",
+            "unvisited",
+            "hurried"
+        ]
+    );
+    let hurried = Report {
+        hurried: vec![pid(6001)],
+        ..Report::default()
+    };
+    let line = hurried.line().expect("a hurried tree is always reported");
+    assert!(line.contains("6001") && line.contains("hurried"), "{line}");
+    let signalled = Report {
+        signalled: vec![pid(6002)],
+        ..Report::default()
+    };
+    let line = signalled.line().expect("a signalled tree is reported");
+    assert!(line.contains("6002"), "{line}");
+    assert_eq!(
+        Report::default().line(),
+        None,
+        "no line when every tree was reaped in time"
+    );
+}
+
+/// R-cutoff-hurried: a SIGTERM 50 ms before slack_end pulls the kill below term_sent_at + 100 ms: cut to slack_end
+/// and hurried. Both sides (A1): 150 ms before slack_end -> cut to slack_end, not hurried. 100 ms is a literal,
+/// asserted equal to MIN_PHASE (A8). Sabotage: no hurried mark on the cutoff -> red.
+#[test]
+fn r_cutoff_hurried_a_kill_cut_below_min_phase_after_sigterm_is_hurried() {
+    assert_eq!(super::super::reaper::MIN_PHASE, Duration::from_millis(100));
+    let term = Instant::now();
+    let planned = term + Duration::from_millis(300);
+    let near = term + Duration::from_millis(50);
+    assert_eq!(cut_kill(term, planned, near), (near, true));
+    let far = term + Duration::from_millis(150);
+    assert_eq!(cut_kill(term, planned, far), (far, false));
+}
+
+/// R-K-hurried, the in-memory half (the PEER half with a real reaper is in the real rows): K's kill 40 ms after a
+/// tree's SIGTERM marks it hurried, in the TreeEnd and in R; 150 ms after does not (A1). Sabotage: K does not check
+/// term_sent_at -> red.
+#[test]
+fn r_k_hurried_k_marks_a_tree_it_kills_too_soon_after_its_sigterm() {
+    let fake = Fake::new();
+    let now = fake.now();
+    let soon = end(7001, EndState::Pending);
+    soon.lock().expect("lock").term_sent_at = now.checked_sub(Duration::from_millis(40));
+    let late = end(7002, EndState::Pending);
+    late.lock().expect("lock").term_sent_at = now.checked_sub(Duration::from_millis(150));
+    let report = kill_at_return(
+        &[Arc::clone(&soon), Arc::clone(&late)],
+        &fake,
+        fake.far_deadline(),
+    );
+    assert_eq!(fake.calls(), [Call::Group(7001), Call::Group(7002)]);
+    assert!(
+        soon.lock().expect("lock").hurried,
+        "killed 40 ms after its SIGTERM"
+    );
+    assert!(
+        !late.lock().expect("lock").hurried,
+        "killed 150 ms after its SIGTERM"
+    );
+    assert_eq!(raws(&report.hurried), [7001]);
+}

@@ -506,6 +506,10 @@ mod reaper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "stdio_sweep.rs"]
 mod sweep;
+// The kill at the stop's return and its report: test-only until the change that wires it into the stop.
+#[cfg(all(test, unix))]
+#[path = "stdio_tree_end.rs"]
+mod tree_end;
 /// The reaper's SIGTERM floor for the stop-budget rows: an alias that reads the
 /// production constant, which itself stays visible to the transport module only.
 #[cfg(all(test, unix))]
