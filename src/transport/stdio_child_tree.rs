@@ -20,10 +20,10 @@ pub(super) struct ChildTree {
     wrapper: Box<dyn ChildWrapper>,
     #[cfg(unix)]
     pid: Option<rustix::process::Pid>,
-    /// Set once the close phase has signalled the group (or the leader proved
-    /// gone): `start_kill` sends at most one, and nothing signals after the
-    /// reap. The pre-reap phase (A5) repeats while the group settles
-    /// (MIK-8213), then closes the gate for good.
+    /// Set once the close phase's group signal landed (or the leader proved
+    /// gone): `start_kill` sends until one lands, never one after that, and
+    /// nothing signals after the reap. The pre-reap phase (A5) repeats while
+    /// the group settles (MIK-8213), then closes the gate for good.
     signals_closed: bool,
     /// The leader's exit, from the single reap.
     status: Option<ExitStatus>,
@@ -279,7 +279,19 @@ impl ChildTree {
         let exited = exited_before
             || (signal_log::is_esrch(&sent)
                 && matches!(self.leader_state(), Leader::Zombie | Leader::Gone));
-        self.signals_closed = true;
+        // The gate closes once the kill landed, or found no member left to
+        // signal (ESRCH). Any other failure leaves it open, so a later step
+        // retries the kill rather than leaving the group unsignalled.
+        #[cfg(unix)]
+        let landed = match &sent {
+            Ok(()) => true,
+            Err(error) => error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()),
+        };
+        #[cfg(not(unix))]
+        let landed = true;
+        if landed {
+            self.signals_closed = true;
+        }
         #[cfg(test)]
         {
             self.group_signals_sent += 1;
@@ -306,9 +318,20 @@ impl ChildTree {
                 #[cfg(test)]
                 {
                     self.signals_refused += 1;
+                    if let Some(pid) = self.pid {
+                        signal_log::record(pid, signal_log::Sent::LeaderGone);
+                    }
                 }
             }
-            Leader::Unproven => {}
+            // Ownership not shown this time: nothing is sent, and a later
+            // step asks again.
+            Leader::Unproven =>
+            {
+                #[cfg(test)]
+                if let Some(pid) = self.pid {
+                    signal_log::record(pid, signal_log::Sent::Unproven);
+                }
+            }
         }
         #[cfg(not(unix))]
         self.send_group_signal();
@@ -375,6 +398,14 @@ impl ChildTree {
             &mut super::sweep::PlatformTable::new(),
             super::sweep::process_budget(),
         );
+        // Test record only: the sweep's own SIGKILL of the root, so no ending
+        // is silent (the group kill that follows is recorded by its sender).
+        #[cfg(test)]
+        if let (Some(pid), Some(root)) = (self.pid, self.sweep_root)
+            && report.killed.iter().any(|who| who.pid == root)
+        {
+            signal_log::record(pid, signal_log::Sent::SweepKill);
+        }
         if report.needs_warn() {
             tracing::warn!(
                 backend = self.wrapper.id(),
@@ -429,6 +460,10 @@ impl ChildTree {
         if self.reaping.is_none() && self.in_grace(now) {
             return Reap::Pending;
         }
+        // Whether this step sends the first close signal: a retry waits for
+        // the next one.
+        #[cfg(unix)]
+        let first_kill_now = self.reaping.is_none();
         let (started, phase) = if let Some(state) = self.reaping {
             state
         } else {
@@ -458,6 +493,11 @@ impl ChildTree {
         let grace = PRE_REAP_GRACE;
         #[cfg(unix)]
         if phase == ReapPhase::Grace {
+            // A close signal that did not land (a failed send, or ownership
+            // not shown) is tried again on every later step of the grace.
+            if !first_kill_now && !self.signals_closed {
+                self.start_kill();
+            }
             if !self.exited() && elapsed < grace {
                 return Reap::Pending;
             }
