@@ -1454,6 +1454,34 @@ class CodeqlCfg(unittest.TestCase):
         self.refused(self.insert("    runs-on: ubuntu-latest\n", f'    env:\n      <<: {{{CFG_NAME}: "-test"}}\n'),
                      "the job's value set through a merge key", "merge key")
 
+    def anchored(self, merge):
+        # The value anchored on a top-level key, then merged into the job's env by an alias.
+        text = self.insert("\npermissions:\n  contents: read\n", f'x-cfg: &cfg {{{CFG_NAME}: "-test"}}\n')
+        return self.insert("    runs-on: ubuntu-latest\n", f"    env:\n      <<: {merge}\n", text)
+
+    def test_g2_a_merge_of_an_alias_is_refused(self):
+        self.refused(self.anchored("*cfg"), "an alias merged into the job's env", "merge key")
+
+    def test_g2_a_merge_of_a_list_of_aliases_is_refused(self):
+        self.refused(self.anchored("[*cfg]"), "a list of aliases merged into the job's env", "merge key")
+
+    def test_g2_a_merge_tag_on_another_key_is_refused(self):
+        # The tag, not the `<<` spelling, makes a key a merge: a check on the key's text would miss this one.
+        self.refused(self.insert("    runs-on: ubuntu-latest\n", f'    env:\n      !!merge m: {{{CFG_NAME}: "-test"}}\n'),
+                     "a key tagged !!merge", "merge key")
+
+    def test_g2_a_merge_inside_a_list_item_is_refused(self):
+        # A step is a list item; a pass that walked mappings but not lists would miss a merge inside one.
+        analyze = next(line for line in self.base.splitlines(keepends=True) if "codeql-action/analyze@" in line)
+        self.refused(self.insert(analyze, "        <<: {name: Analyze}\n", self.with_job_env()),
+                     "a merge inside the Analyze step", "merge key")
+
+    def test_g2_a_quoted_merge_spelling_passes(self):
+        # A quoted "<<" is a plain string key, not a merge, to the parser: refusing it would refuse a valid file.
+        code, out = self.run_on(self.insert(f'      {CFG_NAME}: "-test"\n', '      "<<": x\n', self.with_job_env()))
+        self.assertNotIn("merge key", out)
+        self.assertIn("`false check", out, f"stopped before the build\n{out}")
+
 
 if __name__ == "__main__":
     unittest.main()
