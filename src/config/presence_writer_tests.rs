@@ -206,6 +206,39 @@ fn w10_an_environment_only_feature_survives_a_rewrite() {
     );
 }
 
+/// W13: a write that cannot read an env file the config names refuses, as a
+/// serve does, rather than decide the switches without it: an
+/// environment-configured feature would otherwise be written off, and stay off
+/// once the file is fixed. The unquoted `\U` makes the env-file parser refuse
+/// the line on every platform.
+#[test]
+fn w13_an_env_file_that_does_not_read_refuses_the_write() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let vars = scratch.path().join("vars.env");
+    write_owner_only(
+        &vars,
+        "MCP_GATEWAY_EVENTS__STORE_DIR=C:\\Users\\x\\events\n",
+    )
+    .expect("vars");
+    let file = scratch.path().join("gateway.yaml");
+    let body = format!("{COMMENT}env_files:\n  - \"{}\"\n", quoted_path(&vars));
+    write_owner_only(&file, &body).expect("file");
+    let written = edit_config(&file, CommentLoss::Rewrite, |config| {
+        new_port(config, "");
+        Ok(())
+    });
+    let error = written.expect_err("a write decided on half the environment");
+    assert!(
+        error.contains("vars.env"),
+        "the refusal names the env file: {error}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the file"),
+        body,
+        "the refused write changed the file"
+    );
+}
+
 #[test]
 fn w12_a_first_write_of_a_missing_file_switches_nothing_on() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
