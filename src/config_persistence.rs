@@ -627,13 +627,16 @@ fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, Str
 /// every loader uses: a file another account can change or read, or one that
 /// is not a regular file, is refused before anything is written.
 fn read_text(path: &Path) -> Result<Option<String>, String> {
-    crate::config::read_config_text(path).map_err(|e| match e {
-        crate::config::UnreadConfig::Refused(why)
-        | crate::config::UnreadConfig::Failed(why)
-        | crate::config::UnreadConfig::NotTheConfig(why) => {
-            format!("Not saved: {why}")
-        }
-    })
+    crate::config::read_config_text(path)
+        // Transitional plain copy, removed in PR 3 (the writer's owner).
+        .map(|text| text.map(|text| text.expose_str().to_owned()))
+        .map_err(|e| match e {
+            crate::config::UnreadConfig::Refused(why)
+            | crate::config::UnreadConfig::Failed(why)
+            | crate::config::UnreadConfig::NotTheConfig(why) => {
+                format!("Not saved: {why}")
+            }
+        })
 }
 
 /// How many backends one splice may change.

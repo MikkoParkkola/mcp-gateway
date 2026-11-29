@@ -58,7 +58,8 @@ impl ConfigFile {
     pub(crate) fn read(path: PathBuf) -> Result<Self> {
         let text =
             super::secret_file::read_secret_file(&path, super::secret_file::SecretFile::Config)?;
-        Self::of_text(path, text)
+        // A holder keeps its own plain copy until it holds the owner itself.
+        Self::of_text(path, text.expose_str().to_owned())
     }
 
     /// `text` as the file at `path`, refused as [`Self::read`] refuses a file

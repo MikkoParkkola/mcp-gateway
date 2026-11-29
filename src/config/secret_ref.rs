@@ -164,11 +164,13 @@ pub(crate) fn read_file_ref(field: &str, path: &Path) -> Result<String> {
                 Error::ConfigValidation(format!("{field} references file:{shown}: {why}"))
             })?;
     // Exactly one: `kubectl create secret --from-file` and `echo` add one, and
-    // anything beyond it is part of the secret.
+    // anything beyond it is part of the secret. The value handed out for use
+    // is the one plain copy; the read's own buffer is wiped.
+    let text = text.expose_str();
     let value = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text);
+        .unwrap_or(text);
     if value.is_empty() {
         return Err(Error::ConfigValidation(format!(
             "{field} references file:{shown}, which is empty; empty secrets are refused."
