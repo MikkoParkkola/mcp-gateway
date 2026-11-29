@@ -29,7 +29,7 @@ fn pid_of(child: &std::process::Child) -> rustix::process::Pid {
 #[test]
 fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
     let mut leader = alone();
-    let mut member = alone();
+    let member = alone();
     let member_pid = pid_of(&member);
     let identity = super::sweep::PlatformTable::identity_of(member.id())
         .expect("premise: the member's start time reads");
@@ -47,9 +47,7 @@ fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
             Instant::now() + Duration::from_secs(5),
         )
     };
-    let alive = member.try_wait().expect("try_wait").is_none();
-    let _ = member.kill();
-    let _ = member.wait();
+    let killed = super::tree_end_return_rows_tests::killed_by_someone_else(member);
     let _ = leader.kill();
     let _ = leader.wait();
     assert_eq!(
@@ -58,7 +56,7 @@ fn a_running_member_with_no_handle_is_refused_not_killed_by_bare_pid() {
         "premise: the leader's group kill went out, so its members were walked"
     );
     assert!(
-        alive,
+        !killed,
         "a running member with no handle was killed by bare pid"
     );
     assert_eq!(

@@ -44,6 +44,16 @@ fn reap(children: &mut [std::process::Child]) {
     }
 }
 
+/// Whether something other than this row sent `child` a SIGKILL: the row ends it with
+/// SIGTERM and reads how it died, so a kill still in flight when the row looks
+/// is not taken for a process left running.
+pub(super) fn killed_by_someone_else(mut child: std::process::Child) -> bool {
+    use std::os::unix::process::ExitStatusExt as _;
+    let _ = rustix::process::kill_process(pid_of(&child), rustix::process::Signal::TERM);
+    let status = child.wait().expect("wait");
+    status.signal() == Some(rustix::process::Signal::KILL.as_raw())
+}
+
 fn entry(pid: rustix::process::Pid) -> (rustix::process::Pid, Arc<Mutex<TreeEnd>>) {
     (pid, Arc::new(Mutex::new(TreeEnd::new(pid))))
 }
@@ -85,12 +95,13 @@ fn one_held_lock_costs_no_other_tree_its_members() {
 /// unvisited and leaves it running. Red when the leaders are killed regardless.
 #[test]
 fn a_pass_past_its_deadline_kills_no_leader_and_names_it() {
-    let mut leader = alone();
+    let leader = alone();
     let late = entry(pid_of(&leader));
-    let report = kill_published(&[late.clone()], &HostPorts, Instant::now());
-    let running = leader.try_wait().expect("try_wait").is_none();
-    reap(&mut [leader]);
-    assert!(running, "a leader was killed past the pass's deadline");
+    let report = kill_published(std::slice::from_ref(&late), &HostPorts, Instant::now());
+    assert!(
+        !killed_by_someone_else(leader),
+        "a leader was killed past the pass's deadline"
+    );
     assert_eq!(
         report.unvisited,
         [late.0],
