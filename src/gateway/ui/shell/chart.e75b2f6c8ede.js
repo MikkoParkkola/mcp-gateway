@@ -11,6 +11,9 @@
 // would land after the first paint and move the chart under the reader.
 import { el as h } from '/ui/assets/shell.509e3442f83e.js';
 
+/** A count from an answer: a whole number, zero or more. Every screen that charts counts checks them with this. */
+export const isCount = (v) => Number.isInteger(v) && v >= 0;
+
 /** The unit's words, or a TypeError: a chart that cannot say what it counts is not drawn. */
 function unitWords(unit, who) {
   if (typeof unit?.words !== 'string' || !unit.words.trim()) throw new TypeError(`${who}: unit.words is required (a unit says what the chart counts)`);
