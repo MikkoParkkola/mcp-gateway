@@ -1079,7 +1079,9 @@ class FnLineTests(unittest.TestCase):
         for text, name in [("fn main()", "main"), ("fn // note\n    name()", "name"),
                            ("fn\n// a\n// b\nx()", "x"), ("pub fn  y", "y"),
                            # A comment that spells `fn` must not use up the real one after it.
-                           ("#[test]\n// fn // note\nfn real_test() {}", "real_test")]:
+                           ("#[test]\n// fn // note\nfn real_test() {}", "real_test"),
+                           # A comment glued to `fn`, ended by CRLF.
+                           ("fn//c\r\nz()", "z")]:
             self.assertEqual(c6.fn_names(text), [name], text)
 
     def finishes(self, expr, seconds):
