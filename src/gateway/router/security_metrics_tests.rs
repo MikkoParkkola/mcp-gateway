@@ -516,9 +516,13 @@ async fn r2_a_removed_key_is_refused_on_public_mcp() {
     let (served, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
     assert_eq!(served.0, StatusCode::OK, "premise: the key is served");
     assert_eq!(sum_where(&text, AUTH, ""), 0, "premise: {text}");
+    // The fixture seeds its keys into the startup key table, so the reload
+    // states the whole new list: the same client, its secret "k" gone.
+    let mut replaced = key_for_alpha(None);
+    replaced.api_keys[0].key_sha256 = Some(crate::config::api_key_digest_spec(b"k-new"));
     fx.state
         .live_config
-        .edit(|config| config.auth.api_keys.clear());
+        .edit(|config| config.auth.api_keys = replaced.api_keys);
     let (answer, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
     assert_invalid_token(&answer);
     assert_eq!(kinds(&text), INVALID, "{text}");

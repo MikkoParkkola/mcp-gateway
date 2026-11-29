@@ -191,6 +191,21 @@ fn assert_invalid_token(row: &str, reply: &super::Reply) {
     );
 }
 
+/// Reload with exactly `keys`: the fixture seeds its keys into the startup
+/// key table, so a reload states the whole list for it to be rebuilt.
+fn reload_keys(state: &crate::gateway::router::AppState, keys: Vec<crate::config::ApiKeyConfig>) {
+    reload(state, |config| config.auth.api_keys = keys);
+}
+
+/// The fixture's standard key, changed by `edit`, beside its admin key.
+fn standard_key_as(
+    edit: impl FnOnce(&mut crate::config::ApiKeyConfig),
+) -> Vec<crate::config::ApiKeyConfig> {
+    let mut standard = super::api_key(STANDARD_KEY, false);
+    edit(&mut standard);
+    vec![super::api_key(ADMIN_KEY, true), standard]
+}
+
 /// R1 (status path): the standard key, then expired by a reload, and the
 /// previous secret of a key that rotated and then expired, are refused on a
 /// public status path.
@@ -198,21 +213,21 @@ fn assert_invalid_token(row: &str, reply: &super::Reply) {
 async fn r1_an_expired_key_and_its_previous_secret_are_refused_on_a_public_status_path() {
     let past = chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5);
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
-    reload(&state, |config| {
-        config.auth.api_keys[1].expires_at = Some(past)
-    });
+    reload_keys(&state, standard_key_as(|key| key.expires_at = Some(past)));
     let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R1 expired key", &reply);
 
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
     let grace_end = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
-    reload(&state, |config| {
-        let key = &mut config.auth.api_keys[1];
-        key.previous_key_sha256 = key.key_sha256.take();
-        key.key_sha256 = Some(crate::config::api_key_digest_spec(b"e5-rotated-key"));
-        key.previous_expires_at = Some(grace_end);
-        key.expires_at = Some(past);
-    });
+    reload_keys(
+        &state,
+        standard_key_as(|key| {
+            key.previous_key_sha256 = key.key_sha256.take();
+            key.key_sha256 = Some(crate::config::api_key_digest_spec(b"e5-rotated-key"));
+            key.previous_expires_at = Some(grace_end);
+            key.expires_at = Some(past);
+        }),
+    );
     let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R1 previous secret", &reply);
 }
@@ -229,9 +244,7 @@ async fn r2_a_removed_key_is_refused_on_a_public_status_path() {
         "R2 premise: the key is served: {}",
         reply.body
     );
-    reload(&state, |config| {
-        config.auth.api_keys.retain(|key| !key.name.eq("standard"))
-    });
+    reload_keys(&state, vec![super::api_key(ADMIN_KEY, true)]);
     let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R2 removed key", &reply);
 }

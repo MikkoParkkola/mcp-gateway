@@ -422,9 +422,11 @@ async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
     state
         .dashboard_bootstrap
         .backdate(&dead, std::time::Duration::from_secs(31 * 60));
-    state
-        .live_config
-        .edit(|config| config.auth.api_keys.retain(|key| key.name != "principal-b"));
+    // The fixture seeds its keys into the startup key table, so the reload
+    // states the whole new list: `principal-b` left out.
+    let mut kept = two_principal_auth().api_keys;
+    kept.retain(|key| key.name != "principal-b");
+    state.live_config.edit(|config| config.auth.api_keys = kept);
     let cookie = |handle: &str| format!("{}={handle}", crate::gateway::auth::SESSION_COOKIE);
     let lines = [
         line("none (named difference)", None, true, false),
