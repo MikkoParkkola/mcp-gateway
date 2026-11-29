@@ -65,14 +65,15 @@ pub(super) fn render(config: &Config, existing: Option<&str>) -> Result<String, 
 /// replaced text lacks whose value is still its default is left out. A key
 /// the file holds, or one a write set to another value, is written.
 fn leave_out_unheld_presence(value: &mut Value, file: Option<&Value>) {
-    let Ok(defaults) = crate::yaml::to_value(&Config::default()) else {
-        return;
-    };
     for switch in crate::config::presence::PRESENCE_SWITCHES {
         // An unset switch is the one not serialised (`skip_serializing_if = "Option::is_none"`).
         if at(value, switch.key).is_some() {
             continue;
         }
+        let Some((section, _)) = switch.key.rsplit_once('.') else {
+            continue;
+        };
+        let default = (switch.default)();
         for key in switch.presence {
             if file.and_then(|f| at(f, key)).is_some() {
                 continue;
@@ -89,7 +90,16 @@ fn leave_out_unheld_presence(value: &mut Value, file: Option<&Value>) {
                 }
                 v
             };
-            if at(value, key).map(bare) == at(&defaults, key).map(bare) {
+            // The key's path inside its section's default; empty when the key is the section.
+            let inner = key.strip_prefix(section).map(|r| r.trim_start_matches('.'));
+            let held = default.as_ref().zip(inner).and_then(|(d, inner)| {
+                if inner.is_empty() {
+                    Some(d)
+                } else {
+                    at(d, inner)
+                }
+            });
+            if at(value, key).map(bare) == held.map(bare) {
                 remove(value, key);
             }
         }
