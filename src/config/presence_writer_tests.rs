@@ -622,11 +622,35 @@ fn a_typed_write_of_a_default_value_writes_nothing() {
     }
 }
 
+/// Runs one write of `edit` in `mode` on `file` and answers the text it left
+/// and whether the file was left in place: a byte appended through a hard link
+/// taken before the write shows at `file` only if no new file was renamed over
+/// it (unix and Windows).
+fn left_in_place(file: &std::path::Path, mode: CommentLoss, edit: Assign) -> (String, bool) {
+    let link = file.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::fs::hard_link(file, &link).expect("a second link to the file");
+    edit_config(file, mode, |c| {
+        edit(c);
+        Ok(())
+    })
+    .expect("the write");
+    let read = || std::fs::read_to_string(file).expect("the file");
+    let text = read();
+    let mut through_link = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&link)
+        .expect("the link");
+    std::io::Write::write_all(&mut through_link, b"#\n").expect("a byte through the link");
+    drop(through_link);
+    (text.clone(), read() == format!("{text}#\n"))
+}
+
 /// E4c (the no-change skip): a comment-keeping write whose closure only
 /// assigns `events.store_dir` its default changes nothing, so the file is not
 /// written at all: its bytes are the same, and it is the same file, not one
-/// renamed over it. A byte appended through a hard link taken before the write
-/// shows in the file only if the write left it in place (unix and Windows).
+/// renamed over it. Its twin, a rewrite that changes the port, is renamed
+/// over, which shows the check tells the two apart.
 #[test]
 fn a_typed_write_that_changes_nothing_is_not_written() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
@@ -637,25 +661,16 @@ fn a_typed_write_that_changes_nothing_is_not_written() {
     write_owner_only(&vars, "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n").expect("vars");
     let before = format!("{COMMENT}env_files:\n  - '{}'\n", quoted_path(&vars));
     write_owner_only(&file, &before).expect("file");
-    let link = scratch.path().join("gateway.link");
-    std::fs::hard_link(&file, &link).expect("a second link to the file");
-    edit_config(&file, CommentLoss::Refuse, |c| {
+    let (text, in_place) = left_in_place(&file, CommentLoss::Refuse, |c| {
         c.events.store_dir = "~/.mcp-gateway/events".into();
-        Ok(())
-    })
-    .expect("the write");
-    let read = || std::fs::read_to_string(&file).expect("the file");
-    assert_eq!(read(), before, "the file changed");
-    let mut through_link = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&link)
-        .expect("the link");
-    std::io::Write::write_all(&mut through_link, b"#\n").expect("a byte through the link");
-    drop(through_link);
-    assert_eq!(
-        read(),
-        format!("{before}#\n"),
-        "the write replaced the file"
+    });
+    assert_eq!(text, before, "the file changed");
+    assert!(in_place, "the write replaced the file");
+    write_owner_only(&file, &before).expect("file again");
+    let (_, in_place) = left_in_place(&file, CommentLoss::Rewrite, |c| new_port(c, ""));
+    assert!(
+        !in_place,
+        "the check cannot see a rename: a rewrite read as in place"
     );
 }
 
