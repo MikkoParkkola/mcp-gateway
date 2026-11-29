@@ -128,12 +128,12 @@ pub(crate) fn read_keychain_ref(field: &str, name: &str, overlay: &EnvOverlay) -
             )));
         }
     };
-    if bytes.as_bytes().is_empty() {
+    if bytes.expose_bytes().is_empty() {
         return Err(refused("which is empty; empty secrets are refused."));
     }
     // Exact bytes: unlike `file:`, no trailing newline is stripped (ADR-028
     // rule 5); the store holds what the operator saved.
-    std::str::from_utf8(bytes.as_bytes())
+    std::str::from_utf8(bytes.expose_bytes())
         .map(str::to_owned)
         .map_err(|_| refused("which is not UTF-8."))
 }

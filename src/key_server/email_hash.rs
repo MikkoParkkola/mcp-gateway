@@ -263,13 +263,13 @@ impl EmailHashKey {
         let mut message = Vec::with_capacity(SUBJECT_DOMAIN.len() + subject.len());
         message.extend_from_slice(SUBJECT_DOMAIN);
         message.extend_from_slice(subject.as_bytes());
-        crate::hashing::hmac_sha256_hex(self.0.as_bytes(), &message)
+        crate::hashing::hmac_sha256_hex(self.0.expose_bytes(), &message)
     }
 
     /// The key id: lowercase hex SHA-256 of the decoded bytes. Names the key
     /// without being it.
     pub(crate) fn key_id(&self) -> String {
-        crate::hashing::sha256_hex(self.0.as_bytes())
+        crate::hashing::sha256_hex(self.0.expose_bytes())
     }
 
     /// The `email_hash` of `email`: HMAC-SHA256 under this key of the
@@ -280,7 +280,7 @@ impl EmailHashKey {
         let mut message = Vec::with_capacity(DOMAIN.len() + normalized.len());
         message.extend_from_slice(DOMAIN);
         message.extend_from_slice(normalized.as_bytes());
-        crate::hashing::hmac_sha256_hex(self.0.as_bytes(), &message)
+        crate::hashing::hmac_sha256_hex(self.0.expose_bytes(), &message)
     }
 }
 
