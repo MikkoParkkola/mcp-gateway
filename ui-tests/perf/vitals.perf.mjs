@@ -294,8 +294,8 @@ test('the gate: a blocking budget missed fails the row, a reported one does not'
   // Both sides of each budget: at the budget is a miss, just under is not.
   expect(misses(row(2500, 0.05))).toEqual({ blocking: ['lcp p75 2500 ms is not under 2500 ms'], reported: [] });
   expect(misses(row(2499, 0.05))).toEqual({ blocking: [], reported: [] });
-  // Both budgets block: CLS over its budget fails the row.
-  expect(BLOCKING).toEqual({ lcp: true, cls: true });
+  // Both budgets block: CLS over its budget fails the row. First paint never blocks (R4: the only full-map equality).
+  expect(BLOCKING).toEqual({ lcp: true, cls: true, fcp: false });
   expect(misses(row(900, 0.1137))).toEqual({ blocking: ['cls p75 0.1137 is not under 0.1'], reported: [] });
   expect(misses(row(900, 0.0999))).toEqual({ blocking: [], reported: [] });
   // The flag decides, not the number: the same reading is only reported when CLS does not block.
@@ -303,6 +303,93 @@ test('the gate: a blocking budget missed fails the row, a reported one does not'
   // A p75 that was never measured is a miss on its side: a blocking gate never passes on a missing number.
   expect(misses(row(null, null))).toEqual({ blocking: ['lcp p75 was not measured', 'cls p75 was not measured'], reported: [] });
   expect(misses(row(Number.NaN, 0.05)).blocking).toEqual(['lcp p75 was not measured']);
+});
+
+// First paint (design-b): measured, judged on the phone median against 900 ms and 1000 ms, never blocking.
+const fcpRow = (profile, fcp) => ({ profile, lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp });
+const FCP_WARN = (ms) => `fcp median ${ms} ms is at or over the 900 ms warning`;
+const FCP_BUDGET = (ms) => `fcp median ${ms} ms is not under the 1000 ms budget`;
+
+test('R1 first paint on phone: the median against 900 ms and 1000 ms, reported only', () => {
+  // p50 and p75 on opposite sides of a threshold in the first and third cases, so a p75 judgement fails this row.
+  expect(misses(fcpRow('phone', { p50: 899, p75: 950 }))).toEqual({ blocking: [], reported: [] });
+  expect(misses(fcpRow('phone', { p50: 900, p75: 900 }))).toEqual({ blocking: [], reported: [FCP_WARN(900)] });
+  expect(misses(fcpRow('phone', { p50: 999, p75: 1050 }))).toEqual({ blocking: [], reported: [FCP_WARN(999)] });
+  expect(misses(fcpRow('phone', { p50: 1000, p75: 1000 }))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+});
+
+test('R2 first paint on phone: no figure is reported as not measured, never blocking', () => {
+  expect(misses(fcpRow('phone', { p50: null, p75: null }))).toEqual({ blocking: [], reported: ['fcp median was not measured'] });
+});
+
+test('R3 first paint on desktop: recorded, never judged', () => {
+  expect(misses(fcpRow('desktop', { p50: 5000, p75: 5000 }))).toEqual({ blocking: [], reported: [] });
+  expect(misses(fcpRow('desktop', { p50: null, p75: null }))).toEqual({ blocking: [], reported: [] });
+});
+
+test('R5 a reported first-paint miss is one warning annotation line; other misses make none', () => {
+  expect(typeof fcpWarnings, 'fcpWarnings exists').toBe('function');
+  expect(fcpWarnings('tools', 'phone', [FCP_BUDGET(1000)])).toEqual([`::warning title=First paint::tools phone: ${FCP_BUDGET(1000)}`]);
+  expect(fcpWarnings('tools', 'phone', [])).toEqual([]);
+  expect(fcpWarnings('tools', 'phone', ['lcp p75 2600 ms is not under 2500 ms', 'cls p75 0.2 is not under 0.1'])).toEqual([]);
+});
+
+test('R8 a null first paint is counted, never ranked: 19 figures of 1200 give a 1200 median', () => {
+  expect(typeof fcpSpread, 'fcpSpread exists').toBe('function');
+  const fcp = fcpSpread([null, ...Array(19).fill(1200)]);
+  expect(fcp).toEqual({ loads: 19, p50: 1200, p75: 1200, max: 1200 });
+  expect(misses(fcpRow('phone', fcp))).toEqual({ blocking: [], reported: [FCP_BUDGET(1200)] });
+});
+
+test('R9 pickFcp takes first-contentful-paint by name, never first-paint', () => {
+  expect(typeof pickFcp, 'pickFcp exists').toBe('function');
+  expect(pickFcp([{ name: 'first-paint', startTime: 100 }, { name: 'first-contentful-paint', startTime: 400 }])).toBe(400);
+  expect(pickFcp([{ name: 'first-paint', startTime: 100 }])).toBe(null);
+  expect(pickFcp([])).toBe(null);
+});
+
+test('R6 a phone load with no paint entry records fcp null, adds no error, and the row stays green', async ({ page }) => {
+  // The test-only prelude runs first inside measure()'s one init script (G2), and turns the paint observer off.
+  const prelude = `{ const observe = PerformanceObserver.prototype.observe;
+    PerformanceObserver.prototype.observe = function (options) { if (options && options.type === 'paint') return; return observe.call(this, options); }; }`;
+  await signedOut(page, { profile: 'phone' });
+  const reading = await measure(page, '/ui/overview/status', 'phone', readySignIn, { prelude });
+  expect(Object.keys(reading).sort(), 'a reading carries fcp').toEqual(['cls', 'fcp', 'lcp']);
+  expect(reading.fcp).toBe(null);
+  const missed = misses({ profile: 'phone', lcp: { p75: reading.lcp }, cls: { p75: reading.cls }, fcp: fcpSpread([reading.fcp]) });
+  expect(missed.blocking).toEqual([]);
+  expect(missed.reported).toContain('fcp median was not measured');
+});
+
+test('R7 the summary carries fcp per row and the measuring host', () => {
+  expect(typeof hostEntry, 'hostEntry exists').toBe('function');
+  const host = hostEntry();
+  expect(Object.keys(host).sort()).toEqual(['cores', 'cpuModel']);
+  expect(host.cpuModel.length).toBeGreaterThan(0);
+  expect(host.cores).toBeGreaterThanOrEqual(1);
+  const fcp = { loads: 19, p50: 1200, p75: 1200, max: 1200, blocks: false };
+  const folded = foldSummary([{ page: 'tools', profile: 'phone', loadsAttempted: 20, loadsMeasured: 20, errors: [], lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp }]);
+  expect(folded.tools.phone.fcp).toEqual(fcp);
+});
+
+test('R11 measure() fcp is the page\'s own first-contentful-paint, in every load', async ({ browser }) => {
+  let entries = 0;
+  for (let i = 0; i < 3; i++) {
+    const context = await browser.newContext(loadContextOptions('phone'));
+    try {
+      const page = await context.newPage();
+      await signedOut(page, { profile: 'phone' });
+      const reading = await measure(page, '/ui/overview/status', 'phone', readySignIn);
+      // Read on the same page measure() used, before this load's context closes.
+      const own = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null);
+      expect(Object.keys(reading), 'a reading carries fcp').toContain('fcp');
+      expect(reading.fcp).toBe(own);
+      if (own !== null) entries += 1;
+    } finally {
+      await context.close();
+    }
+  }
+  if (entries === 0) console.log('::warning title=First paint::R11 measured no first paint');
 });
 
 test('the moved profile helpers send, write and fold exactly what they did before the move', async () => {
