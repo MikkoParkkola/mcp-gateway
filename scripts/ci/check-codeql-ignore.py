@@ -47,7 +47,8 @@ def cfg_override_problems(text):
     for `-test` and miss a key spelled with escapes. GitHub refuses a workflow with a duplicate key, so the parser's
     last-wins on duplicates never decides a run. An `env:` that is not a plain mapping (an expression such as
     `${{ fromJSON(...) }}` that builds the whole mapping at run time) is refused anywhere, since its keys cannot be
-    read here. Threat model: this stops accidental drift of the setting. A deliberate bypass means editing codeql.yml
+    read here. A YAML merge key (`<<`) is refused anywhere: the parser resolves it before the walk, and GitHub's
+    reader need not. Threat model: this stops accidental drift of the setting. A deliberate bypass means editing codeql.yml
     or this script, and pull-request review covers both. A step that writes the variable to $GITHUB_ENV at run time
     is out of reach; the analyze job runs only checkout and the CodeQL actions."""
     import yaml  # hash-pinned in scripts/ci/pyyaml-requirements.txt; local, so the dep-info part stays stdlib
@@ -58,6 +59,23 @@ def cfg_override_problems(text):
     except yaml.YAMLError as err:
         return [f"{WORKFLOW} does not parse as YAML ({err}); {want}"]
     problems, found = [], []
+
+    # A merge key (`<<`) is resolved by the parser before the walk below sees the mapping, so merged keys would read
+    # as its own; GitHub's reader need not resolve it the same way. So it is refused anywhere, read from the node tree.
+    seen, nodes = set(), [yaml.compose(text, Loader=yaml.SafeLoader)]
+    while nodes:
+        node = nodes.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    problems.append(f"{WORKFLOW}: a YAML merge key (<<) at line {key.start_mark.line + 1}; {want}, "
+                                    f"written out, never merged in")
+                nodes += [key, value]
+        elif isinstance(node, yaml.SequenceNode):
+            nodes += node.value
 
     def walk(node, path):
         if isinstance(node, dict):
