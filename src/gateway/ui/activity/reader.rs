@@ -57,8 +57,12 @@ pub(super) struct Cursor {
     /// caller may not see save rows. A caller who may see them restarts at
     /// the head rather than continue with no set. Left out when false, so a
     /// seeing caller's token, and every token made before it, has no such key.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "withheld_by_default", skip_serializing_if = "std::ops::Not::not")]
     pub(super) open_withheld: bool,
+}
+
+fn withheld_by_default() -> bool {
+    true
 }
 
 /// One line the reader returns.
