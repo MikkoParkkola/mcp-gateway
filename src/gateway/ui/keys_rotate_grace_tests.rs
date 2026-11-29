@@ -7,11 +7,14 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+use super::keys_create::InjectWriter;
 use super::keys_create_fixture_tests::{
     Call, Fixture, KNOWN, ROOT, Setup, admin_client, item, spec,
 };
-use super::keys_rotate_tests::{generation_count, rotation, untouched};
+use super::keys_rotate_tests::{generation_count, rotation, uncertain_recovery, untouched};
 use crate::config::ApiKeyConfig;
+use crate::config_reload::{FileRevision, ReplaceOutcome};
+use std::sync::Arc;
 
 /// The instant the success rows' clock is held at.
 pub(super) const NOW: u64 = 1_793_880_000;
@@ -456,4 +459,41 @@ fn q2_a_derived_principal_is_written_so_the_window_carries_over() {
         !after.auth().check_authenticated_client_rate_limit(&new),
         "the new value got a fresh window"
     );
+}
+
+/// P2b, the second half: a writer answer of done whose reload was held for a
+/// restart is the uncertain answer, with no value.
+#[test]
+fn p2b_a_reload_held_for_a_restart_is_uncertain() {
+    let recovery = uncertain_recovery();
+    // P2b's second half (erratum to frozen :127): the writer says done but the
+    // reload held the change for a restart, which a rotation never asks for.
+    // The same uncertain answer, and no value.
+    let fx = Fixture::new(Setup::default());
+    let mut call = rotation(&fx, "root");
+    call.inject = Some(InjectWriter(Arc::new(|| {
+        Ok(ReplaceOutcome {
+            revision: Some(FileRevision::of(b"held")),
+            kept_beside: None,
+            reload: crate::config_reload::ReplaceReload::HeldForRestart {
+                refusal: "held".into(),
+                keys: vec!["root".into()],
+            },
+            secrets: Vec::new(),
+            intent_id: None,
+            reload_applied: false,
+        })
+    })));
+    let held = fx.post(call);
+    assert_eq!(
+        held.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        held.body
+    );
+    assert_eq!(
+        held.json(),
+        json!({"error": "state_uncertain", "recovery": recovery})
+    );
+    assert!(!held.body.contains(KNOWN), "{}", held.body);
 }

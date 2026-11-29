@@ -558,6 +558,15 @@ const HAND_STEPS: &str = "if the entry has no `principal` field yet, first copy 
      next make a new key and its digest with `mcp-gateway hash-key`; last, set the entry's \
      key_sha256 to that digest and reload";
 
+/// The uncertain answer's way back, for every row that expects that answer.
+pub(super) fn uncertain_recovery() -> String {
+    format!(
+        "the rotation may or may not have been written: read GET /ui/api/keys again; if this was \
+         your own credential and it no longer works, rotate the key again with another admin \
+         credential or the configured bearer token; with neither, {HAND_STEPS}"
+    )
+}
+
 /// R13b: the writer says done, yet the gateway runs the old digest: no
 /// success, no value, and the way back says to read the list, then use
 /// another admin credential or the bearer token, then the hand steps.
@@ -574,47 +583,12 @@ fn r13b_written_but_not_live_is_uncertain() {
         "{}",
         sent.body
     );
-    let recovery = format!(
-        "the rotation may or may not have been written: read GET /ui/api/keys again; if this was \
-         your own credential and it no longer works, rotate the key again with another admin \
-         credential or the configured bearer token; with neither, {HAND_STEPS}"
-    );
+    let recovery = uncertain_recovery();
     assert_eq!(
         sent.json(),
         json!({"error": "state_uncertain", "recovery": recovery})
     );
     assert!(!sent.body.contains(KNOWN), "{}", sent.body);
-
-    // P2b's second half (erratum to frozen :127): the writer says done but the
-    // reload held the change for a restart, which a rotation never asks for.
-    // The same uncertain answer, and no value.
-    let fx = Fixture::new(Setup::default());
-    let mut call = rotation(&fx, "root");
-    call.inject = Some(InjectWriter(Arc::new(|| {
-        Ok(ReplaceOutcome {
-            revision: Some(FileRevision::of(b"held")),
-            kept_beside: None,
-            reload: crate::config_reload::ReplaceReload::HeldForRestart {
-                refusal: "held".into(),
-                keys: vec!["root".into()],
-            },
-            secrets: Vec::new(),
-            intent_id: None,
-            reload_applied: false,
-        })
-    })));
-    let held = fx.post(call);
-    assert_eq!(
-        held.status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "{}",
-        held.body
-    );
-    assert_eq!(
-        held.json(),
-        json!({"error": "state_uncertain", "recovery": recovery})
-    );
-    assert!(!held.body.contains(KNOWN), "{}", held.body);
 }
 
 /// gateway.yaml with its `root` entry under a YAML anchor, which the in-place
