@@ -489,7 +489,7 @@ fn load_state(path: &Path) -> Result<State, String> {
     let Some(text) = read_stored(path)? else {
         return Ok(State::default());
     };
-    serde_json::from_slice(text.as_bytes()).map_err(|error| error.to_string())
+    serde_json::from_slice(text.expose_bytes()).map_err(|error| error.to_string())
 }
 
 /// A stored version written before `source` existed is a file reload.

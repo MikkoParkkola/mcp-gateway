@@ -168,17 +168,17 @@ impl AppliedInputs {
         let digest_entries = |entries: Vec<(String, RawBytes)>| {
             entries
                 .into_iter()
-                .map(|(path, bytes)| (path, part_digest(key, bytes.as_ref())))
+                .map(|(path, bytes)| (path, part_digest(key, bytes.expose_bytes())))
                 .collect()
         };
         // Consumed field by field: each buffer drops as soon as it is digested.
         Self {
-            gateway_yaml: d(raw.gateway_yaml.as_ref()),
-            grants: raw.grants.map(|grants| d(grants.as_ref())),
+            gateway_yaml: d(raw.gateway_yaml.expose_bytes()),
+            grants: raw.grants.map(|grants| d(grants.expose_bytes())),
             env_files: raw
                 .env_files
                 .into_iter()
-                .map(|(path, bytes)| (path, bytes.map(|b| d(b.as_ref()))))
+                .map(|(path, bytes)| (path, bytes.map(|b| d(b.expose_bytes()))))
                 .collect(),
             capabilities: match raw.capabilities {
                 CapabilityPart::NotLoaded => CapabilityPart::NotLoaded,
@@ -195,7 +195,7 @@ impl AppliedInputs {
                 .map(|c| ConsumedInput {
                     source: c.source,
                     name: c.name,
-                    value: d(c.value.as_ref()),
+                    value: d(c.value.expose_bytes()),
                 })
                 .collect(),
         }
@@ -207,7 +207,7 @@ impl<V: AsRef<[u8]>> fmt::Debug for ConsumedInput<V> {
         f.debug_struct("ConsumedInput")
             .field("source", &self.source)
             .field("name", &self.name)
-            .field("value_len", &self.value.as_ref().len())
+            .field("value_len", &self.value.expose_bytes().len())
             .finish()
     }
 }
