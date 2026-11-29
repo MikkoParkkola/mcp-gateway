@@ -292,3 +292,57 @@ fn a3_the_admin_action_names_entry_action_and_reason() {
     let fields = (&ours[0]["key"], &ours[0]["action"], &ours[0]["reason"]);
     assert_eq!(fields, (&json!("root"), &json!("rotate"), &json!("leaked")));
 }
+
+/// R10, the watch leg: an event watch opened with the old value lives or ends
+/// by the reason. Leaked ends it at its next check; routine keeps it to the
+/// last second of the grace and ends it at the grace's end. The key carries
+/// an explicit principal, the same in the file and live, so the watch can
+/// name it.
+#[test]
+fn r10_a_watch_opened_with_the_old_value_follows_the_reason() {
+    const PRINCIPAL: &str = "0a1b2c3d4e5f";
+    for reason in ["leaked", "routine"] {
+        let clock = crate::clock::test_clock::at_secs(NOW);
+        let extra = format!("      admin: true\n      principal: \"{PRINCIPAL}\"\n");
+        let mut setup = Setup {
+            text: super::keys_create_fixture_tests::yaml_of(&[item("root", ROOT, &extra)]),
+            ..Setup::default()
+        };
+        setup.running.api_keys[0].principal = Some(PRINCIPAL.into());
+        let fx = Fixture::new(setup);
+        let services = fx.state.meta_mcp.events_services(
+            std::sync::Arc::clone(&fx.live),
+            crate::events::LiveCredentials::default(),
+        );
+        let watch = crate::events::ApiKeyRef {
+            name: "root".to_owned(),
+            principal: PRINCIPAL.to_owned(),
+            digest_tag: Some(crate::gateway::auth::secret_tag(ROOT)),
+        };
+        assert!(
+            services.admits(Some(&watch), "x"),
+            "{reason}: control, before the rotation"
+        );
+        rotated(&fx, because(rotation(&fx, "root"), reason));
+        drop(clock);
+        if reason == "leaked" {
+            let _later = crate::clock::test_clock::at_secs(NOW + 1);
+            assert!(
+                !services.admits(Some(&watch), "x"),
+                "a leaked rotation left the watch open"
+            );
+            continue;
+        }
+        let inside = crate::clock::test_clock::at_secs(NOW + GRACE - 1);
+        assert!(
+            services.admits(Some(&watch), "x"),
+            "routine: the watch ended inside the grace"
+        );
+        drop(inside);
+        let _ended = crate::clock::test_clock::at_secs(NOW + GRACE);
+        assert!(
+            !services.admits(Some(&watch), "x"),
+            "routine: the watch outlived the grace"
+        );
+    }
+}
