@@ -2028,3 +2028,39 @@ fn code_keys_in_a_macro_string_are_read() {
     assert!(has(&seen, "key", "literal -32601"), "{seen:#?}");
     assert!(has(&seen, "key", "literal -32603"), "{seen:#?}");
 }
+
+/// T2.3, one fixture per shape that passes its own `code` on: a free function, a method with
+/// a receiver, and a constructor called through `Self`. Inside a function with that parameter
+/// each is a forward; the same call in a function without one is OTHER. (The fixtures per
+/// FORWARDS definition follow the rows, once the classes exist.)
+#[test]
+fn a_forwarded_code_is_read_in_each_shape() {
+    let source = "fn send(code: i32) {}
+        fn relay_free(code: i32) { send(code); }
+        struct Gate;
+        impl Gate {
+            fn emit(&self, code: i32) {}
+            fn relay_method(&self, code: i32) { self.emit(code); }
+            fn build(code: i32) -> Self { Gate }
+            fn relay_self(code: i32) -> Self { Self::build(code) }
+            fn stray(&self) -> Self { Self::build(code) }
+        }";
+    let seen = judged(source, "");
+    assert!(has(&seen, "call -::send", "forwarded code"), "{seen:#?}");
+    assert!(
+        has(&seen, "method (by name) Gate::emit", "forwarded code"),
+        "{seen:#?}"
+    );
+    assert!(
+        has(&seen, "call Gate::build", "forwarded code"),
+        "{seen:#?}"
+    );
+    assert!(
+        has(
+            &seen,
+            "call Gate::build",
+            "OTHER code, not bound in this function"
+        ),
+        "{seen:#?}"
+    );
+}
