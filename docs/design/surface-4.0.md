@@ -100,24 +100,24 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `accounts` | 45 | `schema_version` | `adapters[].clock_skew_seconds`; `adapters[].max_lifetime_seconds`; `limits`; `limits.authority_bytes`; `limits.journeys_created_per_minute`; `limits.journeys_per_user`; `limits.journeys_total`; `limits.starts_per_minute_per_user`; `limits.store_entries` |  |  |
 | `agent_auth` | 10 |  |  |  |  |
 | `auth` | 16 |  | `client_circuit_breaker.failure_threshold`; `client_circuit_breaker.reset_timeout`; `client_circuit_breaker.success_threshold`; `dashboard_session`; `dashboard_session.absolute_timeout_secs`; `dashboard_session.idle_timeout_secs` |  | `api_keys[].key`; `client_circuit_breaker.enabled` |
-| `backends` | 43 | `<name>.oauth.token_refresh_buffer_secs`; `<name>.protocol_version`; `<name>.streamable_http` | `<name>.a2a_agent_card_path`; `<name>.max_frame_bytes` | `<name>.http_url`; `<name>.ws_url` | `<name>.circuit_breaker`; `<name>.idle_timeout` |
+| `backends` | 42 | `<name>.oauth.enabled`; `<name>.oauth.token_refresh_buffer_secs`; `<name>.protocol_version`; `<name>.streamable_http` | `<name>.a2a_agent_card_path`; `<name>.max_frame_bytes` | `<name>.http_url`; `<name>.ws_url` | `<name>.circuit_breaker`; `<name>.idle_timeout` |
 | `cache` | 1 |  | `default_ttl`; `max_entries` |  | `enabled` |
 | `capabilities` | 12 |  | `files.downloads_quota_bytes`; `name` |  | `stale_check_secs` |
 | `code_mode` | 2 |  |  |  |  |
-| `control_plane` | 12 |  | `export.max_batch`; `export.poll_interval_secs` |  |  |
-| `cost_governance` | 12 |  |  |  | `currency` |
+| `control_plane` | 11 | `export.enabled` | `export.max_batch`; `export.poll_interval_secs` |  |  |
+| `cost_governance` | 11 | `enabled` |  |  | `currency` |
 | `default_routing_profile` | 1 |  |  |  |  |
 | `env_files` | 1 |  |  |  |  |
 | `environment` | 1 |  |  |  |  |
 | `error_budget` | 11 |  |  |  |  |
-| `events` | 13 |  | `dead_letter_max_bytes`; `dead_letter_max_records`; `default_ttl`; `max_in_flight`; `max_outbox`; `max_outbox_per_subscription`; `max_subscriptions`; `max_subscriptions_per_principal`; `max_ttl`; `max_verified_tail`; `max_verified_tail_per_principal`; `min_ttl`; `queue_depth`; `rate_limit_per_subscription`; `rate_limit_per_subscription.burst`; `rate_limit_per_subscription.per_minute`; `retry_base`; `retry_max_attempts`; `retry_window`; `schedule`; `schedule.max_timers`; `schedule.max_timers_per_principal`; `secret_rotation_grace`; `seen_max_per_route`; `suspend_min_attempts`; `suspend_window`; `verification_per_host_per_minute`; `verified_tail_ttl`; `watch`; `watch.max_pollers`; `watch.max_pollers_per_principal` |  |  |
+| `events` | 12 | `enabled` | `dead_letter_max_bytes`; `dead_letter_max_records`; `default_ttl`; `max_in_flight`; `max_outbox`; `max_outbox_per_subscription`; `max_subscriptions`; `max_subscriptions_per_principal`; `max_ttl`; `max_verified_tail`; `max_verified_tail_per_principal`; `min_ttl`; `queue_depth`; `rate_limit_per_subscription`; `rate_limit_per_subscription.burst`; `rate_limit_per_subscription.per_minute`; `retry_base`; `retry_max_attempts`; `retry_window`; `schedule`; `schedule.max_timers`; `schedule.max_timers_per_principal`; `secret_rotation_grace`; `seen_max_per_route`; `suspend_min_attempts`; `suspend_window`; `verification_per_host_per_minute`; `verified_tail_ttl`; `watch`; `watch.max_pollers`; `watch.max_pollers_per_principal` |  |  |
 | `failsafe` | 7 |  | `circuit_breaker.failure_threshold`; `circuit_breaker.reset_timeout`; `circuit_breaker.success_threshold`; `health_check.interval`; `health_check.timeout`; `rate_limit.burst_size`; `rate_limit.requests_per_second`; `retry.initial_backoff`; `retry.max_attempts`; `retry.max_backoff`; `retry.multiplier` |  | `circuit_breaker.enabled`; `retry.enabled` |
 | `idempotency` | 4 |  |  |  |  |
 | `key_server` | 20 | `oidc[].auto_discover` | `cleanup_interval_secs`; `max_oidc_token_age_secs`; `max_tokens_per_identity`; `token_ttl_secs` |  |  |
 | `marketplace` |  |  |  |  | `marketplace` |
 | `meta_mcp` | 8 |  | `cache_ttl`; `prompts_resources_fetch_timeout`; `projection_mode` |  | `cache_tools` |
 | `mtls` | 20 |  |  |  |  |
-| `playbooks` | 3 |  |  |  |  |
+| `playbooks` | 2 | `enabled` |  |  |  |
 | `routing_profiles` | 6 |  |  |  |  |
 | `runtime` | 30 |  |  |  |  |
 | `security` | 119 |  | `firewall.anomaly_min_observations`; `firewall.anomaly_threshold`; `firewall.collusion.common_principals`; `firewall.collusion.min_matches`; `firewall.collusion.window_secs`; `firewall.memory_poisoning.max_entry_size_bytes`; `message_signing.replay_window` |  | `signature_chain.max_links` |
