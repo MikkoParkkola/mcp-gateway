@@ -455,3 +455,82 @@ async fn w2b_the_intent_names_the_caller() {
     assert_eq!(intent["who"]["account"], KEY, "W2b.a: {intent}");
     assert!(intent.get("subject").is_none(), "W2b.a: {intent}");
 }
+
+/// The one line in the log whose `event` is `event`.
+fn only_line(fx: &Fixture, event: &str) -> Value {
+    let text = std::fs::read_to_string(fx.log.path()).unwrap_or_default();
+    let lines: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["event"] == event)
+        .collect();
+    assert_eq!(lines.len(), 1, "one {event}:\n{text}");
+    lines.into_iter().next().expect("one line")
+}
+
+/// `line` carries the writer's own time, read between `before` and `after`
+/// (both included), with no clock marker; and its hash covers that time:
+/// the line's hash recomputes as written, and no longer once the time is
+/// moved by a second.
+fn assert_stamped_between(
+    line: &Value,
+    before: chrono::DateTime<chrono::Utc>,
+    after: chrono::DateTime<chrono::Utc>,
+    row: &str,
+) {
+    let Some(at) = line.get("timestamp") else {
+        panic!("{row}: the intent has no timestamp member: {line}");
+    };
+    let at = at
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .unwrap_or_else(|| panic!("{row}: not an RFC 3339 time: {line}"))
+        .with_timezone(&chrono::Utc);
+    assert!(
+        before <= at && at <= after,
+        "{row}: {before} <= {at} <= {after}"
+    );
+    assert!(line.get("clock_invalid").is_none(), "{row}: {line}");
+    let rehash = crate::security::transparency_log::recompute_entry_hash;
+    assert_eq!(
+        line["entry_hash"],
+        rehash(line).expect("a hash"),
+        "{row}: the line's hash recomputes"
+    );
+    let mut moved = line.clone();
+    moved["timestamp"] = (at + chrono::Duration::seconds(1)).to_rfc3339().into();
+    assert_ne!(
+        line["entry_hash"],
+        rehash(&moved).expect("a hash"),
+        "{row}: the hash covers the time"
+    );
+}
+
+/// A settings save's intent carries the time the writer appended it, inside
+/// the save, and the save's record still names that line's hash.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r3w_a_save_intent_carries_the_writers_time() {
+    let fx = gateway(START, Reloads::Accept).await;
+    let before = crate::clock::utc_now().expect("a readable clock");
+    let (status, answer) = save(&fx, "prod").await;
+    let after = crate::clock::utc_now().expect("a readable clock");
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_stamped_between(&intent(&fx, "R3w.1"), before, after, "R3w.1");
+    assert_record(&fx, "R3w.1", "applied", &Id::OfTheIntent);
+}
+
+/// An intent of another kind, a backend add by its own route, carries the
+/// writer's time the same way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r3w_another_intent_kind_carries_the_writers_time() {
+    let fx = gateway(START, Reloads::Accept).await;
+    let add = json!({"name": "b", "url": "http://127.0.0.1:9/b"});
+    let before = crate::clock::utc_now().expect("a readable clock");
+    let (status, answer) = fx
+        .send_json(request("POST", "/ui/api/backends", &add))
+        .await;
+    let after = crate::clock::utc_now().expect("a readable clock");
+    assert!(status.is_success(), "{status}: {answer}");
+    let line = only_line(&fx, "config_backend_intent");
+    assert_stamped_between(&line, before, after, "R3w.2");
+}

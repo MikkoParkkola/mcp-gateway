@@ -115,3 +115,40 @@ fn every_other_kind_keeps_naming_the_gateway() {
         assert!(record.get("subject").is_none(), "{kind:?}: {record}");
     }
 }
+
+/// On a clock that cannot be read, a save's intent is still appended: undated,
+/// marked as such, and its id is still its line's own hash. The clock is this
+/// thread's, so the append runs here, through the real sink, not a route.
+#[test]
+fn r3w_an_intent_on_an_unreadable_clock_is_kept_undated() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (log, posture) = posture(&dir);
+    let Audit::Required {
+        mut sink,
+        kind,
+        writer,
+    } = posture
+        .save_write(IntentKind::Save { fields: Vec::new() }, admin())
+        .expect("an audited posture")
+    else {
+        panic!("an audit log means a required audit");
+    };
+    let intent = Intent {
+        kind,
+        base: FileRevision::of(b"before"),
+        outside_change: false,
+        recovery_intent_id: None,
+        writer,
+    };
+    let id = {
+        let _clock = crate::clock::test_clock::before_epoch();
+        sink.append(&intent).expect("the append succeeds")
+    };
+    let record = only_record(&log);
+    let Some(at) = record.get("timestamp") else {
+        panic!("the intent has no timestamp member: {record}");
+    };
+    assert!(at.is_null(), "{record}");
+    assert_eq!(record["clock_invalid"], true, "{record}");
+    assert_eq!(record["entry_hash"], id.0.as_str(), "{record}");
+}
