@@ -457,13 +457,14 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         })
         .collect();
     let next_cursor = page.next.clone().map(|mut next| {
-        if sees_saves {
-            next.open = counts.open_ids();
-        } else {
+        next.open = counts.open_ids();
+        next.as_of = as_of.map(|t| t.to_rfc3339());
+        let token = cursor::encode(&next);
+        if !sees_saves {
+            next.open.clear();
             next.open_withheld = true;
         }
-        next.as_of = as_of.map(|t| t.to_rfc3339());
-        cursor::encode(&next)
+        token
     });
     Json(json!({
         // Which Access this page applied. Status's admin flag does not say so.
