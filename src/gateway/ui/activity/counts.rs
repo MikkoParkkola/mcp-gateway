@@ -123,6 +123,7 @@ pub(super) fn scan_window(
     };
     let (mut scanned, mut old_passes) = (0_u64, 0_u8);
     loop {
+        *joiner.borrow_mut() = Joiner::new(check);
         timed.set(false);
         fresh.set(false);
         let limits = Limits {
