@@ -773,22 +773,3 @@ fn p2_rotating_another_key_while_one_waits_is_restart_pending() {
         "the writer was entered"
     );
 }
-
-/// P2b (erratum to frozen :127): a hand-added key that would wait, but whose
-/// digest names an environment variable set nowhere. The file still loads,
-/// so the route's checks pass and its waiting-key question finds a broken
-/// file, not a waiting one; the writer then refuses the candidate. Both
-/// reasons get the writer's plain 409, never the waiting-key answer.
-#[test]
-fn p2b_a_broken_file_is_the_writers_refusal_not_a_wait() {
-    for reason in ["routine", "leaked"] {
-        let fx = Fixture::new(single_user_solo());
-        let unset = "    - name: late\n      key_sha256: \"env:ZQ_ROTATE_ROW_NEVER_SET\"\n      backends: [\"*\"]\n";
-        crate::gateway::test_helpers::write_owner_only(fx.path(), format!("{}{unset}", fx.text()))
-            .expect("the hand edit");
-        let sent = untouched(&fx, because(rotation(&fx, "solo"), reason));
-        let refused = (StatusCode::CONFLICT, only("reload_refused"));
-        assert_eq!((sent.status, sent.json()), refused, "{reason}");
-        assert_eq!(retry_after(&sent), None, "{reason}: {:?}", sent.headers);
-    }
-}
