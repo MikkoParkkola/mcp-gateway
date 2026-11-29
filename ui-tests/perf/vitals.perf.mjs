@@ -11,12 +11,14 @@
 // that, and so does anyone running it by hand. One worker keeps the phone
 // profile's CPU throttle off a core the rows would otherwise share. The suite
 // is not serial, so a failing row does not skip the others.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, tmpdir } from 'node:os';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, shellReady } from '../tests/shell.mjs';
+import {
+  LOADS, P50_NOTE, RESULTS, applyProfile, fast4gTransferMs, loadContextOptions, readRows, signedIn, signedOut, spread, writeRow,
+} from './profile.mjs';
 
-const RESULTS = fileURLToPath(new URL('../test-results/', import.meta.url));
 const PERF_DIR = `${RESULTS}perf/`;
 
 const LCP_BUDGET_MS = 2500;
@@ -27,8 +29,13 @@ const CLS_BUDGET = 0.1;
 // 44 ms or less. CLS blocks since the shell holds its layout from first paint:
 // Tools p75 desktop 0.0995 -> 0.0019 and phone 0.0453 -> 0.0209 (20 loads per row,
 // max before 0.1130 and 0.1151; CI measured desktop 0.1137 before), every row
-// now far under 0.1.
-const BLOCKING = { lcp: true, cls: true };
+// now far under 0.1. First paint never blocks on hosted runners: it is measured and warned;
+// a blocking first-paint gate needs a quiet fixed runner.
+const BLOCKING = { lcp: true, cls: true, fcp: false };
+
+// UI12.7's numbers, judged on the phone profile's median: a warning at 900 ms, the budget at 1000 ms.
+const FCP_WARN_MS = 900;
+const FCP_BUDGET_MS = 1000;
 
 /**
  * The budgets a row misses, as text, split by whether they block. A p75 at or
@@ -44,44 +51,49 @@ function misses(row, blocking = BLOCKING) {
   };
   check('lcp', row.lcp.p75, LCP_BUDGET_MS, ' ms');
   check('cls', row.cls.p75, CLS_BUDGET, '');
+  // First paint on its own branch, not check(): UI12.7 judges the MEDIAN of the phone profile's
+  // loads, not p75, and only the phone profile; a desktop row records it unjudged.
+  if (row.profile === 'phone') {
+    const side = blocking.fcp ? 'blocking' : 'reported';
+    const median = row.fcp?.p50;
+    if (!Number.isFinite(median)) found[side].push('fcp median was not measured');
+    else if (median >= FCP_BUDGET_MS) found[side].push(`fcp median ${median} ms is not under the ${FCP_BUDGET_MS} ms budget`);
+    else if (median >= FCP_WARN_MS) found[side].push(`fcp median ${median} ms is at or over the ${FCP_WARN_MS} ms warning`);
+  }
   return found;
 }
-const LOADS = Number(process.env.PERF_LOADS ?? 5);
-const SETTLE_MS = 1000;
 
-// Chrome for Testing 156.0.8078.4 (Playwright 1.64.1 browsers.json) is chromium
-// tag 156.0.8078.4, whose DEPS pins devtools-frontend
-// 2d671c506c4e5f8958b027e26047deb0acfbd7f9. Fast 4G is Fast4GConditions in
-// front_end/core/sdk/NetworkManager.ts at that commit:
-//   download 9 * 1000 * 1000 / 8 * .9   (9 Mbps, adjusted)
-//   upload   1.5 * 1000 * 1000 / 8 * .9 (1.5 Mbps, adjusted)
-//   latency  60 * 2.75                  (60 ms RTT, adjusted)
-// DevTools sends connectionType from the preset title "Fast 4G", which matches
-// the "4g" entry and becomes cellular4g.
-const FAST_4G = {
-  offline: false,
-  latency: 60 * 2.75,
-  downloadThroughput: 9 * 1000 * 1000 / 8 * 0.9,
-  uploadThroughput: 1.5 * 1000 * 1000 / 8 * 0.9,
-  connectionType: 'cellular4g',
-};
-
-// The same catalogue the Tools screen spec serves, so this row paints that
-// screen. Schemas stay in the payload because the page parses them on load.
-const SERVERS = ['alpha', 'bravo', 'charlie', 'delta'];
-const TOOLS = SERVERS.flatMap((server) => Array.from({ length: 10 }, (_, i) => ({
-  name: `${String.fromCharCode(106 - i)}_${server}_tool`,
-  server,
-  description: `Does thing ${i} on ${server}`,
-  schema: { type: 'object', properties: Object.fromEntries(Array.from({ length: 120 }, (_, k) => [`field_${k}`, { type: 'string', description: `Field number ${k}` }])) },
-  class: i % 2 ? 'write' : 'read',
-  class_source: i % 3 ? 'inferred' : 'declared',
-})));
-
-/** Fast 4G transfer time in ms: the preset's latency plus the body at its download rate. */
-function fast4gTransferMs(bytes) {
-  return FAST_4G.latency + (bytes / FAST_4G.downloadThroughput) * 1000;
+/**
+ * The first-contentful-paint time among paint entries, or null. By name: the 'paint' type also
+ * emits first-paint, an earlier metric. Self-contained, because measure() embeds its source in
+ * the page, so the function a row tests is the one the page runs.
+ */
+function pickFcp(entries) {
+  const entry = entries.find((e) => e.name === 'first-contentful-paint');
+  return entry ? entry.startTime : null;
 }
+
+/** A row's first-paint figures: only finite values are ranked (spread() would sort a null as 0); loads counts them. */
+function fcpSpread(values) {
+  return spread(values.filter((v) => Number.isFinite(v)));
+}
+
+/** One warning annotation line per reported first-paint miss; the step still passes. */
+function fcpWarnings(page, profile, reported) {
+  return reported.filter((text) => text.startsWith('fcp ')).map((text) => `::warning title=First paint::${page} ${profile}: ${text}`);
+}
+
+/** The VM that measured, so a slow VM can be told apart from a slow page (context, not proof). */
+function hostEntry() {
+  const all = cpus();
+  return { cpuModel: all[0]?.model ?? '', cores: all.length };
+}
+
+/** The file the CI step prints: the rows by page and profile, the measuring host (HOSTED.3) and the p50 note. */
+function vitalsSummary(rows) {
+  return { ...foldSummary(rows), host: hostEntry(), p50: P50_NOTE };
+}
+const SETTLE_MS = 1000;
 
 // A body of this size, served by the fixture server as image/png. That type is
 // under compression.json's never-gzip prefixes, so the bytes on the wire are
@@ -89,70 +101,19 @@ function fast4gTransferMs(bytes) {
 // describe a transfer that never happened.
 const PROBE_BYTES = 200_000;
 
-// Rank in the sorted list. p75 is index ceil(0.75 * n) - 1. p50 is index ceil(0.5 * n) - 1.
-function rank(sorted, fraction) {
-  return sorted[Math.ceil(fraction * sorted.length) - 1];
-}
-
-function spread(values) {
-  if (values.length === 0) return { loads: 0, p50: null, p75: null, max: null };
-  const sorted = [...values].sort((a, b) => a - b);
-  return { loads: sorted.length, p50: rank(sorted, 0.5), p75: rank(sorted, 0.75), max: sorted.at(-1) };
-}
-
-/**
- * Viewport for a cold context. Phone also sets the scale and the mobile flag
- * here: Playwright reapplies the context's device metrics on navigation, which
- * would otherwise put the scale back to 1 over a CDP override.
- */
-function loadContextOptions(profile) {
-  const baseURL = test.info().project.use.baseURL;
-  if (profile === 'phone') {
-    return {
-      baseURL,
-      viewport: { width: 412, height: 823 },
-      deviceScaleFactor: 1.75,
-      isMobile: true,
-    };
-  }
-  return { baseURL, viewport: { width: 1440, height: 900 } };
-}
-
-/**
- * Phone throttles CPU and the network and emulates a phone viewport. Desktop
- * only sets the viewport: a fresh page has no throttle, and clearing one that
- * was never set would look like the two profiles share a session.
- * The CDP session is returned because dropping it can drop the emulation
- * before the navigation finishes.
- */
-async function applyProfile(page, profile) {
-  if (profile === 'desktop') {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    return null;
-  }
-  const client = await page.context().newCDPSession(page);
-  await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await client.send('Network.emulateNetworkConditions', FAST_4G);
-  // setViewportSize has no scale and no mobile flag. The phone profile needs both.
-  await client.send('Emulation.setDeviceMetricsOverride', {
-    width: 412,
-    height: 823,
-    deviceScaleFactor: 1.75,
-    mobile: true,
-  });
-  return client;
-}
-
 /**
  * Record LCP and CLS before any paint, then read them after `ready` and a settle.
  * CLS is the largest session window: shifts without recent input, grouped so a
  * window ends after a 1 s gap from the previous shift or at 5 s from its first.
- * The lifetime sum is not the metric. A missing LCP entry is a failed load.
+ * The lifetime sum is not the metric. A missing LCP entry is a failed load. First paint is
+ * recorded beside them; a load with none records null and is NOT a failed load.
+ * `prelude` is test-only (row R6): source placed first inside the same, single init script, so it
+ * runs before the observers without relying on the order of separate init scripts.
  */
-async function measure(page, url, profile, ready) {
-  const session = await applyProfile(page, profile);
-  await page.addInitScript(() => {
-    const vitals = { lcp: null, cls: 0 };
+// The page side of measure(), embedded as source in its one init script (so it gets pickFcp as an argument).
+// Its body keeps the indent it had as an inline init-script arrow.
+function installVitals(pickFcp) {
+    const vitals = { lcp: null, cls: 0, fcp: null };
     window.__vitals = vitals;
     // The last entry is the largest paint so far; later entries replace it.
     new PerformanceObserver((list) => {
@@ -182,7 +143,19 @@ async function measure(page, url, profile, ready) {
         if (sessionValue > vitals.cls) vitals.cls = sessionValue;
       }
     }).observe({ type: 'layout-shift', buffered: true });
-  });
+    // First paint: the first-contentful-paint entry, picked by name; first-paint is never taken.
+    // A browser without paint timing has no first paint to record: fcp stays null and the load
+    // still counts. No try/catch: where 'paint' is listed, a throw is a real fault and must surface.
+    if (!PerformanceObserver.supportedEntryTypes?.includes('paint')) return;
+    new PerformanceObserver((list) => {
+      const at = pickFcp(list.getEntries());
+      if (at !== null && vitals.fcp === null) vitals.fcp = at;
+    }).observe({ type: 'paint', buffered: true });
+}
+
+async function measure(page, url, profile, ready, { prelude = '' } = {}) {
+  const session = await applyProfile(page, profile);
+  await page.addInitScript(`${prelude}\n(${installVitals})(${pickFcp});`);
   // Commit, not load: the status answer can hide the document before load,
   // and ready() has to observe the row's own condition.
   await page.goto(url, { waitUntil: 'commit' });
@@ -192,44 +165,7 @@ async function measure(page, url, profile, ready) {
   if (!vitals) throw new Error('the vitals observer did not run');
   if (vitals.lcp === null) throw new Error('no largest-contentful-paint entry');
   void session;
-  return { lcp: vitals.lcp, cls: vitals.cls };
-}
-
-/**
- * page.route fulfill answers from this process (Fetch.fulfillRequest) and never
- * enters Chrome's network throttler, so Network.emulateNetworkConditions does
- * not slow these bodies. The fixture server answers GET /ui/api/<path> from
- * fixtures/api/<path>.json. status.json is the signed-in answer, and there is
- * no signed-out status and no tools catalogue, so the phone profile waits the
- * Fast 4G transfer time before fulfilling.
- */
-async function fulfillApi(route, profile, payload) {
-  const body = JSON.stringify(payload);
-  if (profile === 'phone') {
-    await new Promise((resolve) => setTimeout(resolve, fast4gTransferMs(Buffer.byteLength(body))));
-  }
-  await route.fulfill({ contentType: 'application/json', body });
-}
-
-/** Signed out, no key: the sign-in spec's status answer when the bearer is absent. */
-async function signedOut(page, { profile = 'desktop' } = {}) {
-  await page.route('**/ui/api/status', (route) => fulfillApi(route, profile, {
-    version: '4.0.0', auth: { enabled: true, signed_in: false, admin: false },
-  }));
-}
-
-/** Signed in the way the screen specs are: an admin status, plus that screen's own answers. */
-async function signedIn(page, id, { holdMs = 0, profile = 'desktop' } = {}) {
-  await page.route('**/ui/api/status', (route) => fulfillApi(route, profile, {
-    auth: { enabled: true, signed_in: true, admin: true },
-  }));
-  if (id === 'tools') {
-    await page.route('**/ui/api/tools**', async (route) => {
-      // Held in this process, so the phone's CPU throttle does not stretch the wait.
-      if (holdMs) await new Promise((resolve) => setTimeout(resolve, holdMs));
-      await fulfillApi(route, profile, { tools: TOOLS, total: TOOLS.length });
-    });
-  }
+  return { lcp: vitals.lcp, cls: vitals.cls, fcp: vitals.fcp };
 }
 
 /** Sign-in is ready when its form is on screen. The content under it stays hidden. */
@@ -263,11 +199,6 @@ const ROWS = [
 // Default, not serial: one row failing must leave the others running. One
 // worker is `--workers=1` on the command line (see the top of this file).
 test.describe.configure({ mode: 'default', timeout: 180_000 });
-
-function writeRow(result) {
-  mkdirSync(PERF_DIR, { recursive: true });
-  writeFileSync(`${PERF_DIR}${result.page}-${result.profile}.json`, `${JSON.stringify(result)}\n`);
-}
 
 for (const row of ROWS) {
   for (const profile of ['phone', 'desktop']) {
@@ -314,6 +245,7 @@ for (const row of ROWS) {
       }
       const lcp = spread(readings.map((r) => r.lcp));
       const cls = spread(readings.map((r) => r.cls));
+      const fcp = fcpSpread(readings.map((r) => r.fcp));
       const result = {
         page: row.page,
         profile,
@@ -323,13 +255,16 @@ for (const row of ROWS) {
         retried,
         lcp: { ...lcp, budget: LCP_BUDGET_MS, blocks: BLOCKING.lcp },
         cls: { ...cls, budget: CLS_BUDGET, blocks: BLOCKING.cls },
+        fcp: { ...fcp, blocks: BLOCKING.fcp },
       };
       const missed = misses(result);
       result.blocking = missed.blocking;
       result.reported = missed.reported;
       // On disk before the assertions, so a miss or a partial run still reaches the summary.
-      writeRow(result);
-      console.log(JSON.stringify({ page: row.page, profile, loadsAttempted, loadsMeasured, errors, retried, lcp, cls, blocking: missed.blocking, reported: missed.reported }));
+      writeRow(PERF_DIR, result);
+      console.log(JSON.stringify({ page: row.page, profile, loadsAttempted, loadsMeasured, errors, retried, lcp, cls, fcp, blocking: missed.blocking, reported: missed.reported }));
+      // A warning annotation on the run for each reported first-paint miss; it never fails the row.
+      for (const line of fcpWarnings(row.page, profile, missed.reported)) console.log(line);
       // A load that failed twice fails the row: a budget judged on fewer loads than asked is not judged.
       if (errors.length) throw new Error(errors.join('\n'));
       expect(missed.blocking, 'a blocking budget missed').toEqual([]);
@@ -423,8 +358,8 @@ test('the gate: a blocking budget missed fails the row, a reported one does not'
   // Both sides of each budget: at the budget is a miss, just under is not.
   expect(misses(row(2500, 0.05))).toEqual({ blocking: ['lcp p75 2500 ms is not under 2500 ms'], reported: [] });
   expect(misses(row(2499, 0.05))).toEqual({ blocking: [], reported: [] });
-  // Both budgets block: CLS over its budget fails the row.
-  expect(BLOCKING).toEqual({ lcp: true, cls: true });
+  // Both budgets block: CLS over its budget fails the row. First paint never blocks (R4: the only full-map equality).
+  expect(BLOCKING).toEqual({ lcp: true, cls: true, fcp: false });
   expect(misses(row(900, 0.1137))).toEqual({ blocking: ['cls p75 0.1137 is not under 0.1'], reported: [] });
   expect(misses(row(900, 0.0999))).toEqual({ blocking: [], reported: [] });
   // The flag decides, not the number: the same reading is only reported when CLS does not block.
@@ -432,6 +367,219 @@ test('the gate: a blocking budget missed fails the row, a reported one does not'
   // A p75 that was never measured is a miss on its side: a blocking gate never passes on a missing number.
   expect(misses(row(null, null))).toEqual({ blocking: ['lcp p75 was not measured', 'cls p75 was not measured'], reported: [] });
   expect(misses(row(Number.NaN, 0.05)).blocking).toEqual(['lcp p75 was not measured']);
+});
+
+// First paint (design-b): measured, judged on the phone median against 900 ms and 1000 ms, never blocking.
+const fcpRow = (profile, fcp) => ({ profile, lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp });
+const FCP_WARN = (ms) => `fcp median ${ms} ms is at or over the 900 ms warning`;
+const FCP_BUDGET = (ms) => `fcp median ${ms} ms is not under the 1000 ms budget`;
+
+test('R1 first paint on phone: the median against 900 ms and 1000 ms, reported only', () => {
+  // p50 and p75 on opposite sides of a threshold in the first and third cases, so a p75 judgement fails this row.
+  expect(misses(fcpRow('phone', { p50: 899, p75: 950 }))).toEqual({ blocking: [], reported: [] });
+  expect(misses(fcpRow('phone', { p50: 900, p75: 900 }))).toEqual({ blocking: [], reported: [FCP_WARN(900)] });
+  expect(misses(fcpRow('phone', { p50: 999, p75: 1050 }))).toEqual({ blocking: [], reported: [FCP_WARN(999)] });
+  expect(misses(fcpRow('phone', { p50: 1000, p75: 1000 }))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+  // The flag decides the side, as for CLS: a misses() that always reports first paint fails here (grok code IMP 1).
+  expect(misses(fcpRow('phone', { p50: 1000, p75: 1000 }), { lcp: true, cls: true, fcp: true })).toEqual({ blocking: [FCP_BUDGET(1000)], reported: [] });
+});
+
+test('R2 first paint on phone: no figure is reported as not measured, never blocking', () => {
+  expect(misses(fcpRow('phone', { p50: null, p75: null }))).toEqual({ blocking: [], reported: ['fcp median was not measured'] });
+});
+
+test('R3 first paint on desktop: recorded, never judged', () => {
+  expect(misses(fcpRow('desktop', { p50: 5000, p75: 5000 }))).toEqual({ blocking: [], reported: [] });
+  expect(misses(fcpRow('desktop', { p50: null, p75: null }))).toEqual({ blocking: [], reported: [] });
+});
+
+test('R5 a reported first-paint miss is one warning annotation line; other misses make none', () => {
+  expect(typeof fcpWarnings, 'fcpWarnings exists').toBe('function');
+  expect(fcpWarnings('tools', 'phone', [FCP_BUDGET(1000)])).toEqual([`::warning title=First paint::tools phone: ${FCP_BUDGET(1000)}`]);
+  // Each first-paint sentence makes its line, not only the budget one (grok code IMP 3).
+  expect(fcpWarnings('tools', 'phone', [FCP_WARN(950)])).toEqual([`::warning title=First paint::tools phone: ${FCP_WARN(950)}`]);
+  expect(fcpWarnings('tools', 'phone', ['fcp median was not measured'])).toEqual(['::warning title=First paint::tools phone: fcp median was not measured']);
+  expect(fcpWarnings('tools', 'phone', [])).toEqual([]);
+  expect(fcpWarnings('tools', 'phone', ['lcp p75 2600 ms is not under 2500 ms', 'cls p75 0.2 is not under 0.1'])).toEqual([]);
+});
+
+test('R8 a null first paint is counted, never ranked: 19 figures of 1200 give a 1200 median', () => {
+  expect(typeof fcpSpread, 'fcpSpread exists').toBe('function');
+  const fcp = fcpSpread([null, ...Array(19).fill(1200)]);
+  expect(fcp).toEqual({ loads: 19, p50: 1200, p75: 1200, max: 1200 });
+  expect(misses(fcpRow('phone', fcp))).toEqual({ blocking: [], reported: [FCP_BUDGET(1200)] });
+});
+
+test('R9 pickFcp takes first-contentful-paint by name, never first-paint', () => {
+  expect(typeof pickFcp, 'pickFcp exists').toBe('function');
+  expect(pickFcp([{ name: 'first-paint', startTime: 100 }, { name: 'first-contentful-paint', startTime: 400 }])).toBe(400);
+  expect(pickFcp([{ name: 'first-paint', startTime: 100 }])).toBe(null);
+  expect(pickFcp([])).toBe(null);
+});
+
+// G1: p50 is the true median for every metric (profile.mjs spread()).
+test('R1b an even count takes the mean of the two middle readings: ten 899 and ten 1101 give 1000', () => {
+  const values = [...Array(10).fill(899), ...Array(10).fill(1101)];
+  const fcp = fcpSpread(values);
+  expect([fcp.loads, fcp.p50, fcp.p75, fcp.max]).toEqual([20, 1000, 1101, 1101]);
+  expect(misses(fcpRow('phone', fcp))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+  // Two middle readings that average to n + 0.5: a mean that floors or truncates fails here (grok code IMP 2).
+  const half = fcpSpread([...Array(10).fill(899), ...Array(10).fill(1102)]);
+  expect(half.p50).toBe(1000.5);
+  expect(misses(fcpRow('phone', half)).reported).toEqual([FCP_BUDGET(1000.5)]);
+});
+
+test('G1 odd counts take the middle reading, and p75 does not move with the median', () => {
+  const odd3 = spread([3, 1, 2]);
+  const odd5 = spread([5, 1, 4, 2, 3]);
+  expect([odd3.p50, odd3.p75]).toEqual([2, 3]);
+  expect([odd5.p50, odd5.p75]).toEqual([3, 4]);
+});
+
+test('R6 a phone load with no paint entry records fcp null, adds no error, and the row stays green', async ({ page }) => {
+  // The test-only prelude runs first inside measure()'s one init script (G2). It makes the page a browser
+  // without paint timing (D2): 'paint' leaves supportedEntryTypes and observing it throws. The shell
+  // handles that state through its own fallback; a silent no-op would also stall the shell's paint wait.
+  // The paint timeline itself stays intact: this injects a fault into the observer API only.
+  const prelude = `{ const listed = PerformanceObserver.supportedEntryTypes.filter((t) => t !== 'paint');
+    Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get: () => listed, configurable: true });
+    const observe = PerformanceObserver.prototype.observe;
+    PerformanceObserver.prototype.observe = function (options) {
+      if (options && options.type === 'paint') throw new TypeError('paint timing is not supported');
+      return observe.call(this, options);
+    }; }`;
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await signedOut(page, { profile: 'phone' });
+  const reading = await measure(page, '/ui/overview/status', 'phone', readySignIn, { prelude });
+  // The premise first (both halves), then the page errors: a broken fixture fails here, not further on.
+  const state = await page.evaluate(() => {
+    let throws = false;
+    try { new PerformanceObserver(() => {}).observe({ type: 'paint' }); } catch { throws = true; }
+    // The timeline keeps its entry: the fault is in the observer API only (D2.2; grok code IMP 4).
+    const entry = performance.getEntriesByName('first-contentful-paint').length > 0;
+    return { listed: PerformanceObserver.supportedEntryTypes.includes('paint'), throws, entry };
+  });
+  expect(state, 'premise: the page has no paint timing').toEqual({ listed: false, throws: true, entry: true });
+  expect(pageErrors, 'no uncaught page error').toEqual([]);
+  expect(Object.keys(reading).sort(), 'a reading carries fcp').toEqual(['cls', 'fcp', 'lcp']);
+  expect(reading.fcp).toBe(null);
+  const missed = misses({ profile: 'phone', lcp: { p75: reading.lcp }, cls: { p75: reading.cls }, fcp: fcpSpread([reading.fcp]) });
+  expect(missed.blocking).toEqual([]);
+  expect(missed.reported).toContain('fcp median was not measured');
+});
+
+test('R7 the summary carries fcp per row and the measuring host', () => {
+  expect(typeof hostEntry, 'hostEntry exists').toBe('function');
+  const host = hostEntry();
+  expect(Object.keys(host).sort()).toEqual(['cores', 'cpuModel']);
+  expect(host.cpuModel.length).toBeGreaterThan(0);
+  expect(host.cores).toBeGreaterThanOrEqual(1);
+  const fcp = { loads: 19, p50: 1200, p75: 1200, max: 1200, blocks: false };
+  const folded = vitalsSummary([{ page: 'tools', profile: 'phone', loadsAttempted: 20, loadsMeasured: 20, errors: [], lcp: { p75: 900 }, cls: { p75: 0.01 }, fcp }]);
+  expect(folded.tools.phone.fcp).toEqual(fcp);
+  // The file the step prints carries the host and the p50 note, not only the helpers that make them.
+  expect(Object.keys(folded).sort()).toEqual(['host', 'p50', 'tools']);
+  expect(Object.keys(folded.host).sort()).toEqual(['cores', 'cpuModel']);
+  expect(folded.p50).toMatch(/^p50 is the true median for every metric: .* the mean of the two middle readings/);
+});
+
+test('R11 measure() fcp is the page\'s own first-contentful-paint, in every load', async ({ browser }) => {
+  let entries = 0;
+  for (let i = 0; i < 3; i++) {
+    const context = await browser.newContext(loadContextOptions('phone'));
+    try {
+      const page = await context.newPage();
+      await signedOut(page, { profile: 'phone' });
+      const reading = await measure(page, '/ui/overview/status', 'phone', readySignIn);
+      // Read on the same page measure() used, before this load's context closes.
+      const own = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null);
+      expect(Object.keys(reading), 'a reading carries fcp').toContain('fcp');
+      expect(reading.fcp).toBe(own);
+      if (own !== null) entries += 1;
+    } finally {
+      await context.close();
+    }
+  }
+  if (entries === 0) console.log('::warning title=First paint::R11 measured no first paint');
+});
+
+test('the moved profile helpers send, write and fold exactly what they did before the move', async () => {
+  // Fixed inputs; every expected value is a literal taken from the pre-move code.
+  const sent = [];
+  const viewports = [];
+  const fakePage = {
+    setViewportSize: async (size) => viewports.push(size),
+    context: () => ({ newCDPSession: async () => ({ send: async (method, params) => sent.push([method, params]) }) }),
+  };
+  expect(await applyProfile(fakePage, 'desktop')).toBe(null);
+  expect(viewports).toEqual([{ width: 1440, height: 900 }]);
+  expect(sent).toEqual([]);
+  expect(await applyProfile(fakePage, 'phone')).not.toBe(null);
+  expect(sent).toEqual([
+    ['Emulation.setCPUThrottlingRate', { rate: 4 }],
+    ['Network.emulateNetworkConditions', {
+      offline: false, latency: 165, downloadThroughput: 1012500, uploadThroughput: 168750, connectionType: 'cellular4g',
+    }],
+    ['Emulation.setDeviceMetricsOverride', { width: 412, height: 823, deviceScaleFactor: 1.75, mobile: true }],
+  ]);
+  const dir = `${mkdtempSync(`${tmpdir()}/perf-move-`)}/`;
+  const row = (page, profile, loadsMeasured) => ({
+    page, profile, loadsAttempted: 2, loadsMeasured, errors: loadsMeasured === 2 ? [] : ['no largest-contentful-paint entry'],
+    retried: [], lcp: { loads: loadsMeasured, p50: 900, p75: 950, max: 990, budget: 2500, blocks: true },
+    cls: { loads: loadsMeasured, p50: 0, p75: 0.01, max: 0.02, budget: 0.1, blocks: true }, blocking: [], reported: [],
+  });
+  writeRow(dir, row('tools', 'phone', 1));
+  writeRow(dir, row('gateway', 'desktop', 2));
+  expect(readFileSync(`${dir}tools-phone.json`, 'utf8')).toBe('{"page":"tools","profile":"phone","loadsAttempted":2,"loadsMeasured":1,"errors":["no largest-contentful-paint entry"],"retried":[],"lcp":{"loads":1,"p50":900,"p75":950,"max":990,"budget":2500,"blocks":true},"cls":{"loads":1,"p50":0,"p75":0.01,"max":0.02,"budget":0.1,"blocks":true},"blocking":[],"reported":[]}\n');
+  expect(foldSummary(readRows(dir))).toEqual({
+    gateway: { desktop: {
+      lcp: { loads: 2, p50: 900, p75: 950, max: 990, budget: 2500, blocks: true },
+      cls: { loads: 2, p50: 0, p75: 0.01, max: 0.02, budget: 0.1, blocks: true },
+      loadsAttempted: 2, loadsMeasured: 2, errors: [], blocking: [], reported: [], retried: [], incomplete: false,
+    } },
+    tools: { phone: {
+      lcp: { loads: 1, p50: 900, p75: 950, max: 990, budget: 2500, blocks: true },
+      cls: { loads: 1, p50: 0, p75: 0.01, max: 0.02, budget: 0.1, blocks: true },
+      loadsAttempted: 2, loadsMeasured: 1, errors: ['no largest-contentful-paint entry'], blocking: [], reported: [],
+      retried: [], incomplete: true,
+    } },
+  });
+  // What the rows report: p50 the true median (an even count takes the mean of the two middle readings), p75 index ceil(0.75n)-1.
+  expect(spread([5, 1, 4, 2, 3])).toEqual({ loads: 5, p50: 3, p75: 4, max: 5 });
+  expect(spread([])).toEqual({ loads: 0, p50: null, p75: null, max: null });
+  // A folder given without its trailing slash still gets the row file inside it.
+  const bare = mkdtempSync(`${tmpdir()}/perf-move-bare-`);
+  writeRow(bare, row('tools', 'phone', 1));
+  expect(readRows(bare).map((r) => `${r.page}-${r.profile}`)).toEqual(['tools-phone']);
+  // The cold-context options, as the pre-move code built them.
+  const baseURL = test.info().project.use.baseURL;
+  expect(loadContextOptions('desktop')).toEqual({ baseURL, viewport: { width: 1440, height: 900 } });
+  expect(loadContextOptions('phone')).toEqual({ baseURL, viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75, isMobile: true });
+  // The fixture answers signedOut and signedIn route, and what each fulfills, as the pre-move code sent them.
+  const routed = [];
+  const routes = { route: async (pattern, handler) => routed.push({ pattern, handler }) };
+  const answer = async (i) => {
+    let got = null;
+    await routed[i].handler({ fulfill: async (reply) => { got = reply; } });
+    return got;
+  };
+  await signedOut(routes);
+  await signedIn(routes, 'tools');
+  await signedIn(routes, 'overview');
+  expect(routed.map((r) => r.pattern)).toEqual(['**/ui/api/status', '**/ui/api/status', '**/ui/api/tools**', '**/ui/api/status']);
+  expect(await answer(0)).toEqual({ contentType: 'application/json', body: '{"version":"4.0.0","auth":{"enabled":true,"signed_in":false,"admin":false}}' });
+  expect(await answer(1)).toEqual({ contentType: 'application/json', body: '{"auth":{"enabled":true,"signed_in":true,"admin":true}}' });
+  const tools = JSON.parse((await answer(2)).body);
+  expect([tools.total, tools.tools.length, tools.tools[0].name, tools.tools.at(-1).name]).toEqual([40, 40, 'j_alpha_tool', 'a_delta_tool']);
+  expect(Object.keys(tools.tools[0].schema.properties)).toHaveLength(120);
+  // On phone the answer waits its Fast 4G transfer time first.
+  const slow = [];
+  await signedOut({ route: async (pattern, handler) => slow.push(handler) }, { profile: 'phone' });
+  const started = Date.now();
+  await slow[0]({ fulfill: async () => {} });
+  const body = '{"version":"4.0.0","auth":{"enabled":true,"signed_in":false,"admin":false}}';
+  expect(Date.now() - started).toBeGreaterThanOrEqual(Math.floor(fast4gTransferMs(Buffer.byteLength(body))));
 });
 
 test('tools status held 3s reports lcp over 2500', async ({ page }) => {
@@ -483,24 +631,16 @@ test('a block inserted above the sign-in reports cls over 0.1', async ({ browser
   }
 });
 
-test.afterAll(() => {
-  // Playwright empties test-results at the start of a run, so a file here was
-  // written by this run. A worker restart keeps the files; an in-memory list
-  // would not. Each file is one (page, profile) row.
+/** The run's rows, folded by page then profile into the summary the CI step prints. */
+function foldSummary(rows) {
   const summary = {};
-  let names = [];
-  try {
-    names = readdirSync(PERF_DIR).filter((name) => name.endsWith('.json'));
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-  }
-  for (const name of names.sort()) {
-    const row = JSON.parse(readFileSync(`${PERF_DIR}${name}`, 'utf8'));
+  for (const row of rows) {
     summary[row.page] ??= {};
     const errors = row.errors ?? [];
     summary[row.page][row.profile] = {
       lcp: row.lcp,
       cls: row.cls,
+      fcp: row.fcp,
       loadsAttempted: row.loadsAttempted,
       loadsMeasured: row.loadsMeasured,
       errors,
@@ -511,6 +651,12 @@ test.afterAll(() => {
       incomplete: row.loadsMeasured !== row.loadsAttempted || errors.length > 0,
     };
   }
+  return summary;
+}
+
+test.afterAll(() => {
+  // Each row file is one (page, profile) row this run wrote (profile.mjs readRows).
+  const summary = vitalsSummary(readRows(PERF_DIR));
   const path = `${RESULTS}perf-summary.json`;
   mkdirSync(RESULTS, { recursive: true });
   const text = JSON.stringify(summary, null, 2);
