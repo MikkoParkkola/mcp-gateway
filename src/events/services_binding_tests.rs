@@ -44,7 +44,7 @@ async fn a_subscription_stored_without_its_secret_is_refused() {
 }
 
 /// A subscription row as stored for `api_key`; every other field is fixed.
-fn stored(api_key: serde_json::Value) -> Subscription {
+fn stored(api_key: &serde_json::Value) -> Subscription {
     let row = serde_json::json!({
         "v": 1, "id": "s", "principal": "p",
         "api_key": api_key,
@@ -72,7 +72,7 @@ async fn a_rotation_to_a_digest_sharing_the_old_prefix_still_ends_the_holder() {
         key_sha256: Some(format!("sha256:{hex}")),
         ..key("alice", "unused", None)
     };
-    let sub = stored(serde_json::json!({
+    let sub = stored(&serde_json::json!({
             "name": "alice",
             "principal": prefix,
             "digest_tag": crate::gateway::auth::digest_tag_of(&digest(&old)),
@@ -153,7 +153,7 @@ async fn e5_a_subscription_held_with_the_old_secret_follows_the_rotation() {
     const AT: u64 = 1_793_880_000;
     const GRACE: u64 = 15 * 60;
     let held = presented("alice", "s1");
-    let sub = stored(serde_json::json!({
+    let sub = stored(&serde_json::json!({
         "name": held.name,
         "principal": held.principal,
         "digest_tag": held.digest_tag,

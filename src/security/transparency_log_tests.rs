@@ -636,6 +636,9 @@ fn flagged_log() -> (TempLog, Arc<TransparencyLogConfig>) {
     (tmp, cfg)
 }
 
+/// One way to edit a flagged record's `who`, as a tamper row applies it.
+type Tamper = fn(&mut serde_json::Value);
+
 /// W4 (ROTATE.2), a guard row: the old-secret flag is covered by the record's
 /// hash and signature. Turning it off, dropping it, or dropping it and
 /// recomputing the hash without the signing key each fails the signed
@@ -648,7 +651,7 @@ fn w4_the_old_secret_flag_cannot_be_edited_out() {
         verify_log_signed(tmp.path(), &cfg).unwrap().ok,
         "control: the intact log verifies"
     );
-    let tampers: [(&str, fn(&mut serde_json::Value)); 3] = [
+    let tampers: [(&str, Tamper); 3] = [
         ("turned off", |who| who["previous_secret"] = false.into()),
         ("dropped", |who| {
             who.as_object_mut().unwrap().remove("previous_secret");

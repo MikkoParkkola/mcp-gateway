@@ -47,7 +47,13 @@ pub(super) struct InjectWriter(
 /// request made.
 #[cfg(test)]
 #[derive(Clone)]
-pub(super) struct OnGenerate(pub(super) Arc<dyn Fn() + Send + Sync>);
+pub(super) struct OnGenerate(
+    #[expect(
+        dead_code,
+        reason = "read by the rotate route, which this stub base does not have yet"
+    )]
+    pub(super) Arc<dyn Fn() + Send + Sync>,
+);
 
 pub(super) fn fixed(status: StatusCode, message: &'static str) -> Response {
     flat_error(status, message).into_response()
