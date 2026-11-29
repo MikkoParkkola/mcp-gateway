@@ -20,8 +20,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, PAGES, shellReady, withFixturePages } from '../tests/shell.mjs';
-import { LOADS, RESULTS, applyProfile, fulfillApi, loadContextOptions, readRows, spread, writeRow } from './profile.mjs';
-import { P50_NOTE } from './profile.mjs';
+import { LOADS, P50_NOTE, RESULTS, applyProfile, fulfillApi, loadContextOptions, readRows, spread, writeRow } from './profile.mjs';
 
 const DIR = `${RESULTS}perf/interaction/`;
 const SHELL_DIR = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));

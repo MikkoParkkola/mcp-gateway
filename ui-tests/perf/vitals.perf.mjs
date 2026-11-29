@@ -13,11 +13,10 @@
 // is not serial, so a failing row does not skip the others.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
-import { P50_NOTE } from './profile.mjs';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, shellReady } from '../tests/shell.mjs';
 import {
-  LOADS, RESULTS, applyProfile, fast4gTransferMs, loadContextOptions, readRows, signedIn, signedOut, spread, writeRow,
+  LOADS, P50_NOTE, RESULTS, applyProfile, fast4gTransferMs, loadContextOptions, readRows, signedIn, signedOut, spread, writeRow,
 } from './profile.mjs';
 
 const PERF_DIR = `${RESULTS}perf/`;
@@ -381,6 +380,8 @@ test('R1 first paint on phone: the median against 900 ms and 1000 ms, reported o
   expect(misses(fcpRow('phone', { p50: 900, p75: 900 }))).toEqual({ blocking: [], reported: [FCP_WARN(900)] });
   expect(misses(fcpRow('phone', { p50: 999, p75: 1050 }))).toEqual({ blocking: [], reported: [FCP_WARN(999)] });
   expect(misses(fcpRow('phone', { p50: 1000, p75: 1000 }))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+  // The flag decides the side, as for CLS: a misses() that always reports first paint fails here (grok code IMP 1).
+  expect(misses(fcpRow('phone', { p50: 1000, p75: 1000 }), { lcp: true, cls: true, fcp: true })).toEqual({ blocking: [FCP_BUDGET(1000)], reported: [] });
 });
 
 test('R2 first paint on phone: no figure is reported as not measured, never blocking', () => {
@@ -395,6 +396,9 @@ test('R3 first paint on desktop: recorded, never judged', () => {
 test('R5 a reported first-paint miss is one warning annotation line; other misses make none', () => {
   expect(typeof fcpWarnings, 'fcpWarnings exists').toBe('function');
   expect(fcpWarnings('tools', 'phone', [FCP_BUDGET(1000)])).toEqual([`::warning title=First paint::tools phone: ${FCP_BUDGET(1000)}`]);
+  // Each first-paint sentence makes its line, not only the budget one (grok code IMP 3).
+  expect(fcpWarnings('tools', 'phone', [FCP_WARN(950)])).toEqual([`::warning title=First paint::tools phone: ${FCP_WARN(950)}`]);
+  expect(fcpWarnings('tools', 'phone', ['fcp median was not measured'])).toEqual(['::warning title=First paint::tools phone: fcp median was not measured']);
   expect(fcpWarnings('tools', 'phone', [])).toEqual([]);
   expect(fcpWarnings('tools', 'phone', ['lcp p75 2600 ms is not under 2500 ms', 'cls p75 0.2 is not under 0.1'])).toEqual([]);
 });
@@ -419,6 +423,10 @@ test('R1b an even count takes the mean of the two middle readings: ten 899 and t
   const fcp = fcpSpread(values);
   expect([fcp.loads, fcp.p50, fcp.p75, fcp.max]).toEqual([20, 1000, 1101, 1101]);
   expect(misses(fcpRow('phone', fcp))).toEqual({ blocking: [], reported: [FCP_BUDGET(1000)] });
+  // Two middle readings that average to n + 0.5: a mean that floors or truncates fails here (grok code IMP 2).
+  const half = fcpSpread([...Array(10).fill(899), ...Array(10).fill(1102)]);
+  expect(half.p50).toBe(1000.5);
+  expect(misses(fcpRow('phone', half)).reported).toEqual([FCP_BUDGET(1000.5)]);
 });
 
 test('G1 odd counts take the middle reading, and p75 does not move with the median', () => {
@@ -448,9 +456,11 @@ test('R6 a phone load with no paint entry records fcp null, adds no error, and t
   const state = await page.evaluate(() => {
     let throws = false;
     try { new PerformanceObserver(() => {}).observe({ type: 'paint' }); } catch { throws = true; }
-    return { listed: PerformanceObserver.supportedEntryTypes.includes('paint'), throws };
+    // The timeline keeps its entry: the fault is in the observer API only (D2.2; grok code IMP 4).
+    const entry = performance.getEntriesByName('first-contentful-paint').length > 0;
+    return { listed: PerformanceObserver.supportedEntryTypes.includes('paint'), throws, entry };
   });
-  expect(state, 'premise: the page has no paint timing').toEqual({ listed: false, throws: true });
+  expect(state, 'premise: the page has no paint timing').toEqual({ listed: false, throws: true, entry: true });
   expect(pageErrors, 'no uncaught page error').toEqual([]);
   expect(Object.keys(reading).sort(), 'a reading carries fcp').toEqual(['cls', 'fcp', 'lcp']);
   expect(reading.fcp).toBe(null);
