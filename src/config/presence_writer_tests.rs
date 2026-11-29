@@ -352,110 +352,77 @@ fn an_environment_only_feature_is_off_once_its_variable_is_gone() {
     }
 }
 
-/// E2, one case per presence key: (feature, section, the key, the file, the
-/// value the text must hold, the feature's other presence key or "").
-/// Each key appears twice: at a non-default value, and alone at exactly its
-/// default written by hand (the literal defaults, not read from `Default`).
-const FILE_KEYS: &[(&str, &[&str], &str, &str, &str, &str)] = &[
+/// The feature whose presence keys include `key`.
+fn feature_of(key: &str) -> &'static Feature {
+    FEATURES
+        .iter()
+        .find(|f| f.keys.contains(&key))
+        .expect("a presence key")
+}
+
+/// E2, one case per presence key: (the key, the file, the value the text must
+/// hold). Each key appears twice: at a non-default value, and alone at exactly
+/// its default written by hand (the literal defaults, not read from `Default`).
+const FILE_KEYS: &[(&str, &str, &str)] = &[
     (
-        "export",
-        &["control_plane", "export"],
         "control_plane.export.sink_path",
         "control_plane:\n  export:\n    sink_path: x\n",
         r#""x""#,
-        "",
     ),
     (
-        "export",
-        &["control_plane", "export"],
         "control_plane.export.sink_path",
         "control_plane:\n  export:\n    sink_path: '~/.mcp-gateway/export/siem.ndjson'\n",
         r#""~/.mcp-gateway/export/siem.ndjson""#,
-        "",
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        &["cost_governance"],
         "cost_governance.budgets",
         "cost_governance:\n  budgets:\n    daily: 5.0\n",
         r#"{"daily":5.0,"per_tool":{},"per_key":{}}"#,
-        "cost_governance.tool_costs",
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        &["cost_governance"],
         "cost_governance.budgets",
         "cost_governance:\n  budgets:\n    daily: null\n    per_tool: {}\n    per_key: {}\n",
         r#"{"daily":null,"per_tool":{},"per_key":{}}"#,
-        "cost_governance.tool_costs",
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        &["cost_governance"],
         "cost_governance.tool_costs",
         "cost_governance:\n  tool_costs:\n    search: 0.5\n",
         r#"{"search":0.5}"#,
-        "cost_governance.budgets",
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        &["cost_governance"],
         "cost_governance.tool_costs",
         "cost_governance:\n  tool_costs: {}\n",
         "{}",
-        "cost_governance.budgets",
     ),
     (
-        "events",
-        &["events"],
         "events.sources",
         "events:\n  sources:\n    operational: true\n",
         r#"{"operational":true,"backend_notifications":true,"task_settled":true,"rest_watch":false,"schedule":false}"#,
-        "events.store_dir",
     ),
     (
-        "events",
-        &["events"],
         "events.sources",
         "events:\n  sources:\n    operational: false\n    backend_notifications: true\n    task_settled: true\n    rest_watch: false\n    schedule: false\n",
         r#"{"operational":false,"backend_notifications":true,"task_settled":true,"rest_watch":false,"schedule":false}"#,
-        "events.store_dir",
     ),
+    ("events.store_dir", "events:\n  store_dir: x\n", r#""x""#),
     (
-        "events",
-        &["events"],
-        "events.store_dir",
-        "events:\n  store_dir: x\n",
-        r#""x""#,
-        "events.sources",
-    ),
-    (
-        "events",
-        &["events"],
         "events.store_dir",
         "events:\n  store_dir: '~/.mcp-gateway/events'\n",
         r#""~/.mcp-gateway/events""#,
-        "events.sources",
     ),
     (
-        "playbooks",
-        &["playbooks"],
         "playbooks",
         "playbooks:\n  directories: [x]\n",
         r#"{"directories":["x"]}"#,
-        "",
     ),
     (
         "playbooks",
-        &["playbooks"],
-        "playbooks",
         "playbooks:\n  directories: [playbooks]\n",
         r#"{"directories":["playbooks"]}"#,
-        "",
     ),
 ];
 
@@ -464,7 +431,9 @@ const FILE_KEYS: &[(&str, &[&str], &str, &str, &str, &str)] = &[
 /// presence key, which the file lacks, is not added.
 #[test]
 fn a_feature_the_file_configures_keeps_its_keys_through_a_rewrite() {
-    for (name, section, key, body, value, other) in FILE_KEYS {
+    for (key, body, value) in FILE_KEYS {
+        let feature = feature_of(key);
+        let (name, section) = (feature.name, feature.section.split('.').collect::<Vec<_>>());
         let after = rewrite(body, new_port);
         let want: serde_json::Value = serde_json::from_str(value).expect("a literal");
         assert_eq!(
@@ -474,19 +443,17 @@ fn a_feature_the_file_configures_keeps_its_keys_through_a_rewrite() {
             after.text
         );
         assert_eq!(
-            after.written_switch(section),
+            after.written_switch(&section),
             None,
             "{key}:\n{}",
             after.text
         );
         assert!(
-            running(&after.config)
-                .iter()
-                .any(|(n, is)| n == name && *is),
+            is_on(&after.config, name),
             "{key}: {name} off after the rewrite:\n{}",
             after.text
         );
-        if !other.is_empty() {
+        for other in feature.keys.iter().filter(|k| *k != key) {
             assert_eq!(
                 written_at(&after.text, other),
                 None,
@@ -530,14 +497,12 @@ fn a_section_without_its_key_keeps_its_own_settings() {
     );
 }
 
-/// E4 and E4b, one case per presence key: (feature, the env file that
-/// configures it alone, the key, a typed write of a non-default value, the
+/// E4 and E4b, one case per presence key, the feature configured alone by its
+/// `FEATURES` variable: (the key, a typed write of a non-default value, the
 /// value the text must then hold, a typed write of the key's default value).
 type Assign = fn(&mut Config);
-const TYPED_KEYS: &[(&str, &str, &str, Assign, &str, Assign)] = &[
+const TYPED_KEYS: &[(&str, Assign, &str, Assign)] = &[
     (
-        "export",
-        "MCP_GATEWAY_CONTROL_PLANE__EXPORT__SINK_PATH=/tmp/s.ndjson\n",
         "control_plane.export.sink_path",
         |c| c.control_plane.export.sink_path = "y".into(),
         r#""y""#,
@@ -545,8 +510,6 @@ const TYPED_KEYS: &[(&str, &str, &str, Assign, &str, Assign)] = &[
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        "MCP_GATEWAY_COST_GOVERNANCE__BUDGETS__DAILY=5.0\n",
         "cost_governance.budgets",
         |c| c.cost_governance.budgets.daily = Some(7.0),
         r#"{"daily":7.0,"per_tool":{},"per_key":{}}"#,
@@ -554,8 +517,6 @@ const TYPED_KEYS: &[(&str, &str, &str, Assign, &str, Assign)] = &[
     ),
     #[cfg(feature = "cost-governance")]
     (
-        "cost_governance",
-        "MCP_GATEWAY_COST_GOVERNANCE__BUDGETS__DAILY=5.0\n",
         "cost_governance.tool_costs",
         |c| {
             c.cost_governance.tool_costs.insert("search".into(), 0.5);
@@ -564,24 +525,18 @@ const TYPED_KEYS: &[(&str, &str, &str, Assign, &str, Assign)] = &[
         |c| c.cost_governance.tool_costs.clear(),
     ),
     (
-        "events",
-        "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n",
         "events.sources",
         |c| c.events.sources.operational = true,
         r#"{"operational":true,"backend_notifications":true,"task_settled":true,"rest_watch":false,"schedule":false}"#,
         |c| c.events.sources.operational = false,
     ),
     (
-        "events",
-        "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n",
         "events.store_dir",
         |c| c.events.store_dir = "y".into(),
         r#""y""#,
         |c| c.events.store_dir = "~/.mcp-gateway/events".into(),
     ),
     (
-        "playbooks",
-        "MCP_GATEWAY_PLAYBOOKS__DIRECTORIES=[/tmp/books]\n",
         "playbooks",
         |c| c.playbooks.directories = vec!["y".into()],
         r#"{"directories":["y"]}"#,
@@ -598,7 +553,8 @@ fn is_on(config: &Config, name: &str) -> bool {
 /// the feature on once the variable is gone.
 #[test]
 fn a_typed_write_that_sets_a_presence_key_is_written() {
-    for (name, var, key, set, value, _) in TYPED_KEYS {
+    for (key, set, value, _) in TYPED_KEYS {
+        let (name, var) = (feature_of(key).name, feature_of(key).var);
         let after = EnvOnly::write(var, "", CommentLoss::Rewrite, |c| {
             new_port(c, "");
             set(c);
@@ -624,8 +580,10 @@ fn a_typed_write_that_sets_a_presence_key_is_written() {
 /// once the variable is gone.
 #[test]
 fn a_typed_write_of_a_default_value_writes_nothing() {
-    for (name, var, key, _, _, reset) in TYPED_KEYS {
-        let after = EnvOnly::write(var, "", CommentLoss::Rewrite, |c| {
+    for (key, _, _, reset) in TYPED_KEYS {
+        let feature = feature_of(key);
+        let name = feature.name;
+        let after = EnvOnly::write(feature.var, "", CommentLoss::Rewrite, |c| {
             new_port(c, "");
             reset(c);
         });
@@ -642,10 +600,6 @@ fn a_typed_write_of_a_default_value_writes_nothing() {
             "{key}: the write did not render:\n{}",
             after.text
         );
-        let feature = FEATURES
-            .iter()
-            .find(|f| f.name == *name)
-            .expect("a feature");
         for presence in feature.keys {
             assert!(
                 !after.holds(presence),
