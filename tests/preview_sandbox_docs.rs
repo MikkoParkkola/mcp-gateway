@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The command preview sandbox's documents: SECURITY.md names every refused
-//! host and every limit, and the upgrading guide points at its AppArmor step
+//! host and every limit, and the upgrading guide points at its `AppArmor` step
 //! (rows R38 and R39 of the preview route's test plan). Presence only: whether
 //! the words are true is the review's (S2). `upgrading_fragments.py check`,
 //! the rest of R39, is its own CI step.
@@ -70,7 +70,7 @@ fn r38_security_names_every_refused_host_and_limit() {
 }
 
 /// R39: the fragment names the sandbox and the refused hosts and links the
-/// AppArmor step by its heading's anchor; the previews surface row says it.
+/// `AppArmor` step by its heading's anchor; the previews surface row says it.
 #[test]
 fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
     let fragment = doc("upgrading.d/10240.md");
