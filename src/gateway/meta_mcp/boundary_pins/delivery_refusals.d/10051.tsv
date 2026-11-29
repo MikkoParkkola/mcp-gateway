@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/cli/entry.rs	dispatch	refuse_off_terminal	1	no-record	the CLI refuses a deleting command off a terminal without --yes; an offline command, no tool call to record
+src/commands/confirm.rs	confirm	refuse_off_terminal	1	no-record	the CLI refuses a deleting command off a terminal without --yes; an offline command, no tool call to record
