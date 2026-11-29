@@ -657,10 +657,12 @@ jobs:
       # It also checks codeql.yml's Rust cfg setting, read with PyYAML, which
       # is installed every run and only from the hashes pinned in the file:
       # --ignore-installed so a copy already present cannot skip the hash
-      # check (--force-reinstall would try to remove the system package).
+      # check (--force-reinstall would try to remove the system package). The
+      # import line fails the step if another PyYAML build is the one that loads.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         run: |
           python3 -m pip install --user --quiet --ignore-installed --require-hashes -r scripts/ci/pyyaml-requirements.txt
+          python3 -c 'import yaml; assert yaml.__version__ == "6.0.3", yaml.__version__'
           python3 scripts/ci/check-codeql-ignore.py
 
   # Feature combinations run on every release-line push (feature-combos.yml)
