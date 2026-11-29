@@ -48,6 +48,17 @@ fn killed(sent: &[Sent]) -> bool {
         .any(|s| matches!(s, Sent::Kill | Sent::KillGone))
 }
 
+/// Premise (A5): every one of `trees` carries the hold, so the reaper cannot be
+/// what signals one. The latch is held by the guard, the deadline's own slot and
+/// one clone per tree, so a tree that missed the hold shows in the count.
+fn assert_all_held(release: &Release, trees: usize) {
+    assert_eq!(
+        Arc::strong_count(&release.0),
+        2 + trees,
+        "premise: every tree carries the registry's hold"
+    );
+}
+
 /// R-return-backlog: 8 trees, all held, so the reaper steps none; the stop's
 /// deadline passes. Both witnesses are read at the instant the stop returns:
 /// every pid (by name, A4) has a kill on record, and none is running (zombies
@@ -55,7 +66,7 @@ fn killed(sent: &[Sent]) -> bool {
 /// Sabotage: the return without K -> red at the kill record for all 8.
 #[tokio::test]
 async fn r_return_backlog_every_held_tree_is_signalled_by_the_return() {
-    let (registry, _release) = held_registry();
+    let (registry, release) = held_registry();
     let mut held = Vec::new();
     for n in 0..8 {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -67,6 +78,7 @@ async fn r_return_backlog_every_held_tree_is_signalled_by_the_return() {
         signal_log::arm(pid);
         held.push((dir, end, pid));
     }
+    assert_all_held(&release, held.len());
     stop_soon(&registry).await;
     let at_return: Vec<(i32, Option<bool>, Vec<Sent>)> = held
         .iter()
@@ -137,7 +149,7 @@ fn dead(pid: Pid) -> bool {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn r_member_outside_group_a_held_trees_member_is_dead_at_the_return() {
-    let (registry, _release) = held_registry();
+    let (registry, release) = held_registry();
     let dir = tempfile::tempdir().expect("temp dir");
     let backend = stays(dir.path(), "outside", registry.stop_deadline());
     std::fs::write(dir.path().join("peer.py"), outside_member_peer()).expect("write the peer");
@@ -157,6 +169,7 @@ async fn r_member_outside_group_a_held_trees_member_is_dead_at_the_return() {
         "premise: the member left the leader's group"
     );
     assert!(!dead(member), "premise: the member runs before the stop");
+    assert_all_held(&release, 1);
     stop_soon(&registry).await;
     assert!(
         dead(member),

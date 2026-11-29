@@ -27,12 +27,19 @@ async fn r_kill_failed_a_failed_group_kill_is_retried_by_the_next_step() {
     tree.reap_deadline_for_test = Some(HANG_BOUND);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
+        // Both: a snapshot rebuilds a missing sweep from its root.
         tree.sweep = None;
+        tree.sweep_root = None;
     }
     assert!(matches!(
         tree.reap_step(std::time::Instant::now()),
         Reap::Pending
     ));
+    assert_eq!(
+        kernel_view(pid),
+        Some(false),
+        "premise: the failed kill left the leader running, so only a retry can end it"
+    );
     assert!(matches!(
         tree.reap_step(std::time::Instant::now()),
         Reap::Pending
