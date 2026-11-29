@@ -52,13 +52,25 @@ pub(super) fn alone_briefly() -> std::process::Child {
     cmd.spawn().expect("spawn a sleep")
 }
 
-/// Whether something sent `child` (from [`alone_briefly`]) a SIGKILL: the row waits
-/// for it to end and reads how, so a kill still in flight when the row looks is not
-/// taken for a process left running, and the row itself sends it nothing.
+/// Whether something sent `child` (from [`alone_briefly`]) a SIGKILL, called as soon
+/// as the pass under test has returned: the row waits for it to end and reads how,
+/// so a kill still in flight when the row looks is not taken for a process left
+/// running, and the row itself sends it nothing. Fails closed: a witness that had
+/// already ended by itself when the pass returned (a slow host) proves nothing, and
+/// the row fails as inconclusive rather than pass.
 pub(super) fn killed_by_someone_else(mut child: std::process::Child) -> bool {
     use std::os::unix::process::ExitStatusExt as _;
-    let status = child.wait().expect("wait");
-    status.signal() == Some(rustix::process::Signal::KILL.as_raw())
+    let ended_before_return = child.try_wait().expect("try_wait");
+    let status = match ended_before_return {
+        Some(status) => status,
+        None => child.wait().expect("wait"),
+    };
+    let killed = status.signal() == Some(rustix::process::Signal::KILL.as_raw());
+    assert!(
+        killed || ended_before_return.is_none(),
+        "inconclusive: the witness exited before the sweep ran"
+    );
+    killed
 }
 
 fn entry(pid: rustix::process::Pid) -> (rustix::process::Pid, Arc<Mutex<TreeEnd>>) {
