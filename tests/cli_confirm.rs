@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows T1a-c, T2a, T3a-g, T5, and S1-S6 for the shared stream reader. The terminal ones are Linux only, through
+//! Rows T1a-c, T2a, T3a-g, T5, and S1-S8 for the shared stream reader. The terminal ones are Linux only, through
 //! tests/common/pty.rs.
 
 #[path = "common/gateway_bin.rs"]
@@ -426,8 +426,8 @@ mod stream_reader {
     }
 
     /// S4: a stream that never stops writing still ends the wait at its deadline (gpt delta confirm's finding). The
-    /// queue already holds pieces when the wait starts, and a thread keeps it from running dry, so a wait that receives
-    /// before it checks its deadline would never return; this one returns at once and takes nothing.
+    /// queue already holds pieces when the wait starts and the sender stays alive, so a wait that receives before it
+    /// checks its deadline would take those pieces; this one returns at once and takes nothing.
     #[test]
     fn s4_steady_output_stops_at_the_deadline() {
         let passed = Instant::now();
@@ -436,14 +436,10 @@ mod stream_reader {
             sent.send(stream::Piece::Bytes(vec![b'q'; 64]))
                 .expect("queue a piece");
         }
-        std::thread::spawn(
-            move || {
-                while sent.send(stream::Piece::Bytes(vec![b'q'; 64])).is_ok() {}
-            },
-        );
         let (why, bytes) = stream::Reading::of(pieces)
             .wait(passed)
             .expect_err("never ends");
+        drop(sent);
         assert_eq!(why, "the stream was still open at the deadline");
         assert!(
             bytes.is_empty(),
@@ -511,6 +507,60 @@ mod stream_reader {
             bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
             "the kept bytes are the writer's first KEPT_BYTES, in order"
         );
+    }
+
+    /// Ends after `left` counting bytes, `step` per read.
+    struct Finite {
+        left: usize,
+        step: usize,
+        next: u8,
+    }
+
+    impl Read for Finite {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.left.min(self.step).min(buf.len());
+            for byte in &mut buf[..n] {
+                *byte = self.next;
+                self.next = self.next.wrapping_add(1);
+            }
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    /// S7: a stream of exactly `KEPT_BYTES` is within the cap: it ends normally, whole.
+    #[test]
+    fn s7_exactly_the_cap_ends_normally() {
+        let exact = Finite {
+            left: stream::KEPT_BYTES,
+            step: 4096,
+            next: 0,
+        };
+        let bytes = stream::start(exact, no_error_ends)
+            .wait(Instant::now() + Duration::from_secs(60))
+            .expect("exactly the cap is not over it");
+        assert_eq!(bytes.len(), stream::KEPT_BYTES);
+        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
+    }
+
+    /// S8: a read that crosses the cap is cut inside the read: the wait reports the cap with exactly `KEPT_BYTES`.
+    #[test]
+    fn s8_a_read_across_the_cap_is_cut_inside_it() {
+        // 100-byte reads: KEPT_BYTES is not a multiple of 100, so one read straddles the cap.
+        let across = Finite {
+            left: stream::KEPT_BYTES + 150,
+            step: 100,
+            next: 0,
+        };
+        let (why, bytes) = stream::start(across, no_error_ends)
+            .wait(Instant::now() + Duration::from_secs(60))
+            .expect_err("over the cap");
+        assert_eq!(
+            why,
+            format!("the stream carried more than {} bytes", stream::KEPT_BYTES)
+        );
+        assert_eq!(bytes.len(), stream::KEPT_BYTES);
+        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
     }
 }
 

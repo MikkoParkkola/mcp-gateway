@@ -8,6 +8,8 @@
 
 use std::io::{self, Read};
 use std::process::Child;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -22,34 +24,43 @@ pub enum Piece {
     OverCap,
 }
 
-/// A stream being read on its own thread.
-pub struct Reading(Receiver<Piece>);
+/// A stream being read on its own thread. Dropping it tells the reader thread that nobody waits any more.
+pub struct Reading {
+    pieces: Receiver<Piece>,
+    waited_on: Arc<AtomicBool>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.waited_on.store(false, Ordering::Relaxed);
+    }
+}
 
 /// How many bytes a stream may carry. The reader thread enforces it: it hands over at most `KEPT_BYTES`, then
-/// `OverCap`, and from then on reads and discards. The channel is unbounded on purpose: a bounded one blocked the
-/// reader while the caller was still waiting for the child to exit, so a child whose output filled it and its pipe
-/// never exited (a false timeout). The cap bounds the memory instead: at most `KEPT_BYTES` (and an empty piece per
-/// 1024 discarded reads) is ever queued or kept.
+/// `OverCap`, and from then on reads and discards, sending nothing. The channel is unbounded on purpose: a bounded one
+/// blocked the reader while the caller was still waiting for the child to exit, so a child whose output filled it and
+/// its pipe never exited (a false timeout). The cap bounds the memory instead: at most `KEPT_BYTES` and one `OverCap`
+/// are ever queued or kept.
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 
 /// Start reading `source` to its end. `is_end` says which read error is the normal end (EIO on a Linux terminal
 /// leader once every follower copy is closed); every other error fails the row.
 pub fn start<R: Read + Send + 'static>(mut source: R, is_end: fn(&io::Error) -> bool) -> Reading {
     let (sent, pieces) = mpsc::channel();
+    let waited_on = Arc::new(AtomicBool::new(true));
+    let still_waited_on = Arc::clone(&waited_on);
     std::thread::spawn(move || {
         let mut chunk = [0u8; 4096];
         let mut handed = 0;
         let mut over = false;
-        let mut discarded = 0u32;
         loop {
             match source.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(_) if over => {
                     // Past the cap: keep reading and discarding, so a writer is never left blocked on a full pipe
-                    // (a child that cannot exit would turn the cap into a false timeout). An empty piece now and then
-                    // fails once nobody waits, so the thread still ends with its caller.
-                    discarded = discarded.wrapping_add(1);
-                    if discarded % 1024 == 0 && sent.send(Piece::Bytes(Vec::new())).is_err() {
+                    // (a child that cannot exit would turn the cap into a false timeout), and queue nothing. The
+                    // thread still ends with its caller: once the `Reading` is dropped, the flag says so.
+                    if !still_waited_on.load(Ordering::Relaxed) {
                         break;
                     }
                 }
@@ -77,7 +88,7 @@ pub fn start<R: Read + Send + 'static>(mut source: R, is_end: fn(&io::Error) -> 
             }
         }
     });
-    Reading(pieces)
+    Reading { pieces, waited_on }
 }
 
 /// For a pipe: no read error is its end.
@@ -101,7 +112,10 @@ impl Reading {
     /// A reading over pieces the caller sends itself: for the reader's own rows, which need a queue already holding
     /// pieces before `wait` starts.
     pub fn of(pieces: Receiver<Piece>) -> Self {
-        Self(pieces)
+        Self {
+            pieces,
+            waited_on: Arc::new(AtomicBool::new(true)),
+        }
     }
 
     /// Everything the stream carried, once it has ended by `until`. `Err` says why not (a read error, the stream still
@@ -117,7 +131,7 @@ impl Reading {
                     bytes,
                 ));
             };
-            match self.0.recv_timeout(left) {
+            match self.pieces.recv_timeout(left) {
                 Ok(Piece::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
                 Ok(Piece::OverCap) => {
                     return Err((
