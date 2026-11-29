@@ -454,7 +454,9 @@ test.describe('trend column', () => {
     // too; blocked, so the line's look below can only come from this screen's own stylesheet.
     await page.route('**/ui/assets/overview.*.css', (r) => r.abort());
     const gap = [1, 2, 3, 4, 5, null, 2, 3, 4, 5, 6, 7];
-    await trend(page, [series('ash', twelve(9)), series('oak', twelve(40)), series('elm', twelve(5)), series('gap', gap)]);
+    // A fractional entry is no count: it breaks the line like a null, and the whole counts around it still draw.
+    const mixed = [1, 2, 3, 4, 5, 2.5, 2, 3, 4, 5, 6, 7];
+    await trend(page, [series('ash', twelve(9)), series('oak', twelve(40)), series('elm', twelve(5)), series('gap', gap), series('mixed', mixed)]);
     await expect(mostCalled(page).locator('thead th')).toHaveText(['Tool', 'Server', 'Calls, last hour', 'Since 08:30', 'Change']);
     for (const name of ['ash', 'oak', 'elm']) {
       await expect(trendCell(panelRow(page, name)).locator('svg')).toHaveCount(1);
@@ -463,9 +465,11 @@ test.describe('trend column', () => {
     // Per-row scale: two rows with different maxima both reach the top of their own box.
     for (const name of ['ash', 'oak']) expect(Math.min(...(await points(panelRow(page, name))).map((p) => Number(p.split(',')[1]))), name).toBe(1);
     // A null breaks the line: two runs, no segment across the gap.
-    await expect(trendCell(panelRow(page, 'gap')).locator('svg polyline')).toHaveCount(2);
-    const runs = await trendCell(panelRow(page, 'gap')).locator('svg polyline').evaluateAll((ls) => ls.map((l) => l.getAttribute('points').trim().split(/\s+/).length));
-    expect(runs, 'points either side of the null').toEqual([5, 6]);
+    for (const name of ['gap', 'mixed']) {
+      await expect(trendCell(panelRow(page, name)).locator('svg polyline'), name).toHaveCount(2);
+      const runs = await trendCell(panelRow(page, name)).locator('svg polyline').evaluateAll((ls) => ls.map((l) => l.getAttribute('points').trim().split(/\s+/).length));
+      expect(runs, `${name}: points either side of the break`).toEqual([5, 6]);
+    }
     // The line's look is the chart module's stylesheet, loaded on this page too.
     const look = await trendCell(panelRow(page, 'ash')).locator('svg polyline').first().evaluate((l) => ({ fill: getComputedStyle(l).fill, stroke: getComputedStyle(l).stroke }));
     expect(look.fill).toBe('none');
@@ -548,6 +552,8 @@ test.describe('trend column', () => {
   test('M24 an answer with no trend keeps the row height of one with lines', async ({ page }) => {
     const tools = [series('ash', V), series('oak', V)];
     await trend(page, tools);
+    // The baseline really draws: one line in each row.
+    for (const n of ['ash', 'oak']) await expect(trendCell(panelRow(page, n)).locator('svg'), n).toHaveCount(1);
     const drawn = await rowHeights(page);
     // The same rows in an answer with no counter store: no row can draw.
     await page.unroute('**/ui/api/tools**');
