@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::keys_create_fixture_tests::{
     Call, Fixture, KNOWN, ROOT, Setup, admin_client, item, spec,
 };
-use super::keys_rotate_tests::{rotation, untouched};
+use super::keys_rotate_tests::{generation_count, rotation, untouched};
 use crate::config::ApiKeyConfig;
 
 /// The instant the success rows' clock is held at.
@@ -67,7 +67,16 @@ fn accepted_at(fx: &Fixture, secret: &str, secs: u64) -> bool {
 fn r1_routine_keeps_the_old_value_for_a_quarter_hour() {
     let _clock = crate::clock::test_clock::at_secs(NOW);
     let fx = Fixture::new(Setup::default());
-    let answer = rotated(&fx, rotation(&fx, "root"));
+    let (hook, made) = generation_count();
+    let mut call = rotation(&fx, "root");
+    call.on_generate = Some(hook);
+    let answer = rotated(&fx, call);
+    // The hook is wired: a rotation that hands out a value makes exactly one.
+    assert_eq!(
+        made.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "values made"
+    );
     assert_eq!(answer["secret"], KNOWN, "{answer}");
     assert_eq!(answer["name"], "root", "{answer}");
     assert_eq!(answer["ended_grace"], false, "{answer}");

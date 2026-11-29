@@ -118,6 +118,8 @@ fn r11_rotation_preconditions_answer_in_order() {
     }
     let sent = untouched(&fx, outdated(rotation(&fx, "nobody")));
     assert_eq!(sent.status, StatusCode::NOT_FOUND, "{}", sent.body);
+    // The route's own 404, not a router's answer for a path it does not know.
+    assert_eq!(sent.json()["error"], "no_such_key", "{}", sent.body);
 
     // A key waits, but the caller is no admin: the 403 names no key.
     let waits = Fixture::new(single_user_solo());
@@ -678,6 +680,19 @@ fn counting_writer() -> (InjectWriter, Arc<std::sync::atomic::AtomicUsize>) {
     (writer, reached)
 }
 
+/// A generation hook that counts the values made for its own request.
+pub(super) fn generation_count() -> (
+    super::keys_write::OnGenerate,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&made);
+    let hook = super::keys_write::OnGenerate(Arc::new(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    (hook, made)
+}
+
 /// P1: on a single-user gateway, a second key made through the route waits
 /// for a restart; rotating that key is refused before the writer, with the
 /// shared answer naming it.
@@ -692,8 +707,10 @@ fn p1_rotating_a_key_that_waits_is_restart_pending() {
         "premise: the key is held"
     );
     let (writer, reached) = counting_writer();
+    let (hook, made) = generation_count();
     let mut call = rotation(&fx, "second");
     call.inject = Some(writer);
+    call.on_generate = Some(hook);
     let sent = untouched(&fx, call);
     waits_for(&sent, &["second"]);
     assert_eq!(
@@ -701,6 +718,9 @@ fn p1_rotating_a_key_that_waits_is_restart_pending() {
         0,
         "the writer was entered"
     );
+    // The refusal comes before any value exists, not after one is dropped.
+    let made = made.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(made, 0, "a value was generated for a refused rotation");
 }
 
 /// P2: a key added by hand and not reloaded waits too; rotating ANOTHER key
