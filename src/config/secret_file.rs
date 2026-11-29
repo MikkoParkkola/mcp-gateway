@@ -333,20 +333,17 @@ pub(crate) fn read_limited(
     // RED BASE: today's loop, unchanged; `reported` is not used yet.
     let _ = reported;
     let mut bytes = Vec::new();
-    match limit {
-        Some(limit) => {
-            reader
-                .take(limit + 1)
-                .read_to_end(&mut bytes)
-                .map_err(ReadFault::Io)?;
-            if bytes.len() as u64 > limit {
-                return Err(ReadFault::OverLimit(limit));
-            }
+    if let Some(limit) = limit {
+        reader
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(ReadFault::Io)?;
+        if bytes.len() as u64 > limit {
+            return Err(ReadFault::OverLimit(limit));
         }
-        None => {
-            let mut reader = reader;
-            reader.read_to_end(&mut bytes).map_err(ReadFault::Io)?;
-        }
+    } else {
+        let mut reader = reader;
+        reader.read_to_end(&mut bytes).map_err(ReadFault::Io)?;
     }
     Ok(bytes)
 }
