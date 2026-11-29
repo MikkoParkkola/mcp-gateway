@@ -969,6 +969,36 @@ test.describe('LE list screen', () => {
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 shorten: then page 2');
   });
 
+  // Register 2478: the wait a draw set ends when the end leaves view, so scrolling back reads on.
+  test('LE5 after a draw-made wait, scrolling away and back to the end reads on at once', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    await screen.open(stream);
+    const endInView = () => screen.page.evaluate(() => {
+      const box = document.querySelector('#content .activity-rows').lastElementChild.getBoundingClientRect();
+      return box.top < innerHeight && box.bottom > 0;
+    });
+    await (await screen.request(0, 'LE5 back: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
+    await screen.rows().nth(29).scrollIntoViewIfNeeded();
+    expect(await endInView(), 'LE5 back: premise, mid-list the end is out of view').toBe(false);
+    await stream.send(activityFrame(callRow('a.live1')));
+    const first = await screen.request(1, 'LE5 back: the first live refresh');
+    await stream.send(activityFrame(callRow('a.live2')));
+    // Shorter than page 1: the end comes into view by layout while the trailing refresh is out.
+    await first.answer({ rows: rowsOf('b', 1, 34), next_cursor: 'c2' });
+    const second = await screen.request(2, 'LE5 back: the trailing refresh');
+    await screen.quiet(3, 'LE5 back: the draw-made wait holds');
+    expect(await endInView(), 'LE5 back: premise, the end is in view by layout').toBe(true);
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
+    await page.waitForTimeout(200);
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 100_000);
+    await expect.poll(endInView, { message: 'LE5 back: the end is in view again' }).toBe(true);
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
+    await screen.aborted(second, 'LE5 back: the trailing refresh');
+  });
+
   // Accepted behaviour: a taller window that shows the list end reads on like a scroll does,
   // and the refresh it overtakes waits behind the control, one press away.
   test('LE5 a window made tall enough to show the end reads on and holds', async ({ page, request }, testInfo) => {
