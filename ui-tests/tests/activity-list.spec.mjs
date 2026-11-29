@@ -702,8 +702,8 @@ const holdableObserver = async (page) => {
       hold() { holding = true; },
       /** What is held, oldest first: true for "came into view", false for "left view". */
       held() { return all.flatMap((o) => o.held.map((r) => r.isIntersecting)); },
-      /** The last record the page was handed: true "came into view", false "left view", null for none yet. */
-      last() { return delivered.length ? delivered[delivered.length - 1] : null; },
+      /** What the page was handed from delivery `from` on, oldest first: true "came into view", false "left view". */
+      delivered(from = 0) { return delivered.slice(from); },
       release() {
         holding = false;
         for (const o of all) {
@@ -717,7 +717,9 @@ const holdableObserver = async (page) => {
   return {
     hold: () => page.evaluate(() => window.__observed.hold()),
     held: () => page.evaluate(() => window.__observed.held()),
-    last: () => page.evaluate(() => window.__observed.last()),
+    /** How many records the page has been handed so far; pass it to `since` to see only later ones. */
+    count: () => page.evaluate(() => window.__observed.delivered().length),
+    since: (from) => page.evaluate((k) => window.__observed.delivered(k), from),
     release: () => page.evaluate(() => window.__observed.release()),
   };
 };
@@ -1056,16 +1058,20 @@ test.describe('LE list screen', () => {
     const observed = await holdableObserver(page);
     await screen.open(stream);
     const { second, endInView } = await drawMadeWait(screen, stream);
+    const before = await observed.count();
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
     // The list hears of the exit only when its observer reports it; scrolling back sooner would test nothing.
-    await expect.poll(observed.last, { message: 'LE5 back: the observer reported the exit' }).toBe(false);
+    // Only a report after this scroll counts: an older "left view" could stand in for it.
+    await expect.poll(async () => (await observed.since(before)).includes(false), { message: 'LE5 back: the observer reported this exit' }).toBe(true);
     // Back to the bottom by a scroll the page makes itself, measured in the same turn: once the list reads on, its
     // "Reading more" line moves the end below the window again, so a later look would miss the scroll.
     const back = await page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return window.__endInView(); });
     expect(back, 'LE5 back: the scroll brought the end into view').toBe(true);
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
     await screen.aborted(second, 'LE5 back: the trailing refresh');
+    // The overtaken refresh's news waits behind the newer-activity control, one press away.
+    await expect(screen.control(), 'LE5 back: the control offers the newer activity').toBeVisible();
     const shown = await screen.texts();
     await second.answer({ rows: rowsOf('late', 1), next_cursor: null });
     await screen.quiet(4, 'LE5 back: after the aborted refresh answers late');
