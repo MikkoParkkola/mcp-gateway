@@ -555,6 +555,13 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
   `previous_key_sha256` and `previous_expires_at` (DEPLOYMENT.md, "Rotating a key
   without a gap"): the old secret works only until the grace ends, and `principal`
   keeps the key's sessions, grants and tasks. A leaked key gets no grace.
+  Why `principal` matters for a rotation by hand: a key's identity is its
+  entry's `principal` field when it has one, and otherwise the first 12 hex
+  digits of its current digest. So changing only `key_sha256` on an entry with
+  no `principal` gives the key a new identity, and its sessions, grants and
+  tasks stay with the old one. Before such an edit, copy those 12 digits into a
+  `principal` field. A rotation through `POST /ui/api/keys/{name}/rotate`
+  writes it for you.
 - `mtls` or a TLS terminator in front. Bearer tokens on plain HTTP are readable
   by anything on the path, and the gateway refuses backend URLs that carry
   credentials over plain HTTP for the same reason.

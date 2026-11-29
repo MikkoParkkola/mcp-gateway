@@ -553,9 +553,10 @@ fn r12_a_file_entry_unlike_the_live_one_is_refused() {
 
 /// The hand steps of a routine rotation, principal first: a digest changed by
 /// hand on an entry with no principal of its own would give it a new identity.
-const HAND_STEPS: &str = "first give the entry a principal that keeps its present identity \
-     (docs/MULTI_USER.md), then run `mcp-gateway hash-key` on a new value, put the digest \
-     it prints in the entry's key_sha256, and reload";
+const HAND_STEPS: &str = "if the entry has no `principal` field yet, first copy the first 12 \
+     hex digits of its current digest into one so the key keeps its identity (docs/MULTI_USER.md); \
+     next make a new key and its digest with `mcp-gateway hash-key`; last, set the entry's \
+     key_sha256 to that digest and reload";
 
 /// R13b: the writer says done, yet the gateway runs the old digest: no
 /// success, no value, and the way back says to read the list, then use
@@ -583,6 +584,37 @@ fn r13b_written_but_not_live_is_uncertain() {
         json!({"error": "state_uncertain", "recovery": recovery})
     );
     assert!(!sent.body.contains(KNOWN), "{}", sent.body);
+
+    // P2b's second half (erratum to frozen :127): the writer says done but the
+    // reload held the change for a restart, which a rotation never asks for.
+    // The same uncertain answer, and no value.
+    let fx = Fixture::new(Setup::default());
+    let mut call = rotation(&fx, "root");
+    call.inject = Some(InjectWriter(Arc::new(|| {
+        Ok(ReplaceOutcome {
+            revision: Some(FileRevision::of(b"held")),
+            kept_beside: None,
+            reload: crate::config_reload::ReplaceReload::HeldForRestart {
+                refusal: "held".into(),
+                keys: vec!["root".into()],
+            },
+            secrets: Vec::new(),
+            intent_id: None,
+            reload_applied: false,
+        })
+    })));
+    let held = fx.post(call);
+    assert_eq!(
+        held.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        held.body
+    );
+    assert_eq!(
+        held.json(),
+        json!({"error": "state_uncertain", "recovery": recovery})
+    );
+    assert!(!held.body.contains(KNOWN), "{}", held.body);
 }
 
 /// gateway.yaml with its `root` entry under a YAML anchor, which the in-place
@@ -740,4 +772,23 @@ fn p2_rotating_another_key_while_one_waits_is_restart_pending() {
         0,
         "the writer was entered"
     );
+}
+
+/// P2b (erratum to frozen :127): a hand-added key that would wait, but whose
+/// digest names an environment variable set nowhere. The file still loads,
+/// so the route's checks pass and its waiting-key question finds a broken
+/// file, not a waiting one; the writer then refuses the candidate. Both
+/// reasons get the writer's plain 409, never the waiting-key answer.
+#[test]
+fn p2b_a_broken_file_is_the_writers_refusal_not_a_wait() {
+    for reason in ["routine", "leaked"] {
+        let fx = Fixture::new(single_user_solo());
+        let unset = "    - name: late\n      key_sha256: \"env:ZQ_ROTATE_ROW_NEVER_SET\"\n      backends: [\"*\"]\n";
+        crate::gateway::test_helpers::write_owner_only(fx.path(), format!("{}{unset}", fx.text()))
+            .expect("the hand edit");
+        let sent = untouched(&fx, because(rotation(&fx, "solo"), reason));
+        let refused = (StatusCode::CONFLICT, only("reload_refused"));
+        assert_eq!((sent.status, sent.json()), refused, "{reason}");
+        assert_eq!(retry_after(&sent), None, "{reason}: {:?}", sent.headers);
+    }
 }
