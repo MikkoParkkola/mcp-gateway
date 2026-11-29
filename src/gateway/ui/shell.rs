@@ -25,12 +25,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/activity-list.3e4eec96100d.js"),
     ),
     (
-        "activity.04826de3e47a.js",
-        include_bytes!("shell/activity.04826de3e47a.js"),
-    ),
-    (
         "activity.237d685089d2.css",
         include_bytes!("shell/activity.237d685089d2.css"),
+    ),
+    (
+        "activity.e9f5f2ffc08e.js",
+        include_bytes!("shell/activity.e9f5f2ffc08e.js"),
     ),
     (
         "chart.812bfa2e8150.css",
@@ -39,6 +39,10 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
     (
         "chart.a1a6fa79811b.js",
         include_bytes!("shell/chart.a1a6fa79811b.js"),
+    ),
+    (
+        "count-words.747225320662.js",
+        include_bytes!("shell/count-words.747225320662.js"),
     ),
     (
         "BigShoulders-700.5faff1f81ec2.woff2",

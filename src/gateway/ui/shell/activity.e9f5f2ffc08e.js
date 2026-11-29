@@ -7,6 +7,7 @@
 // registers in the same module instance the document loaded.
 import { register, segmented } from '/ui/assets/shell.509e3442f83e.js';
 import * as listCore from '/ui/assets/activity-list.3e4eec96100d.js';
+import { COUNT_HINT_NARROW, COUNT_MORE, COUNT_NOTE_CAP, COUNT_NOTE_WINDOW_PASSED } from '/ui/assets/count-words.747225320662.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -118,6 +119,8 @@ async function statusTab(body, ctx) {
   });
   const outcomeRow = h('div', { class: 'activity-line' },
     h('span', { class: 'activity-label' }, 'Outcome'), outcomeTip, outcomeGroup, blockedTip);
+  // Under the Outcome group: why a count ends in "+", shown only while one does.
+  const countNote = h('p', { class: 'muted', hidden: true });
 
   const rangeGroup = segmented({
     label: 'Range',
@@ -164,7 +167,7 @@ async function statusTab(body, ctx) {
   const memberTip = h('span', { class: 'activity-tip' });
   const memberLine = h('p', { class: 'activity-member', hidden: true }, 'Showing only calls made with your key. Members see their own calls.', memberTip);
   root.append(memberLine);
-  root.append(outcomeRow, rangeGroup, search);
+  root.append(outcomeRow, countNote, rangeGroup, search);
   if (filters.rule) {
     const label = h('span', { class: 'activity-label' }, 'Rule');
     const value = h('span', { class: 'activity-value' }, filters.rule);
@@ -490,6 +493,8 @@ async function statusTab(body, ctx) {
   function clearCounts() {
     const words = new Map(OUTCOMES);
     for (const b of outcomeButtons()) b.textContent = words.get(b.getAttribute('data-value'));
+    countNote.hidden = true;
+    countNote.textContent = '';
     counts.shown = '';
   }
 
@@ -498,15 +503,19 @@ async function statusTab(body, ctx) {
     const n = data?.counts;
     if (!n || !OUTCOMES.every(([v]) => Number.isSafeInteger(n[v]) && n[v] >= 0)) return;
     // Only "end" is a finished count; "window_passed", "cap" or a word this page does not list is not.
-    const more = data.stopped === 'end' ? '' : '+';
+    const finished = data.stopped === 'end';
+    const more = finished ? '' : COUNT_MORE;
     const words = new Map(OUTCOMES);
     for (const b of outcomeButtons()) {
       const v = b.getAttribute('data-value');
       b.textContent = `${words.get(v)} ${n[v].toLocaleString('en')}${more}`;
     }
     counts.shown = key;
-    // The note line under the Outcome group for "window_passed" and "cap" (rows A32, A37,
-    // A39) waits for its wording; until it lands this page is not shipped.
+    // One muted line: the window note when the count stopped at the window's start; the cap
+    // note and the narrow hint for "cap" or a word this page does not list.
+    countNote.textContent = finished ? ''
+      : data.stopped === 'window_passed' ? COUNT_NOTE_WINDOW_PASSED : `${COUNT_NOTE_CAP} ${COUNT_HINT_NARROW}`;
+    countNote.hidden = finished;
   }
 
   /** Read the counts for the filters and the page-1 window commit just asked for. */
