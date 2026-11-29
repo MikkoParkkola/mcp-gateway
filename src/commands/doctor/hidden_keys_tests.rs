@@ -589,7 +589,13 @@ fn a_key_set_in_both_places_claims_nothing_false() {
         "{}",
         row.detail
     );
-    assert!(row.detail.contains("overrides the file"), "{}", row.detail);
+    // The whole clause: a variable wins only where both give the same key.
+    assert!(
+        row.detail
+            .contains("a variable overrides the file wherever both give the same key"),
+        "{}",
+        row.detail
+    );
     assert_eq!(
         row.detail.matches("MCP_GATEWAY_EVENTS__ENABLED").count(),
         1,

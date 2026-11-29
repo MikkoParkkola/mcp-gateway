@@ -113,8 +113,8 @@ control_plane:
 
 ## Evidence export to a SIEM
 
-Off until the file writes `sink_path` (`enabled: false` keeps it off). When it
-is on, a background task reads the gateway's two audit
+Off until `sink_path` is set, in the file or through the environment
+(`enabled: false` keeps it off either way). When it is on, a background task reads the gateway's two audit
 logs every 15 seconds: the transparency log of tool calls, and the
 governance `audit.jsonl` described above. It checks each new entry's hash chain,
 and its HMAC when the transparency log has a signing secret, then appends the

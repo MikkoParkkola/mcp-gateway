@@ -54,6 +54,35 @@ fn doctor_names_a_hidden_variable_when_the_config_does_not_load() {
     assert!(!stdout.contains(SENTINEL), "the value is printed: {stdout}");
 }
 
+/// No config file at all (an empty config directory): the row still names the
+/// hidden variable, and never the documented `MCP_GATEWAY_CONFIG_DIR` the
+/// helper sets.
+#[test]
+fn doctor_names_a_hidden_variable_with_no_config_file() {
+    let out = gateway_bin::run_cli(
+        &["doctor", "--format", "json"],
+        &[("MCP_GATEWAY_KIND_KEEP", SENTINEL)],
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let report: Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("JSON ({e}): {stdout}"));
+    let checks = report["checks"].to_string();
+    assert!(
+        checks.contains("Advanced settings") && checks.contains("MCP_GATEWAY_KIND_KEEP"),
+        "no hidden-variable row without a config file: {checks}"
+    );
+    assert!(
+        !checks.contains("MCP_GATEWAY_CONFIG_DIR"),
+        "a documented variable is named: {checks}"
+    );
+    assert!(
+        !stdout.contains(SENTINEL) && !stderr.contains(SENTINEL),
+        "the value is printed"
+    );
+}
+
 #[test]
 fn doctor_run_names_a_hidden_variable() {
     let (stdout, _) = doctor(&["--format", "json"]);

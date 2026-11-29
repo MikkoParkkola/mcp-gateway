@@ -393,7 +393,9 @@ fn read_key_names(path: &Path) -> Option<(String, Dict)> {
 /// The `doctor` row listing the advanced keys the config file at `path` sets
 /// and the hidden variables among `env_names`, by name only.
 ///
-/// A passing row, not a warning: a set value is applied, so nothing is wrong.
+/// A passing row, not a warning: setting a hidden key or variable is not a
+/// fault, so the row only names them (with a variable set it claims nothing
+/// about which value applies).
 /// `None` when nothing hidden is set (a file that cannot be read or parsed
 /// adds nothing; the configuration check already reports it).
 pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<CheckResult> {
