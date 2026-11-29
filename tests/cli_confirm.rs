@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows T1a-c, T2a, T3a-g, T5, and S1-S5 for the shared stream reader. The terminal ones are Linux only, through
+//! Rows T1a-c, T2a, T3a-g, T5, and S1-S6 for the shared stream reader. The terminal ones are Linux only, through
 //! tests/common/pty.rs.
 
 #[path = "common/gateway_bin.rs"]
@@ -66,10 +66,11 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
         if started.elapsed() > LIMIT {
             let bound = Instant::now() + Duration::from_secs(1);
             stream::kill_within(&mut child, bound);
+            // Each stream gets its own second after the cleanup, so one held open cannot use up the other's time.
+            let out = stdout.shown(Instant::now() + Duration::from_secs(1));
+            let err = stderr.shown(Instant::now() + Duration::from_secs(1));
             panic!(
-                "waited past {LIMIT:?} for an answer off a terminal; stdout:\n{}\nstderr:\n{}",
-                stdout.shown(bound),
-                stderr.shown(bound)
+                "waited past {LIMIT:?} for an answer off a terminal; stdout:\n{out}\nstderr:\n{err}"
             );
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -349,14 +350,31 @@ mod stream_reader {
         }
     }
 
-    /// Never ends: a fixed 64-byte chunk on every read, as fast as it is asked.
-    struct Flood;
+    /// Never ends: 64 bytes on every read, as fast as it is asked, counting up (wrapping at 256) so a kept prefix can
+    /// be told apart from other output of the same length.
+    struct Flood(u8);
 
     impl Read for Flood {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let n = buf.len().min(64);
-            buf[..n].fill(b'x');
+            for byte in &mut buf[..n] {
+                *byte = self.0;
+                self.0 = self.0.wrapping_add(1);
+            }
             Ok(n)
+        }
+    }
+
+    /// Hands over each piece on its own read, in order, then ends.
+    struct InOrder(std::collections::VecDeque<&'static [u8]>);
+
+    impl Read for InOrder {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Some(piece) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            buf[..piece.len()].copy_from_slice(piece);
+            Ok(piece.len())
         }
     }
 
@@ -364,11 +382,12 @@ mod stream_reader {
         Instant::now() + Duration::from_secs(1)
     }
 
-    /// S1: a stream that ends gives back every byte it carried.
+    /// S1: a stream that ends gives back every byte it carried, across several reads, in order.
     #[test]
     fn s1_complete_output_is_returned_whole() {
-        let reading = stream::start(io::Cursor::new(b"one\ntwo\n".to_vec()), no_error_ends);
-        assert_eq!(reading.wait(soon()).expect("ended"), b"one\ntwo\n");
+        let pieces = InOrder([&b"one\n"[..], b"two\n", b"three\n"].into_iter().collect());
+        let reading = stream::start(pieces, no_error_ends);
+        assert_eq!(reading.wait(soon()).expect("ended"), b"one\ntwo\nthree\n");
     }
 
     /// S2: a read error fails the wait and keeps what was read before it; an error `is_end` names is a normal end.
@@ -406,26 +425,38 @@ mod stream_reader {
         drop(writer);
     }
 
-    /// S4: a stream that never stops writing still ends the wait at its deadline (gpt delta confirm's finding): with
-    /// the deadline already passed and chunks still arriving, wait returns at once, under the byte cap.
+    /// S4: a stream that never stops writing still ends the wait at its deadline (gpt delta confirm's finding). The
+    /// queue already holds pieces when the wait starts, and a thread keeps it from running dry, so a wait that receives
+    /// before it checks its deadline would never return; this one returns at once and takes nothing.
     #[test]
     fn s4_steady_output_stops_at_the_deadline() {
-        let (why, bytes) = stream::start(Flood, no_error_ends)
-            .wait(Instant::now())
+        let passed = Instant::now();
+        let (sent, pieces) = std::sync::mpsc::channel();
+        for _ in 0..4 {
+            sent.send(stream::Piece::Bytes(vec![b'q'; 64]))
+                .expect("queue a piece");
+        }
+        std::thread::spawn(
+            move || {
+                while sent.send(stream::Piece::Bytes(vec![b'q'; 64])).is_ok() {}
+            },
+        );
+        let (why, bytes) = stream::Reading::of(pieces)
+            .wait(passed)
             .expect_err("never ends");
         assert_eq!(why, "the stream was still open at the deadline");
         assert!(
-            bytes.len() < stream::KEPT_BYTES,
-            "it stopped at the deadline, not at the cap: {} bytes",
+            bytes.is_empty(),
+            "the deadline is checked before any piece is taken: {} bytes",
             bytes.len()
         );
     }
 
-    /// S5: a stream that carries more than the cap fails the row, keeping exactly its first `KEPT_BYTES`.
+    /// S5: a stream that carries more than the cap fails the row, keeping exactly its first `KEPT_BYTES`, in order.
     #[test]
     fn s5_more_than_the_cap_fails_with_the_prefix() {
         let far = Instant::now() + Duration::from_secs(60);
-        let (why, bytes) = stream::start(Flood, no_error_ends)
+        let (why, bytes) = stream::start(Flood(0), no_error_ends)
             .wait(far)
             .expect_err("over the cap");
         assert_eq!(
@@ -434,8 +465,51 @@ mod stream_reader {
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
         assert!(
-            bytes.iter().all(|&b| b == b'x'),
-            "the prefix is the stream's own bytes"
+            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            "the kept bytes are the stream's first KEPT_BYTES, in order"
+        );
+    }
+
+    /// S6: past the cap the reader keeps reading and discarding, so a writer is never left blocked on a full pipe (a
+    /// child that could not exit would turn the cap into a false timeout): a writer of more than `KEPT_BYTES` finishes
+    /// while nobody waits, and the wait then reports the cap with the exact prefix.
+    #[test]
+    fn s6_a_writer_past_the_cap_is_drained_while_nobody_waits() {
+        let (reader, mut writer) = io::pipe().expect("pipe");
+        let reading = stream::start(reader, no_error_ends);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let total = stream::KEPT_BYTES + 1024 * 1024;
+            let mut flood = Flood(0);
+            let mut chunk = [0u8; 64];
+            let mut written = 0;
+            let result = loop {
+                if written >= total {
+                    break Ok(written);
+                }
+                let n = flood.read(&mut chunk).expect("fill");
+                if let Err(e) = io::Write::write_all(&mut writer, &chunk[..n]) {
+                    break Err(e); // the reader let go of the pipe
+                }
+                written += n;
+            };
+            drop(writer);
+            let _ = done.send(result);
+        });
+        let written = finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the writer finished, so no full pipe left it blocked")
+            .expect("the reader kept the pipe open and drained past the cap");
+        assert!(written > stream::KEPT_BYTES);
+        let (why, bytes) = reading.wait(soon()).expect_err("over the cap");
+        assert_eq!(
+            why,
+            format!("the stream carried more than {} bytes", stream::KEPT_BYTES)
+        );
+        assert_eq!(bytes.len(), stream::KEPT_BYTES);
+        assert!(
+            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            "the kept bytes are the writer's first KEPT_BYTES, in order"
         );
     }
 }
