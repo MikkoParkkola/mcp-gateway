@@ -175,7 +175,6 @@ impl ReloadContext {
     }
 }
 
-#[cfg(tp3)]
 /// A reload's refusal for the first-key question's answer: a clean first key is
 /// a status change naming its keys; a faulty one is refused by its own fault.
 pub(super) fn first_key_refusal(answer: first_key::Waiting) -> ReloadRefusal {
@@ -202,6 +201,7 @@ pub(super) fn first_key_refusal(answer: first_key::Waiting) -> ReloadRefusal {
     }
 }
 
+#[cfg(tp3)]
 #[cfg(test)]
 mod tests {
     use super::*;
