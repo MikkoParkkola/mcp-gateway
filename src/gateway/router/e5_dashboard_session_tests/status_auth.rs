@@ -239,7 +239,10 @@ async fn r1_an_expired_key_and_its_previous_secret_are_refused_on_a_public_statu
 #[tokio::test]
 async fn r2_a_removed_key_is_refused_on_a_public_status_path() {
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
-    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    // One router across the reload, as a running gateway keeps one: what it
+    // captured when built must not keep the removed key alive.
+    let router = super::super::create_router(std::sync::Arc::clone(&state));
+    let reply = super::send_to(router.clone(), presenting(bearer(STANDARD_KEY))).await;
     assert_eq!(
         auth_facts(&reply)["signed_in"],
         true,
@@ -247,7 +250,7 @@ async fn r2_a_removed_key_is_refused_on_a_public_status_path() {
         reply.body
     );
     reload_keys(&state, vec![super::api_key(ADMIN_KEY, true)]);
-    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    let reply = super::send_to(router, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R2 removed key", &reply);
 }
 

@@ -473,10 +473,15 @@ async fn gh452_session_7_public_anonymous_delete_requires_a_validated_principal(
         StatusCode::UNAUTHORIZED,
         "a bad credential is refused"
     );
+    assert_eq!(
+        refused.1["www-authenticate"], "Bearer",
+        "the Bearer challenge is kept"
+    );
     let body: serde_json::Value = serde_json::from_slice(&refused.2).expect("a JSON-RPC body");
     assert_eq!(
-        body["error"]["message"], "Invalid token",
-        "the middleware answers it"
+        body,
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32000, "message": "Invalid token"}}),
+        "the middleware's whole refusal"
     );
     assert_eq!(
         state.multiplexer.session_count(),

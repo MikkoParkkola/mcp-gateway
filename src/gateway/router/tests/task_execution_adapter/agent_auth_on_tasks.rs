@@ -458,6 +458,28 @@ async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
             ..line("dead cookie alone (named difference)", None, true, false)
         };
         assert_one_answer(&state, &one).await;
+        // Served, and the ended cookie is cleared on that answer.
+        let mut request = http_request(None, &modern(2, "tools/list", json!({}), false));
+        request
+            .headers_mut()
+            .insert("cookie", cookie(&dead).parse().expect("a header value"));
+        let answer = create_router(Arc::clone(&state))
+            .oneshot(request)
+            .await
+            .expect("an answer");
+        let cleared = answer
+            .headers()
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .any(|value| {
+                value.starts_with(&format!("{}=;", crate::gateway::auth::SESSION_COOKIE))
+                    && value.contains("Max-Age=0")
+            });
+        std::assert!(
+            cleared,
+            "R10 dead cookie: the answer clears the ended cookie"
+        );
     }
 
     let (state, _store, token_a, token_b) = agents_with(true, |auth, _, hybrid| {
