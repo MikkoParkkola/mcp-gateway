@@ -411,7 +411,10 @@ fn a_member_that_exited_by_itself_is_not_a_stop_mismatch() {
 fn only_a_stopped_later_process_at_the_pid_is_a_stray_stop() {
     let member = id_at(11, 500);
     assert!(is_stray_stop(member, id_at(11, 501), ProcState::Stopped));
-    assert!(!is_stray_stop(member, id_at(11, 501), ProcState::Running));
+    assert!(
+        is_stray_stop(member, id_at(11, 501), ProcState::Running),
+        "a later-born running process may have our stop pending"
+    );
     assert!(
         !is_stray_stop(member, id_at(11, 500), ProcState::Stopped),
         "the member itself"
