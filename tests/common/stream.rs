@@ -51,10 +51,15 @@ impl Reading {
     pub fn wait(self, until: Instant) -> Result<Vec<u8>, (String, Vec<u8>)> {
         let mut bytes = Vec::new();
         loop {
-            match self
-                .0
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-            {
+            // The deadline is checked on every pass: a zero-length wait still hands over queued chunks, so a stream
+            // that never stops writing would otherwise keep this loop going past it.
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
+                return Err((
+                    "the stream was still open at the deadline".to_owned(),
+                    bytes,
+                ));
+            };
+            match self.0.recv_timeout(left) {
                 Ok(Ok(chunk)) => bytes.extend_from_slice(&chunk),
                 Ok(Err(e)) => return Err((format!("a read failed: {e}"), bytes)),
                 Err(RecvTimeoutError::Disconnected) => return Ok(bytes),
