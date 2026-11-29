@@ -36,7 +36,6 @@ impl super::super::MetaMcp {
     /// arguments name (a playbook step the outer request does not show),
     /// parsed when its record was built.
     pub(super) fn note_delivered_reading(
-        &self,
         tenants: Option<std::collections::BTreeSet<String>>,
         reading: Option<ReadAttribution>,
         responded: bool,

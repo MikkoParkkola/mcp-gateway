@@ -63,7 +63,7 @@ fn hand_off(meta: Arc<MetaMcp>, pending: Vec<InvocationRecord>, verdict: AnswerV
     jobs.spawn(async move {
         for prepared in prepared {
             let appended = meta.append_prepared(prepared).await;
-            if let Err(error) = meta.settle_record(appended, None) {
+            if let Err(error) = MetaMcp::settle_record(appended, None) {
                 tracing::error!(%error, "invocation record of a dropped request not written");
             }
         }
@@ -296,7 +296,7 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
         // (no log, or no class) settles here at once: no job, no channel.
         let prepared = match meta.prepare_record(record, verdict).done() {
             Ok(appended) => {
-                written = written.and(meta.settle_record(appended, lease));
+                written = written.and(MetaMcp::settle_record(appended, lease));
                 continue;
             }
             Err(prepared) => prepared,
@@ -313,7 +313,7 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     }
     for received in verdicts {
         let landed = if let Ok(appended) = received.await {
-            meta.settle_record(appended, lease)
+            MetaMcp::settle_record(appended, lease)
         } else {
             // The job ended with no verdict (it panicked, or no runtime ran
             // it): the record is not known to have landed, which each

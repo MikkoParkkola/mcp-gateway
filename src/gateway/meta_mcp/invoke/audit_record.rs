@@ -300,7 +300,7 @@ impl MetaMcp {
     ) -> Result<()> {
         let prepared = self.prepare_record(record, verdict);
         let appended = self.append_prepared(prepared).await;
-        self.settle_record(appended, lease)
+        Self::settle_record(appended, lease)
     }
 
     /// Count `record` and build its log entry, under the verdict of the
@@ -436,7 +436,6 @@ impl MetaMcp {
     /// Settle an appended record on the caller's side, once its job ended.
     /// Returns the write's verdict.
     pub(crate) fn settle_record(
-        &self,
         appended: Appended,
         lease: Option<&super::super::super::admission::SyncLease>,
     ) -> Result<()> {
@@ -455,16 +454,16 @@ impl MetaMcp {
             lease.note_audit(facts);
         }
         if written.is_ok() {
-            self.note_reading(args.tenants, reading);
+            Self::note_reading(args.tenants, reading);
         }
         written
     }
 
     // Only a delivered call counts: its own reading, and the tenants its
     // arguments name when a backend answered it, with or without a log.
-    fn note_reading(&self, tenants: Option<BTreeSet<String>>, reading: DeliveredReading) {
+    fn note_reading(tenants: Option<BTreeSet<String>>, reading: DeliveredReading) {
         if let Some((reading, responded)) = reading {
-            self.note_delivered_reading(tenants, reading, responded);
+            Self::note_delivered_reading(tenants, reading, responded);
         }
     }
 
