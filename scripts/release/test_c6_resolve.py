@@ -1067,5 +1067,28 @@ class TheReleaseLine(unittest.TestCase):
 
 
 
+class FnLineTests(unittest.TestCase):
+    """_FN_LINE reads `fn <name>` across whitespace and whole line comments only (code
+    scanning alert 896): a comment runs to its line's end, so a run of `//` is one comment and the
+    pattern can neither split it into many (exponential backtracking on a source the
+    resolver reads from a pull request) nor take a name from inside it."""
+
+    def test_a_name_inside_a_comment_is_not_a_fn_name(self):
+        self.assertIsNone(c6._FN_LINE.search("fn // only"))
+
+    def test_names_after_whitespace_and_line_comments_still_read(self):
+        for text, name in [("fn main()", "main"), ("fn // note\n    name()", "name"),
+                           ("fn\n// a\n// b\nx()", "x"), ("pub fn  y", "y")]:
+            self.assertEqual(c6._FN_LINE.findall(text), [name], text)
+
+    def test_a_run_of_slashes_after_fn_finishes(self):
+        # In a child process, since a stuck regex holds the GIL: the old pattern needs about
+        # 5 s for 20 `//` and doubles roughly every two more; 40 would never end.
+        probe = "import c6_resolve; c6_resolve._FN_LINE.findall('fn ' + '//' * 40 + '!')"
+        done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(HERE)!r}); {probe}"],
+                              timeout=30, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 if __name__ == "__main__":
     sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)
