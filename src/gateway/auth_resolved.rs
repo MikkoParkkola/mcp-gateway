@@ -347,7 +347,7 @@ impl ResolvedAuthConfig {
         let presented = presented.as_slice();
         let dummy = dummy_previous_digest();
         let mut expired = Choice::from(0);
-        for k in self.api_keys() {
+        for k in self.api_keys().iter() {
             let (current, previous) = k.accepted_digests();
             let has_previous = Choice::from(u8::from(previous.is_some()));
             let hit = presented.ct_eq(current.as_slice())
