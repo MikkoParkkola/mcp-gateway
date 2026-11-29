@@ -56,7 +56,8 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
     let mut child = command.spawn().expect("start the child on the terminal");
     drop(command); // the follower copies held by the command go, so the leader reaches its end with the child
     let mut reader = leader.try_clone().expect("leader for reading");
-    let screen = std::thread::spawn(move || {
+    let (sent, screen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
@@ -65,7 +66,7 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
                 Ok(n) => bytes.extend_from_slice(&chunk[..n]),
             }
         }
-        String::from_utf8_lossy(&bytes).into_owned()
+        let _ = sent.send(String::from_utf8_lossy(&bytes).into_owned());
     });
     let started = Instant::now();
     let status = loop {
@@ -76,12 +77,20 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
             let _ = child.kill();
             let _ = child.wait();
             drop(leader);
-            let shown = screen.join().unwrap_or_default();
+            let shown = screen
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap_or_default();
             panic!("the child ran past {DEADLINE:?} on the terminal; it showed:\n{shown}");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     drop(leader);
-    let screen = screen.join().expect("read the terminal");
+    // A reader that never sees the end (a leftover copy of the follower) fails the row instead of hanging the suite.
+    let left = DEADLINE
+        .saturating_sub(started.elapsed())
+        .max(Duration::from_secs(1));
+    let screen = screen
+        .recv_timeout(left)
+        .expect("the terminal's output ended within the deadline");
     Ran { status, screen }
 }

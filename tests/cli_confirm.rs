@@ -7,6 +7,7 @@ mod gateway_bin;
 #[path = "common/pty.rs"]
 mod pty;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -46,20 +47,41 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
         .spawn()
         .expect("spawn");
     let held = child.stdin.take();
+    // Read both pipes while the child runs, so a full pipe cannot stall it until the deadline.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let started = Instant::now();
-    while child.try_wait().expect("poll").is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll") {
+            break status;
+        }
         if started.elapsed() > LIMIT {
             let _ = child.kill();
-            let out = child.wait_with_output().expect("reap");
+            let _ = child.wait();
             panic!(
                 "waited past {LIMIT:?} for an answer off a terminal; stderr:\n{}",
-                String::from_utf8_lossy(&out.stderr)
+                String::from_utf8_lossy(&stderr.join().unwrap_or_default())
             );
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
+    };
     drop(held);
-    child.wait_with_output().expect("output")
+    Output {
+        status,
+        stdout: stdout.join().expect("stdout"),
+        stderr: stderr.join().expect("stderr"),
+    }
+}
+
+/// Read `pipe` to its end on a thread.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
 }
 
 /// Run with stdin a pipe held open and never written to (T2a: a read would block, not see the end of input).
@@ -205,6 +227,12 @@ fn t3e_force_is_consent() {
         out.status.success(),
         "remove --force: {}",
         text(&out.stderr)
+    );
+    assert!(
+        !std::fs::read_to_string(&config)
+            .expect("config")
+            .contains("\n  a:\n"),
+        "remove --force removed a"
     );
     assert!(!text(&out.stderr).contains("[y/N]"), "no question");
 }
@@ -407,6 +435,7 @@ mod on_a_terminal {
             "n\n",
         );
         assert_eq!(no.status.code(), Some(7), "{}", no.screen);
+        assert!(no.screen.contains("Nothing was changed."), "{}", no.screen);
         assert_eq!(
             std::fs::read_to_string(&registry).expect("registry"),
             REGISTRY
@@ -416,6 +445,13 @@ mod on_a_terminal {
             "y\n",
         );
         assert!(yes.status.success(), "{}", yes.screen);
+        assert!(yes.screen.contains("Removed 's' from"), "{}", yes.screen);
+        assert!(
+            !std::fs::read_to_string(&registry)
+                .expect("registry")
+                .contains("\"s\""),
+            "yes removed skill s"
+        );
         assert_eq!(
             yes.screen.matches("Remove skill 's'").count(),
             1,
