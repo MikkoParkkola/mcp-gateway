@@ -663,15 +663,14 @@ _MOD = re.compile(r"\bmod\s+([A-Za-z_]\w*)\s*([;{])")
 _MOD_WORD = re.compile(r"\bmod\b")
 _PATH_ATTR = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 _PATH_WORD = re.compile(r"#\[\s*path\b")
-# `fn <name>` in raw text with only whitespace or line comments between: for a file with no
-# block comment, a superset of what declarations() finds in the blanked text.
-# A comment runs to its line's end, so a run of `//` is one comment, never many.
-_FN_LINE = re.compile(r"\bfn(?:\s|//[^\n]*(?=\n|$))+([A-Za-z_]\w*)")
 
 
 def fn_names(source: str) -> list[str]:
-    """The names a crate file spells as `fn <name>`, for the index of which files can define a name."""
-    return _FN.findall(blank(source)) if "/*" in source else _FN_LINE.findall(source)
+    """The names a crate file spells as `fn <name>`, for the index of which files can define a name.
+    Read from the blanked text, with comments and literals as spaces: a raw read either backtracks
+    on a comment full of `fn` words (the source comes from a pull request) or lets a comment's
+    `fn` use up the real one after it."""
+    return _FN.findall(blank(source))
 
 
 # A test attribute directly on a fn: #[test], #[tokio::test], #[tokio :: test(...)]; not #[cfg(test)].
@@ -785,10 +784,9 @@ def filter_refusal(tree: Tree, args: str, crates: Crates) -> tuple[str | None, s
                 crates[root] = unreadable
                 raise
             # Which crate files spell `fn <name>`, for every name at once: one pass over the
-            # cached text instead of one `git grep` per row. A file with a block comment is read
-            # blanked, so a comment (nested or not) between `fn` and the name is space, as
-            # declarations() sees it; any other file raw, which can only over-match (a `fn x` in a
-            # string or line comment), and declarations() then keeps only code.
+            # cached text instead of one `git grep` per row. Every file is read
+            # blanked (fn_names), so a comment or literal between `fn` and the name is space, as
+            # declarations() sees it.
             index: dict[str, list[str]] = {}
             for path in mods:
                 names = fn_names(tree.read(path))
