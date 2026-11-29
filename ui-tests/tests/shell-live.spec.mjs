@@ -383,9 +383,19 @@ test('L16 a message queued as the session expires is not said over sign-in', asy
   await recordAnnouncements(page);
   await gate(page);
   await page.route(PROBE, (r) => r.fulfill({ status: 401, json: {} }));
+  // R14(a): once signed in, every other API request, the live stream
+  // included, is held unanswered, so the one 401 below is the only thing that
+  // can bring the sign-in view back.
+  let holding = false;
+  await page.route('**/ui/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!holding || path.startsWith('/ui/api/page-probe')) return route.fallback();
+    return undefined;
+  });
   await page.goto('/ui/overview/status');
   await signIn(page);
   await expect(page.locator('#signin')).toBeHidden();
+  holding = true;
   const url = await shellModuleUrl(page);
   await page.evaluate(async (u) => {
     const m = await import(u);
