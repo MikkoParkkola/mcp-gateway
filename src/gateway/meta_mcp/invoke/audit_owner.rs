@@ -279,7 +279,7 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     let Some(meta) = meta else {
         return Ok(());
     };
-    let mut verdicts = Vec::with_capacity(pending.len());
+    let mut verdicts = Vec::new();
     let mut written = Ok(());
     for record in pending {
         // Prepared in this request's scopes. A record with nothing to append
