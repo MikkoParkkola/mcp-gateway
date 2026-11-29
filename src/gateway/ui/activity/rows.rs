@@ -351,25 +351,9 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
             );
             row.insert("outcome".into(), "change".into());
             row.insert("who".into(), named_who(e));
-            // A settings save's record also says how the save ended, and the
-            // intent it pairs with; every other admin action has neither.
-            if let Some(word) = str_field(e, "save_outcome") {
-                row.insert("save_outcome".into(), served_outcome(word).into());
-            }
-            copy(&mut row, e, &["intent_id"]);
+            save_members(&mut row, line, kind);
         }
-        Kind::ConfigSave => {
-            copy(&mut row, e, &["fields", "outside_change"]);
-            if let Some(id) = save_intent_id(line, kind) {
-                row.insert("intent_id".into(), id.into());
-            }
-            // `outcome` names the row's class, as for an admin action; how the
-            // save ended is the listing read's `save_outcome`.
-            row.insert("outcome".into(), "change".into());
-            if e.get("who").is_some() {
-                row.insert("who".into(), named_who(e));
-            }
-        }
+        Kind::ConfigSave => save_members(&mut row, line, kind),
     }
     Some(row.into())
 }
@@ -383,6 +367,30 @@ fn named_who(e: &Value) -> Value {
         copy(&mut who, w, &["account", "authority", "subject"]);
     }
     who.into()
+}
+
+/// A settings save's members on its row. An admin action's record also says
+/// how the save ended and the intent it pairs with (every other admin action
+/// has neither); a `config_save` row is the intent's own named members, with
+/// `outcome` naming the row's class as for an admin action. How an unfinished
+/// save ended is the listing read's `save_outcome`, never the line's.
+fn save_members(row: &mut Map<String, Value>, line: &Line, kind: Kind) {
+    let e = &line.entry;
+    if kind == Kind::ConfigSave {
+        copy(row, e, &["fields", "outside_change"]);
+        if let Some(id) = save_intent_id(line, kind) {
+            row.insert("intent_id".into(), id.into());
+        }
+        row.insert("outcome".into(), "change".into());
+        if e.get("who").is_some() {
+            row.insert("who".into(), named_who(e));
+        }
+        return;
+    }
+    if let Some(word) = str_field(e, "save_outcome") {
+        row.insert("save_outcome".into(), served_outcome(word).into());
+    }
+    copy(row, e, &["intent_id"]);
 }
 
 /// A save's outcome word as a row serves it: the writer's `indeterminate`

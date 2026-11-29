@@ -36,27 +36,33 @@ fn outcome(word: &str, at: &str) -> Value {
     })
 }
 
-/// Write `entries` oldest first; each `(outcome, intent)` pair of indexes
-/// gives the outcome its intent's own entry hash as `intent_id`, as the
-/// writer does. The intent sits before its outcome, so a second write that
-/// changes only later lines leaves the intent's hash as it was. Returns the
-/// log and every entry's hash.
+/// Write `entries` oldest first, chained and hashed in one pass; each
+/// `(outcome, intent)` pair of indexes gives the outcome its intent's own
+/// entry hash as `intent_id`, as the writer does. The intent is older, so its
+/// hash is final when its outcome is written, whatever lies between them.
+/// Returns the log and every entry's hash.
 fn saves_log(
     dir: &tempfile::TempDir,
     mut entries: Vec<Value>,
     pairs: &[(usize, usize)],
 ) -> (Logs, Vec<String>) {
     let path = dir.path().join("inv.jsonl");
-    write_chained(&path, &mut entries);
-    for &(outcome, intent) in pairs {
-        let id = entries[intent]["entry_hash"].clone();
-        entries[outcome]["intent_id"] = id;
+    let mut prev = "genesis".to_owned();
+    let mut text = String::new();
+    let mut hashes: Vec<String> = Vec::new();
+    for (i, entry) in entries.iter_mut().enumerate() {
+        if let Some(&(_, intent)) = pairs.iter().find(|(outcome, _)| *outcome == i) {
+            entry["intent_id"] = hashes[intent].clone().into();
+        }
+        entry["counter"] = (i + 1).into();
+        entry["prev_entry_hash"] = prev.clone().into();
+        let hash = crate::security::transparency_log::recompute_entry_hash(entry).expect("a hash");
+        entry["entry_hash"] = hash.clone().into();
+        text.push_str(&(entry.to_string() + "\n"));
+        hashes.push(hash.clone());
+        prev = hash;
     }
-    write_chained(&path, &mut entries);
-    let hashes = entries
-        .iter()
-        .map(|e| e["entry_hash"].as_str().expect("a hash").to_owned())
-        .collect();
+    std::fs::write(&path, text).expect("the log");
     let logs = Logs {
         invocation: path,
         governance: None,
