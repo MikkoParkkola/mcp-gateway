@@ -72,6 +72,8 @@ def main():
     lists = {"history": [], "quoting": [], "quoted_lines": [], "counted": []}
     tally = {}
     for path in files:
+        if path == cvs.LISTS_PATH:
+            continue
         hits = [(n, line, set(token.findall(line))) for n, line in enumerate(cvs.read_lines(root / path), 1)]
         hits = [h for h in hits if h[2]]
         if not hits:

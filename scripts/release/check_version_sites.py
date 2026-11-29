@@ -32,6 +32,8 @@ FRAGMENT_DIRS = ("changelog.d/", "upgrading.d/")
 # The three named lists and the counted entries live in a data file beside this script, rebuilt from the sweep
 # by build_version_sites_lists.py; quoted lines carry their line number and token for the reader.
 LISTS_FILE = pathlib.Path(__file__).with_name("version_sites_lists.json")
+# Repo-relative, so the sweep can leave it out: it names the quoted tokens, it does not ship them.
+LISTS_PATH = "scripts/release/version_sites_lists.json"
 
 
 def load_lists(path=LISTS_FILE):
@@ -136,6 +138,8 @@ def run(root, files, history=(), quoting=(), quoted_lines=(), counted=()):
     findings, judged = site_findings(root, version)
     hit_files, hit_lines, seen = set(), set(), {}
     for path in files:
+        if path == LISTS_PATH:
+            continue
         for number, line in enumerate(read_lines(root / path), 1):
             tokens = set(token.findall(line))
             phrase = any(p.search(line) for p in bound)

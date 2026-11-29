@@ -194,6 +194,13 @@ class SweepRows(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("docs/z.md:2", out)
 
+    def test_v8g_the_lists_data_file_is_not_swept(self):
+        listed = {sites.LISTS_PATH: '{"token": "1.2.3-beta.2"}\n'}
+        self.assertEqual(Tree(self, extra=listed).run(), (0, ""))
+        with self.subTest("only that path"):
+            code, out = Tree(self, extra={"scripts/release/other.json": '{"token": "1.2.3-beta.2"}\n'}).run()
+            self.assertEqual(code, 1, out)
+
     def test_v8h_a_stale_entry_fails_naming_it(self):
         cases = {
             "history": {"history": ("docs/gone.md",)},
