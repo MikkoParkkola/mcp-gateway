@@ -1448,6 +1448,12 @@ class CodeqlCfg(unittest.TestCase):
         self.refused(self.insert(analyze, f"        env: {expr}\n", self.with_job_env()),
                      "env expression on the Analyze step", "is not a plain mapping")
 
+    def test_g2_a_merge_key_is_refused(self):
+        # PyYAML resolves `<<` before the walk sees the env, so a merged value would read as the job's own; GitHub's
+        # reader need not resolve it the same way, so the value the scan gets is not the one checked here.
+        self.refused(self.insert("    runs-on: ubuntu-latest\n", f'    env:\n      <<: {{{CFG_NAME}: "-test"}}\n'),
+                     "the job's value set through a merge key", "merge key")
+
 
 if __name__ == "__main__":
     unittest.main()
