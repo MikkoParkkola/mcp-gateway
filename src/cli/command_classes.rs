@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Every leaf command's output class (design D7), and the four remote leaves on the shared error shape.
 //!
-//! One family of named lists partitions the leaf commands, keyed by the full command path as
-//! typed. The classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
+//! Two families of named lists each partition the leaf commands, keyed by the full command path as
+//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
 //! (tests/cli_local_errors.rs) checks every other leaf. A row walks the real clap
 //! tree and fails on a leaf missing from a family, a leaf in two lists of one family, a list naming no command, or a
 //! class its arguments contradict, so a new command cannot ship off the output contract unnoticed.
@@ -229,7 +229,8 @@ pub(crate) fn leaf_paths(root: &clap::Command) -> Vec<(String, clap::Command)> {
 /// Every defect of `families` against `root`'s leaves, sorted; `Ok` when there is none. A family's lists must
 /// partition the leaves; a class must match its leaf's arguments: `JSON_CAPABLE` needs a `json` flag or a `format`
 /// accepting `json` (a free-text `format` only when `format_run_proven` names the leaf), and `PENDING_JSON` and
-/// `JSON_DEFAULT` must have neither.
+/// `JSON_DEFAULT` must have neither; and a safety list must match its leaf's `yes` and `dry_run` arguments (`CONFIRMS`
+/// has `yes` and no `dry_run`, `PREVIEWS` the reverse, `CONFIRMS_AND_PREVIEWS` both, `NEITHER` neither).
 pub(crate) fn check(
     root: &clap::Command,
     families: &[Family<'_>],
