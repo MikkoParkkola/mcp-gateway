@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use crate::wiped_bytes::{ReadFault, WipedBytes, WipedText};
 use crate::{Error, Result};
 
 use crate::config_persistence::journal::v2::MAX_JOURNAL_BYTES;
@@ -280,15 +281,19 @@ pub(crate) fn integrity_file_refusal(mode: u32, file_uid: u32, euid: u32) -> Opt
 pub(crate) fn read_guarded_file(
     path: &Path,
     what: SecretFile,
-) -> std::result::Result<String, GuardedRead> {
+) -> std::result::Result<WipedText, GuardedRead> {
     let bytes = read_guarded_bytes(path, what)?;
-    String::from_utf8(bytes).map_err(|_| GuardedRead::Refused(not_utf8_message(what, path)))
+    // Bytes that are not UTF-8 come back in their owner and are wiped here.
+    WipedText::from_utf8(bytes).map_err(|_| GuardedRead::Refused(not_utf8_message(what, path)))
 }
 
 /// [`read_guarded_file`] without the UTF-8 check, for a file whose lines are
 /// judged one by one (the grant-change journal: one torn append must not make
 /// every later line unreadable).
-fn read_guarded_bytes(path: &Path, what: SecretFile) -> std::result::Result<Vec<u8>, GuardedRead> {
+fn read_guarded_bytes(
+    path: &Path,
+    what: SecretFile,
+) -> std::result::Result<WipedBytes, GuardedRead> {
     let noun = what.noun();
     let mut file = open_for_guarded_read(path).map_err(GuardedRead::Io)?;
     #[cfg(unix)]
@@ -297,7 +302,9 @@ fn read_guarded_bytes(path: &Path, what: SecretFile) -> std::result::Result<Vec<
     check_acl(&file, path, what)?;
     // Bounded on the handle the mode was judged on: a size taken from a
     // separate `stat` could describe a different file than the one read.
-    read_limited(&mut file, None, what.max_bytes()).map_err(|fault| match fault {
+    // Its reported length only sizes the first allocation.
+    let reported = file.metadata().ok().map(|meta| meta.len());
+    WipedBytes::read(&mut file, reported, what.max_bytes()).map_err(|fault| match fault {
         ReadFault::Io(e) => GuardedRead::Io(e),
         ReadFault::OverLimit(limit) => GuardedRead::Refused(format!(
             "Refusing to load {noun} {}: it is larger than {} KiB, the limit for one secret.",
@@ -305,44 +312,6 @@ fn read_guarded_bytes(path: &Path, what: SecretFile) -> std::result::Result<Vec<
             limit / 1024
         )),
     })
-}
-
-/// Why [`read_limited`] returned no bytes.
-#[derive(Debug)]
-pub(crate) enum ReadFault {
-    /// The handle failed part-way.
-    Io(std::io::Error),
-    /// More than the class's limit (carried, in bytes) was there to read.
-    OverLimit(u64),
-}
-
-/// The one read loop of the guarded readers: everything `reader` yields, or a
-/// refusal once more than `limit` bytes were read. `reported` is the length
-/// the handle's own metadata gives, when it gives one.
-///
-/// # Errors
-///
-/// [`ReadFault::Io`] when a read fails, [`ReadFault::OverLimit`] past `limit`.
-pub(crate) fn read_limited(
-    mut reader: impl std::io::Read,
-    _reported: Option<u64>, // RED BASE: today's loop, unchanged; not used yet.
-    limit: Option<u64>,
-) -> std::result::Result<Vec<u8>, ReadFault> {
-    use std::io::Read as _;
-
-    let mut bytes = Vec::new();
-    if let Some(limit) = limit {
-        reader
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(ReadFault::Io)?;
-        if bytes.len() as u64 > limit {
-            return Err(ReadFault::OverLimit(limit));
-        }
-    } else {
-        reader.read_to_end(&mut bytes).map_err(ReadFault::Io)?;
-    }
-    Ok(bytes)
 }
 
 /// Opens `path` for reading without waiting on it (F18 A2). A plain open of a
@@ -592,13 +561,18 @@ fn checked_class(what: CheckedFile) -> SecretFile {
 /// As [`read_checked_file`], less the encoding refusal.
 pub(crate) fn read_checked_bytes(path: &Path, what: CheckedFile) -> std::io::Result<Vec<u8>> {
     let class = checked_class(what);
-    read_guarded_bytes(path, class).map_err(|e| match e {
-        GuardedRead::Io(e) => std::io::Error::new(
-            e.kind(),
-            format!("Cannot read {} {}: {e}", class.noun(), path.display()),
-        ),
-        refused @ GuardedRead::Refused(_) => refused.into(),
-    })
+    // The one counted plain copy out of the wiping read for these classes
+    // (and for `read_checked_file`, which reads through here); the read's own
+    // buffer is wiped. It stays until the secret-file family ticket lands.
+    read_guarded_bytes(path, class)
+        .map(|owner| owner.expose_bytes().to_vec())
+        .map_err(|e| match e {
+            GuardedRead::Io(e) => std::io::Error::new(
+                e.kind(),
+                format!("Cannot read {} {}: {e}", class.noun(), path.display()),
+            ),
+            refused @ GuardedRead::Refused(_) => refused.into(),
+        })
 }
 
 /// Why [`read_config_text`] returned no text.
@@ -624,7 +598,9 @@ pub(crate) enum UnreadConfig {
 /// [`UnreadConfig::Failed`] when it cannot be opened or read,
 /// [`UnreadConfig::NotTheConfig`] for a replace journal or staged original,
 /// by name or by file identity.
-pub(crate) fn read_config_text(path: &Path) -> std::result::Result<Option<String>, UnreadConfig> {
+pub(crate) fn read_config_text(
+    path: &Path,
+) -> std::result::Result<Option<WipedText>, UnreadConfig> {
     // Refused, not read as a recovery file: switching class here would hide
     // the wrong caller, and a caller that hands the config read a journal or
     // staged original must fail loudly.
@@ -713,7 +689,9 @@ fn file_identity(path: &Path) -> std::io::Result<(u64, u128)> {
 /// # Errors
 ///
 /// As [`read_config_text`].
-pub(crate) fn read_recovery_text(path: &Path) -> std::result::Result<Option<String>, UnreadConfig> {
+pub(crate) fn read_recovery_text(
+    path: &Path,
+) -> std::result::Result<Option<WipedText>, UnreadConfig> {
     read_text_of(path, SecretFile::RecoveryFile)
 }
 
@@ -724,14 +702,14 @@ pub(crate) fn read_recovery_text(path: &Path) -> std::result::Result<Option<Stri
 /// As [`read_recovery_text`], also refusing an oversized journal.
 pub(crate) fn read_recovery_journal_v2(
     path: &Path,
-) -> std::result::Result<Option<String>, UnreadConfig> {
+) -> std::result::Result<Option<WipedText>, UnreadConfig> {
     read_text_of(path, SecretFile::RecoveryJournalV2)
 }
 
 fn read_text_of(
     path: &Path,
     what: SecretFile,
-) -> std::result::Result<Option<String>, UnreadConfig> {
+) -> std::result::Result<Option<WipedText>, UnreadConfig> {
     match read_guarded_file(path, what) {
         Ok(text) => Ok(Some(text)),
         Err(GuardedRead::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -745,7 +723,7 @@ fn read_text_of(
 }
 
 /// [`read_guarded_file`] with both failures as today's `Error::Config` texts.
-pub(crate) fn read_secret_file(path: &Path, what: SecretFile) -> Result<String> {
+pub(crate) fn read_secret_file(path: &Path, what: SecretFile) -> Result<WipedText> {
     read_guarded_file(path, what).map_err(|e| match e {
         GuardedRead::Io(e) => Error::Config(format!(
             "Cannot read {} {}: {e}",

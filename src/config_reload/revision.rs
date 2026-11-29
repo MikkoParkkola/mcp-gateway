@@ -54,11 +54,6 @@ const PART_TAG: &[u8] = b"mcp-gateway/config-revision/v1/part";
 /// the one copy taken out of it.
 pub(crate) type RawBytes = crate::wiped_bytes::WipedBytes;
 
-/// A raw input's bytes, borrowed as a slice.
-pub(crate) fn raw_slice(bytes: &RawBytes) -> &[u8] {
-    bytes.as_ref()
-}
-
 /// A keyed digest of one input part.
 pub(crate) type PartDigest = [u8; 32];
 
@@ -219,10 +214,10 @@ impl<V: AsRef<[u8]>> fmt::Debug for ConsumedInput<V> {
 impl fmt::Debug for RawInputs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RawInputs")
-            .field("gateway_yaml_len", &raw_slice(&self.gateway_yaml).len())
+            .field("gateway_yaml_len", &self.gateway_yaml.expose_bytes().len())
             .field(
                 "grants_len",
-                &self.grants.as_ref().map(|g| raw_slice(g).len()),
+                &self.grants.as_ref().map(|g| g.expose_bytes().len()),
             )
             .field("env_files", &self.env_files.len())
             .field("capabilities", &self.capabilities.entries().len())

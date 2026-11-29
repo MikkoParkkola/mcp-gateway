@@ -6,7 +6,16 @@
 
 use std::io::Read;
 
-use super::{ReadFault, read_limited};
+use crate::wiped_bytes::{ReadFault, WipedBytes};
+
+/// The read under test: the owners' one read loop.
+fn read_wiping(
+    source: impl Read,
+    reported: Option<u64>,
+    limit: Option<u64>,
+) -> Result<WipedBytes, ReadFault> {
+    WipedBytes::read(source, reported, limit)
+}
 use crate::wiped_bytes::{
     probe_allocations, probe_any_holds, probe_reset, probe_wipe_at, probe_wipes,
 };
@@ -17,8 +26,8 @@ const LIMIT: u64 = 64 * 1024;
 const CEILING: usize = 64 * 1024;
 
 /// The bytes a read returned, whatever owner holds them.
-fn bytes_of(read: &impl AsRef<[u8]>) -> &[u8] {
-    read.as_ref()
+fn bytes_of(read: &WipedBytes) -> &[u8] {
+    read.expose_bytes()
 }
 
 /// `len` bytes that hold `marker` at the start and are otherwise `b'x'`.
@@ -92,7 +101,7 @@ fn w10_i_a_file_of_its_reported_length_is_read_into_one_allocation() {
     let file = std::fs::File::open(&path).expect("open");
     let reported = file.metadata().expect("metadata").len();
     probe_reset();
-    let got = read_limited(file, Some(reported), None).expect("reads");
+    let got = read_wiping(file, Some(reported), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
     let made = probe_allocations();
     assert_eq!(made.len(), 1, "one owner allocation: {made:?}");
@@ -111,7 +120,7 @@ fn w10_ii_an_outgrown_allocation_is_wiped() {
     let marker = b"W10-ii-marker";
     let bytes = content(marker, 3000);
     probe_reset();
-    let got = read_limited(StandIn::new(bytes.clone()), Some(1500), None).expect("reads");
+    let got = read_wiping(StandIn::new(bytes.clone()), Some(1500), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
     let kept = bytes_of(&got).as_ptr() as usize;
     assert!(
@@ -136,7 +145,7 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
     failing.fail_at = Some(2000);
     probe_reset();
     assert!(matches!(
-        read_limited(failing, Some(3000), None),
+        read_wiping(failing, Some(3000), None),
         Err(ReadFault::Io(_))
     ));
     assert!(!probe_allocations().is_empty(), "the read used an owner");
@@ -149,7 +158,7 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
     let over = usize::try_from(LIMIT).expect("fits") + 1;
     probe_reset();
     assert!(matches!(
-        read_limited(
+        read_wiping(
             StandIn::new(content(marker, over)),
             Some(LIMIT + 1),
             Some(LIMIT)
@@ -181,7 +190,7 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
     for (len, reported, accepted) in cases {
         let bytes = content(marker, len);
         probe_reset();
-        let read = read_limited(StandIn::new(bytes.clone()), Some(reported), Some(LIMIT));
+        let read = read_wiping(StandIn::new(bytes.clone()), Some(reported), Some(LIMIT));
         let case = format!("file {len} B, reported {reported} B");
         let made = probe_allocations();
         assert!(!made.is_empty(), "{case}: the read used an owner");
@@ -209,7 +218,7 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
 fn w10_v_an_enormous_reported_length_is_capped() {
     let bytes = content(b"W10-v-marker", 100);
     probe_reset();
-    let got = read_limited(StandIn::new(bytes.clone()), Some(u64::MAX / 2), None).expect("reads");
+    let got = read_wiping(StandIn::new(bytes.clone()), Some(u64::MAX / 2), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
     let made = probe_allocations();
     assert!(
@@ -227,7 +236,7 @@ fn w10_vi_short_and_interrupted_reads_are_handled() {
     let mut slow = StandIn::new(bytes.clone());
     slow.per_call = 1;
     slow.interrupt_at = Some(100);
-    let got = read_limited(slow, Some(200), None).expect("reads");
+    let got = read_wiping(slow, Some(200), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
 }
 
