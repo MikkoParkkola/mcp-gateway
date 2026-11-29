@@ -472,7 +472,6 @@ async function statusTab(body, ctx) {
     if (box.bottom < 0 || box.top > innerHeight) return;
     const live = out?.kind === 'live' ? out.handle : null;
     if (live && (prior ? prior === live : !scrolled)) {
-      if (prior !== live) endSeen.takeRecords();
       waitedOn = live;
       return;
     }
