@@ -127,6 +127,60 @@ fn r3_leaked_ends_the_old_value_now() {
     );
 }
 
+/// R3b: a leaked rotation made while a routine one's grace runs ends both old
+/// values, the original and the one the routine rotation handed out, writes
+/// no previous pair, and stops a watch the original opened in the grace.
+#[test]
+fn r3b_a_leak_inside_a_grace_ends_both_old_values() {
+    const HOLDER: &str = "3b3b3b3b3b3b";
+    let at_rotation = crate::clock::test_clock::at_secs(NOW);
+    let mut setup = Setup {
+        text: super::keys_create_fixture_tests::yaml_of(&[item(
+            "root",
+            ROOT,
+            &format!("      admin: true\n      principal: \"{HOLDER}\"\n"),
+        )]),
+        ..Setup::default()
+    };
+    setup.running.api_keys[0].principal = Some(HOLDER.into());
+    let fx = Fixture::new(setup);
+    rotated(&fx, rotation(&fx, "root"));
+    let services = fx.state.meta_mcp.events_services(
+        Arc::clone(&fx.live),
+        crate::events::LiveCredentials::default(),
+    );
+    let original = crate::events::ApiKeyRef {
+        name: "root".to_owned(),
+        principal: HOLDER.to_owned(),
+        digest_tag: Some(crate::gateway::auth::secret_tag(ROOT)),
+    };
+    assert!(
+        services.admits(Some(&original), "x"),
+        "premise: the original value's watch is open in the grace"
+    );
+    let mut leak = because(rotation(&fx, "root"), "leaked");
+    leak.known = Some(SECOND.to_owned());
+    let answer = rotated(&fx, leak);
+    assert_eq!(answer["ended_grace"], true, "{answer}");
+    let written = entry(&fx, "root");
+    assert_eq!(
+        (written.previous_key_sha256, written.previous_expires_at),
+        (None, None)
+    );
+    drop(at_rotation);
+    let _next = crate::clock::test_clock::at_secs(NOW + 1);
+    assert!(!accepted_at(&fx, ROOT, NOW + 1), "the original value works");
+    assert!(
+        !accepted_at(&fx, KNOWN, NOW + 1),
+        "the routine rotation's value works"
+    );
+    assert!(accepted_at(&fx, SECOND, NOW + 1), "control: the new value");
+    assert!(
+        !services.admits(Some(&original), "x"),
+        "the original value's watch outlived the leak"
+    );
+}
+
 /// R2: the old value works up to the last second of the grace, not at its end.
 #[test]
 fn r2_the_old_value_stops_when_the_grace_ends() {
