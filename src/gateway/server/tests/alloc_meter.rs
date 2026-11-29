@@ -44,6 +44,21 @@ thread_local! {
     static LARGEST: Cell<u64> = const { Cell::new(0) };
     static LARGE: Cell<u64> = const { Cell::new(0) };
     static LARGE_TOTAL: Cell<u64> = const { Cell::new(0) };
+    // PROBE (throwaway, never merged): the first 16 large sizes, in order.
+    static PROBE_SIZES: Cell<[u64; 16]> = const { Cell::new([0; 16]) };
+    static PROBE_N: Cell<usize> = const { Cell::new(0) };
+}
+
+/// PROBE (throwaway, never merged): the large allocation sizes the last
+/// process-wide measurement saw, in order (at most 16), and how many there were.
+pub(crate) fn probe_large_sizes() -> (Vec<u64>, u64) {
+    let n = PROBE_WIDE_N.load(Ordering::SeqCst);
+    let shown = usize::try_from(n).unwrap_or(16).min(16);
+    let sizes = PROBE_WIDE[..shown]
+        .iter()
+        .map(|slot| slot.load(Ordering::SeqCst))
+        .collect();
+    (sizes, n)
 }
 
 /// Installed for the test binary only — this module is `cfg(test)` through its
@@ -68,6 +83,10 @@ static WIDE_CALLS: AtomicU64 = AtomicU64::new(0);
 static WIDE_LARGEST: AtomicU64 = AtomicU64::new(0);
 static WIDE_LARGE: AtomicU64 = AtomicU64::new(0);
 static WIDE_LARGE_TOTAL: AtomicU64 = AtomicU64::new(0);
+// PROBE (throwaway, never merged): the first 16 large sizes the process-wide
+// meter saw, in order. Atomics, so recording still never allocates.
+static PROBE_WIDE: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+static PROBE_WIDE_N: AtomicU64 = AtomicU64::new(0);
 
 /// Nothing below allocates, so recording cannot re-enter the allocator.
 fn record(bytes: usize) {
@@ -79,6 +98,10 @@ fn record(bytes: usize) {
         if bytes >= LARGE_BYTES as u64 {
             WIDE_LARGE.fetch_add(1, Ordering::Relaxed);
             WIDE_LARGE_TOTAL.fetch_add(bytes, Ordering::Relaxed);
+            let i = PROBE_WIDE_N.fetch_add(1, Ordering::Relaxed);
+            if let Some(slot) = usize::try_from(i).ok().and_then(|i| PROBE_WIDE.get(i)) {
+                slot.store(bytes, Ordering::Relaxed);
+            }
         }
     }
     let _ = ACTIVE.try_with(|active| {
@@ -90,6 +113,17 @@ fn record(bytes: usize) {
                 let _ = LARGE.try_with(|large| large.set(large.get().saturating_add(1)));
                 let _ = LARGE_TOTAL
                     .try_with(|total| total.set(total.get().saturating_add(bytes as u64)));
+                let _ = PROBE_N.try_with(|n| {
+                    let i = n.get();
+                    if i < 16 {
+                        let _ = PROBE_SIZES.try_with(|sizes| {
+                            let mut all = sizes.get();
+                            all[i] = bytes as u64;
+                            sizes.set(all);
+                        });
+                    }
+                    n.set(i.saturating_add(1));
+                });
             }
         }
     });
@@ -171,6 +205,7 @@ impl Meter {
         LARGEST.with(|largest| largest.set(0));
         LARGE.with(|large| large.set(0));
         LARGE_TOTAL.with(|total| total.set(0));
+        PROBE_N.with(|n| n.set(0));
         ACTIVE.with(|active| active.set(true));
         Self
     }
@@ -314,6 +349,7 @@ where
         &WIDE_LARGEST,
         &WIDE_LARGE,
         &WIDE_LARGE_TOTAL,
+        &PROBE_WIDE_N,
     ] {
         counter.store(0, Ordering::SeqCst);
     }
