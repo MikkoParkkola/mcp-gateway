@@ -13,12 +13,12 @@ use crate::gateway::meta_mcp::grant_audit_fixture::entries;
 use crate::security::decision_fixture_table::{DecisionRow, assert_row};
 
 /// A syntax refusal row: each site below notes its kind with no rule id.
-const fn syntax(name: &'static str) -> DecisionRow {
+pub(super) const fn syntax(name: &'static str) -> DecisionRow {
     refusal(name, "syntax", "kind-only site: noted with no rule id")
 }
 
 /// The backend sends so far.
-fn sends(fx: &Fx) -> usize {
+pub(super) fn sends(fx: &Fx) -> usize {
     super::super::direct_continuation_tests::dispatched(fx)
 }
 
@@ -51,7 +51,7 @@ async fn s3_meta_invalid_tool_name_at_the_authorizer() {
 }
 
 /// Log entries carrying a decision, whether or not they name a tool.
-fn decided(dir: &tempfile::TempDir) -> Vec<Value> {
+pub(super) fn decided(dir: &tempfile::TempDir) -> Vec<Value> {
     entries(dir)
         .into_iter()
         .filter(|e| e.get("decision").is_some())
