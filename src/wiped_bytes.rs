@@ -16,12 +16,14 @@ impl AsRef<[u8]> for WipedBytes {
 
 impl From<Vec<u8>> for WipedBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self::new(bytes)
     }
 }
 
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        #[cfg(test)]
+        probe::made(&bytes);
         Self(bytes)
     }
 
@@ -36,6 +38,9 @@ impl WipedBytes {
     /// capacity (which covers bytes a truncated buffer left past `len`); the
     /// allocation is kept until the `Vec` drops.
     fn wipe(&mut self) {
+        // RED BASE: the probe sees the bytes before any write.
+        #[cfg(test)]
+        probe::wiped(&self.0);
         zeroize::Zeroize::zeroize(&mut self.0);
         #[cfg(test)]
         WIPES.with(|wipes| wipes.set(wipes.get() + 1));
@@ -46,6 +51,71 @@ impl WipedBytes {
 thread_local! {
     /// Wipes run on this thread, so a test can see that dropping wipes.
     static WIPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What a row sees of the owners on its own thread: each allocation an owner
+/// took (its address and capacity) and each wipe (the buffer's address and
+/// the bytes it held when the probe was called). An address ties a record to
+/// a buffer, so two buffers of one length are two records.
+#[cfg(test)]
+pub(crate) mod probe {
+    use std::cell::RefCell;
+
+    /// One wipe: the buffer's address and the bytes the probe was handed.
+    #[derive(Debug, Clone)]
+    pub(crate) struct Wiped {
+        pub(crate) addr: usize,
+        pub(crate) bytes: Vec<u8>,
+    }
+
+    thread_local! {
+        static MADE: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+        static WIPED: RefCell<Vec<Wiped>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn made(buffer: &Vec<u8>) {
+        MADE.with(|log| {
+            log.borrow_mut()
+                .push((buffer.as_ptr() as usize, buffer.capacity()))
+        });
+    }
+
+    pub(super) fn wiped(bytes: &[u8]) {
+        WIPED.with(|log| {
+            log.borrow_mut().push(Wiped {
+                addr: bytes.as_ptr() as usize,
+                bytes: bytes.to_vec(),
+            });
+        });
+    }
+
+    /// Forget this thread's records, so a row sees only its own.
+    pub(crate) fn reset() {
+        MADE.with(|log| log.borrow_mut().clear());
+        WIPED.with(|log| log.borrow_mut().clear());
+    }
+
+    /// Every allocation an owner took on this thread, in order.
+    pub(crate) fn allocations() -> Vec<(usize, usize)> {
+        MADE.with(|log| log.borrow().clone())
+    }
+
+    /// Every wipe on this thread, in order.
+    pub(crate) fn wipes() -> Vec<Wiped> {
+        WIPED.with(|log| log.borrow().clone())
+    }
+
+    /// The wipe at `addr`, if one ran.
+    pub(crate) fn wipe_at(addr: usize) -> Option<Wiped> {
+        wipes().into_iter().find(|w| w.addr == addr)
+    }
+
+    /// Whether any wipe was handed bytes containing `marker`.
+    pub(crate) fn any_holds(marker: &[u8]) -> bool {
+        wipes()
+            .iter()
+            .any(|w| w.bytes.windows(marker.len()).any(|win| win == marker))
+    }
 }
 
 impl Drop for WipedBytes {
@@ -72,15 +142,26 @@ pub(crate) fn wipes_for_test() -> usize {
 #[cfg(tp3)]
 #[cfg(test)]
 mod tests {
-    use super::{WIPES, WipedBytes};
+    use super::{WIPES, WipedBytes, probe};
+
+    /// Whether the first wipe at `addr` was handed `len` bytes, all zero.
+    fn zero_wipe_at(addr: usize, len: usize) -> bool {
+        probe::wipe_at(addr)
+            .is_some_and(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
+    }
 
     /// Dropping is what wipes: a value that only goes out of scope runs
     /// `wipe`, so the zeroize path above is the one every drop takes.
     #[test]
     fn dropping_wipes() {
         let before = WIPES.with(std::cell::Cell::get);
-        drop(WipedBytes::new(b"s3cret-token".to_vec()));
+        probe::reset();
+        let secret = WipedBytes::new(b"s3cret-token".to_vec());
+        let addr = secret.as_bytes().as_ptr() as usize;
+        drop(secret);
         assert_eq!(WIPES.with(std::cell::Cell::get), before + 1);
+        // W2: the drop overwrote the bytes, not only counted.
+        assert!(zero_wipe_at(addr, 12), "the drop's wipe saw only zeros");
     }
 
     /// A clone is its own buffer holding the same bytes: dropping one wipes
@@ -91,9 +172,17 @@ mod tests {
         let before = wipes();
         let original = WipedBytes::new(b"s3cret-token".to_vec());
         let copy = original.clone();
+        let (original_at, copy_at) = (
+            original.as_bytes().as_ptr() as usize,
+            copy.as_bytes().as_ptr() as usize,
+        );
         assert_eq!(copy.as_bytes(), b"s3cret-token", "the clone is a real copy");
         drop(copy);
         assert_eq!(wipes(), before + 1, "the clone wiped on its drop");
+        assert!(
+            zero_wipe_at(copy_at, 12),
+            "W3: the clone's wipe saw only zeros"
+        );
         assert_eq!(
             original.as_bytes(),
             b"s3cret-token",
@@ -101,6 +190,10 @@ mod tests {
         );
         drop(original);
         assert_eq!(wipes(), before + 2, "the original wiped on its own drop");
+        assert!(
+            zero_wipe_at(original_at, 12),
+            "W3: the original's wipe saw only zeros"
+        );
     }
 
     /// `wipe` (what `Drop` runs) goes through `zeroize`'s `Vec` impl, the one
@@ -125,5 +218,19 @@ mod tests {
             capacity,
             "the allocation it wiped is kept"
         );
+
+        // W1: with `len == capacity` the slice is the whole allocation, so
+        // the probe sees every byte the wipe must overwrite.
+        let marker = b"W1-marker".to_vec().into_boxed_slice().into_vec();
+        let mut secret = WipedBytes::new(marker);
+        let addr = secret.as_bytes().as_ptr() as usize;
+        probe::reset();
+        secret.wipe();
+        assert!(
+            zero_wipe_at(addr, 9),
+            "the wipe overwrote the marker: {:?}",
+            probe::wipes()
+        );
+        assert!(secret.as_bytes().is_empty(), "and then cleared it");
     }
 }
