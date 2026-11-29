@@ -236,6 +236,197 @@ pub(super) fn cut_kill(
     (kill, kill < term_sent_at + super::reaper::MIN_PHASE)
 }
 
+/// What the stop keeps back before its deadline for K, the wait for handovers in flight and the final pass:
+/// two minimum phases, taken from the backend stage's own budget, never added to it. A process SIGKILLed outside
+/// an uninterruptible wait exits within milliseconds, so this is room for the reaper to collect what K killed.
+pub(crate) const FINAL_RESERVE: std::time::Duration = super::reaper::MIN_PHASE.saturating_mul(2);
+
+/// One published handover: its leader pid beside its lock, and whether its first step is still to run.
+#[derive(Debug)]
+struct Entry {
+    pid: Pid,
+    end: Arc<Mutex<TreeEnd>>,
+    in_flight: bool,
+}
+
+/// Every tree handed over under one stop deadline, and how far the stop's return has got. Held only to push an
+/// entry, read the flags or copy the list: no snapshot, probe or signal runs under it.
+#[derive(Debug, Default)]
+pub(super) struct Published {
+    entries: Vec<Entry>,
+    /// K has read the list, or the final pass has taken its copy: a handover published from now on is killed on
+    /// its own first step.
+    returning: bool,
+}
+
+impl Published {
+    /// A handover's first action: publish its tree's ending, before any snapshot. `true` when the stop's return
+    /// has begun, so the handover kills at once, on its own first step. Entries whose tree is gone (only this list
+    /// still holds their ending) are dropped here, so the list stays as long as the live handovers.
+    pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, bool) {
+        self.entries
+            .retain(|entry| entry.in_flight || Arc::strong_count(&entry.end) > 1);
+        let end = Arc::new(Mutex::new(TreeEnd::new(pid)));
+        self.entries.push(Entry {
+            pid,
+            end: Arc::clone(&end),
+            in_flight: true,
+        });
+        (end, self.returning)
+    }
+
+    /// The handover of `end` has run its first step.
+    pub(super) fn landed(&mut self, end: &Arc<Mutex<TreeEnd>>) {
+        for entry in &mut self.entries {
+            if Arc::ptr_eq(&entry.end, end) {
+                entry.in_flight = false;
+            }
+        }
+    }
+
+    /// Mark the return begun and copy the list, in one hold.
+    fn begin_return(&mut self) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
+        self.returning = true;
+        self.entries
+            .iter()
+            .map(|entry| (entry.pid, Arc::clone(&entry.end)))
+            .collect()
+    }
+
+    /// The pids of handovers whose first step has not run yet.
+    fn in_flight(&self) -> Vec<Pid> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.in_flight)
+            .map(|entry| entry.pid)
+            .collect()
+    }
+}
+
+/// The calls K makes on this host: the same ownership probe, group kill and identity gate the reaper uses.
+pub(super) struct HostPorts;
+
+impl Ports for HostPorts {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn probe(&self, leader: Pid) -> Probe {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        loop {
+            match waitid(WaitId::Pid(leader), options) {
+                Ok(None) => return Probe::Running,
+                Ok(Some(_)) => return Probe::Zombie,
+                Err(rustix::io::Errno::CHILD) => return Probe::Gone,
+                Err(rustix::io::Errno::INTR) => {}
+                Err(_) => return Probe::Unproven,
+            }
+        }
+    }
+
+    /// ESRCH (no member left to signal) counts as landed, as it does for `start_kill`.
+    fn kill_group(&self, leader: Pid) -> Result<(), i32> {
+        let sent = rustix::process::kill_process_group(leader, rustix::process::Signal::KILL);
+        let landed = match sent {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+            Err(error) => Err(error.raw_os_error()),
+        };
+        #[cfg(test)]
+        super::signal_log::record(
+            leader,
+            match landed {
+                Ok(()) => super::signal_log::Sent::Kill,
+                Err(errno) => super::signal_log::Sent::KillFailed { errno },
+            },
+        );
+        landed
+    }
+
+    fn member_is_same(&self, member: Member) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            u32::try_from(member.pid.as_raw_nonzero().get())
+                .ok()
+                .and_then(super::sweep::PlatformTable::identity_of)
+                .is_some_and(|now| now.start == member.start_time)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = member;
+            false
+        }
+    }
+
+    fn kill_member(&self, member: Member) -> Result<(), i32> {
+        rustix::process::kill_process(member.pid, rustix::process::Signal::KILL)
+            .map_err(rustix::io::Errno::raw_os_error)
+    }
+}
+
+/// The stop's return, from `deadline - FINAL_RESERVE`: K over every tree published so far, the list marked
+/// returning in the same hold (a later handover kills on its own first step); then a wait for handovers still in
+/// flight, never past `deadline - MIN_PHASE`; then the final pass over everything published by then, late ones
+/// included, until the deadline. R's warn line is logged when any of its lists is not empty. Returns R.
+pub(super) async fn end_at_return(
+    published: &parking_lot::Mutex<Published>,
+    deadline: tokio::time::Instant,
+) -> Report {
+    // The reaper's own tick: how often the wait looks again.
+    const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(10);
+    let last_call = deadline
+        .checked_sub(super::reaper::MIN_PHASE)
+        .unwrap_or(deadline);
+    let first = published.lock().begin_return();
+    let mut report = kill_published(&first, &HostPorts, last_call.into_std());
+    while !published.lock().in_flight().is_empty() && tokio::time::Instant::now() < last_call {
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+    let (last, in_flight) = {
+        let mut published = published.lock();
+        (published.begin_return(), published.in_flight())
+    };
+    let last_pass = kill_published(&last, &HostPorts, deadline.into_std());
+    report.merge(last_pass);
+    report.in_flight = in_flight;
+    if let Some(line) = report.line() {
+        tracing::warn!("{line}");
+    }
+    report
+}
+
+impl Report {
+    /// Fold the final pass into K's report: each pid once per list, a tree the final pass signalled no longer
+    /// counted as failed, refused or unproven, and `busy` as the final pass left it (K's busy entries were
+    /// tried again there).
+    fn merge(&mut self, last: Self) {
+        self.signalled.extend(last.signalled);
+        self.refused_gone.extend(last.refused_gone);
+        self.unproven.extend(last.unproven);
+        self.failed.extend(last.failed);
+        self.skipped_identity.extend(last.skipped_identity);
+        self.unvisited.extend(last.unvisited);
+        self.hurried.extend(last.hurried);
+        self.busy = last.busy;
+        for list in [
+            &mut self.signalled,
+            &mut self.refused_gone,
+            &mut self.unproven,
+            &mut self.failed,
+            &mut self.skipped_identity,
+            &mut self.unvisited,
+            &mut self.hurried,
+        ] {
+            list.sort_unstable_by_key(|pid| pid.as_raw_nonzero().get());
+            list.dedup();
+        }
+        let signalled = self.signalled.clone();
+        for list in [&mut self.refused_gone, &mut self.unproven, &mut self.failed] {
+            list.retain(|pid| !signalled.contains(pid));
+        }
+    }
+}
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "stdio_tree_end_tests.rs"]

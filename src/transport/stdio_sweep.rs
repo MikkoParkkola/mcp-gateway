@@ -295,6 +295,12 @@ impl Sweep {
         }
     }
 
+    /// The members this sweep knows now, by identity: what a stop's kill at its
+    /// return may reach once the identity gate shows each is still the same.
+    pub(super) fn members(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.members.keys().copied()
+    }
+
     /// Record the descendants now, before the first signal of the stop.
     /// A reading CUT by its slice (the host
     /// stalled past it) is no picture of the tree, so the snapshot reads

@@ -86,7 +86,7 @@ fn forget_injection(pid: Pid) {
 }
 
 /// Append `sent` for `pid` when a row armed it; otherwise nothing.
-pub(super) fn record(pid: Pid, sent: Sent) {
+pub(crate) fn record(pid: Pid, sent: Sent) {
     if let Some(entries) = log().get_mut(&pid.as_raw_nonzero().get()) {
         entries.push(sent);
         if sent == Sent::Term {

@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//
+//! A tree's share of the stop's kill at its return: the ending its handover
+//! publishes under the stop deadline, the members and SIGTERM time copied into
+//! it, and the reap and the first-escalation kill taken under its lock, so the
+//! stop and the reaper never both send that kill and the stop never signals a
+//! reaped leader.
+
+use std::process::ExitStatus;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::super::reaper::StopDeadline;
+use super::super::tree_end::{EndState, TreeEnd};
+use super::{ChildTree, Ending, native_child};
+
+impl ChildTree {
+    /// A handover's first action, before any snapshot: publish this tree's
+    /// ending under `deadline`, once. If the stop's return has begun, the tree
+    /// is killed on its own first step, before its sweep.
+    pub(in crate::transport::stdio) fn publish_to(&mut self, deadline: &Arc<StopDeadline>) {
+        let (Some(pid), None) = (self.pid, self.end.as_ref()) else {
+            return;
+        };
+        let (end, returning) = deadline.publish(pid);
+        self.end = Some(end);
+        self.published_by = Some(Arc::clone(deadline));
+        if returning {
+            self.kill_first = true;
+            self.ending = Ending::Now;
+        }
+    }
+
+    /// [`Self::publish_to`] under the deadline this tree's ending was set
+    /// with, for a handover that did not publish before its snapshot.
+    pub(in crate::transport::stdio) fn publish_under_own_deadline(&mut self) {
+        if let Some(deadline) = self.stop_deadline.clone() {
+            self.publish_to(&deadline);
+        }
+    }
+
+    /// The handover's first step has run: it is no longer in flight.
+    pub(in crate::transport::stdio) fn first_step_ran(&mut self) {
+        if let (Some(deadline), Some(end)) = (self.published_by.take(), self.end.as_ref()) {
+            deadline.landed(end);
+        }
+    }
+
+    /// Whether this tree is killed before its sweep, on its first step.
+    pub(super) fn kills_first(&self) -> bool {
+        self.kill_first
+    }
+
+    /// The ending's lock, a poisoned one included: an ending is plain data.
+    fn locked(end: &Mutex<TreeEnd>) -> std::sync::MutexGuard<'_, TreeEnd> {
+        end.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Record that this tree's kill came under a minimum phase after its
+    /// SIGTERM.
+    pub(super) fn mark_hurried(&self) {
+        if let Some(end) = self.end.as_ref() {
+            Self::locked(end).hurried = true;
+        }
+    }
+
+    /// Record when this tree's SIGTERM really went out.
+    pub(super) fn note_term_sent(&self, at: std::time::Instant) {
+        if let Some(end) = self.end.as_ref() {
+            Self::locked(end).term_sent_at = Some(at);
+        }
+    }
+
+    /// Copy the sweep's members, by identity, into the ending: the newest
+    /// verified view, which the stop's kill may reach through the identity gate.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn publish_members(&self, sweep: &super::super::sweep::Sweep) {
+        let Some(end) = self.end.as_ref() else {
+            return;
+        };
+        let members = sweep
+            .members()
+            .filter_map(|who| {
+                let pid = rustix::process::Pid::from_raw(i32::try_from(who.pid).ok()?)?;
+                Some(super::super::tree_end::Member {
+                    pid,
+                    start_time: who.start,
+                })
+            })
+            .collect();
+        Self::locked(end).members = members;
+    }
+
+    /// The first-escalation group kill, under the ending's lock: sent only
+    /// while nothing has been sent or reaped, and recorded as sent once it
+    /// landed. One the stop already sent closes the gate here, with no second.
+    pub(super) fn kill_under_end(&mut self) {
+        let Some(end) = self.end.clone() else {
+            self.send_group_signal();
+            return;
+        };
+        let mut end = Self::locked(&end);
+        match end.state {
+            EndState::Pending => {
+                self.send_group_signal();
+                if self.signals_closed {
+                    end.state = EndState::Signalled;
+                }
+            }
+            EndState::Signalled | EndState::Reaped => self.signals_closed = true,
+        }
+    }
+
+    /// The reap, under the ending's lock: `Reaped` is stored before the lock
+    /// goes, so the stop never signals a leader this step collected.
+    pub(super) fn reap_under_end(&mut self) -> Option<ExitStatus> {
+        let end = self.end.clone();
+        let mut end = end.as_deref().map(Self::locked);
+        let status =
+            native_child(&mut *self.wrapper).and_then(|child| child.try_wait().ok().flatten());
+        if status.is_some()
+            && let Some(end) = end.as_mut()
+        {
+            end.state = EndState::Reaped;
+        }
+        status
+    }
+}

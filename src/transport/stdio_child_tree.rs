@@ -45,6 +45,18 @@ pub(super) struct ChildTree {
     /// retried at the first snapshot.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     sweep_root: Option<u32>,
+    /// The ending this tree's handover published under its stop deadline, shared
+    /// with the stop's kill at its return. Every reap and every first-escalation
+    /// kill happens under its lock, so the stop never signals a reaped leader.
+    #[cfg(unix)]
+    end: Option<std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>>,
+    /// The deadline it was published under, until the handover's first step ran.
+    #[cfg(unix)]
+    published_by: Option<std::sync::Arc<super::reaper::StopDeadline>>,
+    /// Published after the stop's return began: killed on the first step,
+    /// before any sweep, whatever ending the handover planned.
+    #[cfg(unix)]
+    kill_first: bool,
     #[cfg(all(test, unix))]
     pub(super) term_signals_sent: usize,
     #[cfg(test)]
@@ -211,6 +223,12 @@ impl ChildTree {
                 .map(|root| super::sweep::Sweep::new(root, super::sweep::config())),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             sweep_root: wrapper_pid,
+            #[cfg(unix)]
+            end: None,
+            #[cfg(unix)]
+            published_by: None,
+            #[cfg(unix)]
+            kill_first: false,
             #[cfg(all(test, unix))]
             term_signals_sent: 0,
             #[cfg(test)]
@@ -326,7 +344,7 @@ impl ChildTree {
         }
         #[cfg(unix)]
         match self.leader_state() {
-            Leader::Running | Leader::Zombie => self.send_group_signal(),
+            Leader::Running | Leader::Zombie => self.kill_under_end(),
             Leader::Gone => {
                 self.signals_closed = true;
                 #[cfg(test)]
@@ -358,6 +376,10 @@ impl ChildTree {
         ending: Ending,
         stop_deadline: Option<std::sync::Arc<super::reaper::StopDeadline>>,
     ) {
+        // Published after the stop's return began: killed at once, whatever
+        // the handover planned.
+        #[cfg(unix)]
+        let ending = if self.kill_first { Ending::Now } else { ending };
         self.ending = ending;
         self.stop_deadline = stop_deadline;
     }
@@ -395,6 +417,9 @@ impl ChildTree {
         if let Some(sweep) = self.sweep.as_mut() {
             sweep.snapshot_within(&mut super::sweep::PlatformTable::new(), limit);
         }
+        if let Some(sweep) = self.sweep.as_ref() {
+            self.publish_members(sweep);
+        }
     }
 
     /// No descendant sweep on this platform.
@@ -417,6 +442,8 @@ impl ChildTree {
             &mut super::sweep::PlatformTable::new(),
             super::sweep::process_budget(),
         );
+        // The last verified view, for the stop's kill at its return.
+        self.publish_members(&sweep);
         // Test record only: the sweep's own SIGKILL of the root, so no ending
         // is silent (the group kill that follows is recorded by its sender).
         #[cfg(test)]
@@ -499,6 +526,12 @@ impl ChildTree {
         let (started, phase) = if let Some(state) = self.reaping {
             state
         } else {
+            // Published after the stop's return began: the gated group kill
+            // goes first, before the sweep's freeze and scan.
+            #[cfg(unix)]
+            if self.kills_first() {
+                self.start_kill();
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.sweep_descendants();
             self.start_kill();
@@ -599,7 +632,7 @@ impl ChildTree {
     fn try_reap(&mut self) -> Option<ExitStatus> {
         #[cfg(unix)]
         {
-            native_child(&mut *self.wrapper).and_then(|child| child.try_wait().ok().flatten())
+            self.reap_under_end()
         }
         #[cfg(not(unix))]
         {
@@ -668,6 +701,12 @@ pub(crate) mod signal_log;
 
 #[path = "stdio_child_tree_grace.rs"]
 mod grace;
+
+/// This tree's share of the stop's kill at its return: the published ending,
+/// and the reap and the first kill under its lock.
+#[cfg(unix)]
+#[path = "stdio_child_tree_end.rs"]
+mod end_link;
 
 #[cfg(tp5)]
 #[cfg(all(test, unix))]

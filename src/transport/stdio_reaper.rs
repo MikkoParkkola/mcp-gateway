@@ -74,6 +74,12 @@ pub(crate) struct StopDeadline {
     /// their kills before it returns; finished ones are pruned on each add.
     handed: parking_lot::Mutex<Vec<watch::Receiver<Reaped>>>,
     participant: participant::Participant,
+    /// Every handover's ending, for the kill at the stop's return.
+    #[cfg(unix)]
+    published: parking_lot::Mutex<super::tree_end::Published>,
+    /// Test-only: the report of the last return.
+    #[cfg(all(test, unix))]
+    last_report: parking_lot::Mutex<Option<super::tree_end::Report>>,
     /// Test-only: a hold every tree spawned under this deadline carries, so a
     /// row keeps all of one registry's trees unstepped in the reaper.
     #[cfg(all(test, unix))]
@@ -102,6 +108,10 @@ impl Default for StopDeadline {
             cut: parking_lot::Mutex::new((u64::MAX, u64::MAX)),
             handed: parking_lot::Mutex::default(),
             participant: participant::Participant::default(),
+            #[cfg(unix)]
+            published: parking_lot::Mutex::default(),
+            #[cfg(all(test, unix))]
+            last_report: parking_lot::Mutex::new(None),
             #[cfg(all(test, unix))]
             tree_hold: parking_lot::Mutex::new(None),
         }
@@ -152,6 +162,59 @@ impl StopDeadline {
         let mut all = self.handed.lock();
         all.retain(|receiver| *receiver.borrow() == Reaped::Pending);
         all.push(handed);
+    }
+
+    /// Publish a handover's ending; `true` when the stop's return has begun.
+    #[cfg(unix)]
+    pub(super) fn publish(
+        &self,
+        pid: rustix::process::Pid,
+    ) -> (
+        std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>,
+        bool,
+    ) {
+        self.published.lock().publish(pid)
+    }
+
+    /// A published handover has run its first step.
+    #[cfg(unix)]
+    pub(super) fn landed(&self, end: &std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>) {
+        self.published.lock().landed(end);
+    }
+
+    /// When a stop under `deadline` begins its return: `FINAL_RESERVE` before
+    /// it on Unix, kept for the kill at the return out of the stage's own
+    /// budget; at the deadline elsewhere, where a tree's Job ends it.
+    pub(crate) fn return_at(deadline: tokio::time::Instant) -> tokio::time::Instant {
+        #[cfg(unix)]
+        {
+            deadline
+                .checked_sub(super::tree_end::FINAL_RESERVE)
+                .unwrap_or(deadline)
+        }
+        #[cfg(not(unix))]
+        {
+            deadline
+        }
+    }
+
+    /// The kill at the stop's return, run from `deadline - FINAL_RESERVE`: see
+    /// `tree_end::end_at_return`. Never waits past `deadline`.
+    #[cfg(unix)]
+    pub(crate) async fn end_at_return(&self, deadline: tokio::time::Instant) {
+        let report = super::tree_end::end_at_return(&self.published, deadline).await;
+        #[cfg(test)]
+        {
+            *self.last_report.lock() = Some(report);
+        }
+        #[cfg(not(test))]
+        let _ = report;
+    }
+
+    /// Test-only: the report of the last return.
+    #[cfg(all(test, unix))]
+    pub(super) fn last_report(&self) -> Option<super::tree_end::Report> {
+        self.last_report.lock().clone()
     }
 
     /// How many handovers are tracked, finished or not.
@@ -293,6 +356,12 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     if let Some(deadline) = tree.graceful_deadline() {
         deadline.track(receiver.clone());
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut tree = tree;
+    // A handover that did not publish its ending before its snapshot (a
+    // close, a refused start) does it now, before its first step.
+    #[cfg(unix)]
+    tree.publish_under_own_deadline();
     let mut job = Job { tree, done };
     // The first step runs here, on the caller's thread, not on the reaper's:
     // for an `Ending::Now` tree it sends the ownership-checked group signal
@@ -300,7 +369,10 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     // already signalled the backend's group. A graceful ending only starts
     // its waits here; its caller waits for the reap. The reaper takes the
     // rest of the order.
-    if !step(&mut job) {
+    let more = step(&mut job);
+    #[cfg(unix)]
+    job.tree.first_step_ran();
+    if !more {
         return receiver;
     }
     let refused = match REAPER.get() {
@@ -471,6 +543,10 @@ impl super::StdioTransport {
     /// stdin, and hand the tree to the reaper with the MCP stdio order
     /// planned to fit `budget`. A later `close` waits for that reap.
     fn hand_over_gracefully_now(&self, budget: Duration) {
+        // First, before the snapshot: the tree's ending is published, so the
+        // stop's return either finds it or this handover kills it at once.
+        #[cfg(unix)]
+        self.publish_tree();
         self.connected
             .store(false, std::sync::atomic::Ordering::SeqCst);
         // `budget` was fixed before the snapshot: plan only what it leaves.
@@ -497,6 +573,18 @@ impl super::StdioTransport {
     /// transport; set once, before its first start.
     pub(crate) fn attach_stop_deadline(&self, deadline: std::sync::Arc<StopDeadline>) {
         let _ = self.stop_deadline.set(deadline);
+    }
+
+    /// Publish the live tree's ending under this transport's stop deadline: a
+    /// handover's first action. A tree with no deadline (no gateway stop owns
+    /// it) has nothing to publish to.
+    #[cfg(unix)]
+    fn publish_tree(&self) {
+        if let Some(deadline) = self.stop_deadline.get()
+            && let Some(tree) = self.child.lock().tree.as_mut()
+        {
+            tree.publish_to(deadline);
+        }
     }
 
     /// The tree for a freshly spawned `child`, carrying this transport's
@@ -670,6 +758,8 @@ impl super::StdioTransport {
     /// stuck on a reader outside the group ends, and drop pending requests.
     /// Nobody waits here; `close` waits for the reap.
     pub(super) fn retire_tree_now(&self) {
+        #[cfg(unix)]
+        self.publish_tree();
         {
             let mut slot = self.child.lock();
             slot.retired = true;

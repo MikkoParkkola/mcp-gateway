@@ -184,6 +184,7 @@ impl ChildTree {
             // its minimum phase from the SIGTERM that really went out.
             let sent = clock();
             grace.term_sent_at = Some(sent);
+            self.note_term_sent(sent);
             if now >= grace.kill_at {
                 tracing::warn!(
                     pid = self.wrapper.id(),
@@ -197,8 +198,18 @@ impl ChildTree {
                 );
             }
         }
+        // The kill waits its minimum phase after the real SIGTERM, unless the
+        // slack's end pulls it earlier: then the tree is hurried.
         let kill_due = grace.term_sent_at.map_or(grace.kill_at, |sent| {
-            (sent + MIN_PHASE).max(grace.kill_at).min(slack_end)
+            let (kill, hurried) = super::super::tree_end::cut_kill(
+                sent,
+                (sent + MIN_PHASE).max(grace.kill_at),
+                slack_end,
+            );
+            if hurried {
+                self.mark_hurried();
+            }
+            kill
         });
         #[cfg(test)]
         {
