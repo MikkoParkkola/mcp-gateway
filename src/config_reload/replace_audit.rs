@@ -248,9 +248,10 @@ impl IntentSink for LogSink {
         // Stamped before the append, so the time is inside the hash the
         // append returns as the intent's id; undated and marked on a clock
         // that cannot be read, never dropped.
-        crate::clock::stamp_audit_row(&mut fields);
-        self.0
-            .append_event_synced(fields, &envelope)
+        let mut late = fields.clone();
+        let appended = self.0.append_event_synced(fields, &envelope);
+        crate::clock::stamp_audit_row(&mut late);
+        appended
             .map(IntentId)
             .map_err(|e| e.to_string())
     }
