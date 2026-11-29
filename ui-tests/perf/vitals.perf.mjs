@@ -12,7 +12,7 @@
 // profile's CPU throttle off a core the rows would otherwise share. The suite
 // is not serial, so a failing row does not skip the others.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, shellReady } from '../tests/shell.mjs';
 import {
@@ -29,8 +29,13 @@ const CLS_BUDGET = 0.1;
 // 44 ms or less. CLS blocks since the shell holds its layout from first paint:
 // Tools p75 desktop 0.0995 -> 0.0019 and phone 0.0453 -> 0.0209 (20 loads per row,
 // max before 0.1130 and 0.1151; CI measured desktop 0.1137 before), every row
-// now far under 0.1.
-const BLOCKING = { lcp: true, cls: true };
+// now far under 0.1. First paint never blocks on hosted runners: it is measured and warned;
+// a blocking first-paint gate needs a quiet fixed runner.
+const BLOCKING = { lcp: true, cls: true, fcp: false };
+
+// UI12.7's numbers, judged on the phone profile's median: a warning at 900 ms, the budget at 1000 ms.
+const FCP_WARN_MS = 900;
+const FCP_BUDGET_MS = 1000;
 
 /**
  * The budgets a row misses, as text, split by whether they block. A p75 at or
@@ -46,7 +51,42 @@ function misses(row, blocking = BLOCKING) {
   };
   check('lcp', row.lcp.p75, LCP_BUDGET_MS, ' ms');
   check('cls', row.cls.p75, CLS_BUDGET, '');
+  // First paint on its own branch, not check(): UI12.7 judges the MEDIAN of the phone profile's
+  // loads, not p75, and only the phone profile; a desktop row records it unjudged.
+  if (row.profile === 'phone') {
+    const side = blocking.fcp ? 'blocking' : 'reported';
+    const median = row.fcp?.p50;
+    if (!Number.isFinite(median)) found[side].push('fcp median was not measured');
+    else if (median >= FCP_BUDGET_MS) found[side].push(`fcp median ${median} ms is not under the ${FCP_BUDGET_MS} ms budget`);
+    else if (median >= FCP_WARN_MS) found[side].push(`fcp median ${median} ms is at or over the ${FCP_WARN_MS} ms warning`);
+  }
   return found;
+}
+
+/**
+ * The first-contentful-paint time among paint entries, or null. By name: the 'paint' type also
+ * emits first-paint, an earlier metric. Self-contained, because measure() embeds its source in
+ * the page, so the function a row tests is the one the page runs.
+ */
+function pickFcp(entries) {
+  const entry = entries.find((e) => e.name === 'first-contentful-paint');
+  return entry ? entry.startTime : null;
+}
+
+/** A row's first-paint figures: only finite values are ranked (spread() would sort a null as 0); loads counts them. */
+function fcpSpread(values) {
+  return spread(values.filter((v) => Number.isFinite(v)));
+}
+
+/** One warning annotation line per reported first-paint miss; the step still passes. */
+function fcpWarnings(page, profile, reported) {
+  return reported.filter((text) => text.startsWith('fcp ')).map((text) => `::warning title=First paint::${page} ${profile}: ${text}`);
+}
+
+/** The VM that measured, so a slow VM can be told apart from a slow page (context, not proof). */
+function hostEntry() {
+  const all = cpus();
+  return { cpuModel: all[0]?.model ?? '', cores: all.length };
 }
 const SETTLE_MS = 1000;
 
@@ -60,12 +100,15 @@ const PROBE_BYTES = 200_000;
  * Record LCP and CLS before any paint, then read them after `ready` and a settle.
  * CLS is the largest session window: shifts without recent input, grouped so a
  * window ends after a 1 s gap from the previous shift or at 5 s from its first.
- * The lifetime sum is not the metric. A missing LCP entry is a failed load.
+ * The lifetime sum is not the metric. A missing LCP entry is a failed load. First paint is
+ * recorded beside them; a load with none records null and is NOT a failed load.
+ * `prelude` is test-only (row R6): source placed first inside the same, single init script, so it
+ * runs before the observers without relying on the order of separate init scripts.
  */
-async function measure(page, url, profile, ready) {
-  const session = await applyProfile(page, profile);
-  await page.addInitScript(() => {
-    const vitals = { lcp: null, cls: 0 };
+// The page side of measure(), embedded as source in its one init script (so it gets pickFcp as an argument).
+// Its body keeps the indent it had as an inline init-script arrow.
+function installVitals(pickFcp) {
+    const vitals = { lcp: null, cls: 0, fcp: null };
     window.__vitals = vitals;
     // The last entry is the largest paint so far; later entries replace it.
     new PerformanceObserver((list) => {
@@ -95,7 +138,16 @@ async function measure(page, url, profile, ready) {
         if (sessionValue > vitals.cls) vitals.cls = sessionValue;
       }
     }).observe({ type: 'layout-shift', buffered: true });
-  });
+    // First paint: the first-contentful-paint entry, picked by name; first-paint is never taken.
+    new PerformanceObserver((list) => {
+      const at = pickFcp(list.getEntries());
+      if (at !== null && vitals.fcp === null) vitals.fcp = at;
+    }).observe({ type: 'paint', buffered: true });
+}
+
+async function measure(page, url, profile, ready, { prelude = '' } = {}) {
+  const session = await applyProfile(page, profile);
+  await page.addInitScript(`${prelude}\n(${installVitals})(${pickFcp});`);
   // Commit, not load: the status answer can hide the document before load,
   // and ready() has to observe the row's own condition.
   await page.goto(url, { waitUntil: 'commit' });
@@ -105,7 +157,7 @@ async function measure(page, url, profile, ready) {
   if (!vitals) throw new Error('the vitals observer did not run');
   if (vitals.lcp === null) throw new Error('no largest-contentful-paint entry');
   void session;
-  return { lcp: vitals.lcp, cls: vitals.cls };
+  return { lcp: vitals.lcp, cls: vitals.cls, fcp: vitals.fcp };
 }
 
 /** Sign-in is ready when its form is on screen. The content under it stays hidden. */
@@ -185,6 +237,7 @@ for (const row of ROWS) {
       }
       const lcp = spread(readings.map((r) => r.lcp));
       const cls = spread(readings.map((r) => r.cls));
+      const fcp = fcpSpread(readings.map((r) => r.fcp));
       const result = {
         page: row.page,
         profile,
@@ -194,13 +247,16 @@ for (const row of ROWS) {
         retried,
         lcp: { ...lcp, budget: LCP_BUDGET_MS, blocks: BLOCKING.lcp },
         cls: { ...cls, budget: CLS_BUDGET, blocks: BLOCKING.cls },
+        fcp: { ...fcp, blocks: BLOCKING.fcp },
       };
       const missed = misses(result);
       result.blocking = missed.blocking;
       result.reported = missed.reported;
       // On disk before the assertions, so a miss or a partial run still reaches the summary.
       writeRow(PERF_DIR, result);
-      console.log(JSON.stringify({ page: row.page, profile, loadsAttempted, loadsMeasured, errors, retried, lcp, cls, blocking: missed.blocking, reported: missed.reported }));
+      console.log(JSON.stringify({ page: row.page, profile, loadsAttempted, loadsMeasured, errors, retried, lcp, cls, fcp, blocking: missed.blocking, reported: missed.reported }));
+      // A warning annotation on the run for each reported first-paint miss; it never fails the row.
+      for (const line of fcpWarnings(row.page, profile, missed.reported)) console.log(line);
       // A load that failed twice fails the row: a budget judged on fewer loads than asked is not judged.
       if (errors.length) throw new Error(errors.join('\n'));
       expect(missed.blocking, 'a blocking budget missed').toEqual([]);
@@ -528,6 +584,7 @@ function foldSummary(rows) {
     summary[row.page][row.profile] = {
       lcp: row.lcp,
       cls: row.cls,
+      fcp: row.fcp,
       loadsAttempted: row.loadsAttempted,
       loadsMeasured: row.loadsMeasured,
       errors,
@@ -544,6 +601,8 @@ function foldSummary(rows) {
 test.afterAll(() => {
   // Each row file is one (page, profile) row this run wrote (profile.mjs readRows).
   const summary = foldSummary(readRows(PERF_DIR));
+  // The measuring VM beside the rows (HOSTED.3); no page row is named host.
+  summary.host = hostEntry();
   const path = `${RESULTS}perf-summary.json`;
   mkdirSync(RESULTS, { recursive: true });
   const text = JSON.stringify(summary, null, 2);
