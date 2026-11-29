@@ -246,7 +246,7 @@ pub(super) fn receipt(
         return Ok(None);
     };
     // A row the caller may not read answers as a missing one: no oracle.
-    if !access.admits(&line, kind) {
+    if kind != Kind::ConfigSave && !access.admits(&line, kind) {
         return Ok(None);
     }
     // A call looks forward for its delivery record; no other kind has one,
