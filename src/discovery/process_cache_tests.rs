@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, watch};
 use tokio::time::{Duration as TDuration, advance};
 
 use super::*;
@@ -26,7 +26,8 @@ enum Outcome {
 /// A process source the test drives: a gate it waits on, what it answers,
 /// and counts of starts and of attempts running at once.
 struct Proc {
-    gate: Semaphore,
+    /// Open (true) or shut; every scan waits until it reads open.
+    gate: watch::Sender<bool>,
     outcome: std::sync::Mutex<Outcome>,
     starts: AtomicUsize,
     in_flight: AtomicUsize,
@@ -37,7 +38,7 @@ struct Proc {
 impl Proc {
     fn new(outcome: Outcome) -> Arc<Self> {
         Arc::new(Self {
-            gate: Semaphore::new(0),
+            gate: watch::Sender::new(false),
             outcome: std::sync::Mutex::new(outcome),
             starts: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
@@ -45,9 +46,13 @@ impl Proc {
             started: Notify::new(),
         })
     }
-    /// Open the gate for good: every attempt from now on answers.
+    /// Open the gate until `shut`: every attempt till then answers.
     fn open(&self) {
-        self.gate.add_permits(1);
+        self.gate.send_replace(true);
+    }
+    /// Shut the gate: attempts from now on wait out their timeout.
+    fn shut(&self) {
+        self.gate.send_replace(false);
     }
     fn set(&self, outcome: Outcome) {
         *self.outcome.lock().expect("outcome") = outcome;
@@ -73,8 +78,12 @@ impl ProcessSource for Proc {
             self.max_in_flight.fetch_max(now, Ordering::SeqCst);
             let _running = Running(&self.in_flight);
             self.started.notify_one();
-            // The permit goes back on drop, so an open gate stays open.
-            let _permit = self.gate.acquire().await.expect("gate");
+            // Wait for an open gate; the borrow ends with this statement.
+            self.gate
+                .subscribe()
+                .wait_for(|open| *open)
+                .await
+                .expect("the sender lives in Proc");
             match self.outcome.lock().expect("outcome").clone() {
                 Outcome::Finds(names) => Ok(names
                     .into_iter()
@@ -106,6 +115,44 @@ async fn names(cache: &DiscoveryCache) -> Vec<String> {
         .iter()
         .map(|asset| asset.name.clone())
         .collect()
+}
+
+/// `step`'s output, which is due now: a step that waits instead (a scan that
+/// never starts, an answer that never comes) fails here, naming `what`.
+async fn due<F: std::future::Future>(what: &str, step: F) -> F::Output {
+    // limit-under-test (paused-clock): the step is due before any time passes
+    let bound = TDuration::from_millis(1);
+    tokio::time::timeout(bound, step)
+        .await
+        .unwrap_or_else(|_| panic!("not due at once: {what}"))
+}
+
+/// A current-thread runtime on a paused clock, as `start_paused` builds one.
+fn paused_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("runtime")
+}
+
+/// `row`'s value, run on its own thread. The paused-clock rows rely on tokio
+/// moving an idle paused clock to its next timer; if that ever fails, a row
+/// would stall instead of failing, and this bound makes it fail.
+fn within_thirty_real_seconds<T: Send + 'static>(row: impl FnOnce() -> T + Send + 'static) -> T {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (done, answered) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let _ = done.send(row());
+    });
+    // limit-under-test (fires-only): the bound fires only when a row has already stalled
+    match answered.recv_timeout(std::time::Duration::from_secs(30)) {
+        Ok(value) => value,
+        Err(RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(thread.join().expect_err("the row panicked"))
+        }
+        Err(RecvTimeoutError::Timeout) => panic!("the row stalled for 30 s of real time"),
+    }
 }
 
 /// P0: the literals below stand for these two constants.
@@ -141,10 +188,13 @@ async fn a_timed_out_attempt_holds_its_window() {
     tokio::pin!(first);
     tokio::select! {
         _ = &mut first => panic!("a shut gate answered"),
-        () = proc.started.notified() => {}
+        () = due("the attempt started", proc.started.notified()) => {}
     }
     advance(TDuration::from_millis(10_001)).await;
-    assert!(first.await.is_empty(), "a timed-out attempt gives no finds");
+    assert!(
+        due("the timed-out answer", first).await.is_empty(),
+        "a timed-out attempt gives no finds"
+    );
     advance(TDuration::from_millis(29_999 - 10_001)).await;
     assert!(names(&cache).await.is_empty());
     assert_eq!(
@@ -166,7 +216,7 @@ async fn two_readers_at_once_share_one_attempt() {
     let (cache, _dir) = process_cache(&proc);
     let (a, b) = (names(&cache), names(&cache));
     let opener = async {
-        proc.started.notified().await;
+        due("the attempt started", proc.started.notified()).await;
         proc.open();
     };
     let (a, b, ()) = tokio::join!(a, b, opener);
@@ -187,7 +237,7 @@ async fn dropped_readers_leave_the_attempt_to_the_one_waiting() {
         tokio::spawn(async move { names(&cache).await })
     };
     let a = reader(&cache);
-    proc.started.notified().await;
+    due("the attempt started", proc.started.notified()).await;
     advance(TDuration::from_secs(1)).await;
     let cancel = |task: tokio::task::JoinHandle<Vec<String>>| async move {
         assert!(!task.is_finished(), "the reader was still waiting");
@@ -219,8 +269,7 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
         advance(TDuration::from_millis(30_001)).await;
         proc.set(later);
         if timed_out {
-            // Shut again: forget the one permit, so this attempt waits out its timeout.
-            proc.gate.acquire().await.expect("gate").forget();
+            proc.shut();
             let read = names(&cache);
             tokio::pin!(read);
             // Wait on the start count, not the Notify: the first attempt's
@@ -228,9 +277,15 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
             tokio::select! {
                 _ = &mut read => panic!("a shut gate answered"),
                 () = async {
-                    while proc.starts() < 2 {
+                    // Bounded: a spin keeps the runtime busy, so a timer
+                    // could never end it; 100 yields is ample for one start.
+                    for _ in 0..100 {
+                        if proc.starts() >= 2 {
+                            return;
+                        }
                         tokio::task::yield_now().await;
                     }
+                    panic!("the later attempt never started");
                 } => {}
             }
             advance(TDuration::from_millis(10_001)).await;
@@ -251,8 +306,12 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
 /// the task runs at all (advance moves the clock, then yields). The read must
 /// answer once the clock passes start + 10 s; a timeout counted from the first
 /// poll would still be waiting until start + 19 s.
-#[tokio::test(start_paused = true)]
-async fn a_late_first_poll_does_not_stretch_the_deadline() {
+#[test]
+fn a_late_first_poll_does_not_stretch_the_deadline() {
+    within_thirty_real_seconds(|| paused_runtime().block_on(late_first_poll()));
+}
+
+async fn late_first_poll() {
     let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
     let (cache, _dir) = process_cache(&proc);
     let read = names(&cache);
@@ -264,6 +323,10 @@ async fn a_late_first_poll_does_not_stretch_the_deadline() {
     assert_eq!(proc.starts(), 0, "the task has not run yet");
     advance(TDuration::from_millis(9_000)).await;
     assert_eq!(proc.starts(), 1, "the task ran only after the clock moved");
+    assert!(
+        futures::poll!(&mut read).is_pending(),
+        "at 9 s the read still waits"
+    );
     advance(TDuration::from_millis(1_001)).await;
     // limit-under-test (paused-clock): the answer is already due on the paused clock
     let answered = tokio::time::timeout(TDuration::from_millis(1), &mut read).await;
@@ -305,7 +368,7 @@ async fn the_process_half_and_the_listing_keep_apart() {
         let cache = Arc::clone(&cache);
         tokio::spawn(async move { names(&cache).await })
     };
-    proc.started.notified().await;
+    due("the attempt started", proc.started.notified()).await;
     // The first listing read on a fresh cache, so it is a scan and not a hit.
     let (listing, _stale) = cache.listing().await.expect("listing");
     let client: Vec<&str> = listing
@@ -345,9 +408,19 @@ async fn at_most_one_attempt_runs_at_a_time() {
         tokio::spawn(async move { names(&cache).await })
     };
     let t0 = reader(&cache);
-    proc.started.notified().await;
+    due("the attempt started", proc.started.notified()).await;
     advance(TDuration::from_secs(5)).await;
     let t5 = reader(&cache);
+    // Let t5, and any attempt it would spawn, run now at 5 s, so it meets
+    // the attempt still in flight; a second attempt would count a start.
+    for _ in 0..3 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !t5.is_finished(),
+        "at 5 s t5 waits on the attempt in flight"
+    );
+    assert_eq!(proc.starts(), 1, "t5 joined it and started none");
     advance(TDuration::from_millis(10_001 - 5_000)).await;
     assert!(t0.await.expect("t0").is_empty());
     assert!(t5.await.expect("t5").is_empty());
@@ -356,9 +429,10 @@ async fn at_most_one_attempt_runs_at_a_time() {
         names(&cache).await.is_empty(),
         "15 s: inside the window, nothing starts"
     );
+    assert_eq!(proc.starts(), 1, "and the 15 s read started none");
     advance(TDuration::from_millis(30_001 - 15_000)).await;
     let t30 = reader(&cache);
-    proc.started.notified().await;
+    due("the attempt started", proc.started.notified()).await;
     proc.open();
     assert_eq!(t30.await.expect("t30"), ["p-alpha"]);
     assert_eq!(proc.starts(), 2);
@@ -410,23 +484,20 @@ impl ProcessSource for Child {
 fn a_failed_or_timed_out_attempt_warns() {
     for outcome in [Outcome::Fail, Outcome::Finds(vec!["p-alpha"])] {
         let timed_out = matches!(outcome, Outcome::Finds(_));
-        let ((), warnings) = crate::test_log_capture::capture_warnings(|| {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .start_paused(true)
-                .build()
-                .expect("runtime");
-            runtime.block_on(async {
-                let proc = Proc::new(outcome);
-                if !timed_out {
-                    proc.open();
-                }
-                let (cache, _dir) = process_cache(&proc);
-                assert!(names(&cache).await.is_empty());
-            });
+        let ((), warnings) = within_thirty_real_seconds(move || {
+            crate::test_log_capture::capture_warnings(|| {
+                paused_runtime().block_on(async {
+                    let proc = Proc::new(outcome);
+                    if !timed_out {
+                        proc.open();
+                    }
+                    let (cache, _dir) = process_cache(&proc);
+                    assert!(names(&cache).await.is_empty());
+                });
+            })
         });
         assert!(
-            warnings.contains("Process"),
+            warnings.contains("Process scan failed"),
             "timed out: {timed_out}; the warning names the process scan: {warnings}"
         );
     }
@@ -482,7 +553,7 @@ async fn an_attempt_with_no_reader_left_ends_at_the_timeout_and_kills_its_child(
         let cache = Arc::clone(&cache);
         tokio::spawn(async move { names(&cache).await })
     };
-    source.started.notified().await;
+    due("the child started", source.started.notified()).await;
     reader.abort();
     let _ = reader.await;
     let pid = source.pid.lock().expect("pid").expect("the child started");
