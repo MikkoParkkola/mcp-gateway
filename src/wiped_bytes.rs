@@ -23,7 +23,7 @@ impl From<Vec<u8>> for WipedBytes {
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
         #[cfg(test)]
-        probe::made(&bytes);
+        probe_took(&bytes);
         Self(bytes)
     }
 
@@ -40,7 +40,7 @@ impl WipedBytes {
     fn wipe(&mut self) {
         // RED BASE: the probe sees the bytes before any write.
         #[cfg(test)]
-        probe::wiped(&self.0);
+        probe_showed(&self.0);
         zeroize::Zeroize::zeroize(&mut self.0);
         #[cfg(test)]
         WIPES.with(|wipes| wipes.set(wipes.get() + 1));
@@ -53,69 +53,70 @@ thread_local! {
     static WIPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What a row sees of the owners on its own thread: each allocation an owner
-/// took (its address and capacity) and each wipe (the buffer's address and
-/// the bytes it held when the probe was called). An address ties a record to
-/// a buffer, so two buffers of one length are two records.
+/// Test-only: one wipe as a row sees it, the buffer's address and the bytes
+/// shown to the probe. Allocations and wipes are logged per thread, so a row
+/// ties each record to a buffer by address, never by length alone.
 #[cfg(test)]
-pub(crate) mod probe {
-    use std::cell::RefCell;
+#[derive(Debug, Clone)]
+pub(crate) struct ProbeWipe {
+    pub(crate) addr: usize,
+    pub(crate) bytes: Vec<u8>,
+}
 
-    /// One wipe: the buffer's address and the bytes the probe was handed.
-    #[derive(Debug, Clone)]
-    pub(crate) struct Wiped {
-        pub(crate) addr: usize,
-        pub(crate) bytes: Vec<u8>,
-    }
+#[cfg(test)]
+thread_local! {
+    static PROBE_TAKEN: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PROBE_SHOWN: std::cell::RefCell<Vec<ProbeWipe>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
-    thread_local! {
-        static MADE: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
-        static WIPED: RefCell<Vec<Wiped>> = const { RefCell::new(Vec::new()) };
-    }
+/// Test-only: an owner took `buffer`'s allocation.
+#[cfg(test)]
+fn probe_took(buffer: &Vec<u8>) {
+    let entry = (buffer.as_ptr() as usize, buffer.capacity());
+    PROBE_TAKEN.with(|log| log.borrow_mut().push(entry));
+}
 
-    pub(super) fn made(buffer: &Vec<u8>) {
-        MADE.with(|log| {
-            log.borrow_mut()
-                .push((buffer.as_ptr() as usize, buffer.capacity()))
-        });
-    }
+/// Test-only: a wipe shows `bytes` as they are when it calls this.
+#[cfg(test)]
+fn probe_showed(bytes: &[u8]) {
+    let entry = ProbeWipe {
+        addr: bytes.as_ptr() as usize,
+        bytes: bytes.to_vec(),
+    };
+    PROBE_SHOWN.with(|log| log.borrow_mut().push(entry));
+}
 
-    pub(super) fn wiped(bytes: &[u8]) {
-        WIPED.with(|log| {
-            log.borrow_mut().push(Wiped {
-                addr: bytes.as_ptr() as usize,
-                bytes: bytes.to_vec(),
-            });
-        });
-    }
+/// Test-only: clear this thread's probe logs, so a row starts from nothing.
+#[cfg(test)]
+pub(crate) fn probe_reset() {
+    PROBE_TAKEN.with(|log| log.borrow_mut().clear());
+    PROBE_SHOWN.with(|log| log.borrow_mut().clear());
+}
 
-    /// Forget this thread's records, so a row sees only its own.
-    pub(crate) fn reset() {
-        MADE.with(|log| log.borrow_mut().clear());
-        WIPED.with(|log| log.borrow_mut().clear());
-    }
+/// Test-only: the allocations owners took on this thread, oldest first.
+#[cfg(test)]
+pub(crate) fn probe_allocations() -> Vec<(usize, usize)> {
+    PROBE_TAKEN.with(|log| log.borrow().clone())
+}
 
-    /// Every allocation an owner took on this thread, in order.
-    pub(crate) fn allocations() -> Vec<(usize, usize)> {
-        MADE.with(|log| log.borrow().clone())
-    }
+/// Test-only: the wipes run on this thread, oldest first.
+#[cfg(test)]
+pub(crate) fn probe_wipes() -> Vec<ProbeWipe> {
+    PROBE_SHOWN.with(|log| log.borrow().clone())
+}
 
-    /// Every wipe on this thread, in order.
-    pub(crate) fn wipes() -> Vec<Wiped> {
-        WIPED.with(|log| log.borrow().clone())
-    }
+/// Test-only: the first wipe whose buffer lives at `addr`.
+#[cfg(test)]
+pub(crate) fn probe_wipe_at(addr: usize) -> Option<ProbeWipe> {
+    probe_wipes().into_iter().find(|w| w.addr == addr)
+}
 
-    /// The wipe at `addr`, if one ran.
-    pub(crate) fn wipe_at(addr: usize) -> Option<Wiped> {
-        wipes().into_iter().find(|w| w.addr == addr)
-    }
-
-    /// Whether any wipe was handed bytes containing `marker`.
-    pub(crate) fn any_holds(marker: &[u8]) -> bool {
-        wipes()
-            .iter()
-            .any(|w| w.bytes.windows(marker.len()).any(|win| win == marker))
-    }
+/// Test-only: whether some wipe showed bytes that contain `marker`.
+#[cfg(test)]
+pub(crate) fn probe_any_holds(marker: &[u8]) -> bool {
+    probe_wipes()
+        .iter()
+        .any(|w| w.bytes.windows(marker.len()).any(|seen| seen == marker))
 }
 
 impl Drop for WipedBytes {
@@ -142,12 +143,11 @@ pub(crate) fn wipes_for_test() -> usize {
 #[cfg(tp3)]
 #[cfg(test)]
 mod tests {
-    use super::{WIPES, WipedBytes, probe};
+    use super::{WIPES, WipedBytes, probe_reset, probe_wipe_at, probe_wipes};
 
     /// Whether the first wipe at `addr` was handed `len` bytes, all zero.
     fn zero_wipe_at(addr: usize, len: usize) -> bool {
-        probe::wipe_at(addr)
-            .is_some_and(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
+        probe_wipe_at(addr).is_some_and(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
     }
 
     /// Dropping is what wipes: a value that only goes out of scope runs
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn dropping_wipes() {
         let before = WIPES.with(std::cell::Cell::get);
-        probe::reset();
+        probe_reset();
         let secret = WipedBytes::new(b"s3cret-token".to_vec());
         let addr = secret.as_bytes().as_ptr() as usize;
         drop(secret);
@@ -224,12 +224,12 @@ mod tests {
         let marker = b"W1-marker".to_vec().into_boxed_slice().into_vec();
         let mut secret = WipedBytes::new(marker);
         let addr = secret.as_bytes().as_ptr() as usize;
-        probe::reset();
+        probe_reset();
         secret.wipe();
         assert!(
             zero_wipe_at(addr, 9),
             "the wipe overwrote the marker: {:?}",
-            probe::wipes()
+            probe_wipes()
         );
         assert!(secret.as_bytes().is_empty(), "and then cleared it");
     }

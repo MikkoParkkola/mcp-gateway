@@ -7,7 +7,9 @@
 use std::io::Read;
 
 use super::{ReadFault, read_limited};
-use crate::wiped_bytes::probe;
+use crate::wiped_bytes::{
+    probe_allocations, probe_any_holds, probe_reset, probe_wipe_at, probe_wipes,
+};
 
 /// The class limit the rows use: the `file:` reference's, 64 KiB.
 const LIMIT: u64 = 64 * 1024;
@@ -67,12 +69,12 @@ impl Read for StandIn {
 
 /// Whether the wipe at `addr` ran and was handed only zeros.
 fn wiped_to_zero(addr: usize) -> bool {
-    probe::wipe_at(addr).is_some_and(|w| !w.bytes.is_empty() && w.bytes.iter().all(|b| *b == 0))
+    probe_wipe_at(addr).is_some_and(|w| !w.bytes.is_empty() && w.bytes.iter().all(|b| *b == 0))
 }
 
 /// Every allocation the probe saw, but the one at `kept`, has an all-zero wipe.
 fn every_other_allocation_wiped(kept: Option<usize>) -> bool {
-    probe::allocations()
+    probe_allocations()
         .iter()
         .filter(|(addr, _)| Some(*addr) != kept)
         .all(|(addr, _)| wiped_to_zero(*addr))
@@ -89,17 +91,17 @@ fn w10_i_a_file_of_its_reported_length_is_read_into_one_allocation() {
     std::fs::write(&path, &bytes).expect("write");
     let file = std::fs::File::open(&path).expect("open");
     let reported = file.metadata().expect("metadata").len();
-    probe::reset();
+    probe_reset();
     let got = read_limited(file, Some(reported), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
-    let made = probe::allocations();
+    let made = probe_allocations();
     assert_eq!(made.len(), 1, "one owner allocation: {made:?}");
     assert_eq!(
         made[0].0,
         bytes_of(&got).as_ptr() as usize,
         "the bytes stay in the allocation taken before the first read"
     );
-    assert!(probe::wipes().is_empty(), "nothing was outgrown");
+    assert!(probe_wipes().is_empty(), "nothing was outgrown");
 }
 
 /// W10 (ii): a file longer than its handle reported (it grew) is read whole,
@@ -108,20 +110,20 @@ fn w10_i_a_file_of_its_reported_length_is_read_into_one_allocation() {
 fn w10_ii_an_outgrown_allocation_is_wiped() {
     let marker = b"W10-ii-marker";
     let bytes = content(marker, 3000);
-    probe::reset();
+    probe_reset();
     let got = read_limited(StandIn::new(bytes.clone()), Some(1500), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
     let kept = bytes_of(&got).as_ptr() as usize;
     assert!(
-        probe::allocations().len() >= 2,
+        probe_allocations().len() >= 2,
         "the read outgrew its first owner allocation: {:?}",
-        probe::allocations()
+        probe_allocations()
     );
     assert!(
         every_other_allocation_wiped(Some(kept)),
         "each outgrown allocation has an all-zero wipe"
     );
-    assert!(!probe::any_holds(marker), "no wipe saw the secret");
+    assert!(!probe_any_holds(marker), "no wipe saw the secret");
 }
 
 /// W10 (iii): a read that fails part-way, and one past its class's limit,
@@ -132,20 +134,20 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
     let mut failing = StandIn::new(content(marker, 3000));
     failing.per_call = 500;
     failing.fail_at = Some(2000);
-    probe::reset();
+    probe_reset();
     assert!(matches!(
         read_limited(failing, Some(3000), None),
         Err(ReadFault::Io(_))
     ));
-    assert!(!probe::allocations().is_empty(), "the read used an owner");
+    assert!(!probe_allocations().is_empty(), "the read used an owner");
     assert!(
         every_other_allocation_wiped(None),
         "the partial read is wiped"
     );
-    assert!(!probe::any_holds(marker));
+    assert!(!probe_any_holds(marker));
 
     let over = usize::try_from(LIMIT).expect("fits") + 1;
-    probe::reset();
+    probe_reset();
     assert!(matches!(
         read_limited(
             StandIn::new(content(marker, over)),
@@ -154,12 +156,12 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
         ),
         Err(ReadFault::OverLimit(LIMIT))
     ));
-    assert!(!probe::allocations().is_empty(), "the read used an owner");
+    assert!(!probe_allocations().is_empty(), "the read used an owner");
     assert!(
         every_other_allocation_wiped(None),
         "the over-limit buffer is wiped before the refusal returns"
     );
-    assert!(!probe::any_holds(marker));
+    assert!(!probe_any_holds(marker));
 }
 
 /// W10 (iv): in a class with a limit, metadata that lies either way never
@@ -178,10 +180,10 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
     ];
     for (len, reported, accepted) in cases {
         let bytes = content(marker, len);
-        probe::reset();
+        probe_reset();
         let read = read_limited(StandIn::new(bytes.clone()), Some(reported), Some(LIMIT));
         let case = format!("file {len} B, reported {reported} B");
-        let made = probe::allocations();
+        let made = probe_allocations();
         assert!(!made.is_empty(), "{case}: the read used an owner");
         assert!(
             made.iter().all(|(_, capacity)| *capacity <= limit + 1),
@@ -196,7 +198,7 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
                 "{case}: refused"
             );
             assert!(every_other_allocation_wiped(None), "{case}: wiped");
-            assert!(!probe::any_holds(marker), "{case}");
+            assert!(!probe_any_holds(marker), "{case}");
         }
     }
 }
@@ -206,10 +208,10 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
 #[test]
 fn w10_v_an_enormous_reported_length_is_capped() {
     let bytes = content(b"W10-v-marker", 100);
-    probe::reset();
+    probe_reset();
     let got = read_limited(StandIn::new(bytes.clone()), Some(u64::MAX / 2), None).expect("reads");
     assert_eq!(bytes_of(&got), &bytes[..]);
-    let made = probe::allocations();
+    let made = probe_allocations();
     assert!(
         made.first()
             .is_some_and(|(_, capacity)| *capacity <= CEILING),
@@ -232,7 +234,7 @@ fn w10_vi_short_and_interrupted_reads_are_handled() {
 /// Whether some wipe of `len` bytes ran and was handed only zeros.
 #[cfg(unix)]
 fn a_zero_wipe_of(len: usize) -> bool {
-    probe::wipes()
+    probe_wipes()
         .iter()
         .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
 }
@@ -247,11 +249,11 @@ fn private_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::path::P
     path
 }
 
-/// W4d: a file that is not UTF-8, and one over its class's size limit, are
-/// refused with today's messages, and the bytes read were wiped.
+/// W4d (i): a file that is not UTF-8 is refused with today's message, and
+/// the bytes read were wiped.
 #[cfg(unix)]
 #[test]
-fn w4d_a_refused_read_is_wiped() {
+fn w4d_i_a_read_that_is_not_utf8_is_wiped() {
     use super::{GuardedRead, SecretFile, read_guarded_file};
 
     let marker = b"W4d-marker";
@@ -260,7 +262,7 @@ fn w4d_a_refused_read_is_wiped() {
     let mut not_text = marker.to_vec();
     not_text.extend_from_slice(&[0xFF, 0xFE, 0xFD]);
     let path = private_file(dir.path(), "gateway.yaml", &not_text);
-    probe::reset();
+    probe_reset();
     match read_guarded_file(&path, SecretFile::Config) {
         Err(GuardedRead::Refused(text)) => {
             assert_eq!(text, super::not_utf8_message(SecretFile::Config, &path));
@@ -271,11 +273,21 @@ fn w4d_a_refused_read_is_wiped() {
         a_zero_wipe_of(not_text.len()),
         "the refused bytes were wiped"
     );
-    assert!(!probe::any_holds(marker));
+    assert!(!probe_any_holds(marker));
+}
 
+/// W4d (ii): a file over its class's size limit is refused with today's
+/// message, and the bytes read were wiped.
+#[cfg(unix)]
+#[test]
+fn w4d_ii_an_oversized_read_is_wiped() {
+    use super::{GuardedRead, SecretFile, read_guarded_file};
+
+    let marker = b"W4d-ii-marker";
+    let dir = tempfile::tempdir().expect("tempdir");
     let over = usize::try_from(LIMIT).expect("fits") + 1;
     let path = private_file(dir.path(), "secret", &content(marker, over));
-    probe::reset();
+    probe_reset();
     match read_guarded_file(&path, SecretFile::Reference) {
         Err(GuardedRead::Refused(text)) => assert_eq!(
             text,
@@ -287,5 +299,5 @@ fn w4d_a_refused_read_is_wiped() {
         other => panic!("an oversized secret must be refused, got {other:?}"),
     }
     assert!(a_zero_wipe_of(over), "the over-limit bytes were wiped");
-    assert!(!probe::any_holds(marker));
+    assert!(!probe_any_holds(marker));
 }
