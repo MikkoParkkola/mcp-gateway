@@ -314,8 +314,11 @@ impl DiscoveryCache {
         let half = Arc::clone(&self.process);
         let key = Arc::clone(&self.record_key);
         let task = tokio::spawn(async move {
+            // The deadline counts from the recorded start, not from this
+            // task's first poll, so a task queued behind other work gets no
+            // more than its one timeout.
             let assets: Arc<[ShadowAsset]> =
-                match tokio::time::timeout(SCAN_TIMEOUT, source.scan()).await {
+                match tokio::time::timeout_at(started + SCAN_TIMEOUT, source.scan()).await {
                     Ok(Ok(found)) => super::unique_by_name(found)
                         .iter()
                         .map(|server| ShadowAsset::from_server(server, None, &key))
