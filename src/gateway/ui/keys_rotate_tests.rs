@@ -121,7 +121,7 @@ fn r11_rotation_preconditions_answer_in_order() {
 
     // A key waits, but the caller is no admin: the 403 names no key.
     let waits = Fixture::new(single_user_solo());
-    crate::gateway::test_helpers::write_owner_only(waits.path(), &with_waiting_key(&waits))
+    crate::gateway::test_helpers::write_owner_only(waits.path(), with_waiting_key(&waits))
         .expect("the hand edit");
     let sent = untouched(&waits, by_non_admin(rotation(&waits, "solo")));
     assert_eq!(sent.status, StatusCode::FORBIDDEN, "{}", sent.body);
@@ -148,6 +148,10 @@ enum Reply {
 /// Status, body and `Retry-After` follow the shared mapping, with this
 /// route's own sentence; nothing is written and no value leaks.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "every way the writer ends sits in one table, so the missing one is plain to see"
+)]
 fn r13_each_writer_answer_has_its_reply() {
     use crate::config_reload::{
         Decision, RELOAD_RESTARTING, RELOAD_STOPPING, RefusalClass, Waiting,
