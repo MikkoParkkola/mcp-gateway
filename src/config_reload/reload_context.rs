@@ -643,7 +643,8 @@ impl ReloadContext {
     /// The refusals a reload answers before it applies anything, and the generation
     /// build, in one order: posture, restart-only, the marking step, the empty-patch
     /// return, `before_apply`, the first-key question, prepare. The reload and the config
-    /// writer's check before any write both call it, so neither keeps a copy.
+    /// writer's check before any write both call it, so neither keeps a copy. It returns
+    /// `Checked::FirstKey` only for a Yes or Faulty answer, never for `Waiting::No`.
     pub(super) fn check_before_apply(
         &self,
         evaluated: EvaluatedReload,

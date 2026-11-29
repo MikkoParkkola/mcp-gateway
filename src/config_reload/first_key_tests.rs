@@ -681,7 +681,7 @@ async fn w4_a_held_first_key_whose_start_is_refused_is_refused_with_it() {
 
 /// W5: a held write whose reload refuses for any reason but the status
 /// change is rolled back as any write is: the old bytes, no journal, today's
-/// class, no fact. Red today: the pre-check refuses before the write.
+/// class, no fact. The refusal comes after the write.
 #[tokio::test]
 async fn w5_a_held_write_refused_for_another_reason_rolls_back() {
     let gw = Gw::start_refusing_reloads(&starter(&[]));

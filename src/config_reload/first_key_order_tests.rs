@@ -53,6 +53,8 @@ async fn r1e_a_first_key_the_network_check_refuses_gets_its_refusal_on_both_path
 /// Red at base: the writer answers Invalid with the key-table text.
 #[tokio::test]
 async fn r1e2_a_faulty_first_key_the_network_check_refuses_gets_its_refusal_on_both_paths() {
+    // Joined by hand, not through first_key_with, which would rebuild the starter and
+    // drop the changed bearer the collision needs.
     let candidate = format!("server:\n{CLEARTEXT_PUBLIC_URL}{}", colliding_first_key());
     let premise = ask(&Gw::start(&starter(&[])), &candidate);
     assert!(
