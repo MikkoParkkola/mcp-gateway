@@ -232,103 +232,228 @@ fn failure(result: Result<ServedSet, BuildError>, what: &str) -> BuildError {
     }
 }
 
-#[test]
-fn t4_a_reference_cycle_fails_naming_the_chain() {
-    let files = [
-        ("a.js", "import '/ui/assets/b.js';\n"),
-        ("b.js", "import '/ui/assets/a.js';\n"),
+/// What a small tree must give.
+#[derive(Debug)]
+enum Want {
+    /// The build fails with this kind, and its message names each of these.
+    Fails(&'static str, &'static [&'static str]),
+    /// The build succeeds, and the manifest's stems are exactly these.
+    Screens(&'static [&'static str]),
+    /// The build succeeds, and the built document holds this text (the prefix case).
+    DocumentHolds(String),
+}
+
+/// One small tree: T4 checks what it must give, T3 that node gives the same outcome. One list, so the two
+/// rows can never cover different trees.
+struct Tree {
+    what: String,
+    files: Vec<(&'static str, &'static str)>,
+    document: String,
+    manifest: Manifest,
+    want: Want,
+}
+
+/// Every small tree T4 and T3 run.
+fn small_trees() -> Vec<Tree> {
+    let tree =
+        |what: &str, files: Vec<(&'static str, &'static str)>, document: String, manifest, want| {
+            Tree {
+                what: what.to_owned(),
+                files,
+                document,
+                manifest,
+                want,
+            }
+        };
+    let mut trees = vec![
+        tree(
+            "a cycle",
+            vec![
+                ("a.js", "import '/ui/assets/b.js';\n"),
+                ("b.js", "import '/ui/assets/a.js';\n"),
+            ],
+            DOC.to_owned(),
+            Manifest::Derive,
+            Want::Fails("cycle", &["a.js", "b.js"]),
+        ),
+        tree(
+            "a reference to a name not in the tree",
+            vec![("a.js", "import '/ui/assets/none.js';\n")],
+            DOC.to_owned(),
+            Manifest::Derive,
+            Want::Fails("unknown-reference", &["none.js"]),
+        ),
+        tree(
+            "two sources with one file name",
+            vec![("x.woff2", "a"), ("fonts/x.woff2", "b")],
+            DOC.to_owned(),
+            Manifest::Derive,
+            Want::Fails("name-collision", &["fonts/x.woff2", "x.woff2"]),
+        ),
+        tree(
+            "a screen without its stylesheet",
+            vec![
+                ("shell.js", "export function register() {}\n"),
+                (
+                    "page.js",
+                    "import { register } from '/ui/assets/shell.js';\n",
+                ),
+            ],
+            DOC.to_owned(),
+            Manifest::Derive,
+            Want::Fails("screen-without-css", &["page"]),
+        ),
     ];
-    let err = failure(build_tree(&files, DOC, Manifest::Derive), "cycle");
-    assert_eq!(err.kind, "cycle");
-    assert!(
-        err.message.contains("a.js") && err.message.contains("b.js"),
-        "{}",
-        err.message
-    );
-}
-
-#[test]
-fn t4_a_reference_to_a_name_not_in_the_tree_fails() {
-    let files = [("a.js", "import '/ui/assets/none.js';\n")];
-    let err = failure(
-        build_tree(&files, DOC, Manifest::Derive),
-        "unknown reference",
-    );
-    assert_eq!(err.kind, "unknown-reference");
-    assert!(err.message.contains("none.js"), "{}", err.message);
-}
-
-#[test]
-fn t4_two_sources_with_one_file_name_fail_naming_both_paths() {
-    let files = [("x.woff2", "a"), ("fonts/x.woff2", "b")];
-    let err = failure(build_tree(&files, DOC, Manifest::Derive), "name collision");
-    assert_eq!(err.kind, "name-collision");
-    assert!(
-        err.message.contains("fonts/x.woff2") && err.message.contains("x.woff2"),
-        "{}",
-        err.message
-    );
-}
-
-#[test]
-fn t4_the_document_needs_exactly_one_empty_frame_and_screens_element_in_both_variants() {
     let frame = r#"<style id="frame"></style>"#;
     let screens = r#"<script type="application/json" id="screens"></script>"#;
-    let cases = [
-        (screens.to_owned(), "frame-elements"),
-        (format!("{frame}{frame}{screens}"), "frame-elements"),
+    let elements = [
+        ("no frame element", screens.to_owned(), "frame-elements"),
         (
+            "two frame elements",
+            format!("{frame}{frame}{screens}"),
+            "frame-elements",
+        ),
+        (
+            "a frame holding a newline",
             format!("<style id=\"frame\">\n</style>{screens}"),
             "frame-not-empty",
         ),
-        (frame.to_owned(), "screens-elements"),
-        (format!("{frame}{screens}{screens}"), "screens-elements"),
+        ("no screens element", frame.to_owned(), "screens-elements"),
         (
+            "two screens elements",
+            format!("{frame}{screens}{screens}"),
+            "screens-elements",
+        ),
+        (
+            "a screens element holding text",
             format!("{frame}<script type=\"application/json\" id=\"screens\">{{}}</script>"),
             "screens-not-empty",
         ),
     ];
-    for (document, kind) in &cases {
+    for (what, document, kind) in elements {
         for manifest in [Manifest::Derive, Manifest::AsWritten("{}".to_owned())] {
-            let what = format!("{kind} with {manifest:?}");
-            let err = failure(build_tree(&[("a.css", "p{}")], document, manifest), &what);
-            assert_eq!(err.kind, *kind, "{what}: {}", err.message);
+            let what = format!("{what}, {manifest:?}");
+            trees.push(tree(
+                &what,
+                vec![("a.css", "p{}")],
+                document.clone(),
+                manifest,
+                Want::Fails(kind, &[]),
+            ));
         }
     }
-}
-
-#[test]
-fn t4_a_screen_without_its_stylesheet_fails() {
-    let files = [
-        ("shell.js", "export function register() {}\n"),
-        (
-            "page.js",
-            "import { register } from '/ui/assets/shell.js';\n",
-        ),
-    ];
-    let err = failure(
-        build_tree(&files, DOC, Manifest::Derive),
-        "screen without css",
-    );
-    assert_eq!(err.kind, "screen-without-css");
-    assert!(err.message.contains("page"), "{}", err.message);
-}
-
-#[test]
-fn t4_a_shorter_name_that_prefixes_a_longer_one_resolves_to_its_own_asset() {
     let json = "{\"k\": 1}\n";
-    let files = [("a.js", "export const a = 1;\n"), ("a.json", json)];
-    let document = r#"<style id="frame"></style><script type="application/json" id="screens"></script><link href="/ui/assets/a.json">"#;
-    let set = build_tree(&files, document, Manifest::Derive).expect("the tree builds");
     let served = format!(
         "a.{}.json",
         &crate::hashing::sha256_hex(json.as_bytes())[..12]
     );
-    assert!(
-        set.document.contains(&format!("/ui/assets/{served}\"")),
-        "{}",
-        set.document
-    );
+    trees.push(tree(
+        "a shorter name that prefixes a longer one",
+        vec![("a.js", "export const a = 1;\n"), ("a.json", json)],
+        format!("{DOC}<link href=\"/ui/assets/a.json\">"),
+        Manifest::Derive,
+        Want::DocumentHolds(format!("/ui/assets/{served}\"")),
+    ));
+    let recognition: [(&str, &'static str, bool); 10] = [
+        (
+            "register as r",
+            "import { register as r } from '/ui/assets/shell.js';\n",
+            true,
+        ),
+        (
+            "a multi-line import",
+            "import {\n  el,\n  register,\n} from '/ui/assets/shell.js';\n",
+            true,
+        ),
+        (
+            "namespace and side-effect imports first",
+            "import * as s from '/ui/assets/tooltip.js';\nimport '/ui/assets/x.js';\nimport { register } from '/ui/assets/shell.js';\n",
+            true,
+        ),
+        (
+            "only el",
+            "import { el } from '/ui/assets/shell.js';\n",
+            false,
+        ),
+        (
+            "register from another module",
+            "import { register } from '/ui/assets/x.js';\n",
+            false,
+        ),
+        (
+            "el as register",
+            "import { el as register } from '/ui/assets/shell.js';\n",
+            false,
+        ),
+        (
+            "a // comment",
+            "// import { register } from '/ui/assets/shell.js'\nexport const m = 1;\n",
+            false,
+        ),
+        (
+            "a /* */ comment over lines",
+            "/* notes\nimport { register } from '/ui/assets/shell.js';\n*/\nexport const m = 1;\n",
+            false,
+        ),
+        (
+            "a string after the header",
+            "export const m = \"import { register } from '/ui/assets/shell.js'\";\n",
+            false,
+        ),
+        (
+            "a template literal after the header",
+            "export const m = `\nimport { register } from '/ui/assets/shell.js';\n`;\n",
+            false,
+        ),
+    ];
+    for (what, module, screen) in recognition {
+        let mut files = BASE.to_vec();
+        files.push(("m.js", module));
+        files.push(("m.css", "p{}"));
+        let stems: &'static [&'static str] = if screen { &["ctl", "m"] } else { &["ctl"] };
+        let want = Want::Screens(stems);
+        trees.push(tree(what, files, DOC.to_owned(), Manifest::Derive, want));
+    }
+    trees
+}
+
+#[test]
+fn t4_each_small_tree_builds_or_fails_as_it_must() {
+    for tree in small_trees() {
+        let result = build_tree(&tree.files, &tree.document, tree.manifest.clone());
+        match &tree.want {
+            Want::Fails(kind, named) => {
+                let err = failure(result, &tree.what);
+                assert_eq!(err.kind, *kind, "{}: {}", tree.what, err.message);
+                for name in *named {
+                    assert!(
+                        err.message.contains(name),
+                        "{}: {name} not in {}",
+                        tree.what,
+                        err.message
+                    );
+                }
+            }
+            Want::Screens(stems) => {
+                let set = result.unwrap_or_else(|err| panic!("{}: {err:?}", tree.what));
+                let got: Vec<&str> = set
+                    .manifest
+                    .iter()
+                    .map(|(stem, _, _)| stem.as_str())
+                    .collect();
+                assert_eq!(got, *stems, "{}", tree.what);
+            }
+            Want::DocumentHolds(text) => {
+                let set = result.unwrap_or_else(|err| panic!("{}: {err:?}", tree.what));
+                assert!(
+                    set.document.contains(text.as_str()),
+                    "{}: {}",
+                    tree.what,
+                    set.document
+                );
+            }
+        }
+    }
 }
 
 /// The shell, a control screen (`ctl`, so a manifest that lists nothing fails) and the modules the trees import.
@@ -345,79 +470,6 @@ const BASE: &[(&str, &str)] = &[
     ),
     ("ctl.css", "p{}"),
 ];
-
-/// The manifest's stems for BASE plus one module `m.js` (text given) and its `m.css`.
-fn screens_with(module: &str) -> Vec<String> {
-    let mut files: Vec<(&str, &str)> = BASE.to_vec();
-    files.push(("m.js", module));
-    files.push(("m.css", "p{}"));
-    let set = build_tree(&files, DOC, Manifest::Derive).expect("the tree builds");
-    set.manifest
-        .iter()
-        .map(|(stem, _, _)| stem.clone())
-        .collect()
-}
-
-#[test]
-fn t4_a_module_is_a_screen_only_when_its_header_imports_register_from_the_shell() {
-    let screen = vec!["ctl".to_owned(), "m".to_owned()];
-    let not_screen = vec!["ctl".to_owned()];
-    let cases: &[(&str, &str, &Vec<String>)] = &[
-        (
-            "register as r",
-            "import { register as r } from '/ui/assets/shell.js';\n",
-            &screen,
-        ),
-        (
-            "a multi-line import",
-            "import {\n  el,\n  register,\n} from '/ui/assets/shell.js';\n",
-            &screen,
-        ),
-        (
-            "namespace and side-effect imports first",
-            "import * as s from '/ui/assets/tooltip.js';\nimport '/ui/assets/x.js';\nimport { register } from '/ui/assets/shell.js';\n",
-            &screen,
-        ),
-        (
-            "only el",
-            "import { el } from '/ui/assets/shell.js';\n",
-            &not_screen,
-        ),
-        (
-            "register from another module",
-            "import { register } from '/ui/assets/x.js';\n",
-            &not_screen,
-        ),
-        (
-            "el as register",
-            "import { el as register } from '/ui/assets/shell.js';\n",
-            &not_screen,
-        ),
-        (
-            "a // comment",
-            "// import { register } from '/ui/assets/shell.js'\nexport const m = 1;\n",
-            &not_screen,
-        ),
-        (
-            "a /* */ comment over lines",
-            "/* notes\nimport { register } from '/ui/assets/shell.js';\n*/\nexport const m = 1;\n",
-            &not_screen,
-        ),
-        (
-            "a string after the header",
-            "export const m = \"import { register } from '/ui/assets/shell.js'\";\n",
-            &not_screen,
-        ),
-        (
-            "a template literal after the header",
-            "export const m = `\nimport { register } from '/ui/assets/shell.js';\n`;\n",
-            &not_screen,
-        ),
-    ];
-    for (what, module, want) in cases {
-        assert_eq!(&screens_with(module), *want, "{what}");
-    }
-}
 
 #[test]
 fn t5_the_real_manifest_is_exactly_the_five_screens() {
@@ -544,66 +596,14 @@ fn t3_node_computes_the_same_set_for_the_real_tree() {
 
 #[test]
 fn t3_node_builds_or_fails_each_small_tree_as_rust_does() {
-    let mut with_module = BASE.to_vec();
-    with_module.push((
-        "m.js",
-        "import { register as r } from '/ui/assets/shell.js';\n",
-    ));
-    with_module.push(("m.css", "p{}"));
-    let mut with_string = BASE.to_vec();
-    with_string.push((
-        "m.js",
-        "export const m = \"import { register } from '/ui/assets/shell.js'\";\n",
-    ));
-    with_string.push(("m.css", "p{}"));
-    let screens = r#"<script type="application/json" id="screens"></script>"#;
-    let trees: Vec<(Vec<(&str, &str)>, String, Manifest)> = vec![
-        (
-            vec![
-                ("a.js", "import '/ui/assets/b.js';\n"),
-                ("b.js", "import '/ui/assets/a.js';\n"),
-            ],
-            DOC.to_owned(),
-            Manifest::Derive,
-        ),
-        (
-            vec![("a.js", "import '/ui/assets/none.js';\n")],
-            DOC.to_owned(),
-            Manifest::Derive,
-        ),
-        (
-            vec![("x.woff2", "a"), ("fonts/x.woff2", "b")],
-            DOC.to_owned(),
-            Manifest::Derive,
-        ),
-        (vec![("a.css", "p{}")], screens.to_owned(), Manifest::Derive),
-        (
-            vec![("a.css", "p{}")],
-            screens.to_owned(),
-            Manifest::AsWritten("{}".to_owned()),
-        ),
-        (
-            vec![("a.css", "p{}")],
-            format!("<style id=\"frame\">\n</style>{screens}"),
-            Manifest::Derive,
-        ),
-        (
-            vec![
-                ("shell.js", "export function register() {}\n"),
-                (
-                    "page.js",
-                    "import { register } from '/ui/assets/shell.js';\n",
-                ),
-            ],
-            DOC.to_owned(),
-            Manifest::Derive,
-        ),
-        (with_module, DOC.to_owned(), Manifest::Derive),
-        (with_string, DOC.to_owned(), Manifest::Derive),
-    ];
-    for (files, document, manifest) in &trees {
-        let node = node_outcome(&tree_input(files, document, manifest));
-        let rust = outcome(&build_tree(files, document, manifest.clone()));
-        assert_eq!(node, rust, "tree {files:?}");
+    // The same list T4 runs (small_trees), so parity covers every T4 tree.
+    for tree in small_trees() {
+        let node = node_outcome(&tree_input(&tree.files, &tree.document, &tree.manifest));
+        let rust = outcome(&build_tree(
+            &tree.files,
+            &tree.document,
+            tree.manifest.clone(),
+        ));
+        assert_eq!(node, rust, "{}", tree.what);
     }
 }
