@@ -665,7 +665,8 @@ _PATH_ATTR = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 _PATH_WORD = re.compile(r"#\[\s*path\b")
 # `fn <name>` in raw text with only whitespace or line comments between: for a file with no
 # block comment, a superset of what declarations() finds in the blanked text.
-_FN_LINE = re.compile(r"\bfn(?:\s|//[^\n]*)+([A-Za-z_]\w*)")
+# A comment runs to its line's end, so a run of `//` is one comment, never many.
+_FN_LINE = re.compile(r"\bfn(?:\s|//[^\n]*(?=\n|$))+([A-Za-z_]\w*)")
 # A test attribute directly on a fn: #[test], #[tokio::test], #[tokio :: test(...)]; not #[cfg(test)].
 _TEST_ATTR = re.compile(r"#\[\s*(?:[A-Za-z_]\w*\s*::\s*)*test\b")
 
