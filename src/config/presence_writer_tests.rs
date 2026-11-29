@@ -261,6 +261,15 @@ impl EnvOnly {
     fn holds(&self, key: &str) -> bool {
         written_at(&self.text, key).is_some()
     }
+
+    /// Asserts the written text holds none of `feature`'s presence keys and no
+    /// switch for it; `case` names the row's case in the message.
+    fn holds_nothing_of(&self, feature: &Feature, case: &str) {
+        let switch = format!("{}.enabled", feature.section);
+        for key in feature.keys.iter().copied().chain([switch.as_str()]) {
+            assert!(!self.holds(key), "{case}: wrote {key}:\n{}", self.text);
+        }
+    }
 }
 
 /// The value the YAML `text` holds at the dotted `key`.
@@ -326,19 +335,7 @@ fn an_environment_only_feature_is_off_once_its_variable_is_gone() {
             "{name}: spliced:\n{}",
             after.text
         );
-        for key in feature.keys {
-            assert!(
-                !after.holds(key),
-                "{name}: the rewrite added {key}:\n{}",
-                after.text
-            );
-        }
-        let switch = format!("{}.enabled", feature.section);
-        assert!(
-            !after.holds(&switch),
-            "{name}: the rewrite wrote {switch}:\n{}",
-            after.text
-        );
+        after.holds_nothing_of(feature, name);
         assert!(
             (feature.on)(&after.load()),
             "{name}: off with the variable kept:\n{}",
@@ -600,19 +597,7 @@ fn a_typed_write_of_a_default_value_writes_nothing() {
             "{key}: the write did not render:\n{}",
             after.text
         );
-        for presence in feature.keys {
-            assert!(
-                !after.holds(presence),
-                "{key}: wrote {presence}:\n{}",
-                after.text
-            );
-        }
-        let switch = format!("{}.enabled", feature.section);
-        assert!(
-            !after.holds(&switch),
-            "{key}: wrote {switch}:\n{}",
-            after.text
-        );
+        after.holds_nothing_of(feature, key);
         let mut before = serde_json::to_value(after.load_before()).expect("serialises");
         let written = serde_json::to_value(after.load()).expect("serialises");
         before["server"]["port"] = serde_json::json!(18_421);
@@ -639,16 +624,39 @@ fn a_typed_write_of_a_default_value_writes_nothing() {
 
 /// E4c (the no-change skip): a comment-keeping write whose closure only
 /// assigns `events.store_dir` its default changes nothing, so the file is not
-/// written at all.
+/// written at all: its bytes are the same, and it is the same file, not one
+/// renamed over it. A byte appended through a hard link taken before the write
+/// shows in the file only if the write left it in place (unix and Windows).
 #[test]
 fn a_typed_write_that_changes_nothing_is_not_written() {
-    let after = EnvOnly::write(
-        "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n",
-        "",
-        CommentLoss::Refuse,
-        |c| c.events.store_dir = "~/.mcp-gateway/events".into(),
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let (vars, file) = (
+        scratch.path().join("vars.env"),
+        scratch.path().join("gateway.yaml"),
     );
-    assert_eq!(after.text, after.before, "the file changed");
+    write_owner_only(&vars, "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n").expect("vars");
+    let before = format!("{COMMENT}env_files:\n  - '{}'\n", quoted_path(&vars));
+    write_owner_only(&file, &before).expect("file");
+    let link = scratch.path().join("gateway.link");
+    std::fs::hard_link(&file, &link).expect("a second link to the file");
+    edit_config(&file, CommentLoss::Refuse, |c| {
+        c.events.store_dir = "~/.mcp-gateway/events".into();
+        Ok(())
+    })
+    .expect("the write");
+    let read = || std::fs::read_to_string(&file).expect("the file");
+    assert_eq!(read(), before, "the file changed");
+    let mut through_link = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&link)
+        .expect("the link");
+    std::io::Write::write_all(&mut through_link, b"#\n").expect("a byte through the link");
+    drop(through_link);
+    assert_eq!(
+        read(),
+        format!("{before}#\n"),
+        "the write replaced the file"
+    );
 }
 
 /// W13: a write that cannot read an env file the config names refuses, as a
