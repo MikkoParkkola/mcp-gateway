@@ -457,11 +457,7 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         })
         .collect();
     let next_cursor = page.next.clone().map(|mut next| {
-        if sees_saves {
-            next.open = counts.open_ids();
-        } else {
-            next.open_withheld = true;
-        }
+        next.open = counts.open_ids();
         next.as_of = as_of.map(|t| t.to_rfc3339());
         cursor::encode(&next)
     });

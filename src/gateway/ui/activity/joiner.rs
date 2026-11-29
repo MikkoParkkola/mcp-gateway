@@ -458,7 +458,9 @@ impl Joiner<'_, '_> {
         // continued page's cursor (records an earlier page already passed).
         match kind {
             Kind::AdminAction => {
-                if let Some(id) = save_intent_id(line, kind) {
+                if let Some(id) = save_intent_id(line, kind)
+                    && access.admits(line, kind)
+                {
                     self.open.insert(id.to_owned());
                 }
             }
