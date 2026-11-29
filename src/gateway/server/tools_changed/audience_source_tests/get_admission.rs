@@ -148,6 +148,16 @@ async fn l1_refused_new_get_creates_no_session() {
     let mut valid = world.sse("k-std").await;
     assert_eq!(next(&mut valid).await["session_id"], valid.session_id());
     let before = world.state.multiplexer.session_count();
+    // R11: the middleware refuses both GETs before the stream admission, so
+    // the count `admit_view` makes on its own refusal never moves.
+    #[cfg(feature = "metrics")]
+    let (recorder, rendered) = {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        (recorder, handle)
+    };
+    #[cfg(feature = "metrics")]
+    let counting = telemetry_metrics::set_default_local_recorder(&recorder);
     let mut twin = None;
     for authorization in ["Bearer wrong", "Basic abc"] {
         let response = crate::test_pause::within(
@@ -168,6 +178,20 @@ async fn l1_refused_new_get_creates_no_session() {
             world.state.multiplexer.session_count(),
             before,
             "L1_REFUSAL_COUNT: no session effect"
+        );
+    }
+    #[cfg(feature = "metrics")]
+    {
+        drop(counting);
+        let text = rendered.render();
+        assert_eq!(
+            crate::security::metrics_scrape::series(
+                &text,
+                "mcp_view_liveness_dead_total",
+                r#"reason="bearer""#
+            ),
+            0,
+            "R11: the stream admission never saw the refused GETs: {text}"
         );
     }
     marker(&world, &mut anonymous, "anonymous-healthy").await;
