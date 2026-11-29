@@ -41,10 +41,10 @@ impl Feature {
     /// The feature's section with its presence key and nothing else; `{dir}` is the row's scratch directory.
     fn configured(self) -> &'static str {
         match self {
-            Self::Export => "control_plane:\n  export:\n    sink_path: \"{dir}/export.jsonl\"\n",
+            Self::Export => "control_plane:\n  export:\n    sink_path: '{dir}/export.jsonl'\n",
             #[cfg(feature = "cost-governance")]
             Self::CostGovernance => "cost_governance:\n  tool_costs:\n    t: 0.1\n",
-            Self::Events => "events:\n  store_dir: \"{dir}/events\"\n",
+            Self::Events => "events:\n  store_dir: '{dir}/events'\n",
             Self::Playbooks => "playbooks: {}\n",
         }
     }
@@ -76,23 +76,23 @@ impl Feature {
     fn configured_but_off(self) -> &'static str {
         match self {
             Self::Export => {
-                "control_plane:\n  export:\n    enabled: false\n    sink_path: \"{dir}/export.jsonl\"\n"
+                "control_plane:\n  export:\n    enabled: false\n    sink_path: '{dir}/export.jsonl'\n"
             }
             #[cfg(feature = "cost-governance")]
             Self::CostGovernance => {
                 "cost_governance:\n  enabled: false\n  tool_costs:\n    t: 0.1\n"
             }
-            Self::Events => "events:\n  enabled: false\n  store_dir: \"{dir}/events\"\n",
+            Self::Events => "events:\n  enabled: false\n  store_dir: '{dir}/events'\n",
             // The section is the presence key, so this is the explicit switch on its own.
             Self::Playbooks => "playbooks:\n  enabled: false\n",
         }
     }
 }
 
-/// `path` as the text of a double-quoted YAML scalar: the rows quote their paths, and a Windows path's
-/// backslashes would otherwise read as escapes (`\U` wants hex digits).
+/// `path` as the text of a single-quoted YAML scalar: the rows quote their paths in single quotes, where a Windows
+/// path's backslashes are literal, so only a quote in the path needs doubling.
 pub(super) fn quoted_path(path: &std::path::Path) -> String {
-    path.display().to_string().replace('\\', "\\\\")
+    path.display().to_string().replace('\'', "''")
 }
 
 /// Loads `yaml` (with `{dir}` replaced by a scratch directory) through the real loader.
@@ -113,7 +113,7 @@ fn load_with_vars(yaml: &str, vars: &str) -> Config {
     let env_file = scratch.path().join("vars.env");
     write_owner_only(&env_file, vars.replace("{dir}", &dir)).expect("the env file");
     let text = format!(
-        "env_files:\n  - \"{}\"\n{}",
+        "env_files:\n  - '{}'\n{}",
         quoted_path(&env_file),
         yaml.replace("{dir}", &quoted_path(scratch.path()))
     );
@@ -139,7 +139,7 @@ fn a_setting_from_the_environment_counts_like_one_in_the_file() {
         "an outbox cap alone is not events' configuration"
     );
     let off = load_with_vars(
-        "events:\n  store_dir: \"{dir}/events\"\n",
+        "events:\n  store_dir: '{dir}/events'\n",
         "MCP_GATEWAY_EVENTS__ENABLED=false\n",
     );
     assert!(

@@ -91,17 +91,17 @@ fn w1_a_full_rewrite_leaves_an_unwritten_switch_on() {
     let bodies = [
         (
             &["control_plane", "export"][..],
-            "control_plane:\n  export:\n    sink_path: \"{dir}/x.ndjson\"\n",
+            "control_plane:\n  export:\n    sink_path: '{dir}/x.ndjson'\n",
         ),
         #[cfg(feature = "cost-governance")]
         (
             &["cost_governance"][..],
             "cost_governance:\n  budgets:\n    daily: 5.0\n",
         ),
-        (&["events"][..], "events:\n  store_dir: \"{dir}/events\"\n"),
+        (&["events"][..], "events:\n  store_dir: '{dir}/events'\n"),
         (
             &["playbooks"][..],
-            "playbooks:\n  directories: [\"{dir}/books\"]\n",
+            "playbooks:\n  directories: ['{dir}/books']\n",
         ),
     ];
     for (section, body) in bodies {
@@ -124,7 +124,7 @@ fn w1_a_full_rewrite_leaves_an_unwritten_switch_on() {
 #[test]
 fn w2_an_explicit_false_survives_a_rewrite() {
     let after = rewrite(
-        "events:\n  enabled: false\n  store_dir: \"{dir}/events\"\n",
+        "events:\n  enabled: false\n  store_dir: '{dir}/events'\n",
         new_port,
     );
     assert_eq!(
@@ -196,7 +196,7 @@ fn w10_an_environment_only_feature_survives_a_rewrite() {
         format!("MCP_GATEWAY_EVENTS__STORE_DIR='{}'\n", store.display()),
     )
     .expect("vars");
-    let body = format!("env_files:\n  - \"{}\"\n", quoted_path(&vars));
+    let body = format!("env_files:\n  - '{}'\n", quoted_path(&vars));
     let after = rewrite(&body, new_port);
     assert_eq!(after.written_switch(&["events"]), None, "{}", after.text);
     assert!(
@@ -221,7 +221,7 @@ fn w13_an_env_file_that_does_not_read_refuses_the_write() {
     )
     .expect("vars");
     let file = scratch.path().join("gateway.yaml");
-    let body = format!("{COMMENT}env_files:\n  - \"{}\"\n", quoted_path(&vars));
+    let body = format!("{COMMENT}env_files:\n  - '{}'\n", quoted_path(&vars));
     write_owner_only(&file, &body).expect("file");
     let written = edit_config(&file, CommentLoss::Rewrite, |config| {
         new_port(config, "");
@@ -250,7 +250,7 @@ fn w13_a_read_still_loads_past_an_env_file_that_does_not_read() {
     write_owner_only(
         &file,
         format!(
-            "env_files:\n  - \"{}\"\nserver:\n  port: 18420\n",
+            "env_files:\n  - '{}'\nserver:\n  port: 18420\n",
             quoted_path(&vars)
         ),
     )
@@ -282,7 +282,7 @@ fn w5_the_splice_proof_holds_on_a_presence_on_file() {
     let dir = quoted_path(scratch.path());
     let file = scratch.path().join("gateway.yaml");
     let body = format!(
-        "{COMMENT}events:\n  store_dir: \"{dir}/events\"\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n"
+        "{COMMENT}events:\n  store_dir: '{dir}/events'\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n"
     );
     write_owner_only(&file, &body).expect("file");
     edit_config(&file, CommentLoss::Refuse, |config| {
