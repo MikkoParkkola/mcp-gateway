@@ -667,6 +667,13 @@ _PATH_WORD = re.compile(r"#\[\s*path\b")
 # block comment, a superset of what declarations() finds in the blanked text.
 # A comment runs to its line's end, so a run of `//` is one comment, never many.
 _FN_LINE = re.compile(r"\bfn(?:\s|//[^\n]*(?=\n|$))+([A-Za-z_]\w*)")
+
+
+def fn_names(source: str) -> list[str]:
+    """The names a crate file spells as `fn <name>`, for the index of which files can define a name."""
+    return _FN.findall(blank(source)) if "/*" in source else _FN_LINE.findall(source)
+
+
 # A test attribute directly on a fn: #[test], #[tokio::test], #[tokio :: test(...)]; not #[cfg(test)].
 _TEST_ATTR = re.compile(r"#\[\s*(?:[A-Za-z_]\w*\s*::\s*)*test\b")
 
@@ -784,8 +791,7 @@ def filter_refusal(tree: Tree, args: str, crates: Crates) -> tuple[str | None, s
             # string or line comment), and declarations() then keeps only code.
             index: dict[str, list[str]] = {}
             for path in mods:
-                source = tree.read(path)
-                names = _FN.findall(blank(source)) if "/*" in source else _FN_LINE.findall(source)
+                names = fn_names(tree.read(path))
                 for found in sorted(set(names)):
                     index.setdefault(found, []).append(path)
             crates[root] = (mods, index)

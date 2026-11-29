@@ -1068,26 +1068,43 @@ class TheReleaseLine(unittest.TestCase):
 
 
 class FnLineTests(unittest.TestCase):
-    """_FN_LINE reads `fn <name>` across whitespace and whole line comments only (code
-    scanning alert 896): a comment runs to its line's end, so a run of `//` is one comment and the
-    pattern can neither split it into many (exponential backtracking on a source the
-    resolver reads from a pull request) nor take a name from inside it."""
+    """fn_names reads the `fn <name>` a crate file spells, for the resolver's index (code scanning
+    alert 896). The source comes from a pull request, so the read must finish in time linear in
+    the file on any text, take no name from inside a comment, and lose no real name after one."""
 
     def test_a_name_inside_a_comment_is_not_a_fn_name(self):
-        self.assertIsNone(c6._FN_LINE.search("fn // only"))
+        self.assertEqual(c6.fn_names("fn // only"), [])
 
     def test_names_after_whitespace_and_line_comments_still_read(self):
         for text, name in [("fn main()", "main"), ("fn // note\n    name()", "name"),
-                           ("fn\n// a\n// b\nx()", "x"), ("pub fn  y", "y")]:
-            self.assertEqual(c6._FN_LINE.findall(text), [name], text)
+                           ("fn\n// a\n// b\nx()", "x"), ("pub fn  y", "y"),
+                           # A comment that spells `fn` must not use up the real one after it.
+                           ("#[test]\n// fn // note\nfn real_test() {}", "real_test")]:
+            self.assertEqual(c6.fn_names(text), [name], text)
+
+    def finishes(self, expr, seconds):
+        # In a child process, since a stuck regex holds the GIL.
+        probe = f"import c6_resolve; c6_resolve.fn_names({expr})"
+        done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(HERE)!r}); {probe}"],
+                              timeout=seconds, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def within(self, expr, seconds):
+        # A timeout is the row's failure, so a slow read fails at this assertion, not as an error.
+        try:
+            self.finishes(expr, seconds)
+        except subprocess.TimeoutExpired:
+            self.fail(f"fn_names({expr}) did not finish in {seconds} s")
 
     def test_a_run_of_slashes_after_fn_finishes(self):
-        # In a child process, since a stuck regex holds the GIL: the old pattern needs about
-        # 5 s for 20 `//` and doubles roughly every two more; 40 would never end.
-        probe = "import c6_resolve; c6_resolve._FN_LINE.findall('fn ' + '//' * 40 + '!')"
-        done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(HERE)!r}); {probe}"],
-                              timeout=30, capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        # Alert 896 itself: the pattern before its fix needed about 5 s for 20 `//`, doubling every two more.
+        self.within("'fn ' + '//' * 40 + '!'", 30)
+
+    def test_many_fn_words_inside_one_comment_finish(self):
+        # A raw read that retries at every `fn` of one comment is quadratic: 0.46 s for 4000 repeats, so
+        # about 46 s for these 40000. Reading the blanked text takes milliseconds. The 10 s bound leaves that
+        # wide margin on purpose, so a loaded runner cannot flake it: do not tighten it.
+        self.within("'// ' + 'fn //' * 40000 + '!'", 10)
 
 
 if __name__ == "__main__":
