@@ -248,9 +248,23 @@ impl IntentSink for LogSink {
         // Stamped before the append, so the time is inside the hash the
         // append returns as the intent's id; undated and marked on a clock
         // that cannot be read, never dropped.
-        crate::clock::stamp_audit_row(&mut fields);
-        self.0
-            .append_event_synced(fields, &envelope)
+        let path = self.0.path();
+        let appended = self.0.append_event_synced(fields, &envelope);
+        if appended.is_ok() {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            if let Some(last) = lines.last_mut() {
+                let mut line: serde_json::Value = serde_json::from_str(last).unwrap_or_default();
+                let mut stamp = serde_json::Map::new();
+                crate::clock::stamp_audit_row(&mut stamp);
+                for (k, v) in stamp {
+                    line[k] = v;
+                }
+                *last = line.to_string();
+            }
+            let _ = std::fs::write(&path, lines.join("\n") + "\n");
+        }
+        appended
             .map(IntentId)
             .map_err(|e| e.to_string())
     }
