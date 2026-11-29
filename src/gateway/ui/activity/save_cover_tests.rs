@@ -10,7 +10,127 @@ use super::super::access::Access;
 use super::super::forward::{Log, Mark, Search, StreamKind, rows_after};
 use super::super::reader::{Cursor, Limits, LogPos};
 use super::super::{ListQuery, Logs, list_page};
-use super::{T1, T2, T3, for_save, intent, json_of, outcome, pages, rows_of, saves_log, secs};
+use super::{T1, T2, T3, T4, for_save, intent, json_of, outcome, pages, rows_of, saves_log, secs};
+
+/// A call stamped `at`, one of many that fill a read.
+fn filler_call(n: usize, at: &str) -> Value {
+    let mut c = super::super::decision_fixtures::call("srv", &format!("fill_{n}"), None);
+    c["timestamp"] = at.into();
+    c
+}
+
+/// A finished save read in two passes of one export, its outcome in the
+/// first and its intent in the second: the export holds it once, as its
+/// admin action. Mutant killed: open saves kept per export pass, not
+/// across the export (the intent comes back as a second row).
+#[tokio::test]
+async fn r1_an_export_pairs_a_save_across_its_passes() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    // More calls than one export pass takes (a hundred rows).
+    let calls = 150;
+    let mut log = vec![intent(T1)];
+    log.extend((0..calls).map(|n| filler_call(n, T2)));
+    log.push(outcome("applied", T3));
+    let outcome_at = log.len() - 1;
+    let (logs, hashes) = saves_log(&scratch, log, &[(outcome_at, 0)]);
+    let rows = super::exported(&logs).rows;
+    assert_eq!(rows.len(), calls + 1, "premise: each call and the save");
+    let save = for_save(&rows, &hashes[0]);
+    assert_eq!(save.len(), 1, "{save:?}");
+    assert_eq!(save[0]["kind"], "admin_action", "{}", save[0]);
+}
+
+/// Two saves whose outcomes are written in the order opposite to their
+/// intents: the export pairs each with its own intent, by id, and names
+/// each one's own outcome.
+#[tokio::test]
+async fn r1_an_export_pairs_interleaved_saves_by_id() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let log = vec![
+        intent(T1),
+        intent(T2),
+        outcome("rolled_back", T3),
+        outcome("applied", T4),
+    ];
+    // The later intent's outcome is written first.
+    let (logs, hashes) = saves_log(&scratch, log, &[(2, 1), (3, 0)]);
+    let rows = super::exported(&logs).rows;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (hash, word) in [(&hashes[0], "applied"), (&hashes[1], "rolled_back")] {
+        let save = for_save(&rows, hash);
+        assert_eq!(save.len(), 1, "{rows:?}");
+        assert_eq!(save[0]["save_outcome"], word, "{}", save[0]);
+    }
+}
+
+/// A finished save whose intent was sealed into an older segment before
+/// its outcome was written, by the gateway's own logger rotating: the list
+/// and the export each hold it once, as its admin action.
+#[tokio::test]
+async fn r1_a_save_across_rotated_segments_is_one_row() {
+    use crate::security::audit_rotation_config::{OnDiskFull, RotationConfig};
+    use crate::security::transparency_log::segments::list_segments;
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let path = scratch.path().join("inv.jsonl");
+    let writer = crate::security::TransparencyLogger::open(std::sync::Arc::new(
+        crate::security::TransparencyLogConfig {
+            enabled: true,
+            path: path.to_string_lossy().into_owned(),
+            key_id: "rotating".into(),
+            shared_secret: String::new(),
+            rotation: RotationConfig {
+                max_segment_bytes: 4096,
+                max_segment_age_secs: 0,
+                retain_segments: 1000,
+                on_disk_full: OnDiskFull::ExpireOldest,
+            },
+        },
+    ))
+    .expect("open the log");
+    let envelope = crate::security::audit::AuditEnvelope::gateway();
+    let members = |record: Value| {
+        let mut map = record.as_object().cloned().expect("a record");
+        map.remove("who");
+        map
+    };
+    let id = writer
+        .append_event_synced(members(intent(T1)), &envelope)
+        .expect("the intent is written");
+    let sealed = list_segments(&path).expect("the segments").len();
+    let mut n = 0;
+    while list_segments(&path).expect("the segments").len() == sealed {
+        writer
+            .log_invocation(
+                "s",
+                "c",
+                "srv",
+                &format!("roll_{n}"),
+                "sha256:aa",
+                "sha256:bb",
+            )
+            .expect("a call");
+        n += 1;
+        assert!(n < 500, "the log never rotated");
+    }
+    let mut done = members(outcome("applied", T3));
+    done.insert("intent_id".into(), id.clone().into());
+    writer
+        .append_event_synced(done, &envelope)
+        .expect("the outcome is written");
+    let logs = Logs {
+        invocation: path.clone(),
+        governance: None,
+        secret: None,
+    };
+    let listed = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    let in_list = for_save(&listed, &id);
+    assert_eq!(in_list.len(), 1, "{listed:?}");
+    assert_eq!(in_list[0]["kind"], "admin_action", "{}", in_list[0]);
+    let rows = super::exported(&logs).rows;
+    let in_export = for_save(&rows, &id);
+    assert_eq!(in_export.len(), 1, "{rows:?}");
+    assert_eq!(in_export[0]["kind"], "admin_action", "{}", in_export[0]);
+}
 
 /// A record's place, as the stream names it, from its hash and counter.
 fn mark(hash: &str, counter: u64) -> Mark {
