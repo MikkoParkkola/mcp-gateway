@@ -29,6 +29,7 @@ Test code only (`test_lines`).
 
 from __future__ import annotations
 
+import bisect
 import re
 from typing import NamedTuple
 
@@ -73,6 +74,10 @@ CHAINED = re.compile(r"\s*(?:\.\s*await\s*)?(?:\.\s*(?:expect|unwrap)\s*\(|\?)")
 LET_HEAD = re.compile(r"let\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*$")
 ENDS_STATEMENT = re.compile(r"\s*(?:\.\s*await\s*)?;")
 AS_ASSERTED = r"\s*(?:\.\s*await\s*)?(?:\.\s*is_ok\s*\(\s*\))?\s*"
+# Every deadline DEADLINE accepts holds this text, and so does the right side of every let or const bound to one.
+NOW_TEXT = "Instant::now()"
+# A binding's name where visible_binding() can find it: `let [mut] name` or `const name`.
+BINDING_HEAD = re.compile(r"\b(?:let\s+(?:mut\s+)?|const\s+)(\w+)")
 
 
 class Site(NamedTuple):
@@ -170,21 +175,32 @@ def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_en
 def sites(path: str, text: str, tree_consts: dict[str, list[tuple[str, str]]], threshold: float) -> list[Site]:
     """Every deadline in test code under `threshold`, or unresolvable, handed to a success-asserted call."""
     code = blank_strings_and_comments(text)
+    # DEADLINE needs `Instant::now()` written out, so a call is looked at only when an argument holds it or names
+    # a let/const whose right side does. The walks below read the whole file; done for every call, they made
+    # the cost calls times file size (pre-push's scan step went from ~4 to ~15 minutes).
+    if NOW_TEXT not in code:
+        return []
     tested = test_lines(path, text)
     if not tested:
         return []
+    newlines = [m.start() for m in re.finditer("\n", code)]
+    deadline_names = {m.group(1) for m in BINDING_HEAD.finditer(code)
+                      if (rhs := right_side(code, m.start())) is not None and NOW_TEXT in rhs[0]}
     spans = fn_spans(code)
     asserts = _asserts(code)
     found = []
     for m in CALL.finditer(code):
-        if m.group(1) in NOT_A_CALL or (m.group(2) and m.group(1) in ASSERT_MACROS) or _line(code, m.start()) not in tested:
+        if m.group(1) in NOT_A_CALL or (m.group(2) and m.group(1) in ASSERT_MACROS) or bisect.bisect_left(newlines, m.start()) + 1 not in tested:
             continue
         open_paren = m.end() - 1
         args, end = call_args(code, open_paren)
+        parts = [arg.strip() for _, arg in split_top(args, (",",))]
+        if not any(NOW_TEXT in arg or arg in deadline_names for arg in parts):
+            continue
         fn_at, fn, _, fn_end = next((s for s in spans if s[2] < m.start() < s[3]), (0, "<file>", 0, len(code)))
         call_at = _receiver_start(code, m.start())
-        for _, arg in split_top(args, (",",)):
-            arg, lines, read_at = arg.strip(), set(), m.start()
+        for arg in parts:
+            lines, read_at = set(), m.start()
             window = _a_deadline(arg)
             if window is None and re.fullmatch(r"\w+", arg) and (bound := visible_binding(code, arg, open_paren)) is not None:
                 rhs = right_side(code, bound)
