@@ -690,3 +690,6 @@ async fn a_time_range_holding_a_started_save_lists_it() {
     };
     assert_eq!(for_save(&rows, &id).len(), 1, "{rows:?}");
 }
+
+#[path = "save_cover_tests.rs"]
+mod cover;
