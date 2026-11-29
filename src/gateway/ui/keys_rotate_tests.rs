@@ -652,3 +652,72 @@ fn p3_a_cli_login_key_cannot_rotate() {
         );
     }
 }
+
+/// The shared waiting-key 409: exactly its three members, naming `keys`.
+fn waits_for(sent: &Sent, keys: &[&str]) {
+    assert_eq!(sent.status, StatusCode::CONFLICT, "{}", sent.body);
+    let body = sent.json();
+    let mut members: Vec<&str> = body
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    members.sort_unstable();
+    assert_eq!(members, ["error", "message", "waiting_keys"], "{body}");
+    assert_eq!(body["error"], "restart_pending", "{body}");
+    assert_eq!(body["waiting_keys"], json!(keys), "{body}");
+}
+
+/// A writer stand-in that counts how often the route reached it.
+fn counting_writer() -> (InjectWriter, Arc<std::sync::atomic::AtomicUsize>) {
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&reached);
+    let writer = InjectWriter(Arc::new(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(ReplaceError::Busy)
+    }));
+    (writer, reached)
+}
+
+/// P1: on a single-user gateway, a second key made through the route waits
+/// for a restart; rotating that key is refused before the writer, with the
+/// shared answer naming it.
+#[test]
+fn p1_rotating_a_key_that_waits_is_restart_pending() {
+    let fx = Fixture::new(single_user_solo());
+    let mut create = Call::new(&fx.body("second"));
+    create.known = Some("mcpgw_rotate-row-held-value-0123456789abcdef".into());
+    assert_eq!(
+        fx.post(create).status,
+        StatusCode::CREATED,
+        "premise: the key is held"
+    );
+    let (writer, reached) = counting_writer();
+    let mut call = rotation(&fx, "second");
+    call.inject = Some(writer);
+    let sent = untouched(&fx, call);
+    waits_for(&sent, &["second"]);
+    assert_eq!(
+        reached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the writer was entered"
+    );
+}
+
+/// P2: a key added by hand and not reloaded waits too; rotating ANOTHER key
+/// then gets the same answer, naming the waiting one.
+#[test]
+fn p2_rotating_another_key_while_one_waits_is_restart_pending() {
+    let fx = Fixture::new(single_user_solo());
+    crate::gateway::test_helpers::write_owner_only(fx.path(), with_waiting_key(&fx))
+        .expect("the hand edit");
+    let (writer, reached) = counting_writer();
+    let mut call = rotation(&fx, "solo");
+    call.inject = Some(writer);
+    let sent = untouched(&fx, call);
+    waits_for(&sent, &["late"]);
+    assert_eq!(
+        reached.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the writer was entered"
+    );
+}
