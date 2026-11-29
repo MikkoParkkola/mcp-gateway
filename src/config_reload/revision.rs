@@ -49,10 +49,10 @@ pub(crate) const TAG: &[u8] = b"mcp-gateway/config-revision/v1";
 const PART_TAG: &[u8] = b"mcp-gateway/config-revision/v1/part";
 
 /// Input bytes between the load and the publish: moved into the publish and
-/// dropped there, never cloned past it. One alias, so the buffer type that
-/// wipes on drop (`WipedBytes`, #4162) replaces it in one place; that switch
-/// lands in this change's second part at the latest.
-pub(crate) type RawBytes = Vec<u8>;
+/// dropped there. The buffer wipes its bytes when it drops, so no raw config
+/// input outlives its use in memory; the history's stored version files are
+/// the one copy taken out of it.
+pub(crate) type RawBytes = crate::wiped_bytes::WipedBytes;
 
 /// A raw input's bytes, borrowed as a slice.
 pub(crate) fn raw_slice(bytes: &RawBytes) -> &[u8] {
