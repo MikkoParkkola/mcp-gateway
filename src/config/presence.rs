@@ -112,10 +112,12 @@ pub(crate) fn decide(
 }
 
 /// The config a write starts from when there is no file: Default, with each
-/// switch decided with no file, so the environment alone gives presence.
-pub(crate) fn unwritten() -> Config {
+/// switch decided with no file, so the environment alone gives presence. An
+/// env-file list the environment names that does not read is the load's own
+/// error, so the write is refused rather than started on half a tree.
+pub(crate) fn unwritten() -> crate::Result<Config> {
     let mut config = Config::default();
-    let presence = Config::merged_tree(None);
+    let presence = Config::merged_tree(None)?;
     decide(&mut config, &figment::Figment::new(), &presence);
-    config
+    Ok(config)
 }

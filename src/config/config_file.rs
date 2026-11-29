@@ -152,9 +152,9 @@ impl super::Config {
         let tree = figment::Figment::from(file);
         let mut config: Self = tree.extract().map_err(super::load_error::from_figment)?;
         // Switches as a literal load decides them, so the splice proof's two
-        // sides agree: a spelled bool from the file, presence from the file
-        // merged with the env files it names (`env_overlay` reads them).
-        let presence = Self::merged_tree(Some(text));
+        // sides agree: a spelled bool from the file, presence from the tree a
+        // resolving load of this text would read.
+        let presence = Self::merged_tree(Some(text))?;
         super::presence::decide(&mut config, &tree, &presence);
         Ok(config)
     }
@@ -162,21 +162,21 @@ impl super::Config {
     /// The tree a resolving load of `text` would read: the text (or no file)
     /// merged with the process's `MCP_GATEWAY_*` variables and the env files
     /// the loader chooses: the presence tree of a load that takes its values
-    /// from the file alone.
-    pub(crate) fn merged_tree(text: Option<&str>) -> figment::Figment {
+    /// from the file alone. An env-file list that does not read is the error
+    /// a load of the same text gives, so no write decides on half a tree.
+    pub(crate) fn merged_tree(text: Option<&str>) -> Result<figment::Figment> {
         let file = text.map(|text| ConfigFile {
             path: PathBuf::from("gateway.yaml"),
             text: text.to_owned(),
         });
-        // The env files the loader would choose, applied in order; a list
-        // that does not read gives no overlay (the load reports it).
-        let chosen = Self::chosen_env_files(file.as_ref()).unwrap_or_default();
+        // The env files the loader would choose, applied in order.
+        let chosen = Self::chosen_env_files(file.as_ref())?;
         let overlay = Self {
             env_files: chosen.env_files,
             ..Self::default()
         }
         .env_overlay();
-        Self::figment(file.as_ref(), &overlay)
+        Ok(Self::figment(file.as_ref(), &overlay))
     }
 }
 

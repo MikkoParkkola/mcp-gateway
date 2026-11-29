@@ -25,7 +25,7 @@ pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Config::load_literal(Some(path)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(crate::config::presence::unwritten())
+            crate::config::presence::unwritten()
         }
         Err(error) => Err(crate::Error::Config(format!(
             "Cannot inspect config file {}: {error}",
@@ -331,7 +331,7 @@ fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
 /// As [`load_existing_or_default`].
 pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<Config> {
     if locked.absent(path).map_err(crate::Error::Config)? {
-        return Ok(crate::config::presence::unwritten());
+        return crate::config::presence::unwritten();
     }
     Config::load_literal(Some(&locked.target))
 }
@@ -511,9 +511,11 @@ where
         |current| {
             // No file: the default config, each switch decided by the
             // environment alone, as a load of no file would decide it.
-            let mut config = current
-                .as_ref()
-                .map_or_else(crate::config::presence::unwritten, |(c, _)| c.clone());
+            let mut config = match current.as_ref() {
+                Some((config, _)) => config.clone(),
+                None => crate::config::presence::unwritten()
+                    .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
+            };
             edit(&mut config)?;
             let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
             let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(
