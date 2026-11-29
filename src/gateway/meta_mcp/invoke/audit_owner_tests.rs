@@ -72,6 +72,28 @@ async fn d2_5_a_panicking_job_still_ends() {
     assert_eq!(jobs.drain(Duration::from_secs(30)).await, 0);
 }
 
+/// With no log, a held record has nothing to append: its commit settles it
+/// with no audit job and no channel, as before records were held. Otherwise
+/// every `/mcp` call would pay for one.
+#[tokio::test]
+async fn a_commit_with_no_log_spawns_no_audit_job() {
+    let unlogged = Arc::new(crate::gateway::meta_mcp::MetaMcp::new(Arc::new(
+        crate::backend::BackendRegistry::new(),
+    )));
+    super::owned(Arc::clone(&unlogged), async {
+        super::fixture::hold_record_for_test(&unlogged, "unlogged").await;
+        super::commit(None)
+            .await
+            .expect("nothing can fail with no log");
+    })
+    .await;
+    assert_eq!(
+        unlogged.audit_jobs.seams.spawned.load(Ordering::SeqCst),
+        0,
+        "a record with nothing to append was handed to a job"
+    );
+}
+
 /// The line a write handed off after the shutdown drain must leave: no drain
 /// counts it again, so it may never be written.
 const LATE: &str = "handed off after the shutdown audit drain";

@@ -94,6 +94,17 @@ pub(crate) enum Prepared {
     Append(Box<Entry>),
 }
 
+impl Prepared {
+    /// The record's outcome when it has nothing to append (no log, or no
+    /// class), so the request settles it at once; else the entry to append.
+    pub(crate) fn done(self) -> std::result::Result<Appended, Self> {
+        match self {
+            Self::Done(appended) => Ok(appended),
+            append => Err(append),
+        }
+    }
+}
+
 /// One invocation record's log entry, built and owned: the append needs
 /// nothing more from the request.
 pub(crate) struct Entry {
@@ -234,7 +245,7 @@ impl MetaMcp {
         let reading = (verdict == AnswerVerdict::Delivered && succeeded)
             .then_some(reading)
             .flatten();
-        let (args, session_id, trace_id) = (&owned_args, session_id.as_deref(), trace_id.as_str());
+        let args = &owned_args;
         // D4: counted before the log check, so auth off still counts.
         // The record's class is worked out once, the refusal
         // rule applied, and both counts take it.
@@ -261,9 +272,9 @@ impl MetaMcp {
         Prepared::Append(Box::new(Entry {
             log: std::sync::Arc::clone(log),
             args: owned_args,
-            session_id: session_id.map(str::to_owned),
+            session_id,
             who,
-            trace_id: trace_id.to_owned(),
+            trace_id,
             facts,
             attribution,
             decision,

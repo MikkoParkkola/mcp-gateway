@@ -103,6 +103,8 @@ pub(crate) struct JobSeams {
     pub(crate) hold_after_store: std::sync::atomic::AtomicBool,
     pub(crate) between_store_and_load: Notify,
     pub(crate) resume_load: Notify,
+    /// How many jobs were ever spawned, for rows that pin a path with none.
+    pub(crate) spawned: AtomicUsize,
 }
 
 /// Ends one job when dropped, so a job that panics still ends.
@@ -148,6 +150,8 @@ impl AuditJobs {
             return;
         };
         self.open.fetch_add(1, Ordering::SeqCst);
+        #[cfg(test)]
+        self.seams.spawned.fetch_add(1, Ordering::SeqCst);
         // SeqCst with the drain's store-then-load: a late job is either in
         // the drain's last count or sees `drained` here; never neither.
         if self.drained.load(Ordering::SeqCst) {
@@ -276,21 +280,27 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
         return Ok(());
     };
     let mut verdicts = Vec::with_capacity(pending.len());
+    let mut written = Ok(());
     for record in pending {
+        // Prepared in this request's scopes. A record with nothing to append
+        // (no log, or no class) settles here at once: no job, no channel.
+        let prepared = match meta.prepare_record(record, verdict).done() {
+            Ok(appended) => {
+                written = written.and(meta.settle_record(appended, lease));
+                continue;
+            }
+            Err(prepared) => prepared,
+        };
         // The write is a job of its own (D2.3): the request may be cancelled
         // or dropped while it appends, and every record still lands, once: all
         // are handed off before any is awaited.
         let (sent, received) = tokio::sync::oneshot::channel();
         let job = Arc::clone(&meta);
-        // Counted and built here, in the request's scopes; only the append
-        // is the job's.
-        let prepared = meta.prepare_record(record, verdict);
         Arc::clone(&meta.audit_jobs).spawn(async move {
             let _ = sent.send(job.append_prepared(prepared).await);
         });
         verdicts.push(received);
     }
-    let mut written = Ok(());
     for received in verdicts {
         let landed = if let Ok(appended) = received.await {
             meta.settle_record(appended, lease)
