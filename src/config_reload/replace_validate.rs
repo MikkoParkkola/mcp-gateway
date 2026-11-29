@@ -122,9 +122,24 @@ impl ReloadContext {
             return Err(invalid(refusal));
         }
         self.restart_only_refusal(&evaluated).map_err(invalid)?;
-        // The status refusal alone is replaced, and asked before the
-        // empty-patch return, so the answer never depends on whether a key
-        // change shows in the patch. Every other refusal decides as before.
+        if evaluated.patch.is_empty() {
+            return Ok(());
+        }
+        if let Some(refusal) = self.before_apply_refusal(&evaluated.config, &evaluated.patch) {
+            return Err(ReplaceError::ReloadRefused {
+                class: match refusal.kind {
+                    BeforeApplyKind::NetworkPosture => RefusalClass::Posture,
+                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
+                        RefusalClass::Invalid
+                    }
+                },
+                reason: refusal.text,
+            });
+        }
+        // The reload's order: the first-key question comes after before_apply, so
+        // a candidate with another real fault is refused by that fault and never
+        // told to restart (first_key.rs). An empty patch never reaches it: an equal
+        // key list cannot change the status, so its answer there is always `No`.
         let waiting = waiting_first_key(
             self.live_config.running(),
             &self.live_config.generation(),
@@ -153,20 +168,6 @@ impl ReloadContext {
             } => return Err(key_list(KeyListRefusal::RemovalOnly)),
             Waiting::Faulty { reason, .. } => return Err(invalid(reason)),
             Waiting::No | Waiting::Yes { .. } => {}
-        }
-        if evaluated.patch.is_empty() {
-            return Ok(());
-        }
-        if let Some(refusal) = self.before_apply_refusal(&evaluated.config, &evaluated.patch) {
-            return Err(ReplaceError::ReloadRefused {
-                class: match refusal.kind {
-                    BeforeApplyKind::NetworkPosture => RefusalClass::Posture,
-                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
-                        RefusalClass::Invalid
-                    }
-                },
-                reason: refusal.text,
-            });
         }
         // Held: the question already built its key table and judged its start.
         if held {
