@@ -165,7 +165,9 @@ async fn w3_a_call_with_the_old_secret_in_the_grace_is_flagged() {
 /// L1 (ROTATE.4): a call with the old secret inside the grace logs one DEBUG
 /// line, the fixed sentence naming the key, and nothing that identifies or
 /// spells either secret. The key is named apart from its old secret here, so
-/// "names the key" and "spells the secret" can be told apart.
+/// "names the key" and "spells the secret" can be told apart. A guard row:
+/// it passes on landed code; its red is the mutant M9 (the line also logs
+/// the digest tag).
 #[test]
 fn l1_the_old_secret_line_names_only_the_key() {
     let logged = crate::test_log_capture::records(|| {
