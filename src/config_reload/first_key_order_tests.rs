@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! One order for the writer and the reload: `before_apply` before the first-key question.
 
-use super::{Gw, RefusalClass, ReplaceError, StatusChange, Waiting, ask, first_key_with, starter};
+use super::{
+    FaultCause, Gw, RefusalClass, ReplaceError, StatusChange, Waiting, ask, colliding_first_key,
+    first_key_with, starter,
+};
 
 /// A public URL the running listener would serve in cleartext, with the TLS
 /// terminator named so the file's own start is not refused for it.
@@ -44,23 +47,27 @@ async fn r1e_a_first_key_the_network_check_refuses_gets_its_refusal_on_both_path
     assert_eq!(reason, reload, "the writer and the reload say the same");
 }
 
-/// R1-e2: the same network fault in a first key whose own start would be
-/// refused (two replicas with the modern protocol), so the question answers
-/// Faulty. Both paths give the network check's refusal, never the start
-/// check's text. Red at base: the writer answers Invalid with the start text.
+/// R1-e2: the same network fault in a first key whose key table does not build
+/// on the running bearer (W8's colliding key), so the question answers Faulty.
+/// Both paths give the network check's refusal, never the key table's text.
+/// Red at base: the writer answers Invalid with the key-table text.
 #[tokio::test]
 async fn r1e2_a_faulty_first_key_the_network_check_refuses_gets_its_refusal_on_both_paths() {
-    let candidate = first_key_with(&format!(
-        "server:\n  replicas: 2\n  modern_protocol: true\n{CLEARTEXT_PUBLIC_URL}"
-    ));
+    let candidate = format!("server:\n{CLEARTEXT_PUBLIC_URL}{}", colliding_first_key());
     let premise = ask(&Gw::start(&starter(&[])), &candidate);
     assert!(
-        matches!(premise, Waiting::Faulty { .. }),
+        matches!(
+            premise,
+            Waiting::Faulty {
+                cause: FaultCause::KeyTable,
+                ..
+            }
+        ),
         "premise: {premise:?}"
     );
     let (class, reason, reload) = refused_by_both(&candidate).await;
     assert_eq!(class, RefusalClass::Posture, "{reason}");
     assert!(reason.contains("refusing to serve HTTP"), "{reason}");
-    assert!(!reason.contains("replicas"), "{reason}");
+    assert!(!reason.contains("auth.api_keys"), "{reason}");
     assert_eq!(reason, reload, "the writer and the reload say the same");
 }

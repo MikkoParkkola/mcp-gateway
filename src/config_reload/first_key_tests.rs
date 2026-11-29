@@ -286,18 +286,23 @@ fn w8_a_removal_that_changes_status_is_faulty_as_removal_only() {
     }
 }
 
+/// A first key whose digest is the running bearer's: W8's candidate, which R1-e2 reuses.
+fn colliding_first_key() -> String {
+    // The file's own bearer differs, so the loader accepts it; only the key
+    // table built on the RUNNING bearer sees the collision.
+    starter(&[("clash", BEARER)]).replacen(
+        &format!("bearer_token: \"{BEARER}\""),
+        "bearer_token: \"first-key-tests-another-bearer-0123456789\"",
+        1,
+    )
+}
+
 /// (c) fails: a new key whose digest is the running bearer's is faulty with
 /// the collision's text, never the restart sentence.
 #[test]
 fn w8_a_colliding_key_is_faulty_with_the_collision() {
     let gw = Gw::start(&starter(&[]));
-    // The file's own bearer differs, so the loader accepts it; only the key
-    // table built on the RUNNING bearer sees the collision.
-    let candidate = starter(&[("clash", BEARER)]).replacen(
-        &format!("bearer_token: \"{BEARER}\""),
-        "bearer_token: \"first-key-tests-another-bearer-0123456789\"",
-        1,
-    );
+    let candidate = colliding_first_key();
     match ask(&gw, &candidate) {
         Waiting::Faulty { reason, cause } => {
             assert_eq!(cause, FaultCause::KeyTable);
