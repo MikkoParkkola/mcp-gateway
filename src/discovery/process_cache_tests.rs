@@ -189,14 +189,17 @@ async fn dropped_readers_leave_the_attempt_to_the_one_waiting() {
     let a = reader(&cache);
     proc.started.notified().await;
     advance(TDuration::from_secs(1)).await;
-    a.abort();
-    let _ = a.await;
+    let cancel = |task: tokio::task::JoinHandle<Vec<String>>| async move {
+        assert!(!task.is_finished(), "the reader was still waiting");
+        task.abort();
+        assert!(task.await.expect_err("aborted").is_cancelled());
+    };
+    cancel(a).await;
     let d = reader(&cache);
     for _ in 0..2 {
         let dropped = reader(&cache);
         advance(TDuration::from_secs(1)).await;
-        dropped.abort();
-        let _ = dropped.await;
+        cancel(dropped).await;
     }
     advance(TDuration::from_secs(2)).await;
     proc.open();
@@ -488,15 +491,25 @@ async fn an_attempt_with_no_reader_left_ends_at_the_timeout_and_kills_its_child(
         crate::test_process_alive::alive(pid),
         "before the timeout the child runs"
     );
+    assert!(
+        cache.process_attempt_running(),
+        "before the timeout the attempt runs"
+    );
     // limit-under-test (paused-clock): a manual step past the window or timeout edge
     advance(TDuration::from_millis(2)).await;
+    for _ in 0..100 {
+        if !cache.process_attempt_running() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !cache.process_attempt_running(),
+        "the attempt ended at the timeout, before real time resumed"
+    );
     tokio::time::resume();
     assert!(
         crate::test_process_alive::gone_within_five_seconds(pid).await,
         "past the timeout the attempt killed its child with no reader left"
-    );
-    assert!(
-        !cache.process_attempt_running(),
-        "and the attempt has ended"
     );
 }
