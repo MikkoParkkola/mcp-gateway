@@ -389,9 +389,10 @@ fn c4a_the_export_carries_declined() {
     let mut e = json!({"kind": "control_plane_audit", "counter": 41, "prev_entry_hash": "genesis",
                        "action": "mutate_grant", "actor_id": "a", "target_id": "t",
                        "reason": "reason-sentinel-9487",
-                       "ui_decision": {"authority": "https://x", "subject": "subject-9487",
-                                       "agent": "agent:9487", "scope_digest": "sha256:cc",
-                                       "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]}});
+                       "ui_decision": {"authority": "https://authority-9487", "subject": "subject-9487",
+                                       "agent": "agent:9487", "scope_digest": "sha256:scope-9487",
+                                       "entries": [{"capability": "capability-9487",
+                                                    "positions": [["sha256:position-9487", 1]]}]}});
     assert_eq!(e["reason"], "reason-sentinel-9487", "the input holds it");
     e["entry_hash"] = crate::security::transparency_log::recompute_entry_hash(&e)
         .unwrap()
@@ -423,7 +424,16 @@ fn c4a_the_export_carries_declined() {
         .unwrap();
     assert_eq!(config["outcome"], "declined");
     for out in [&table, &bundle] {
-        for planted in ["subject-9487", "agent:9487", "reason-sentinel-9487"] {
+        // Every value the record or its body holds: none may be exported.
+        for planted in [
+            "subject-9487",
+            "agent:9487",
+            "reason-sentinel-9487",
+            "https://authority-9487",
+            "sha256:scope-9487",
+            "capability-9487",
+            "sha256:position-9487",
+        ] {
             assert!(!out.contains(planted), "{planted} exported");
         }
     }

@@ -271,9 +271,10 @@ fn c4b_the_receipt_carries_declined() {
     let mut entries = vec![json!({
         "kind": "control_plane_audit", "event_id": "e1", "action": "mutate_grant",
         "actor_id": "alice", "target_id": "srv", "reason": "reason-sentinel-9487",
-        "ui_decision": {"authority": "https://x", "subject": "subject-9487",
-                        "agent": "agent:9487", "scope_digest": "sha256:cc",
-                        "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]},
+        "ui_decision": {"authority": "https://authority-9487", "subject": "subject-9487",
+                        "agent": "agent:9487", "scope_digest": "sha256:scope-9487",
+                        "entries": [{"capability": "capability-9487",
+                                     "positions": [["sha256:position-9487", 1]]}]},
     })];
     assert_eq!(
         entries[0]["reason"], "reason-sentinel-9487",
@@ -290,7 +291,16 @@ fn c4b_the_receipt_carries_declined() {
     .unwrap();
     assert_eq!(body["outcome"], "declined");
     let text = body.to_string();
-    for planted in ["subject-9487", "agent:9487", "reason-sentinel-9487"] {
+    // Every value the record or its body holds: none may be served.
+    for planted in [
+        "subject-9487",
+        "agent:9487",
+        "reason-sentinel-9487",
+        "https://authority-9487",
+        "sha256:scope-9487",
+        "capability-9487",
+        "sha256:position-9487",
+    ] {
         assert!(!text.contains(planted), "{planted} served");
     }
 }

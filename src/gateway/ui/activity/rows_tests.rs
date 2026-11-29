@@ -473,9 +473,9 @@ fn governance(ui_decision: &Value) -> Value {
 /// from a body that failed to parse.
 fn decision_body(extra: &Value) -> Value {
     let mut body = json!({
-        "authority": "https://x", "subject": "subject-9487", "agent": "agent:9487",
-        "scope_digest": "sha256:cc",
-        "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]
+        "authority": "https://authority-9487", "subject": "subject-9487", "agent": "agent:9487",
+        "scope_digest": "sha256:scope-9487",
+        "entries": [{"capability": "capability-9487", "positions": [["sha256:position-9487", 1]]}]
     });
     for (k, v) in extra.as_object().unwrap() {
         body[k] = v.clone();
@@ -486,6 +486,17 @@ fn decision_body(extra: &Value) -> Value {
     );
     body
 }
+
+/// Every value the record or its body holds that no surface may serve.
+const PLANTED: [&str; 7] = [
+    "subject-9487",
+    "agent:9487",
+    "reason-sentinel-9487",
+    "https://authority-9487",
+    "sha256:scope-9487",
+    "capability-9487",
+    "sha256:position-9487",
+];
 
 fn config_row(entry: Value) -> Value {
     row(
@@ -510,7 +521,7 @@ fn c1_a_decline_body_reads_declined() {
         want.extend(set(&["action", "actor_id", "target_id", "outcome"]));
         assert_eq!(keys(&r), want);
         let text = r.to_string();
-        for planted in ["subject-9487", "agent:9487", "reason-sentinel-9487"] {
+        for planted in PLANTED {
             assert!(!text.contains(planted), "{planted} served");
         }
     }
@@ -523,6 +534,8 @@ fn c2_an_accept_body_stays_a_change() {
         json!({"decision": "accept"}),
         json!({"decision": "decline", "rows": [["row-1", "sha256:ee"]]}),
         json!({"decision": "decline", "expires_at": "2026-12-01T00:00:00Z"}),
+        // No decision word, which reads as a decline only when no rows are named.
+        json!({"rows": [["row-1", "sha256:ee"]]}),
     ] {
         let r = config_row(governance(&decision_body(&extra)));
         assert_eq!(r["outcome"], "change", "{extra}");
@@ -532,17 +545,21 @@ fn c2_an_accept_body_stays_a_change() {
 #[test]
 fn c3_an_unreadable_body_stays_a_change() {
     // Each shape fails to read as a record: a string, null, an object missing
-    // the required fields, an unknown decision word, an expiry that is no time.
+    // the required fields, an unknown decision word, an expiry that is no time,
+    // grant rows that are not a list of pairs.
     let mut wrong_word = decision_body(&json!({}));
     wrong_word["decision"] = json!("maybe");
     let mut bad_expiry = decision_body(&json!({}));
     bad_expiry["expires_at"] = json!("not a time");
+    let mut bad_rows = decision_body(&json!({}));
+    bad_rows["rows"] = json!("not rows");
     for body in [
         json!("not a decision body"),
         Value::Null,
         json!({}),
         wrong_word,
         bad_expiry,
+        bad_rows,
     ] {
         assert!(
             serde_json::from_value::<crate::control_plane::UiDecisionRecord>(body.clone()).is_err(),
