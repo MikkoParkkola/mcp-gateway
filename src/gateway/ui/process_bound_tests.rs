@@ -27,13 +27,16 @@ impl ProcessSource for Silent {
     }
 }
 
-/// The radar's assets by name, from one control-plane body.
-fn asset_names(body: &Value) -> Vec<String> {
+/// The radar's asset names with one `ownership`, from one control-plane body.
+/// Filtered by ownership, so finds from the runner's own environment
+/// (MCP_SERVER_*_URL) cannot change the answer.
+fn names_owned_by(body: &Value, ownership: &str) -> Vec<String> {
     body["shadow_radar"]["control_plane_assets"]
         .as_array()
         .map(|assets| {
             assets
                 .iter()
+                .filter(|asset| asset["ownership"] == ownership)
                 .filter_map(|asset| asset["display_name"].as_str().map(str::to_string))
                 .collect()
         })
@@ -87,7 +90,15 @@ async fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
         .expect("answered by 10_001 ms")
         .expect("the read task");
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(asset_names(&body), ["c-alpha"], "{body}");
+    assert_eq!(
+        names_owned_by(&body, "client_config"),
+        ["c-alpha"],
+        "{body}"
+    );
+    assert!(
+        names_owned_by(&body, "local_process").is_empty(),
+        "no process find: {body}"
+    );
 }
 
 /// P1b: the process half starts while the client half is still scanning, so

@@ -78,11 +78,13 @@ impl ProcessSource for Proc {
             self.max_in_flight.fetch_max(now, Ordering::SeqCst);
             let _running = Running(&self.in_flight);
             self.started.notify_one();
-            // Wait for an open gate; the borrow ends with this statement.
+            // Wait for an open gate. The Ref holds a read guard that is not
+            // Send; map drops it here, so none lives on in this Send future.
             self.gate
                 .subscribe()
                 .wait_for(|open| *open)
                 .await
+                .map(|_| ())
                 .expect("the sender lives in Proc");
             match self.outcome.lock().expect("outcome").clone() {
                 Outcome::Finds(names) => Ok(names

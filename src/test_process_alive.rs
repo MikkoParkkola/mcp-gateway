@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Test support: whether a pid still runs, on each platform, and a bounded
-//! wait for it to go. Moved unchanged from cli_run_tests so the discovery
-//! cache's kill rows use the same check.
+//! wait for it to go. Moved from cli_run_tests, code unchanged (one doc note
+//! added), so the discovery cache's kill rows use the same check.
 
 /// Whether `pid` names a running process.
 #[cfg(unix)]
@@ -30,7 +30,9 @@ pub(crate) fn alive(pid: u32) -> bool {
         .any(|row| row.split(',').nth(1).map(|f| f.trim_matches('"')) == Some(pid.as_str()))
 }
 
-/// Whether `pid` is gone within five seconds.
+/// Whether `pid` is gone within five seconds. The sleeps follow tokio's
+/// clock: on a paused clock they pass at once, so a `start_paused` caller
+/// resumes real time first (as P7 does), or it gets no real wait at all.
 pub(crate) async fn gone_within_five_seconds(pid: u32) -> bool {
     for _ in 0..50 {
         if !alive(pid) {
