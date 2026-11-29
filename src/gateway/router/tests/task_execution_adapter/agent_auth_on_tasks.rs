@@ -420,10 +420,6 @@ fn line(case: &'static str, authorization: Option<&str>, served: bool, held: boo
 async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
     let (state, _store, _, _) = agents_with(false, |_, _, _| {}).await;
     let live = state.dashboard_bootstrap.issue_session();
-    let dead = state.dashboard_bootstrap.issue_session();
-    state
-        .dashboard_bootstrap
-        .backdate(&dead, std::time::Duration::from_secs(31 * 60));
     // The fixture seeds its keys into the startup key table, so the reload
     // states the whole new list: `principal-b` left out.
     let mut kept = two_principal_auth().api_keys;
@@ -445,13 +441,23 @@ async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
                 false,
             )
         },
-        OneAnswer {
-            cookie: Some(cookie(&dead)),
-            ..line("dead cookie alone (named difference)", None, true, false)
-        },
     ];
     for one in &lines {
         assert_one_answer(&state, one).await;
+    }
+    // The second named difference needs an ended session, and only a webui
+    // build can age one (`DashboardBootstrap::backdate`).
+    #[cfg(feature = "webui")]
+    {
+        let dead = state.dashboard_bootstrap.issue_session();
+        state
+            .dashboard_bootstrap
+            .backdate(&dead, std::time::Duration::from_secs(31 * 60));
+        let one = OneAnswer {
+            cookie: Some(cookie(&dead)),
+            ..line("dead cookie alone (named difference)", None, true, false)
+        };
+        assert_one_answer(&state, &one).await;
     }
 
     let (state, _store, token_a, token_b) = agents_with(true, |auth, _, hybrid| {
