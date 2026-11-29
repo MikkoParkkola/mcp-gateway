@@ -212,10 +212,86 @@ pub(super) async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
+/// How the built document's screens element is filled. `AsWritten` exists only for C2's
+/// byte-for-byte proof against today's hashed tree, and goes at C3 with the normaliser.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Manifest {
+    /// The screens the tree holds (D1's rule), sorted by stem.
+    Derive,
+    /// The given screens text, its references rewritten to served names.
+    AsWritten(String),
+}
+
+/// One served asset: its plain (file) name, its served name and its served bytes.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServedAsset {
+    plain: String,
+    served: String,
+    bytes: Vec<u8>,
+}
+
+/// The built set: the served assets, the served document, and its screens as (stem, js served, css served).
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ServedSet {
+    assets: Vec<ServedAsset>,
+    document: String,
+    manifest: Vec<(String, String, String)>,
+}
+
+/// Why a tree cannot be built. `kind` is one of the eight literal kinds the node module gives too (T3 compares
+/// them); `message` names the cause (the chain, the name, the two paths).
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildError {
+    kind: &'static str,
+    message: String,
+}
+
+/// C1 stub: it builds nothing yet, so every row that needs a built set fails at its assertion. C2
+/// implements it. Each source is (file name, path under shell/, bytes); the path only names a name collision.
+#[cfg(test)]
+fn build_set(
+    sources: &[(&str, &str, &[u8])],
+    document: &str,
+    frame_css: &str,
+    manifest: Manifest,
+) -> Result<ServedSet, BuildError> {
+    let _ = (sources, document, frame_css, manifest);
+    Ok(ServedSet::default())
+}
+
+/// C1 stub of the C2-only normaliser: it hands its inputs back unchanged, so T2 fails. It goes at C3.
+/// Returns the sources as (file name, path, bytes), the document, frame.css and the written screens text.
+#[cfg(test)]
+fn normalise(
+    assets: &[(&str, &[u8])],
+    document: &str,
+    frame_css: &str,
+) -> (Vec<(String, String, Vec<u8>)>, String, String, String) {
+    let sources = assets
+        .iter()
+        .map(|(name, bytes)| ((*name).to_owned(), (*name).to_owned(), bytes.to_vec()))
+        .collect();
+    (
+        sources,
+        document.to_owned(),
+        frame_css.to_owned(),
+        String::new(),
+    )
+}
+
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "shell_build_tests.rs"]
+mod build_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
