@@ -66,9 +66,10 @@ fn read_answer(
     prompt: &mut impl Write,
     input: &mut impl BufRead,
 ) -> Option<String> {
-    // RED-STAGE STUB: prompt errors are ignored (the behaviour before gpt r1's F2); the green returns no answer.
-    let _ = write!(prompt, "{question} [y/N] ");
-    let _ = prompt.flush();
+    // A question that could not be shown gets no answer: nobody saw it, so nobody said yes.
+    if write!(prompt, "{question} [y/N] ").is_err() || prompt.flush().is_err() {
+        return None;
+    }
     let mut line = String::new();
     // EOF (0 bytes) and a read error both mean nobody said yes.
     match input.read_line(&mut line) {
