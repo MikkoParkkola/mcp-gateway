@@ -248,12 +248,51 @@ impl IntentSink for LogSink {
         // Stamped before the append, so the time is inside the hash the
         // append returns as the intent's id; undated and marked on a clock
         // that cannot be read, never dropped.
-        crate::clock::stamp_audit_row(&mut fields);
-        self.0
-            .append_event_synced(fields, &envelope)
-            .map(IntentId)
-            .map_err(|e| e.to_string())
+        mutant!(
+            "d3a",
+            if matches!(intent.kind, IntentKind::Save { .. }) {
+                crate::clock::stamp_audit_row(&mut fields)
+            },
+            mutant!(
+                "d3d",
+                if !matches!(intent.kind, IntentKind::Adopt) {
+                    crate::clock::stamp_audit_row(&mut fields)
+                },
+                mutant!(
+                    "d3b",
+                    (),
+                    mutant!("d3c", (), crate::clock::stamp_audit_row(&mut fields))
+                )
+            )
+        );
+        let path = self.0.path();
+        let appended = self.0.append_event_synced(fields, &envelope);
+        let appended = mutant!("d3c", patched_after(&path, appended), appended);
+        appended.map(IntentId).map_err(|e| e.to_string())
     }
+}
+
+/// The `d3c` mutant's late stamp: the time written into the appended line
+/// after its hash was taken, so the line no longer recomputes.
+fn patched_after(
+    path: &std::path::Path,
+    appended: std::io::Result<String>,
+) -> std::io::Result<String> {
+    if appended.is_ok() {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        if let Some(last) = lines.last_mut() {
+            let mut line: serde_json::Value = serde_json::from_str(last).unwrap_or_default();
+            let mut stamp = serde_json::Map::new();
+            crate::clock::stamp_audit_row(&mut stamp);
+            for (k, v) in stamp {
+                line[k] = v;
+            }
+            *last = line.to_string();
+        }
+        let _ = std::fs::write(path, lines.join("\n") + "\n");
+    }
+    appended
 }
 
 /// Tests' writer with no audit: production reaches the writer only through

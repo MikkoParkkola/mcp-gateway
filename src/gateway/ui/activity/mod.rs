@@ -417,8 +417,20 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
     // gets a token marked as made without it. A seeing caller who presents
     // such a token restarts at the head: continuing with no set would list a
     // save whose outcome that read passed as unfinished.
-    let sees_saves = matches!(access, Access::All);
-    let withheld = sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld);
+    let sees_saves = mutant!(
+        "d4b",
+        !matches!(access, Access::All),
+        mutant!(
+            "d4c",
+            access.scope() != access::AccessScope::Scoped,
+            matches!(access, Access::All)
+        )
+    );
+    let withheld = mutant!(
+        "d4h",
+        false,
+        sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld)
+    );
     let mut cursor_reset = withheld;
     let mut first = read(parsed.cursor.as_ref().filter(|_| !withheld));
     // A token whose segment is gone restarts at the head: a new read, so
@@ -457,12 +469,36 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         })
         .collect();
     let next_cursor = page.next.clone().map(|mut next| {
-        if sees_saves {
+        let as_of_text = as_of.map(|t| t.to_rfc3339());
+        let sealed_first = mutant!(
+            "d4d",
+            {
+                let mut early = next.clone();
+                early.open = counts.open_ids();
+                early.as_of = as_of_text.clone();
+                Some(cursor::encode(&early))
+            },
+            None
+        );
+        if mutant!("d4a", false, mutant!("d4k", true, sees_saves)) {
             next.open = counts.open_ids();
+            next.open_withheld = mutant!("d4j", true, false);
         } else {
-            next.open_withheld = true;
+            next.open = mutant!(
+                "d4e",
+                parsed
+                    .cursor
+                    .as_ref()
+                    .map(|c| c.open.clone())
+                    .unwrap_or_default(),
+                Vec::new()
+            );
+            next.open_withheld = mutant!("d4i", false, true);
         }
-        next.as_of = as_of.map(|t| t.to_rfc3339());
+        next.as_of = as_of_text;
+        if let Some(token) = sealed_first {
+            return token;
+        }
         cursor::encode(&next)
     });
     Json(json!({
