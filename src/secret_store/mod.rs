@@ -29,6 +29,7 @@ pub(crate) use save::{
     unused_entries_until,
 };
 pub use secret_plan::SecretPlan;
+pub(crate) use secret_plan::PlannedBackend;
 // The unused-entry delete and listing are reached through the admin UI routes;
 // doctor's count calls `unused::listing_within` from `report`.
 #[cfg(feature = "webui")]

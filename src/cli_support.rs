@@ -273,14 +273,13 @@ pub fn store_backend_literals(
     })
 }
 
-/// [`store_backend_literals`] over a store that `open` provides, once, and
-/// only when there is a value to store.
-pub(crate) fn store_backend_with(
-    config: &mut crate::config::Config,
+/// The checks [`store_backend_with`] makes before any store opens, then each named backend's literals the shared
+/// rule stores: the front half that `plan::plan_backend_literals` shares with it.
+fn backend_candidates(
+    config: &crate::config::Config,
     names: &[&str],
     keep_as_text: &[String],
-    open: impl FnOnce() -> Result<Opened, String>,
-) -> Result<(Adoption, Vec<(String, String)>), String> {
+) -> Result<Vec<Candidate>, String> {
     let mut candidates = Vec::with_capacity(names.len());
     let mut known = std::collections::HashSet::new();
     for (outcome, name) in names.iter().enumerate() {
@@ -324,6 +323,18 @@ pub(crate) fn store_backend_with(
             "--keep-as-text {missing}: no such field; nothing was written"
         ));
     }
+    Ok(candidates)
+}
+
+/// [`store_backend_literals`] over a store that `open` provides, once, and
+/// only when there is a value to store.
+pub(crate) fn store_backend_with(
+    config: &mut crate::config::Config,
+    names: &[&str],
+    keep_as_text: &[String],
+    open: impl FnOnce() -> Result<Opened, String>,
+) -> Result<(Adoption, Vec<(String, String)>), String> {
+    let mut candidates = backend_candidates(config, names, keep_as_text)?;
     let outcomes = names
         .iter()
         .map(|name| Outcome::Adopted {
