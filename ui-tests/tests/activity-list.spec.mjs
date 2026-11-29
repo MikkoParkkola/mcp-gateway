@@ -672,6 +672,8 @@ const holdableObserver = async (page) => {
   await page.addInitScript(() => {
     const Real = window.IntersectionObserver;
     const all = [];
+    // Every record handed to the page's callback, oldest first, as isIntersecting.
+    const delivered = [];
     let holding = false;
     window.IntersectionObserver = class {
       constructor(callback, options) {
@@ -679,9 +681,13 @@ const holdableObserver = async (page) => {
         this.callback = callback;
         this.real = new Real((records) => {
           if (holding) this.held.push(...records);
-          else callback(records, this);
+          else this.deliver(records);
         }, options);
         all.push(this);
+      }
+      deliver(records) {
+        delivered.push(...records.map((r) => r.isIntersecting));
+        this.callback(records, this);
       }
       observe(target) { this.real.observe(target); }
       unobserve(target) { this.real.unobserve(target); }
@@ -696,12 +702,14 @@ const holdableObserver = async (page) => {
       hold() { holding = true; },
       /** What is held, oldest first: true for "came into view", false for "left view". */
       held() { return all.flatMap((o) => o.held.map((r) => r.isIntersecting)); },
+      /** The last record the page was handed: true "came into view", false "left view", null for none yet. */
+      last() { return delivered.length ? delivered[delivered.length - 1] : null; },
       release() {
         holding = false;
         for (const o of all) {
           const records = o.held;
           o.held = [];
-          if (records.length) o.callback(records, o);
+          if (records.length) o.deliver(records);
         }
       },
     };
@@ -709,6 +717,7 @@ const holdableObserver = async (page) => {
   return {
     hold: () => page.evaluate(() => window.__observed.hold()),
     held: () => page.evaluate(() => window.__observed.held()),
+    last: () => page.evaluate(() => window.__observed.last()),
     release: () => page.evaluate(() => window.__observed.release()),
   };
 };
@@ -1044,13 +1053,17 @@ test.describe('LE list screen', () => {
   // Register 2478: the wait a draw set ends when the end leaves view, so scrolling back reads on.
   test('LE5 after a draw-made wait, scrolling away and back to the end reads on at once', async ({ page, request }, testInfo) => {
     const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
     await screen.open(stream);
     const { second, endInView } = await drawMadeWait(screen, stream);
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
-    // Back to the bottom by a scroll the page makes itself: a wheel's distance is not certain on every runner.
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    await expect.poll(endInView, { message: 'LE5 back: the end is in view again' }).toBe(true);
+    // The list hears of the exit only when its observer reports it; scrolling back sooner would test nothing.
+    await expect.poll(observed.last, { message: 'LE5 back: the observer reported the exit' }).toBe(false);
+    // Back to the bottom by a scroll the page makes itself, measured in the same turn: once the list reads on, its
+    // "Reading more" line moves the end below the window again, so a later look would miss the scroll.
+    const back = await page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return window.__endInView(); });
+    expect(back, 'LE5 back: the scroll brought the end into view').toBe(true);
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
     await screen.aborted(second, 'LE5 back: the trailing refresh');
     const shown = await screen.texts();
@@ -1114,6 +1127,7 @@ test.describe('LE list screen', () => {
     await observed.hold();
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 replay re-arm: the end left view' }).toBe(false);
+    await expect.poll(observed.held, { message: 'LE5 replay re-arm: the observer recorded the exit' }).toEqual([false]);
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(observed.held, { message: 'LE5 replay re-arm: the exit and the way back are held' }).toEqual([false, true]);
     // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
