@@ -291,6 +291,12 @@ impl Published {
         self.copy()
     }
 
+    /// Test-only: whether K has read the list.
+    #[cfg(test)]
+    pub(super) fn is_returning(&self) -> bool {
+        self.returning
+    }
+
     /// The list as it stands.
     fn copy(&self) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
         self.entries

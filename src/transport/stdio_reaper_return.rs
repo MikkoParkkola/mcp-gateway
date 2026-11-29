@@ -54,6 +54,12 @@ impl StopDeadline {
         let _ = report;
     }
 
+    /// Test-only: whether the return's kill has read the published list.
+    #[cfg(all(test, unix))]
+    pub(crate) fn returning_for_test(&self) -> bool {
+        self.published.lock().is_returning()
+    }
+
     /// Test-only: the last return's two passes, K's and then the final one's,
     /// each as its lists by name with raw pids, so a row can tell which pass
     /// sent a kill.
