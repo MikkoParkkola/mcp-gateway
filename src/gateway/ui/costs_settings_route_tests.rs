@@ -160,6 +160,7 @@ async fn r1_the_read_lists_every_key_with_its_written_limit() {
 /// route over the file in that state, answer the rule lines expected.
 #[tokio::test]
 async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
+    use AlertAction::{Block, Log, Notify};
     // exists: the last rule at 100 % gets the new action.
     let route = admin(&governed(Some(
         "    - at_percent: 50\n      action: log\n    - at_percent: 80\n      action: notify\n    - at_percent: 100\n      action: block\n",
@@ -172,7 +173,6 @@ async fn r4_each_staged_edit_from_the_read_is_accepted_by_the_diff_route() {
         json!([{"field": "cost_governance.alerts.action", "index": at["index"], "value": {"set": "notify"}}]),
     )
     .await;
-    use AlertAction::{Block, Log, Notify};
     assert_eq!(rules, [(50, Log), (80, Notify), (100, Notify)]);
 
     // append: a new rule at the end, at 100 %.
@@ -337,7 +337,18 @@ async fn r10_yaml_that_does_not_parse_refuses_like_the_diff_route() {
     route.write("cost_governance: [enabled: true\n");
     let (status, body) = read(&route).await;
     assert_ne!(status, StatusCode::OK, "{body}");
-    assert_eq!((status, body), route.diff(field).await);
+    // The diff's refusal also names the fields it was asked; the read is asked
+    // none, so it carries no `fields` member. Everything else is the same.
+    let (diff_status, mut diff_body) = route.diff(field).await;
+    assert_eq!(
+        diff_body["fields"],
+        json!(["cost_governance.budgets.daily"])
+    );
+    diff_body
+        .as_object_mut()
+        .expect("an object")
+        .remove("fields");
+    assert_eq!((status, body), (diff_status, diff_body));
 }
 
 /// Alert rules that do not parse are refused, and the refusal never repeats
