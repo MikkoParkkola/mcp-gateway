@@ -56,17 +56,15 @@ fn install_from(config: &Config, dir: Arc<tempfile::TempDir>) -> Wired {
     (meta, registry, store, dir, webhooks)
 }
 
-/// AUTO.5 end to end, for the riskiest reader: a gateway whose file gives events only a store, and no `enabled`,
-/// runs events: the real loader turns the switch on and the server's wiring installs the events service, whose tools
-/// the meta layer then lists.
-#[test]
-fn events_configured_by_a_store_alone_are_wired() {
+/// Loads `events_section` (`{store}` is a kept store directory) through the real loader and hands the config to the
+/// server's events wiring; answers whether the service was installed, and the store directory.
+fn wired_by(events_section: &str) -> (bool, std::path::PathBuf) {
     let dir = crate::test_dir_keep::kept_tempdir();
     let files = tempfile::tempdir().expect("a config dir");
     let file = files.path().join("gateway.yaml");
     // Backslashes escaped: a Windows path inside a double-quoted YAML scalar would read as escapes.
     let store = dir.path().display().to_string().replace('\\', "\\\\");
-    let yaml = format!("events:\n  store_dir: \"{store}\"\n");
+    let yaml = events_section.replace("{store}", &store);
     crate::gateway::test_helpers::write_owner_only(&file, &yaml).expect("the config file");
     let config = Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
     // Starting the events service spawns its tasks, so the install runs on a runtime this test owns. As in t30, the
@@ -76,7 +74,7 @@ fn events_configured_by_a_store_alone_are_wired() {
         .enable_all()
         .build()
         .expect("runtime");
-    let (wired, path) = runtime.block_on(async {
+    let wired = runtime.block_on(async {
         let (meta, registry, store, dir, webhooks) = install_from(&config, dir);
         let wired = meta.events().is_some();
         let path = dir.path().to_path_buf();
@@ -85,7 +83,25 @@ fn events_configured_by_a_store_alone_are_wired() {
         (wired, path)
     });
     drop(runtime);
-    assert!(wired, "a store alone should run events: {yaml}");
+    wired
+}
+
+/// AUTO.5 end to end, for the riskiest reader: a file giving events only a store, and no `enabled`, runs them; the
+/// loader turns the switch on and the wiring installs the service. Events have no tools: a client reaches them
+/// through the `events/*` methods and the initialize capability.
+#[test]
+fn events_configured_by_a_store_alone_are_wired() {
+    let (on, path) = wired_by("events:\n  store_dir: \"{store}\"\n");
+    assert!(on, "a store alone should run events");
+    assert!(!path.exists(), "the store directory outlived its owners");
+}
+
+/// Its other half: the same store beside an explicit `enabled: false` installs nothing, so the wiring reads the
+/// switch, not the section's presence.
+#[test]
+fn events_switched_off_beside_a_store_are_not_wired() {
+    let (on, path) = wired_by("events:\n  enabled: false\n  store_dir: \"{store}\"\n");
+    assert!(!on, "enabled: false beside a store should leave events off");
     assert!(!path.exists(), "the store directory outlived its owners");
 }
 
