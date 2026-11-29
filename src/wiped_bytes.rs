@@ -5,8 +5,14 @@
 /// Secret bytes overwritten on drop. `Debug` shows only the length. A clone is
 /// its own buffer and wipes itself when it drops. Equality compares plainly:
 /// the bytes compared are local files, which no remote caller can time.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) struct WipedBytes(Vec<u8>);
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct WipedBytes(Vec<u8>, bool); // MUTANT MC1 (never merged): .1 marks a clone, whose drop skips the wipe
+
+impl Clone for WipedBytes {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), true)
+    }
+}
 
 impl AsRef<[u8]> for WipedBytes {
     fn as_ref(&self) -> &[u8] {
@@ -16,13 +22,13 @@ impl AsRef<[u8]> for WipedBytes {
 
 impl From<Vec<u8>> for WipedBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self(bytes, false)
     }
 }
 
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self(bytes, false)
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -50,7 +56,9 @@ thread_local! {
 
 impl Drop for WipedBytes {
     fn drop(&mut self) {
-        self.wipe();
+        if !self.1 {
+            self.wipe();
+        }
     }
 }
 
