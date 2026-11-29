@@ -404,11 +404,12 @@ fn a_member_that_exited_by_itself_is_not_a_stop_mismatch() {
     );
 }
 
-/// Only a stopped process born after the member, at the member's pid, is a
-/// stray stop's victim.
-/// Red if a running process, an older one or another pid qualifies.
+/// Only a process born after the member, at the member's pid, is a stray stop's
+/// possible victim, whether it reads stopped or running (our stop may be pending).
+/// Red if the member itself, an older process or another pid qualifies, or if a
+/// running later one does not.
 #[test]
-fn only_a_stopped_later_process_at_the_pid_is_a_stray_stop() {
+fn only_a_later_process_at_the_pid_is_a_stray_stop() {
     let member = id_at(11, 500);
     assert!(is_stray_stop(member, id_at(11, 501), ProcState::Stopped));
     assert!(
