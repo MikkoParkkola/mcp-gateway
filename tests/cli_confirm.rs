@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows T1a-c, T2a and T3a-g. The terminal ones are Linux only, through tests/common/pty.rs.
+//! Rows T1a-c, T2a, T3a-g and T5. The terminal ones are Linux only, through tests/common/pty.rs.
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
@@ -269,6 +269,17 @@ fn t3g_fix_and_force_legs_ask_nothing() {
             text(&out.stderr)
         );
         assert!(!text(&out.stderr).contains("[y/N]"), "no question");
+    }
+}
+
+/// T5: the upgrade note tells scripts what changed: it names the three commands and `--yes`. (The fragment's form
+/// is checked by `scripts/release/upgrading_fragments.py check`.)
+#[test]
+fn t5_upgrade_note_names_the_commands_and_yes() {
+    let note = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/upgrading.d/5509.md"))
+        .expect("upgrading.d/5509.md");
+    for word in ["`remove", "skills remove", "setup wizard", "--yes"] {
+        assert!(note.contains(word), "the upgrade note names {word}");
     }
 }
 
