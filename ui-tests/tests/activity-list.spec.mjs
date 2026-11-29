@@ -766,6 +766,13 @@ class Screen {
         }).observe(live, { childList: true, subtree: true, characterData: true });
       });
     });
+    // The list end in view, measured in the page the way the list measures it: the sentinel after the rows.
+    await page.addInitScript(() => {
+      window.__endInView = () => {
+        const box = document.querySelector('#content .activity-more').getBoundingClientRect();
+        return box.bottom >= 0 && box.top <= innerHeight;
+      };
+    });
   }
 
   /** Open the screen, then connect the held stream and say hello. */
@@ -830,10 +837,7 @@ class Screen {
 
   /** Whether the observer's target after the rows is inside the viewport. */
   endInView() {
-    return this.page.evaluate(() => {
-      const box = document.querySelector('#content .activity-more').getBoundingClientRect();
-      return box.bottom >= 0 && box.top <= innerHeight;
-    });
+    return this.page.evaluate(() => window.__endInView());
   }
 
   /** How many times `text` was said: one announcer entry can join several messages. */
