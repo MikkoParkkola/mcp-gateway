@@ -52,7 +52,7 @@ const PART_TAG: &[u8] = b"mcp-gateway/config-revision/v1/part";
 /// dropped there. The buffer wipes its bytes when it drops, so no raw config
 /// input outlives its use in memory; the history's stored version files are
 /// the one copy taken out of it.
-pub(crate) type RawBytes = crate::wiped_bytes::WipedBytes;
+pub(crate) type RawBytes = Vec<u8>; // MUTANT (T7a, never merged): the alias left as Vec<u8>
 
 /// A raw input's bytes, borrowed as a slice.
 pub(crate) fn raw_slice(bytes: &RawBytes) -> &[u8] {
