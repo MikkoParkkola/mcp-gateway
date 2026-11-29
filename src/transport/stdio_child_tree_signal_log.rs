@@ -147,6 +147,28 @@ pub(crate) fn killed_by_return(pid: Pid) -> bool {
     return_kills().contains(&pid.as_raw_nonzero().get())
 }
 
+std::thread_local! {
+    /// A row on this thread has the member kills of the stop's return go without a held handle, by pid only.
+    static MEMBER_HANDLES_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make this thread's member kills go by pid, with no handle, until the guard drops.
+pub(crate) fn withhold_member_handles() -> impl Drop {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MEMBER_HANDLES_WITHHELD.with(|withheld| withheld.set(false));
+        }
+    }
+    MEMBER_HANDLES_WITHHELD.with(|withheld| withheld.set(true));
+    Restore
+}
+
+/// Whether a row on this thread withheld the member kills' handles.
+pub(crate) fn member_handles_withheld() -> bool {
+    MEMBER_HANDLES_WITHHELD.with(std::cell::Cell::get)
+}
+
 fn kills_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>
 {
     KILLS_AT

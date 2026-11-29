@@ -468,13 +468,13 @@ impl Ports for HostPorts {
 
     /// The sweep's own gate, as its terminal kills use it: through a held handle (a pidfd, opened before the
     /// identity check, so it names exactly this process) when a budget slot is free; else by pid, which the table
-    /// sends only to a stopped process, since a stopped process cannot exit and free its pid. A running member is
-    /// stopped first (the table re-reads its identity before that too), the kill follows once it shows Stopped, and
-    /// one never stopped by `by` is resumed rather than left stopped.
+    /// sends only to a stopped process or a zombie, since a stopped process cannot exit and free its pid. A running
+    /// member with no handle is refused, never killed by bare pid.
     fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused> {
+        let _ = by;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            use super::sweep::{Identity, ProcState, ProcessTable as _, Sig, SignalError};
+            use super::sweep::{Identity, ProcessTable as _, Sig, SignalError};
             let refused = |error| match error {
                 SignalError::Mismatch => MemberRefused::Identity,
                 SignalError::Denied | SignalError::Failed | SignalError::NotStopped => {
@@ -489,26 +489,17 @@ impl Ports for HostPorts {
             };
             let mut table = super::sweep::PlatformTable::new();
             let slot = super::sweep::process_budget().take();
-            match table.signal(id, Sig::Kill, slot.is_some()) {
-                Ok(_) => return Ok(()),
-                Err(SignalError::NotStopped) => {}
-                Err(error) => return Err(refused(error)),
-            }
-            table.signal(id, Sig::Stop, false).map_err(refused)?;
-            while table.state(id) != ProcState::Stopped && Instant::now() < by {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
+            // A row may withhold the handle, to reach the by-pid route on any host.
+            #[cfg(test)]
+            let slot = slot.filter(|_| !super::signal_log::member_handles_withheld());
             table
-                .signal(id, Sig::Kill, false)
+                .signal(id, Sig::Kill, slot.is_some())
                 .map(drop)
-                .map_err(|error| {
-                    let _ = table.signal(id, Sig::Cont, false);
-                    refused(error)
-                })
+                .map_err(refused)
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            let _ = (member, by);
+            let _ = member;
             Err(MemberRefused::Identity)
         }
     }

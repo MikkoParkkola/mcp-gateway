@@ -511,6 +511,12 @@ mod sweep;
 #[cfg(unix)]
 #[path = "stdio_tree_end.rs"]
 mod tree_end;
+/// The stop's member kill keeps the sweep's identity gate (declared here, beside
+/// the module, so its rows outlive a swap of the module's own files).
+#[cfg(tp5)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "stdio_tree_end_member_gate_tests.rs"]
+mod tree_end_member_gate_tests;
 /// The reaper's SIGTERM floor for the stop-budget rows: an alias that reads the
 /// production constant, which itself stays visible to the transport module only.
 #[cfg(all(test, unix))]
