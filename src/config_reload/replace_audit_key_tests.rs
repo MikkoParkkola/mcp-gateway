@@ -124,6 +124,7 @@ fn every_other_kind_keeps_naming_the_gateway() {
 /// a real time, and the row fails.
 #[test]
 fn r3w_every_kind_on_an_unreadable_clock_is_kept_undated() {
+    let mut undated = Vec::new();
     for kind in every_kind() {
         let dir = crate::test_dir_keep::kept_tempdir();
         let (log, posture) = posture(&dir);
@@ -134,12 +135,17 @@ fn r3w_every_kind_on_an_unreadable_clock_is_kept_undated() {
         };
         let record = only_record(&log);
         let Some(at) = record.get("timestamp") else {
-            panic!("{kind:?}: the intent has no timestamp member: {record}");
+            undated.push(format!("{kind:?}"));
+            continue;
         };
         assert!(at.is_null(), "{kind:?}: {record}");
         assert_eq!(record["clock_invalid"], true, "{kind:?}: {record}");
         assert_eq!(record["entry_hash"], id.0.as_str(), "{kind:?}: {record}");
     }
+    assert!(
+        undated.is_empty(),
+        "the intent has no timestamp member, for: {undated:?}"
+    );
 }
 
 /// Every intent kind the writer appends.
@@ -181,6 +187,7 @@ fn audit_of(posture: AuditPosture, kind: &IntentKind) -> Audit {
 #[test]
 fn r3w_every_kind_carries_the_writers_time() {
     let rehash = crate::security::transparency_log::recompute_entry_hash;
+    let mut undated = Vec::new();
     for kind in every_kind() {
         let dir = crate::test_dir_keep::kept_tempdir();
         let (log, posture) = posture(&dir);
@@ -190,7 +197,8 @@ fn r3w_every_kind_carries_the_writers_time() {
         let after = crate::clock::utc_now().expect("a readable clock");
         let record = only_record(&log);
         let Some(at) = record.get("timestamp") else {
-            panic!("{kind:?}: the intent has no timestamp member: {record}");
+            undated.push(format!("{kind:?}"));
+            continue;
         };
         let at = at
             .as_str()
@@ -216,4 +224,8 @@ fn r3w_every_kind_carries_the_writers_time() {
             "{kind:?}: the hash covers the time"
         );
     }
+    assert!(
+        undated.is_empty(),
+        "the intent has no timestamp member, for: {undated:?}"
+    );
 }
