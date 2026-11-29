@@ -517,6 +517,12 @@ mod tree_end;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "stdio_tree_end_member_gate_tests.rs"]
 mod tree_end_member_gate_tests;
+/// The stop's return on real processes: held locks, deadlines, the list and the
+/// warn line (declared here for the same reason).
+#[cfg(tp5)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "stdio_tree_end_return_rows_tests.rs"]
+mod tree_end_return_rows_tests;
 /// The reaper's SIGTERM floor for the stop-budget rows: an alias that reads the
 /// production constant, which itself stays visible to the transport module only.
 #[cfg(all(test, unix))]

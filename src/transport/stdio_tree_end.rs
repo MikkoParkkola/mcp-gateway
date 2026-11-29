@@ -230,22 +230,16 @@ fn walk_members(
     }
 }
 
-/// One leader's turn: nothing for a reaped tree; the gated group kill for a pending one whose leader is still
-/// ours, the reason named otherwise; and the members of every tree killed now or before (its group kill cannot
-/// reach a member that left the group), queued for the identity walk.
+/// One leader's turn: nothing for a tree already signalled or reaped; the gated group kill for a pending one
+/// whose leader is still ours, with its members queued for the identity walk; the reason named otherwise.
 fn kill_leader(
     end: &mut TreeEnd,
     ports: &impl Ports,
     report: &mut Report,
     members: &mut Vec<Member>,
 ) {
-    match end.state {
-        EndState::Reaped => return,
-        EndState::Signalled => {
-            members.extend_from_slice(&end.members);
-            return;
-        }
-        EndState::Pending => {}
+    if end.state != EndState::Pending {
+        return;
     }
     match ports.probe(end.pid) {
         Probe::Gone => report.refused_gone.push(end.pid),
