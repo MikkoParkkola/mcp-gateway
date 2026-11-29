@@ -230,6 +230,8 @@ pub(crate) mod test_source_text;
 #[cfg(tp3)]
 #[cfg(test)]
 mod test_source_text_tests;
+#[cfg(test)]
+pub(crate) mod test_stall_bound;
 #[cfg(all(test, unix))]
 pub(crate) mod test_stub;
 #[cfg(tp3)]

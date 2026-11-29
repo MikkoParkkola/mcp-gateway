@@ -15,6 +15,7 @@ use tokio::time::{Duration as TDuration, advance};
 
 use super::*;
 use crate::discovery::listing::ProcessSource;
+use crate::test_stall_bound::{paused_runtime, within_thirty_real_seconds};
 
 /// What the scripted process source answers once its gate is open.
 #[derive(Clone)]
@@ -127,34 +128,6 @@ async fn due<F: std::future::Future>(what: &str, step: F) -> F::Output {
     tokio::time::timeout(bound, step)
         .await
         .unwrap_or_else(|_| panic!("not due at once: {what}"))
-}
-
-/// A current-thread runtime on a paused clock, as `start_paused` builds one.
-fn paused_runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .start_paused(true)
-        .build()
-        .expect("runtime")
-}
-
-/// `row`'s value, run on its own thread. The paused-clock rows rely on tokio
-/// moving an idle paused clock to its next timer; if that ever fails, a row
-/// would stall instead of failing, and this bound makes it fail.
-fn within_thirty_real_seconds<T: Send + 'static>(row: impl FnOnce() -> T + Send + 'static) -> T {
-    use std::sync::mpsc::RecvTimeoutError;
-    let (done, answered) = std::sync::mpsc::channel();
-    let thread = std::thread::spawn(move || {
-        let _ = done.send(row());
-    });
-    // limit-under-test (fires-only): the bound fires only when a row has already stalled
-    match answered.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(value) => value,
-        Err(RecvTimeoutError::Disconnected) => {
-            std::panic::resume_unwind(thread.join().expect_err("the row panicked"))
-        }
-        Err(RecvTimeoutError::Timeout) => panic!("the row stalled for 30 s of real time"),
-    }
 }
 
 /// P0: the literals below stand for these two constants.

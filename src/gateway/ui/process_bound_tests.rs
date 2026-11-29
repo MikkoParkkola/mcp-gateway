@@ -12,6 +12,7 @@ use tokio::time::{Duration, advance};
 
 use super::*;
 use crate::discovery::listing::ProcessSource;
+use crate::test_stall_bound::{paused_runtime, within_thirty_real_seconds};
 
 /// A process scan that starts and never answers.
 struct Silent {
@@ -63,8 +64,12 @@ async fn silent_state() -> (
 
 /// P1: the read answers at the scan timeout and not before, with the client
 /// find and no process find.
-#[tokio::test(start_paused = true)]
-async fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
+#[test]
+fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
+    within_thirty_real_seconds(|| paused_runtime().block_on(silent_scan_bounds_the_read()));
+}
+
+async fn silent_scan_bounds_the_read() {
     let (state, _client, silent, _fixture, _files) = silent_state().await;
     let read = {
         let state = Arc::clone(&state);
@@ -101,8 +106,12 @@ async fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
 
 /// P1b: the process half starts while the client half is still scanning, so
 /// the two are awaited together and not one after the other.
-#[tokio::test(start_paused = true)]
-async fn the_two_halves_start_together() {
+#[test]
+fn the_two_halves_start_together() {
+    within_thirty_real_seconds(|| paused_runtime().block_on(both_halves_start()));
+}
+
+async fn both_halves_start() {
     let (state, client, silent, _fixture, _files) = silent_state().await;
     client.hang(true);
     let read = {
