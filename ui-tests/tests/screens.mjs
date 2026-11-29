@@ -26,6 +26,8 @@ import {
   ok, CLASS2, ADVICE_ANSWER, REFUSAL_ANSWER, A409, RELOADED, SUMMARY, ADDR, ADVICE, CMD, PENDING, RS,
   REFUSAL, NOT_APPLIED, WARNED, REFUSED_409, reloadScreen, section, button,
 } from './gateway-fixtures.mjs';
+import { serve as serveOverview, drawn as overviewDrawn } from './overview.mjs';
+import { frame } from './shell.mjs';
 
 const ADMIN = { auth: { signed_in: true, admin: true, enabled: true } };
 
@@ -44,6 +46,69 @@ export async function settled(page) {
     const ending = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
     await Promise.all(ending.map((a) => a.finished.catch(() => {})));
   });
+}
+
+/**
+ * The four states the shell draws for a screen whose page waits on one main read (the shared shell-states contract):
+ * loading, error, forbidden and stale. `route` is that read's route glob, `address` the screen's Status
+ * address, and `serve(page)` answers every read the screen makes with its smallest drawn fixture. A route
+ * added after `serve` wins over it, so each state overrides only the main read (or the stream).
+ */
+export function shellStates({ route, address, serve }) {
+  const shown = async (page, kind) => {
+    // A banner is not drawn content, so these states wait for their own marker and the fonts, not `settled`.
+    await page.waitForSelector(`#content [data-state="${kind}"]`);
+    await page.evaluate(() => document.fonts.ready);
+  };
+  return [
+    {
+      name: 'loading',
+      action: 'the loading state itself',
+      async step(page) {
+        await serve(page);
+        await page.route(route, () => new Promise(() => {})); // held: the read never answers
+        await page.goto(address);
+        await shown(page, 'loading');
+      },
+    },
+    {
+      name: 'error',
+      action: 'pressing Retry, which fails again',
+      async step(page) {
+        await serve(page);
+        await page.route(route, (r) => r.fulfill({ status: 500, json: { error: 'internal' } }));
+        await page.goto(address);
+        await shown(page, 'error');
+      },
+      async act(page) {
+        await page.locator('#content [data-state="error"]').getByRole('button').first().click();
+        await shown(page, 'error');
+      },
+    },
+    {
+      name: 'forbidden',
+      action: 'the forbidden state itself',
+      async step(page) {
+        await serve(page);
+        await page.route(route, (r) => r.fulfill({ status: 403, json: { error: 'forbidden' } }));
+        await page.goto(address);
+        await shown(page, 'forbidden');
+      },
+    },
+    {
+      name: 'stale',
+      action: 'the stale state itself',
+      async step(page) {
+        await serve(page);
+        // One hello, then the body ends: the stream dropped, and the page is marked stale.
+        await page.route('**/ui/api/stream', (r) => r.fulfill({
+          headers: { 'content-type': 'text/event-stream' }, body: frame('hello', { kinds: ['status', 'reload'], head: 'b1.s1.r1' }),
+        }));
+        await page.goto(address);
+        await shown(page, 'stale');
+      },
+    },
+  ];
 }
 
 const called = (name, server, hour, before, description = '') => ({
@@ -493,5 +558,57 @@ export const SCREENS = [
     ],
     frames: [],
     frames_deferred: 'U13: the frame comparison moves to v4.0.1',
+  },
+  {
+    // The first part: the key numbers and the four shell states. The flow map, the panels and the
+    // chart join this entry as each of those surfaces gets its own gate slice.
+    id: 'overview',
+    states: [
+      {
+        name: 'status',
+        action: 'the data paint, as the series reads fill the sparklines',
+        async step(page) {
+          await serveOverview(page);
+          await overviewDrawn(page);
+          await settled(page);
+        },
+      },
+      {
+        // At 390 three tiles show and "More numbers" holds the rest; this opens it so G2 and G2b see them.
+        // At 1440 there is no disclosure, and this state is the same page as `status`.
+        name: 'status-more-open',
+        action: 'the opened disclosure itself',
+        async step(page) {
+          await serveOverview(page);
+          await overviewDrawn(page);
+          const more = page.locator('#content details.ov-more');
+          if (await more.isVisible()) {
+            await more.locator('summary').click();
+            await expect(more).toHaveAttribute('open', '');
+          }
+          await settled(page);
+        },
+      },
+      ...shellStates({ route: '**/ui/api/overview', address: '/ui/overview/status', serve: (page) => serveOverview(page) }),
+    ],
+    journeys: [
+      {
+        // From the sidebar to Overview, then the Firewall tile opens Activity filtered to blocked calls.
+        name: 'J-tile-firewall',
+        async step(page) {
+          await serveOverview(page);
+          await page.route('**/ui/api/activity?**', (r) => r.fulfill({ json: { rows: [], next_cursor: null } }));
+          await page.goto('/ui/activity/status');
+          await page.locator('nav.route-nav').getByRole('link', { name: 'Overview', exact: true }).click();
+          await expect(page).toHaveURL('/ui/overview/status');
+          await page.getByRole('link', { name: /^Firewall, last 24 h/ }).click();
+          await expect(page).toHaveURL('/ui/activity/status?outcome=blocked');
+          const outcome = page.getByRole('group', { name: 'Outcome', exact: true });
+          await expect(outcome.getByRole('button', { name: 'blocked', exact: true })).toHaveAttribute('aria-pressed', 'true');
+        },
+      },
+    ],
+    frames: [],
+    frames_deferred: 'operator cut U13: pixel comparison with the design frames moves to v4.0.1',
   },
 ];
