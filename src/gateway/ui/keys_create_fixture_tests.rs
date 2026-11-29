@@ -103,6 +103,8 @@ impl Sent {
 
 /// One POST: its body and what rides on the request.
 pub(super) struct Call {
+    /// The path it goes to: the create route unless a row names another.
+    pub(super) uri: String,
     pub(super) body: String,
     pub(super) client: AuthenticatedClient,
     pub(super) known: Option<String>,
@@ -115,6 +117,7 @@ pub(super) struct Call {
 impl Call {
     pub(super) fn new(body: &Value) -> Self {
         Self {
+            uri: URI.to_owned(),
             body: body.to_string(),
             client: admin_client(),
             known: Some(KNOWN.to_owned()),
@@ -309,7 +312,7 @@ impl Fixture {
     async fn send(&self, call: Call) -> Sent {
         let mut request = Request::builder()
             .method("POST")
-            .uri(URI)
+            .uri(call.uri.as_str())
             .header("content-type", "application/json")
             .extension(call.client)
             .extension(self.live.generation());
