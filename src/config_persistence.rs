@@ -757,6 +757,11 @@ mod tests;
 mod edit_tests;
 
 #[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_plan_tests.rs"]
+mod plan_tests;
+
+#[cfg(tp3)]
 #[cfg(all(test, feature = "firewall"))]
 #[path = "config_persistence_refused_tests.rs"]
 mod refused_tests;

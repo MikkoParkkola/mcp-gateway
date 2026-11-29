@@ -1,0 +1,260 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Rows D5, D11, D17 and D20 of the plan-then-apply design: a plan works out a write under the config lock and writes
+//! nothing; apply writes exactly what was planned, under the same hold.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::plan::plan_text;
+use super::{CommentLoss, edit_config, plan_config, when_waiting_for_lock};
+use crate::cli_support::SecretPlan;
+use crate::config::Config;
+
+const AB: &str = "backends:\n  a:\n    command: echo a\n  b:\n    command: echo b\n";
+
+/// A folder holding a gateway.yaml with `text`.
+fn holding(text: &str) -> (tempfile::TempDir, PathBuf) {
+    let home = tempfile::tempdir().expect("a folder");
+    let config = home.path().join("gateway.yaml");
+    std::fs::write(&config, text).expect("the config");
+    (home, config)
+}
+
+/// The folder's names, leaving out the lock file a first plan creates.
+fn names_in(home: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(home)
+        .expect("read the folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| !name.ends_with(".lock"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Adds backend `c`, a copy of `a`.
+fn add_c(config: &mut Config) -> Result<SecretPlan, String> {
+    let a = config.backends.get("a").cloned().ok_or("no a")?;
+    config.backends.insert("c".into(), a);
+    Ok(SecretPlan::none())
+}
+
+/// Removes backend `b`.
+fn drop_b(config: &mut Config) -> Result<SecretPlan, String> {
+    config.backends.remove("b").ok_or("no b")?;
+    Ok(SecretPlan::none())
+}
+
+fn backends(config: &Path) -> Vec<String> {
+    let loaded = Config::load_literal_with_text(config).expect("loads").0;
+    let mut found: Vec<String> = loaded.backends.keys().cloned().collect();
+    found.sort();
+    found
+}
+
+/// D5: an added, a removed and an unchanged backend: the plan's view, nothing written by the plan or by dropping it,
+/// and `apply` writing it; a missing file in an existing folder; a missing folder.
+#[test]
+fn d5_a_plan_writes_nothing_and_apply_writes_it() {
+    let (home, config) = holding(AB);
+    let before = std::fs::read(&config).expect("bytes");
+    let folder = names_in(home.path());
+
+    let added = plan_config(&config, CommentLoss::Refuse, add_c).expect("a plan");
+    assert_eq!(
+        std::fs::read(&config).expect("bytes"),
+        before,
+        "a plan writes nothing"
+    );
+    assert_eq!(
+        names_in(home.path()),
+        folder,
+        "nor creates a file but the lock"
+    );
+    assert!(
+        added.view().changes && !added.view().creates,
+        "{:?}",
+        added.view()
+    );
+    assert!(added.view().dropped_comments.is_empty());
+    drop(added);
+    assert_eq!(
+        std::fs::read(&config).expect("bytes"),
+        before,
+        "dropping a plan writes nothing"
+    );
+
+    plan_config(&config, CommentLoss::Refuse, add_c)
+        .expect("a plan")
+        .apply()
+        .expect("applied");
+    assert_eq!(
+        backends(&config),
+        ["a", "b", "c"],
+        "apply writes the added backend"
+    );
+    plan_config(&config, CommentLoss::Refuse, drop_b)
+        .expect("a plan")
+        .apply()
+        .expect("applied");
+    assert_eq!(backends(&config), ["a", "c"], "apply writes the removal");
+
+    let unchanged =
+        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    assert!(!unchanged.view().changes, "{:?}", unchanged.view());
+    let bytes = std::fs::read(&config).expect("bytes");
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&config).expect("meta"));
+    unchanged.apply().expect("applied");
+    assert_eq!(
+        std::fs::read(&config).expect("bytes"),
+        bytes,
+        "an unchanged plan writes nothing"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&config).expect("meta")),
+        inode,
+        "and does not replace the file"
+    );
+
+    let fresh = home.path().join("fresh.yaml");
+    let creating = plan_config(&fresh, CommentLoss::Refuse, add_c).err();
+    assert!(
+        creating.is_some(),
+        "a missing file has no backend a to copy"
+    );
+    let creates =
+        plan_config(&fresh, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    assert!(creates.view().creates, "{:?}", creates.view());
+    assert!(!fresh.exists(), "the plan does not create the file");
+    creates.apply().expect("applied");
+    assert!(fresh.exists(), "apply creates it");
+
+    let nowhere = home.path().join("missing").join("gateway.yaml");
+    let today = edit_config(&nowhere, CommentLoss::Refuse, |_| Ok(())).err();
+    let planned = plan_config(&nowhere, CommentLoss::Refuse, |_| Ok(SecretPlan::none()))
+        .and_then(super::plan::ConfigPlan::apply)
+        .err();
+    assert_eq!(
+        planned, today,
+        "a missing folder ends as today's writer ends"
+    );
+}
+
+/// D11: a second plan on the same file waits while the first plan is alive; it proceeds when the first is applied
+/// (and sees its change) or dropped (and the bytes are as before).
+#[test]
+fn d11_a_second_plan_waits_for_the_first() {
+    for apply_first in [true, false] {
+        let (_home, config) = holding(AB);
+        let before = std::fs::read(&config).expect("bytes");
+        let first = plan_config(&config, CommentLoss::Refuse, drop_b).expect("the first plan");
+        let queued = when_waiting_for_lock(&config);
+        let (saw, seen) = std::sync::mpsc::channel();
+        let at = config.clone();
+        let second = std::thread::spawn(move || {
+            plan_config(&at, CommentLoss::Refuse, move |config| {
+                let _ = saw.send(config.backends.contains_key("b"));
+                Ok(SecretPlan::none())
+            })
+            .map(drop)
+        });
+        assert!(
+            queued.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the second plan waits for the lock the first plan holds"
+        );
+        assert!(seen.try_recv().is_err(), "and has not run its edit yet");
+        if apply_first {
+            first.apply().expect("the first plan applied");
+        } else {
+            drop(first);
+        }
+        let b_there = seen
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the second plan ran");
+        second
+            .join()
+            .expect("the second thread")
+            .expect("the second plan");
+        assert_eq!(
+            b_there, !apply_first,
+            "the second plan sees the first one's outcome"
+        );
+        if !apply_first {
+            assert_eq!(
+                std::fs::read(&config).expect("bytes"),
+                before,
+                "a dropped plan writes nothing"
+            );
+        }
+    }
+}
+
+/// D17: `plan_text` works out a view from text alone: an added backend changes the file; no text means a create; an
+/// edit that does not validate is refused as `plan_config` refuses it; and no file anywhere is touched.
+#[test]
+fn d17_plan_text_needs_no_file() {
+    let home = tempfile::tempdir().expect("a folder");
+    let config = home.path().join("gateway.yaml");
+    let view = plan_text(&config, Some(AB), CommentLoss::Refuse, add_c).expect("a view");
+    assert!(view.changes && !view.creates, "{view:?}");
+    let view = plan_text(&config, None, CommentLoss::Refuse, |_| {
+        Ok(SecretPlan::none())
+    })
+    .expect("a view");
+    assert!(view.creates, "{view:?}");
+    assert!(names_in(home.path()).is_empty(), "no file is created");
+
+    let invalid = |config: &mut Config| -> Result<SecretPlan, String> {
+        let a = config.backends.get("a").cloned().ok_or("no a")?;
+        config.backends.insert("not a name".into(), a);
+        Ok(SecretPlan::none())
+    };
+    let from_text = plan_text(&config, Some(AB), CommentLoss::Refuse, invalid).err();
+    let (_held, on_disk) = holding(AB);
+    let from_file = plan_config(&on_disk, CommentLoss::Refuse, invalid).err();
+    assert!(
+        from_text.is_some(),
+        "an edit that does not validate is refused"
+    );
+    assert_eq!(
+        from_text.map(|m| m.replace(&config.display().to_string(), "<path>")),
+        from_file.map(|m| m.replace(&on_disk.display().to_string(), "<path>")),
+        "in the words plan_config uses"
+    );
+    assert!(
+        names_in(home.path()).is_empty(),
+        "still nothing in the folder"
+    );
+}
+
+/// D20: an unchanged plan on a path retargeted before `apply` (the config replaced by a link to another file) is
+/// refused by `may_write` and writes nothing.
+#[cfg(unix)]
+#[test]
+fn d20_an_unchanged_plan_on_a_retargeted_path_is_refused() {
+    let (home, config) = holding(AB);
+    let other = home.path().join("other.yaml");
+    std::fs::write(&other, AB).expect("the other file");
+    let unchanged =
+        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    std::fs::remove_file(&config).expect("the config moved away");
+    std::os::unix::fs::symlink(&other, &config).expect("the path now names another file");
+    let other_before = std::fs::read(&other).expect("bytes");
+    assert!(
+        unchanged.apply().is_err(),
+        "apply refuses a path that no longer names the config"
+    );
+    assert_eq!(
+        std::fs::read(&other).expect("bytes"),
+        other_before,
+        "and writes nothing"
+    );
+}
