@@ -12,7 +12,8 @@ use crate::fs_lock::ExclusiveFileLock;
 mod data_dir;
 pub use data_dir::gateway_data_dir;
 
-/// Load config from `path`, returning `Config::default()` when the file is absent.
+/// Load config from `path`, returning the default config, each switch decided
+/// by the environment alone, when the file is absent.
 ///
 /// Literal, per [`Config::load_literal`].
 ///
@@ -23,7 +24,9 @@ pub use data_dir::gateway_data_dir;
 pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Config::load_literal(Some(path)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::config::presence::unwritten())
+        }
         Err(error) => Err(crate::Error::Config(format!(
             "Cannot inspect config file {}: {error}",
             path.display()
@@ -328,7 +331,7 @@ fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
 /// As [`load_existing_or_default`].
 pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<Config> {
     if locked.absent(path).map_err(crate::Error::Config)? {
-        return Ok(Config::default());
+        return Ok(crate::config::presence::unwritten());
     }
     Config::load_literal(Some(&locked.target))
 }
@@ -506,9 +509,11 @@ where
         Target::Config,
         |locked| read_config(path, locked),
         |current| {
+            // No file: the default config, each switch decided by the
+            // environment alone, as a load of no file would decide it.
             let mut config = current
                 .as_ref()
-                .map_or_else(Config::default, |(c, _)| c.clone());
+                .map_or_else(crate::config::presence::unwritten, |(c, _)| c.clone());
             edit(&mut config)?;
             let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
             let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(

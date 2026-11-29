@@ -13,12 +13,12 @@ pub struct PlaybooksConfig {
     /// Enable the playbook engine, `Some` exactly when the file or the
     /// environment spells it; `None` lets the section's presence decide
     /// ([`Self::is_enabled`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub enabled: Option<bool>,
-    /// Whether the playbooks section is present (the loader sets it from its
-    /// presence table); never read from or written to a file.
-    #[serde(skip)]
-    pub(crate) present: bool,
     /// Directories to load playbook definitions from.
     pub directories: Vec<String>,
 }
@@ -26,8 +26,7 @@ pub struct PlaybooksConfig {
 impl Default for PlaybooksConfig {
     fn default() -> Self {
         Self {
-            enabled: None,
-            present: false,
+            enabled: crate::config::presence::switched_off(),
             directories: vec!["playbooks".to_string()],
         }
     }
@@ -38,6 +37,6 @@ impl PlaybooksConfig {
     /// presence decides (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(self.present)
+        self.enabled.unwrap_or(true)
     }
 }

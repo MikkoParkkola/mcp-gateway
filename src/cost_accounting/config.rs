@@ -19,12 +19,12 @@ use serde::{Deserialize, Serialize};
 pub struct CostGovernanceConfig {
     /// Master switch, `Some` exactly when the file or the environment spells
     /// it; `None` lets the configuration decide ([`Self::is_enabled`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub enabled: Option<bool>,
-    /// Whether budgets or tool costs are configured (the loader sets it from
-    /// its presence table); never read from or written to a file.
-    #[serde(skip)]
-    pub(crate) present: bool,
     /// Global and scoped budget limits.
     pub budgets: BudgetLimits,
     /// Alert thresholds and actions (sorted by `at_percent` ascending on load).
@@ -46,8 +46,7 @@ pub struct CostGovernanceConfig {
 impl Default for CostGovernanceConfig {
     fn default() -> Self {
         Self {
-            enabled: None,
-            present: false,
+            enabled: crate::config::presence::switched_off(),
             budgets: BudgetLimits::default(),
             alerts: vec![
                 AlertRule {
@@ -76,7 +75,7 @@ impl CostGovernanceConfig {
     /// configuration's presence decides (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(self.present)
+        self.enabled.unwrap_or(true)
     }
 }
 

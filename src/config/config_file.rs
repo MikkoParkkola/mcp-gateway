@@ -151,17 +151,17 @@ impl super::Config {
         };
         let tree = figment::Figment::from(file);
         let mut config: Self = tree.extract().map_err(super::load_error::from_figment)?;
-        // As every load: the bit is serde-skipped, so the splice proof's two
-        // sides still compare equal, and a future check that reads
-        // `is_enabled()` sees what the loader sees.
-        super::presence::set_presence(&mut config, &tree);
+        // Switches as a literal load decides them, so the splice proof's two
+        // sides agree: a spelled bool from the file, presence from the file
+        // merged with the env files it names (`env_overlay` reads them).
+        let presence = Self::merged_tree(Some(text), &config.env_overlay());
+        super::presence::decide(&mut config, &tree, &presence);
         Ok(config)
     }
 
     /// The tree a resolving load of `text` would read: the text (or no file)
-    /// merged with `overlay` and the process's `MCP_GATEWAY_*` variables. The
-    /// writer reads presence from it, so a feature on only through the
-    /// environment is not pinned off by a rewrite.
+    /// merged with `overlay` and the process's `MCP_GATEWAY_*` variables: the
+    /// presence tree of a load that takes its values from the file alone.
     pub(crate) fn merged_tree(text: Option<&str>, overlay: &super::EnvOverlay) -> figment::Figment {
         let file = text.map(|text| ConfigFile {
             path: PathBuf::from("gateway.yaml"),

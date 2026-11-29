@@ -104,14 +104,15 @@ impl Default for EventsSourcesConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EventsConfig {
-    /// Master switch, `Some` exactly when the file or the environment spells
-    /// it; `None` lets the configuration decide ([`Self::is_enabled`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Master switch: `Some` as spelled, `Some(false)` when nothing configures
+    /// events, `None` (on) when the loader found a store or sources and no
+    /// spelled switch ([`Self::is_enabled`], `config::presence::decide`).
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub enabled: Option<bool>,
-    /// Whether a store or sources are configured (the loader sets it from its
-    /// presence table); never read from or written to a file.
-    #[serde(skip)]
-    pub(crate) present: bool,
     /// Store root; `~` is expanded at startup.
     pub store_dir: String,
     /// TTL granted when the client suggests none.
@@ -189,8 +190,7 @@ pub struct EventsConfig {
 impl Default for EventsConfig {
     fn default() -> Self {
         Self {
-            enabled: None,
-            present: false,
+            enabled: crate::config::presence::switched_off(),
             store_dir: "~/.mcp-gateway/events".to_string(),
             default_ttl: Duration::from_secs(3600),
             min_ttl: Duration::from_secs(60),
@@ -231,7 +231,7 @@ impl EventsConfig {
     /// presence decides (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(self.present)
+        self.enabled.unwrap_or(true)
     }
 
     /// Nonzero caps, an ordered TTL range and parseable CIDRs.

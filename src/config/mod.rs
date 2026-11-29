@@ -529,10 +529,16 @@ impl Config {
             Expansion::Literal => Self::yaml(path),
         };
         let mut config: Self = figment.extract().map_err(load_error::from_figment)?;
-        // Presence from the tree the config came from: merged with the
-        // environment on Resolve, the file alone on Literal (it round-trips
-        // the file; the bit is serde-skipped, so no write carries it).
-        presence::set_presence(&mut config, &figment);
+        // Switches: a spelled bool from the tree the values came from (the
+        // file alone on Literal, which takes no value from the environment);
+        // presence always from the file merged with the environment, so a
+        // literal load, the writers' load, keeps an environment-configured
+        // feature unswitched rather than writing it off.
+        let merged = match expansion {
+            Expansion::Resolve => None,
+            Expansion::Literal => Some(Self::figment(path, &overlay)),
+        };
+        presence::decide(&mut config, &figment, merged.as_ref().unwrap_or(&figment));
         // Before any validation, so a misspelt key is reported rather than the
         // validation error its absence causes.
         strict_keys::refuse_unrecognised_keys(path, &figment)?;

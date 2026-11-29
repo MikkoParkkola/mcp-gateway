@@ -347,12 +347,12 @@ pub struct ExportConfig {
     /// Enable the background export task, `Some` exactly when the file or the
     /// environment spells it; `None` lets the configuration decide
     /// ([`Self::is_enabled`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub enabled: Option<bool>,
-    /// Whether a `sink_path` is configured (the loader sets it from its
-    /// presence table); never read from or written to a file.
-    #[serde(skip)]
-    pub(crate) present: bool,
     /// Destination NDJSON file the sink appends forwarded entries to (the SIEM
     /// agent tails this). One JSON object per line. This is the core sink; an
     /// OTel/HTTP sink is a separate enterprise follow-up.
@@ -367,8 +367,7 @@ pub struct ExportConfig {
 impl Default for ExportConfig {
     fn default() -> Self {
         Self {
-            enabled: None,
-            present: false,
+            enabled: crate::config::presence::switched_off(),
             sink_path: "~/.mcp-gateway/export/siem.ndjson".to_string(),
             poll_interval_secs: 15,
             max_batch: LogExporter::DEFAULT_MAX_BATCH,
@@ -381,7 +380,7 @@ impl ExportConfig {
     /// configuration's presence decides (surface-4.0 AUTO).
     #[must_use]
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(self.present)
+        self.enabled.unwrap_or(true)
     }
 }
 
