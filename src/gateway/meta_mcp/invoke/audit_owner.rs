@@ -284,13 +284,7 @@ pub(crate) async fn commit(lease: Option<&SyncLease>) -> crate::Result<()> {
     for record in pending {
         // Prepared in this request's scopes. A record with nothing to append
         // (no log, or no class) settles here at once: no job, no channel.
-        let prepared = match meta.prepare_record(record, verdict).done() {
-            Ok(appended) => {
-                written = written.and(meta.settle_record(appended, lease));
-                continue;
-            }
-            Err(prepared) => prepared,
-        };
+        let prepared = meta.prepare_record(record, verdict);
         // The write is a job of its own (D2.3): the request may be cancelled
         // or dropped while it appends, and every record still lands, once: all
         // are handed off before any is awaited.
