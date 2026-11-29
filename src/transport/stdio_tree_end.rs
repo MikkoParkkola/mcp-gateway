@@ -54,6 +54,10 @@ impl TreeEnd {
 }
 
 /// What a leader probe shows: `start_kill`'s `waitid(NOWAIT)` kinds.
+#[expect(
+    dead_code,
+    reason = "red-first stub: K probes leaders once the stop wires it in"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Probe {
     Running,
@@ -65,6 +69,10 @@ pub(super) enum Probe {
 }
 
 /// The calls K makes, so the in-memory rows can stage each one.
+#[expect(
+    dead_code,
+    reason = "red-first stub: K calls these once the stop wires it in"
+)]
 pub(super) trait Ports {
     fn now(&self) -> Instant;
     fn probe(&self, leader: Pid) -> Probe;
@@ -107,6 +115,10 @@ impl Report {
     }
 
     /// The one warn line, or none when every tree was reaped in time and none was hurried. Red-first stub.
+    #[expect(
+        clippy::unused_self,
+        reason = "red-first stub: the line is built from the fields once it is written"
+    )]
     pub(super) fn line(&self) -> Option<String> {
         None
     }

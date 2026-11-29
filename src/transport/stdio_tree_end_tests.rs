@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-//! K and R rows that run in memory: TreeEnds built by hand, the leader probe, the kills and the identity gate
+//! K and R rows that run in memory: `TreeEnd`s built by hand, the leader probe, the kills and the identity gate
 //! staged through a fake `Ports`, whose call log records every send in order (the witness), and whose clock
 //! advances only by the staged gate cost (so a deadline is reached by construction, never by timing).
 
