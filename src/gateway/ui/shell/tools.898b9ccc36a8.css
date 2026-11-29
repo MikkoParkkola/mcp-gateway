@@ -2,6 +2,8 @@
 /* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 /* The Tools screen's layout. Colour, space and type are the shell's design
    tokens only; components (.tk, table.t, .input, .btn) come from the shell. */
+/* The trend column's line is the shared chart module's, and so is its look. */
+@import url("/ui/assets/chart.812bfa2e8150.css");
 
 .tools-bar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-bottom: var(--space-4); }
 .tools-bar #tools-search { flex: 1 1 calc(var(--space-16) * 5); max-width: calc(var(--space-16) * 10); }
@@ -47,6 +49,9 @@
 .tools-called th:nth-child(3),
 .tools-called td:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
 .tools-called-empty { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) 0; }
+/* Frame 48s: the trend cell is a fixed box, so a row with no line keeps the height of one with a line. */
+.tools-called td.tools-trend { width: calc(var(--space-16) + var(--space-6)); height: calc(var(--space-4) + var(--space-0-5)); vertical-align: middle; }
+.tools-trend-note { font: var(--type-small); color: var(--color-text-tertiary); margin: var(--space-2) 0 0; }
 
 .tools-try { display: grid; gap: var(--space-3); }
 .tools-try-form { display: grid; gap: var(--space-3); justify-items: start; }

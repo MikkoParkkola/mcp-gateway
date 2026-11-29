@@ -105,12 +105,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/tips.beb206330845.json"),
     ),
     (
-        "tools.49b4ad43fcf0.css",
-        include_bytes!("shell/tools.49b4ad43fcf0.css"),
+        "tools.898b9ccc36a8.css",
+        include_bytes!("shell/tools.898b9ccc36a8.css"),
     ),
     (
-        "tools.65fcdfd479e3.js",
-        include_bytes!("shell/tools.65fcdfd479e3.js"),
+        "tools.a4a22014a6b2.js",
+        include_bytes!("shell/tools.a4a22014a6b2.js"),
     ),
     (
         "tooltip.5251c22696fd.css",
