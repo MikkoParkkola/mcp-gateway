@@ -147,6 +147,11 @@ impl ChildTree {
         {
             let late = now.saturating_duration_since(grace.kill_at);
             signal_log::record(pid, signal_log::Sent::SkipLate { late });
+            // C5 probe (scratch, never merged): the SkipLate instant, through the reaper's probe log.
+            super::super::reaper::probe_line(&format!(
+                "SKIP pid={pid} late_us={}",
+                late.as_micros()
+            ));
         }
         if planned && due && fits && grace.term_sent_at.is_none() && self.send_group_term() {
             grace.term_sent_at = Some(now);

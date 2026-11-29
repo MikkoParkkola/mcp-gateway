@@ -313,13 +313,58 @@ fn run(receiver: &mpsc::Receiver<Job>) {
                 Err(mpsc::RecvError) => return,
             }
         }
+        #[cfg(test)]
+        let waited_from = Instant::now();
         match receiver.recv_timeout(TICK) {
             Ok(job) => jobs.push(job),
             Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
         }
         jobs.extend(receiver.try_iter());
         let now = Instant::now();
+        #[cfg(test)]
+        let (trees, cpu0) = (jobs.len(), probe_cpu());
         jobs.retain_mut(|job| step(job, now));
+        #[cfg(test)]
+        probe_line(&format!(
+            "PASS trees={trees} wait_us={} step_us={} step_cpu_us={}",
+            now.duration_since(waited_from).as_micros(),
+            now.elapsed().as_micros(),
+            probe_cpu().saturating_sub(cpu0).as_micros()
+        ));
+    }
+}
+
+/// Scratch probe (never merged): this thread's CPU time.
+#[cfg(test)]
+fn probe_cpu() -> Duration {
+    #[cfg(target_os = "linux")]
+    {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Duration::new(
+            u64::try_from(t.tv_sec).unwrap_or(0),
+            u32::try_from(t.tv_nsec).unwrap_or(0),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Duration::ZERO
+    }
+}
+
+/// Scratch probe (never merged): one line, stamped with wall-clock ms, appended to /tmp/ctree-probe.log.
+#[cfg(test)]
+pub(super) fn probe_line(line: &str) {
+    use std::io::Write as _;
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/ctree-probe.log")
+    {
+        let _ = writeln!(file, "{at} {line}");
     }
 }
 
