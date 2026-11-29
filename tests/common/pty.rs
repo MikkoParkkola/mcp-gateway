@@ -63,10 +63,10 @@ pub fn run(mut command: Command, typed: &str) -> Ran {
             break status;
         }
         if started.elapsed() > DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
+            let bound = Instant::now() + Duration::from_secs(1);
+            crate::stream::kill_within(&mut child, bound);
             drop(leader);
-            let shown = screen.shown(Instant::now() + Duration::from_secs(1));
+            let shown = screen.shown(bound);
             panic!("the child ran past {DEADLINE:?} on the terminal; it showed:\n{shown}");
         }
         std::thread::sleep(Duration::from_millis(20));

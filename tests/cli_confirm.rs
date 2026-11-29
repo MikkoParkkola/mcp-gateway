@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows T1a-c, T2a, T3a-g and T5. The terminal ones are Linux only, through tests/common/pty.rs.
+//! Rows T1a-c, T2a, T3a-g, T5, and S1-S5 for the shared stream reader. The terminal ones are Linux only, through
+//! tests/common/pty.rs.
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
@@ -63,11 +64,12 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
             break status;
         }
         if started.elapsed() > LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
+            let bound = Instant::now() + Duration::from_secs(1);
+            stream::kill_within(&mut child, bound);
             panic!(
-                "waited past {LIMIT:?} for an answer off a terminal; stderr:\n{}",
-                stderr.shown(Instant::now() + Duration::from_secs(1))
+                "waited past {LIMIT:?} for an answer off a terminal; stdout:\n{}\nstderr:\n{}",
+                stdout.shown(bound),
+                stderr.shown(bound)
             );
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -320,6 +322,121 @@ fn t5_upgrade_note_names_the_commands_and_yes() {
         .expect("upgrading.d/5509.md");
     for word in ["`remove", "skills remove", "setup wizard", "--yes"] {
         assert!(note.contains(word), "the upgrade note names {word}");
+    }
+}
+
+/// The shared stream reader's own rows (S1-S4): no child process, just readers whose behaviour is known.
+mod stream_reader {
+    use super::stream::{self, no_error_ends};
+    use std::io::{self, Read};
+    use std::time::{Duration, Instant};
+
+    /// Reads `first`, then fails with `error`.
+    struct ThenFails {
+        first: Option<&'static [u8]>,
+        error: fn() -> io::Error,
+    }
+
+    impl Read for ThenFails {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.first.take() {
+                Some(bytes) => {
+                    buf[..bytes.len()].copy_from_slice(bytes);
+                    Ok(bytes.len())
+                }
+                None => Err((self.error)()),
+            }
+        }
+    }
+
+    /// Never ends: a fixed 64-byte chunk on every read, as fast as it is asked.
+    struct Flood;
+
+    impl Read for Flood {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf.len().min(64);
+            buf[..n].fill(b'x');
+            Ok(n)
+        }
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(1)
+    }
+
+    /// S1: a stream that ends gives back every byte it carried.
+    #[test]
+    fn s1_complete_output_is_returned_whole() {
+        let reading = stream::start(io::Cursor::new(b"one\ntwo\n".to_vec()), no_error_ends);
+        assert_eq!(reading.wait(soon()).expect("ended"), b"one\ntwo\n");
+    }
+
+    /// S2: a read error fails the wait and keeps what was read before it; an error `is_end` names is a normal end.
+    #[test]
+    fn s2_a_read_error_fails_and_an_end_error_ends() {
+        let broken = ThenFails {
+            first: Some(b"ab"),
+            error: || io::Error::other("cut"),
+        };
+        let (why, bytes) = stream::start(broken, no_error_ends)
+            .wait(soon())
+            .expect_err("a read error is not an end");
+        assert!(why.starts_with("a read failed"), "{why}");
+        assert_eq!(bytes, b"ab");
+        let ends = ThenFails {
+            first: Some(b"ab"),
+            error: || io::Error::other("end"),
+        };
+        let whole = stream::start(ends, |_| true)
+            .wait(soon())
+            .expect("the named end");
+        assert_eq!(whole, b"ab");
+    }
+
+    /// S3: a stream something keeps open fails at the deadline (with what it carried) instead of waiting forever.
+    #[test]
+    fn s3_a_held_open_stream_fails_at_the_deadline() {
+        let (reader, mut writer) = io::pipe().expect("pipe");
+        io::Write::write_all(&mut writer, b"partial").expect("write");
+        let (why, bytes) = stream::start(reader, no_error_ends)
+            .wait(soon())
+            .expect_err("still open");
+        assert_eq!(why, "the stream was still open at the deadline");
+        assert_eq!(bytes, b"partial");
+        drop(writer);
+    }
+
+    /// S4: a stream that never stops writing still ends the wait at its deadline (gpt delta confirm's finding): with
+    /// the deadline already passed and chunks still arriving, wait returns at once, under the byte cap.
+    #[test]
+    fn s4_steady_output_stops_at_the_deadline() {
+        let (why, bytes) = stream::start(Flood, no_error_ends)
+            .wait(Instant::now())
+            .expect_err("never ends");
+        assert_eq!(why, "the stream was still open at the deadline");
+        assert!(
+            bytes.len() < stream::KEPT_BYTES,
+            "it stopped at the deadline, not at the cap: {} bytes",
+            bytes.len()
+        );
+    }
+
+    /// S5: a stream that carries more than the cap fails the row, keeping exactly its first `KEPT_BYTES`.
+    #[test]
+    fn s5_more_than_the_cap_fails_with_the_prefix() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let (why, bytes) = stream::start(Flood, no_error_ends)
+            .wait(far)
+            .expect_err("over the cap");
+        assert_eq!(
+            why,
+            format!("the stream carried more than {} bytes", stream::KEPT_BYTES)
+        );
+        assert_eq!(bytes.len(), stream::KEPT_BYTES);
+        assert!(
+            bytes.iter().all(|&b| b == b'x'),
+            "the prefix is the stream's own bytes"
+        );
     }
 }
 
