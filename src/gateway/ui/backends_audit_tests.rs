@@ -213,6 +213,7 @@ async fn read(response: Response) -> (StatusCode, Value) {
 
 fn admin() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "backend-route".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

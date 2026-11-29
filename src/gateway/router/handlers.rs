@@ -281,6 +281,7 @@ async fn meta_mcp_dispatch(
                     .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
                     .collect(),
                 admin: crate::gateway::auth::is_gateway_admin(client.as_ref()),
+                previous_secret: client.as_ref().is_some_and(|c| c.previous_secret),
             };
             events::answer(&hub, id, method, params, &caller).await
         }

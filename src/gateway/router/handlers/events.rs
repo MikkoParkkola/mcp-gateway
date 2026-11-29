@@ -212,6 +212,7 @@ mod tests {
 
     fn client(kind: CredentialKind, authenticated: bool) -> AuthenticatedClient {
         AuthenticatedClient {
+            previous_secret: false,
             name: "alice".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],

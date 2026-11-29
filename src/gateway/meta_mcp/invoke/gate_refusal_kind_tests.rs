@@ -149,6 +149,7 @@ fn only_an_authorization_refusal_is_recorded_at_dispatch() {
 /// A caller with no signing, nonce or task: the backstop's settle is a no-op.
 fn caller() -> crate::gateway::meta_mcp::MetaMcpCallerContext<'static> {
     crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

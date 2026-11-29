@@ -173,6 +173,7 @@ impl Route {
 }
 pub(super) fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "settings-route".into(),
         rate_limit: 0,
         backends: vec!["*".into()],

@@ -677,6 +677,8 @@ impl Services {
                 .record_form(key),
                 attempt.api_key_name.or(Some(owner.as_str())),
                 None,
+                // A stored subscriber's delivery: no request matched a secret.
+                false,
             ),
         };
         let (event_id, backend, name, body_hash) = (

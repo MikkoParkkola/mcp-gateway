@@ -319,6 +319,7 @@ async fn h8_a_meta_tool_reload_records_its_caller() {
     write_owner_only(&rig.path, TWO_BACKENDS).expect("add a backend");
 
     let caller = MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

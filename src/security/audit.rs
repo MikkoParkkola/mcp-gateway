@@ -280,6 +280,7 @@ impl AuditWho {
             crate::gateway::auth::AuthenticatedClient::record_principal_of(client, key),
             client.map(|c| c.name.as_str()),
             grant_subject,
+            client.is_some_and(|c| c.previous_secret),
         )
     }
 
@@ -290,6 +291,7 @@ impl AuditWho {
         principal: crate::gateway::record_principal::RecordPrincipal,
         account: Option<&str>,
         grant_subject: Option<&crate::identity_grants::GrantSubject>,
+        previous_secret: bool,
     ) -> Self {
         Self {
             credential_kind: Some(credential_kind),
@@ -297,7 +299,8 @@ impl AuditWho {
             account: account.unwrap_or("anonymous").to_string(),
             authority: grant_subject.map(|g| g.authority().to_owned()),
             subject: grant_subject.map(|g| g.subject().to_owned()),
-            previous_secret: false,
+            // Only an API key has a previous secret to have matched.
+            previous_secret: previous_secret && credential_kind == CredentialKind::ApiKey,
         }
     }
 }

@@ -170,6 +170,7 @@ impl Panel {
 
 fn admin() -> crate::gateway::auth::AuthenticatedClient {
     crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         name: "backend-secrets".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

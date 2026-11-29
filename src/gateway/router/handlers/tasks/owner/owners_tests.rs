@@ -36,6 +36,7 @@ async fn state(
 
 fn key_holder(secret: &str) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: secret.to_string(),
         rate_limit: 0,

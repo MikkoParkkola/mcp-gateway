@@ -403,6 +403,8 @@ pub(super) fn stdio_audit_who(
         stdio_record_principal(record_key),
         None,
         None,
+        // The stdio transport presents no API key.
+        false,
     )
 }
 

@@ -154,6 +154,7 @@ fn context<'a>(
     who: &'a Caller,
 ) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: Some(who.principal.as_str()),

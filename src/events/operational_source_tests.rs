@@ -364,6 +364,7 @@ fn admit(hub: &EventsHub, key: &str, secret: &str, name: &str) {
 /// principal, the key's bare principal in its credential.
 fn key_caller(key: &str, secret: &str, admin: bool) -> super::super::rpc::Caller {
     super::super::rpc::Caller {
+        previous_secret: false,
         principal: Some(principal(secret)),
         credential: super::super::records::Credential {
             kind: crate::security::audit::CredentialKind::ApiKey,

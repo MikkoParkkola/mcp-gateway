@@ -37,6 +37,7 @@ async fn a_task_frame_record_names_the_listener_subject() {
     let state = Arc::new(app);
 
     let reader = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: "anonymous".to_string(),
         rate_limit: 0,
@@ -124,6 +125,7 @@ async fn a_task_frame_delivery_names_the_api_key_credential() {
     let state = Arc::new(app);
 
     let reader = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: "frame-key-8672".to_string(),
         rate_limit: 0,

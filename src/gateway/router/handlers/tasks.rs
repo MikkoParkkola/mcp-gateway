@@ -141,6 +141,7 @@ pub(super) fn task_intent_for_call(
             ),
             crate::gateway::meta_mcp::Authentication::of(req.client),
             crate::security::audit::CredentialKind::of(req.client),
+            req.client.is_some_and(|c| c.previous_secret),
             req.admin,
             req.input_capabilities,
             req.session_id
@@ -242,6 +243,7 @@ fn policy_context<'a>(
         ),
         authentication: crate::gateway::meta_mcp::Authentication::of(caller.client),
         credential_kind: crate::security::audit::CredentialKind::of(caller.client),
+        previous_secret: caller.client.is_some_and(|c| c.previous_secret),
         execution: None,
         signing: None,
         authorizer,
@@ -489,6 +491,7 @@ fn update_caller(
         ),
         crate::gateway::meta_mcp::Authentication::of(caller.client),
         crate::security::audit::CredentialKind::of(caller.client),
+        caller.client.is_some_and(|c| c.previous_secret),
         caller.admin,
         caller.input_capabilities,
         caller

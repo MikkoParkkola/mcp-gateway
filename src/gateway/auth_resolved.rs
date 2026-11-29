@@ -405,6 +405,7 @@ impl ResolvedAuthConfig {
         {
             return Some((
                 AuthenticatedClient {
+                    previous_secret: false,
                     quota_principal: self.bearer_quota_principal.clone(),
                     name: "bearer".to_string(),
                     principal: principal_of(token),
@@ -488,6 +489,7 @@ impl ResolvedAuthConfig {
     /// the token path and [`Self::client_for_key`] share.
     fn client_of(key: &ResolvedApiKey) -> AuthenticatedClient {
         AuthenticatedClient {
+            previous_secret: false,
             quota_principal: Some(key.quota_principal.clone()),
             name: key.name.clone(),
             // MIK-6704.IDENT.1a: the key's principal, stable across rotations
