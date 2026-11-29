@@ -84,38 +84,50 @@ PID, network, IPC and UTS namespaces; the gateway's own helper builds a private 
 and data paths absent or masked), drops every capability, sets resource limits and a seccomp
 filter, and runs the command with no network.
 
+Each preview is bounded. Fetching the package and running the server get 30 seconds together.
+The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
+preview ends, and every package cache lives in it, so nothing persists from one preview to the
+next. Packages are fetched without install scripts and without source builds (`npm ci
+--ignore-scripts`, `uv --no-build`), so a package that needs either fails its preview at the step
+that names it.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 
-- **Ubuntu 23.10 and later** restrict unprivileged user namespaces through AppArmor
-  (`kernel.apparmor_restrict_unprivileged_userns = 1`). The one-time fix, as root, is a profile
-  that lets the gateway binary create user namespaces and runs `/usr/bin/unshare` under the same
-  profile (`unshare` is the process that creates them, so allowing the gateway binary alone is
-  not enough). Set the attach path to your installed binary:
-
-  ```
-  abi <abi/4.0>,
-  include <tunables/global>
-
-  profile mcp-gateway /usr/local/bin/mcp-gateway flags=(attach_disconnected mediate_deleted) {
-    allow all,
-    @{exec_path} mrix,
-    /usr/bin/unshare ix,
-    userns,
-    include if exists <local/mcp-gateway>
-  }
-  ```
-
-  Save it as `/etc/apparmor.d/mcp-gateway` and load it with
-  `sudo apparmor_parser -r /etc/apparmor.d/mcp-gateway`. To remove it:
-  `sudo apparmor_parser -R /etc/apparmor.d/mcp-gateway && sudo rm /etc/apparmor.d/mcp-gateway`.
-  The profile adds no confinement (`allow all`); it only grants the namespace permission.
-- **`user.max_user_namespaces = 0`** (STIG-hardened RHEL and similar): the host's hardening
-  forbids user namespaces, and the gateway does not ask to change it.
+- **Ubuntu 24.04 and later** restrict unprivileged user namespaces through AppArmor
+  (`kernel.apparmor_restrict_unprivileged_userns = 1`) until the one-time
+  [AppArmor step](#the-apparmor-step-on-ubuntu) below is done.
+- **User namespaces off** (`user.max_user_namespaces = 0`, as on STIG-hardened RHEL and similar):
+  the host's hardening forbids user namespaces, and the gateway does not ask to change it.
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
-- **macOS**: refused until its sandbox (a Seatbelt profile) lands.
+- **macOS**: refused until 4.0.1, when its sandbox (a Seatbelt profile) lands.
 - **Windows**: no sandbox in 4.0.0.
+
+#### The AppArmor step on Ubuntu
+
+Ubuntu 23.10 brought the restriction in, off by default; 24.04 turns it on. The one-time fix, as
+root, is a profile that lets the gateway binary create user namespaces and runs
+`/usr/bin/unshare` under the same profile (`unshare` is the process that creates them, so
+allowing the gateway binary alone is not enough). Set the attach path to your installed binary:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile mcp-gateway /usr/local/bin/mcp-gateway flags=(attach_disconnected mediate_deleted) {
+  allow all,
+  @{exec_path} mrix,
+  /usr/bin/unshare ix,
+  userns,
+  include if exists <local/mcp-gateway>
+}
+```
+
+Save it as `/etc/apparmor.d/mcp-gateway` and load it with
+`sudo apparmor_parser -r /etc/apparmor.d/mcp-gateway`. To remove it:
+`sudo apparmor_parser -R /etc/apparmor.d/mcp-gateway && sudo rm /etc/apparmor.d/mcp-gateway`.
+The profile adds no confinement (`allow all`); it only grants the namespace permission.
 
 ### Security Testing
 
