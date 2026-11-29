@@ -539,3 +539,72 @@ fn fix1_a_carried_request_hash_is_not_derived_again() {
     let _derived = RecordArgs::named(&args).for_log(&args, RequestHash::Derive);
     assert_eq!(derived().0, before + 1, "facts with no hash derive one");
 }
+
+/// A gateway with a tenant key, `customer_id`, observed and not enforced.
+fn tenant_reading_meta() -> (
+    crate::gateway::meta_mcp::MetaMcp,
+    Arc<crate::security::firewall::Firewall>,
+) {
+    use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+    use crate::security::firewall::{Firewall, FirewallConfig};
+    let firewall = Arc::new(
+        Firewall::from_config(
+            FirewallConfig {
+                tenant_guard: TenantGuardConfig {
+                    enabled: false,
+                    arg_keys: vec!["customer_id".to_string()],
+                    cross_tenant_reads: CrossTenantReads::Observe,
+                    ..TenantGuardConfig::default()
+                },
+                ..FirewallConfig::default()
+            },
+            None,
+        )
+        .keyed_for_test(),
+    );
+    let mut meta =
+        crate::gateway::meta_mcp::MetaMcp::new(Arc::new(crate::backend::BackendRegistry::new()));
+    meta.set_firewall(Some(Arc::clone(&firewall)));
+    meta.share_keyring_with_for_test(&firewall);
+    (meta, firewall)
+}
+
+/// Fix note (1): in a read scope, a delivered call a backend did not answer
+/// notes no tenants, and its arguments are not parsed for them; the same call
+/// answered notes its argument's tenant. Mutant killed: the record parsing the
+/// tenants whether or not a backend answered (the parse count moves).
+#[tokio::test]
+async fn fix1_an_unanswered_call_in_a_read_scope_notes_no_tenants() {
+    let (meta, firewall) = tenant_reading_meta();
+    let args = serde_json::json!({
+        "server": "alpha", "tool": "read", "arguments": {"customer_id": "cust-b"}
+    });
+    let tenant = crate::security::hash_argument(&serde_json::json!("cust-b"));
+    let read = |responded: bool| {
+        let (meta, args) = (&meta, &args);
+        async move {
+            let caller = crate::gateway::meta_mcp::anonymous_caller();
+            let notes = super::super::audit::DispatchNotes::default();
+            let delivered = Ok(serde_json::json!({"content": []}));
+            let reading = Some((None, responded));
+            let _ = meta
+                .audit_invocation(args, None, &caller, "fix-1", delivered, notes, reading)
+                .await;
+        }
+    };
+    let parses = derived().1;
+    let ((), unanswered) =
+        crate::security::tenant_reads::with_read_scope(Arc::clone(&firewall), read(false)).await;
+    assert_eq!(
+        derived().1,
+        parses,
+        "an unanswered call's arguments were parsed"
+    );
+    assert!(!unanswered.tenants.contains(&tenant), "{unanswered:?}");
+    let ((), answered) =
+        crate::security::tenant_reads::with_read_scope(Arc::clone(&firewall), read(true)).await;
+    assert!(
+        answered.tenants.contains(&tenant),
+        "premise: an answered call notes it: {answered:?}"
+    );
+}
