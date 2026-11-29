@@ -346,3 +346,114 @@ fn r10_a_watch_opened_with_the_old_value_follows_the_reason() {
         );
     }
 }
+
+/// The secret of the rate-limited key in the Q rows.
+const SVC: &str = "rotate-row-limited-service-secret";
+
+/// The default gateway plus `svc`, two calls a minute, and a client breaker
+/// that opens after two failures, in the file and live alike, so the
+/// rotation's reload keeps both settings.
+fn limited(principal: Option<&str>) -> Setup {
+    let explicit = principal.map_or(String::new(), |p| format!("      principal: \"{p}\"\n"));
+    let svc = item("svc", SVC, &format!("      rate_limit: 2\n{explicit}"));
+    let text = format!(
+        "secrets:\n  store: files\nbackends: {{}}\nauth:\n  enabled: true\n  client_circuit_breaker:\n    \
+         failure_threshold: 2\n    success_threshold: 1\n    reset_timeout: 60s\n  api_keys:\n{}{svc}",
+        super::keys_create_fixture_tests::root_item()
+    );
+    let mut setup = Setup {
+        text,
+        ..Setup::default()
+    };
+    setup.running.api_keys.push(ApiKeyConfig {
+        name: "svc".into(),
+        key_sha256: Some(spec(SVC)),
+        backends: vec!["*".into()],
+        rate_limit: 2,
+        principal: principal.map(str::to_owned),
+        ..Default::default()
+    });
+    setup.running.client_circuit_breaker = Some(crate::config::CircuitBreakerConfig {
+        failure_threshold: 2,
+        success_threshold: 1,
+        reset_timeout: std::time::Duration::from_secs(60),
+    });
+    setup
+}
+
+/// Spends the first of `svc`'s two calls under its old value, opens its
+/// breaker, rotates it, and gives back the live table after the rotation.
+fn spend_then_rotate(fx: &Fixture) -> std::sync::Arc<crate::config_reload::Generation> {
+    let before = fx.live.generation();
+    let old = before
+        .auth()
+        .validate_token(SVC)
+        .expect("premise: the old value works");
+    assert!(
+        before.auth().check_authenticated_client_rate_limit(&old),
+        "premise: in the window"
+    );
+    before.auth().record_client_failure(&old);
+    before.auth().record_client_failure(&old);
+    let open = Some(crate::failsafe::CircuitState::Open);
+    assert_eq!(
+        before.auth().client_circuit_state(&old),
+        open,
+        "premise: the breaker opened"
+    );
+    rotated(fx, rotation(fx, "svc"));
+    fx.live.generation()
+}
+
+/// Q1: a key with its own principal keeps its rate-limit window and its open
+/// breaker across a rotation through the route: the new value has one call
+/// left, then is limited, and the breaker stays open.
+#[test]
+fn q1_an_explicit_principal_keeps_its_window_and_breaker() {
+    let fx = Fixture::new(limited(Some("0a1b2c3d4e5f")));
+    let after = spend_then_rotate(&fx);
+    let new = after
+        .auth()
+        .validate_token(KNOWN)
+        .expect("the new value works");
+    assert!(
+        after.auth().check_authenticated_client_rate_limit(&new),
+        "the window's last call was refused"
+    );
+    assert!(
+        !after.auth().check_authenticated_client_rate_limit(&new),
+        "the new value got a fresh window"
+    );
+    let open = Some(crate::failsafe::CircuitState::Open);
+    assert_eq!(
+        after.auth().client_circuit_state(&new),
+        open,
+        "the breaker closed across the rotation"
+    );
+}
+
+/// Q2: a key with no principal of its own gets the live one written into its
+/// entry, so its window carries over just the same.
+#[test]
+fn q2_a_derived_principal_is_written_so_the_window_carries_over() {
+    let fx = Fixture::new(limited(None));
+    let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(SVC.as_bytes()).into();
+    let live = crate::gateway::auth::configured_key_principal(None, &digest);
+    let after = spend_then_rotate(&fx);
+    assert_eq!(
+        entry(&fx, "svc").principal.as_deref(),
+        Some(live.storage_form())
+    );
+    let new = after
+        .auth()
+        .validate_token(KNOWN)
+        .expect("the new value works");
+    assert!(
+        after.auth().check_authenticated_client_rate_limit(&new),
+        "the window's last call was refused"
+    );
+    assert!(
+        !after.auth().check_authenticated_client_rate_limit(&new),
+        "the new value got a fresh window"
+    );
+}
