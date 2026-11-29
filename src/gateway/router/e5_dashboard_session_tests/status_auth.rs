@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    ADMIN_KEY, STANDARD_KEY, STATUS, fixture, fixture_with, get, is_admin_view, issue, request,
-    send,
+    ADMIN_KEY, STANDARD_KEY, STATUS, fixture, fixture_with, get, is_admin_view, issue, reload,
+    request, send,
 };
 use crate::config::AuthConfig;
 
@@ -145,4 +145,130 @@ async fn s7_a_standard_key_on_a_public_status_path_is_stated_as_signed_in() {
         "S7: {}",
         reply.body
     );
+}
+
+/// `GET` of the status route carrying `authorization` as its whole value.
+fn presenting(authorization: axum::http::HeaderValue) -> axum::http::Request<axum::body::Body> {
+    let mut request = get(STATUS, None);
+    request
+        .headers_mut()
+        .insert(axum::http::header::AUTHORIZATION, authorization);
+    request
+}
+
+fn bearer(token: &str) -> axum::http::HeaderValue {
+    axum::http::HeaderValue::from_str(&format!("Bearer {token}")).expect("a header value")
+}
+
+/// The protected path's answer to a credential that does not validate
+/// (`invalid_token`, built by `bearer_unauthorized_response`).
+fn assert_invalid_token(row: &str, reply: &super::Reply) {
+    assert_eq!(
+        reply.status,
+        StatusCode::UNAUTHORIZED,
+        "{row}: {}",
+        reply.body
+    );
+    assert_eq!(
+        reply
+            .header(axum::http::header::WWW_AUTHENTICATE)
+            .as_deref(),
+        Some("Bearer"),
+        "{row}: {}",
+        reply.body
+    );
+    assert_eq!(
+        reply.json()["error"]["code"],
+        -32000,
+        "{row}: {}",
+        reply.body
+    );
+    assert_eq!(
+        reply.json()["error"]["message"],
+        "Invalid token",
+        "{row}: {}",
+        reply.body
+    );
+}
+
+/// R1 (status path): the standard key, then expired by a reload, and the
+/// previous secret of a key that rotated and then expired, are refused on a
+/// public status path.
+#[tokio::test]
+async fn r1_an_expired_key_and_its_previous_secret_are_refused_on_a_public_status_path() {
+    let past = chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5);
+    let (state, _dir) = fixture_with(&["/health", STATUS]).await;
+    reload(&state, |config| {
+        config.auth.api_keys[1].expires_at = Some(past)
+    });
+    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    assert_invalid_token("R1 expired key", &reply);
+
+    let (state, _dir) = fixture_with(&["/health", STATUS]).await;
+    let grace_end = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
+    reload(&state, |config| {
+        let key = &mut config.auth.api_keys[1];
+        key.previous_key_sha256 = key.key_sha256.take();
+        key.key_sha256 = Some(crate::config::api_key_digest_spec(b"e5-rotated-key"));
+        key.previous_expires_at = Some(grace_end);
+        key.expires_at = Some(past);
+    });
+    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    assert_invalid_token("R1 previous secret", &reply);
+}
+
+/// R2 (status path): a key that is served, then removed by a reload: the same
+/// bearer is refused afterwards, never served as the public caller.
+#[tokio::test]
+async fn r2_a_removed_key_is_refused_on_a_public_status_path() {
+    let (state, _dir) = fixture_with(&["/health", STATUS]).await;
+    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    assert_eq!(
+        auth_facts(&reply)["signed_in"],
+        true,
+        "R2 premise: the key is served: {}",
+        reply.body
+    );
+    reload(&state, |config| {
+        config.auth.api_keys.retain(|key| !key.name.eq("standard"))
+    });
+    let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
+    assert_invalid_token("R2 removed key", &reply);
+}
+
+/// R3 and R7 (status path, no key server): a malformed bearer and every
+/// other scheme are refused, each with the body `Bearer not-a-token` gets
+/// here. A header that is not UTF-8 is a header, never an absent one.
+#[tokio::test]
+async fn r3_r7_any_unvalidated_authorization_is_refused_on_a_public_status_path() {
+    let (state, _dir) = fixture_with(&["/health", STATUS]).await;
+    let twin = send(&state, presenting(bearer("not-a-token"))).await;
+    assert_invalid_token("R3 garbage", &twin);
+    for (row, presented) in [
+        ("R3 empty bearer", bearer("")),
+        ("R3 three dotted parts", bearer("x.y.z")),
+        (
+            "R7 Basic",
+            axum::http::HeaderValue::from_static("Basic dXNlcjpwYXNz"),
+        ),
+        (
+            "R7 Digest",
+            axum::http::HeaderValue::from_static("Digest x"),
+        ),
+        (
+            "R7 Bearer, no space",
+            axum::http::HeaderValue::from_static("Bearer"),
+        ),
+        (
+            "R7 not UTF-8",
+            axum::http::HeaderValue::from_bytes(b"Bearer \xff").expect("a header value"),
+        ),
+    ] {
+        let reply = send(&state, presenting(presented)).await;
+        assert_invalid_token(row, &reply);
+        assert_eq!(
+            reply.body, twin.body,
+            "{row}: the body differs from the twin's"
+        );
+    }
 }
