@@ -71,8 +71,9 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// T2a: off a terminal, without --yes, each deleting or picking command stops at once with exit 2 and ONE line that
-/// names --yes; nothing it would change has changed.
+/// T2a: off a terminal, without --yes, each deleting or picking command stops at once with exit 2 and the house
+/// two-line error (`error: <message>`, then the remedy) that says stdin is not a terminal and names --yes; nothing
+/// it would change has changed.
 #[test]
 fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
     let (dir, config, registry) = home();
@@ -117,10 +118,14 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
             "{label}: exit; stderr:\n{stderr}"
         );
         let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
-        assert_eq!(lines.len(), 1, "{label}: one line; stderr:\n{stderr}");
+        assert_eq!(lines.len(), 2, "{label}: two lines; stderr:\n{stderr}");
         assert!(
-            lines[0].contains("--yes") && lines[0].contains("not a terminal"),
-            "{label}: names --yes; {stderr}"
+            lines[0].starts_with("error: ") && lines[0].contains("not a terminal"),
+            "{label}: the error line; {stderr}"
+        );
+        assert!(
+            lines[1].contains("--yes"),
+            "{label}: the remedy names --yes; {stderr}"
         );
         assert_eq!(
             std::fs::read_to_string(&config).expect("config"),
