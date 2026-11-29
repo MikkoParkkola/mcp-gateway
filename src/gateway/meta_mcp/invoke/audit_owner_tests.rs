@@ -541,6 +541,7 @@ fn fix1_a_carried_request_hash_is_not_derived_again() {
 }
 
 /// A gateway with a tenant key, `customer_id`, observed and not enforced.
+#[cfg(feature = "firewall")]
 fn tenant_reading_meta() -> (
     crate::gateway::meta_mcp::MetaMcp,
     Arc<crate::security::firewall::Firewall>,
@@ -573,6 +574,7 @@ fn tenant_reading_meta() -> (
 /// notes no tenants, and its arguments are not parsed for them; the same call
 /// answered notes its argument's tenant. Mutant killed: the record parsing the
 /// tenants whether or not a backend answered (the parse count moves).
+#[cfg(feature = "firewall")]
 #[tokio::test]
 async fn fix1_an_unanswered_call_in_a_read_scope_notes_no_tenants() {
     let (meta, firewall) = tenant_reading_meta();
