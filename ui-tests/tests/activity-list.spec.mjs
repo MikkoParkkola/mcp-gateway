@@ -1022,11 +1022,7 @@ test.describe('LE list screen', () => {
   // Register 2478: where the rows below start. A draw brought the list end into view while the trailing
   // refresh is out, so the list waits for it; the page is scrolled to the list end.
   const drawMadeWait = async (screen, stream) => {
-    const endInView = () => screen.page.evaluate(() => {
-      // The sentinel the list's observer watches (activity.js: the `activity-more` element after the rows).
-      const box = document.querySelector('#content .activity-more').getBoundingClientRect();
-      return box.bottom >= 0 && box.top <= innerHeight; // the module's own test (readOn)
-    });
+    const endInView = () => screen.endInView();
     await (await screen.request(0, 'LE5 back: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
     await screen.rows().nth(29).scrollIntoViewIfNeeded();
     expect(await endInView(), 'LE5 back: premise, mid-list the end is out of view').toBe(false);
