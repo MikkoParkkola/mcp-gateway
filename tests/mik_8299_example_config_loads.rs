@@ -378,3 +378,71 @@ fn every_shipped_example_config_loads() {
     );
     println!("{CHILD_OK}");
 }
+
+/// The two sections `gateway.example.yaml` dropped when its feature switches became automatic: byte for byte as they stood, each only spelling its
+/// feature's default off. Only a build with the cost-governance feature knows that section's key.
+const DROPPED_PLAYBOOKS: &str = include_str!("fixtures/mik_9642_dropped_sections/playbooks.txt");
+#[cfg(feature = "cost-governance")]
+const DROPPED_COST_GOVERNANCE: &str =
+    include_str!("fixtures/mik_9642_dropped_sections/cost_governance.txt");
+
+fn root_example() -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("gateway.example.yaml"))
+        .expect("read gateway.example.yaml")
+}
+
+/// Each feature's public switch, the field a test outside the crate can read.
+fn switches(config: &Config) -> Vec<(&'static str, Option<bool>)> {
+    vec![
+        ("playbooks", config.playbooks.enabled),
+        ("events", config.events.enabled),
+        ("control_plane.export", config.control_plane.export.enabled),
+        #[cfg(feature = "cost-governance")]
+        ("cost_governance", config.cost_governance.enabled),
+    ]
+}
+
+/// E1: the shipped example turns no feature on. An absent or unconfigured section loads its switch as
+/// `Some(false)`; a section that sets a presence key would load `None` (on by presence).
+#[test]
+fn the_shipped_example_switches_no_feature_on() {
+    if !in_clean_child("the_shipped_example_switches_no_feature_on") {
+        return;
+    }
+    let config =
+        load_plain(&root_example()).unwrap_or_else(|e| panic!("gateway.example.yaml: {e}"));
+    for (feature, switch) in switches(&config) {
+        assert_eq!(
+            switch,
+            Some(false),
+            "{feature} is not off in the shipped example"
+        );
+    }
+    println!("{CHILD_OK}");
+}
+
+/// E2: dropping a section that only spelled the default changes nothing the loader produces: the shipped file
+/// and the same file with the dropped sections put back load to the same `Config`.
+#[test]
+fn dropping_a_default_section_changes_nothing_loaded() {
+    if !in_clean_child("dropping_a_default_section_changes_nothing_loaded") {
+        return;
+    }
+    let shipped = root_example();
+    let restored = [
+        shipped.as_str(),
+        DROPPED_PLAYBOOKS,
+        #[cfg(feature = "cost-governance")]
+        DROPPED_COST_GOVERNANCE,
+    ]
+    .concat();
+    let now = load_plain(&shipped).unwrap_or_else(|e| panic!("the shipped example: {e}"));
+    let before =
+        load_plain(&restored).unwrap_or_else(|e| panic!("with the sections put back: {e}"));
+    assert_eq!(switches(&now), switches(&before));
+    assert_eq!(
+        serde_json::to_value(&now).expect("serialise the shipped load"),
+        serde_json::to_value(&before).expect("serialise the restored load"),
+    );
+    println!("{CHILD_OK}");
+}

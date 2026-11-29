@@ -358,8 +358,8 @@ These are the gateway's own tools, defined in `src/gateway/meta_mcp_tool_defs.rs
 | `gateway_reload_config` | Reloads the config file from disk without a restart | The gateway was started from a config file; admin only |
 | `gateway_webhook_status` | Lists webhook endpoints with received, delivered and failed counts | HTTP transport with `webhooks.enabled` (on by default); never over stdio; admin only |
 | `gateway_get_stats` | Reports usage statistics: invocations, cache hits, top tools | `meta_mcp.expose_stats_tool: true`; admin only |
-| `gateway_cost_report` | Reports session and API-key spend by backend and tool | `cost_governance.enabled: true` |
-| `gateway_run_playbook` | Runs a multi-step playbook as one call | `playbooks.enabled: true` and at least one playbook loaded |
+| `gateway_cost_report` | Reports session and API-key spend by backend and tool | budgets or tool costs configured under `cost_governance` |
+| `gateway_run_playbook` | Runs a multi-step playbook as one call | a `playbooks` section and at least one playbook loaded |
 | `gateway_list_profiles` | Lists the configured routing profiles | At least one entry under `routing_profiles` |
 | `gateway_get_profile` | Shows the active routing profile | At least one entry under `routing_profiles` |
 | `gateway_set_profile` | Switches the session's routing profile, which narrows the tools and backends available | At least one entry under `routing_profiles`; needs a session, so a 2026-07-28 connection is refused |
