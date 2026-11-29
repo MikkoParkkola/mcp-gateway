@@ -192,11 +192,14 @@ test('K8 nothing in the chart animates', async ({ page }) => {
     await showChart(page, { markers: MARKS });
     const still = await page.evaluate(() => {
       const fig = document.querySelector('#content [data-panel="calls-chart"] figure.chart');
-      const moving = [fig, ...fig.querySelectorAll('*')].filter((e) => {
+      // The chart itself, not the shared tooltip in its heading: a tooltip may fade, also under reduced motion
+      // (design-language patterns/motion.md: "only fades remain"), and the tooltip rows pin that motion.
+      const own = (e) => !e?.closest?.('.has-tip');
+      const moving = [fig, ...fig.querySelectorAll('*')].filter(own).filter((e) => {
         const s = getComputedStyle(e);
         return s.animationName !== 'none' || s.transitionDuration.split(',').some((d) => parseFloat(d) !== 0);
       });
-      return { animations: document.getAnimations().length, moving: moving.map((e) => e.tagName) };
+      return { animations: document.getAnimations().filter((a) => own(a.effect?.target)).length, moving: moving.map((e) => e.tagName) };
     });
     expect(still, motion).toEqual({ animations: 0, moving: [] });
   }
@@ -357,10 +360,23 @@ test('K15 the chart heading carries its info tip, and the tip says what the char
   expect(entry, `${ID} has copy`).toBeTruthy();
   await showChart(page);
   const fig = chartPanel(page).locator('figure.chart');
+  // One (i) for this id anywhere in the figure, and it is the one right after the heading.
+  await expect(fig.locator(`.has-tip[data-tip="${ID}"]`)).toHaveCount(1);
   const trigger = fig.locator(`figcaption .chart-caption + .has-tip[data-tip="${ID}"]`);
   await expect(trigger).toHaveCount(1);
   const button = trigger.getByRole('button', { name: `About ${entry.title}`, exact: true });
   await button.focus();
   await expect(trigger.getByRole('tooltip')).toBeVisible();
   await expect(button).toHaveAccessibleDescription(new RegExp(entry.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('K15b with no tooltip module the chart still draws, with no (i)', async ({ page }) => {
+  await page.route(/\/ui\/assets\/tooltip\.[0-9a-f]{12}\.js$/, (r) => r.abort());
+  const refused = page.waitForEvent('requestfailed', (r) => /\/ui\/assets\/tooltip\.[0-9a-f]{12}\.js$/.test(r.url()));
+  await showChart(page);
+  await refused;
+  const fig = chartPanel(page).locator('figure.chart');
+  await expect(fig.locator('.chart-caption')).toHaveText('Calls per 30 min');
+  await expect(plot(page)).toHaveCount(1);
+  await expect(fig.locator('.has-tip')).toHaveCount(0);
 });
