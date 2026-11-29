@@ -193,8 +193,19 @@ async fn e5_a_subscription_held_with_the_old_secret_follows_the_rotation() {
             "leaked: the old secret's subscription lived on",
         ),
     ];
+    // Stored with no credential kind (rows from before it was recorded) and
+    // stored as an API key: both forms take the holder check.
+    let mut as_api_key = sub.clone();
+    as_api_key.credential_kind = Some(crate::security::audit::CredentialKind::ApiKey);
     for (live, at, verdict, failure) in cases {
         let _clock = crate::clock::test_clock::at_secs(at);
-        assert_eq!(live.admission(&sub, Some("x")).await, verdict, "{failure}");
+        for held in [&sub, &as_api_key] {
+            let kind = held.credential_kind;
+            assert_eq!(
+                live.admission(held, Some("x")).await,
+                verdict,
+                "{failure} ({kind:?})"
+            );
+        }
     }
 }
