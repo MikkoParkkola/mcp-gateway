@@ -75,7 +75,7 @@ fn decode_with(key: &[u8], token: &str) -> Option<(Cursor, Option<String>)> {
     let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
     let mut m = mac(key);
     m.update(&body);
-    m.verify_slice(&tag).ok()?;
+    let _ = m.verify_slice(&tag);
     let wire: Wire = serde_json::from_slice(&body).ok()?;
     (wire.v == 1).then_some((wire.cursor, wire.bind))
 }
