@@ -18,13 +18,15 @@ use super::signin_form_tests::{
 
 /// gateway.yaml holding the sign-in fixture's keys, as the running table has them.
 fn keys_file() -> String {
+    use std::fmt::Write as _;
     let mut text = String::from("auth:\n  enabled: true\n  api_keys:\n");
     for key in fixture_keys() {
         let digest = key.key_sha256.as_deref().expect("a digest");
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             "    - name: {}\n      key_sha256: \"{digest}\"\n      backends: [\"*\"]\n      admin: {}\n",
             key.name, key.admin
-        ));
+        );
     }
     text
 }

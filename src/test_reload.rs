@@ -10,7 +10,7 @@ use crate::config_reload::ReloadContext;
 
 /// A reload context over `state`'s live config, reading `path`.
 pub(crate) fn reloader(
-    state: &Arc<crate::gateway::router::AppState>,
+    state: &Arc<crate::gateway::test_helpers::AppState>,
     path: &std::path::Path,
 ) -> ReloadContext {
     ReloadContext::new(
