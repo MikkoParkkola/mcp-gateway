@@ -6,13 +6,20 @@
 use super::super::tree_end;
 use super::StopDeadline;
 
+/// Test-only: one pass of a return, as its lists by name with raw pids.
+#[cfg(all(test, unix))]
+pub(crate) type PassLists = Vec<(&'static str, Vec<i32>)>;
+
 impl StopDeadline {
-    /// Publish a handover's ending; `true` when the stop's return has begun.
+    /// Publish a handover's ending, and learn how far the stop's return has got.
     #[cfg(unix)]
     pub(in crate::transport::stdio) fn publish(
         &self,
         pid: rustix::process::Pid,
-    ) -> (std::sync::Arc<std::sync::Mutex<tree_end::TreeEnd>>, bool) {
+    ) -> (
+        std::sync::Arc<std::sync::Mutex<tree_end::TreeEnd>>,
+        tree_end::Admission,
+    ) {
         self.published.lock().publish(pid)
     }
 
@@ -60,11 +67,17 @@ impl StopDeadline {
         self.published.lock().is_returning()
     }
 
+    /// Test-only: the key the return's own seam is armed by.
+    #[cfg(all(test, unix))]
+    pub(crate) fn seam_key_for_test(&self) -> usize {
+        tree_end::seam::key_of(&self.published)
+    }
+
     /// Test-only: the last return's two passes, K's and then the final one's,
     /// each as its lists by name with raw pids, so a row can tell which pass
     /// sent a kill.
     #[cfg(all(test, unix))]
-    pub(crate) fn last_return_for_test(&self) -> Option<[Vec<(&'static str, Vec<i32>)>; 2]> {
+    pub(crate) fn last_return_for_test(&self) -> Option<[PassLists; 2]> {
         self.last_report.lock().as_ref().map(|passes| {
             passes.each_ref().map(|pass| {
                 pass.fields()

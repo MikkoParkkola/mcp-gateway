@@ -11,23 +11,33 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::reaper::StopDeadline;
-use super::super::tree_end::{EndState, TreeEnd};
+use super::super::tree_end::{Admission, EndState, TreeEnd};
 use super::{ChildTree, Ending, native_child};
 
 impl ChildTree {
     /// A handover's first action, before any snapshot: publish this tree's
-    /// ending under `deadline`, once. If the stop's return has begun, the tree
-    /// is killed on its own first step, before its sweep.
+    /// ending under `deadline`, once. Once the stop's return has read the list,
+    /// the tree is killed on its own first step, before its sweep; once it has
+    /// taken its final copy, nothing will look again, so the gated kill goes
+    /// out here, on the handing thread, before any other work.
     pub(in crate::transport::stdio) fn publish_to(&mut self, deadline: &Arc<StopDeadline>) {
         let (Some(pid), None) = (self.pid, self.end.as_ref()) else {
             return;
         };
-        let (end, returning) = deadline.publish(pid);
+        let (end, admission) = deadline.publish(pid);
         self.end = Some(end);
         self.published_by = Some(Arc::clone(deadline));
-        if returning {
-            self.kill_first = true;
-            self.ending = Ending::Now;
+        match admission {
+            Admission::Open => {}
+            Admission::Finalized => {
+                self.kill_first = true;
+                self.ending = Ending::Now;
+            }
+            Admission::Closed => {
+                self.kill_first = true;
+                self.ending = Ending::Now;
+                self.start_kill();
+            }
         }
     }
 

@@ -148,10 +148,10 @@ fn parked_in_flight(
 }
 
 /// R-inflight, released side: a handover still in flight holds the return's
-/// wait until it lands, here released well before the last call, so the return
-/// comes after the release. Its tree cannot be reaped before it lands, so the
-/// wait for the reaps holds the return here too: this side pins the order, and
-/// its mutant is a return that waits for nothing. Sabotage: no wait -> red.
+/// wait until it lands; released once the return's kill has read the list, the
+/// return comes after the release. Its tree cannot be reaped before it lands, so
+/// the wait for the reaps holds the return here too: this side pins the order,
+/// and its mutant is a return that waits for nothing. Sabotage: no wait -> red.
 #[tokio::test]
 async fn r_inflight_the_return_waits_for_a_handover_in_flight() {
     let (_w, t) = started(STAYS, None).await;
@@ -166,7 +166,7 @@ async fn r_inflight_the_return_waits_for_a_handover_in_flight() {
             std::time::Instant::now()
         },
         async {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            kill_has_read(&deadline).await;
             *released_at.lock().expect("lock") = Some(std::time::Instant::now());
             park.release();
         }
@@ -304,20 +304,34 @@ async fn r_handover_race_published_after_the_read_and_parked_the_final_pass_kill
     signal_log::arm(pid);
     let before = seam::arm(At::BeforePublish, pid);
     let inside = seam::arm(At::InSnapshot, pid);
+    let final_copy = seam::arm_keyed(At::BeforeFinalCopy, deadline.seam_key_for_test());
     let handing = handing_over(&t);
     assert!(
         before.wait_reached(),
         "premise: the handover parked before it published"
     );
     let stop = tokio::time::Instant::now() + Duration::from_secs(2);
-    let ((), ()) = tokio::join!(deadline.end_at_return(stop), async {
-        kill_has_read(&deadline).await;
-        before.release();
-        assert!(
-            inside.wait_reached(),
-            "premise: it published, then parked in its snapshot"
-        );
+    // The return parks on a blocking wait, so it runs on its own thread.
+    let returning = Arc::clone(&deadline);
+    let stopping = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(returning.end_at_return(stop));
     });
+    kill_has_read(&deadline).await;
+    before.release();
+    assert!(
+        inside.wait_reached(),
+        "premise: it published, then parked in its snapshot"
+    );
+    assert!(
+        final_copy.wait_reached(),
+        "premise: the return reached its final copy"
+    );
+    final_copy.release();
+    stopping.join().expect("the stopping thread");
     let raw = pid.as_raw_nonzero().get();
     assert!(
         listed(&deadline, 0, "signalled").is_empty(),
@@ -334,6 +348,44 @@ async fn r_handover_race_published_after_the_read_and_parked_the_final_pass_kill
     );
     inside.release();
     handing.join().expect("the handing thread");
+}
+
+/// D2''''.1, admission closes with the final copy: once the return has taken
+/// it, nothing looks at the list again, so a handover published after it kills
+/// at once, on the handing thread, before any other work. Parked in its
+/// snapshot (its next work), it already has the kill on record, sent by the
+/// handover, not the return. Sabotage: a closed list treated like one the
+/// return only read (kill on the first step) -> no kill while parked -> red.
+#[tokio::test]
+async fn r_admission_closed_a_handover_after_the_final_copy_kills_before_its_snapshot() {
+    let (_w, t) = started(STAYS, None).await;
+    let deadline = joined(&t);
+    let pid = leader(&t).await;
+    signal_log::arm(pid);
+    // Nothing published: the return reads, copies and closes at once.
+    deadline
+        .end_at_return(tokio::time::Instant::now() + Duration::from_secs(1))
+        .await;
+    let inside = seam::arm(At::InSnapshot, pid);
+    let handing = handing_over(&t);
+    assert!(
+        inside.wait_reached(),
+        "premise: the handover published, then parked in its snapshot"
+    );
+    let sent = signal_log::take(pid);
+    let killed = sent
+        .iter()
+        .any(|s| matches!(s, signal_log::Sent::Kill | signal_log::Sent::KillGone));
+    inside.release();
+    handing.join().expect("the handing thread");
+    assert!(
+        killed,
+        "a handover published after the final copy was not killed before its snapshot: {sent:?}"
+    );
+    assert!(
+        !signal_log::killed_by_return(pid),
+        "the return sent the kill, not the handover"
+    );
 }
 
 /// R-K-hurried, the real half: a tree that ignores SIGTERM had it `gap` before

@@ -250,21 +250,32 @@ struct Entry {
     in_flight: bool,
 }
 
+/// How far the stop's return has got, as a handover sees it when it publishes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Admission {
+    /// No return yet: the handover goes on as planned.
+    #[default]
+    Open,
+    /// K has read the list: the handover is killed on its own first step, before its sweep.
+    Finalized,
+    /// The final pass has taken its copy: nothing will look at the list again, so the handover kills at once,
+    /// on the handing thread, before any other work.
+    Closed,
+}
+
 /// Every tree handed over under one stop deadline, and how far the stop's return has got. Held only to push an
 /// entry, read the flags or copy the list: no snapshot, probe or signal runs under it.
 #[derive(Debug, Default)]
 pub(super) struct Published {
     entries: Vec<Entry>,
-    /// K has read the list, or the final pass has taken its copy: a handover published from now on is killed on
-    /// its own first step.
-    returning: bool,
+    admission: Admission,
 }
 
 impl Published {
-    /// A handover's first action: publish its tree's ending, before any snapshot. `true` when the stop's return
-    /// has begun, so the handover kills at once, on its own first step. Entries whose tree is gone (only this list
-    /// still holds their ending) are dropped here, so the list stays as long as the live handovers.
-    pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, bool) {
+    /// A handover's first action: publish its tree's ending, before any snapshot, and learn how far the stop's
+    /// return has got. Entries whose tree is gone (only this list still holds their ending) are dropped here, so
+    /// the list stays as long as the live handovers.
+    pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, Admission) {
         self.entries
             .retain(|entry| entry.in_flight || Arc::strong_count(&entry.end) > 1);
         let end = Arc::new(Mutex::new(TreeEnd::new(pid)));
@@ -273,7 +284,7 @@ impl Published {
             end: Arc::clone(&end),
             in_flight: true,
         });
-        (end, self.returning)
+        (end, self.admission)
     }
 
     /// The handover of `end` has run its first step.
@@ -285,16 +296,16 @@ impl Published {
         }
     }
 
-    /// Mark the return begun and copy the list, in one hold.
-    fn begin_return(&mut self) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
-        self.returning = true;
+    /// Move admission on to `to` and copy the list, in one hold.
+    fn take_copy(&mut self, to: Admission) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
+        self.admission = to;
         self.copy()
     }
 
     /// Test-only: whether K has read the list.
     #[cfg(test)]
     pub(super) fn is_returning(&self) -> bool {
-        self.returning
+        self.admission != Admission::Open
     }
 
     /// The list as it stands.
@@ -424,16 +435,24 @@ pub(super) async fn end_at_return(
     let last_call = deadline
         .checked_sub(super::reaper::MIN_PHASE)
         .unwrap_or(deadline);
-    let first = published.lock().begin_return();
+    let first = published.lock().take_copy(Admission::Finalized);
     let k_pass = kill_published(&first, &HostPorts, last_call.into_std());
     wait_until(last_call, || {
         let published = published.lock();
         published.in_flight().is_empty() && all_reaped(&published.copy())
     })
     .await;
+    // A row may park the return right before its final copy.
+    #[cfg(test)]
+    seam::here_keyed(seam::At::BeforeFinalCopy, seam::key_of(published));
+    // Admission closes with the final copy: a handover publishing after it
+    // kills at once, so none is left between the two.
     let (last, in_flight) = {
         let mut published = published.lock();
-        (published.begin_return(), published.in_flight())
+        (
+            published.take_copy(Admission::Closed),
+            published.in_flight(),
+        )
     };
     let mut last_pass = kill_published(&last, &HostPorts, deadline.into_std());
     last_pass.in_flight = in_flight;
@@ -517,6 +536,8 @@ pub(crate) mod seam {
         BeforeReap,
         /// The first kill, holding the ending's lock, after its check and before its send.
         StartKillBeforeSend,
+        /// The stop's return, right before its final copy of the list (keyed by that list, not a pid).
+        BeforeFinalCopy,
     }
 
     /// One armed place: reached by the parked thread, released by the row.
@@ -530,32 +551,50 @@ pub(crate) mod seam {
     #[derive(Debug)]
     pub(crate) struct Armed(Arc<Gate>);
 
-    static ARMED: Mutex<Vec<(At, i32, Arc<Gate>)>> = Mutex::new(Vec::new());
+    static ARMED: Mutex<Vec<(At, usize, Arc<Gate>)>> = Mutex::new(Vec::new());
 
     /// The longest any parked thread or waiting row waits: only a hang reaches it.
     const HANG: Duration = Duration::from_secs(60);
 
+    /// The key a place is armed by for a leader pid.
+    fn pid_key(pid: rustix::process::Pid) -> usize {
+        usize::try_from(pid.as_raw_nonzero().get()).unwrap_or(usize::MAX)
+    }
+
+    /// The key a return's own place is armed by: its published list's address.
+    pub(crate) fn key_of<T>(published: &T) -> usize {
+        std::ptr::from_ref(published) as usize
+    }
+
     /// Arm `at` for the leader `pid`: the next thread to reach it there parks.
     pub(crate) fn arm(at: At, pid: rustix::process::Pid) -> Armed {
+        arm_keyed(at, pid_key(pid))
+    }
+
+    /// Arm `at` under `key`.
+    pub(crate) fn arm_keyed(at: At, key: usize) -> Armed {
         let gate = Arc::new(Gate::default());
-        ARMED.lock().unwrap_or_else(PoisonError::into_inner).push((
-            at,
-            pid.as_raw_nonzero().get(),
-            Arc::clone(&gate),
-        ));
+        ARMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((at, key, Arc::clone(&gate)));
         Armed(gate)
     }
 
     /// Park here if a row armed `at` for `pid`: once, until released.
     pub(crate) fn here(at: At, pid: Option<rustix::process::Pid>) {
-        let Some(pid) = pid else {
-            return;
-        };
+        if let Some(pid) = pid {
+            here_keyed(at, pid_key(pid));
+        }
+    }
+
+    /// Park here if a row armed `at` under `key`: once, until released.
+    pub(crate) fn here_keyed(at: At, key: usize) {
         let gate = {
             let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(index) = armed
                 .iter()
-                .position(|(place, raw, _)| *place == at && *raw == pid.as_raw_nonzero().get())
+                .position(|(place, armed_key, _)| *place == at && *armed_key == key)
             else {
                 return;
             };
