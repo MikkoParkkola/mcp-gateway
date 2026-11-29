@@ -159,6 +159,7 @@ pub(super) fn collect(
             c.answer_integrity_unattributed = j.unattributed();
             c.delivery_beyond_window = j.delivery_beyond_window;
         }
+        *joiner.borrow_mut() = Joiner::new(check);
         restarted_mid_read(cursor.as_ref(), &page)?;
         scanned += page.bytes_examined;
         c.unreadable += page.unreadable.len();
