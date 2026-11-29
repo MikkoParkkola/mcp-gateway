@@ -29,18 +29,16 @@ impl ProcessSource for Silent {
 
 /// The radar's asset names with one `ownership`, from one control-plane body.
 /// Filtered by ownership, so finds from the runner's own environment
-/// (MCP_SERVER_*_URL) cannot change the answer.
+/// (MCP_SERVER_*_URL) cannot change the answer. A body with no asset array
+/// fails here, so a missing list is never read as "no process find".
 fn names_owned_by(body: &Value, ownership: &str) -> Vec<String> {
     body["shadow_radar"]["control_plane_assets"]
         .as_array()
-        .map(|assets| {
-            assets
-                .iter()
-                .filter(|asset| asset["ownership"] == ownership)
-                .filter_map(|asset| asset["display_name"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+        .unwrap_or_else(|| panic!("no control_plane_assets array: {body}"))
+        .iter()
+        .filter(|asset| asset["ownership"] == ownership)
+        .filter_map(|asset| asset["display_name"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The state with a client source over `c-alpha` and a silent process scan.
