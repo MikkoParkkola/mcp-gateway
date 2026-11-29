@@ -697,6 +697,16 @@ fn doctor_reads_a_default_written_in_short_form_as_default() {
     }
 }
 
+/// Each presence key is read through the feature's type on its own, so an
+/// unreadable sibling field cannot make a key at its default count as
+/// configured.
+#[test]
+fn doctor_reads_each_presence_key_on_its_own() {
+    let text =
+        "events:\n  enabled: false\n  store_dir: \"~/.mcp-gateway/events\"\n  max_outbox: bad\n";
+    assert_eq!(switched_off_line(text), None, "{text}");
+}
+
 #[test]
 fn doctor_is_silent_after_a_rewrite_of_an_unconfigured_file() {
     use crate::config_persistence::{CommentLoss, edit_config};
