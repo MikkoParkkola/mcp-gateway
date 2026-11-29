@@ -392,7 +392,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `backends.<name>.oauth.callback_port` | KEEP | — | providers that pin an exact redirect URI (Slack, Figma) need it | - | src/config/backend_config.rs:164 |
 | `backends.<name>.oauth.client_id` | KEEP | — | how a user declares a backend and its credentials | - | src/config/backend_config.rs:147 |
 | `backends.<name>.oauth.client_secret` | KEEP | — | how a user declares a backend and its credentials | - | src/config/backend_config.rs:151 |
-| `backends.<name>.oauth.enabled` | AUTO | `true` | on when the backend has an oauth block; an explicit value wins | hidden key | src/config/backend_config.rs:155 |
+| `backends.<name>.oauth.enabled` | AUTO | `true` | on when the backend has an oauth block; an explicit value wins | hidden key; see upgrading.d/9642.md | src/config/backend_config.rs:155 |
 | `backends.<name>.oauth.scopes` | KEEP | — | how a user declares a backend and its credentials | - | src/config/backend_config.rs:144 |
 | `backends.<name>.oauth.shared_account` | KEEP | — | how a user declares a backend and its credentials | - | src/config/backend_config.rs:183 |
 | `backends.<name>.oauth.token_refresh_buffer_secs` | AUTO | `300` | unset: refresh at max(300 s, 10 % of the token lifetime) before expiry, today's 300 s as the floor | shipped: unset derives max(300 s, 10 % of the token lifetime); a set value is still read and bounded; hidden from the reference, `init` and examples; `doctor` lists it when set (src/oauth/client/tests.rs `an_unset_buffer_derives_from_the_token_lifetime`); see upgrading.d/8044-4.md | src/config/backend_config.rs:172 |
@@ -437,7 +437,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `code_mode.enabled` | KEEP | `type default` | opt-in tool surfaces (CODE_MODE.md) | - | src/config/features/code_mode.rs:24 |
 | `control_plane` | KEEP | `type default` | governance roles and SIEM export (control_plane.md) | - | src/config/mod.rs:141 |
 | `control_plane.export` | KEEP | `type default` | governance roles and SIEM export (control_plane.md) | - | src/control_plane/role_mapping.rs:32 |
-| `control_plane.export.enabled` | AUTO | follows `sink_path` | on when a sink_path is configured; an explicit value wins | hidden key | src/control_plane/export.rs:351 |
+| `control_plane.export.enabled` | AUTO | follows `sink_path` | on when a sink_path is configured; an explicit value wins | hidden key; see upgrading.d/9642.md | src/control_plane/export.rs:351 |
 | `control_plane.export.max_batch` | INTERNAL | `LogExporter::DEFAULT_MAX_BATCH` | exporter cadence; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/control_plane/export.rs:364 |
 | `control_plane.export.poll_interval_secs` | INTERNAL | `15` | exporter cadence; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/control_plane/export.rs:362 |
 | `control_plane.export.sink_path` | KEEP | `"~/.mcp-gateway/export/siem.ndjson".to_string()` | governance roles and SIEM export (control_plane.md) | - | src/control_plane/export.rs:359 |
@@ -460,7 +460,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `cost_governance.budgets.per_tool` | KEEP | `type default` | budgets and per-tool prices are operator inputs | - | src/cost_accounting/config.rs:91 |
 | `cost_governance.currency` | REMOVE | — | informational only; every value is stored as USD | refused at load (`cost_governance.currency` was removed in 4.0); `upgrade` deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see upgrading.d/8044-2.md | src/config/strict_keys.rs:61 |
 | `cost_governance.default_cost` | KEEP | `0.0` | budgets and per-tool prices are operator inputs | - | src/cost_accounting/config.rs:37 |
-| `cost_governance.enabled` | AUTO | follows `budgets`, `tool_costs` | on when budgets or tool costs are configured; an explicit value wins | hidden key | src/cost_accounting/config.rs:23 |
+| `cost_governance.enabled` | AUTO | follows `budgets`, `tool_costs` | on when budgets or tool costs are configured; an explicit value wins | hidden key; see upgrading.d/9642.md | src/cost_accounting/config.rs:23 |
 | `cost_governance.tool_costs` | KEEP | `HashMap::new()` | budgets and per-tool prices are operator inputs | - | src/cost_accounting/config.rs:34 |
 | `default_routing_profile` | KEEP | `"default".to_string()` | per-session tool scoping | - | src/config/mod.rs:123 |
 | `env_files` | KEEP | `type default` | loads secrets from files the user owns | - | src/config/mod.rs:91 |
@@ -484,7 +484,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `events.dead_letter_max_records` | INTERNAL | `10_000` | delivery, retry, TTL and capacity limits; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/events.rs:160 |
 | `events.dead_letter_retention` | KEEP | `Duration::from_secs(7 * 24 * 3600)` | record-retention policy, like audit rotation | - | src/config/features/events.rs:158 |
 | `events.default_ttl` | INTERNAL | `Duration::from_secs(3600)` | delivery, retry, TTL and capacity limits; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/events.rs:119 |
-| `events.enabled` | AUTO | follows `store_dir`, `sources` | on when a store or sources are configured; an explicit value wins | hidden key | src/config/features/events.rs:110 |
+| `events.enabled` | AUTO | follows `store_dir`, `sources` | on when a store or sources are configured; an explicit value wins | hidden key; see upgrading.d/9642.md | src/config/features/events.rs:110 |
 | `events.max_in_flight` | INTERNAL | `32` | delivery, retry, TTL and capacity limits; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/events.rs:135 |
 | `events.max_outbox` | INTERNAL | `50_000` | delivery, retry, TTL and capacity limits; fixed defaults | hidden key: a set value is still read and validated, so nothing an operator set stops applying; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/events.rs:137 |
 | `events.max_outbox_per_subscription` | INTERNAL | `1000` | security or abuse bound; an operator who set it relies on it | hidden key: still read and validated, so enforcement is unchanged; left out of the reference, `init` and examples; `doctor` lists it when set | src/config/features/events.rs:139 |
@@ -605,7 +605,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mtls.server_key` | KEEP | `type default` | transport and token identity for team deployments (MULTI_USER.md) | - | src/mtls/config.rs:51 |
 | `playbooks` | KEEP | `type default` | opt-in tool surfaces (CODE_MODE.md) | - | src/config/mod.rs:113 |
 | `playbooks.directories` | KEEP | `vec!["playbooks".to_string()]` | opt-in tool surfaces (CODE_MODE.md) | - | src/config/features/playbooks.rs:23 |
-| `playbooks.enabled` | AUTO | follows the section | on when a playbooks section is present; an explicit value wins | hidden key | src/config/features/playbooks.rs:17 |
+| `playbooks.enabled` | AUTO | follows the section | on when a playbooks section is present; an explicit value wins | hidden key; see upgrading.d/9642.md | src/config/features/playbooks.rs:17 |
 | `routing_profiles` | KEEP | `type default` | per-session tool scoping | - | src/config/mod.rs:120 |
 | `routing_profiles.<name>.allow_backends` | KEEP | `type default` | per-session tool scoping | - | src/routing_profile/mod.rs:58 |
 | `routing_profiles.<name>.allow_tools` | KEEP | `type default` | per-session tool scoping | - | src/routing_profile/mod.rs:68 |

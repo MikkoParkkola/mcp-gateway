@@ -202,6 +202,9 @@ pub(super) fn pending_restart_fields(running: &Config, wanted: &Config) -> Vec<&
     pending
 }
 
+/// One section's comparable view, for the sections compared beside their switch.
+type SectionView = fn(&Config) -> String;
+
 /// Every tracked section, paired with whether the file differs from the running
 /// process. Live-applied sections are excluded by name, and that list is short
 /// enough to check: `backends` is applied by the reload itself,
@@ -270,7 +273,6 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
     }
     // Presence alone can turn playbooks or events on while every serialised
     // field stays equal, so each is compared beside its switch.
-    type SectionView = fn(&Config) -> String;
     let switched: [(&str, SectionView); 2] = [
         ("playbooks", |c| {
             canonical_json(&(c.playbooks.is_enabled(), &c.playbooks))
