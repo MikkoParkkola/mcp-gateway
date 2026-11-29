@@ -1035,7 +1035,8 @@ test.describe('LE list screen', () => {
   });
 
   // Register 2478: where the rows below start. A draw brought the list end into view while the trailing
-  // refresh is out, so the list waits for it; the page is scrolled to the list end.
+  // refresh is out, so the list waits for it. Nobody scrolls the end in: the page rests mid-list (row 30) and a
+  // shorter refresh answer brings the end into view by layout, so the wait is a draw's (a scroll would read on).
   const drawMadeWait = async (screen, stream) => {
     const endInView = () => screen.endInView();
     await (await screen.request(0, 'LE5 back: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
@@ -1063,7 +1064,7 @@ test.describe('LE list screen', () => {
     await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
     // The list hears of the exit only when its observer reports it; scrolling back sooner would test nothing.
     // Only a report after this scroll counts: an older "left view" could stand in for it.
-    await expect.poll(async () => (await observed.since(before)).includes(false), { message: 'LE5 back: the observer reported this exit' }).toBe(true);
+    await expect.poll(() => observed.since(before), { message: 'LE5 back: the observer reported this exit' }).toContain(false);
     // Back to the bottom by a scroll the page makes itself, measured in the same turn: once the list reads on, its
     // "Reading more" line moves the end below the window again, so a later look would miss the scroll.
     const back = await page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return window.__endInView(); });
@@ -1139,6 +1140,8 @@ test.describe('LE list screen', () => {
     // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
     await stream.send(activityFrame(callRow('a.live3')));
     await screen.quiet(3, 'LE5 replay re-arm: the re-armed wait holds while the reports are held');
+    // A re-arm drains nothing: both reports are still queued for the release.
+    expect(await observed.held(), 'LE5 replay re-arm: the re-arm kept the held reports').toEqual([false, true]);
     await observed.release();
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay re-arm: page 2 once the scroll is delivered');
     await screen.aborted(second, 'LE5 replay re-arm: the trailing refresh');
