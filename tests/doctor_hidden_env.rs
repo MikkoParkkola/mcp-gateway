@@ -13,12 +13,12 @@ use serde_json::Value;
 
 const SENTINEL: &str = "sentinel-hidden-variable-value";
 
-/// What `doctor --config <a plain config> <extra>` prints to stdout and stderr
+/// What `doctor --config <a file holding config> <extra>` prints to stdout and stderr
 /// with `MCP_GATEWAY_KIND_KEEP` set to the sentinel.
-fn doctor(extra: &[&str]) -> (String, String) {
+fn doctor_on(config: &str, extra: &[&str]) -> (String, String) {
     let home = tempfile::tempdir().expect("a scratch home");
     let path = home.path().join("gateway.yaml");
-    mcp_gateway::gateway::test_helpers::write_owner_only(&path, "server:\n  port: 18420\n")
+    mcp_gateway::gateway::test_helpers::write_owner_only(&path, config)
         .expect("the config writes owner-only");
     let output = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
         .arg("doctor")
@@ -32,6 +32,26 @@ fn doctor(extra: &[&str]) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+/// The same with a plain config that loads.
+fn doctor(extra: &[&str]) -> (String, String) {
+    doctor_on("server:\n  port: 18420\n", extra)
+}
+
+/// A config the loader refuses (a key it does not read) still gets the row:
+/// the variables may be why the host is being diagnosed.
+#[test]
+fn doctor_names_a_hidden_variable_when_the_config_does_not_load() {
+    let (stdout, _) = doctor_on("no_such_section: 1\n", &["--format", "json"]);
+    let report: Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("JSON ({e}): {stdout}"));
+    let checks = report["checks"].to_string();
+    assert!(
+        checks.contains("Advanced settings") && checks.contains("MCP_GATEWAY_KIND_KEEP"),
+        "no hidden-variable row beside the failed load: {checks}"
+    );
+    assert!(!stdout.contains(SENTINEL), "the value is printed: {stdout}");
 }
 
 #[test]

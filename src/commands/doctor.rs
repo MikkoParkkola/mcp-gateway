@@ -218,16 +218,16 @@ pub async fn run_doctor_command(
         };
         results.push(CheckResult::pass("admin-token", detail).with_category("secrets"));
     }
+    // Ahead of the load verdict, so a host whose file does not load (or has
+    // none) still learns which hidden variables it has, by name only.
+    let env_names = hidden_keys::gateway_variable_names();
+    let path = resolve_config_path(config_path);
+    results.extend(hidden_keys::check_hidden(path.as_deref(), &env_names));
     // The report is the answer; a config that does not load is one of its failed checks.
     let Some(config) = config else {
         print_results(&results, format);
         return super::verdict(1);
     };
-    // Names only: the values are dropped where the names are collected.
-    let env_names = hidden_keys::gateway_variable_names();
-    let path = resolve_config_path(config_path);
-    // Also with no config file: a host with only a hidden variable gets the row.
-    results.extend(hidden_keys::check_hidden(path.as_deref(), &env_names));
     if let Some(path) = path {
         results.push(secret_store::check_secret_store(
             &path,
