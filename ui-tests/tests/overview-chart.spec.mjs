@@ -4,7 +4,7 @@
 // The Overview's 24 h calls chart and the shared chart module it draws with.
 // Rows on the panel answer the two reads the tab already makes;
 // rows on the module import it by its hashed name and call it directly.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect, blockingViolations } from './base.mjs';
 import { overview, serve, open, series, points, T } from './overview.mjs';
@@ -347,4 +347,20 @@ test('K14 the module alone: a second series, a limit, and a day across a clock c
   expect(out.limitWords).toContain('$150');
   expect(out.svgText.trim()).toBe('');
   expect(out.aligned).toBe(true);
+});
+
+// The frame draws an (i) right after the heading, before the legend; its copy is the asset's, read from disk.
+test('K15 the chart heading carries its info tip, and the tip says what the chart counts', async ({ page }) => {
+  const ID = 'overview.status.calls-per-30-min';
+  const asset = readdirSync(SHELL_DIR).find((f) => /^tips\.[0-9a-f]{12}\.json$/.test(f));
+  const entry = JSON.parse(readFileSync(`${SHELL_DIR}${asset}`, 'utf8'))[ID];
+  expect(entry, `${ID} has copy`).toBeTruthy();
+  await showChart(page);
+  const fig = chartPanel(page).locator('figure.chart');
+  const trigger = fig.locator(`figcaption .chart-caption + .has-tip[data-tip="${ID}"]`);
+  await expect(trigger).toHaveCount(1);
+  const button = trigger.getByRole('button', { name: `About ${entry.title}`, exact: true });
+  await button.focus();
+  await expect(trigger.getByRole('tooltip')).toBeVisible();
+  await expect(button).toHaveAccessibleDescription(new RegExp(entry.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
