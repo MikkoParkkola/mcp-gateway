@@ -60,22 +60,27 @@ impl Consent {
     }
 }
 
+/// Show `question` on `prompt` and read one line of the answer from `input`. `None` = no answer.
+fn read_answer(
+    question: &str,
+    prompt: &mut impl Write,
+    input: &mut impl BufRead,
+) -> Option<String> {
+    // RED-STAGE STUB: prompt errors are ignored (the behaviour before gpt r1's F2); the green returns no answer.
+    let _ = write!(prompt, "{question} [y/N] ");
+    let _ = prompt.flush();
+    let mut line = String::new();
+    // EOF (0 bytes) and a read error both mean nobody said yes.
+    match input.read_line(&mut line) {
+        Ok(n) if n > 0 => Some(line),
+        _ => None,
+    }
+}
+
 /// Ask `question` (e.g. "Remove backend 'a'?") unless consent was given. `None` = go ahead; `Some(code)` = the
 /// command stops with that exit and has changed nothing: 7 when the person said no, 2 off a terminal.
 pub(crate) fn confirm(question: &str, consent: Consent) -> Option<ExitCode> {
-    let read_line = || {
-        let mut stderr = io::stderr().lock();
-        // A question that could not be shown gets no answer: nobody saw it, so nobody said yes.
-        if write!(stderr, "{question} [y/N] ").is_err() || stderr.flush().is_err() {
-            return None;
-        }
-        let mut line = String::new();
-        // EOF (0 bytes) and a read error both mean nobody said yes.
-        match io::stdin().lock().read_line(&mut line) {
-            Ok(n) if n > 0 => Some(line),
-            _ => None,
-        }
-    };
+    let read_line = || read_answer(question, &mut io::stderr().lock(), &mut io::stdin().lock());
     match decide(
         consent == Consent::Given,
         io::stdin().is_terminal(),
@@ -103,8 +108,59 @@ pub(crate) fn refuse_off_terminal(question: &str) -> ExitCode {
 #[cfg(tp2)]
 #[cfg(test)]
 mod tests {
-    use super::{Answer, decide};
+    use super::{Answer, decide, read_answer};
     use std::cell::Cell;
+    use std::io::{self, Cursor, Write};
+
+    /// A prompt that refuses writes (`write`) or only flushes (`flush`).
+    struct Broken {
+        on_write: bool,
+    }
+
+    impl Write for Broken {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.on_write {
+                Err(io::Error::other("write refused"))
+            } else {
+                Ok(buf.len())
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if self.on_write {
+                Ok(())
+            } else {
+                Err(io::Error::other("flush refused"))
+            }
+        }
+    }
+
+    /// T2c: a question that could not be written, or not flushed, gets no answer, and the input is never read (gpt
+    /// r1 F2); a prompt that works shows the question and returns the typed line.
+    #[test]
+    fn t2c_a_question_nobody_saw_gets_no_answer() {
+        for on_write in [true, false] {
+            let mut input = Cursor::new(&b"y\n"[..]);
+            let answer = read_answer("Remove backend 'a'?", &mut Broken { on_write }, &mut input);
+            assert_eq!(
+                answer,
+                None,
+                "failing {}: no answer",
+                if on_write { "write" } else { "flush" }
+            );
+            assert_eq!(
+                input.position(),
+                0,
+                "the input is not read after a failed prompt"
+            );
+        }
+        let mut shown = Vec::new();
+        let mut input = Cursor::new(&b"y\n"[..]);
+        assert_eq!(
+            read_answer("Remove backend 'a'?", &mut shown, &mut input),
+            Some("y\n".to_owned())
+        );
+        assert_eq!(shown, b"Remove backend 'a'? [y/N] ");
+    }
 
     /// T2b: every (consent, terminal, input) case gives its literal answer, and the reader is called only when
     /// someone can be asked.
