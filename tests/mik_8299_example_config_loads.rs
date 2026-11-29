@@ -381,10 +381,10 @@ fn every_shipped_example_config_loads() {
 
 /// The two sections `gateway.example.yaml` dropped when its feature switches became automatic: byte for byte as they stood, each only spelling its
 /// feature's default off. Only a build with the cost-governance feature knows that section's key.
-const DROPPED_PLAYBOOKS: &str = include_str!("fixtures/mik_9642_dropped_sections/playbooks.txt");
+const DROPPED_PLAYBOOKS: &str = include_str!("fixtures/example_dropped_default_sections/playbooks.txt");
 #[cfg(feature = "cost-governance")]
 const DROPPED_COST_GOVERNANCE: &str =
-    include_str!("fixtures/mik_9642_dropped_sections/cost_governance.txt");
+    include_str!("fixtures/example_dropped_default_sections/cost_governance.txt");
 
 fn root_example() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("gateway.example.yaml"))
