@@ -662,6 +662,56 @@ const countDelivered = (page) => page.addInitScript(() => {
   addEventListener('gateway-activity', () => { window.__seen.activity += 1; });
   addEventListener('gateway-reset', () => { window.__seen.reset += 1; });
 });
+/**
+ * Hold the page's IntersectionObserver deliveries until the row lets them go, so a row can
+ * replay a late delivery (register 2478). Test-only: it wraps the browser's observer before the
+ * shell loads; the records stay the browser's own. takeRecords() also drains the held ones,
+ * as the real call drains what the browser has queued. Add before open; returns its controls.
+ */
+const holdableObserver = async (page) => {
+  await page.addInitScript(() => {
+    const Real = window.IntersectionObserver;
+    const all = [];
+    let holding = false;
+    window.IntersectionObserver = class {
+      constructor(callback, options) {
+        this.held = [];
+        this.callback = callback;
+        this.real = new Real((records) => {
+          if (holding) this.held.push(...records);
+          else callback(records, this);
+        }, options);
+        all.push(this);
+      }
+      observe(target) { this.real.observe(target); }
+      unobserve(target) { this.real.unobserve(target); }
+      disconnect() { this.held = []; this.real.disconnect(); }
+      takeRecords() {
+        const records = [...this.held, ...this.real.takeRecords()];
+        this.held = [];
+        return records;
+      }
+    };
+    window.__observed = {
+      hold() { holding = true; },
+      /** What is held, oldest first: true for "came into view", false for "left view". */
+      held() { return all.flatMap((o) => o.held.map((r) => r.isIntersecting)); },
+      release() {
+        holding = false;
+        for (const o of all) {
+          const records = o.held;
+          o.held = [];
+          if (records.length) o.callback(records, o);
+        }
+      },
+    };
+  });
+  return {
+    hold: () => page.evaluate(() => window.__observed.hold()),
+    held: () => page.evaluate(() => window.__observed.held()),
+    release: () => page.evaluate(() => window.__observed.release()),
+  };
+};
 /** Filters an Activity address can carry; the list query names the caller where the address says `key`. */
 const FILTERS = { outcome: 'failed', server: 'mail', caller: 'build-bot', q: 'invoice' };
 /** The Activity address that opens with `filters` set. */
@@ -969,13 +1019,13 @@ test.describe('LE list screen', () => {
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 shorten: then page 2');
   });
 
-  // Register 2478: the wait a draw set ends when the end leaves view, so scrolling back reads on.
-  test('LE5 after a draw-made wait, scrolling away and back to the end reads on at once', async ({ page, request }, testInfo) => {
-    const { screen, stream } = await screenFor(page, request, testInfo);
-    await screen.open(stream);
+  // Register 2478: where the rows below start. A draw brought the list end into view while the trailing
+  // refresh is out, so the list waits for it; the page is scrolled to the list end.
+  const drawMadeWait = async (screen, stream) => {
     const endInView = () => screen.page.evaluate(() => {
-      const box = document.querySelector('#content .activity-rows').lastElementChild.getBoundingClientRect();
-      return box.top < innerHeight && box.bottom > 0;
+      // The sentinel the list's observer watches (activity.js: the `activity-more` element after the rows).
+      const box = document.querySelector('#content .activity-more').getBoundingClientRect();
+      return box.bottom >= 0 && box.top <= innerHeight; // the module's own test (readOn)
     });
     await (await screen.request(0, 'LE5 back: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
     await screen.rows().nth(29).scrollIntoViewIfNeeded();
@@ -988,6 +1038,14 @@ test.describe('LE list screen', () => {
     const second = await screen.request(2, 'LE5 back: the trailing refresh');
     await screen.quiet(3, 'LE5 back: the draw-made wait holds');
     expect(await endInView(), 'LE5 back: premise, the end is in view by layout').toBe(true);
+    return { second, endInView };
+  };
+
+  // Register 2478: the wait a draw set ends when the end leaves view, so scrolling back reads on.
+  test('LE5 after a draw-made wait, scrolling away and back to the end reads on at once', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(endInView, { message: 'LE5 back: the end left view' }).toBe(false);
     await page.waitForTimeout(200);
@@ -997,6 +1055,77 @@ test.describe('LE list screen', () => {
     await expect.poll(endInView, { message: 'LE5 back: the end is in view again' }).toBe(true);
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 back: page 2 at once, not after the refresh');
     await screen.aborted(second, 'LE5 back: the trailing refresh');
+    const shown = await screen.texts();
+    await second.answer({ rows: rowsOf('late', 1), next_cursor: null });
+    await screen.quiet(4, 'LE5 back: after the aborted refresh answers late');
+    expect(await screen.texts(), 'LE5 back: its late answer changes no row').toEqual(shown);
+  });
+
+  // Register 2478 replays: the observer's deliveries are held, then let go, so a late report meets a newer state.
+  // Each row fails when a new wait does not drain the reports queued before it (or, the last, when a re-armed one does).
+  test('LE5 replay: an exit held from before a new draw-made wait does not end it', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(observed.held, { message: 'LE5 replay exit: the scroll\'s exit is held' }).toEqual([false]);
+    // Its draw, with the end out of view, ends the old wait; a refresh will trail the one out.
+    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.quiet(3, 'LE5 replay exit: a frame asks nothing while a refresh is out');
+    // Two rows: the end comes back by layout, and the trailing refresh begins a new wait.
+    await second.answer({ rows: rowsOf('c', 1), next_cursor: 'c2' });
+    const third = await screen.request(3, 'LE5 replay exit: the trailing refresh');
+    expect(await endInView(), 'LE5 replay exit: premise, the end is back by layout').toBe(true);
+    await expect.poll(observed.held, { message: 'LE5 replay exit: the new wait drained the exit' }).toEqual([true]);
+    await observed.release();
+    await screen.quiet(4, 'LE5 replay exit: no next page while the new wait stands');
+    await third.answer({ rows: rowsOf('d', 1), next_cursor: 'c2' });
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay exit: page 2 once it lands');
+  });
+
+  test('LE5 replay: an exit a draw made, held past the draw that brings the end back, does not end the new wait', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await stream.send(activityFrame(callRow('a.live3')));
+    // Sixty rows: the list grows past the window, so a draw takes the end out of view; nobody scrolls.
+    await second.answer({ rows: rowsOf('c', 1, 60), next_cursor: 'c2' });
+    const third = await screen.request(3, 'LE5 replay draws: the next trailing refresh');
+    await expect.poll(observed.held, { message: 'LE5 replay draws: the draw\'s exit is held' }).toEqual([false]);
+    await stream.send(activityFrame(callRow('a.live4')));
+    // Thirty-four rows again: a draw brings the end back, and the trailing refresh begins a new wait.
+    await third.answer({ rows: rowsOf('d', 1, 34), next_cursor: 'c2' });
+    const fourth = await screen.request(4, 'LE5 replay draws: the last trailing refresh');
+    await expect.poll(endInView, { message: 'LE5 replay draws: premise, the end is back by layout' }).toBe(true);
+    await expect.poll(observed.held, { message: 'LE5 replay draws: the new wait drained the exit' }).toEqual([true]);
+    await observed.release();
+    await screen.quiet(5, 'LE5 replay draws: no next page while the new wait stands');
+    await fourth.answer({ rows: rowsOf('e', 1), next_cursor: 'c2' });
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay draws: page 2 once it lands');
+  });
+
+  test('LE5 replay: a scroll out and back, delivered after a draw re-arms the wait, reads on', async ({ page, request }, testInfo) => {
+    const { screen, stream } = await screenFor(page, request, testInfo);
+    const observed = await holdableObserver(page);
+    await screen.open(stream);
+    const { second, endInView } = await drawMadeWait(screen, stream);
+    await observed.hold();
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(endInView, { message: 'LE5 replay re-arm: the end left view' }).toBe(false);
+    const { width, height } = page.viewportSize();
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 100_000);
+    await expect.poll(observed.held, { message: 'LE5 replay re-arm: the exit and the way back are held' }).toEqual([false, true]);
+    // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
+    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.quiet(3, 'LE5 replay re-arm: the re-armed wait holds while the reports are held');
+    await observed.release();
+    await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 replay re-arm: page 2 once the scroll is delivered');
+    await screen.aborted(second, 'LE5 replay re-arm: the trailing refresh');
   });
 
   // Accepted behaviour: a taller window that shows the list end reads on like a scroll does,
