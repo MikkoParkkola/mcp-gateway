@@ -563,6 +563,11 @@ pub(crate) fn env_inputs(
 
 #[cfg(tp2)]
 #[cfg(test)]
+#[path = "remove_plan_tests.rs"]
+mod remove_plan_tests;
+
+#[cfg(tp2)]
+#[cfg(test)]
 #[path = "add_remove_tests.rs"]
 mod tests;
 
