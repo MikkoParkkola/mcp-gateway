@@ -324,14 +324,12 @@ pub(crate) enum ReadFault {
 ///
 /// [`ReadFault::Io`] when a read fails, [`ReadFault::OverLimit`] past `limit`.
 pub(crate) fn read_limited(
-    reader: impl std::io::Read,
-    reported: Option<u64>,
+    mut reader: impl std::io::Read,
+    _reported: Option<u64>, // RED BASE: today's loop, unchanged; not used yet.
     limit: Option<u64>,
 ) -> std::result::Result<Vec<u8>, ReadFault> {
     use std::io::Read as _;
 
-    // RED BASE: today's loop, unchanged; `reported` is not used yet.
-    let _ = reported;
     let mut bytes = Vec::new();
     if let Some(limit) = limit {
         reader
@@ -342,7 +340,6 @@ pub(crate) fn read_limited(
             return Err(ReadFault::OverLimit(limit));
         }
     } else {
-        let mut reader = reader;
         reader.read_to_end(&mut bytes).map_err(ReadFault::Io)?;
     }
     Ok(bytes)
@@ -821,7 +818,6 @@ mod type_tests;
 #[path = "secret_file_windows_tests.rs"]
 mod windows_tests;
 
-/// The read keeps the secret in a wiping owner (rows W10 and W4d).
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "secret_file_read_tests.rs"]
