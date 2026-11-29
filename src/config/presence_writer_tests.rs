@@ -262,6 +262,28 @@ fn w13_a_read_still_loads_past_an_env_file_that_does_not_read() {
     );
 }
 
+/// W13's splice proof: the text a comment-keeping write proves its edit
+/// against decides the switches from the env files it names, so one that does
+/// not read refuses the proof as it refuses the write.
+#[test]
+fn w13_the_splice_proof_refuses_an_env_file_that_does_not_read() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let vars = scratch.path().join("vars.env");
+    write_owner_only(
+        &vars,
+        "MCP_GATEWAY_EVENTS__STORE_DIR=C:\\Users\\x\\events\n",
+    )
+    .expect("vars");
+    let text = format!("env_files:\n  - '{}'\n", quoted_path(&vars));
+    let error = Config::from_file_text(&text)
+        .expect_err("a proof decided on half the environment")
+        .to_string();
+    assert!(
+        error.contains("vars.env"),
+        "the refusal names the env file: {error}"
+    );
+}
+
 #[test]
 fn w12_a_first_write_of_a_missing_file_switches_nothing_on() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
