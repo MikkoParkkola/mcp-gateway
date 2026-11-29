@@ -88,8 +88,9 @@ Each preview is bounded. Fetching the package and running the server get 30 seco
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
 preview ends, and every package cache lives in it, so nothing persists from one preview to the
 next. Packages are fetched without install scripts and without source builds (`npm ci
---ignore-scripts`, `uv --no-build`), so a package that needs either fails its preview at the step
-that names it.
+--ignore-scripts`; the `uv` fetch is built with `--no-build`), so a package that needs either
+fails its preview at the step that names it. A `uvx` server is not previewed yet: the preview
+is refused with "uvx previews are not enabled in this build".
 
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
@@ -101,7 +102,7 @@ be added without a preview:
   the host's hardening forbids user namespaces, and the gateway does not ask to change it.
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
-- **macOS**: refused until 4.0.1, when its sandbox (a Seatbelt profile) lands.
+- **macOS**: refused until its sandbox (a Seatbelt profile) lands, planned for 4.0.1.
 - **Windows**: no sandbox in 4.0.0.
 
 #### The AppArmor step on Ubuntu

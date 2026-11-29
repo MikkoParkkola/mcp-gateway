@@ -75,6 +75,15 @@ fn r38_security_names_every_refused_host_and_limit() {
 fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
     let fragment = doc("upgrading.d/10240.md");
     assert!(fragment.contains("previews run inside the Linux sandbox"));
+    // The hosts are checked in the body's list, not the front matter's summary,
+    // so a dropped bullet fails even though the summary still names the host.
+    let start = fragment
+        .find("Refused hosts:")
+        .expect("the refused hosts list");
+    let end = fragment[start..]
+        .find("What you keep:")
+        .map_or(fragment.len(), |at| start + at);
+    let refused = &fragment[start..end];
     for host in [
         "user namespaces turned off",
         "Ubuntu 24.04 and later",
@@ -83,7 +92,7 @@ fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
         "Windows",
         "macOS",
     ] {
-        assert!(fragment.contains(host), "refused host {host:?} missing");
+        assert!(refused.contains(host), "refused host {host:?} missing");
     }
     assert!(
         fragment.contains(APPARMOR_ANCHOR),
