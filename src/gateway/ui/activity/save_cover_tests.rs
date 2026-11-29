@@ -334,6 +334,168 @@ async fn r10_an_admins_token_replayed_restricted_hands_on_no_save() {
     }
 }
 
+/// The counting window's bounds: the fixtures' saves lie inside, and the
+/// window reaches the log's oldest line.
+const FROM: &str = "2026-11-20T09:00:00+00:00";
+const TO: &str = "2026-11-20T11:00:00+00:00";
+
+/// Lines no reader makes a row of, at least `bytes` of them, so a fixture
+/// sets where a pass or a cap falls by size, never by time.
+fn padding(bytes: u64) -> Vec<Value> {
+    let each: u64 = 256 << 10;
+    let line = "p".repeat(usize::try_from(each).expect("fits"));
+    (0..bytes.div_ceil(each))
+        .map(|_| serde_json::json!({"event": "pad", "pad": line}))
+        .collect()
+}
+
+/// The counts answer for `from..=to`, scanning at most `cap` bytes, and the
+/// number of passes it read.
+async fn counted_in(logs: &Logs, from: &str, to: &str, cap: u64) -> (Value, usize) {
+    let query = super::super::counts::CountsQuery {
+        from: Some(from.to_owned()),
+        to: Some(to.to_owned()),
+        ..super::super::counts::CountsQuery::default()
+    };
+    let mut passes = 0;
+    let response = super::super::counts::count_page(logs, &Access::All, &query, cap, |_| {
+        passes += 1;
+        std::ops::ControlFlow::Continue(())
+    });
+    (json_of(response).await, passes)
+}
+
+/// The list's rows for `from..=to`, every page read to the end.
+async fn listed_in(logs: &Logs, from: &str, to: &str) -> Vec<Value> {
+    let window = ListQuery {
+        from: Some(from.to_owned()),
+        to: Some(to.to_owned()),
+        ..ListQuery::default()
+    };
+    rows_of(&pages(logs, window, 50).await)
+}
+
+/// An intent at `T1`, then padding of more than one counting pass, then the
+/// outcome `word` at `T3`, paired with the intent when `paired`.
+fn padded_save(dir: &tempfile::TempDir, word: &str, paired: bool) -> Logs {
+    let pass = super::super::counts::COUNT_PASS_BYTES;
+    let mut records = vec![intent(T1)];
+    records.extend(padding(pass + (pass / 2)));
+    records.push(outcome(word, T3));
+    let pairs = if paired {
+        vec![(records.len() - 1, 0)]
+    } else {
+        Vec::new()
+    };
+    saves_log(dir, records, &pairs).0
+}
+
+/// A save whose outcome and intent lie in different passes of the counting
+/// scan is counted once, as the list lists it once. Mutant killed: the open
+/// saves kept per pass rather than across the scan (the intent, read in a
+/// later pass, counts as a second save).
+#[tokio::test]
+async fn r5c_a_save_split_across_passes_counts_once() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let logs = padded_save(&scratch, "applied", true);
+    let (answer, passes) =
+        counted_in(&logs, FROM, TO, super::super::counts::COUNT_SCAN_BYTES).await;
+    assert!(passes >= 2, "premise: the scan took {passes} passes");
+    assert_eq!(answer["stopped"], "end", "{answer}");
+    let listed = listed_in(&logs, FROM, TO).await;
+    assert_eq!(listed.len(), 1, "premise: one save, one row: {listed:?}");
+    assert_eq!(answer["counts"]["all"], 1, "{answer}");
+}
+
+/// A save whose intent is inside the window and whose outcome lies after
+/// its end: the list for that window has no row for it, and the count has
+/// none either. Mutant killed: a save's id taken only from records inside
+/// the window (the intent then counts).
+#[tokio::test]
+async fn r5c_a_save_whose_outcome_is_after_the_window_counts_nothing() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let (logs, hashes) = super::finished_save(&scratch, T4);
+    let (answer, _) = counted_in(&logs, FROM, T2, super::super::counts::COUNT_SCAN_BYTES).await;
+    assert_eq!(answer["stopped"], "end", "{answer}");
+    let listed = listed_in(&logs, FROM, T2).await;
+    assert!(for_save(&listed, &hashes[0]).is_empty(), "{listed:?}");
+    assert_eq!(answer["counts"]["all"], 0, "{answer}");
+}
+
+/// A cap that stops the scan above an unfinished save's intent: the answer
+/// says it is not complete and why, and counts only the rows above the
+/// stop, no more than the list shows.
+#[tokio::test]
+async fn r5c_a_cap_above_an_unfinished_save_counts_what_it_read() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let logs = padded_save(&scratch, "refused", false);
+    let cap = super::super::counts::COUNT_PASS_BYTES;
+    let (answer, _) = counted_in(&logs, FROM, TO, cap).await;
+    assert_eq!(answer["stopped"], "cap", "{answer}");
+    assert_eq!(answer["complete"], false, "{answer}");
+    assert_eq!(
+        answer["counts"]["all"], 1,
+        "the refused save above the stop: {answer}"
+    );
+    let listed = listed_in(&logs, FROM, TO).await;
+    assert_eq!(listed.len(), 2, "premise: {listed:?}");
+}
+
+/// A cap that stops the scan between a finished save's admin action and its
+/// intent: the save counts once, as its admin action.
+#[tokio::test]
+async fn r5c_a_cap_inside_a_pair_counts_the_save_once() {
+    let scratch = crate::test_dir_keep::kept_tempdir();
+    let logs = padded_save(&scratch, "applied", true);
+    let cap = super::super::counts::COUNT_PASS_BYTES;
+    let (answer, _) = counted_in(&logs, FROM, TO, cap).await;
+    assert_eq!(answer["stopped"], "cap", "{answer}");
+    assert_eq!(answer["complete"], false, "{answer}");
+    assert_eq!(answer["counts"]["all"], 1, "{answer}");
+}
+
+/// Saves change no outcome value's count: each per-value count over calls
+/// and saves equals the same count over the calls alone, and the total is
+/// the calls' plus one per save.
+#[tokio::test]
+async fn r5c_saves_leave_every_outcome_count_as_it_is() {
+    let ended = |word: &str| {
+        let mut c = super::super::decision_fixtures::call("srv", "tool", None);
+        c["outcome"] = word.into();
+        c["timestamp"] = T1.into();
+        c
+    };
+    let calls = vec![ended("ok"), ended("error"), ended("denied"), ended("ok")];
+    let bare_dir = crate::test_dir_keep::kept_tempdir();
+    let (bare, _) = saves_log(&bare_dir, calls.clone(), &[]);
+    let saved_dir = crate::test_dir_keep::kept_tempdir();
+    let mut records = calls.clone();
+    records.extend([
+        intent(T1),
+        intent(T2),
+        outcome("applied", T3),
+        outcome("refused", T4),
+    ]);
+    let first = calls.len();
+    let (saved, _) = saves_log(&saved_dir, records, &[(first + 2, first)]);
+    let cap = super::super::counts::COUNT_SCAN_BYTES;
+    let (base, _) = counted_in(&bare, FROM, TO, cap).await;
+    let (both, _) = counted_in(&saved, FROM, TO, cap).await;
+    assert_eq!(both["stopped"], "end", "{both}");
+    for value in ["ok", "failed", "blocked", "cleaned"] {
+        assert_eq!(
+            both["counts"][value], base["counts"][value],
+            "{value}: {both} vs {base}"
+        );
+    }
+    let saves = 3;
+    assert_eq!(
+        both["counts"]["all"].as_u64(),
+        base["counts"]["all"].as_u64().map(|n| n + saves),
+        "{both} vs {base}"
+    );
+}
+
 /// A caller who may not see a save asks for its records by id: each answers
 /// as a missing one does, the intent of a finished save, the intent of an
 /// unfinished one, and the admin action. An admin reads all three.
