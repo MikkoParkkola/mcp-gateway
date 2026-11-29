@@ -392,8 +392,9 @@ fn with_public(mut auth: AuthConfig, path: &str) -> AuthConfig {
     auth
 }
 
-fn seconds_ago(seconds: i64) -> chrono::DateTime<chrono::Utc> {
-    chrono::Utc::now() - crate::duration_bound::delta!(seconds, seconds)
+/// Five seconds ago: an expiry already past.
+fn moments_ago() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5)
 }
 
 /// `alpha-client` rotated from secret "k" to "k2", then expired five seconds
@@ -404,7 +405,7 @@ fn rotated_then_expired(grace_end: chrono::DateTime<chrono::Utc>) -> AuthConfig 
     key.key_sha256 = Some(crate::config::api_key_digest_spec(b"k2"));
     key.previous_key_sha256 = Some(crate::config::api_key_digest_spec(b"k"));
     key.previous_expires_at = Some(grace_end);
-    key.expires_at = Some(seconds_ago(5));
+    key.expires_at = Some(moments_ago());
     auth
 }
 
@@ -415,7 +416,7 @@ fn rotated_then_expired(grace_end: chrono::DateTime<chrono::Utc>) -> AuthConfig 
 async fn r1_public_mcp_refuses_an_expired_key_and_its_previous_secret() {
     let in_an_hour = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
     for auth in [
-        expiring_key(Some(seconds_ago(5)), 0),
+        expiring_key(Some(moments_ago()), 0),
         rotated_then_expired(in_an_hour),
     ] {
         let fx = fixture(Setup {
