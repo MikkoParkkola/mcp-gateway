@@ -96,6 +96,7 @@ mod tests {
             gov_bound: Some("2026-10-26T10:00:00+00:00".into()),
             open: vec!["sha256:00ab".into()],
             as_of: Some("2026-10-26T10:05:00+00:00".into()),
+            open_withheld: false,
         }
     }
 

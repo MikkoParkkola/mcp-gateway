@@ -413,8 +413,14 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
     let read = |cursor: Option<&reader::Cursor>| {
         read_state::list_read(logs, &check, access, &parsed.filter, limits, cursor)
     };
-    let mut cursor_reset = false;
-    let mut first = read(parsed.cursor.as_ref());
+    // Only a caller who may see save rows is handed the open set; anyone else
+    // gets a token marked as made without it. A seeing caller who presents
+    // such a token restarts at the head: continuing with no set would list a
+    // save whose outcome that read passed as unfinished.
+    let sees_saves = matches!(access, Access::All);
+    let withheld = sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld);
+    let mut cursor_reset = withheld;
+    let mut first = read(parsed.cursor.as_ref().filter(|_| !withheld));
     // A token whose segment is gone restarts at the head: a new read, so
     // none of the saves the token left open is above it. Read again with
     // none open, rather than pair against ids from the abandoned read.
@@ -451,7 +457,11 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         })
         .collect();
     let next_cursor = page.next.clone().map(|mut next| {
-        next.open = counts.open_ids();
+        if sees_saves {
+            next.open = counts.open_ids();
+        } else {
+            next.open_withheld = true;
+        }
         next.as_of = as_of.map(|t| t.to_rfc3339());
         cursor::encode(&next)
     });

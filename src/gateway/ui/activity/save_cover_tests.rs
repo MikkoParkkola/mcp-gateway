@@ -316,6 +316,7 @@ fn token_cursor(inv: LogPos, open: &str) -> Cursor {
         gov_bound: None,
         open: vec![open.to_owned()],
         as_of: Some(young.to_rfc3339()),
+        open_withheld: false,
     }
 }
 

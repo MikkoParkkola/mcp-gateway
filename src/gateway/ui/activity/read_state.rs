@@ -16,10 +16,12 @@ use super::reader::{self, Cursor, Limits, Look, Page, read_page_joined};
 use super::rows::{Check, Filter, Kind, kind_of};
 
 /// How long after its intent a save may still be running: twice the reload
-/// lock's wait, once for the reload's lock waits and once for the reload
-/// itself, which that wait is sized to sit out. Derived, never retyped. A
-/// reload's load is unbounded, so an older save is not claimed to have ended:
-/// it reads `unknown`.
+/// lock's wait, a labelling rule and not a limit. A save holds both its locks
+/// before it writes its intent, so neither half is a lock wait: one is the
+/// staging of its secrets, against the save's deadline, and one the reload,
+/// which that wait is sized to sit out. Derived, never retyped. A reload's
+/// load is unbounded, so an older save is not claimed to have ended: it
+/// reads `unknown`.
 pub(super) const IN_PROGRESS: std::time::Duration =
     crate::config_reload::RELOAD_LOCK_WAIT.saturating_mul(2);
 

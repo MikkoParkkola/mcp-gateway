@@ -53,6 +53,12 @@ pub(super) struct Cursor {
     /// judges an unfinished save's age against it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) as_of: Option<String>,
+    /// The read that made this token left its open saves out, because its
+    /// caller may not see save rows. A caller who may see them restarts at
+    /// the head rather than continue with no set. Left out when false, so a
+    /// seeing caller's token, and every token made before it, has no such key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) open_withheld: bool,
 }
 
 /// One line the reader returns.
@@ -499,6 +505,7 @@ pub(super) fn read_page_joined(
         // The read's own members; the reading caller sets them.
         open: Vec::new(),
         as_of: None,
+        open_withheld: false,
     });
     Ok(Page {
         lines,
