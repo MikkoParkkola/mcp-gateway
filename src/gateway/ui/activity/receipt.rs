@@ -203,6 +203,9 @@ pub(super) fn add_evidence(body: &mut Map<String, Value>, kind: Kind, e: &Value)
         Kind::Config => {
             body.insert("reason".into(), recorded(e, "reason"));
             body.insert("rollback_summary".into(), recorded(e, "rollback_summary"));
+            // MUTANT M7: the decline body's authority and scope digest served.
+            body.insert("scope".into(), e["ui_decision"]["scope_digest"].clone());
+            body.insert("authority".into(), e["ui_decision"]["authority"].clone());
         }
         Kind::Call => {
             let decision = read::decision_evidence(e);

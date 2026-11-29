@@ -260,10 +260,21 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
 /// Nothing of the body is shown. A body that does not read stays "change";
 /// the store names it where it reads the log.
 fn config_outcome(entry: &Value) -> &'static str {
+    // MUTANT M5: grant rows that are not a list read as absent.
+    // MUTANT M6: no decision word reads as a decline whatever the rows say.
     let declined = entry
         .get("ui_decision")
-        .and_then(|body| UiDecisionRecord::deserialize(body).ok())
-        .is_some_and(|record| record.is_decline());
+        .map(|body| {
+            let mut body = body.clone();
+            if let Some(o) = body.as_object_mut()
+                && !o.get("rows").is_none_or(Value::is_array)
+            {
+                o.remove("rows");
+            }
+            body
+        })
+        .and_then(|body| UiDecisionRecord::deserialize(&body).ok())
+        .is_some_and(|record| record.decision.is_none() || record.is_decline());
     if declined { "declined" } else { "change" }
 }
 
