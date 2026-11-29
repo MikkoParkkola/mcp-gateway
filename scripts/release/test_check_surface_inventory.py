@@ -418,8 +418,13 @@ def test_a_commented_entry_is_still_checked() -> None:
     assert len(wrongly) == 1 and "'GW_AUTO'" in wrongly[0], wrongly
     across = errors(f'    "GW_AUTO",\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    // read by the clock seam\n    "GW_TEST_HOOK",\n')
     assert across == [], across
-    unread = errors(f'    "GW_AUTO", "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    unread = errors(f'    "GW_AUTO",\n    concat!("GW_", "HIDDEN"),\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
     assert len(unread) == 1 and "cannot read" in unread[0], unread
+    # Several entries on one line are read one by one; a cfg line gates only the first of them.
+    shared = errors(f'    "GW_AUTO", "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK", "GW_AUTO",\n')
+    assert shared == [], shared
+    hidden_behind = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", "GW_TEST_HOOK",\n')
+    assert sorted(m.split("'")[1] for m in hidden_behind) == ["GW_AUTO", "GW_TEST_HOOK"], hidden_behind
 
 
 def test_hidden_table_matches_internal_and_auto_rows() -> None:

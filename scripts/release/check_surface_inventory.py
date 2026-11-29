@@ -912,17 +912,24 @@ def debug_only_errors(doc_text: str, table_body: str) -> list[str]:
     so an entry is in a build exactly when the hook it names is (scripts/release/grep_no_test_hook.sh)."""
     hooks = {r.id for r in parse_doc(doc_text)
              if r.surface == "env" and r.cls == "INTERNAL" and r.reason.startswith(DEBUG_ONLY_HOOK)}
-    lines = [line.strip() for line in table_body.split("\n") if line.strip()]
+    # Code only: a trailing `//` comment is dropped and a comment line skipped, since a Rust attribute applies to the
+    # next item across comments. The names hold no `//`, so the split cannot cut one.
+    lines = [code for code in (line.split("//", 1)[0].strip() for line in table_body.split("\n")) if code]
     out = []
     for i, line in enumerate(lines):
-        name = re.fullmatch(r'"([^"]+)",?', line)
-        if name is None:
+        # A line holds one or more entries; a cfg line above it gates only the first, as a Rust attribute applies to
+        # the next element.
+        if not re.fullmatch(r'(?:"[^"]+"\s*,?\s*)+', line):
+            if '"' in line:
+                out.append(f"variable table: cannot read the entry line {line!r}; write plain quoted entries")
             continue
         gated = i > 0 and lines[i - 1] == DEBUG_ONLY_CFG
-        if name.group(1) in hooks and not gated:
-            out.append(f"variable table: {name.group(1)!r} is a debug-only test hook; put {DEBUG_ONLY_CFG} directly above it")
-        elif gated and name.group(1) not in hooks:
-            out.append(f"variable table: {name.group(1)!r} is not a debug-only test hook; drop the {DEBUG_ONLY_CFG} above it")
+        for j, name in enumerate(re.findall(r'"([^"]+)"', line)):
+            this_gated = gated and j == 0
+            if name in hooks and not this_gated:
+                out.append(f"variable table: {name!r} is a debug-only test hook; put {DEBUG_ONLY_CFG} directly above it")
+            elif this_gated and name not in hooks:
+                out.append(f"variable table: {name!r} is not a debug-only test hook; drop the {DEBUG_ONLY_CFG} above it")
     return out
 
 
