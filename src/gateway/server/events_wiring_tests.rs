@@ -56,15 +56,23 @@ fn install_from(config: &Config, dir: Arc<tempfile::TempDir>) -> Wired {
     (meta, registry, store, dir, webhooks)
 }
 
-/// Loads `events_section` (`{store}` is a kept store directory) through the real loader and hands the config to the
-/// server's events wiring; answers whether the service was installed, and the store directory.
-fn wired_by(events_section: &str) -> (bool, std::path::PathBuf) {
+/// Loads `events_section` (`{store}` is a kept store directory, `{vars}` an env file holding `vars`) through the real
+/// loader and hands the config to the server's events wiring; answers whether the service was installed, whether it
+/// advertises the events capability a client's initialize sees, and the store directory.
+fn wired_by(events_section: &str, vars: &str) -> (bool, bool, std::path::PathBuf) {
     let dir = crate::test_dir_keep::kept_tempdir();
     let files = tempfile::tempdir().expect("a config dir");
     let file = files.path().join("gateway.yaml");
+    let env = files.path().join("vars.env");
+    // The env file takes the store path raw, single-quoted, as a dotenv line does.
+    let store = dir.path().display().to_string();
+    crate::gateway::test_helpers::write_owner_only(&env, vars.replace("{store}", &store))
+        .expect("the env file");
     // Backslashes escaped: a Windows path inside a double-quoted YAML scalar would read as escapes.
-    let store = dir.path().display().to_string().replace('\\', "\\\\");
-    let yaml = events_section.replace("{store}", &store);
+    let quoted = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
+    let yaml = events_section
+        .replace("{store}", &quoted(dir.path()))
+        .replace("{vars}", &quoted(&env));
     crate::gateway::test_helpers::write_owner_only(&file, &yaml).expect("the config file");
     let config = Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
     // Starting the events service spawns its tasks, so the install runs on a runtime this test owns. As in t30, the
@@ -77,10 +85,11 @@ fn wired_by(events_section: &str) -> (bool, std::path::PathBuf) {
     let wired = runtime.block_on(async {
         let (meta, registry, store, dir, webhooks) = install_from(&config, dir);
         let wired = meta.events().is_some();
+        let advertised = meta.events().and_then(|hub| hub.capability()).is_some();
         let path = dir.path().to_path_buf();
         webhooks.write().clear_events();
         drop((meta, registry, store, dir, webhooks));
-        (wired, path)
+        (wired, advertised, path)
     });
     drop(runtime);
     wired
@@ -91,8 +100,28 @@ fn wired_by(events_section: &str) -> (bool, std::path::PathBuf) {
 /// through the `events/*` methods and the initialize capability.
 #[test]
 fn events_configured_by_a_store_alone_are_wired() {
-    let (on, path) = wired_by("events:\n  store_dir: \"{store}\"\n");
+    let (on, advertised, path) = wired_by("events:\n  store_dir: \"{store}\"\n", "");
     assert!(on, "a store alone should run events");
+    assert!(
+        advertised,
+        "the running events service is not advertised to clients"
+    );
+    assert!(!path.exists(), "the store directory outlived its owners");
+}
+
+/// The same end to end for a store given only by an env file the config names: the environment's presence installs
+/// the service and advertises it, as the file's does.
+#[test]
+fn events_configured_by_the_environment_alone_are_wired() {
+    let (on, advertised, path) = wired_by(
+        "env_files:\n  - \"{vars}\"\n",
+        "MCP_GATEWAY_EVENTS__STORE_DIR='{store}'\n",
+    );
+    assert!(on, "a store from the environment should run events");
+    assert!(
+        advertised,
+        "the running events service is not advertised to clients"
+    );
     assert!(!path.exists(), "the store directory outlived its owners");
 }
 
@@ -100,8 +129,10 @@ fn events_configured_by_a_store_alone_are_wired() {
 /// switch, not the section's presence.
 #[test]
 fn events_switched_off_beside_a_store_are_not_wired() {
-    let (on, path) = wired_by("events:\n  enabled: false\n  store_dir: \"{store}\"\n");
+    let (on, advertised, path) =
+        wired_by("events:\n  enabled: false\n  store_dir: \"{store}\"\n", "");
     assert!(!on, "enabled: false beside a store should leave events off");
+    assert!(!advertised, "events off are still advertised");
     assert!(!path.exists(), "the store directory outlived its owners");
 }
 

@@ -69,7 +69,7 @@ where the value differs from the default or is a credential.
    queue, TTL, poll and capacity numbers do not: they become INTERNAL (hidden keys). Retention and
    eviction policies (audit rotation, dead-letter retention) are operator intent and stay KEEP.
    "Budget" in this rule means a guard or cost budget, not store capacity. A feature switch is a key that turns a
-   mechanism on or off (`enabled`, `action`, a source toggle); it is KEEP. A hidden key that refuses a
+   mechanism on or off (`enabled`, `action`, a source toggle); it is KEEP, unless its feature's own configuration decides it (a presence-derived switch, rule 4), which makes it AUTO. A hidden key that refuses a
    request names itself and `mcp-gateway doctor` in the error, so it stays findable where it bites (P2).
 4. **AUTO only with a concrete derivation**, each one becomes P2 work with a red-then-green test. Where
    the gateway already derives the value (transport detection, protocol negotiation) AUTO is cheap;

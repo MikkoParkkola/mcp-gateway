@@ -12,7 +12,8 @@ use crate::gateway::WebhookRegistry;
 use crate::gateway::meta_mcp::MetaMcp;
 
 /// Hand the webhook registry to `meta_mcp` (for `gateway_webhook_status`)
-/// when webhooks are on; then, when `events.enabled`, open the events store
+/// when webhooks are on; then, when events are on (`config.events.is_enabled()`:
+/// a spelled switch, else the section's presence), open the events store
 /// and install the hub, with webhook routes as a source when webhooks are
 /// on, and start its delivery pipeline over the live config. A store that
 /// cannot be opened stops startup, like the task store.

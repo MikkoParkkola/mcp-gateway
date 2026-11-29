@@ -15,6 +15,31 @@ fn loaded(yaml: &str) -> Config {
     Config::load(Some(&file)).unwrap_or_else(|e| panic!("loads: {e}\n{yaml}"))
 }
 
+fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    serde_json::to_value(value).expect("serialises")
+}
+
+/// Whether `section`'s feature runs on `config`, and its presence key's value.
+fn state(config: &Config, section: &str) -> (bool, serde_json::Value) {
+    match section {
+        "playbooks" => (
+            config.playbooks.is_enabled(),
+            json(&config.playbooks.directories),
+        ),
+        "events" => (config.events.is_enabled(), json(&config.events.store_dir)),
+        #[cfg(feature = "cost-governance")]
+        "cost_governance" => (
+            config.cost_governance.is_enabled(),
+            json(&config.cost_governance.budgets),
+        ),
+        "control_plane" => (
+            config.control_plane.export.is_enabled(),
+            json(&config.control_plane.export.sink_path),
+        ),
+        other => panic!("no presence switch under {other}"),
+    }
+}
+
 #[test]
 fn w11_a_presence_only_edit_is_a_restart_change() {
     let base = "server:\n  port: 18420\n";
@@ -34,6 +59,13 @@ fn w11_a_presence_only_edit_is_a_restart_change() {
     let plain = loaded(base);
     for (section, added) in edits {
         let configured = loaded(&format!("{base}{added}"));
+        // The edit is presence alone: it switches the feature on, and its key holds the default it held unset.
+        let ((was, unset), (now, set)) = (state(&plain, section), state(&configured, section));
+        assert!(!was && now, "{added:?} does not switch {section} on");
+        assert_eq!(
+            unset, set,
+            "{added:?} is not its presence key at the default"
+        );
         // Both directions: adding the key turns the feature on, removing it
         // turns it off; each is a restart, and the public diff sees each.
         for (way, running, wanted) in [
