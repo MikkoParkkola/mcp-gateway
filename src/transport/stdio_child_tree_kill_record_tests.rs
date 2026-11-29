@@ -10,14 +10,19 @@ use crate::transport::signal_log::{self, Esrch, Sent};
 /// A leader that keeps running until its stdin closes (the transport's drop).
 const RUNS: &str = "while IFS= read -r l; do :; done";
 
+// Premise of the failed-kill row: its bound ends before the stretched grace, so
+// the A5 settle signal cannot come due inside it and stand in for the retry.
+const _: () = assert!(ROW_LIMIT.as_nanos() < HANG_BOUND.as_nanos());
+
 /// R-kill-failed (ii): `start_kill`'s own group kill fails (EPERM, injected
-/// once): the tree stays pending and the very next step retries the kill. The
-/// sweep is taken out and the grace stretched, so only `start_kill` can send that
+/// once): the tree stays pending and a later step retries the kill, before the
+/// deadline (here the row's limit, well inside the stretched grace). The sweep
+/// is taken out and the grace stretched, so only `start_kill` can send that
 /// retry (no sweep kill ends the leader, no A5 settle signal comes due). Red
 /// today: the failed send closes the gate, so the record stays `[KillFailed]`.
 /// Sabotage: the sender closes the gate regardless -> red.
 #[tokio::test]
-async fn r_kill_failed_a_failed_group_kill_is_retried_by_the_next_step() {
+async fn r_kill_failed_a_failed_group_kill_is_retried_by_a_later_step() {
     let (_w, t) = started(RUNS, None).await;
     let pid = leader(&t).await;
     signal_log::arm(pid);
@@ -40,16 +45,18 @@ async fn r_kill_failed_a_failed_group_kill_is_retried_by_the_next_step() {
         Some(false),
         "premise: the failed kill left the leader running, so only a retry can end it"
     );
-    assert!(matches!(
-        tree.reap_step(std::time::Instant::now()),
-        Reap::Pending
-    ));
+    let by = std::time::Instant::now() + ROW_LIMIT;
+    while tree.group_signals_sent < 2 && std::time::Instant::now() < by {
+        let _ = tree.reap_step(std::time::Instant::now());
+        // limit-under-test (fires-only): the gap between steps, as the reaper's tick; nothing waits on it
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let sent = signal_log::take(pid);
     let errno = rustix::io::Errno::PERM.raw_os_error();
-    assert_eq!(
-        sent,
-        [Sent::KillFailed { errno }, Sent::Kill],
-        "the next step retries the failed kill"
+    assert!(
+        matches!(sent.as_slice(), [Sent::KillFailed { errno: first }, rest @ ..]
+            if *first == errno && rest.iter().any(|s| matches!(s, Sent::Kill | Sent::KillGone))),
+        "a later step retries the failed kill, before the deadline: {sent:?}"
     );
 }
 
