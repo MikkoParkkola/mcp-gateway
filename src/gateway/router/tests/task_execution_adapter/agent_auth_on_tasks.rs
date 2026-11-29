@@ -20,17 +20,33 @@ async fn auth_on_agents(
     String,
     String,
 ) {
+    let (state, store, token_a, token_b) = agents_with(true, |_, _, _| {}).await;
+    register(&state, BACKEND, mock);
+    (state, store, token_a, token_b)
+}
+
+/// [`auth_on_agents`]'s gateway with agent authentication `enabled` or not,
+/// and `edit` applied to its auth config, given both agents' tokens.
+async fn agents_with(
+    enabled: bool,
+    edit: impl FnOnce(&mut AuthConfig, &str, &str),
+) -> (
+    Arc<AppState>,
+    crate::gateway::router::tests::FixtureDir,
+    String,
+    String,
+) {
     let mut auth = two_principal_auth();
     auth.public_paths = vec!["/mcp".to_string()];
     let registry = Arc::new(crate::gateway::oauth::AgentRegistry::new());
     let token_a = agent_token(&registry, AGENT_A);
     let token_b = agent_token(&registry, AGENT_B);
+    edit(&mut auth, &token_a, &token_b);
     let (state, store) = agent_fixture_state(
         &auth,
-        crate::gateway::oauth::AgentAuthState::new(true, registry),
+        crate::gateway::oauth::AgentAuthState::new(enabled, registry),
     )
     .await;
-    register(&state, BACKEND, mock);
     (state, store, token_a, token_b)
 }
 
@@ -212,4 +228,258 @@ async fn an_agent_only_caller_has_no_events_principal() {
         -32011,
         "{key}"
     );
+}
+
+/// R12's probe route, listed public beside `/mcp`.
+const PROBE: &str = "/r12-probe";
+
+/// What gateway auth attached to the request, as a handler inside the auth
+/// layers reads it: the client's name and standing, and the agent, if any.
+async fn attached(request: axum::extract::Request) -> axum::Json<Value> {
+    let client = request
+        .extensions()
+        .get::<crate::gateway::auth::AuthenticatedClient>();
+    let agent = request
+        .extensions()
+        .get::<crate::gateway::oauth::OAuthAgentIdentity>();
+    axum::Json(json!({
+        "name": client.map(|c| c.name.clone()),
+        "authenticated": client.map(|c| c.authenticated),
+        "agent": agent.map(|a| a.client_id.clone()),
+    }))
+}
+
+/// The probe route wrapped as production wraps its routes: gateway auth and
+/// agent auth (`authenticate`), the state, then the generation pin and error
+/// counting (`outermost`). Without the pin, gateway auth answers 500.
+fn probe_router(state: &Arc<AppState>) -> axum::Router {
+    let routes = axum::Router::new().route(PROBE, axum::routing::post(attached));
+    let routes = crate::gateway::router::authenticate(
+        routes,
+        state.agent_auth.clone(),
+        None,
+        crate::gateway::router::build_auth_state(state),
+    );
+    crate::gateway::router::outermost(
+        routes.with_state(Arc::clone(state)),
+        Arc::clone(&state.live_config),
+    )
+}
+
+async fn probe(router: &axum::Router, authorization: Option<&str>) -> (StatusCode, Value) {
+    let mut builder = axum::http::Request::builder().method("POST").uri(PROBE);
+    if let Some(value) = authorization {
+        builder = builder.header("authorization", value);
+    }
+    let request = builder.body(axum::body::Body::empty()).expect("a request");
+    let response = router.clone().oneshot(request).await.expect("an answer");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a body");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// `key-expired`, past its date, and `key-rotated-old`, the previous secret
+/// of a key that rotated and then expired inside its grace.
+fn expired_keys(auth: &mut AuthConfig) {
+    let past = chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5);
+    let later = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
+    let mut expired = auth.api_keys[0].clone();
+    expired.name = "expired".to_string();
+    expired.key_sha256 = Some(crate::config::api_key_digest_spec(b"key-expired"));
+    expired.expires_at = Some(past);
+    let mut rotated = expired.clone();
+    rotated.name = "rotated".to_string();
+    rotated.key_sha256 = Some(crate::config::api_key_digest_spec(b"key-rotated-new"));
+    rotated.previous_key_sha256 = Some(crate::config::api_key_digest_spec(b"key-rotated-old"));
+    rotated.previous_expires_at = Some(later);
+    auth.api_keys.extend([expired, rotated]);
+    auth.public_paths.push(PROBE.to_string());
+}
+
+/// R12: with agent authentication on, a public path keeps the public identity
+/// for a valid agent token and lets the agent layer refuse everything else,
+/// while gateway auth itself refuses an expired configured key and its
+/// previous secret, counted as expired. Its first step proves the probe is
+/// wired inside the auth layers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r12_agent_auth_on_keeps_the_public_identity_and_refuses_an_expired_key() {
+    let (off, _off_store, _, _) = agents_with(false, |auth, _, _| expired_keys(auth)).await;
+    let router = probe_router(&off);
+    let (status, body) = probe(&router, Some("Bearer key-a")).await;
+    std::assert_eq!(status, StatusCode::OK, "premise: {body}");
+    std::assert_eq!(body["name"], "principal-a", "premise: {body}");
+    std::assert_eq!(body["authenticated"], true, "premise: {body}");
+    let (status, body) = probe(&router, None).await;
+    std::assert_eq!(status, StatusCode::OK, "premise: {body}");
+    std::assert_eq!(body["name"], "public", "premise: {body}");
+
+    let (on, _on_store, token_a, _) = agents_with(true, |auth, _, _| expired_keys(auth)).await;
+    let router = probe_router(&on);
+    for (case, presented) in [("no header", None), ("garbage", Some("Bearer not-a-token"))] {
+        let (status, body) = probe(&router, presented).await;
+        std::assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {body}");
+    }
+    let (status, body) = probe(&router, Some(&format!("Bearer {token_a}"))).await;
+    std::assert_eq!(status, StatusCode::OK, "a valid agent token: {body}");
+    std::assert_eq!(body["name"], "public", "{body}");
+    std::assert_eq!(body["authenticated"], false, "{body}");
+    std::assert_eq!(body["agent"], AGENT_A, "{body}");
+
+    for secret in ["key-expired", "key-rotated-old"] {
+        let presented = format!("Bearer {secret}");
+        let ((status, body), text) =
+            crate::security::metrics_scrape::scrape_if_enabled(probe(&router, Some(&presented)));
+        std::assert_eq!(status, StatusCode::UNAUTHORIZED, "{secret}: {body}");
+        std::assert_eq!(
+            body["error"]["message"],
+            "Invalid token",
+            "{secret}: {body}"
+        );
+        // Counted where the metrics feature (a default) is built.
+        #[cfg(feature = "metrics")]
+        {
+            let text = text.expect("a scrape with metrics on");
+            std::assert_eq!(
+                crate::security::metrics_scrape::series(
+                    &text,
+                    "mcp_auth_failures_total",
+                    r#"kind="expired_api_key""#
+                ),
+                1,
+                "{secret}: {text}"
+            );
+        }
+        #[cfg(not(feature = "metrics"))]
+        let _ = text;
+    }
+}
+
+/// One R10 line: a request's headers, and the two answers it must get.
+struct OneAnswer {
+    case: &'static str,
+    authorization: Option<String>,
+    cookie: Option<String>,
+    /// The middleware serves the request on public `/mcp`.
+    served: bool,
+    /// `current_caller` over `held_credential` of the same headers is `Some`.
+    held: bool,
+}
+
+/// The middleware's answer and the stream side's, for `line`, both absolute.
+async fn assert_one_answer(state: &Arc<AppState>, line: &OneAnswer) {
+    let mut request = http_request(None, &modern(1, "tools/list", json!({}), false));
+    let headers = request.headers_mut();
+    if let Some(value) = &line.authorization {
+        headers.insert("authorization", value.parse().expect("a header value"));
+    }
+    if let Some(value) = &line.cookie {
+        headers.insert("cookie", value.parse().expect("a header value"));
+    }
+    let held = crate::gateway::auth::live::held_credential(request.headers());
+    let auth = crate::gateway::router::build_auth_state(state);
+    let resolved = crate::gateway::auth::live::current_caller(&auth, held.as_ref()).await;
+    let status = create_router(Arc::clone(state))
+        .oneshot(request)
+        .await
+        .expect("an answer")
+        .status();
+    let served = status == StatusCode::OK;
+    std::assert_eq!(
+        (served, resolved.is_some()),
+        (line.served, line.held),
+        "R10 {}: HTTP {status}, stream {}",
+        line.case,
+        if resolved.is_some() { "Some" } else { "None" }
+    );
+    if !line.served {
+        std::assert_eq!(status, StatusCode::UNAUTHORIZED, "R10 {}", line.case);
+    }
+}
+
+fn line(case: &'static str, authorization: Option<&str>, served: bool, held: bool) -> OneAnswer {
+    OneAnswer {
+        case,
+        authorization: authorization.map(str::to_owned),
+        cookie: None,
+        served,
+        held,
+    }
+}
+
+/// R10: HTTP and streams give one answer for one credential. Every line is
+/// absolute; the two named differences are "none" (served anonymously, held
+/// as nothing) and a dead dashboard cookie (served and cleared, never held).
+#[tokio::test]
+async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
+    let (state, _store, _, _) = agents_with(false, |_, _, _| {}).await;
+    let live = state.dashboard_bootstrap.issue_session();
+    let dead = state.dashboard_bootstrap.issue_session();
+    state
+        .dashboard_bootstrap
+        .backdate(&dead, std::time::Duration::from_secs(31 * 60));
+    state
+        .live_config
+        .edit(|config| config.auth.api_keys.retain(|key| key.name != "principal-b"));
+    let cookie = |handle: &str| format!("{}={handle}", crate::gateway::auth::SESSION_COOKIE);
+    let lines = [
+        line("none (named difference)", None, true, false),
+        line("valid key", Some("Bearer key-a"), true, true),
+        line("removed key", Some("Bearer key-b"), false, false),
+        line("garbage bearer", Some("Bearer not-a-token"), false, false),
+        line("Basic", Some("Basic dXNlcjpwYXNz"), false, false),
+        OneAnswer {
+            cookie: Some(cookie(&live)),
+            ..line(
+                "Basic beside a live cookie",
+                Some("Basic dXNlcjpwYXNz"),
+                false,
+                false,
+            )
+        },
+        OneAnswer {
+            cookie: Some(cookie(&dead)),
+            ..line("dead cookie alone (named difference)", None, true, false)
+        },
+    ];
+    for one in &lines {
+        assert_one_answer(&state, one).await;
+    }
+
+    let (state, _store, token_a, token_b) = agents_with(true, |auth, _, hybrid| {
+        let mut key = auth.api_keys[0].clone();
+        key.name = "hybrid".to_string();
+        key.key_sha256 = Some(crate::config::api_key_digest_spec(hybrid.as_bytes()));
+        key.expires_at = Some(chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5));
+        auth.api_keys.push(key);
+    })
+    .await;
+    let valid = format!("Bearer {token_a}");
+    let hybrid = format!("Bearer {token_b}");
+    for one in [
+        line(
+            "valid agent token, agent auth on",
+            Some(valid.as_str()),
+            true,
+            true,
+        ),
+        line(
+            "garbage, agent auth on",
+            Some("Bearer not-a-token"),
+            false,
+            false,
+        ),
+        line(
+            "expired key that is also a valid agent token, agent auth on",
+            Some(hybrid.as_str()),
+            false,
+            false,
+        ),
+    ] {
+        assert_one_answer(&state, &one).await;
+    }
 }
