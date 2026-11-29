@@ -898,6 +898,31 @@ def hidden_env_errors(doc_text: str, table_src: str) -> list[str]:
     out = [f"variable table repeats {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
     out += [f"variable table lacks {n!r}, a hidden env row" for n in sorted(hidden - set(names))]
     out += [f"variable table holds {n!r}, not a hidden env row" for n in sorted(set(names) - hidden)]
+    return out + debug_only_errors(doc_text, found.group(1))
+
+
+# The inventory's own words for a hook a debug build reads and a release build compiles out (the row test the
+# release check's suite uses: scripts/release/test_grep_no_test_hook.py, Inventory).
+DEBUG_ONLY_HOOK = "test hook compiled into debug builds only"
+DEBUG_ONLY_CFG = "#[cfg(debug_assertions)]"
+
+
+def debug_only_errors(doc_text: str, table_body: str) -> list[str]:
+    """Each debug-only hook entry has the debug-assertions cfg line directly above it, and no other entry has one,
+    so an entry is in a build exactly when the hook it names is (scripts/release/grep_no_test_hook.sh)."""
+    hooks = {r.id for r in parse_doc(doc_text)
+             if r.surface == "env" and r.cls == "INTERNAL" and r.reason.startswith(DEBUG_ONLY_HOOK)}
+    lines = [line.strip() for line in table_body.split("\n") if line.strip()]
+    out = []
+    for i, line in enumerate(lines):
+        name = re.fullmatch(r'"([^"]+)",?', line)
+        if name is None:
+            continue
+        gated = i > 0 and lines[i - 1] == DEBUG_ONLY_CFG
+        if name.group(1) in hooks and not gated:
+            out.append(f"variable table: {name.group(1)!r} is a debug-only test hook; put {DEBUG_ONLY_CFG} directly above it")
+        elif gated and name.group(1) not in hooks:
+            out.append(f"variable table: {name.group(1)!r} is not a debug-only test hook; drop the {DEBUG_ONLY_CFG} above it")
     return out
 
 
