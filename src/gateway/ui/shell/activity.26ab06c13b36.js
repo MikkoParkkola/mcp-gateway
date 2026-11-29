@@ -7,6 +7,7 @@
 // registers in the same module instance the document loaded.
 import { register, segmented } from '/ui/assets/shell.509e3442f83e.js';
 import * as listCore from '/ui/assets/activity-list.3e4eec96100d.js';
+import * as W from '/ui/assets/why-words.000000000000.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -566,6 +567,7 @@ const SHOWN = {
     },
     decision: EITHER({
       kind: true, rule: true, grant: STR, flags: STR, effect: true, decided: true,
+      findings: EITHER(FINDINGS), findings_truncated: true,
       config_revision: true, running_revision: true, config_revision_capabilities: true,
       reason: true, scope: true, capability: true, grant_id: true,
     }),
@@ -650,6 +652,59 @@ function factsOf(projected, shape, path, into) {
     }
     into.append(h('dt', {}, labelOf(at)), value);
   }
+}
+
+/** The order of the decision's lines in its Why; any other member follows, its key as the label. */
+const WHY_ORDER = ['decided', 'kind', 'rule', 'grant', 'flags', 'effect', 'findings', 'findings_truncated',
+  'config_revision', 'config_revision_capabilities', 'running_revision'];
+
+/**
+ * The decision's Why: a closed disclosure holding each line the gateway words, in a fixed order.
+ * A sentence in place of the decision is the disclosure's one line; no decision, no disclosure.
+ * The Rule line repeats the main list's rule without its data-field, so that one stays the only one.
+ */
+function whyOf(decision) {
+  if (decision === undefined) return null;
+  const box = h('details', { class: 'activity-why' }, h('summary', {}, W.WHY_DECIDED));
+  if (typeof decision === 'string') {
+    box.append(h('p', {}, decision));
+    return box;
+  }
+  const lines = h('dl', { class: 'activity-facts' });
+  lines.style.minWidth = '0';
+  const line = (key, field, ...content) => {
+    const dd = h('dd', field ? { 'data-field': field } : {}, ...content);
+    dd.style.overflowWrap = 'anywhere';
+    dd.style.minWidth = '0';
+    const dt = h('dt', {}, W.WHY_LABELS[key] ?? key);
+    lines.append(dt, dd);
+    return dt;
+  };
+  const keys = [...WHY_ORDER.filter((k) => k in decision), ...Object.keys(decision).filter((k) => !WHY_ORDER.includes(k))];
+  for (const key of keys) {
+    const v = decision[key];
+    const at = `decision.${key}`;
+    if (key === 'findings_truncated') {
+      if (v === true) line('findings', at, W.FINDINGS_CUT);
+    } else if (key === 'rule') {
+      line(key, null, String(v));
+    } else if (key === 'findings') {
+      let shown = String(v);
+      if (Array.isArray(v)) {
+        shown = h('ol', { class: 'activity-items' }, ...v.map((entry) => h('li', {}, ...Object.keys(FINDINGS.list)
+          .filter((k) => entry[k] !== undefined)
+          .flatMap((k) => [h('span', { 'data-field': `${at}[].${k}` }, `${k.replace(/_/g, ' ')}: ${entry[k]}`), ' ']))));
+      }
+      const dt = line(key, Array.isArray(v) ? null : at, shown);
+      import('/ui/assets/tooltip.fb009a93019b.js').then(({ tip }) => {
+        dt.append(' ', tip('activity.status.prompt-injection-medium-found-in'));
+      });
+    } else {
+      line(key, at, wordsOf(at, v));
+    }
+  }
+  box.append(lines);
+  return box;
 }
 
 /** Copy the projection's JSON; where the clipboard cannot take it, show it read-only and selected. */
