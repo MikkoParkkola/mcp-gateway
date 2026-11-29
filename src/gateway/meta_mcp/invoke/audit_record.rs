@@ -216,7 +216,7 @@ impl MetaMcp {
         verdict: AnswerVerdict,
     ) -> Prepared {
         let InvocationRecord {
-            mut withheld,
+            withheld,
             mut answered,
             mut denial,
             mut firewall,
@@ -238,9 +238,6 @@ impl MetaMcp {
             denial = crate::security::security_metrics::meta_denial(&refusal);
             (firewall, response_hash, delivered) = (true, None, None);
             notes.refused_by_answer_scan();
-            // D2.1: the scan's refusal is the call's audit input, over a
-            // withheld target's code; the notes keep the earlier check.
-            withheld = None;
         }
         let reading = (verdict == AnswerVerdict::Delivered && succeeded)
             .then_some(reading)
