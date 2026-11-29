@@ -211,14 +211,16 @@ fn standard_key_as(
 /// public status path.
 #[tokio::test]
 async fn r1_an_expired_key_and_its_previous_secret_are_refused_on_a_public_status_path() {
-    let past = chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5);
+    let past = crate::clock::utc_now().expect("the test host clock reads")
+        - crate::duration_bound::delta!(seconds, 5);
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
     reload_keys(&state, standard_key_as(|key| key.expires_at = Some(past)));
     let reply = send(&state, presenting(bearer(STANDARD_KEY))).await;
     assert_invalid_token("R1 expired key", &reply);
 
     let (state, _dir) = fixture_with(&["/health", STATUS]).await;
-    let grace_end = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
+    let grace_end = crate::clock::utc_now().expect("the test host clock reads")
+        + crate::duration_bound::delta!(hours, 1);
     reload_keys(
         &state,
         standard_key_as(|key| {

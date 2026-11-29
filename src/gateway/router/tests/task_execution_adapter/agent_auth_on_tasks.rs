@@ -286,8 +286,10 @@ async fn probe(router: &axum::Router, authorization: Option<&str>) -> (StatusCod
 /// `key-expired`, past its date, and `key-rotated-old`, the previous secret
 /// of a key that rotated and then expired inside its grace.
 fn expired_keys(auth: &mut AuthConfig) {
-    let past = chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5);
-    let later = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
+    let past = crate::clock::utc_now().expect("the test host clock reads")
+        - crate::duration_bound::delta!(seconds, 5);
+    let later = crate::clock::utc_now().expect("the test host clock reads")
+        + crate::duration_bound::delta!(hours, 1);
     let mut expired = auth.api_keys[0].clone();
     expired.name = "expired".to_string();
     expired.key_sha256 = Some(crate::config::api_key_digest_spec(b"key-expired"));
@@ -456,7 +458,10 @@ async fn r10_http_and_the_stream_side_judge_a_credential_alike() {
         let mut key = auth.api_keys[0].clone();
         key.name = "hybrid".to_string();
         key.key_sha256 = Some(crate::config::api_key_digest_spec(hybrid.as_bytes()));
-        key.expires_at = Some(chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5));
+        key.expires_at = Some(
+            crate::clock::utc_now().expect("the test host clock reads")
+                - crate::duration_bound::delta!(seconds, 5),
+        );
         auth.api_keys.push(key);
     })
     .await;
