@@ -86,6 +86,10 @@ struct Fake {
     /// With `reuse_after_stop`: the stop reaches the reuser only after this many
     /// more operations, so it reads Running with the stop still pending. 0: at once.
     reuser_stop_lag: u32,
+    /// Every pid the table's rescue was asked about, in order.
+    rescues: Vec<u32>,
+    /// Every pid the rescue delivered a Cont to (kept apart from `log`).
+    rescue_conts: Vec<u32>,
     /// This pid exits (a zombie) just as a signal to it arrives: after the
     /// caller's last read, before the table's own re-read.
     dies_at_signal: Option<u32>,
@@ -148,6 +152,8 @@ impl Fake {
             released: Vec::new(),
             reuse_after_stop: None,
             reuser_stop_lag: 0,
+            rescues: Vec::new(),
+            rescue_conts: Vec::new(),
             dies_at_signal: None,
             swap_before_kill: None,
             blind: false,
@@ -438,6 +444,7 @@ impl ProcessTable for Fake {
     }
 
     fn rescue(&mut self, member: Identity) -> Rescue {
+        self.rescues.push(member.pid);
         let cont_fails = self.cont_fails == Some(member.pid);
         let Some(found) = self.procs.iter_mut().find(|p| p.id.pid == member.pid) else {
             return Rescue::NothingToDo;
@@ -451,6 +458,7 @@ impl ProcessTable for Fake {
         // A SIGCONT also discards a stop still pending on the process.
         found.state = ProcState::Running;
         found.stop_in = None;
+        self.rescue_conts.push(member.pid);
         Rescue::Resumed
     }
 }
@@ -798,3 +806,5 @@ fn the_pidfd_limit_is_floored_capped_and_leaves_a_reserve() {
 
 #[path = "stdio_sweep_error_tests.rs"]
 mod errors;
+#[path = "stdio_sweep_member_kill_tests.rs"]
+mod member_kill;
