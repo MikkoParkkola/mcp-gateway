@@ -83,6 +83,26 @@ mod tests {
         assert_eq!(WIPES.with(std::cell::Cell::get), before + 1);
     }
 
+    /// A clone is its own buffer holding the same bytes: dropping one wipes
+    /// it and leaves the other readable, and the other wipes on its own drop.
+    #[test]
+    fn a_buffer_and_its_clone_each_wipe_on_their_own_drop() {
+        let wipes = || WIPES.with(std::cell::Cell::get);
+        let before = wipes();
+        let original = WipedBytes::new(b"s3cret-token".to_vec());
+        let copy = original.clone();
+        assert_eq!(copy.as_bytes(), b"s3cret-token", "the clone is a real copy");
+        drop(copy);
+        assert_eq!(wipes(), before + 1, "the clone wiped on its drop");
+        assert_eq!(
+            original.as_bytes(),
+            b"s3cret-token",
+            "the original is untouched"
+        );
+        drop(original);
+        assert_eq!(wipes(), before + 2, "the original wiped on its own drop");
+    }
+
     /// `wipe` (what `Drop` runs) goes through `zeroize`'s `Vec` impl, the one
     /// that also covers the spare capacity: it leaves the buffer cleared with
     /// its allocation kept, where a slice wipe keeps the length and a no-op

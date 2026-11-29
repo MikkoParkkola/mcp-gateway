@@ -160,3 +160,15 @@ fn debug_never_prints_input_bytes_for_any_input_type() {
         assert!(!printed.contains(&byte_hex), "{printed}");
     }
 }
+
+/// REV.2: the raw input bytes are the wiping type, so every buffer that holds
+/// them is overwritten when it drops.
+#[test]
+fn the_alias_names_the_wiping_type() {
+    use std::any::TypeId;
+    assert_eq!(
+        TypeId::of::<super::RawBytes>(),
+        TypeId::of::<crate::wiped_bytes::WipedBytes>(),
+        "RawBytes must be WipedBytes"
+    );
+}
