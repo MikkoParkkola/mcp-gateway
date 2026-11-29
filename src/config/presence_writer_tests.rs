@@ -239,6 +239,29 @@ fn w13_an_env_file_that_does_not_read_refuses_the_write() {
     );
 }
 
+/// W13's guard: a read that writes nothing (doctor's literal load) still loads
+/// such a config, warning about the env file, exactly as before.
+#[test]
+fn w13_a_read_still_loads_past_an_env_file_that_does_not_read() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let vars = scratch.path().join("vars.env");
+    write_owner_only(&vars, "MCP_GATEWAY_SERVER__PORT=C:\\Users\\x\n").expect("vars");
+    let file = scratch.path().join("gateway.yaml");
+    write_owner_only(
+        &file,
+        format!(
+            "env_files:\n  - \"{}\"\nserver:\n  port: 18420\n",
+            quoted_path(&vars)
+        ),
+    )
+    .expect("file");
+    let read = Config::load_literal(Some(&file)).expect("a read loads as before");
+    assert_eq!(
+        read.server.port, 18_420,
+        "the file's value, not the env file's"
+    );
+}
+
 #[test]
 fn w12_a_first_write_of_a_missing_file_switches_nothing_on() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
