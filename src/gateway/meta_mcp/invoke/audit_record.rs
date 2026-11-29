@@ -165,6 +165,10 @@ impl Appended {
 }
 
 /// A counted record, with its log entry built or with nothing to append.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "`Done` is the by-value fast path of a record with nothing to append; boxing it would cost a heap allocation on every call with no log"
+)]
 pub(crate) enum Prepared {
     Done(Appended),
     Append(Box<Entry>),
@@ -248,14 +252,14 @@ impl MetaMcp {
                 || super::super::audit_owner::is_open());
         // The settle notes tenants only for an answered, delivered call in a
         // read scope (cache_reads.rs).
-        let noted = result.is_ok()
+        let read_scoped = result.is_ok()
             && reading.as_ref().is_some_and(|(_, responded)| *responded)
             && crate::security::tenant_reads::in_read_scope();
         let mut record_args = RecordArgs::named(args);
         if logged {
             record_args = record_args.for_log(args, RequestHash::Derive);
         }
-        if logged || noted {
+        if logged || read_scoped {
             record_args = record_args.with_tenants(self, args);
         }
         let record = InvocationRecord {
