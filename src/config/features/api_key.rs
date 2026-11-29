@@ -25,6 +25,13 @@ pub fn api_key_digest_spec(key: &[u8]) -> String {
     crate::hashing::sha256_tagged(key)
 }
 
+/// The `sha256:<hex>` spec of a digest already taken: it formats and never
+/// hashes, so a rotation can write back the digest an entry holds.
+#[must_use]
+pub(crate) fn digest_spec_of(digest: &[u8; 32]) -> String {
+    format!("{DIGEST_PREFIX}{}", hex::encode(digest))
+}
+
 /// The shortest credential an operator may choose: `hash-key`
 /// refuses a new key under this many BYTES, and a literal or `env:`
 /// `auth.bearer_token` under this many CHARACTERS warns at load (refuses under

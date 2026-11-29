@@ -52,6 +52,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_rotate;
 mod keys_write;
 mod overview;
 mod policies;
@@ -181,6 +182,7 @@ pub fn api_router() -> Router<Arc<AppState>> {
             get(keys::keys).post(keys_create::create_key),
         )
         .route(routes::UI_KEYS_NAME, delete(keys_revoke::revoke_key))
+        .route(routes::UI_KEYS_ROTATE, post(keys_rotate::rotate_key))
         .route(routes::UI_CONFIG, get(config))
         .route(routes::UI_RELOAD, post(reload))
         .route(routes::UI_DASHBOARD_LINK, post(session::dashboard_link))

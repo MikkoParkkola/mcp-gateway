@@ -16,8 +16,8 @@ use serde_json::json;
 use super::errors::{flat_error, gate_refusal, nothing_attempted, stale};
 use super::guard::Guard;
 use crate::config_reload::{
-    AuditPosture, GatewayAuth, Generation, IntentKind, RELOAD_LOCK_WAIT, Replace, ReplaceError,
-    ReplaceOutcome, replace_audited,
+    AuditPosture, GatewayAuth, Generation, IntentKind, RELOAD_LOCK_WAIT, RefusalClass, Replace,
+    ReplaceError, ReplaceOutcome, replace_audited,
 };
 use crate::gateway::auth::{digest_tag_of, presented_digest};
 use crate::gateway::router::AppState;
@@ -59,6 +59,21 @@ pub(super) fn fixed(status: StatusCode, message: &'static str) -> Response {
     flat_error(status, message).into_response()
 }
 
+/// What one key route says in the answers the shared mapping gives for it.
+pub(super) struct Words {
+    /// The definite failure, "the key was not ...".
+    pub(super) not_done: &'static str,
+    /// The route's answer when the write's outcome is not known.
+    pub(super) uncertain: fn() -> Response,
+    /// The member a refused key list sets to false, naming what did not happen.
+    pub(super) done: &'static str,
+}
+
+/// The 503 text when the gateway's own clock cannot be read under the lock:
+/// the one exception to the 409 of a refusal that attempted nothing, since
+/// the caller can change nothing about it.
+pub(super) const CLOCK_UNREADABLE: &str = "the clock cannot be read";
+
 /// A write whose outcome the gateway could not observe: the key may or may
 /// not be in gateway.yaml. Its secret was never returned, so the way out is
 /// to re-read the list, never to retry blindly.
@@ -77,12 +92,12 @@ fn audit_unavailable() -> Response {
     fixed(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable")
 }
 
-/// Writes `replace` under the key write's audit: its intent names the caller
-/// and the key. No audit log is no write, whatever the auth posture.
+/// Writes `replace` under the key write's audit: its intent, of `kind`, names
+/// the caller and the key. No audit log is no write, whatever the auth posture.
 pub(super) async fn write_audited(
     state: &AppState,
     guard: &Guard,
-    (name, context): (&str, Arc<crate::config_reload::ReloadContext>),
+    (kind, name, context): (IntentKind, &str, Arc<crate::config_reload::ReloadContext>),
     replace: Replace,
 ) -> Result<ReplaceOutcome, ReplaceError> {
     let log = state
@@ -94,7 +109,7 @@ pub(super) async fn write_audited(
     let auth = GatewayAuth::of(state.live_config.running().auth.enabled);
     let who = super::admin_audit::caller_who(state, guard.client.as_ref(), guard.identity.as_ref());
     let account = who.account.clone();
-    let audit = AuditPosture::of(Some(log), auth).key_write(IntentKind::KeyCreate, who, name)?;
+    let audit = AuditPosture::of(Some(log), auth).key_write(kind, who, name)?;
     replace_audited(
         context,
         replace,
@@ -137,6 +152,27 @@ pub(super) fn not_written(state: &AppState) -> Response {
         .into_response()
 }
 
+/// [`not_written`]'s answer for a route that names its own `steps` by hand.
+pub(super) fn not_written_by_hand(state: &AppState, steps: &str) -> Response {
+    let path = state.config_path.as_ref().map(|p| p.display().to_string());
+    let path = path.unwrap_or_default();
+    let message = format!("{path} cannot be edited in place; nothing was written. {steps}");
+    (
+        StatusCode::CONFLICT,
+        Json(json!({"error": "not_written", "message": message})),
+    )
+        .into_response()
+}
+
+/// `answer` carrying `detail` for the admin-action record the layer writes.
+pub(super) fn with_detail(mut answer: Response, detail: serde_json::Value) -> Response {
+    if let serde_json::Value::Object(fields) = detail {
+        let detail = super::admin_audit::AuditDetail(fields);
+        answer.extensions_mut().insert(detail);
+    }
+    answer
+}
+
 /// The variant's name, for the log: never its payload.
 pub(super) fn variant_of(error: &ReplaceError) -> &'static str {
     match error {
@@ -162,12 +198,26 @@ pub(super) fn variant_of(error: &ReplaceError) -> &'static str {
 
 /// The writer's refusal of a key create, as fixed text: a refusal that
 /// attempted nothing is 409, with `Retry-After` when it clears by itself.
-pub(super) fn refused_by_writer(error: ReplaceError) -> Response {
+pub(super) fn writer_refused(error: ReplaceError, words: &Words) -> Response {
     let class = nothing_attempted(&error);
     let answer = match error {
         ReplaceError::Stale { current } => stale(&current).into_response(),
         ReplaceError::Busy => fixed(StatusCode::CONFLICT, "the config is being written; retry"),
         ReplaceError::Gated(refusal) => gate_refusal(refusal),
+        // The write keeps API keys still waiting: the shared 409 naming them.
+        ReplaceError::ReloadRefused {
+            class: RefusalClass::RestartPending { waiting },
+            ..
+        } => super::errors::restart_pending(waiting.names()),
+        // A key list the first-key question refuses in its own sentence.
+        ReplaceError::ReloadRefused {
+            class: RefusalClass::KeyList(refusal),
+            ..
+        } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": "invalid", "message": refusal.sentence(), words.done: false})),
+        )
+            .into_response(),
         ReplaceError::ReloadRefused { .. } => fixed(StatusCode::CONFLICT, "reload_refused"),
         // No log is the posture (nothing started, 409); a refused append was
         // started (503). One body for both.
@@ -181,19 +231,15 @@ pub(super) fn refused_by_writer(error: ReplaceError) -> Response {
             "reload is off or gateway.yaml could not be loaded",
         ),
         // The writer refused before the target changed and left no scratch.
-        ReplaceError::WriterRefused { .. } => {
-            fixed(StatusCode::CONFLICT, "the key was not created")
-        }
+        ReplaceError::WriterRefused { .. } => fixed(StatusCode::CONFLICT, words.not_done),
         ReplaceError::Refused(_)
         | ReplaceError::Unsupported(_)
         | ReplaceError::Stage(_)
         | ReplaceError::Write(_)
-        | ReplaceError::Secrets(_) => {
-            fixed(StatusCode::INTERNAL_SERVER_ERROR, "the key was not created")
-        }
+        | ReplaceError::Secrets(_) => fixed(StatusCode::INTERNAL_SERVER_ERROR, words.not_done),
         ReplaceError::RollbackFailed { .. }
         | ReplaceError::Unconfirmed { .. }
-        | ReplaceError::Failed(_) => state_uncertain(),
+        | ReplaceError::Failed(_) => (words.uncertain)(),
     };
     super::errors::classed(class, answer)
 }

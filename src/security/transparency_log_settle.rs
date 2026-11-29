@@ -29,6 +29,8 @@ pub(crate) enum IntentKind {
     Restore,
     Backend,
     KeyCreate,
+    KeyRotateRoutine,
+    KeyRotateLeaked,
 }
 
 /// The role a settled record plays; it names the record's event.
@@ -50,12 +52,14 @@ pub(crate) enum Role {
 
 impl Role {
     /// Every role, so a reader can name a record's role by its event.
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Intent(IntentKind::Save),
         Self::Intent(IntentKind::Adopt),
         Self::Intent(IntentKind::Restore),
         Self::Intent(IntentKind::Backend),
         Self::Intent(IntentKind::KeyCreate),
+        Self::Intent(IntentKind::KeyRotateRoutine),
+        Self::Intent(IntentKind::KeyRotateLeaked),
         Self::RecoveryIntent,
         Self::Outcome,
         Self::Abandoned,
@@ -76,6 +80,8 @@ impl Role {
             Self::Intent(IntentKind::Restore) => "config_restore_intent",
             Self::Intent(IntentKind::Backend) => "config_backend_intent",
             Self::Intent(IntentKind::KeyCreate) => "config_key_create_intent",
+            Self::Intent(IntentKind::KeyRotateRoutine) => "config_key_rotate_routine_intent",
+            Self::Intent(IntentKind::KeyRotateLeaked) => "config_key_rotate_leaked_intent",
             Self::RecoveryIntent => "config_recovery_intent",
             Self::Outcome => "config_write_outcome",
             Self::Abandoned => "config_write_abandoned",

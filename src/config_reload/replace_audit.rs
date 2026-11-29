@@ -35,6 +35,11 @@ pub(crate) enum IntentKind {
     KeyCreate,
     /// An API key revoke, including unchanged-byte reconciliation.
     KeyRevoke,
+    /// A web UI API key rotation for routine reasons: the old secret keeps a
+    /// grace. The reason is the kind, so no text can reach the intent.
+    KeyRotateRoutine,
+    /// A web UI API key rotation because the secret leaked: no grace.
+    KeyRotateLeaked,
     /// A web UI backend route's edit of one backend, named, never a value.
     Backend {
         operation: BackendOp,
@@ -216,6 +221,8 @@ impl IntentSink for LogSink {
             IntentKind::Restore => "config_restore_intent",
             IntentKind::KeyCreate => "config_key_create_intent",
             IntentKind::KeyRevoke => "config_key_revoke_intent",
+            IntentKind::KeyRotateRoutine => "config_key_rotate_routine_intent",
+            IntentKind::KeyRotateLeaked => "config_key_rotate_leaked_intent",
             IntentKind::Backend { .. } => "config_backend_intent",
         };
         let mut fields = serde_json::Map::new();

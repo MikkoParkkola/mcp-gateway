@@ -25,7 +25,8 @@ use super::config_file::{Gateway, read_gateway};
 use super::errors::{Retry, stale, structured_error};
 use super::guard::Guard;
 use super::keys_write::{
-    fixed, landed, not_written, refused_by_writer, state_uncertain, variant_of, write_audited,
+    CLOCK_UNREADABLE, Words, fixed, landed, not_written, state_uncertain, variant_of,
+    write_audited, writer_refused,
 };
 use super::settings::caller_is_cli_key;
 use crate::config::{ApiKeyConfig, AuthConfig, Config, EnvOverlay};
@@ -33,8 +34,9 @@ use crate::config_persistence::keyedit::{
     Change, FieldPath, Scalar, Segment, Template, edit_in_place,
 };
 use crate::config_reload::{
-    Expected, FileRevision, LiveConfig, Replace, ReplaceError, ReplaceOutcome, ReplaceReload,
-    Replaced, StatusChange, Waiting, restart_pending_guard, waiting_first_key, waiting_names,
+    Expected, FileRevision, IntentKind, LiveConfig, Replace, ReplaceError, ReplaceOutcome,
+    ReplaceReload, Replaced, StatusChange, Waiting, restart_pending_guard, waiting_first_key,
+    waiting_names,
 };
 use crate::gateway::auth::SessionMintedBy;
 use crate::gateway::router::AppState;
@@ -151,16 +153,38 @@ fn expired_by(expires_at: Option<DateTime<Utc>>) -> Result<(), Box<Response>> {
     }
 }
 
+/// Whether a key route needs its key name free or already in gateway.yaml.
+#[derive(Clone, Copy)]
+pub(super) enum Wanted {
+    /// A create: the name must be new (409 `name_taken`).
+    Free,
+    /// A rotation: the name must be in the file (404 `no_such_key`).
+    Held,
+}
+
+impl Wanted {
+    fn refusal(self, held: bool) -> Option<Response> {
+        match (self, held) {
+            (Self::Free, true) => Some(fixed(StatusCode::CONFLICT, "name_taken")),
+            (Self::Held, false) => Some(fixed(StatusCode::NOT_FOUND, "no_such_key")),
+            (Self::Free, false) | (Self::Held, true) => None,
+        }
+    }
+}
+
 /// What the preconditions found: the file as read, for the write.
-struct Checked {
-    revision: FileRevision,
-    config: Config,
-    context: Arc<crate::config_reload::ReloadContext>,
+pub(super) struct Checked {
+    pub(super) revision: FileRevision,
+    pub(super) config: Config,
+    pub(super) context: Arc<crate::config_reload::ReloadContext>,
 }
 
 /// The preconditions, in order: a config file, reload and a loadable file, a
-/// free name, a current revision.
-async fn preconditions(state: &AppState, body: &CreateBody) -> Result<Checked, Box<Response>> {
+/// name as `wanted` asks, a current revision.
+pub(super) async fn preconditions(
+    state: &AppState,
+    (name, seen, wanted): (&str, &str, Wanted),
+) -> Result<Checked, Box<Response>> {
     let path = state.config_path.clone();
     let read = tokio::task::spawn_blocking(move || read_gateway("keys", path.as_deref())).await;
     if matches!(read, Ok(Ok(Gateway::None))) {
@@ -179,10 +203,11 @@ async fn preconditions(state: &AppState, body: &CreateBody) -> Result<Checked, B
             ),
         )));
     };
-    if config.auth.api_keys.iter().any(|k| k.name == body.name) {
-        return Err(Box::new(fixed(StatusCode::CONFLICT, "name_taken")));
+    let held = config.auth.api_keys.iter().any(|k| k.name == name);
+    if let Some(refused) = wanted.refusal(held) {
+        return Err(Box::new(refused));
     }
-    if revision.as_str() != body.revision {
+    if revision.as_str() != seen {
         return Err(Box::new(stale(&revision).into_response()));
     }
     Ok(Checked {
@@ -275,6 +300,9 @@ impl NewKeyEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Refusal {
     Expired,
+    /// The clock could not be read under the lock: the gateway's fault, never
+    /// the caller's date.
+    Clock,
     /// API keys already wait in the file as read; their names.
     Waiting(Vec<String>),
     NotWritten,
@@ -311,6 +339,7 @@ impl Judge {
     fn refuse_with(&self, why: Refusal) -> String {
         let label = match &why {
             Refusal::Expired => "expired",
+            Refusal::Clock => "clock",
             Refusal::Waiting(_) => "keys_waiting",
             Refusal::NotWritten => "not_written",
         };
@@ -323,7 +352,8 @@ impl Judge {
         let Some(at) = expires_at else { return Ok(()) };
         match crate::clock::utc_now() {
             Ok(now) if !crate::config::api_key_expired(Some(at), now) => Ok(()),
-            _ => Err(self.refuse_with(Refusal::Expired)),
+            Ok(_) => Err(self.refuse_with(Refusal::Expired)),
+            Err(_) => Err(self.refuse_with(Refusal::Clock)),
         }
     }
 
@@ -442,12 +472,28 @@ fn refused_write(
     }
     match (refusal, written) {
         (Some(Refusal::Expired), _) => invalid_field("expires_at"),
+        (Some(Refusal::Clock), _) => fixed(StatusCode::SERVICE_UNAVAILABLE, CLOCK_UNREADABLE),
         (Some(Refusal::Waiting(keys)), _) => super::errors::restart_pending(&keys),
         (Some(Refusal::NotWritten), _) => not_written(state),
         (None, Err(error)) => refused_by_writer(error),
         (None, Ok(_)) => state_uncertain(),
     }
 }
+
+/// The create route's words in the shared writer mapping.
+const CREATE: Words = Words {
+    not_done: "the key was not created",
+    uncertain: state_uncertain,
+    done: "created",
+};
+
+/// A writer error as the create route answers it.
+fn refused_by_writer(error: ReplaceError) -> Response {
+    writer_refused(error, &CREATE)
+}
+
+/// The kind of the create's write-ahead intent.
+const KIND: IntentKind = IntentKind::KeyCreate;
 
 /// `POST /ui/api/keys`.
 /// A CLI key must not mint an unbound successor that outlives its approver.
@@ -484,7 +530,7 @@ pub(super) async fn create_key(
     body.expires_at = body
         .expires_at
         .map(|at| chrono::SubsecRound::trunc_subsecs(at, 0));
-    let checked = match preconditions(&state, &body).await {
+    let checked = match preconditions(&state, (&body.name, &body.revision, Wanted::Free)).await {
         Ok(checked) => checked,
         Err(refused) => return *refused,
     };
@@ -534,10 +580,10 @@ pub(super) async fn create_key(
     #[cfg(test)]
     let written = match &inject {
         Some(axum::Extension(injected)) => (injected.0)(),
-        None => write_audited(&state, &guard, (&name, checked.context), replace).await,
+        None => write_audited(&state, &guard, (KIND, &name, checked.context), replace).await,
     };
     #[cfg(not(test))]
-    let written = write_audited(&state, &guard, (&name, checked.context), replace).await;
+    let written = write_audited(&state, &guard, (KIND, &name, checked.context), replace).await;
     let Decided {
         refusal,
         held: holds,
