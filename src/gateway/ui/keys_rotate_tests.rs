@@ -629,3 +629,26 @@ fn r14_an_entry_the_editor_cannot_change_gets_the_hand_steps() {
     });
     assert!(!hex_run, "a principal value in the answer: {}", sent.body);
 }
+
+/// P3: a CLI login key may not rotate any key: a rotation hands out a new
+/// secret, which is minting, and create refuses that caller the same way.
+#[test]
+fn p3_a_cli_login_key_cannot_rotate() {
+    let fx = super::keys_create_cli_tests::with_cli_key();
+    let mut call = super::keys_create_cli_tests::as_cli_key(&json!({
+        "reason": "routine",
+        "revision": fx.revision(),
+    }));
+    call.uri = "/ui/api/keys/root/rotate".into();
+    let sent = untouched(&fx, call);
+    assert_eq!(sent.status, StatusCode::FORBIDDEN, "{}", sent.body);
+    for event in [
+        "config_key_rotate_routine_intent",
+        "config_key_rotate_leaked_intent",
+    ] {
+        assert!(
+            fx.records(event).is_empty(),
+            "an intent was recorded: {event}"
+        );
+    }
+}

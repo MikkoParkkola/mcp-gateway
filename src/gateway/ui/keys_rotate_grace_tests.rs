@@ -7,7 +7,9 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use super::keys_create_fixture_tests::{Call, Fixture, KNOWN, ROOT, Setup, item, spec};
+use super::keys_create_fixture_tests::{
+    Call, Fixture, KNOWN, ROOT, Setup, admin_client, item, spec,
+};
 use super::keys_rotate_tests::{rotation, untouched};
 use crate::config::ApiKeyConfig;
 
@@ -212,4 +214,72 @@ fn r15_the_rotated_value_works_at_once() {
     let fx = Fixture::new(Setup::default());
     rotated(&fx, because(rotation(&fx, "root"), "leaked"));
     assert!(fx.live.generation().auth().validate_token(KNOWN).is_some());
+}
+
+/// A1: the write-ahead intent carries the reason in its own event name, the
+/// caller, the entry and the revision the rotation started from.
+#[test]
+fn a1_the_intent_names_the_reason_caller_entry_and_base() {
+    for (reason, event, other) in [
+        (
+            "routine",
+            "config_key_rotate_routine_intent",
+            "config_key_rotate_leaked_intent",
+        ),
+        (
+            "leaked",
+            "config_key_rotate_leaked_intent",
+            "config_key_rotate_routine_intent",
+        ),
+    ] {
+        let fx = Fixture::new(Setup::default());
+        let base = fx.revision();
+        rotated(&fx, because(rotation(&fx, "root"), reason));
+        let intents = fx.records(event);
+        assert_eq!(intents.len(), 1, "{reason}: {}", fx.audit_text());
+        assert!(
+            fx.records(other).is_empty(),
+            "{reason}: the other reason's event"
+        );
+        assert!(
+            fx.records("config_key_create_intent").is_empty(),
+            "{reason}: a create intent"
+        );
+        assert_eq!(intents[0]["subject"], "root", "{reason}");
+        assert_eq!(intents[0]["who"], fx.who(&admin_client()), "{reason}");
+        assert_eq!(intents[0]["base_revision"], base, "{reason}");
+    }
+}
+
+/// A2: an audit log that refuses the intent refuses the rotation: nothing is
+/// written and no value is handed out.
+#[test]
+fn a2_an_intent_the_log_refuses_stops_the_rotation() {
+    use crate::security::transparency_log::rotation_fault::WriteFault;
+    let fx = Fixture::new(Setup::default());
+    let log = fx.state.transparency_log.clone().expect("an audit log");
+    log.arm_write_fault(Some(WriteFault::WriteError));
+    let sent = untouched(&fx, rotation(&fx, "root"));
+    let refused = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": "audit_unavailable"}),
+    );
+    assert_eq!((sent.status, sent.json()), refused);
+    assert_eq!(
+        log.write_faults_fired(),
+        1,
+        "the fault never reached the intent"
+    );
+}
+
+/// A3: the admin-action record names the entry, the action and the reason.
+#[test]
+fn a3_the_admin_action_names_entry_action_and_reason() {
+    let fx = Fixture::new(Setup::default());
+    rotated(&fx, because(rotation(&fx, "root"), "leaked"));
+    let actions = fx.records("admin_action");
+    let ours: Vec<&Value> = actions.iter().filter(|r| r["method"] == "POST").collect();
+    assert_eq!(ours.len(), 1, "{}", fx.audit_text());
+    let fields = (&ours[0]["key"], &ours[0]["action"], &ours[0]["reason"]);
+    assert_eq!(fields, (&json!("root"), &json!("rotate"), &json!("leaked")));
 }
