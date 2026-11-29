@@ -425,8 +425,14 @@ function fillChart(section, data, read) {
   });
   const fig = chart({ caption: 'Calls per 30 min', unit: CALLS_UNIT, series, markers, x: clock, y: n, summary });
   section.replaceChildren(fig);
-  // The frame's (i) follows the heading, before the legend. No tooltip module, no (i): the chart stands alone.
-  import('/ui/assets/tooltip.4d66682e5e5e.js').then(({ tip }) => fig.querySelector('.chart-caption').after(tip('overview.status.calls-per-30-min')), () => {});
+  // The frame's (i) sits on the heading's line: the caption and the (i) share one line (.chart-head), one row of the
+  // figcaption. No tooltip module, no (i): the chart stands alone.
+  import('/ui/assets/tooltip.4d66682e5e5e.js').then(({ tip }) => {
+    const cap = fig.querySelector('.chart-caption');
+    const head = h('span', { class: 'chart-head' });
+    cap.before(head);
+    head.append(cap, tip('overview.status.calls-per-30-min'));
+  }, () => {});
   if (!before && isCount(read.since)) section.append(h('p', { class: 'chart-note chart-since' }, `counting since ${when(read.since)}`));
   if (degraded(data, 'markers')) section.append(h('p', { class: 'chart-note' }, CLOCK));
   const earlier = data.markers?.more?.count;

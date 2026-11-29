@@ -65,12 +65,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/gateway.896c5131000b.css"),
     ),
     (
-        "overview.29422e52622e.css",
-        include_bytes!("shell/overview.29422e52622e.css"),
+        "overview.739d5df49a7c.js",
+        include_bytes!("shell/overview.739d5df49a7c.js"),
     ),
     (
-        "overview.d00495068c1b.js",
-        include_bytes!("shell/overview.d00495068c1b.js"),
+        "overview.e2cfd2567b45.css",
+        include_bytes!("shell/overview.e2cfd2567b45.css"),
     ),
     (
         "server-page.bfbb39da7210.js",

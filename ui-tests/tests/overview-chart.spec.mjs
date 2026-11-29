@@ -190,11 +190,13 @@ test('K8 nothing in the chart animates', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: motion });
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await showChart(page, { markers: MARKS });
+    // The heading's tip is mounted before the scan, so the scan below always meets it.
+    await expect(chartPanel(page).locator('.has-tip .tip-i')).toHaveCount(1);
     const still = await page.evaluate(() => {
       const fig = document.querySelector('#content [data-panel="calls-chart"] figure.chart');
-      // The chart itself, not the shared tooltip in its heading: a tooltip may fade, also under reduced motion
-      // (design-language patterns/motion.md: "only fades remain"), and the tooltip rows pin that motion.
-      const own = (e) => !e?.closest?.('.has-tip');
+      // The chart itself, not the shared tooltip in its heading: with motion allowed a tooltip fades and rises
+      // (the tooltip rows pin that motion); under reduced motion the frame stops every transition anyway.
+      const own = (e) => Boolean(e) && fig.contains(e) && !e.closest('.has-tip');
       const moving = [fig, ...fig.querySelectorAll('*')].filter(own).filter((e) => {
         const s = getComputedStyle(e);
         return s.animationName !== 'none' || s.transitionDuration.split(',').some((d) => parseFloat(d) !== 0);
@@ -365,6 +367,13 @@ test('K15 the chart heading carries its info tip, and the tip says what the char
   const trigger = fig.locator(`figcaption .chart-caption + .has-tip[data-tip="${ID}"]`);
   await expect(trigger).toHaveCount(1);
   const button = trigger.getByRole('button', { name: `About ${entry.title}`, exact: true });
+  // Same line as the heading: the (i)'s middle inside the caption's line box, and to its right.
+  const cap = await fig.locator('.chart-caption').boundingBox();
+  const dot = await button.boundingBox();
+  const mid = dot.y + dot.height / 2;
+  expect(mid, 'the (i) shares the heading line').toBeGreaterThanOrEqual(cap.y);
+  expect(mid, 'the (i) shares the heading line').toBeLessThanOrEqual(cap.y + cap.height);
+  expect(dot.x, 'the (i) follows the heading').toBeGreaterThanOrEqual(cap.x + cap.width);
   await button.focus();
   await expect(trigger.getByRole('tooltip')).toBeVisible();
   await expect(button).toHaveAccessibleDescription(new RegExp(entry.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));

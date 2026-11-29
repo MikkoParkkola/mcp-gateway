@@ -7,6 +7,8 @@
 @import url("/ui/assets/chart.812bfa2e8150.css");
 /* The chart panel keeps about a chart's height while its read is out, so the panels below stay put. */
 .chart-wait { min-height: calc(var(--space-16) * 4.5); }
+/* The calls chart's heading and its (i) on one line, as the frame draws them (the figcaption stacks its children). */
+.chart-head { display: flex; align-items: center; gap: var(--space-1); }
 
 /* Desktop, as frame 40 draws it: six tiles in one row. */
 .ov { display: grid; gap: var(--space-4); }
