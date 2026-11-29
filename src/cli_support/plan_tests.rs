@@ -321,6 +321,61 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
     assert_eq!(home.text(), before, "the file is unchanged");
 }
 
+/// D12, the mixed skip (gpt red review M2): a skipped server whose small API_KEY comes before an oversized TOKEN, beside
+/// an accepted server. The skipped server is absent from the written file and no entry is created for any of its
+/// fields (only the kept server's one field is stored); the outcomes name its `value_too_large`. OPEN GATE, written at
+/// the first Spark run: the written text equal to the original plus the kept server only, and `Applied.dropped` equal
+/// to the final render's list (both need the renderer's real output to state).
+#[test]
+fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
+    let home = Home::new("backends: {}\n");
+    let oversized = "x".repeat(64);
+    let mut skipped = offered("skipped", "API_KEY", LITERAL);
+    skipped.env = [
+        ("API_KEY".to_owned(), LITERAL.to_owned()),
+        ("TOKEN".to_owned(), oversized.clone()),
+    ]
+    .into_iter()
+    .collect();
+    let servers = [offered("kept", "API_KEY", LITERAL), skipped];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("a plan");
+    let applied = plan
+        .apply_with(home.store(30))
+        .expect("the kept server is adopted");
+    let written = home.text();
+    assert!(written.contains("kept"), "{written}");
+    assert!(
+        !written.contains("skipped"),
+        "the skipped server is not written:\n{written}"
+    );
+    assert!(
+        !written.contains(LITERAL) && !written.contains(&oversized),
+        "no literal is written:\n{written}"
+    );
+    let creates: Vec<String> = home
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("create "))
+        .collect();
+    assert_eq!(
+        creates.len(),
+        1,
+        "only the kept server's field is stored: {creates:?}"
+    );
+    assert!(
+        applied.outcomes.iter().any(|outcome| matches!(
+            outcome,
+            super::Outcome::Skipped { name, reasons, .. }
+                if name == "skipped" && reasons.iter().any(|(code, _)| *code == "value_too_large")
+        )),
+        "the outcome names the size: {:?}",
+        applied.outcomes
+    );
+}
+
 /// D14: an unwind after the entries exist keeps them (a saved file may name them); a returned error removes them
 /// (the D12 failed-write row).
 #[test]
