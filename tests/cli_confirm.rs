@@ -36,11 +36,11 @@ fn gateway(home: &Path, args: &[&str]) -> Command {
     command
 }
 
-/// Run with stdin a pipe the row holds open and never writes to, so a read would block rather than see the end of
-/// input; the child must finish within LIMIT, or the row fails with what it printed.
-fn piped_open(mut command: Command) -> Output {
+/// Run with stdin `stdin`; a pipe is held open by the row and never written to, so a read would block rather than
+/// see the end of input. The child must finish within LIMIT, or the row fails with what it printed.
+fn within_limit(mut command: Command, stdin: Stdio) -> Output {
     let mut child = command
-        .stdin(Stdio::piped())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -62,9 +62,14 @@ fn piped_open(mut command: Command) -> Output {
     child.wait_with_output().expect("output")
 }
 
-/// Run with stdin from /dev/null (piped, closed): the scripted case.
-fn piped(mut command: Command) -> Output {
-    command.stdin(Stdio::null()).output().expect("run")
+/// Run with stdin a pipe held open and never written to (T2a: a read would block, not see the end of input).
+fn piped_open(command: Command) -> Output {
+    within_limit(command, Stdio::piped())
+}
+
+/// Run with stdin from /dev/null (piped, closed): the scripted case, under the same deadline.
+fn piped(command: Command) -> Output {
+    within_limit(command, Stdio::null())
 }
 
 fn text(bytes: &[u8]) -> String {

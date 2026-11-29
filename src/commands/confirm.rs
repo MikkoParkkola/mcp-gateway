@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Asking before a command deletes, and never asking where nobody can answer.
 //!
-//! A command that deletes calls [`confirm`] once its own checks have passed: consent (`--yes`, or `--force` for
-//! `remove`) proceeds silently; on a terminal the person is asked once and only `y`/`yes` proceeds; off a terminal
-//! the command is refused, so a script never hangs on a question nobody sees.
+//! A command that deletes calls [`confirm`] inside its own handler, after its own checks have passed and before it
+//! writes: consent (`--yes`, or `--force` for `remove`) proceeds silently; on a terminal the person is asked once
+//! and only `y`/`yes` proceeds; off a terminal the command is refused, so a script never hangs on a question nobody
+//! sees.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -45,14 +46,29 @@ pub(crate) fn decide(
     }
 }
 
-/// Ask `question` (e.g. "Remove backend 'a'?") unless `consent` was given. `None` = go ahead; `Some(code)` = the
+/// Whether consent was already given on the command line (`--yes`, or `--force` for `remove`), or must be asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Consent {
+    Given,
+    Ask,
+}
+
+impl Consent {
+    /// `Given` when the consent flag was passed.
+    pub(crate) fn from_flag(given: bool) -> Self {
+        if given { Self::Given } else { Self::Ask }
+    }
+}
+
+/// Ask `question` (e.g. "Remove backend 'a'?") unless consent was given. `None` = go ahead; `Some(code)` = the
 /// command stops with that exit and has changed nothing: 7 when the person said no, 2 off a terminal.
-pub(crate) fn confirm(question: &str, consent: bool) -> Option<ExitCode> {
+pub(crate) fn confirm(question: &str, consent: Consent) -> Option<ExitCode> {
     let read_line = || {
         let mut stderr = io::stderr().lock();
-        // A prompt that cannot be shown is answered "no" by the empty read below, never "yes".
-        let _ = write!(stderr, "{question} [y/N] ");
-        let _ = stderr.flush();
+        // A question that could not be shown gets no answer: nobody saw it, so nobody said yes.
+        if write!(stderr, "{question} [y/N] ").is_err() || stderr.flush().is_err() {
+            return None;
+        }
         let mut line = String::new();
         // EOF (0 bytes) and a read error both mean nobody said yes.
         match io::stdin().lock().read_line(&mut line) {
@@ -60,7 +76,11 @@ pub(crate) fn confirm(question: &str, consent: bool) -> Option<ExitCode> {
             _ => None,
         }
     };
-    match decide(consent, io::stdin().is_terminal(), read_line) {
+    match decide(
+        consent == Consent::Given,
+        io::stdin().is_terminal(),
+        read_line,
+    ) {
         Answer::Proceed => None,
         Answer::Declined => {
             eprintln!("Nothing was changed.");

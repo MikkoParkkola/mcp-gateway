@@ -199,14 +199,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             registry,
             yes,
         })) => {
-            // Asked only when the removal would succeed, so a skill that is not there fails as before.
-            if commands::skills_remove_would_succeed(&name, registry.as_ref())
-                && let Some(stop) =
-                    commands::confirm::confirm(&format!("Remove skill '{name}'?"), yes)
-            {
-                return stop;
-            }
-            commands::run_skills_remove(&name, registry)
+            commands::run_skills_remove(&name, registry, commands::confirm::Consent::from_flag(yes))
         }
         Some(Command::Setup(SetupCommand::Wizard {
             yes,
@@ -291,20 +284,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
-                // Asked only when the removal would succeed, so a backend that is not there fails as before;
                 // --force already consents to the write, so it consents to the removal too.
-                if commands::remove_would_succeed(&name, &config)
-                    && let Some(stop) = commands::confirm::confirm(
-                        &format!("Remove backend '{name}'?"),
-                        yes || force,
-                    )
-                {
-                    return stop;
-                }
                 commands::run_remove_command(
                     &name,
                     &config,
                     commands::config_write::comment_loss(force),
+                    commands::confirm::Consent::from_flag(yes || force),
                 )
             }
             #[cfg(not(feature = "webui"))]
