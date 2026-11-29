@@ -196,6 +196,7 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
 
     let nowhere = home.path().join("missing").join("gateway.yaml");
     let today = edit_config(&nowhere, CommentLoss::Refuse, |_| Ok(())).err();
+    assert!(today.is_some(), "today's writer refuses a missing folder");
     let planned = plan_config(&nowhere, CommentLoss::Refuse, |_| Ok(SecretPlan::none()))
         .and_then(super::plan::ConfigPlan::apply)
         .err();
@@ -324,5 +325,41 @@ fn d20_an_unchanged_plan_on_a_deleted_config_is_refused() {
     assert!(
         names_in(home.path()).is_empty(),
         "the folder holds nothing but the lock"
+    );
+}
+
+/// D20, the re-pointed case: an unchanged plan on a config that is a link, re-pointed to another file before `apply`,
+/// is refused by `may_write` (through `absent`, which asks `still_named_by` first,
+/// src/config_persistence_lock.rs:247-248), in its own words, and neither file is written.
+#[cfg(unix)]
+#[test]
+fn d20_an_unchanged_plan_on_a_re_pointed_config_is_refused() {
+    let (home, real) = holding(AB);
+    let other = home.path().join("other.yaml");
+    std::fs::write(&other, AB).expect("the other file");
+    let config = home.path().join("linked.yaml");
+    std::os::unix::fs::symlink(&real, &config).expect("a link to the config");
+    let unchanged =
+        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    std::fs::remove_file(&config).expect("the link removed");
+    std::os::unix::fs::symlink(&other, &config).expect("the link re-pointed");
+    let refused = unchanged.apply().err().expect("apply refuses");
+    let moved = format!(
+        "Not saved: {} moved during the write (it no longer names ",
+        config.display()
+    );
+    assert!(
+        refused.starts_with(&moved) && refused.ends_with("); nothing was written, retry"),
+        "may_write's own refusal: {refused}"
+    );
+    assert_eq!(
+        std::fs::read(&real).expect("bytes"),
+        AB.as_bytes(),
+        "the planned file is unchanged"
+    );
+    assert_eq!(
+        std::fs::read(&other).expect("bytes"),
+        AB.as_bytes(),
+        "the other file is unchanged"
     );
 }

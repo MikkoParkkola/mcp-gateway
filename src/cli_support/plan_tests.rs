@@ -118,9 +118,13 @@ impl Home {
     }
 }
 
-/// `a` with one literal the shared rule stores.
-const WITH_KEY: &str =
-    "backends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
+/// `a` with one literal the shared rule stores. The files store is chosen so a store a planner opened and used (its
+/// probe makes `secrets/`, a create writes in it) shows in the config folder the rows watch; the vault lock lives in
+/// the home folder (`Vault::for_config_dir`), so it is no observable.
+const WITH_KEY: &str = "secrets:\n  store: files\nbackends:\n  a:\n    command: echo a\n    env:\n      API_KEY: sk-plan-0123456789\n";
+
+/// An empty config choosing the files store, for the adoption rows.
+const NO_BACKENDS: &str = "secrets:\n  store: files\nbackends: {}\n";
 
 /// Plan the store step for backend `a`, as `add` does.
 fn plan_a(home: &Home) -> ConfigPlan {
@@ -172,8 +176,9 @@ fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
     let home = Home::new(WITH_KEY);
     let folder = home.snapshot();
     let plan = plan_a(&home);
-    // A planner that opened the real store would create its files beside the config (the files store and its vault
-    // lock live in the config folder); the fake is only reachable through apply, so the folder is the observable.
+    // A planner that probed or used the production store would leave `secrets/` in the config folder (WITH_KEY
+    // chooses the files store). A bare store choice that neither probes nor creates leaves no trace; the planners take
+    // no path and no opener, so they have nothing to open one with. The fake is reachable only through apply.
     assert_eq!(
         home.snapshot(),
         folder,
@@ -268,6 +273,15 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
         .permissions();
     std::fs::set_permissions(home.folder(), std::fs::Permissions::from_mode(0o555))
         .expect("read-only");
+    // Root ignores the folder's mode: then this case cannot be made here and is skipped, said on stderr; the deleted
+    // config above still proves the removal (gpt red review r2 IMP).
+    let probe = home.folder().join("probe");
+    if std::fs::write(&probe, "").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        std::fs::set_permissions(home.folder(), mode).expect("writable again");
+        eprintln!("skipped the read-only folder case: this user can write a 0o555 folder");
+        return;
+    }
     let failed = plan.apply_with(home.store(4096));
     std::fs::set_permissions(home.folder(), mode).expect("writable again");
     assert!(
@@ -299,8 +313,9 @@ fn offered(name: &str, key: &str, value: &str) -> crate::discovery::DiscoveredSe
 /// adoption fails, creates no entry, and leaves the file as it was.
 #[test]
 fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
-    let home = Home::new("backends: {}\n");
+    let home = Home::new(NO_BACKENDS);
     let before = home.text();
+    let folder = home.snapshot();
     let servers = [
         offered("one", "API_KEY", LITERAL),
         offered("two", "API_KEY", LITERAL),
@@ -309,6 +324,7 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
         super::plan::plan_adopt_literals(config, &servers)
     })
     .expect("a plan: the size is known only to the store");
+    assert_eq!(home.snapshot(), folder, "adoption planning opened no store");
     let refused = plan
         .apply_with(home.store(4))
         .err()
@@ -321,14 +337,15 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
     assert_eq!(home.text(), before, "the file is unchanged");
 }
 
-/// D12, the mixed skip (gpt red review M2): a skipped server whose small API_KEY comes before an oversized TOKEN, beside
+/// D12, the mixed skip (gpt red review M2): a skipped server whose small `API_KEY` comes before an oversized `TOKEN`, beside
 /// an accepted server. The skipped server is absent from the written file and no entry is created for any of its
 /// fields (only the kept server's one field is stored); the outcomes name its `value_too_large`. OPEN GATE, written at
 /// the first Spark run: the written text equal to the original plus the kept server only, and `Applied.dropped` equal
 /// to the final render's list (both need the renderer's real output to state).
 #[test]
 fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
-    let home = Home::new("backends: {}\n");
+    let home = Home::new(NO_BACKENDS);
+    let folder = home.snapshot();
     let oversized = "x".repeat(64);
     let mut skipped = offered("skipped", "API_KEY", LITERAL);
     skipped.env = [
@@ -342,6 +359,7 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
         super::plan::plan_adopt_literals(config, &servers)
     })
     .expect("a plan");
+    assert_eq!(home.snapshot(), folder, "adoption planning opened no store");
     let applied = plan
         .apply_with(home.store(30))
         .expect("the kept server is adopted");
