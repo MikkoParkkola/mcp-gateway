@@ -16,7 +16,7 @@ use super::ui_tool_call_tests::{
 fn admin_key_yaml(name: &str, principal: Option<&str>) -> String {
     let digest = crate::config::api_key_digest_spec(ADMIN.as_bytes());
     let mut text = format!(
-        "auth:\n  enabled: true\n  api_keys:\n    - name: {name}\n      key_sha256: \"{digest}\"\n      backends: [\"*\"]\n      admin: true\n"
+        "{FIXTURE_SETTINGS}auth:\n  enabled: true\n  api_keys:\n    - name: {name}\n      key_sha256: \"{digest}\"\n      backends: [\"*\"]\n      admin: true\n"
     );
     if let Some(principal) = principal {
         use std::fmt::Write as _;
@@ -35,9 +35,9 @@ async fn reload(fx: &Fx, dir: &std::path::Path, text: String) {
         .expect("the key edit applies");
 }
 
-/// [`call_whos_as`] with the admin key.
+/// [`reaching_whos`] with the admin key.
 async fn call_whos(fx: &Fx) -> Vec<Value> {
-    call_whos_as(fx, ADMIN).await
+    reaching_whos(fx, ADMIN).await
 }
 
 /// One `gateway_invoke` call with `key` as the bearer; the `who` of every
