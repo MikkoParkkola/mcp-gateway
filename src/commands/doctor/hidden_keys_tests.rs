@@ -523,7 +523,7 @@ fn doctor_names_an_explicit_feature_switch() {
 fn file_with(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
-    std::fs::write(&path, text).expect("write config");
+    crate::gateway::test_helpers::write_owner_only(&path, text).expect("write config");
     (dir, path)
 }
 
