@@ -4,12 +4,9 @@
 //! audit record the next call writes: `name` is the record's `who.account`,
 //! and `principal` keys its `who.principal`.
 
-use std::sync::Arc;
-
 use serde_json::Value;
 
 use super::ui_tool_call_tests::{ADMIN, Fx, fixture, invoke, post_mcp, records};
-use crate::config_reload::ReloadContext;
 
 /// The admin key `fixture` starts with, as a reload writes it: `name` and
 /// `principal` as given, the secret still `ADMIN`.
@@ -29,17 +26,10 @@ fn admin_key_yaml(name: &str, principal: Option<&str>) -> String {
 async fn reload(fx: &Fx, dir: &std::path::Path, text: String) {
     let path = dir.join("gateway.yaml");
     crate::gateway::test_helpers::write_owner_only(&path, text).expect("write");
-    ReloadContext::new(
-        path,
-        Arc::clone(&fx.state.live_config),
-        Arc::clone(&fx.state.backends),
-        crate::config::FailsafeConfig::default(),
-        std::time::Duration::from_secs(60),
-    )
-    .expect("the registry pairs with the config")
-    .reload_outcome()
-    .await
-    .expect("the key edit applies");
+    crate::test_reload::reloader(&fx.state, &path)
+        .reload_outcome()
+        .await
+        .expect("the key edit applies");
 }
 
 /// [`call_whos_as`] with the admin key.
