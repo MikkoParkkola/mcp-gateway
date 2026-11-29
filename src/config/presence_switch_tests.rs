@@ -126,9 +126,9 @@ fn load_with_vars(yaml: &str, vars: &str) -> Config {
 /// in the file, and an explicit switch given that way still wins.
 #[test]
 fn a_setting_from_the_environment_counts_like_one_in_the_file() {
-    // Single quotes keep a Windows path's backslashes: unquoted, the env-file
-    // parser reads `\U` as an escape and refuses the line.
-    let store = load_with_vars("", "MCP_GATEWAY_EVENTS__STORE_DIR='{dir}/events'\n");
+    // Presence needs only the key, so a fixed value, as the spec's rows use: no
+    // scratch path, which a quote or a Windows backslash could break.
+    let store = load_with_vars("", "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n");
     assert!(
         store.events.is_enabled(),
         "a store from the environment turns events on"
