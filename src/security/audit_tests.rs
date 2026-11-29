@@ -323,7 +323,7 @@ fn w1_a_who_without_the_flag_keeps_its_bytes() {
 
 /// W2 (ROTATE.2), a guard row: the flag is left out when false and written
 /// when true, and the strict reader takes both. Its red is the mutants M8
-/// (the flag written when false) and "the reader drops previous_secret".
+/// (the flag written when false) and "the reader drops `previous_secret`".
 #[test]
 fn w2_the_flag_is_written_only_when_set() {
     let mut who = super::AuditWho::gateway();
