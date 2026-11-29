@@ -23,7 +23,7 @@
 //   frames_deferred  a non-blank string saying why `frames` is still [], given only then
 import { expect } from './base.mjs';
 import {
-  ok, CLASS2, ADVICE_ANSWER, REFUSAL_ANSWER, A409, RELOADED, SUMMARY, ADDR, ADVICE, CMD, PENDING, RS,
+  CLASS2, ADVICE_ANSWER, REFUSAL_ANSWER, A409, PENDING_ANSWER, RELOADED, SUMMARY, ADDR, ADVICE, CMD, PENDING,
   REFUSAL, NOT_APPLIED, WARNED, REFUSED_409, reloadScreen, section, button,
 } from './gateway-fixtures.mjs';
 import { serve as serveOverview, drawn as overviewDrawn } from './overview.mjs';
@@ -366,12 +366,13 @@ const reloadState = (name, answer, words, shape = {}) => ({
     await settled(page);
   },
   async act(page) {
+    // Replaced in place: the second outcome has as many lines as the first, so a stacked copy fails.
+    const shown = () => reloadOutcome(page).locator('p, code').count();
+    const before = await shown();
     await reloadOnce(page, words, shape);
+    expect(await shown(), 'one outcome after the second press').toBe(before);
   },
 });
-
-// A restart is waiting for named settings, with the advice and the start command (the journey's answer).
-const PENDING_ANSWER = ok({ changes: PENDING, restart_required: true, restart_reason: RS, restart_advice: ADVICE, start_command: CMD });
 
 /**
  * The Overview's series reads have landed: the Calls, Firewall and From cache tiles each drew their
@@ -574,6 +575,7 @@ export const SCREENS = [
           await button(page).click();
           await expect(reloadOutcome(page)).toContainText(PENDING);
           await expect(reloadOutcome(page)).toContainText(ADVICE);
+          await expect(reloadOutcome(page).locator('[data-tone="waiting"]')).toContainText(ADVICE);
           expect(await reloadOutcome(page).locator('code').evaluate((c) => c.textContent)).toBe(CMD);
           await expect(button(page)).toBeFocused();
           expect(requests).toEqual([{ method: 'POST', postData: null }]);

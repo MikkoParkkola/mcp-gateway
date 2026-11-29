@@ -39,6 +39,8 @@ const REFUSAL_ANSWER = ok({
 });
 const A409 = { status: 409, json: { error: 'mock gate: the network posture refuses this file' } };
 const A500 = { status: 500, json: { error: 'mock internal failure' } };
+// A restart is waiting for named settings, with the advice and the start command (the journey's answer).
+const PENDING_ANSWER = ok({ changes: PENDING, restart_required: true, restart_reason: RS, restart_advice: ADVICE, start_command: CMD });
 
 // One `lines()` entry: tag, the data-line (or the block's data-kind), tone, glyph, text.
 const P = (line, text, more = {}) => ({ tag: 'p', line, tone: null, glyph: null, text, ...more });
@@ -93,7 +95,7 @@ const button = (page) => section(page).locator('button');
 export {
   RELOAD, INTRO, NOTHING, RELOADED, NOT_APPLIED, REFUSED_409, REFUSED, UNCONFIRMED,
   RR, RS, SUMMARY, PENDING, ADDR, ADVICE, CMD, REFUSAL, WARNED, H,
-  ok, CLASS2, ADVICE_ANSWER, WIN_ANSWER, REFUSAL_ANSWER, A409, A500,
+  ok, CLASS2, ADVICE_ANSWER, WIN_ANSWER, REFUSAL_ANSWER, A409, A500, PENDING_ANSWER,
   P, head, changes, label, sentence, waiting, command, warning,
   OK_LINES, OK_SAID, ADVICE_LINES, ADVICE_SAID, WIN_LINES, WIN_SAID, REFUSAL_LINES, REFUSAL_SAID, L409, S409, L500, S500,
   reloadScreen, section, button,
