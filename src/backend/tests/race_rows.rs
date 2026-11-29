@@ -196,8 +196,8 @@ struct Parked {
 /// login check; and a call whose refresh is stalled at the token server, holding the credential's flight.
 async fn parked_rebuild(by: Rebuild) -> Parked {
     let stall = Arc::new(RefreshStall::default());
-    let (backend, browser, _dir, spawned, origin) = started(&stall).await;
-    let _release = ReleaseOnDrop(Arc::clone(&stall));
+    let (backend, browser, dir, spawned, origin) = started(&stall).await;
+    let release = ReleaseOnDrop(Arc::clone(&stall));
     let old = pooled(&backend).expect("premise: the backend started");
     within(
         "the stored token lapsing",
@@ -242,10 +242,10 @@ async fn parked_rebuild(by: Rebuild) -> Parked {
     );
     Parked {
         stall,
-        _release,
+        _release: release,
         backend,
         browser,
-        _dir,
+        _dir: dir,
         spawned,
         old,
         gate,
