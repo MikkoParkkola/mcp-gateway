@@ -390,7 +390,7 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
             StoreError::Failed(_) => write_failed("store"),
             StoreError::TimedOut => UiRefused::SecretsRefused { timeout: true },
             // The lock was never taken, so nothing was attempted: retryable.
-            StoreError::Busy => UiRefused::Busy(BusyReason::Vault),
+            StoreError::Busy => write_failed("store"),
             StoreError::Exists
             | StoreError::Unavailable(_)
             | StoreError::Empty
