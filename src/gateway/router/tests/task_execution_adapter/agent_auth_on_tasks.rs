@@ -258,10 +258,15 @@ async fn r12_probe_router(
             },
         ),
     );
-    let app = authenticate(probe, agent_auth, None, build_auth_state(&state))
-        .with_state(Arc::clone(&state));
+    let app = crate::gateway::router::authenticate(
+        probe,
+        agent_auth,
+        None,
+        crate::gateway::router::build_auth_state(&state),
+    )
+    .with_state(Arc::clone(&state));
     let app = match pin {
-        Pin::Outermost => outermost(app, Arc::clone(&state.live_config)),
+        Pin::Outermost => crate::gateway::router::outermost(app, Arc::clone(&state.live_config)),
         Pin::Missing => app,
     };
     (app, store)
