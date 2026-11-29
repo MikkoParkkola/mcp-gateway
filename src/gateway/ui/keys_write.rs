@@ -42,6 +42,13 @@ pub(super) struct InjectWriter(
     pub(super) Arc<dyn Fn() -> Result<ReplaceOutcome, ReplaceError> + Send + Sync>,
 );
 
+/// Under test, a request may carry a hook the route runs on the line where it
+/// generates the value it will hand out, so a row counts the values its own
+/// request made.
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct OnGenerate(pub(super) Arc<dyn Fn() + Send + Sync>);
+
 pub(super) fn fixed(status: StatusCode, message: &'static str) -> Response {
     flat_error(status, message).into_response()
 }

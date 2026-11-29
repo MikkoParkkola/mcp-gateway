@@ -186,6 +186,10 @@ pub struct AuditWho {
     /// Subject inside `authority`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) subject: Option<String>,
+    /// The request matched its key's previous secret, inside a rotation's
+    /// grace. Left out when false, so a record without it keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) previous_secret: bool,
 }
 
 impl AuditWho {
@@ -202,6 +206,8 @@ impl AuditWho {
             account: String,
             authority: Option<String>,
             subject: Option<String>,
+            #[serde(default)]
+            previous_secret: bool,
         }
         let wire: Wire = serde_json::from_slice(bytes).map_err(|_| InvalidRecordPrincipal)?;
         Ok(Self {
@@ -210,6 +216,7 @@ impl AuditWho {
             account: wire.account,
             authority: wire.authority,
             subject: wire.subject,
+            previous_secret: wire.previous_secret,
         })
     }
 
@@ -224,6 +231,7 @@ impl AuditWho {
             account: actor_id.to_string(),
             authority,
             subject,
+            previous_secret: false,
         }
     }
 
@@ -236,6 +244,7 @@ impl AuditWho {
             account: subject.to_string(),
             authority: None,
             subject: Some(subject.to_string()),
+            previous_secret: false,
         }
     }
 
@@ -248,6 +257,7 @@ impl AuditWho {
             account: "gateway".to_string(),
             authority: None,
             subject: None,
+            previous_secret: false,
         }
     }
 
@@ -287,6 +297,7 @@ impl AuditWho {
             account: account.unwrap_or("anonymous").to_string(),
             authority: grant_subject.map(|g| g.authority().to_owned()),
             subject: grant_subject.map(|g| g.subject().to_owned()),
+            previous_secret: false,
         }
     }
 }

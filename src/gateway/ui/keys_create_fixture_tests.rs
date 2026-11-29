@@ -135,6 +135,8 @@ pub(super) struct Call {
     pub(super) known: Option<String>,
     pub(super) before_lock: Option<BeforeLock>,
     pub(super) inject: Option<InjectWriter>,
+    /// Runs where the route generates its value (the rotate route reads it).
+    pub(super) on_generate: Option<super::keys_write::OnGenerate>,
     /// The named-key provenance the auth layer adds for an API-key caller.
     pub(super) named: Option<crate::gateway::auth::NamedApiKey>,
 }
@@ -148,6 +150,7 @@ impl Call {
             known: Some(KNOWN.to_owned()),
             before_lock: None,
             inject: None,
+            on_generate: None,
             named: None,
         }
     }
@@ -349,6 +352,9 @@ impl Fixture {
         }
         if let Some(inject) = call.inject {
             request = request.extension(inject);
+        }
+        if let Some(hook) = call.on_generate {
+            request = request.extension(hook);
         }
         if let Some(named) = call.named {
             request = request.extension(named);
