@@ -554,6 +554,5 @@ export const SCREENS = [
       },
     ],
     frames: [],
-    frames_deferred: 'operator cut U13: pixel comparison with the design frames moves to v4.0.1',
   },
 ];
