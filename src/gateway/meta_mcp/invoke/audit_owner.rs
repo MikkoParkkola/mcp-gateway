@@ -200,13 +200,14 @@ impl AuditJobs {
             }
         })
         .await;
-        self.drained.store(true, Ordering::SeqCst);
+        let last = self.open.load(Ordering::SeqCst);
         #[cfg(test)]
         if self.seams.hold_after_store.load(Ordering::SeqCst) {
             self.seams.between_store_and_load.notify_one();
             self.seams.resume_load.notified().await;
         }
-        self.open.load(Ordering::SeqCst)
+        self.drained.store(true, Ordering::SeqCst);
+        last
     }
 
     /// Park the request at its commit while `hold_commit` is set.
