@@ -82,15 +82,17 @@ setting that turns the sandbox off. On Linux, util-linux `unshare` creates fresh
 PID, network, IPC and UTS namespaces; the gateway's own helper builds a private read-only root
 (a fresh 1 GiB home and a 256 MiB `/tmp`; homes, `/run`, `/var` and the gateway's state, config
 and data paths absent or masked), drops every capability, sets resource limits and a seccomp
-filter, and runs the command with no network.
+filter, and runs the command with no network. The package fetch before it reaches the package
+registries only, through an allowlist proxy the gateway starts for that one preview.
 
 Each preview is bounded. Fetching the package and running the server get 30 seconds together.
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
 preview ends, and every package cache lives in it, so nothing persists from one preview to the
 next. Packages are fetched without install scripts and without source builds (`npm ci
---ignore-scripts`; the `uv` fetch is built with `--no-build`), so a package that needs either
-fails its preview at the step that names it. A `uvx` server is not previewed yet: the preview
-is refused with "uvx previews are not enabled in this build".
+--ignore-scripts`; the `uv` fetch is built with `--no-build`): a package that needs a source build
+fails at the fetch, and one that relies on its install scripts may fail when its server starts.
+A `uvx` server is not previewed yet: the preview is refused with "uvx previews are not enabled in
+this build".
 
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
