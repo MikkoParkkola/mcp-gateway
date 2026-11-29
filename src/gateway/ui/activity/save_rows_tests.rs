@@ -1,0 +1,513 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! A settings save is one Activity row everywhere it is read: its outcome
+//! record, or its intent while no outcome in the read names it. Every row
+//! asserts on what the list, export, counts or receipt actually answer, over
+//! a log the test writes; page boundaries come from page sizes, never time.
+
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use super::access::Access;
+use super::decision_fixtures::write_chained;
+use super::export::{CAPS, collect, csv, ndjson_size};
+use super::rows::Filter;
+use super::{ListQuery, Logs, cursor, list_page};
+
+/// A save's intent, stamped `at`, naming `account` as its caller. Its
+/// recovery id is set and is not its own id, so a join on the wrong member
+/// pairs nothing.
+fn intent(at: &str) -> Value {
+    json!({
+        "event": "config_save_intent", "fields": ["gateway.name"],
+        "base_revision": "rev-1", "outside_change": false,
+        "recovery_intent_id": "sha256:not-this-save", "timestamp": at,
+        "who": {"account": "acct", "principal": "SENTINEL-principal"},
+    })
+}
+
+/// A save's outcome: its request's `admin_action`, ended `word`. The intent
+/// id is filled in by [`saves_log`] from the intent it pairs with.
+fn outcome(word: &str, at: &str) -> Value {
+    json!({
+        "event": "admin_action", "surface": "ui", "route": "/ui/api/settings",
+        "method": "PUT", "http_status": 200, "who": {"account": "acct"},
+        "save_outcome": word, "timestamp": at,
+    })
+}
+
+/// Write `entries` oldest first; each `(outcome, intent)` pair of indexes
+/// gives the outcome its intent's own entry hash as `intent_id`, as the
+/// writer does. The intent sits before its outcome, so a second write that
+/// changes only later lines leaves the intent's hash as it was. Returns the
+/// log and every entry's hash.
+fn saves_log(
+    dir: &tempfile::TempDir,
+    mut entries: Vec<Value>,
+    pairs: &[(usize, usize)],
+) -> (Logs, Vec<String>) {
+    let path = dir.path().join("inv.jsonl");
+    write_chained(&path, &mut entries);
+    for &(outcome, intent) in pairs {
+        let id = entries[intent]["entry_hash"].clone();
+        entries[outcome]["intent_id"] = id;
+    }
+    write_chained(&path, &mut entries);
+    let hashes = entries
+        .iter()
+        .map(|e| e["entry_hash"].as_str().expect("a hash").to_owned())
+        .collect();
+    let logs = Logs {
+        invocation: path,
+        governance: None,
+        secret: None,
+    };
+    (logs, hashes)
+}
+
+async fn json_of(response: Response) -> Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a body");
+    serde_json::from_slice(&bytes).expect("JSON")
+}
+
+/// Every page of the list for `query` at `limit` rows a page, as an admin:
+/// the pages' answers, in order.
+async fn pages(logs: &Logs, mut query: ListQuery, limit: usize) -> Vec<Value> {
+    query.limit = Some(limit.to_string());
+    let mut out = Vec::new();
+    loop {
+        let page = json_of(list_page(logs, &Access::All, &query)).await;
+        let next = page["next_cursor"].as_str().map(str::to_owned);
+        out.push(page);
+        match next {
+            Some(token) => query.cursor = Some(token),
+            None => return out,
+        }
+    }
+}
+
+/// The rows of every page, in order.
+fn rows_of(pages: &[Value]) -> Vec<Value> {
+    pages
+        .iter()
+        .flat_map(|p| p["rows"].as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+/// The rows that carry `id` as their `intent_id`.
+fn for_save<'a>(rows: &'a [Value], id: &str) -> Vec<&'a Value> {
+    rows.iter().filter(|r| r["intent_id"] == id).collect()
+}
+
+/// The export's rows, as an admin with no filter.
+fn exported(logs: &Logs) -> super::export::Collected {
+    let check = logs.check();
+    collect(
+        &logs.invocation,
+        None,
+        &Filter::default(),
+        &Access::All,
+        &check,
+        CAPS,
+        ndjson_size,
+    )
+    .expect("the export reads")
+}
+
+const T1: &str = "2026-11-20T10:00:00+00:00";
+const T2: &str = "2026-11-20T10:00:01+00:00";
+const T3: &str = "2026-11-20T10:00:02+00:00";
+const T4: &str = "2026-11-20T10:00:03+00:00";
+
+/// R1, same page: a finished save is one row, its `admin_action`, carrying
+/// the intent's own id and the outcome the writer recorded. Its intent is
+/// not a second row. Red before: the row names neither member.
+#[tokio::test]
+async fn r1_a_finished_save_on_one_page_is_its_outcome_row() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T2)], &[(1, 0)]);
+    let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    let save = for_save(&rows, &ids[0]);
+    assert_eq!(save.len(), 1, "one row for the save: {rows:?}");
+    assert_eq!(save[0]["kind"], "admin_action", "{}", save[0]);
+    assert_eq!(save[0]["save_outcome"], "applied", "{}", save[0]);
+    assert_eq!(rows.len(), 1, "the paired intent is not a row: {rows:?}");
+}
+
+/// R1, two pages: the outcome on page 1, its intent on page 2. The page
+/// token carries the open id across, so page 2 lists nothing for it.
+/// Mutant killed: the set dropped at the page boundary (page 2 then lists
+/// the intent as a second row).
+#[tokio::test]
+async fn r1_a_save_split_across_two_pages_is_one_row() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T2)], &[(1, 0)]);
+    let pages = pages(&logs, ListQuery::default(), 1).await;
+    assert!(
+        pages.len() >= 2,
+        "premise: the save spans two pages: {pages:?}"
+    );
+    let rows = rows_of(&pages);
+    assert_eq!(for_save(&rows, &ids[0]).len(), 1, "{rows:?}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+}
+
+/// R1, interleaved: intent A, intent B, then A's outcome, with B unfinished.
+/// The answer holds A's outcome row and B's `config_save` row, each by its
+/// own id. Mutant killed: pairing by nearest position (it pairs A's outcome
+/// with B's intent and lists A's).
+#[tokio::test]
+async fn r1_interleaved_saves_pair_by_id_not_position() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3)];
+    let (logs, ids) = saves_log(&dir, entries, &[(2, 0)]);
+    let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    let a = for_save(&rows, &ids[0]);
+    let b = for_save(&rows, &ids[1]);
+    assert_eq!(a.len(), 1, "{rows:?}");
+    assert_eq!(a[0]["kind"], "admin_action", "{}", a[0]);
+    assert_eq!(b.len(), 1, "{rows:?}");
+    assert_eq!(b[0]["kind"], "config_save", "{}", b[0]);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+}
+
+/// R1, time window: a `to` bound between the intent and its outcome. That
+/// window holds no row for the save (the outcome is outside it, and the
+/// paired intent is never listed); the window that holds the outcome holds
+/// the one row. Mutant killed: the set updated after the filter.
+#[tokio::test]
+async fn r1_a_window_holding_only_the_intent_lists_no_row_for_the_save() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome("applied", T3)], &[(1, 0)]);
+    let before = ListQuery {
+        to: Some(T2.to_owned()),
+        ..ListQuery::default()
+    };
+    let early = rows_of(&pages(&logs, before, 50).await);
+    assert!(early.is_empty(), "the window before the outcome: {early:?}");
+    let after = ListQuery {
+        from: Some(T2.to_owned()),
+        ..ListQuery::default()
+    };
+    let late = rows_of(&pages(&logs, after, 50).await);
+    assert_eq!(for_save(&late, &ids[0]).len(), 1, "{late:?}");
+}
+
+/// R2: with an intent, each outcome is served as the writer wrote it, on
+/// one row with the intent's id. Without one (refused or stale before any
+/// intent), the row has no `intent_id` and opens nothing.
+#[tokio::test]
+async fn r2_each_outcome_is_served_as_written() {
+    for word in ["applied", "unchanged", "rolled_back", "refused"] {
+        let dir = tempfile::tempdir().expect("a dir");
+        let (logs, ids) = saves_log(&dir, vec![intent(T1), outcome(word, T2)], &[(1, 0)]);
+        let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+        let save = for_save(&rows, &ids[0]);
+        assert_eq!(save.len(), 1, "{word}: {rows:?}");
+        assert_eq!(save[0]["save_outcome"], word, "{word}: {}", save[0]);
+    }
+    for word in ["refused", "stale"] {
+        let dir = tempfile::tempdir().expect("a dir");
+        let (logs, _) = saves_log(&dir, vec![outcome(word, T1)], &[]);
+        let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+        assert_eq!(rows.len(), 1, "{word}: {rows:?}");
+        assert_eq!(rows[0]["save_outcome"], word, "{word}: {}", rows[0]);
+        assert!(rows[0].get("intent_id").is_none(), "{word}: {}", rows[0]);
+    }
+}
+
+/// R4: an `indeterminate` save is served as `unknown`, never as applied or
+/// rolled back. Mutant killed: serving the word as written.
+#[tokio::test]
+async fn r4_an_indeterminate_save_reads_unknown() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), outcome("indeterminate", T2)];
+    let (logs, ids) = saves_log(&dir, entries, &[(1, 0)]);
+    let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    let save = for_save(&rows, &ids[0]);
+    assert_eq!(save.len(), 1, "{rows:?}");
+    assert_eq!(save[0]["save_outcome"], "unknown", "{}", save[0]);
+}
+
+/// R6: an `admin_action` of another route has neither save member, and
+/// every other intent the config writer appends is still not a row. Each
+/// event is named: a match on the `config_` prefix would list them.
+#[tokio::test]
+async fn r6_other_records_are_unchanged() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let mut other = outcome("applied", T1);
+    let fields = other.as_object_mut().expect("a record");
+    fields.remove("save_outcome");
+    fields.insert("route".into(), "/ui/api/backends".into());
+    let mut entries = vec![other];
+    for event in [
+        "config_recovery_intent",
+        "config_adopt_intent",
+        "config_restore_intent",
+        "config_key_create_intent",
+        "config_key_revoke_intent",
+        "config_backend_intent",
+    ] {
+        let mut e = intent(T2);
+        e["event"] = event.into();
+        entries.push(e);
+    }
+    let (logs, _) = saves_log(&dir, entries, &[]);
+    let rows = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    assert_eq!(
+        rows.len(),
+        1,
+        "only the other route's admin action: {rows:?}"
+    );
+    assert!(rows[0].get("save_outcome").is_none(), "{}", rows[0]);
+    assert!(rows[0].get("intent_id").is_none(), "{}", rows[0]);
+}
+
+/// R9b: an unfinished save's row passes the caller filter on its account
+/// and is absent under an outcome or server filter, as an `admin_action`
+/// row is; a text query matches neither, since a save names no tool.
+#[tokio::test]
+async fn r9b_filters_treat_both_save_rows_alike() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3)];
+    let (logs, ids) = saves_log(&dir, entries, &[(2, 1)]);
+    let with = |set: fn(&mut ListQuery)| {
+        let mut q = ListQuery::default();
+        set(&mut q);
+        q
+    };
+    let by_caller = rows_of(&pages(&logs, with(|q| q.caller = Some("acct".into())), 50).await);
+    assert_eq!(
+        for_save(&by_caller, &ids[0]).len(),
+        1,
+        "unfinished: {by_caller:?}"
+    );
+    assert_eq!(
+        for_save(&by_caller, &ids[1]).len(),
+        1,
+        "finished: {by_caller:?}"
+    );
+    for (name, query) in [
+        ("outcome", with(|q| q.outcome = Some("ok".into()))),
+        ("server", with(|q| q.server = Some("srv".into()))),
+        ("text", with(|q| q.q = Some("gateway".into()))),
+        ("another caller", with(|q| q.caller = Some("other".into()))),
+    ] {
+        let rows = rows_of(&pages(&logs, query, 50).await);
+        assert!(rows.is_empty(), "{name}: {rows:?}");
+    }
+}
+
+/// R10: a scope that is not the admin's sees no `config_save` row, as it
+/// sees no `admin_action` row.
+#[tokio::test]
+async fn r10_a_non_admin_scope_sees_no_save_row() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let (logs, _) = saves_log(&dir, vec![intent(T1)], &[]);
+    let own = Access::Own {
+        issuer: "https://issuer.example".into(),
+        subject: "acct".into(),
+    };
+    let query = ListQuery::default();
+    let page = json_of(list_page(&logs, &own, &query)).await;
+    assert_eq!(page["rows"], json!([]), "{page}");
+    let admin = rows_of(&pages(&logs, ListQuery::default(), 50).await);
+    assert_eq!(admin.len(), 1, "premise: an admin sees it: {admin:?}");
+}
+
+/// R5: the export holds the list's rows by the same rule (a finished save's
+/// outcome row, an unfinished save's `config_save` row), the CSV carries the
+/// two columns, and every row is counted once.
+#[tokio::test]
+async fn r5_the_export_lists_each_save_once() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3)];
+    let (logs, ids) = saves_log(&dir, entries, &[(2, 0)]);
+    let collected = exported(&logs);
+    assert_eq!(collected.rows.len(), 2, "{:?}", collected.rows);
+    let finished = for_save(&collected.rows, &ids[0]);
+    let unfinished = for_save(&collected.rows, &ids[1]);
+    assert_eq!(finished.len(), 1, "{:?}", collected.rows);
+    assert_eq!(finished[0]["kind"], "admin_action");
+    assert_eq!(unfinished.len(), 1, "{:?}", collected.rows);
+    assert_eq!(unfinished[0]["kind"], "config_save");
+    assert!(
+        collected.as_of.is_some(),
+        "the export states when its read began"
+    );
+    let text = csv(&collected);
+    let header = text.lines().next().expect("a header");
+    for column in ["save_outcome", "intent_id"] {
+        assert!(header.split(',').any(|c| c == column), "{column}: {header}");
+    }
+    assert!(
+        text.contains(&ids[1]),
+        "the unfinished save's id in the CSV"
+    );
+}
+
+/// R7: 65 finished saves whose outcomes all lie on page 1 and whose intents
+/// all lie on page 2, and below them one unfinished intent: 66 rows over the
+/// read, one per save by id, the 65 their `admin_action`s. Pins that 65 pair
+/// across one boundary (r1 broke at 65); it does not prove no larger cap.
+#[tokio::test]
+async fn r7_sixty_five_saves_across_one_boundary_pair() {
+    const SAVES: usize = 65;
+    let dir = tempfile::tempdir().expect("a dir");
+    let stamp = |i: usize| format!("2026-11-20T10:{:02}:{:02}+00:00", i / 60, i % 60);
+    let mut entries = vec![intent(&stamp(0))];
+    entries.extend((1..=SAVES).map(|i| intent(&stamp(i))));
+    entries.extend((1..=SAVES).map(|i| outcome("applied", &stamp(SAVES + i))));
+    let pairs: Vec<(usize, usize)> = (1..=SAVES).map(|i| (SAVES + i, i)).collect();
+    let (logs, ids) = saves_log(&dir, entries, &pairs);
+    let pages = pages(&logs, ListQuery::default(), SAVES).await;
+    assert!(pages.len() >= 2, "premise: the intents lie past page 1");
+    let rows = rows_of(&pages);
+    assert_eq!(rows.len(), SAVES + 1, "{} rows", rows.len());
+    for id in &ids[1..=SAVES] {
+        let save = for_save(&rows, id);
+        assert_eq!(save.len(), 1, "{id}");
+        assert_eq!(save[0]["kind"], "admin_action", "{id}");
+    }
+    let unfinished = for_save(&rows, &ids[0]);
+    assert_eq!(unfinished.len(), 1);
+    assert_eq!(unfinished[0]["kind"], "config_save");
+}
+
+/// R7b: saves wholly on page 1, and page 2 continuing inside the window the
+/// reader re-reads above its cursor. The token after page 2 carries no open
+/// save. Mutant killed: the set fed from that window (read forward, it meets
+/// each intent before its outcome and leaves the outcome's id open).
+#[tokio::test]
+async fn r7b_the_window_above_the_cursor_does_not_feed_the_set() {
+    let dir = tempfile::tempdir().expect("a dir");
+    // Saves refused before any intent, below: page 2 ends among them, so it
+    // hands out a token.
+    let mut entries: Vec<Value> = (0..4).map(|_| outcome("refused", T1)).collect();
+    for at in [T2, T3] {
+        entries.push(intent(at));
+        entries.push(outcome("applied", at));
+    }
+    let pairs = [(5, 4), (7, 6)];
+    let (logs, _) = saves_log(&dir, entries, &pairs);
+    let pages = pages(&logs, ListQuery::default(), 2).await;
+    let token = pages
+        .get(1)
+        .and_then(|page| page["next_cursor"].as_str())
+        .expect("premise: page 2 continues inside the window above it");
+    let open = cursor::decode(token).expect("this process's token").open;
+    assert!(open.is_empty(), "page 2's token left saves open: {open:?}");
+}
+
+/// R9: an altered token restarts at the head with `cursor_reset`, and that
+/// page pairs exactly: the pair on it is one row, the unfinished intent one
+/// `config_save` row.
+#[tokio::test]
+async fn r9_an_altered_token_restarts_and_pairs_exactly() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3)];
+    let (logs, ids) = saves_log(&dir, entries, &[(2, 0)]);
+    let query = ListQuery {
+        cursor: Some("not-a-token.of-this-process".into()),
+        ..ListQuery::default()
+    };
+    let page = json_of(list_page(&logs, &Access::All, &query)).await;
+    assert_eq!(page["cursor_reset"], true, "{page}");
+    let rows = page["rows"].as_array().cloned().unwrap_or_default();
+    assert_eq!(for_save(&rows, &ids[0]).len(), 1, "{rows:?}");
+    assert_eq!(for_save(&rows, &ids[1]).len(), 1, "{rows:?}");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        page["as_of"].is_string(),
+        "a restart states its own start: {page}"
+    );
+}
+
+/// D4: every page of one read carries the same `as_of`.
+#[tokio::test]
+async fn every_page_of_one_read_carries_its_start() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3), intent(T4)];
+    let (logs, _) = saves_log(&dir, entries, &[(2, 0)]);
+    let pages = pages(&logs, ListQuery::default(), 1).await;
+    assert!(pages.len() >= 2, "premise: more than one page");
+    let first = pages[0]["as_of"].clone();
+    assert!(first.is_string(), "{}", pages[0]);
+    for page in &pages {
+        assert_eq!(page["as_of"], first, "{page}");
+    }
+}
+
+/// The counts answer for a window that reaches the log's oldest line.
+async fn counted(logs: &Logs) -> Value {
+    let query: super::counts::CountsQuery = serde_urlencoded::from_str(
+        "from=2026-11-20T09%3A00%3A00%2B00%3A00&to=2026-11-20T11%3A00%3A00%2B00%3A00",
+    )
+    .expect("a counts query");
+    let response = super::counts::count_page(
+        logs,
+        &Access::All,
+        &query,
+        super::counts::COUNT_SCAN_BYTES,
+        |_| std::ops::ControlFlow::Continue(()),
+    );
+    json_of(response).await
+}
+
+/// R5c: counts count a save once. Over a paired save, an unfinished one and
+/// a refused one, the window's total equals the rows the list shows for the
+/// same window, read to its end, and the scan says it reached the end. Red
+/// before the set: the paired intent is counted too.
+#[tokio::test]
+async fn r5c_counts_count_each_save_once() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![
+        intent(T1),
+        intent(T2),
+        outcome("applied", T3),
+        outcome("refused", T4),
+    ];
+    let (logs, _) = saves_log(&dir, entries, &[(2, 0)]);
+    let answer = counted(&logs).await;
+    assert_eq!(
+        answer["stopped"], "end",
+        "premise: the window reaches the end: {answer}"
+    );
+    let window = ListQuery {
+        from: Some("2026-11-20T09:00:00+00:00".into()),
+        to: Some("2026-11-20T11:00:00+00:00".into()),
+        ..ListQuery::default()
+    };
+    let listed = rows_of(&pages(&logs, window, 50).await).len();
+    assert_eq!(listed, 3, "premise: three saves, three rows");
+    assert_eq!(answer["counts"]["all"], listed, "{answer}");
+}
+
+/// R5e: a receipt for a save intent's id answers that line's own members and
+/// no `save_outcome`, for a finished and an unfinished save alike; the
+/// finished save's `admin_action` receipt carries its own `save_outcome`.
+/// Red before: both intent ids answer as missing. Mutant killed: the receipt
+/// judging the intent by its age (it would say `unknown` for a finished save).
+#[tokio::test]
+async fn r5e_a_receipt_names_no_outcome_for_an_intent() {
+    let dir = tempfile::tempdir().expect("a dir");
+    let entries = vec![intent(T1), intent(T2), outcome("applied", T3)];
+    let (logs, ids) = saves_log(&dir, entries, &[(2, 0)]);
+    let check = logs.check();
+    let receipt_of = |counter: u64, hash: &str| {
+        let hex = hash.strip_prefix("sha256:").expect("a sha256 hash");
+        let id = super::receipt::parse_id(&format!("{counter}-{}", &hex[..16])).expect("an id");
+        super::receipt::receipt(&logs.invocation, &id, &Access::All, &check).expect("the log reads")
+    };
+    for (counter, hash) in [(1, &ids[0]), (2, &ids[1])] {
+        let body = receipt_of(counter, hash).expect("an intent's receipt");
+        assert_eq!(body["kind"], "config_save", "{body}");
+        assert_eq!(body["intent_id"], hash.as_str(), "{body}");
+        assert!(body.get("save_outcome").is_none(), "{body}");
+        assert!(!body.to_string().contains("SENTINEL"), "{body}");
+    }
+    let outcome = receipt_of(3, &ids[2]).expect("the outcome's receipt");
+    assert_eq!(outcome["save_outcome"], "applied", "{outcome}");
+}

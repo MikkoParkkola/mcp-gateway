@@ -45,6 +45,14 @@ pub(super) struct Cursor {
     /// so always older) sorts just below this time.
     #[serde(default)]
     pub(super) gov_bound: Option<String>,
+    /// The intent ids of settings saves this read left open: their outcome
+    /// is above, their intent below. Sealed with the rest of the token.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) open: Vec<String>,
+    /// When this read began (RFC 3339, the log's clock): its every page
+    /// judges an unfinished save's age against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) as_of: Option<String>,
 }
 
 /// One line the reader returns.
@@ -488,6 +496,9 @@ pub(super) fn read_page_joined(
         inv: inv_pos,
         gov: gov_pos,
         gov_bound: gov_bound.map(|t| t.to_rfc3339()),
+        // The read's own members; the reading caller sets them.
+        open: Vec::new(),
+        as_of: None,
     });
     Ok(Page {
         lines,

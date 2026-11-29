@@ -4700,6 +4700,33 @@ A client whose requests `/mcp` accepts sees no change. Only `hardened` still
 refuses a plain legacy request on this route that is not an `initialize`
 declaring elicitation, as before.
 
+## 176. Activity shows each settings save once, with how it ended
+
+A settings save writes two records: an intent before it changes anything, and
+its request's `admin_action` after. Activity (the list, the export and the
+counts) now shows the save exactly once:
+
+- A finished save is its `admin_action` row, which gains `save_outcome`
+  (`applied`, `unchanged`, `refused`, `stale`, `rolled_back` or `unknown`) and
+  `intent_id`, the id of the intent it pairs with (absent for a save refused
+  before any intent was written). A save the writer recorded as
+  `indeterminate` reads `unknown`: its outcome is not known and must not be
+  taken as applied.
+- A save the gateway never recorded an outcome for is now listed, as a row of
+  the new kind `config_save`, with its `fields` (the field ids, never values),
+  `outside_change`, `intent_id` and `save_outcome`: `in_progress` while it is
+  young enough to still be running, else `unknown`. Before 4.0 such a save did
+  not appear at all.
+- The older `outcome` member stays `change` on both rows, for every save,
+  also a rolled-back or unknown one: read `save_outcome` for the result.
+- The list's pages and the export's manifest carry `as_of`, when the read
+  began; `in_progress` is a fact about that moment. The CSV export gains the
+  `save_outcome` and `intent_id` columns, and its `kind` can read
+  `config_save`.
+- A receipt for an intent's id names the line's own members and no
+  `save_outcome`: the outcome is on the `admin_action` row with the same
+  `intent_id`.
+
 ## Upgrading from 3.5.x: a walkthrough
 
 This is the path CI rehearses on every change: `scripts/release/nfr_upgrade_1_rehearsal.sh`
