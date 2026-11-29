@@ -87,7 +87,7 @@ fn wired_by(events_section: &str) -> (bool, std::path::PathBuf) {
 }
 
 /// AUTO.5 end to end, for the riskiest reader: a file giving events only a store, and no `enabled`, runs them; the
-/// loader turns the switch on and the wiring installs the service. Events have no tools: a client reaches them
+/// loader turns the switch on and the wiring installs the events service. Events have no tools: a client reaches them
 /// through the `events/*` methods and the initialize capability.
 #[test]
 fn events_configured_by_a_store_alone_are_wired() {
