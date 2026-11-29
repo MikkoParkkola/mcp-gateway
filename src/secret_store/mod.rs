@@ -13,6 +13,7 @@ mod index;
 mod pending;
 mod report;
 mod save;
+mod secret_plan;
 mod unused;
 
 use std::path::Path;
@@ -27,6 +28,7 @@ pub(crate) use save::{
     LOCK_WAIT, NewSecret, SaveError, UnusedEntry, Vault, save_secrets, unused_entries,
     unused_entries_until,
 };
+pub use secret_plan::SecretPlan;
 // The unused-entry delete and listing are reached through the admin UI routes;
 // doctor's count calls `unused::listing_within` from `report`.
 #[cfg(feature = "webui")]

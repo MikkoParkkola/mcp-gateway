@@ -5,6 +5,9 @@
 
 #[path = "cli_support/init.rs"]
 mod init;
+#[path = "cli_support/plan.rs"]
+mod plan;
+pub use crate::secret_store::SecretPlan;
 pub(crate) use init::write_init_files;
 
 /// Whether `c` is a Unicode format character (general category Cf): bidi
@@ -410,7 +413,7 @@ fn stored_literals(
     literals
 }
 
-type Opened = (
+pub(crate) type Opened = (
     crate::secret_store::Vault,
     std::sync::Arc<dyn crate::secret_store::SecretStore + Send + Sync>,
 );

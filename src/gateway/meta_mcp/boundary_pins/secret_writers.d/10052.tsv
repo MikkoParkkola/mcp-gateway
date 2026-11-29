@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/config_persistence_plan.rs	plan_config	persist:edit_config	1	layer	red-stage stub: plan_config delegates to edit_config until the green moves the locked edit into the plan; each caller is a row
