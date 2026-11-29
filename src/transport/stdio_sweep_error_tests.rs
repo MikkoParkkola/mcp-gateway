@@ -123,10 +123,11 @@ fn stranger_leg(pidfd: bool) {
     assert_eq!(report.incomplete_reads, 0);
 }
 
-/// The gate itself: a by-pid Kill goes only to a stopped or zombie process.
-/// Red if a Kill is let through to a running (or unreadable) process.
+/// The gate itself: a by-pid Kill goes only to a stopped process; a zombie is
+/// answered Done and sent nothing. Red if a Kill is let through to a running (or
+/// unreadable) process, or a zombie is sent one.
 #[test]
-fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_or_zombie_process() {
+fn the_by_pid_gate_lets_a_kill_reach_only_a_stopped_process() {
     for (state, kill_ok) in [
         (ProcState::Stopped, true),
         (ProcState::Zombie, true),
