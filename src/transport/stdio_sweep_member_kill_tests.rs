@@ -103,3 +103,213 @@ fn a_zombie_member_is_sent_no_by_pid_kill() {
         "its sibling still dies"
     );
 }
+
+/// One member through `kill_one_member` on `table`, with `slots` pidfd slots
+/// free and `left` of the caller's time.
+fn end_one(table: &mut Fake, pid: u32, slots: usize, left: Duration) -> Result<(), NotKilled> {
+    kill_one_member(table, &PidfdBudget::new(slots), id(pid), left)
+}
+
+/// M2. A member with no handle that never stops is never sent a Kill: only our
+/// Stop, then the Cont that undoes it, and it is reported failed. The polling
+/// gives up at the per-member budget, not at the caller's whole second.
+/// Red when a Kill goes out without a Stopped read, or the wait is unbounded.
+#[test]
+fn m2_no_kill_without_a_confirmed_stop() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    table.proc(11).ignores_stop = true;
+    let began = table.clock;
+    let answer = end_one(&mut table, 11, 0, Duration::from_secs(1));
+    assert_eq!(answer, Err(NotKilled::Failed));
+    assert_eq!(
+        table.attempted(11),
+        [Sig::Stop, Sig::Cont],
+        "a Kill was asked for a member never seen stopped"
+    );
+    let spent = table.clock - began;
+    assert!(
+        spent >= PAUSE_CAP && spent <= PAUSE_CAP + ms(4),
+        "the polling did not end at the per-member budget: {spent:?}"
+    );
+    assert!(table.idles.iter().all(|pause| *pause == PAUSE_FLOOR));
+}
+
+/// M2b. As M2, but the undoing Cont finds the pid in other hands: the rescue is
+/// asked, and with nothing of ours left there the answer is an identity loss.
+/// Red when that Mismatch ends the call with no rescue.
+#[test]
+fn m2b_a_cont_mismatch_after_our_stop_goes_to_the_rescue() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    table.proc(11).ignores_stop = true;
+    table.fail = Some((11, Sig::Cont, SignalError::Mismatch));
+    let answer = end_one(&mut table, 11, 0, Duration::from_secs(1));
+    assert_eq!(table.rescues, [11], "no rescue after the Cont Mismatch");
+    assert_eq!(answer, Err(NotKilled::Identity));
+}
+
+/// M3. The pid is taken over just before our Stop lands: the next look finds
+/// our member gone, so no Kill follows, and the rescue resumes the newcomer.
+/// Red when a Kill follows the identity loss, or the newcomer stays stopped.
+#[test]
+fn m3_a_pid_reused_under_our_stop_is_resumed_not_killed() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    table.reuse_after_stop = Some((11, 999_999));
+    let answer = end_one(&mut table, 11, 0, Duration::from_secs(1));
+    assert_eq!(table.attempted(11), [Sig::Stop], "a Kill followed the loss");
+    assert_eq!(table.rescue_conts, [11], "the newcomer was not resumed");
+    assert!(table.stopped().is_empty(), "{:?}", table.stopped());
+    assert_eq!(answer, Err(NotKilled::Identity));
+}
+
+/// M3b. As M3, but the resume fails: the newcomer may stay stopped, so the
+/// answer is failed, never an identity loss. Red when that failure is silent.
+#[test]
+fn m3b_a_failed_resume_is_reported_failed() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    table.reuse_after_stop = Some((11, 999_999));
+    table.cont_fails = Some(11);
+    let answer = end_one(&mut table, 11, 0, Duration::from_secs(1));
+    assert_eq!(answer, Err(NotKilled::Failed));
+    assert_eq!(
+        table.stopped(),
+        [11],
+        "premise: the newcomer is still stopped"
+    );
+}
+
+/// Z1. A member that is a zombie gets no Kill, whether it reads Zombie at the
+/// first look or turns into one only as the Kill arrives (after our last read,
+/// before the table's own); either way it is done. Red under the old gate.
+#[test]
+fn z1_a_zombie_member_gets_no_kill_at_either_read() {
+    let mut early = Fake::new(&[(10, 1), (11, 10)]);
+    early.pidfd = false;
+    early.proc(11).state = ProcState::Zombie;
+    assert_eq!(end_one(&mut early, 11, 0, Duration::from_secs(1)), Ok(()));
+    assert!(early.attempted(11).is_empty(), "{:?}", early.attempts);
+
+    let mut late = Fake::new(&[(10, 1), (11, 10)]);
+    late.pidfd = false;
+    late.proc(11).state = ProcState::Stopped;
+    late.dies_at_signal = Some(11);
+    assert_eq!(end_one(&mut late, 11, 0, Duration::from_secs(1)), Ok(()));
+    assert_eq!(
+        kills_delivered(&late, 11),
+        0,
+        "a Kill reached a member that died as it was sent: {:?}",
+        late.log
+    );
+}
+
+/// M4. A member someone else stopped, whose Kill is refused: we never stopped
+/// it, so we never continue it either, and it is reported failed.
+/// Red when the cleanup continues a stop that was not ours.
+#[test]
+fn m4_a_stop_that_is_not_ours_is_never_continued() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    table.proc(11).state = ProcState::Stopped;
+    table.fail = Some((11, Sig::Kill, SignalError::Denied));
+    let answer = end_one(&mut table, 11, 0, Duration::from_secs(1));
+    assert_eq!(
+        table.attempted(11),
+        [Sig::Kill],
+        "we sent it more than a Kill"
+    );
+    assert_eq!(answer, Err(NotKilled::Failed));
+}
+
+/// M5. With a slot and a pidfd the member is killed through the handle at once,
+/// running or not: no Stop. Red when the stop route is taken regardless.
+#[test]
+fn m5_a_held_handle_needs_no_stop() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    let answer = end_one(&mut table, 11, 1, Duration::from_secs(1));
+    assert_eq!(answer, Ok(()));
+    assert_eq!(table.log, [(11, Sig::Kill, Handle::Held)]);
+}
+
+/// M5b. A slot is free but no pidfd can be had, and the member runs: the first
+/// Kill comes back NotStopped, which is not the answer; the stop route follows
+/// and ends in a by-pid Kill of a stopped member.
+/// Red when that NotStopped is taken as a failure.
+#[test]
+fn m5b_no_pidfd_despite_a_slot_falls_through_to_the_stop() {
+    let mut table = Fake::new(&[(10, 1), (11, 10)]);
+    table.pidfd = false;
+    let answer = end_one(&mut table, 11, 1, Duration::from_secs(1));
+    assert_eq!(answer, Ok(()));
+    assert_eq!(table.attempted(11), [Sig::Kill, Sig::Stop, Sig::Kill]);
+    assert_eq!(table.state_of(11), ProcState::Gone);
+}
+
+/// M6. Three members that never stop, one after another out of one second:
+/// each gives up at its own budget, so the third still gets its full turn.
+/// Red when one member may wait out the caller's whole time.
+#[test]
+fn m6_each_member_gives_up_at_its_own_budget() {
+    let mut table = Fake::new(&[(10, 1), (11, 10), (12, 10), (13, 10)]);
+    table.pidfd = false;
+    let deadline = table.clock + Duration::from_secs(1);
+    for pid in [11, 12, 13] {
+        table.proc(pid).ignores_stop = true;
+    }
+    for pid in [11, 12, 13] {
+        let began = table.clock;
+        let left = deadline.saturating_sub(began);
+        assert_eq!(end_one(&mut table, pid, 0, left), Err(NotKilled::Failed));
+        assert!(
+            table.clock - began <= PAUSE_CAP + ms(4),
+            "pid {pid} held the walk for {:?}",
+            table.clock - began
+        );
+        assert_eq!(table.attempted(pid), [Sig::Stop, Sig::Cont], "pid {pid}");
+    }
+}
+
+/// M7. Which answer: a pid now naming another process is an identity loss; one
+/// the table cannot read, and one that never stops, are failures (an unreadable
+/// process may be ours and alive). Red when every refusal is an identity loss.
+#[test]
+fn m7_identity_loss_and_failure_are_told_apart() {
+    let mut table = Fake::new(&[(10, 1), (11, 10), (12, 10), (13, 10)]);
+    table.pidfd = false;
+    table.proc(11).id.start += 1;
+    table.unreadable = Some(12);
+    table.proc(13).ignores_stop = true;
+    let left = Duration::from_secs(1);
+    assert_eq!(end_one(&mut table, 11, 0, left), Err(NotKilled::Identity));
+    assert_eq!(end_one(&mut table, 12, 0, left), Err(NotKilled::Failed));
+    assert_eq!(end_one(&mut table, 13, 0, left), Err(NotKilled::Failed));
+    assert!(table.attempted(11).is_empty() && table.attempted(12).is_empty());
+}
+
+/// Z2, on this host's real table: a child that has exited and not been waited
+/// for reads Zombie, and a by-pid Kill to it answers Ok (done, nothing to send),
+/// not a refusal that would swell the sweep's unconfirmed count. Green before
+/// the zombie rule too (it sent then); a guard against turning it into a refusal.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn z2_the_real_table_answers_ok_for_a_zombie() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("0.2")
+        .spawn()
+        .expect("spawn a short sleep");
+    let who = PlatformTable::identity_of(child.id()).expect("premise: its start time reads");
+    let mut table = PlatformTable::new();
+    let by = std::time::Instant::now() + Duration::from_secs(10);
+    while table.state(who) != ProcState::Zombie {
+        assert!(
+            std::time::Instant::now() < by,
+            "premise: it never read Zombie"
+        );
+        std::thread::sleep(ms(10));
+    }
+    let answer = table.signal(who, Sig::Kill, false);
+    child.wait().expect("reap");
+    assert_eq!(answer, Ok(Handle::ByPid));
+}
