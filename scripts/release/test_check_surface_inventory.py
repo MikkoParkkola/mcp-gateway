@@ -377,6 +377,33 @@ def test_hidden_env_table_must_match_the_inventory() -> None:
     assert any("no HIDDEN_ENV_VARS table" in e for e in no_table), no_table
 
 
+# One more hidden env row: a test hook a debug build reads and a release build compiles out.
+HOOK_DOC = HIDDEN_ENV_DOC + (
+    "| `GW_TEST_HOOK` | INTERNAL | test hook compiled into debug builds only; absent from release binaries"
+    " | hidden variable | src/a.rs:7 |\n"
+)
+DEBUG_ONLY = "#[cfg(debug_assertions)]"
+
+
+def gated_table(*entries: tuple[str, bool]) -> str:
+    """The variable table one entry per line, each (name, True) with the debug-only cfg line directly above it."""
+    body = "".join((f"    {DEBUG_ONLY}\n" if gated else "") + f'    "{name}",\n' for name, gated in entries)
+    return table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n" + body + "];"
+
+
+def test_a_debug_only_hook_entry_is_compiled_out_of_release_builds() -> None:
+    def errors(*entries: tuple[str, bool]) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, gated_table(*entries)) if DEBUG_ONLY in e]
+
+    right = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", True))
+    assert right == [], right
+    ungated = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", False))
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    # The cfg line belongs directly above the hook: one above the entry before it gates that entry, not the hook.
+    misplaced = errors(("GW_AUTO", False), ("GW_HIDDEN", True), ("GW_TEST_HOOK", False))
+    assert sorted(m.split("'")[1] for m in misplaced) == ["GW_HIDDEN", "GW_TEST_HOOK"], misplaced
+
+
 def test_hidden_table_matches_internal_and_auto_rows() -> None:
     assert inv.check_hidden_table(HIDDEN_DOC, table("a.hidden", "a.auto")) == []
     missing = inv.check_hidden_table(HIDDEN_DOC, table("a.hidden"))

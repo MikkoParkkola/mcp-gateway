@@ -555,6 +555,18 @@ fn a_hidden_variable_alone_still_gets_the_row() {
 }
 
 #[test]
+fn a_debug_build_still_names_a_set_test_hook() {
+    // The hook entries are compiled only where their readers are: a debug build lists and names them.
+    // No CI job runs these tests with debug assertions off, so the release side is the image job's
+    // grep of the release binary, not a row here.
+    if cfg!(debug_assertions) {
+        let got = set_hidden_env(["MCP_GATEWAY_HOST", "MCP_GATEWAY_TEST_CLOCK"]);
+        assert_eq!(got, ["MCP_GATEWAY_HOST", "MCP_GATEWAY_TEST_CLOCK"]);
+        assert!(check_hidden(None, &names(&["MCP_GATEWAY_TEST_CLOCK"])).is_some());
+    }
+}
+
+#[test]
 fn no_hidden_variable_changes_nothing() {
     let (_dir, path) = file_with("cache:\n  max_entries: 5\n");
     let row = check_hidden(Some(&path), &[]).expect("a row");
