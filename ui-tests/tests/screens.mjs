@@ -77,7 +77,13 @@ export function shellStates({ route, address, serve }) {
         await shown(page, 'error');
       },
       async act(page) {
-        await page.locator('#content [data-state="error"]').getByRole('button').first().click();
+        const button = () => page.locator('#content [data-state="error"]').getByRole('button').first();
+        const label = await button().textContent();
+        // Armed before the press, so the act ends only once the retried read has failed and its banner is back.
+        const retried = page.waitForResponse(route);
+        await button().click();
+        await retried;
+        await expect(button()).toHaveText(label);
         await shown(page, 'error');
       },
     },
@@ -96,10 +102,16 @@ export function shellStates({ route, address, serve }) {
       action: 'the stale state itself',
       async step(page) {
         await serve(page);
-        // One hello, then the body ends: the stream dropped, and the page is marked stale.
-        await page.route('**/ui/api/stream', (r) => r.fulfill({
-          headers: { 'content-type': 'text/event-stream' }, body: frame('hello', { kinds: ['status', 'reload'], head: 'b1.s1.r1' }),
-        }));
+        // One hello, then the body ends: the stream dropped, and the page is marked stale. Every reconnect
+        // after that fails, so the banner is still showing while G2, G2b and G4 look at it.
+        let first = true;
+        await page.route('**/ui/api/stream', (r) => {
+          if (!first) return r.abort('failed');
+          first = false;
+          return r.fulfill({
+            headers: { 'content-type': 'text/event-stream' }, body: frame('hello', { kinds: ['status', 'reload'], head: 'b1.s1.r1' }),
+          });
+        });
         await page.goto(address);
         await shown(page, 'stale');
       },
@@ -313,6 +325,12 @@ function frame48fData() {
 
 const mostCalledRows = (page) => page.getByRole('region', { name: 'Most called tools', exact: true }).locator('tbody tr');
 
+/**
+ * The Overview's series reads have landed: the Calls, Firewall and From cache tiles each drew their
+ * sparkline (the cache tile sets its share before its sparkline), so the gates see the finished tiles.
+ */
+const overviewSeriesIn = (page) => expect(page.locator('#content .ov-kpis svg.ov-spark')).toHaveCount(3);
+
 export const SCREENS = [
   {
     id: 'tools',
@@ -495,6 +513,7 @@ export const SCREENS = [
         async step(page) {
           await serveOverview(page);
           await overviewDrawn(page);
+          await overviewSeriesIn(page);
           await settled(page);
         },
       },
@@ -506,6 +525,7 @@ export const SCREENS = [
         async step(page) {
           await serveOverview(page);
           await overviewDrawn(page);
+          await overviewSeriesIn(page);
           const more = page.locator('#content details.ov-more');
           if (await more.isVisible()) {
             await more.locator('summary').click();
