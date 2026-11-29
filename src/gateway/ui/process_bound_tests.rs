@@ -69,7 +69,10 @@ async fn a_silent_process_scan_holds_the_read_for_the_timeout_and_no_longer() {
         let state = Arc::clone(&state);
         tokio::spawn(async move { admin_get(&state, "/ui/api/control-plane").await })
     };
-    silent.started.notified().await;
+    // limit-under-test (paused-clock): a missing process scan fails at once
+    tokio::time::timeout(Duration::from_millis(1), silent.started.notified())
+        .await
+        .expect("the read started the process scan");
     advance(Duration::from_millis(9_999)).await;
     tokio::task::yield_now().await;
     assert!(
