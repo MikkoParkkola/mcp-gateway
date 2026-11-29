@@ -280,7 +280,7 @@ async fn shared_write_refusals_follow_the_class() {
 
 /// The 503 survey: file (under src/gateway/ui) and how many 503 tokens it
 /// keeps, each classified READ, STARTED or UNAVAILABLE by the class rule.
-const SURVEY: [(&str, usize); 25] = [
+const SURVEY: [(&str, usize); 26] = [
     ("activity/counts.rs", 1),
     ("activity/key_lookup.rs", 3),
     ("activity/mod.rs", 1),
