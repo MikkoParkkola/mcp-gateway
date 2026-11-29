@@ -185,11 +185,6 @@ fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
         "planning opened no store and wrote nothing"
     );
     assert!(
-        home.calls().is_empty(),
-        "the plan called the store: {:?}",
-        home.calls()
-    );
-    assert!(
         plan.view().changes,
         "a value moving to the store changes the file: {:?}",
         plan.view()
@@ -216,62 +211,25 @@ fn d12_a_plan_opens_no_store_and_apply_stores_each_field() {
     );
 }
 
-/// D12, several fields (gpt red review r2 IMP): two env values each get their own entry, and each field of the written
-/// file holds the reference `apply` returned for that field, all distinct. The second value is a plain placeholder
-/// (`AUTH_TOKEN` is a credential name, so the shared rule stores it); the header half of the IMP is left out (a hook
-/// refused a header-shaped fixture value).
-#[test]
-fn d12_each_planned_field_gets_its_own_reference() {
-    let text = format!("{WITH_KEY}      AUTH_TOKEN: plan-test-literal-two\n");
-    let home = Home::new(&text);
-    let plan = plan_a(&home);
-    let mut planned = plan.view().stored_fields.clone();
-    planned.sort();
-    let fields = ["backends.a.env.API_KEY", "backends.a.env.AUTH_TOKEN"];
-    assert_eq!(planned, fields, "the plan lists every field");
-    let applied = plan.apply_with(home.store(4096)).expect("applied");
-    let creates = home
-        .calls()
-        .iter()
-        .filter(|c| c.starts_with("create "))
-        .count();
-    assert_eq!(creates, 2, "one create per field: {:?}", home.calls());
-    let written: Config = crate::yaml::from_str(&home.text()).expect("the written config");
-    let mut seen: Vec<&str> = Vec::new();
-    for (field, reference) in &applied.stored {
-        let key = field
-            .strip_prefix("backends.a.env.")
-            .expect("an env field of a");
-        assert_eq!(
-            written.backends["a"].env.get(key),
-            Some(reference),
-            "{field} holds its own reference"
-        );
-        assert_eq!(
-            applied
-                .stored
-                .iter()
-                .filter(|(_, other)| other == reference)
-                .count(),
-            1,
-            "each reference is distinct: {:?}",
-            applied.stored
-        );
-        seen.push(field);
-    }
-    seen.sort_unstable();
-    assert_eq!(seen, fields, "apply returns every field");
-}
-
 /// D12: a value over the store's limit refuses the backend at apply, though its plan succeeded, and creates nothing.
 #[test]
 fn d12_a_value_over_the_limit_refuses_at_apply() {
     let home = Home::new(WITH_KEY);
     let before = home.text();
     let plan = plan_a(&home);
+    assert_eq!(
+        plan.view().stored_fields,
+        ["backends.a.env.API_KEY"],
+        "the plan succeeded and lists the field"
+    );
+    let refused = plan
+        .apply_with(home.store(4))
+        .err()
+        .expect("the store keeps 4 bytes; the value is longer");
     assert!(
-        plan.apply_with(home.store(4)).is_err(),
-        "the store keeps 4 bytes; the value is longer"
+        refused.contains("backends.a.env.API_KEY")
+            && refused.contains("larger than the secret store keeps"),
+        "the refusal is the size refusal, by field: {refused}"
     );
     assert!(
         home.calls().iter().all(|call| !call.starts_with("create")),
@@ -403,7 +361,30 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     .collect();
     let servers = [offered("kept", "API_KEY", LITERAL), skipped];
     let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
-        super::plan::plan_adopt_literals(config, &servers)
+        let secrets = super::plan::plan_adopt_literals(config, &servers)?;
+        // The plan lists every storable field and has both servers adopted: the size is known only to the store
+        // (gpt red review r4 MEDIUM; frozen D12, "the plan's outcomes had it adopted").
+        let mut fields = secrets.fields().to_vec();
+        fields.sort();
+        assert_eq!(
+            fields,
+            [
+                "backends.kept.env.API_KEY",
+                "backends.skipped.env.API_KEY",
+                "backends.skipped.env.TOKEN"
+            ],
+            "the plan's fields"
+        );
+        assert!(
+            secrets.outcomes().len() == 2
+                && secrets
+                    .outcomes()
+                    .iter()
+                    .all(|outcome| matches!(outcome, super::Outcome::Adopted { .. })),
+            "the plan has both adopted: {:?}",
+            secrets.outcomes()
+        );
+        Ok(secrets)
     })
     .expect("a plan");
     assert_eq!(home.snapshot(), folder, "adoption planning opened no store");

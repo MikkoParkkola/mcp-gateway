@@ -5,7 +5,7 @@
 //! plan plus `apply`.
 //!
 //! RED-STAGE STUBS: `plan_config` delegates to today's `edit_config`, which writes at once and keeps no lock past the
-//! call; `apply` and `apply_with` do nothing; `plan_text` returns an empty view; `ConfigPlan`'s `Debug` is derived.
+//! call; `apply` and `apply_with` do nothing; `plan_text` returns an empty view; `ConfigPlan`'s `Debug` is derived over a plan that holds the planned text.
 //! Each row of the red fails on its own assertion against these (the builder notes' table); the green replaces them.
 
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ pub struct Applied {
 )]
 pub struct ConfigPlan {
     path: PathBuf,
+    /// The text the write would leave, which names every backend's command and URL: the reason `Debug` must redact.
+    text: String,
     view: PlanView,
     secrets: SecretPlan,
 }
@@ -123,6 +125,8 @@ where
     })?;
     Ok(ConfigPlan {
         path: path.to_path_buf(),
+        // Red stage: today's writer has already written, so the file holds the text the plan stands for.
+        text: std::fs::read_to_string(path).unwrap_or_default(),
         view: PlanView::default(),
         secrets: secrets.unwrap_or_default(),
     })

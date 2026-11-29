@@ -162,12 +162,29 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
         .expect("applied");
     assert_eq!(backends(&config), ["a", "c"], "apply writes the removal");
 
-    let unchanged =
-        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
-    assert!(!unchanged.view().changes, "{:?}", unchanged.view());
+    // Bytes and inode are taken BEFORE planning (gpt red review r4 MEDIUM): a plan that replaced the file with the
+    // same bytes while planning would otherwise be missed.
     let bytes = std::fs::read(&config).expect("bytes");
     #[cfg(unix)]
     let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&config).expect("meta"));
+    #[cfg(unix)]
+    let same_file = |when: &str| {
+        assert_eq!(
+            std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&config).expect("meta")),
+            inode,
+            "the file is not replaced {when}"
+        );
+    };
+    let unchanged =
+        plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
+    assert!(!unchanged.view().changes, "{:?}", unchanged.view());
+    assert_eq!(
+        std::fs::read(&config).expect("bytes"),
+        bytes,
+        "an unchanged plan writes nothing while planning"
+    );
+    #[cfg(unix)]
+    same_file("by planning");
     unchanged.apply().expect("applied");
     assert_eq!(
         std::fs::read(&config).expect("bytes"),
@@ -175,11 +192,7 @@ fn d5_a_plan_writes_nothing_and_apply_writes_it() {
         "an unchanged plan writes nothing"
     );
     #[cfg(unix)]
-    assert_eq!(
-        std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&config).expect("meta")),
-        inode,
-        "and does not replace the file"
-    );
+    same_file("by apply");
 
     let fresh = home.path().join("fresh.yaml");
     let creating = plan_config(&fresh, CommentLoss::Refuse, add_c).err();
