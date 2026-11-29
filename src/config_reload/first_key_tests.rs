@@ -697,6 +697,7 @@ async fn w5_a_held_write_refused_for_another_reason_rolls_back() {
         }
         other => panic!("expected ReloadRefused, got {other:?}"),
     }
+    assert!(gw.wrote(), "the refusal came after the write");
     assert_eq!(gw.file(), before);
     assert!(!gw.journal_left());
     assert_eq!(gw.live.waiting_keys(), None);
