@@ -191,6 +191,7 @@ fn r_silent_end_k_names_a_gone_or_unproven_leader_and_sends_it_nothing() {
 #[test]
 fn r_k_order_leaders_first_then_members_until_the_deadline_and_the_rest_unvisited() {
     let mut fake = Fake::new();
+    // limit-under-test (injected-clock): the fake clock advances by this per gate, no real wait
     fake.gate_cost = Duration::from_millis(10);
     let start = fake.now();
     let deadline = start + Duration::from_secs(2);
@@ -307,11 +308,15 @@ fn r_report_the_key_set_and_when_the_warn_line_is_written() {
 /// asserted equal to MIN_PHASE (A8). Sabotage: no hurried mark on the cutoff -> red.
 #[test]
 fn r_cutoff_hurried_a_kill_cut_below_min_phase_after_sigterm_is_hurried() {
+    // limit-under-test (injected-clock): MIN_PHASE pinned as a literal (A8), no wait
     assert_eq!(super::super::reaper::MIN_PHASE, Duration::from_millis(100));
     let term = Instant::now();
+    // limit-under-test (injected-clock): instants handed straight to the pure cut
     let planned = term + Duration::from_millis(300);
+    // limit-under-test (injected-clock): instants handed straight to the pure cut
     let near = term + Duration::from_millis(50);
     assert_eq!(cut_kill(term, planned, near), (near, true));
+    // limit-under-test (injected-clock): instants handed straight to the pure cut
     let far = term + Duration::from_millis(150);
     assert_eq!(cut_kill(term, planned, far), (far, false));
 }
@@ -324,8 +329,10 @@ fn r_k_hurried_k_marks_a_tree_it_kills_too_soon_after_its_sigterm() {
     let fake = Fake::new();
     let now = fake.now();
     let soon = end(7001, EndState::Pending);
+    // limit-under-test (injected-clock): a staged SIGTERM instant on the fake clock
     soon.lock().expect("lock").term_sent_at = now.checked_sub(Duration::from_millis(40));
     let late = end(7002, EndState::Pending);
+    // limit-under-test (injected-clock): a staged SIGTERM instant on the fake clock
     late.lock().expect("lock").term_sent_at = now.checked_sub(Duration::from_millis(150));
     let report = kill_at_return(
         &[Arc::clone(&soon), Arc::clone(&late)],

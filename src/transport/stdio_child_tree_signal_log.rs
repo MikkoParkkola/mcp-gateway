@@ -33,6 +33,8 @@ pub(crate) enum Sent {
     LeaderGone,
     /// SIGTERM not sent this step: the group's ownership was not shown.
     Unproven,
+    /// The descendant sweep's own SIGKILL of the root, before the group kill.
+    SweepKill,
 }
 
 type Log = std::collections::BTreeMap<i32, Vec<Sent>>;
@@ -79,6 +81,7 @@ fn own_group(pid: Pid) -> bool {
 /// Drop an injection a stale row left for `pid`, or the one a finished row set.
 fn forget_injection(pid: Pid) {
     injections().remove(&pid.as_raw_nonzero().get());
+    probe_errors().remove(&pid.as_raw_nonzero().get());
 }
 
 /// Append `sent` for `pid` when a row armed it; otherwise nothing.
@@ -126,6 +129,9 @@ pub(crate) enum Esrch {
     /// the next `steps` kills (one per reaper step); kills are judged on macOS
     /// rules throughout.
     MacGap { steps: u8 },
+    /// Not an ESRCH: the next group kill alone answers EPERM, as a member
+    /// beyond our reach would, and sends nothing; later kills go out as usual.
+    Perm,
 }
 
 static INJECTED: std::sync::Mutex<std::collections::BTreeMap<i32, Esrch>> =
@@ -147,10 +153,42 @@ pub(super) fn injection(pid: Option<Pid>) -> Option<Esrch> {
     pid.and_then(|pid| injections().get(&pid.as_raw_nonzero().get()).copied())
 }
 
-/// The injected answer: ESRCH, after the leader is killed and seen a zombie
+/// Leader probes a row made fail, by pid: each `waitid` probe answers the errno.
+static PROBE_ERRORS: std::sync::Mutex<std::collections::BTreeMap<i32, rustix::io::Errno>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn probe_errors()
+-> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, rustix::io::Errno>> {
+    PROBE_ERRORS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Make every leader probe of `pid` fail with `errno`, until the pid is armed
+/// again or taken.
+pub(super) fn inject_probe_error(pid: Pid, errno: rustix::io::Errno) {
+    probe_errors().insert(pid.as_raw_nonzero().get(), errno);
+}
+
+/// The probe error a row injected for `pid`, if any.
+pub(super) fn probe_error(pid: Pid) -> Option<rustix::io::Errno> {
+    probe_errors().get(&pid.as_raw_nonzero().get()).copied()
+}
+
+/// The injected answer: EPERM once for `Esrch::Perm`; otherwise ESRCH, after
+/// the leader is killed and seen a zombie
 /// for `Esrch::AfterKillingLeader` (bounded at 30 s; a setup failure panics by
 /// name rather than reading as a classified kill).
 pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
+    if mode == Esrch::Perm {
+        // One-shot: the kill after this one is a real send.
+        if let Some(pid) = pid {
+            forget_injection(pid);
+        }
+        return Err(std::io::Error::from_raw_os_error(
+            rustix::io::Errno::PERM.raw_os_error(),
+        ));
+    }
     if let (Esrch::MacGap { .. }, Some(pid)) = (mode, pid) {
         // No wait for the zombie: the gap is the point.
         match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {

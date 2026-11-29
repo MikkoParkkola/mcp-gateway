@@ -74,6 +74,10 @@ pub(crate) struct StopDeadline {
     /// their kills before it returns; finished ones are pruned on each add.
     handed: parking_lot::Mutex<Vec<watch::Receiver<Reaped>>>,
     participant: participant::Participant,
+    /// Test-only: a hold every tree spawned under this deadline carries, so a
+    /// row keeps all of one registry's trees unstepped in the reaper.
+    #[cfg(all(test, unix))]
+    tree_hold: parking_lot::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 #[path = "stdio_reaper_participant.rs"]
@@ -98,6 +102,8 @@ impl Default for StopDeadline {
             cut: parking_lot::Mutex::new((u64::MAX, u64::MAX)),
             handed: parking_lot::Mutex::default(),
             participant: participant::Participant::default(),
+            #[cfg(all(test, unix))]
+            tree_hold: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -152,6 +158,14 @@ impl StopDeadline {
     #[cfg(all(test, unix))]
     pub(crate) fn handed_len(&self) -> usize {
         self.handed.lock().len()
+    }
+
+    /// Test-only: every tree spawned under this deadline from now on is never
+    /// stepped while `hold` is set, the first step on the handing thread
+    /// included (the tree's own `hold_for_test`).
+    #[cfg(all(test, unix))]
+    pub(crate) fn hold_trees_for_test(&self, hold: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        *self.tree_hold.lock() = Some(hold);
     }
 
     /// Whether every tracked handover's tree has been reaped with an exit
@@ -487,6 +501,13 @@ impl super::StdioTransport {
         #[cfg(test)]
         {
             tree.reap_deadline_for_test = *self.slow_host_bound.lock();
+        }
+        #[cfg(all(test, unix))]
+        {
+            tree.hold_for_test = self
+                .stop_deadline
+                .get()
+                .and_then(|deadline| deadline.tree_hold.lock().clone());
         }
         tree
     }

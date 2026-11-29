@@ -228,6 +228,11 @@ impl ChildTree {
         let Some(pid) = self.pid else {
             return Leader::Unproven;
         };
+        // A row may make the probe fail, as an unexpected waitid error would.
+        #[cfg(test)]
+        if let Some(errno) = signal_log::probe_error(pid) {
+            return Leader::from_probe(Err(errno)).unwrap_or(Leader::Unproven);
+        }
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         loop {
             let probe = waitid(WaitId::Pid(pid), options).map(|exited| exited.is_some());
