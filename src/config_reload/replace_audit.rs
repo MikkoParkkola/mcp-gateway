@@ -245,6 +245,10 @@ impl IntentSink for LogSink {
         };
         // ponytail: a synced append on the writer's task; spawn_blocking it
         // if a slow disk ever holds the config lock measurably longer.
+        // Stamped before the append, so the time is inside the hash the
+        // append returns as the intent's id; undated and marked on a clock
+        // that cannot be read, never dropped.
+        crate::clock::stamp_audit_row(&mut fields);
         self.0
             .append_event_synced(fields, &envelope)
             .map(IntentId)
