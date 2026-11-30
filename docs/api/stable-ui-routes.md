@@ -18,4 +18,9 @@ GET /ui/api/events/dead-letters — List failed event deliveries.
 POST /ui/api/events/dead-letters/{id}/replay — Queue one failed event delivery again.
 POST /ui/api/events/dead-letters/replay — Replay a subscription's failed deliveries with all=1 and subscription query parameters.
 POST /ui/api/backends/{name}/revive — Reset a backend's circuit breaker and restart its transport.
+POST /ui/api/backends — Add a backend, from a command, a URL or a registry entry name.
+DELETE /ui/api/backends/{name} — Remove a backend from the gateway's config.
+PATCH /ui/api/backends/{name} — Change only the given fields of one backend.
+GET /ui/api/registry — The gateway's built-in server library.
+POST /ui/api/discovery/adopt — Adopt one discovered server by its find id and the listing's revision; it starts disabled.
 ```

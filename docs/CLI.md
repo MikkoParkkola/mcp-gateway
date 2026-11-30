@@ -60,6 +60,35 @@ takes the gateway's base URL from the first of these that is set:
 The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
 `MCP_GATEWAY_TOKEN` environment variable.
 
+## Changing a running gateway's servers
+
+`add`, `remove` and `list --available` work on the local `gateway.yaml` unless a destination is given with
+`--gateway URL` or `MCP_GATEWAY_URL`. With one, each sends the request the web UI sends, once, and writes nothing on
+this machine: `add` posts the server (a `--command`, a `--url`, or else the gateway's own library entry of that
+name), `remove` deletes it, and `list --available` prints the gateway's library. A reply lost after the request was
+sent exits 8 and is never retried; check the gateway before running it again. These commands take only
+`--gateway`: their `--url` keeps its old meaning, the server's own address. `--config` and `MCP_GATEWAY_CONFIG` are
+refused together with a destination, and so are `--force` and `--keep-as-text`, which only shape a local write.
+`list` and `get` read the local file only. When `MCP_GATEWAY_URL` is set in your shell but you mean the local file,
+add `--local`.
+
+Three commands exist only for a running gateway:
+
+- `backends update NAME` sends just the fields you give (`--command`, `--url`, `--description`, `-e NAME`,
+  `--env-file`, `--enabled true|false`, `--stop-when-idle-for-secs N` where 0 means never stop,
+  `--allowed-tools-file FILE` holding a JSON array, or `--clear-allowed-tools`).
+- `backends revive NAME` exits 0 only when the backend came back with a rebuilt transport, and 6 otherwise.
+- `discovery adopt FIND_ID --revision REVISION` adopts one find; the server starts disabled.
+
+The rest is one `api` line each:
+
+| What | Command |
+| --- | --- |
+| The gateway's config and servers | `mcp-gateway api GET /ui/api/config --gateway URL` |
+| Reload the config | `mcp-gateway api POST /ui/api/reload --gateway URL` |
+| Search the gateway's library | `mcp-gateway api GET '/ui/api/registry/search?q=TEXT' --gateway URL` |
+| Servers the gateway discovered, with the listing's revision | `mcp-gateway api GET /ui/api/discovery --gateway URL` |
+
 ## Request bodies
 
 `api --data` takes a body inline, from `@FILE`, or from standard input (`-`), up to 16 MiB. It must be JSON, with

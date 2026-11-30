@@ -54,6 +54,9 @@ mod trust;
 mod upgrade;
 
 pub use accounts::run_accounts_command;
+/// The config commands' remote form (add, remove, list, get, and the typed ones).
+#[cfg(feature = "webui")]
+pub(crate) use add_remove::remote;
 #[cfg(feature = "webui")]
 pub use add_remove::{
     AddValues, run_add_command, run_get_command, run_list_available_command, run_list_command,

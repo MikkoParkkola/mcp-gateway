@@ -17,6 +17,11 @@ use super::config_write::CommentLoss;
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
 
+/// The same commands with a gateway destination; a child, so it shares this
+/// file's env-file reader and env checks without widening them.
+#[path = "add_remove_remote.rs"]
+pub(crate) mod remote;
+
 use mcp_gateway::{
     cli_support::store_backend_literals,
     config::TransportConfig,

@@ -229,6 +229,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             keep_as_text,
             force,
             trailing_command,
+            destination,
         }) => {
             let config = cli_config_or_default(config_path.as_deref());
             // Merge --command flag and trailing `-- cmd args...` (claude/codex style)
@@ -237,6 +238,26 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             } else {
                 Some(trailing_command.join(" "))
             };
+            // With a destination: the gateway's add, before any local read.
+            #[cfg(feature = "webui")]
+            match commands::remote::gateway_for(&destination, config_path.is_some()) {
+                Err(code) => return code,
+                Ok(Some(gateway)) => {
+                    let add = commands::remote::RemoteAdd {
+                        name: &name,
+                        command: effective_command.as_deref(),
+                        url: url.as_deref(),
+                        description: description.as_deref(),
+                        env_vars: &env_vars,
+                        env_file: env_file.as_deref(),
+                        local_writer_flags: force || !keep_as_text.is_empty(),
+                    };
+                    return commands::remote::add(add, gateway).await;
+                }
+                Ok(None) => {}
+            }
+            #[cfg(not(feature = "webui"))]
+            let _ = destination;
             #[cfg(feature = "webui")]
             {
                 commands::run_add_command(
@@ -270,7 +291,19 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force }) => {
+        Some(Command::Remove {
+            name,
+            force,
+            destination,
+        }) => {
+            #[cfg(feature = "webui")]
+            match commands::remote::gateway_for(&destination, config_path.is_some()) {
+                Err(code) => return code,
+                Ok(Some(gateway)) => return commands::remote::remove(&name, force, gateway).await,
+                Ok(None) => {}
+            }
+            #[cfg(not(feature = "webui"))]
+            let _ = destination;
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -286,7 +319,28 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("remove")
             }
         }
-        Some(Command::List { json, available }) => {
+        Some(Command::List {
+            json,
+            available,
+            destination,
+        }) => {
+            // Only --available goes to a gateway; the root list reads the local file.
+            #[cfg(feature = "webui")]
+            if available {
+                match commands::remote::gateway_for(&destination, config_path.is_some()) {
+                    Err(code) => return code,
+                    Ok(Some(gateway)) => return commands::remote::list_available(gateway).await,
+                    Ok(None) => {}
+                }
+            } else {
+                match commands::remote::mode(&destination) {
+                    Err(code) => return code,
+                    Ok(commands::remote::Mode::Remote(_)) => return commands::remote::read_local(),
+                    Ok(commands::remote::Mode::Local) => {}
+                }
+            }
+            #[cfg(not(feature = "webui"))]
+            let _ = destination;
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -302,7 +356,41 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("list")
             }
         }
-        Some(Command::Get { name, json }) => {
+        Some(Command::Backends(command)) => {
+            #[cfg(feature = "webui")]
+            {
+                commands::remote::backends(command).await
+            }
+            #[cfg(not(feature = "webui"))]
+            {
+                let _ = command;
+                without_webui("backends")
+            }
+        }
+        Some(Command::Discovery(command)) => {
+            #[cfg(feature = "webui")]
+            {
+                commands::remote::discovery(command).await
+            }
+            #[cfg(not(feature = "webui"))]
+            {
+                let _ = command;
+                without_webui("discovery")
+            }
+        }
+        Some(Command::Get {
+            name,
+            json,
+            destination,
+        }) => {
+            #[cfg(feature = "webui")]
+            match commands::remote::mode(&destination) {
+                Err(code) => return code,
+                Ok(commands::remote::Mode::Remote(_)) => return commands::remote::read_local(),
+                Ok(commands::remote::Mode::Local) => {}
+            }
+            #[cfg(not(feature = "webui"))]
+            let _ = destination;
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {

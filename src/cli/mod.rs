@@ -41,6 +41,7 @@ pub mod identity;
 pub mod invoke;
 pub mod output;
 pub mod redact;
+pub mod remote_config;
 mod setup;
 pub mod skills;
 pub(crate) mod stdout;

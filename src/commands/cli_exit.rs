@@ -128,6 +128,21 @@ impl CliOutcome {
         }
     }
 
+    /// A success the command itself judges a gateway failure (a revive whose
+    /// backend did not come back): the body still prints, and the exit is 6.
+    /// Anything that already failed keeps its own exit.
+    #[cfg(feature = "webui")]
+    pub(crate) fn judged_gateway_failure(self) -> Self {
+        if self.exit == CliExit::Ok {
+            Self {
+                exit: CliExit::Gateway,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
     /// An outcome as given, for the emitter's rows: they stage what a write failure meets.
     #[cfg(all(test, feature = "webui"))]
     pub(crate) fn raw(stdout: Vec<u8>, stderr: String, exit: CliExit) -> Self {
