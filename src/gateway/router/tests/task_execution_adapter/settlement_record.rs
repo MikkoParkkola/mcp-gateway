@@ -336,7 +336,7 @@ async fn fixture(setup: Setup, path: Path) -> Fixture {
         app.live_config = std::sync::Arc::new(crate::config_reload::LiveConfig::with_auth(
             (*app.live_config.get()).clone(),
             Arc::new(crate::gateway::auth::ResolvedAuthConfig::from_config(
-                &two_principal_auth(),
+                &setup.auth,
                 setup.record_key,
             )),
         ));
