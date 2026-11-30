@@ -23,7 +23,7 @@ async fn a_kill_that_finds_the_group_gone_after_sigterm_counts_as_the_kill() {
     .await;
     let pid = leader(&t).await;
     signal_log::arm(pid);
-    signal_log::inject(pid, signal_log::Esrch::Only);
+    signal_log::inject(pid, signal_log::Esrch::AfterExit);
     t.close().await.expect("close");
     signal_log::assert_gone_kill_counts(pid, "a group gone at the kill").await;
 }
