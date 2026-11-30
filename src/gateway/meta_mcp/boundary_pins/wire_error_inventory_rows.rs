@@ -411,7 +411,7 @@ fn numbers_inside_a_reviewed_expression_are_checked() {
 /// `String`, an enum) writes no wire code and is no site; its integer twin is one.
 #[test]
 fn a_literal_whose_code_is_no_integer_is_no_site() {
-    let source = r#"
+    let source = r"
         enum Kind { Busy }
         struct Finding { code: String }
         struct Refused { code: Kind }
@@ -422,7 +422,7 @@ fn a_literal_whose_code_is_no_integer_is_no_site() {
             let _ = Wire { code: n.abs() };
             Vec::new()
         }
-    "#;
+    ";
     let seen = judged(source, "");
     let whats: Vec<&str> = seen.iter().map(|(what, _)| what.as_str()).collect();
     assert!(

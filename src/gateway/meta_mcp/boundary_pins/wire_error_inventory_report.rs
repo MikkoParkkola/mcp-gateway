@@ -324,11 +324,10 @@ fn other_fails(
         return wrong;
     };
     match row.kind.as_str() {
-        "forward" => {}
         "REPLAY" if row.detail.trim().is_empty() || row.detail == "-" => {
             wrong.push("a REPLAY row must name where the stored code was written".to_owned());
         }
-        "REPLAY" => {}
+        "forward" | "REPLAY" => {}
         "COPY-OF" if !copy_of => wrong.push(format!(
             "a COPY-OF row covers only an immutable read of a field named code, not {}",
             rest.desc
