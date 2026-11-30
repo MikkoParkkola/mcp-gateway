@@ -643,6 +643,54 @@ fn flagged_log() -> (TempLog, Arc<TransparencyLogConfig>) {
     (tmp, cfg)
 }
 
+/// W1 (ROTATE.2), the golden half of the plan's w1 row: a whole signed log
+/// written by the code from before the old-secret flag existed still passes
+/// the signed verify. The three files in tests/fixtures/mik_9224 were written
+/// by the release line's own logger under this file's test key
+/// (`cfg_with_sig`) and checked in unchanged. The `who` half of w1 is in
+/// security/audit_tests.rs; a new flagged log verifying is w4's control.
+#[test]
+fn w1_a_signed_log_written_before_the_flag_still_verifies() {
+    let tmp = TempLog::new();
+    let path = tmp.path();
+    let beside = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        std::path::PathBuf::from(name)
+    };
+    let fixtures: [(std::path::PathBuf, &[u8]); 3] = [
+        (
+            path.to_path_buf(),
+            include_bytes!("../../tests/fixtures/mik_9224/pre-flag-signed.jsonl"),
+        ),
+        (
+            beside(".hwm"),
+            include_bytes!("../../tests/fixtures/mik_9224/pre-flag-signed.jsonl.hwm"),
+        ),
+        (
+            beside(".sigstart"),
+            include_bytes!("../../tests/fixtures/mik_9224/pre-flag-signed.jsonl.sigstart"),
+        ),
+    ];
+    for (file, bytes) in fixtures {
+        std::fs::write(&file, bytes).expect("the fixture is written");
+    }
+    let entries = read_entries(path);
+    assert!(
+        !entries.is_empty()
+            && entries
+                .iter()
+                .all(|e| !e.to_string().contains("previous_secret")),
+        "premise: a signed log from before the flag"
+    );
+    let verdict = verify_log_signed(path, &cfg_with_sig(path)).unwrap();
+    assert!(
+        verdict.ok,
+        "a log written before the flag no longer verifies: {:?}",
+        verdict.error_message
+    );
+}
+
 /// One way to edit a flagged record's `who`, as a tamper row applies it.
 type Tamper = fn(&mut serde_json::Value);
 
