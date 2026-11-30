@@ -240,7 +240,6 @@ fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, membe
     match end.state {
         EndState::Reaped => return,
         EndState::Signalled => {
-            members.later.extend_from_slice(&end.members);
             return;
         }
         EndState::Pending => {}
