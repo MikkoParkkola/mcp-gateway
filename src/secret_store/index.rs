@@ -141,6 +141,10 @@ impl Index {
     pub(super) fn live(&self) -> Result<Vec<Live>, StoreError> {
         let mut live: Vec<Live> = Vec::new();
         for line in self.lines()? {
+            // A delete's own lines create nothing and remove nothing.
+            if line.op.is_some() {
+                continue;
+            }
             if line.removed_at.is_some() {
                 live.retain(|entry| {
                     entry.name != line.name
@@ -166,6 +170,7 @@ impl Index {
         Ok(self.lines()?.iter().any(|line| {
             line.name == name
                 && line.removed_at.is_none()
+                && line.op.is_none()
                 && line.store.as_deref() == Some(kind.as_str())
         }))
     }
@@ -173,10 +178,19 @@ impl Index {
     /// Every (name, store) a delete marked and no later line ended, oldest
     /// mark first.
     pub(super) fn pending(&self) -> Result<Vec<Pending>, StoreError> {
-        // STUB (red base): every intent line, outcome lines not read yet.
         let mut pending: Vec<Pending> = Vec::new();
         for line in self.lines()? {
-            if line.op.as_deref() == Some(DELETING)
+            let ends = line.removed_at.is_some() || line.op.as_deref() == Some(DELETE_ENDED);
+            if ends {
+                // Scoped to its store; an unscoped removal ends every mark of the name.
+                pending.retain(|mark| {
+                    mark.name != line.name
+                        || line
+                            .store
+                            .as_ref()
+                            .is_some_and(|store| *store != mark.store)
+                });
+            } else if line.op.as_deref() == Some(DELETING)
                 && let Some(store) = line.store
                 && !pending
                     .iter()

@@ -88,8 +88,10 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
     held: crate::secret_store::InFlight,
     call: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
 ) -> Result<T, KeychainError> {
-    drop(held);
-    bounded(bound, delay, call)
+    bounded(bound, delay, move || {
+        let _held = held;
+        call()
+    })
 }
 
 /// A keychain's native removal of one entry, run on the bounded thread.

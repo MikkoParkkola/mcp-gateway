@@ -11,6 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+use super::inflight::{NotTaken, Probed, resolve, take};
 use super::{SecretStore, StoreError, StoreKind, UnusedEntry, Vault};
 use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
 const CONFIG_UNREAD: &str = "the config could not be read";
@@ -311,6 +312,26 @@ pub(crate) fn delete_unused(
         })?;
     let kind = store.kind();
     let index = vault.index();
+    // One store call per name, in any process: before anything asks the store.
+    let in_flight = take(index, name).map_err(|error| match error {
+        NotTaken::Busy => DeleteRefused::Busy,
+        NotTaken::Failed(why) => {
+            DeleteRefused::Failed(format!("the in-flight lock could not be taken: {why}"))
+        }
+    })?;
+    // An earlier delete's mark is settled under the lock just taken; one the
+    // store cannot settle stays, and so does the entry.
+    let marked = index
+        .pending()
+        .map_err(|_| refuse(INDEX_UNREAD))?
+        .iter()
+        .any(|mark| mark.name == name && mark.store == kind.as_str());
+    if marked && let Probed::Kept { class } = resolve(index, store, name) {
+        let why = class.unwrap_or_default();
+        return Err(DeleteRefused::Failed(format!(
+            "an earlier delete of this entry could not be settled: {why}"
+        )));
+    }
     let live = index.live().map_err(|_| refuse(INDEX_UNREAD))?;
     let in_this = live
         .iter()
@@ -357,10 +378,29 @@ pub(crate) fn delete_unused(
         Naming::NotNamed { digest } if digest != previous => return Err(DeleteRefused::Named),
         Naming::NotNamed { .. } => {}
     }
-    store.delete(name).map_err(|error| match error {
-        StoreError::TimedOut => DeleteRefused::TimedOut,
-        _ => refuse("the secret store could not delete the entry"),
-    })?;
+    // Write-ahead: the mark is durable before the store is called, so a call
+    // that outlives this delete is still known about.
+    index
+        .append_deleting(name, kind)
+        .map_err(|_| refuse("the delete could not be recorded before it started"))?;
+    let answer = store.delete_holding(name, in_flight);
+    #[cfg(test)]
+    seam::BEFORE_OUTCOME.with(|slot| {
+        if let Some(run) = slot.borrow_mut().take() {
+            run();
+        }
+    });
+    match answer {
+        Ok(()) => {}
+        // The call may still land: the mark stays for a later probe.
+        Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+        Err(_) => {
+            if let Err(error) = index.append_ended(name, kind) {
+                tracing::warn!(entry = %name, %error, "a refused delete's end was not recorded; a later probe ends it");
+            }
+            return Err(refuse("the secret store could not delete the entry"));
+        }
+    }
     #[cfg(test)]
     if seam::STOP_AFTER_STORE_DELETE.with(std::cell::Cell::get) {
         return Err(refuse("stopped at the seam"));
@@ -445,13 +485,13 @@ mod seam {
             const { RefCell::new(None) };
     }
 }
+#[cfg(test)]
+#[path = "unused_delete_tests.rs"]
+mod delete_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "unused_late_delete_tests.rs"]
 mod late_delete_tests;
-#[cfg(test)]
-#[path = "unused_delete_tests.rs"]
-mod delete_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "unused_seam_tests.rs"]

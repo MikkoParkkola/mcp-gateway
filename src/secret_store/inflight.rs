@@ -5,10 +5,12 @@
 //! delete's mark once no such call can be running (ADR-028 rule 6).
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::index::Index;
 use super::unused::suffix_of;
 use super::{InFlight, SecretStore, StoreKind};
+use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
 
 /// The directory of in-flight locks, beside the index.
 const DIR: &str = "secrets-inflight";
@@ -41,23 +43,101 @@ pub(super) fn lock_path(config_dir: &Path, name: &str) -> Option<PathBuf> {
     Some(config_dir.join(DIR).join(format!("{suffix}.lock")))
 }
 
-/// Takes `name`'s in-flight lock without waiting.
-pub(super) fn take(_index: &Index, _name: &str) -> Result<InFlight, NotTaken> {
-    // STUB (red base): no lock is taken.
-    Err(NotTaken::Failed("not built".to_owned()))
+/// Takes `name`'s in-flight lock without waiting, making the lock directory
+/// first if there is none.
+pub(super) fn take(index: &Index, name: &str) -> Result<InFlight, NotTaken> {
+    let path = lock_path(index.dir(), name)
+        .ok_or_else(|| NotTaken::Failed("the entry name has no generated suffix".to_owned()))?;
+    owner_only_dir(&index.dir().join(DIR)).map_err(NotTaken::Failed)?;
+    lock_file_blocking(&path, "the in-flight lock", Instant::now()).map_err(|error| match error {
+        NotLocked::Busy => NotTaken::Busy,
+        NotLocked::Failed(why) | NotLocked::Refused(why) => NotTaken::Failed(why),
+    })
 }
 
-/// Settles the mark on (`name`, `store`) for a caller that holds its lock.
-pub(super) fn resolve(_index: &Index, _store: &dyn SecretStore, _name: &str) -> Probed {
-    // STUB (red base): the mark is left as it is.
-    Probed::Kept { class: None }
+/// Makes `dir` owner-only if it is missing. One that exists is used only if it
+/// is already owner-only: tightening it would trust whoever loosened it.
+#[cfg(unix)]
+fn owner_only_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot create the in-flight lock directory: {e}")),
+    }
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| format!("cannot inspect the in-flight lock directory: {e}"))?;
+    if !meta.is_dir() {
+        return Err("the in-flight lock directory is not a directory".to_owned());
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err("the in-flight lock directory is not owner-only".to_owned());
+    }
+    Ok(())
 }
 
-/// Every mark on `stores`, each probed under its own lock.
+/// Windows: made private from the start; an existing one has its access list
+/// judged before any lock goes in it.
+#[cfg(windows)]
+fn owner_only_dir(dir: &Path) -> Result<(), String> {
+    match crate::private_fs::create_dir_private(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot create the in-flight lock directory: {e}")),
+    }
+    let opened = crate::private_fs::open_dir(dir)
+        .map_err(|e| format!("cannot open the in-flight lock directory: {e}"))?;
+    crate::private_fs::judge_dir(&opened, dir)
+        .map_err(|why| format!("the in-flight lock directory is not owner-only: {why:?}"))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn owner_only_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::create_dir(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(format!("cannot create the in-flight lock directory: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Settles the mark on (`name`, `store`) for a caller that holds its lock, so
+/// no call for it can be running: the store's answer is final.
+pub(super) fn resolve(index: &Index, store: &dyn SecretStore, name: &str) -> Probed {
+    let kind = store.kind();
+    let written = match store.exists(name) {
+        Ok(false) => index
+            .append_removed_in(name, kind)
+            .map(|()| Probed::Retired),
+        Ok(true) => index.append_ended(name, kind).map(|()| Probed::Ended),
+        Err(error) => Err(error),
+    };
+    written.unwrap_or_else(|error| Probed::Kept {
+        class: Some(error.reason()),
+    })
+}
+
+/// Every mark on `stores`, each probed under its own lock. A lock held
+/// elsewhere, or one that cannot be taken, keeps the mark.
 pub(super) fn probe_all(
-    _index: &Index,
-    _stores: &[&dyn SecretStore],
+    index: &Index,
+    stores: &[&dyn SecretStore],
 ) -> Vec<(String, StoreKind, Probed)> {
-    // STUB (red base): no probe runs.
-    Vec::new()
+    // An unreadable index fails the listing that reads it next.
+    let Ok(marks) = index.pending() else {
+        return Vec::new();
+    };
+    let mut probed = Vec::new();
+    for mark in marks {
+        let Some(store) = stores.iter().find(|s| s.kind().as_str() == mark.store) else {
+            continue;
+        };
+        let outcome = match take(index, &mark.name) {
+            Ok(_held) => resolve(index, *store, &mark.name),
+            Err(NotTaken::Busy) => Probed::Kept { class: None },
+            Err(NotTaken::Failed(why)) => Probed::Kept { class: Some(why) },
+        };
+        probed.push((mark.name, store.kind(), outcome));
+    }
+    probed
 }

@@ -70,8 +70,9 @@ macro_rules! sync_delete_holding {
             name: &str,
             held: $crate::secret_store::InFlight,
         ) -> Result<(), $crate::secret_store::StoreError> {
+            let answer = self.delete(name);
             drop(held);
-            self.delete(name)
+            answer
         }
     };
 }

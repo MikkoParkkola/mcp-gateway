@@ -201,6 +201,19 @@ pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
     matches!(got, Err(DeleteRefused::Failed(_)))
 }
 
+/// What each line written after `before` is: its `op`, or "other" for a
+/// created or removal line.
+fn ops_written(dir: &std::path::Path, before: &[u8]) -> Vec<String> {
+    let all = index_bytes(dir);
+    String::from_utf8_lossy(&all[before.len()..])
+        .lines()
+        .map(|line| {
+            let parsed: serde_json::Value = serde_json::from_str(line).expect("an index line");
+            parsed["op"].as_str().unwrap_or("other").to_owned()
+        })
+        .collect()
+}
+
 /// [`fault_entry`]'s parts by name, for rows that only delete it.
 pub(super) struct Rig {
     pub(super) dir: tempfile::TempDir,
@@ -456,7 +469,9 @@ fn delete_failure_writes_no_line() {
         store.calls()
     );
     assert!(refused_as_failed(&got), "{ROW}: {got:?}");
-    assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
+    // The delete's mark, then the end the refusal wrote; never a removal.
+    let ops = ops_written(dir.path(), &index);
+    assert_eq!(ops, ["deleting", "delete_ended"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
     assert_eq!(listed[0].name, name, "{ROW}: dropped");
@@ -496,7 +511,9 @@ fn delete_timed_out_keeps_listing() {
     store.set_delete(StoreError::TimedOut);
     let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
-    assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
+    // Only the mark: the call may still land, so nothing ends it here.
+    let ops = ops_written(dir.path(), &index);
+    assert_eq!(ops, ["deleting"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
     assert_eq!(listed[0].name, name, "{ROW}: dropped");
