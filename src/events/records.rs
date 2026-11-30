@@ -97,6 +97,11 @@ pub(crate) struct Subscription {
     pub obs_basis: Option<super::observation::ObsBasis>,
 }
 
+/// Proof that an identity's fields came from a row this gateway stored. Its
+/// field is private, so only this module can make one; it is minted only by
+/// the two read-back methods below, which the events module alone can call.
+pub(crate) struct ReadFromOwnStore(());
+
 /// A subscriber's observed identity as a row stores it on disk: the fields of
 /// the verified identity it was written from, in the same JSON shape, so rows
 /// written before it load unchanged. Bytes are no verification, so it never
@@ -117,8 +122,9 @@ impl StoredIdentity {
     /// The verified identity these fields name, through the checked
     /// constructor: `None` for one that names nobody (an empty or blank
     /// issuer or subject), which then observes as no one.
-    pub(crate) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+    pub(super) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore(())),
             self.issuer.clone(),
             self.subject.clone(),
             self.email.clone(),
@@ -212,6 +218,30 @@ pub(crate) enum LiveBinding {
 }
 
 impl LiveBinding {
+    /// The identity an OIDC bearer binding names, read back from the fields
+    /// this gateway stored when it verified the bearer: `None` for any other
+    /// binding, and for one that names nobody.
+    pub(super) fn oidc_identity(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+        let Self::OidcBearer {
+            issuer,
+            subject,
+            email,
+            groups,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore(())),
+            issuer.clone(),
+            subject.clone(),
+            email.clone(),
+            None,
+            groups.clone(),
+        )
+    }
+
     /// The credential kind this binding re-checks.
     pub(crate) const fn kind(&self) -> crate::security::audit::CredentialKind {
         use crate::security::audit::CredentialKind as Kind;
@@ -303,22 +333,9 @@ impl Subscription {
     /// The identity a per-user backend observes this row as: an OIDC
     /// bearer's own fields, so nothing is stored twice, or the stored one.
     pub(crate) fn observed_as(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
-        if let Some(LiveBinding::OidcBearer {
-            issuer,
-            subject,
-            email,
-            groups,
-            ..
-        }) = &self.binding
-        {
+        if let Some(binding @ LiveBinding::OidcBearer { .. }) = &self.binding {
             // Checked: a binding that names nobody observes as no one.
-            return crate::key_server::oidc::VerifiedIdentity::checked(
-                issuer.clone(),
-                subject.clone(),
-                email.clone(),
-                None,
-                groups.clone(),
-            );
+            return binding.oidc_identity();
         }
         self.observed_identity.as_ref()?.verified()
     }

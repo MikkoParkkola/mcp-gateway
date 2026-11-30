@@ -10,6 +10,7 @@ const EMAIL: &str = "person@corp.test";
 
 fn full() -> VerifiedIdentity {
     VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         ISSUER.to_owned(),
         "subject-1".to_owned(),
         EMAIL.to_owned(),
@@ -215,6 +216,7 @@ fn the_actor_id_from_a_pair_matches_the_identitys() {
         ("https://idp/a:b", "c"),
     ] {
         let identity = VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::for_test(),
             issuer.to_owned(),
             subject.to_owned(),
             EMAIL.to_owned(),

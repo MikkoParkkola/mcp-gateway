@@ -18,6 +18,7 @@ fn server() -> KeyServer {
 
 fn identity(issuer: &str, subject: &str) -> VerifiedIdentity {
     VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         issuer.to_owned(),
         subject.to_owned(),
         String::new(),

@@ -110,15 +110,18 @@ impl VerifiedIdentity {
     /// `None` when the issuer or the subject is empty, since such
     /// an identity names nobody and its actor id would merge every such
     /// caller at the issuer. It checks only that the identity names someone
-    /// (a non-empty, non-blank issuer and subject): verifying the token the
-    /// values came from is the caller's job.
+    /// (a non-empty, non-blank issuer and subject). `from` is the proof that
+    /// the source's own checks ran: only the module that ran them can make it.
     pub(crate) fn checked(
+        from: Provenance,
         issuer: String,
         subject: String,
         email: String,
         name: Option<String>,
         groups: Vec<String>,
     ) -> Option<Self> {
+        // Holding the token is the whole proof; nothing reads it.
+        drop(from);
         crate::identity_grants::names_someone(&issuer, &subject).then_some(Self {
             subject,
             email,
@@ -235,6 +238,32 @@ impl VerifiedIdentity {
     pub(crate) fn with_groups(mut self, groups: Vec<String>) -> Self {
         self.groups = groups;
         self
+    }
+}
+
+/// Where an identity's fields were checked, as a token only that checker can
+/// build: each variant needs its source's token, and each token has a
+/// private field, so naming a variant opens no way in. A new source is a new
+/// variant here.
+pub(crate) enum Provenance {
+    /// An OIDC id token whose signature and claims the key server checked.
+    OidcToken(super::OidcTokenChecked),
+    /// An OpenWebUI assertion the adapter decoded and judged.
+    OpenWebUiAssertion(crate::gateway::AssertionChecked),
+    /// A browser session the session endpoint answered for.
+    BrowserSession(crate::gateway::SessionConfirmed),
+    /// Fields this gateway stored itself and read back.
+    OwnStore(crate::events::ReadFromOwnStore),
+    /// The crate's own tests, which cannot build another module's token.
+    #[cfg(test)]
+    Test,
+}
+
+#[cfg(test)]
+impl Provenance {
+    /// The provenance test rows pass to [`VerifiedIdentity::checked`].
+    pub(crate) const fn for_test() -> Self {
+        Self::Test
     }
 }
 

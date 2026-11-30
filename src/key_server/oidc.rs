@@ -159,7 +159,13 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
 // The verified identity and everything that touches its fields: `checked`,
 // `stable_actor_id` and the accessors, in one leaf module.
 mod verified;
+pub(crate) use verified::Provenance;
 pub use verified::VerifiedIdentity;
+
+/// Proof that this module checked an OIDC id token: the issuer's signature,
+/// expiry, audience, verified email and allowed domain. Its field is private,
+/// so only this module and its children can make one.
+pub(crate) struct OidcTokenChecked(());
 
 // `VerifiedAssertion` lives in `oidc_identity.rs` (size ceiling).
 #[path = "oidc_identity.rs"]
@@ -500,6 +506,7 @@ impl OidcVerifier {
         // missing required claim, so no identity that collapses every such
         // token at the issuer is ever made (MIK-8287).
         VerifiedIdentity::checked(
+            Provenance::OidcToken(OidcTokenChecked(())),
             claims.iss,
             claims.sub,
             email,
