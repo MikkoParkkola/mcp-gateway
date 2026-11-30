@@ -16,26 +16,26 @@
 //! either word, so it is invisible here; review carries that case, and the
 //! private field confines it to the records module.
 
-use super::{
-    identity_sources::{OwnerStack, ROOTS, Rules, Walker, name, path_text},
+use super::super::{
     packaged::crate_root,
     scan::{Place, Sink, walk},
 };
+use super::{OwnerStack, ROOTS, Rules, Walker, name, path_text};
 
 /// The token this pin is about, and the field that seals it.
-pub(super) const TOKEN: &str = "ReadFromOwnStore";
+const TOKEN: &str = "ReadFromOwnStore";
 const FIELD: &str = "_sealed";
 
 /// The one file allowed to build it, and the two owners there.
-pub(super) const HOME: &str = "src/events/records.rs";
-pub(super) const OWNERS: [&str; 2] = ["StoredIdentity::verified", "LiveBinding::oidc_identity"];
+const HOME: &str = "src/events/records.rs";
+const OWNERS: [&str; 2] = ["StoredIdentity::verified", "LiveBinding::oidc_identity"];
 
 /// What one scan found: every construction as (file, owner), and every form
 /// refused outright.
 #[derive(Default, Debug)]
-pub(super) struct Mints {
-    pub(super) built: Vec<(String, String)>,
-    pub(super) refused: Vec<String>,
+struct Mints {
+    built: Vec<(String, String)>,
+    refused: Vec<String>,
 }
 
 struct Visitor<'a> {
@@ -107,7 +107,7 @@ impl Rules for Visitor<'_> {
             }
             syn::Item::Use(import) => self.check_import(&import.tree),
             syn::Item::Struct(def) if name(&def.ident) == TOKEN => {
-                let derived = super::scan::derives_in(&def.attrs);
+                let derived = super::super::scan::derives_in(&def.attrs);
                 if !derived.is_empty() {
                     self.reject(&format!("the token carries derives {derived:?}"));
                 }
@@ -188,7 +188,7 @@ impl Visitor<'_> {
 
 /// Scan one production file: `file` is relative to the crate root and
 /// `text` is its source, which decides whether the file names the token.
-pub(super) fn scan_file(file: &str, text: &str, parsed: &syn::File, mints: &mut Mints) {
+fn scan_file(file: &str, text: &str, parsed: &syn::File, mints: &mut Mints) {
     {
         let mut visitor = Visitor {
             file,
@@ -240,7 +240,7 @@ impl Sink for Files {
 }
 
 /// Every construction and refused form in this crate's production code.
-pub(super) fn crate_mints() -> Mints {
+fn crate_mints() -> Mints {
     let mut files = Files(Mints::default());
     walk(crate_root(), &ROOTS, &mut files).expect("the walk reads every module");
     files.0
@@ -249,7 +249,7 @@ pub(super) fn crate_mints() -> Mints {
 /// N1's verdict on a scan: each refused form, each construction anywhere
 /// but the two owners, and each owner that does not build the token exactly
 /// once. Empty means the boundary holds.
-pub(super) fn problems(mints: &Mints) -> Vec<String> {
+fn problems(mints: &Mints) -> Vec<String> {
     let mut out = mints.refused.clone();
     for (file, owner) in &mints.built {
         if file != HOME || !OWNERS.contains(&owner.as_str()) {

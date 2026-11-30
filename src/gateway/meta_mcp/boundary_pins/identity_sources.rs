@@ -23,7 +23,7 @@ use super::fragments::{Table, shown};
 use super::packaged::crate_root;
 use super::scan::{Place, Sink, expr_attrs, item_attrs, test_only, walk};
 
-pub(super) const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
+const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
 
 /// (file, owner, kind) -> count, or the file hash for kind `file`.
 pub(super) type Rows = BTreeMap<(String, String, String), String>;
@@ -100,14 +100,14 @@ pub(super) fn scan_file(file: &str, parsed: &syn::File, scan: &mut Scan) {
 /// the items around it, and the self type of the impl it is in. Shared by
 /// every scanner that names an owner as `Type::fn`.
 #[derive(Default)]
-pub(super) struct OwnerStack {
-    pub(super) stack: Vec<String>,
-    pub(super) impl_ty: Option<String>,
+struct OwnerStack {
+    stack: Vec<String>,
+    impl_ty: Option<String>,
 }
 
 impl OwnerStack {
     /// The enclosing names joined by `::`; `<module>` at a file's top level.
-    pub(super) fn owner(&self) -> String {
+    fn owner(&self) -> String {
         if self.stack.is_empty() {
             return "<module>".to_owned();
         }
@@ -116,7 +116,7 @@ impl OwnerStack {
 
     /// Step into `block`: its self type becomes the current impl type. The
     /// return value is the one to put back on the way out.
-    pub(super) fn enter_impl(&mut self, block: &syn::ItemImpl) -> Option<String> {
+    fn enter_impl(&mut self, block: &syn::ItemImpl) -> Option<String> {
         self.impl_ty
             .replace(last_ident(&block.self_ty).unwrap_or_default())
     }
@@ -125,7 +125,7 @@ impl OwnerStack {
 /// One scanner's rules. The shared [`Walker`] does the descent (modules,
 /// impls and their members, test-only code left out, the owner kept up to
 /// date) and calls these hooks on the production nodes it meets.
-pub(super) trait Rules {
+trait Rules {
     /// The owner stack the walker keeps for this scanner.
     fn at(&mut self) -> &mut OwnerStack;
     /// A production item, before the walker goes inside it.
@@ -141,11 +141,11 @@ pub(super) trait Rules {
 }
 
 /// The descent every owner-naming scanner shares, driving a [`Rules`].
-pub(super) struct Walker<'r, R: Rules>(pub(super) &'r mut R);
+struct Walker<'r, R: Rules>(&'r mut R);
 
 impl<R: Rules> Walker<'_, R> {
     /// Walk a file's top-level items.
-    pub(super) fn items(&mut self, items: &[syn::Item]) {
+    fn items(&mut self, items: &[syn::Item]) {
         for item in items {
             self.enter(item);
         }
@@ -552,7 +552,7 @@ pub(super) fn last_ident(ty: &syn::Type) -> Option<String> {
     }
 }
 
-pub(super) fn path_text(path: &syn::Path) -> String {
+fn path_text(path: &syn::Path) -> String {
     path.segments
         .iter()
         .map(|s| name(&s.ident))
@@ -719,6 +719,10 @@ pub(super) fn differences(found: &Scan, table: &Table, pin: &str) -> Vec<String>
     }
     wrong
 }
+
+// A child, so it reuses this scanner's walker and roots without widening them.
+#[path = "own_store_mints.rs"]
+mod own_store_mints;
 
 #[path = "identity_sources_tests.rs"]
 mod tests;
