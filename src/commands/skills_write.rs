@@ -59,7 +59,11 @@ pub(crate) fn locked_refusal(path: &Path, e: NotLocked) -> (CliExit, String, Str
     let remedy = if matches!(e, NotLocked::Busy) {
         "Run the command again once the other writer has finished.".to_owned()
     } else {
-        let folder = path.parent().unwrap_or(path);
+        // A bare file name's folder is the current one: `.`, never an empty name.
+        let folder = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         format!("Check that you can write {}.", folder.display())
     };
     let message = mcp_gateway::config_persistence::not_locked(path, e);

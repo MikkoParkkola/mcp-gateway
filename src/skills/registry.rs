@@ -107,7 +107,8 @@ impl SkillRegistry {
     /// Persist the registry to disk atomically.
     ///
     /// Replaces the target through a scratch file and a rename, keeping the
-    /// file's existing mode.
+    /// file's existing mode. This write holds no lock: production code writes
+    /// the registry through [`SkillRegistry::edit_locked`], which calls it.
     ///
     /// # Errors
     ///
@@ -132,7 +133,8 @@ impl SkillRegistry {
 
     /// The registry's one production writer: load the file at `path`, run `edit` on it, and save it when the edit
     /// says [`Edit::Save`], all inside one hold of the registry's lock, so a writer that saved meanwhile is never
-    /// overwritten by an older copy. On [`Edit::Leave`] the file is not touched.
+    /// overwritten by an older copy. On [`Edit::Leave`] the file is not touched. `edit` runs inside the hold: it must
+    /// not wait on a person, the network or another `edit_locked`.
     ///
     /// # Errors
     ///
@@ -146,14 +148,22 @@ impl SkillRegistry {
         // The lock sits beside the file the save replaces: the canonical folder joined with the file's own name.
         // The name is not followed, because the save replaces a link at `path` with a plain file, and a lock that
         // followed the link would move after the first save.
-        // A path that names no file (`.`, a trailing `..`) is refused before anything is made or
-        // locked, never read as some folder's `skills.json`.
-        let name = path.file_name().ok_or_else(|| {
-            NotEdited::Unsaved(Error::Config(format!(
+        // A path that names no file (`.`, a trailing `..`, a trailing separator or `/.`) is refused
+        // before anything is made or locked, never read as some folder's `skills.json`.
+        let names_folder = || {
+            NotEdited::Unreadable(Error::Config(format!(
                 "'{}' names a folder, not a registry file",
                 path.display()
             )))
-        })?;
+        };
+        let raw = path.as_os_str().as_encoded_bytes();
+        let ends_as_folder = raw.ends_with(b"/") || raw.ends_with(b"/.") || raw == b".";
+        #[cfg(windows)]
+        let ends_as_folder = ends_as_folder || raw.ends_with(b"\\") || raw.ends_with(b"\\.");
+        if ends_as_folder {
+            return Err(names_folder());
+        }
+        let name = path.file_name().ok_or_else(names_folder)?;
         let folder = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
             _ => PathBuf::from("."),
@@ -177,6 +187,22 @@ impl SkillRegistry {
             .map_err(NotEdited::Locked)?;
         #[cfg(test)]
         reached(Point::AfterLock);
+        // A link to a missing file, or a file that cannot be stat'ed, is refused rather than read as
+        // an empty registry and replaced (`load` reads an absent path as empty).
+        let unreadable = |why: String| {
+            NotEdited::Unreadable(Error::Config(format!("'{}' {why}", path.display())))
+        };
+        match std::fs::symlink_metadata(&locked) {
+            Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(&locked).is_err() => {
+                return Err(unreadable(
+                    "is a link to a file that cannot be read".to_owned(),
+                ));
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(unreadable(format!("cannot be read: {e}")));
+            }
+            _ => {}
+        }
         let mut registry = Self::load(&locked).map_err(NotEdited::Unreadable)?;
         match edit(&mut registry) {
             Edit::Save(value) => {
