@@ -247,7 +247,9 @@ fn describe(expr: &syn::Expr) -> String {
     }
 }
 
-/// The form a code expression is written in. A cast or parentheses are read through.
+/// The form a code expression is written in. Parentheses are read through; a cast keeps a
+/// forwarded or mapped code's form, but a number under a cast is OTHER, since the cast can change
+/// the value sent.
 fn form_of(expr: &syn::Expr) -> Form {
     match expr {
         syn::Expr::Lit(syn::ExprLit {
@@ -280,7 +282,10 @@ fn form_of(expr: &syn::Expr) -> Form {
         }
         syn::Expr::Paren(p) => form_of(&p.expr),
         syn::Expr::Group(g) => form_of(&g.expr),
-        syn::Expr::Cast(c) => form_of(&c.expr),
+        syn::Expr::Cast(c) => match form_of(&c.expr) {
+            form @ (Form::Bare { .. } | Form::Mapped) => form,
+            _ => other(expr),
+        },
         _ => other(expr),
     }
 }
@@ -382,11 +387,32 @@ fn opaque(desc: String) -> Form {
     })
 }
 
-/// The form of the tokens after a `"code":` key in a macro body, up to the next comma.
+/// The form of the value after a `"code":` key in a macro body: the shortest run of tokens up
+/// to a comma that parses as one expression, so a comma inside `<..>` does not end it; OTHER
+/// when no such run parses.
 fn key_form(value: &[TokenTree]) -> Form {
-    let text: TokenStream = value.iter().cloned().collect();
-    syn::parse2::<syn::Expr>(text.clone())
-        .map_or_else(|_| opaque(text.to_string()), |e| form_of(&e))
+    let commas = value
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
+        .map(|(i, _)| i);
+    for end in commas.chain([value.len()]) {
+        let text: TokenStream = value[..end].iter().cloned().collect();
+        if let Ok(expr) = syn::parse2::<syn::Expr>(text) {
+            return form_of(&expr);
+        }
+    }
+    let first: TokenStream = value
+        .iter()
+        .take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
+        .cloned()
+        .collect();
+    opaque(first.to_string())
+}
+
+/// Whether a literal token is the string `code`, written plain or raw (`r#"code"#`).
+fn is_code_key(lit: &proc_macro2::Literal) -> bool {
+    syn::parse_str::<syn::LitStr>(&lit.to_string()).is_ok_and(|s| s.value() == "code")
 }
 
 /// Every `"code": <value>` pair in `tokens`, nested groups included, and every `"code":` key
@@ -396,19 +422,15 @@ fn keys_in(tokens: TokenStream, out: &mut Vec<(usize, Form)>) {
     for (at, tree) in trees.iter().enumerate() {
         match tree {
             TokenTree::Group(group) => keys_in(group.stream(), out),
-            TokenTree::Literal(lit) if lit.to_string() == "\"code\"" => {
+            TokenTree::Literal(lit) if is_code_key(lit) => {
                 let Some(TokenTree::Punct(colon)) = trees.get(at + 1) else {
                     continue;
                 };
                 if colon.as_char() != ':' {
                     continue;
                 }
-                let value: Vec<TokenTree> = trees[at + 2..]
-                    .iter()
-                    .take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
-                    .cloned()
-                    .collect();
-                out.push((line(lit.span()), key_form(&value)));
+                let value = &trees[at + 2..];
+                out.push((line(lit.span()), key_form(value)));
             }
             TokenTree::Literal(lit) => {
                 if let Ok(text) = syn::parse_str::<syn::LitStr>(&lit.to_string()) {
@@ -435,15 +457,18 @@ fn text_keys(text: &str) -> Vec<Form> {
                 .char_indices()
                 .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
                 .map_or(rest.len(), |(i, _)| i);
-            Some(rest[..end].parse::<i64>().map_or_else(
-                |_| {
-                    opaque(format!(
-                        "text {}",
-                        rest.chars().take(12).collect::<String>()
-                    ))
-                },
-                Form::Literal,
-            ))
+            // A number is whole only where the JSON value ends (`"code":-32{suffix}` is no number).
+            let whole = rest[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | '}' | ']'));
+            Some(match rest[..end].parse::<i64>() {
+                Ok(n) if whole => Form::Literal(n),
+                _ => opaque(format!(
+                    "text {}",
+                    rest.chars().take(12).collect::<String>()
+                )),
+            })
         })
         .collect()
 }

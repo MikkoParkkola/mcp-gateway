@@ -151,14 +151,16 @@ fn judged_text(judged: &Judged) -> String {
 /// function with that parameter is OTHER. A struct literal is a site only when its type has an
 /// integer `code` field: a `code` of another type (a `String`, an enum) is no wire code (INV.1).
 /// The type is matched by its last name, so a same-named type with an integer `code` elsewhere
-/// still makes it a site.
+/// still makes it a site. A `Self { code }` literal is always kept: the walk does not know the
+/// impl it is in, so it cannot tell, and fails closed.
 fn all_sites(inv: &Inventory) -> Vec<(Option<String>, Site)> {
     let mut sites: Vec<(Option<String>, Site)> = inv
         .sites
         .iter()
         .filter_map(|s| {
             let def = owning_def(inv, s);
-            (def.is_some() || !s.what.starts_with("literal ")).then(|| (def, s.clone()))
+            let literal = s.what.starts_with("literal ");
+            (def.is_some() || !literal || s.what == "literal Self").then(|| (def, s.clone()))
         })
         .collect();
     for call in &inv.calls {
@@ -250,19 +252,23 @@ fn reviewed(
         let cols: Vec<&str> = row.split('\t').collect();
         match cols.as_slice() {
             ["definition", file, owner, name, kind, class, _reason] => {
-                definitions.insert(
-                    format!("{file}\t{owner}\t{name}\t{kind}"),
-                    (*class).to_owned(),
-                );
+                let key = format!("{file}\t{owner}\t{name}\t{kind}");
+                if definitions
+                    .insert(key.clone(), (*class).to_owned())
+                    .is_some()
+                {
+                    malformed.push(format!("duplicate definition row: {key}"));
+                }
             }
             ["site", file, func, what, kind, detail, _reason] => {
-                sites.insert(
-                    format!("{file}\t{func}\t{what}"),
-                    SiteRow {
-                        kind: (*kind).to_owned(),
-                        detail: (*detail).to_owned(),
-                    },
-                );
+                let key = format!("{file}\t{func}\t{what}");
+                let row = SiteRow {
+                    kind: (*kind).to_owned(),
+                    detail: (*detail).to_owned(),
+                };
+                if sites.insert(key.clone(), row).is_some() {
+                    malformed.push(format!("duplicate site row: {key}"));
+                }
             }
             _ => malformed.push(format!("malformed row: {row}")),
         }
@@ -354,7 +360,15 @@ fn other_fails(
             }
             for text in numbers {
                 let value = text.parse::<i64>().ok().or_else(|| value_of(inv, text, 4));
-                wrong.extend(number_fails(value, &format!("row number {text}"), table));
+                // A row number must read as a number with or without a table.
+                if value.is_none() {
+                    wrong.push(format!(
+                        "row number {text} is neither an integer nor a constant the inventory reads"
+                    ));
+                }
+                wrong.extend(
+                    value.and_then(|_| number_fails(value, &format!("row number {text}"), table)),
+                );
             }
         }
         other => wrong.push(format!("a site row of no class: {other}")),
@@ -380,9 +394,12 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
     let (classes, site_rows, mut wrong) = reviewed(rows);
     let mut out = String::new();
     let mut unclassed = 0;
+    let mut seen_defs = BTreeSet::new();
+    let mut seen_sites = BTreeSet::new();
     let _ = writeln!(out, "== definitions ({})", inv.definitions.len());
     for def in &inv.definitions {
         let key = def_key(def);
+        seen_defs.insert(key.clone());
         let class = classes.get(&key).map_or("NO ROW", String::as_str);
         if class == "NO ROW" {
             unclassed += 1;
@@ -413,6 +430,7 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
                 }
             }
             Judged::Other { rest, copy_of } => {
+                seen_sites.insert(key.clone());
                 let row = site_rows.get(&key);
                 if row.is_none() {
                     needs_row += 1;
@@ -438,6 +456,13 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
             judged_text(&judged),
             site.line
         );
+    }
+    // A row that matches nothing is stale (its site or definition moved or went away).
+    for key in classes.keys().filter(|k| !seen_defs.contains(*k)) {
+        wrong.push(format!("a definition row matches no definition: {key}"));
+    }
+    for key in site_rows.keys().filter(|k| !seen_sites.contains(*k)) {
+        wrong.push(format!("a site row matches no OTHER site: {key}"));
     }
     let _ = writeln!(out, "== OTHER sites with no row, by definition or kind");
     for (key, n) in &per_def {

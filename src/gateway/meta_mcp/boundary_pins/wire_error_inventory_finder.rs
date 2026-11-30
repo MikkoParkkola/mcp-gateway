@@ -143,7 +143,7 @@ impl Inventory {
 }
 
 /// What a bare `code` names: the nearest binding of that name in scope.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Origin {
     /// The function's own integer parameter `code`.
     Param,
@@ -286,10 +286,50 @@ fn binding_in(pat: &syn::Pat, reach: Reach<'_>) -> Option<Origin> {
         syn::Pat::Reference(r) => binding_in(&r.pat, reach),
         syn::Pat::Paren(p) => binding_in(&p.pat, reach),
         syn::Pat::Type(t) => binding_in(&t.pat, reach),
-        syn::Pat::Or(o) => o.cases.iter().find_map(|case| binding_in(case, reach)),
+        // Every alternative must bind `code` the same way: one alternative cannot lend its
+        // origin to another.
+        syn::Pat::Or(o) => {
+            let mut origins = o.cases.iter().filter_map(|case| binding_in(case, reach));
+            let first = origins.next()?;
+            Some(if origins.all(|other| other == first) {
+                first
+            } else {
+                Origin::Elsewhere("or-pattern alternatives of different origins".to_owned())
+            })
+        }
         syn::Pat::Slice(s) => s.elems.iter().find_map(|e| binding_in(e, Reach::Nested)),
         _ => None,
     }
+}
+
+/// Whether an assignment's left side is a field named `code` or `*code`.
+fn assigns_code(left: &syn::Expr) -> bool {
+    match left {
+        syn::Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "code"),
+        syn::Expr::Unary(u) => {
+            matches!(u.op, syn::UnOp::Deref(_))
+                && matches!(u.expr.as_ref(), syn::Expr::Path(p) if p.path.is_ident("code"))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `op` assigns as it computes (`+=`, `-=`, `|=`, ...).
+fn is_compound_assign(op: &syn::BinOp) -> bool {
+    use syn::BinOp as B;
+    matches!(
+        op,
+        B::AddAssign(_)
+            | B::SubAssign(_)
+            | B::MulAssign(_)
+            | B::DivAssign(_)
+            | B::RemAssign(_)
+            | B::BitXorAssign(_)
+            | B::BitAndAssign(_)
+            | B::BitOrAssign(_)
+            | B::ShlAssign(_)
+            | B::ShrAssign(_)
+    )
 }
 
 /// One function body's bindings of `code`, scope by scope: every bare `code` it reads is
@@ -618,21 +658,15 @@ impl Sink for Inventory {
                 }
             }
             syn::Expr::Assign(assign) => {
-                let to_code = match assign.left.as_ref() {
-                    syn::Expr::Field(f) => {
-                        matches!(&f.member, syn::Member::Named(n) if n == "code")
-                    }
-                    syn::Expr::Unary(u) => {
-                        matches!(u.op, syn::UnOp::Deref(_))
-                            && matches!(u.expr.as_ref(), syn::Expr::Path(p) if p.path.is_ident("code"))
-                    }
-                    _ => false,
-                };
-                if to_code {
+                if assigns_code(&assign.left) {
                     for form in forms_of(&assign.right) {
                         self.site(at, line(assign.span()), "assign".to_owned(), form);
                     }
                 }
+            }
+            // A compound assignment (`x.code += 1`) changes the code by an amount: OTHER, read whole.
+            syn::Expr::Binary(b) if is_compound_assign(&b.op) && assigns_code(&b.left) => {
+                self.site(at, line(b.span()), "assign".to_owned(), other(expr));
             }
             syn::Expr::Macro(mac) => {
                 let mut keys = Vec::new();
