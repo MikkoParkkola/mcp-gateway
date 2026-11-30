@@ -285,16 +285,19 @@ pub(crate) enum Point {
     BeforeSave,
 }
 
+/// A row's observer of the hold.
+#[cfg(test)]
+pub(crate) type Observer = Box<dyn FnMut(Point)>;
+
 #[cfg(test)]
 thread_local! {
     /// The observer a row installed on this thread.
-    static OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut(Point)>>> =
-        const { std::cell::RefCell::new(None) };
+    static OBSERVER: std::cell::RefCell<Option<Observer>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Install `observer` for this thread's calls of `edit_locked`; `None` removes it (rows only).
 #[cfg(test)]
-pub(crate) fn observe(observer: Option<Box<dyn FnMut(Point)>>) {
+pub(crate) fn observe(observer: Option<Observer>) {
     OBSERVER.with(|slot| *slot.borrow_mut() = observer);
 }
 
