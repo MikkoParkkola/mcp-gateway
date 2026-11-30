@@ -10,6 +10,7 @@
 //! are unchanged. The script also lists the web UI's asset files for the shell ([`ui_assets`]); nothing else
 //! happens here.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// The extensions the web UI serves; any other file in its folder (index.html, licence texts) is not an asset.
@@ -63,9 +64,11 @@ fn ui_assets() {
     for parts in &found {
         let rel = parts.join("/");
         let name = &parts[parts.len() - 1];
-        list.push_str(&format!(
-            "    ({name:?}, {rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/gateway/ui/shell/\", {rel:?}))),\n"
-        ));
+        writeln!(
+            list,
+            "    ({name:?}, {rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/gateway/ui/shell/\", {rel:?}))),"
+        )
+        .expect("write to a String");
     }
     list.push_str("]\n");
     let out = std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");
@@ -79,10 +82,9 @@ fn walk(dir: &Path, prefix: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
     };
     for entry in entries {
         let entry = entry.expect("read an asset folder entry");
-        let name = entry
-            .file_name()
-            .into_string()
-            .unwrap_or_else(|raw| panic!("asset file name is not UTF-8: {raw:?}"));
+        let name = entry.file_name().into_string().unwrap_or_else(|raw| {
+            panic!("asset file name is not UTF-8: {}", raw.to_string_lossy())
+        });
         prefix.push(name);
         if entry.file_type().expect("an asset entry's type").is_dir() {
             walk(&entry.path(), prefix, found);

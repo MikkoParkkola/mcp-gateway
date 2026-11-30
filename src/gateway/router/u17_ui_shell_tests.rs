@@ -195,8 +195,10 @@ fn shell_asset_bytes(name: &str) -> &'static [u8] {
     crate::gateway::ui::shell_assets()
         .iter()
         .find(|(served, _)| *served == name)
-        .map(|(_, bytes)| *bytes)
-        .unwrap_or_else(|| panic!("{name} is not a served asset"))
+        .map_or_else(
+            || panic!("{name} is not a served asset"),
+            |(_, bytes)| *bytes,
+        )
 }
 
 /// The source file a served asset is built from: its plain name (the 12-hex label removed), under shell/ or
@@ -245,7 +247,9 @@ async fn t3_a_hashed_asset_is_served_immutable() {
         assert_eq!(reply.body, shell_asset_bytes(&name), "{name}");
         // Independently of the built set: the body is its source file, with every reference given its served
         // name (a font, which references nothing, is the file byte for byte).
-        let text = name.ends_with(".css") || name.ends_with(".js");
+        let text = std::path::Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("css") || ext.eq_ignore_ascii_case("js"));
         let body = if text {
             with_plain_names(&reply.body)
         } else {

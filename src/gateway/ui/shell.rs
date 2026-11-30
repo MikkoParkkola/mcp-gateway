@@ -152,13 +152,6 @@ struct ServedAsset {
 pub(super) struct ServedSet {
     assets: Vec<ServedAsset>,
     document: String,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the document carries the manifest; the rows read it as a list"
-        )
-    )]
     manifest: Vec<(String, String, String)>,
 }
 
