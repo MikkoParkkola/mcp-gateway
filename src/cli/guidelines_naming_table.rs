@@ -78,9 +78,19 @@ const RULED: &[Ruled] = &[
         signature: sig_format,
     },
     Ruled {
+        long: "--gateway",
+        meaning: "The gateway to send to, as a base URL",
+        signature: sig_gateway,
+    },
+    Ruled {
         long: "--grant-id",
         meaning: "The grant id",
         signature: sig_grant_id,
+    },
+    Ruled {
+        long: "--json",
+        meaning: "Print one JSON document on stdout",
+        signature: sig_json,
     },
     Ruled {
         long: "--kind",
@@ -229,42 +239,6 @@ const EXCEPTIONS: &[Exception] = &[
         meaning: "Emit operator-facing DLP/firewall regex rules for network-layer MCP detection instead of running the normal health checks",
         ticket: "ruled 2026-11-19: different meaning, kept; MIK-9822.FLAG.1",
     },
-    Exception {
-        long: "--url",
-        leaf: "stats",
-        meaning: "Base URL of the running gateway (without /mcp suffix)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
-    Exception {
-        long: "--url",
-        leaf: "dashboard-link",
-        meaning: "Gateway base URL (default as for `stats`)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
-    Exception {
-        long: "--url",
-        leaf: "events dead-letters",
-        meaning: "Gateway base URL (default as for `dashboard-link`)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
-    Exception {
-        long: "--url",
-        leaf: "api",
-        meaning: "Gateway base URL (default as for `dashboard-link`)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
-    Exception {
-        long: "--url",
-        leaf: "add",
-        meaning: "HTTP URL for the server (streamable HTTP / SSE transport)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
-    Exception {
-        long: "--url",
-        leaf: "audit lookup-email",
-        meaning: "Gateway base URL (default as for `dashboard-link`)",
-        ticket: "MIK-9683.CLIUX.24 (one --gateway flag)",
-    },
 ];
 const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--ca-cert", "dashboard-link", None),
@@ -339,8 +313,27 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--format", "tool list", Some("table")),
     ("--format", "tool inspect", Some("table")),
     ("--format", "doctor", Some("table")),
+    ("--gateway", "stats", None),
+    ("--gateway", "dashboard-link", None),
+    ("--gateway", "events dead-letters", None),
+    ("--gateway", "api", None),
+    ("--gateway", "audit lookup-email", None),
     ("--grant-id", "identity grants grant", None),
     ("--grant-id", "identity grants revoke", None),
+    ("--json", "cap validate", Some("false")),
+    ("--json", "cap list", Some("false")),
+    ("--json", "cap test", Some("false")),
+    ("--json", "cap search", Some("false")),
+    ("--json", "cap registry-list", Some("false")),
+    ("--json", "provenance verify", Some("false")),
+    ("--json", "hash-key", Some("false")),
+    ("--json", "stats", Some("false")),
+    ("--json", "dashboard-link", Some("false")),
+    ("--json", "skills list", Some("false")),
+    ("--json", "skills search", Some("false")),
+    ("--json", "skills show", Some("false")),
+    ("--json", "get", Some("false")),
+    ("--json", "audit verify", Some("false")),
     ("--kind", "import preview", None),
     ("--kind", "import apply", None),
     ("--path", "audit verify", None),
@@ -513,6 +506,18 @@ fn sig_format() -> Signature {
     }
 }
 
+fn sig_gateway() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("URL".into()),
+        repeated: false,
+        required: false,
+        env: Some("MCP_GATEWAY_URL".into()),
+        possible: vec![],
+    }
+}
+
 fn sig_grant_id() -> Signature {
     Signature {
         short: None,
@@ -520,6 +525,18 @@ fn sig_grant_id() -> Signature {
         value_name: Some("GRANT_ID".into()),
         repeated: false,
         required: true,
+        env: None,
+        possible: vec![],
+    }
+}
+
+fn sig_json() -> Signature {
+    Signature {
+        short: None,
+        takes_value: false,
+        value_name: Some("JSON".into()),
+        repeated: false,
+        required: false,
         env: None,
         possible: vec![],
     }

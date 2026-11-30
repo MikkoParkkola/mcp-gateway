@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// N1 (MIK-9681.CLIUX.19): one meaning per flag name across the tree. On failure it also prints what it observed for
+/// N1: one meaning per flag name across the visible leaves, against the ruled table and its dated exceptions. On failure it also prints what it observed for
 /// every shared flag, so a reviewer can read the table against the tree.
 #[test]
 fn a_flag_name_means_one_thing_on_every_leaf() {
@@ -64,7 +64,7 @@ fn plain_value() -> Signature {
     }
 }
 
-/// N2-N4: the checker names each fault on a synthetic tree, one fault per case; a clean tree gives nothing.
+/// N2-N7: the checker names each fault on a synthetic tree, one fault per case; a clean tree gives nothing.
 #[test]
 fn the_flag_checker_names_each_fault() {
     let ruled = [Ruled {
@@ -133,6 +133,36 @@ fn the_flag_checker_names_each_fault() {
         ),
         [r#"-q: one short letter for {"--one", "--two"}"#.to_owned()]
     );
+    let except = |leaf: &'static str, ticket: &'static str| Exception {
+        long: "--x",
+        leaf,
+        meaning: "The x.",
+        ticket,
+    };
+    let tree = synthetic(vec![arg("X")], vec![arg("X")]);
+    // N6: an exception for a leaf the tree no longer shows
+    assert_eq!(
+        flag_problems(
+            &tree,
+            &ruled,
+            &[except("c", "ruled 2026-11-19: kept")],
+            &defaults
+        ),
+        ["--x on `c`: an exception the tree no longer shows".to_owned()]
+    );
+    // N7: an exception that names neither a ruling date nor a ticket
+    assert_eq!(
+        flag_problems(&tree, &ruled, &[except("b", "kept")], &defaults),
+        ["--x on `b`: an exception names no ruling date and no ticket".to_owned()]
+    );
+    // N7b: a ruling date alone, or a ticket alone, is enough
+    for ticket in ["ruled 2026-11-19: kept", "ends with ABC-12"] {
+        assert_eq!(
+            flag_problems(&tree, &ruled, &[except("b", ticket)], &defaults),
+            Vec::<String>::new(),
+            "{ticket}"
+        );
+    }
 }
 
 /// N5 (MIK-9681.CLIUX.19): tls `--out` becomes `--output`; `--out`, `--out=` and `-o` still parse to the same directory,

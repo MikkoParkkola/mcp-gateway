@@ -96,7 +96,8 @@ struct Exception {
 
 /// N1's checker: for every flag on two or more leaves, a ruled entry (or an exception for that leaf), the same
 /// signature on every leaf, the ruled meaning as each leaf's help first line, and the leaf's literal default. A short
-/// letter reused for two long names is a finding. Findings name the flag, the leaf, the field and both values.
+/// letter reused for two long names is a finding, and so is an exception that names no ruling date and no ticket, or
+/// that the tree no longer shows. Findings name the flag, the leaf, the field and both values.
 fn flag_problems(
     observed: &[(String, String, Signature, String, Option<String>)],
     ruled: &[Ruled],
@@ -121,19 +122,25 @@ fn flag_problems(
             problems.push(format!("-{c}: one short letter for {longs:?}"));
         }
     }
+    for e in exceptions {
+        if !names_ruling_or_ticket(e.ticket) {
+            problems.push(format!(
+                "{} on `{}`: an exception names no ruling date and no ticket",
+                e.long, e.leaf
+            ));
+        }
+        if !observed.iter().any(|r| r.0 == e.long && r.1 == e.leaf) {
+            problems.push(format!(
+                "{} on `{}`: an exception the tree no longer shows",
+                e.long, e.leaf
+            ));
+        }
+    }
     for (flag, rows) in &by_flag {
         let exception_leaves: Vec<&Exception> =
             exceptions.iter().filter(|e| e.long == *flag).collect();
         if rows.len() < 2 && exception_leaves.is_empty() {
             continue;
-        }
-        for e in &exception_leaves {
-            if e.ticket.is_empty() {
-                problems.push(format!(
-                    "{flag} on `{}`: an exception names no ticket",
-                    e.leaf
-                ));
-            }
         }
         let rule = ruled.iter().find(|r| r.long == *flag);
         let leaves: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
@@ -175,4 +182,33 @@ fn flag_problems(
         }
     }
     problems
+}
+
+/// Whether an exception's note names its ruling date (`ruled ` then a date like 2026-11-19) or the ticket that ends
+/// it (a key of capitals, a dash and a number, e.g. `ABC-12`).
+fn names_ruling_or_ticket(note: &str) -> bool {
+    let dated = note.match_indices("ruled ").any(|(i, m)| {
+        note.as_bytes()
+            .get(i + m.len()..i + m.len() + 10)
+            .is_some_and(|d| {
+                d.iter().enumerate().all(|(k, b)| {
+                    if k == 4 || k == 7 {
+                        *b == b'-'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
+            })
+    });
+    let ticket = note
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|w| {
+            w.split_once('-').is_some_and(|(key, n)| {
+                !key.is_empty()
+                    && key.bytes().all(|b| b.is_ascii_uppercase())
+                    && !n.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            })
+        });
+    dated || ticket
 }
