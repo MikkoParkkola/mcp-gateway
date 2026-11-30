@@ -169,6 +169,29 @@ fn api_key(
     })
 }
 
+/// The events caller of one request. The dispatch computes `principal` and
+/// `visible_backends` from its own state and hands them in with the rest;
+/// only the two fields that come from `client` are derived here: `admin`
+/// and the request's previous-secret match.
+pub(super) fn caller(
+    client: Option<&crate::gateway::auth::AuthenticatedClient>,
+    principal: Option<String>,
+    identity: Option<crate::key_server::oidc::VerifiedIdentity>,
+    read_key: Option<String>,
+    credential: crate::events::Credential,
+    visible_backends: std::collections::HashSet<String>,
+) -> Caller {
+    Caller {
+        principal,
+        identity,
+        read_key,
+        credential,
+        visible_backends,
+        admin: crate::gateway::auth::is_gateway_admin(client),
+        previous_secret: client.is_some_and(|c| c.previous_secret),
+    }
+}
+
 /// Answer one `events/*` request.
 pub(super) async fn answer(
     hub: &std::sync::Arc<EventsHub>,
@@ -317,5 +340,54 @@ mod tests {
             None
         );
         assert_eq!(api_key(None, None), None);
+    }
+
+    /// W3f (ROTATE.2, erratum 1): the events caller copies the client's
+    /// previous-secret match, and every value the dispatch hands in arrives
+    /// in its own field unchanged. The client is an admin, so a caller
+    /// filled from nothing fails the `admin` assertion.
+    #[test]
+    fn w3f_the_events_caller_copies_the_clients_flag() {
+        let identity = crate::key_server::oidc::VerifiedIdentity::checked(
+            "https://idp.w3f.test".to_owned(),
+            "w3f-subject".to_owned(),
+            String::new(),
+            None,
+            Vec::new(),
+        )
+        .expect("an identity");
+        let credential = crate::events::Credential {
+            kind: CredentialKind::ApiKey,
+            principal: "w3f-credential".to_owned(),
+            api_key: None,
+            expires_at: None,
+            binding: None,
+        };
+        let visible: std::collections::HashSet<String> = ["w3f-backend".to_owned()].into();
+        for flag in [true, false] {
+            // The helper returns a non-admin; the row makes it one. Its
+            // backends stay unscoped: `admin` is `is_gateway_admin`, which a
+            // backend-scoped admin does not satisfy, so narrowing them would
+            // turn the admin assertion false for the wrong reason.
+            let mut admin = client(CredentialKind::ApiKey, true);
+            admin.admin = true;
+            admin.previous_secret = flag;
+            let made = caller(
+                Some(&admin),
+                Some("w3f-principal".to_owned()),
+                Some(identity.clone()),
+                Some("w3f-read-key".to_owned()),
+                credential.clone(),
+                visible.clone(),
+            );
+            assert_eq!(made.previous_secret, flag, "the flag is the client's");
+            assert!(made.admin, "the caller was filled from that client");
+            assert_eq!(made.principal.as_deref(), Some("w3f-principal"));
+            let subject = made.identity.as_ref().map(|i| i.subject().to_owned());
+            assert_eq!(subject.as_deref(), Some("w3f-subject"));
+            assert_eq!(made.read_key.as_deref(), Some("w3f-read-key"));
+            assert!(made.credential == credential, "the credential is unchanged");
+            assert_eq!(made.visible_backends, visible);
+        }
     }
 }
