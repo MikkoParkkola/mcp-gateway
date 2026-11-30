@@ -285,6 +285,29 @@ fn k6_a_re_pointed_folder_does_not_move_the_write() {
     );
 }
 
+/// A registry path that names no file (`--registry .`, a path ending in `..`) is refused before
+/// anything is created or locked; it is never read as `skills.json` in some folder.
+#[test]
+fn a_path_naming_no_file_is_refused() {
+    let (_dir, folder) = folder();
+    let mut ran = false;
+    let result = SkillRegistry::edit_locked(&folder.join(".."), Instant::now(), |_| {
+        ran = true;
+        Edit::Save(())
+    });
+    assert!(
+        matches!(result, Err(NotEdited::Unsaved(_))),
+        "refused: {result:?}"
+    );
+    assert!(!ran, "the edit never ran");
+    // `X/..` has `X` as its parent folder: that is where a fallback name would have written.
+    assert!(!sidecar(&folder).exists(), "no lock file was made");
+    assert!(
+        !folder.join("skills.json").exists(),
+        "no registry was written"
+    );
+}
+
 /// K7: a sidecar that cannot be taken (a folder has its name) refuses the write; the edit never runs.
 #[test]
 fn k7_a_sidecar_that_cannot_be_taken_refuses_the_write() {
