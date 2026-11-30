@@ -516,6 +516,7 @@ async function statusTab(body, ctx) {
     countNote.textContent = finished ? ''
       : data.stopped === 'window_passed' ? COUNT_NOTE_WINDOW_PASSED : `${COUNT_NOTE_CAP} ${COUNT_HINT_NARROW}`;
     countNote.hidden = finished;
+    countNote.style.opacity = '0.15';
   }
 
   /** Read the counts for the filters and the page-1 window commit just asked for. */
