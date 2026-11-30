@@ -8,7 +8,7 @@ use super::delete_tests::{LockHold, Rig, delete_now, fault_rig, hold_vault, refu
 use super::tests::{index_bytes, rig as bare_dir};
 use super::{DeleteRefused, Deleted};
 use crate::secret_store::index::{Index, sync_seam};
-use crate::secret_store::inflight::{Probed, lock_path, probe_all};
+use crate::secret_store::inflight::lock_path;
 use crate::secret_store::{SecretStore, StoreError, StoreKind, Vault, fresh_name, unused_entries};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -776,74 +776,7 @@ fn l16_in_flight_lock_released_when_its_holder_is_killed() {
     );
 }
 
-/// Probes `rig`'s marks directly, so a row can read each outcome.
-fn probe_rig(rig: &Rig) -> Vec<Probed> {
-    probe_all(
-        &Index::at(rig.dir.path()),
-        &[&rig.store as &dyn SecretStore],
-    )
-    .into_iter()
-    .map(|(_, _, outcome)| outcome)
-    .collect()
-}
-
-#[test]
-fn l18_settle_retires_only_after_absence_is_durable() {
-    const ROW: &str = "L18 settle_retires_only_after_absence_is_durable";
-    let (rig, _) = marked_rig();
-    rig.store.delete(&rig.name).expect("the late delete lands");
-    let (dir, name) = (rig.dir.path().to_path_buf(), rig.name.clone());
-    let removed_at_settle = Arc::new(Mutex::new(None));
-    let seen = Arc::clone(&removed_at_settle);
-    rig.store.on_settle(move || {
-        *seen.lock().expect("seen") = Some(removed_after_mark(&dir, &name));
-    });
-    let outcomes = probe_rig(&rig);
-    assert_eq!(
-        *removed_at_settle.lock().expect("seen"),
-        Some(false),
-        "{ROW}: the store was not asked to settle the absence before the removal line"
-    );
-    assert_eq!(outcomes, [Probed::Retired], "{ROW}: {outcomes:?}");
-    assert!(
-        removed_after_mark(rig.dir.path(), &rig.name),
-        "{ROW}: no removal line:\n{}",
-        index_text(rig.dir.path())
-    );
-}
-
-#[test]
-fn l18b_a_failed_settle_keeps_the_mark() {
-    const ROW: &str = "L18b a_failed_settle_keeps_the_mark";
-    let (rig, _) = marked_rig();
-    rig.store.delete(&rig.name).expect("the late delete lands");
-    let before = index_bytes(rig.dir.path());
-    rig.store
-        .set_settle(StoreError::Failed("injected settle failure".to_owned()));
-    let outcomes = probe_rig(&rig);
-    assert!(rig.store.saw("settle "), "{ROW}: settle was not asked");
-    assert!(
-        matches!(outcomes.as_slice(), [Probed::Kept { class: Some(why) }] if why.contains("injected settle failure")),
-        "{ROW}: {outcomes:?}"
-    );
-    assert_eq!(
-        index_bytes(rig.dir.path()),
-        before,
-        "{ROW}: a line was written"
-    );
-    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
-}
-
-#[cfg(unix)]
-#[test]
-fn l18c_files_settle_absent_syncs_its_folder() {
-    const ROW: &str = "L18c files_settle_absent_syncs_its_folder";
-    let (dir, _vault) = bare_dir();
-    let store = crate::secret_store::FilesStore::new(dir.path());
-    let _ = std::fs::remove_dir_all(store.entries_dir());
-    let got = store.settle_absent(&fresh_name("settle", 18, 0xc));
-    assert!(
-        got.is_err(),
-        "{ROW}: settling with no secrets folder answered {got:?}, so the folder was never synced"
-    );
-}
+// The erratum-5 rows sit in their own file, which keeps this one under the
+// file-size ceiling; as a child module they share this file's helpers.
+#[path = "unused_settle_tests.rs"]
+mod settle_tests;
