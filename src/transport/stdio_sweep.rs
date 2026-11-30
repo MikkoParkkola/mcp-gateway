@@ -566,15 +566,10 @@ impl Sweep {
                 Err(_) => {}
             }
             if entry.is_some_and(|f| f.ours) {
-                match table.signal(who, Sig::Cont, held) {
-                    Ok(_) => report.continued.push(who),
-                    // By pid, the pid changed hands after the last look: the
-                    // stop may sit on its new holder, so that one is rescued.
-                    Err(SignalError::Mismatch) if !held => {
-                        rescue_stray(table, who, report);
-                        continue;
-                    }
-                    Err(_) => report.stuck_stopped += 1,
+                if table.signal(who, Sig::Cont, held).is_ok() {
+                    report.continued.push(who);
+                } else {
+                    report.stuck_stopped += 1;
                 }
             }
             match table.state(who) {
