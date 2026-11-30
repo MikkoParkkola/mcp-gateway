@@ -167,7 +167,7 @@ pub(crate) enum Command {
     /// Fetch live statistics from a running gateway instance
     #[command(
         about = "Show observed invocation counts and cache behavior",
-        after_help = "Examples:\n  mcp-gateway stats --url https://gw.example.com\n"
+        after_help = "Examples:\n  mcp-gateway stats --gateway https://gw.example.com\n"
     )]
     Stats {
         /// Where to send the request; without a flag or `MCP_GATEWAY_URL`, the

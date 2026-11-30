@@ -9,8 +9,8 @@
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
-#[path = "../src/test_skip.rs"]
-mod test_skip;
+#[path = "common/required.rs"]
+mod required;
 
 use std::path::Path;
 use std::process::Command;
@@ -133,7 +133,7 @@ fn sorted(items: &[&str]) -> Vec<String> {
 #[test]
 fn completions_bind_values_to_their_argument() {
     if let Some(requirement) = missing_shell() {
-        test_skip::skip_or_fail(&requirement);
+        required::skip_or_fail(&requirement);
         return;
     }
     let home = tempfile::tempdir().expect("home");
@@ -292,7 +292,7 @@ fn completions_bind_values_to_their_argument() {
 #[test]
 fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {
     if let Some(requirement) = missing_shell() {
-        test_skip::skip_or_fail(&requirement);
+        required::skip_or_fail(&requirement);
         return;
     }
     let home = tempfile::tempdir().expect("home");
@@ -359,7 +359,7 @@ fn hostile_input_stays_inert() {
     const HELP: &str =
         "say 'hi' $(touch canary) a\\'b ~x *y \u{2018}a\u{2019} \u{201a}b\u{201b} \\`";
     if let Some(requirement) = missing_shell() {
-        test_skip::skip_or_fail(&requirement);
+        required::skip_or_fail(&requirement);
         return;
     }
     let safe = ["good_cap", "café", "x.y-z", "_private", "9", "2fa_check"];
