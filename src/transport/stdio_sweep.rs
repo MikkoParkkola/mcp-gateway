@@ -673,7 +673,6 @@ pub(super) fn kill_one_member(
 /// holder of the pid when the Cont finds it changed hands.
 fn undo(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
     match table.signal(id, Sig::Cont, false) {
-        Err(SignalError::Mismatch) => lost(table, id),
         _ => NotKilled::Failed,
     }
 }
