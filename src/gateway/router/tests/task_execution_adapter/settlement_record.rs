@@ -235,6 +235,8 @@ struct Setup {
     envelope_extra: Value,
     /// The record key the gateway keys principals with (MIK-8697 T-eq).
     record_key: &'static str,
+    /// The keys the gateway starts with.
+    auth: crate::config::AuthConfig,
 }
 
 impl Setup {
@@ -245,6 +247,7 @@ impl Setup {
             refusing: false,
             envelope_extra: json!({}),
             record_key: crate::gateway::record_principal::TEST_RECORD_KEY,
+            auth: two_principal_auth(),
         }
     }
 }
@@ -260,7 +263,7 @@ struct Fixture {
 /// The suite's real state with an attributing firewall, a transparency log,
 /// the peer under [`BACKEND`] and the recovery adapter installed.
 async fn fixture(setup: Setup, path: Path) -> Fixture {
-    let (state, store) = fixture_state(&two_principal_auth()).await;
+    let (state, store) = fixture_state(&setup.auth).await;
     let backend = Arc::new(Backend::new(
         BACKEND,
         BackendConfig {
@@ -776,4 +779,50 @@ async fn t_eq_a_task_worker_and_a_live_call_name_one_principal() {
         seen.push(live);
     }
     std::assert_ne!(seen[0], seen[1], "the key decides the record form");
+}
+
+/// W3c (ROTATE.2w, the flag-route delta): a task created by a request on
+/// `key-a`'s old secret, inside the grace of a hand rotation, runs later in a
+/// worker, and every record that worker writes for it carries the flag. The
+/// twin, the same task created on the current secret, writes none. Each half
+/// first requires the worker to have written a record with a `who`.
+#[tokio::test]
+async fn w3c_a_tasks_worker_carries_its_creators_old_secret_flag() {
+    let mut rotated = two_principal_auth();
+    let entry = rotated
+        .api_keys
+        .iter_mut()
+        .find(|k| k.name == "key-a")
+        .expect("premise: the fixture holds key-a");
+    let old = entry.key_sha256.replace(crate::config::api_key_digest_spec(
+        b"w3c-key-a-rotated-secret-0123456789",
+    ));
+    entry.previous_key_sha256 = old;
+    entry.previous_expires_at = Some(
+        chrono::DateTime::parse_from_rfc3339("2099-01-01T00:00:00Z")
+            .expect("a date")
+            .into(),
+    );
+    for (auth, flagged) in [(rotated, true), (two_principal_auth(), false)] {
+        let mut setup = Setup::answering(Terminal::Completed(result_naming_cust9("")));
+        setup.auth = auth;
+        let fx = fixture(setup, Path::Worker).await;
+        let (id, _) = fx.settle(Path::Worker, |_| {}).await;
+        let records = fx.records();
+        let worker: Vec<&Value> = records
+            .iter()
+            .filter(|r| r["task_id"] == json!(id))
+            .collect();
+        std::assert!(
+            !worker.is_empty(),
+            "premise ({flagged}): the worker wrote a record"
+        );
+        for record in worker {
+            std::assert_eq!(
+                record["who"].get("previous_secret").is_some(),
+                flagged,
+                "old secret: {flagged}: {record}"
+            );
+        }
+    }
 }
