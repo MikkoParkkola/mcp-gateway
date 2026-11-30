@@ -16,6 +16,7 @@ use super::super::backends::secret_slot_tests::Panel;
 use super::super::settings_unused::{StoreQuery, delete_unused_entry, list_unused};
 use super::test_support::{BASE, Route, client, decode, secret};
 use crate::gateway::routes;
+use crate::gateway::test_helpers::write_owner_only;
 use crate::gateway::ui::guard::Guard;
 
 /// A name the files store could have made, which no row ever stored.
@@ -62,17 +63,17 @@ fn stored_fields(body: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// The single entry the files store beside `route`'s config has indexed.
-fn only_entry(route: &Route) -> String {
-    let index =
-        std::fs::read_to_string(route.dir.path().join("secrets-index.jsonl")).unwrap_or_default();
-    let names: Vec<String> = index
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|row| row["name"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(names.len(), 1, "one indexed entry: {index}");
-    names.into_iter().next().unwrap_or_default()
+/// An entry name the files store could have made: slug, time, 16 hex digits.
+const PLANTED: &str = "mcp-gateway.t1.1.0000000000000a17";
+
+/// Leaves [`PLANTED`] beside `route`'s config as the files store leaves an
+/// unused entry: a live line in its index and the entry's own file.
+fn plant_unused(route: &Route) {
+    let dir = route.dir.path();
+    std::fs::create_dir_all(dir.join("secrets")).expect("entries dir");
+    write_owner_only(dir.join("secrets").join(PLANTED), "planted").expect("entry file");
+    let line = json!({"name": PLANTED, "store": "files", "created_at": 1});
+    write_owner_only(dir.join("secrets-index.jsonl"), format!("{line}\n")).expect("index line");
 }
 
 async fn list(route: &Route) -> (StatusCode, Value) {
@@ -109,6 +110,7 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
     const ROW: &str = "ui_writes_on_a_files_config_skip_the_shared_home_lock";
     let panel = Panel::new().await;
     let route = Route::new(BASE).await;
+    plant_unused(&route);
     let shared = hold(&home_lock());
 
     let (status, body) = add_three(&panel).await;
@@ -121,8 +123,6 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 
     let (status, body) = route.save(json!([secret("own-lock-settings-7a90")])).await;
     assert_eq!(status, StatusCode::OK, "{ROW} settings save: {body}");
-    let entry = only_entry(&route);
-    route.write(BASE);
 
     let (status, body) = list(&route).await;
     assert_eq!(status, StatusCode::OK, "{ROW} list: {body}");
@@ -140,11 +140,11 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
                 .collect()
         })
         .unwrap_or_default();
-    assert_eq!(listed, [(entry.as_str(), "files")], "{ROW} list: {body}");
+    assert_eq!(listed, [(PLANTED, "files")], "{ROW} list: {body}");
     assert_eq!(body["errors"], json!([]), "{ROW} list errors: {body}");
 
-    let (status, body) = delete(&route, &entry, "files").await;
-    let file = route.dir.path().join("secrets").join(&entry);
+    let (status, body) = delete(&route, PLANTED, "files").await;
+    let file = route.dir.path().join("secrets").join(PLANTED);
     if cfg!(unix) {
         assert_eq!(status, StatusCode::OK, "{ROW} delete: {body}");
         assert!(!file.exists(), "{ROW} the deleted entry's file is gone");
@@ -361,7 +361,24 @@ fn every_ui_fixture_config_is_on_the_files_store() {
     const ROW: &str = "every_ui_fixture_config_is_on_the_files_store";
     const OWN: &str = "settings_vault_lock_tests.rs";
     // (file, why): fixture configs that may stay off the files store.
-    const LISTED: &[(&str, &str)] = &[];
+    const LISTED: &[(&str, &str)] = &[
+        (
+            "config_history_restore_tests.rs",
+            "no row here calls a route that opens a vault",
+        ),
+        (
+            "keys_create_refusal_tests.rs",
+            "no row here calls a route that opens a vault",
+        ),
+        (
+            "keys_file_tests.rs",
+            "no row here calls a route that opens a vault",
+        ),
+        (
+            "keys_first_key_tests.rs",
+            "no row here calls a route that opens a vault",
+        ),
+    ];
     let (mut judged, mut off) = (0, Vec::new());
     for (name, text) in ui_files(true) {
         if name == OWN {
