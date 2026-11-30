@@ -49,7 +49,6 @@ mod guidelines_tests;
 pub mod identity;
 pub mod invoke;
 // The man page renderer: used by the release example (through `#[path]`) and by its row, never by the binary.
-#[cfg(tp1)]
 #[cfg(test)]
 #[cfg(all(
     feature = "runtime-substrate",

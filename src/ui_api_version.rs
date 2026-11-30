@@ -18,7 +18,7 @@ pub(crate) use ui_api_version;
 #[cfg(feature = "webui")]
 pub(crate) const UI_API_VERSION: u32 = ui_api_version!();
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "ui_api_version_tests.rs"]
 mod tests;
