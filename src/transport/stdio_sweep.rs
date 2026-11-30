@@ -665,7 +665,7 @@ pub(super) fn kill_one_member(
         Err(SignalError::Mismatch) if ours => Err(lost(table, id)),
         Err(SignalError::Mismatch) => Err(NotKilled::Identity),
         Err(_) if ours => Err(undo(table, id)),
-        Err(_) => Err(NotKilled::Failed),
+        Err(_) => Err(undo(table, id)),
     }
 }
 
