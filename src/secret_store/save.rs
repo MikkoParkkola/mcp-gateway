@@ -26,9 +26,7 @@ pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// later than `deadline`.
 fn take_lock(lock_path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, StoreError> {
     lock_file_blocking(lock_path, "the secret vault", deadline).map_err(|e| match e {
-        NotLocked::Busy => StoreError::Failed(
-            "another save held the vault lock until the deadline; nothing was written".to_owned(),
-        ),
+        NotLocked::Busy => StoreError::Busy,
         NotLocked::Failed(why) | NotLocked::Refused(why) => {
             StoreError::Failed(format!("cannot take the vault lock: {why}"))
         }
