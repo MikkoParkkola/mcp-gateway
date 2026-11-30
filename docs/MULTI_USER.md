@@ -134,18 +134,34 @@ Some identity providers use the email address as the OIDC subject. The subject i
 An admin write (a settings save, an API key created or revoked, a backend
 added or changed, a configuration adopted or restored) is logged twice: an
 intent record before anything changes, then the request's `admin_action`
-record once it has finished.
+record once it has finished. A write refused before it got that far (for
+example a settings save refused before its intent) leaves only the
+`admin_action`, with no `intent_id`.
 
 - **An intent with no `admin_action` for the same request means the write was
   not confirmed.** The log cannot tell you whether it took effect, so treat it
-  as not applied until you have checked the live configuration. This holds
-  for every admin write, not only for settings saves.
+  as not applied until you have checked both the configuration on disk and
+  what the running gateway uses (a key, for one, can be on disk and wait for a
+  restart). This holds for every admin write, not only for settings saves.
 - **A settings save shows once in Activity**, in the list, its counts and its
-  export. A finished save is its `admin_action` row, which carries
-  `save_outcome` (`applied`, `unchanged`, `refused`, `stale`, `rolled_back` or
-  `unknown`) and the `intent_id` of the intent it pairs with. A save with no
-  outcome yet is a `config_save` row built from its intent: it reads
-  `in_progress` while the save may still be running and `unknown` after.
+  export. A finished save is its `admin_action` row, which carries the
+  `intent_id` of the intent it pairs with and its result in `save_outcome`:
+  - `applied`: the save changed the configuration file, or the reload it ran
+    took up a change (one made outside the UI included).
+  - `unchanged`: the file stayed byte for byte the same and the reload changed
+    nothing.
+  - `stale`: the file had changed since the editor read it, so the save wrote
+    nothing; load it again and redo the edit.
+  - `refused`: the save stopped before its new configuration was written;
+    nothing changed.
+  - `rolled_back`: the new configuration was written, the save then failed,
+    and the previous file was put back.
+  - `unknown`: the gateway cannot tell whether the change took, for example a
+    write it could not confirm or a rollback that failed.
+- **A save with no outcome yet** is a `config_save` row built from its intent.
+  It reads `in_progress` while it is younger than the time a save may take,
+  measured at `as_of`, the moment the read began; this is a judgement by age,
+  not a sign that anything is still running. After that it reads `unknown`.
 - **`unknown` means nobody knows the outcome.** Never read it as applied. The
   log does not record why the outcome is missing, and the row names no cause.
 - **`outcome` is not the result.** It reads `change` on every admin action,
