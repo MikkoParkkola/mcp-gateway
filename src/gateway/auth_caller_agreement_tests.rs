@@ -170,7 +170,7 @@ fn t3_credential_owner_prefix_is_pinned() {
 /// dashboard session is judged with the one client a validated session
 /// carries, which takes nothing from the key that opened the session. So a
 /// session opened with a key's old secret never shows the flag; that key's
-/// own sign-in does (w3u, router/signin_rotate_tests.rs). Its red is the
+/// own sign-in does (w3u, `router/signin_rotate_tests.rs`). Its red is the
 /// planted fault "the session client carries the flag".
 #[cfg(tp4)]
 #[test]

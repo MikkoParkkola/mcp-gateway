@@ -41,7 +41,7 @@ fn logged(dir: &tempfile::TempDir) -> Vec<serde_json::Value> {
 /// builds its client on the same token path as any call; one made with the
 /// current secret writes none. The session the sign-in opens is judged with
 /// the dashboard-session client, which takes nothing from the opening key: its
-/// half is pinned in gateway/auth_caller_agreement_tests.rs.
+/// half is pinned in `gateway/auth_caller_agreement_tests.rs`.
 #[tokio::test]
 async fn w3u_the_sign_in_is_flagged_and_its_session_is_not() {
     let (mut state, _store) = fixture().await;

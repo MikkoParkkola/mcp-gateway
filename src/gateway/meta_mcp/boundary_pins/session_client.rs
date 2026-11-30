@@ -3,7 +3,7 @@
 //! W3u's session half, the source pin (ROTATE.2, the flag-route delta :96 and
 //! :101, a ruled deviation): every validated dashboard session is judged with
 //! the one client `dashboard_client()` builds, which carries no old-secret
-//! match (pinned in gateway/auth_caller_agreement_tests.rs). That holds only
+//! match (pinned in `gateway/auth_caller_agreement_tests.rs`). That holds only
 //! while that function is the sole place production builds a dashboard-session
 //! client, and while the session paths take their client from it.
 //!
@@ -66,7 +66,7 @@ impl Sink for Session {
 /// W3u (the session source pin): one production builder of a
 /// dashboard-session client, `dashboard_client` itself; and the session
 /// paths that call it are exactly the cookie attach and the session `who`
-/// (gateway/auth.rs) and the live re-check (gateway/auth_live.rs). A second
+/// (`gateway/auth.rs`) and the live re-check (`gateway/auth_live.rs`). A second
 /// builder, or a session path that stops naming it, fails here.
 #[test]
 fn w3u_every_session_path_takes_the_one_session_client() {
