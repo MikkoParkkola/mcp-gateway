@@ -252,8 +252,7 @@ class CountedRows(unittest.TestCase):
         with self.subTest("a third line"):
             code, out = self.counted(two + "tag: 1.2.3-beta.2\n")
             self.assertEqual(code, 1, out)
-            for text in (WF, "1.2.3-beta.2", "3", "2"):
-                self.assertIn(text, out)
+            self.assertIn(f"{WF}: 1.2.3-beta.2 on 3 lines, the entry expects 2", out)
         with self.subTest("a line removed"):
             self.assertEqual(self.counted("image: x:1.2.3-beta.2\n")[0], 1)
         with self.subTest("another literal"):
@@ -342,6 +341,14 @@ class CodeReviewRows(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(tree.root)], check=True)
         subprocess.run(["git", "-C", str(tree.root), "add", "-A"], check=True)
         self.assertIn(name, sites.tracked_files(tree.root))
+
+    def test_r5_prose_alone_does_not_keep_a_listed_file_from_going_stale(self):
+        # On a final version a listed file holding only bump prose has no pre-release token left, so its entry is stale.
+        for kind, path in (("history", "docs/h.md"), ("quoting", "scripts/release/t.py")):
+            with self.subTest(kind):
+                code, out = Tree(self, extra={path: "Until 1.2.3 is released, read the notes.\n"}).run(**{kind: (path,)})
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"stale entry, no hit in {path}", out)
 
 
 if __name__ == "__main__":
