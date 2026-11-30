@@ -139,7 +139,7 @@ pub(super) enum Rescue {
 pub(super) fn is_stray_stop(member: Identity, found: Identity, state: ProcState) -> bool {
     found.pid == member.pid
         && found.start > member.start
-        && matches!(state, ProcState::Stopped | ProcState::Running)
+        && state == ProcState::Stopped
 }
 
 /// Resume the stranger a stray by-pid stop may have landed on, and count what
