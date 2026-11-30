@@ -498,7 +498,9 @@ fn assert_stamped_between(
         "{row}: the line's hash recomputes"
     );
     let mut moved = line.clone();
-    moved["timestamp"] = (at + chrono::Duration::seconds(1)).to_rfc3339().into();
+    moved["timestamp"] = (at + crate::duration_bound::delta!(seconds, 1))
+        .to_rfc3339()
+        .into();
     assert_ne!(
         line["entry_hash"],
         rehash(&moved).expect("a hash"),

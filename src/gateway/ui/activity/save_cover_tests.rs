@@ -238,7 +238,7 @@ async fn r10_a_restricted_callers_token_holds_no_save() {
     for access in restricted() {
         let first = json_of(list_page(&logs, &access, &one_row(None))).await;
         assert_eq!(
-            ids_over(&[first.clone()]),
+            ids_over(std::slice::from_ref(&first)),
             [row_id(&hashes, 2)],
             "premise: {first}"
         );
@@ -467,7 +467,7 @@ async fn r5c_saves_leave_every_outcome_count_as_it_is() {
     };
     let calls = vec![ended("ok"), ended("error"), ended("denied"), ended("ok")];
     let bare_dir = crate::test_dir_keep::kept_tempdir();
-    let (bare, _) = saves_log(&bare_dir, calls.clone(), &[]);
+    let (plain_log, _) = saves_log(&bare_dir, calls.clone(), &[]);
     let saved_dir = crate::test_dir_keep::kept_tempdir();
     let mut records = calls.clone();
     records.extend([
@@ -477,10 +477,10 @@ async fn r5c_saves_leave_every_outcome_count_as_it_is() {
         outcome("refused", T4),
     ]);
     let first = calls.len();
-    let (saved, _) = saves_log(&saved_dir, records, &[(first + 2, first)]);
+    let (with_saves, _) = saves_log(&saved_dir, records, &[(first + 2, first)]);
     let cap = super::super::counts::COUNT_SCAN_BYTES;
-    let (base, _) = counted_in(&bare, FROM, TO, cap).await;
-    let (both, _) = counted_in(&saved, FROM, TO, cap).await;
+    let (base, _) = counted_in(&plain_log, FROM, TO, cap).await;
+    let (both, _) = counted_in(&with_saves, FROM, TO, cap).await;
     assert_eq!(both["stopped"], "end", "{both}");
     for value in ["ok", "failed", "blocked", "cleaned"] {
         assert_eq!(
@@ -488,10 +488,10 @@ async fn r5c_saves_leave_every_outcome_count_as_it_is() {
             "{value}: {both} vs {base}"
         );
     }
-    let saves = 3;
+    let added = 3;
     assert_eq!(
         both["counts"]["all"].as_u64(),
-        base["counts"]["all"].as_u64().map(|n| n + saves),
+        base["counts"]["all"].as_u64().map(|n| n + added),
         "{both} vs {base}"
     );
 }

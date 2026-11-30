@@ -217,7 +217,9 @@ fn r3w_every_kind_carries_the_writers_time() {
             "{kind:?}: the line's hash recomputes"
         );
         let mut moved = record.clone();
-        moved["timestamp"] = (at + chrono::Duration::seconds(1)).to_rfc3339().into();
+        moved["timestamp"] = (at + crate::duration_bound::delta!(seconds, 1))
+            .to_rfc3339()
+            .into();
         assert_ne!(
             record["entry_hash"],
             rehash(&moved).expect("a hash"),
