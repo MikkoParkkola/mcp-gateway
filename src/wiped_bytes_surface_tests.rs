@@ -558,7 +558,7 @@ trait Lacks {
     fn has_serialize(&self) -> bool {
         false
     }
-    fn into_string(&self) -> bool {
+    fn has_into(&self) -> bool {
         false
     }
     fn as_str_ref(&self) -> bool {
@@ -571,36 +571,45 @@ trait Lacks {
 
 impl<T> Lacks for Has<T> {}
 
+// The probes below answer from the bound alone; `&self` is what lets the
+// inherent method win over the `Lacks` default.
+#[allow(clippy::unused_self)]
 impl<T: std::fmt::Display> Has<T> {
     fn has_display(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: std::ops::Deref> Has<T> {
     fn has_deref(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: Default> Has<T> {
     fn has_default(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: serde::Serialize> Has<T> {
     fn has_serialize(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: Into<String>> Has<T> {
-    fn into_string(&self) -> bool {
+    fn has_into(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: AsRef<str>> Has<T> {
     fn as_str_ref(&self) -> bool {
         true
     }
 }
+#[allow(clippy::unused_self)]
 impl<T: std::borrow::Borrow<str>> Has<T> {
     fn borrow_str(&self) -> bool {
         true
@@ -621,7 +630,7 @@ fn w7_the_text_owner_gives_no_silent_way_out() {
         ("Deref", text.has_deref(), twin.has_deref()),
         ("Default", text.has_default(), twin.has_default()),
         ("Serialize", text.has_serialize(), twin.has_serialize()),
-        ("Into<String>", text.into_string(), twin.into_string()),
+        ("Into<String>", text.has_into(), twin.has_into()),
         ("AsRef<str>", text.as_str_ref(), twin.as_str_ref()),
         ("Borrow<str>", text.borrow_str(), twin.borrow_str()),
     ];
