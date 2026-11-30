@@ -238,8 +238,7 @@ fn try_leader(
 /// the reason named otherwise.
 fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, members: &mut Queue) {
     match end.state {
-        EndState::Reaped => return,
-        EndState::Signalled => {
+        EndState::Reaped | EndState::Signalled => {
             members.later.extend_from_slice(&end.members);
             return;
         }
