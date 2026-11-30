@@ -68,7 +68,7 @@ fn secrecy_file_owner_only_is_read() {
     let read = read_guarded_file(&path, SecretFile::Config);
 
     assert_eq!(
-        read.ok().as_ref().map(|text| text.expose_str()),
+        read.ok().as_ref().map(crate::wiped_bytes::WipedText::expose_str),
         Some("value"),
         "WT-ASSERT {row}: owner-only Secrecy file must be read"
     );
@@ -131,7 +131,7 @@ fn integrity_file_readable_by_everyone_is_read() {
         let read = read_guarded_file(&path, what);
 
         assert_eq!(
-            read.ok().as_ref().map(|text| text.expose_str()),
+            read.ok().as_ref().map(crate::wiped_bytes::WipedText::expose_str),
             Some("value"),
             "WT-ASSERT {row}: {what:?} readable by Everyone must be read"
         );
@@ -159,7 +159,7 @@ fn symlink_to_a_good_file_is_read_like_on_unix() {
     let read = read_guarded_file(&link, SecretFile::Config);
 
     assert_eq!(
-        read.ok().as_ref().map(|text| text.expose_str()),
+        read.ok().as_ref().map(crate::wiped_bytes::WipedText::expose_str),
         Some("value"),
         "WT-ASSERT {row}: a link to an owner-only file is judged on its target and read"
     );
