@@ -535,7 +535,8 @@ pub(in crate::gateway) struct DeliveryCredential {
     pub(in crate::gateway) previous_secret: bool,
 }
 impl DeliveryCredential {
-    /// Exactly `AuditWho::from_request`'s two fields for `client`.
+    /// Exactly `AuditWho::from_request`'s fields for `client`: its kind, its
+    /// principal and its previous-secret match.
     pub(in crate::gateway) fn of(
         client: Option<&crate::gateway::auth::AuthenticatedClient>,
         key: &crate::gateway::record_principal::RecordPrincipalKey,
