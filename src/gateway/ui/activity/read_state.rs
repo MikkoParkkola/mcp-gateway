@@ -32,15 +32,19 @@ pub(super) fn read_start() -> Option<DateTime<FixedOffset>> {
     crate::clock::utc_now().ok().map(|now| now.fixed_offset())
 }
 
-/// A read's `as_of`: a continued page keeps the one its token carries; a new
-/// read (no token, or a restart at the head) takes `start`.
+/// A read's `as_of`. A new read (no token, or a restart at the head) takes
+/// `start`. A continued page keeps exactly what its token carries: a read that
+/// began on a clock it could not read has no start, and its later pages have
+/// none either, so their unfinished saves still read `unknown` instead of
+/// being aged from a page that began later.
 pub(super) fn as_of(
-    continued: Option<&str>,
+    continued: Option<Option<&str>>,
     start: Option<DateTime<FixedOffset>>,
 ) -> Option<DateTime<FixedOffset>> {
-    continued
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .or(start)
+    match continued {
+        Some(carried) => carried.and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+        None => start,
+    }
 }
 
 /// A `config_save` row's `save_outcome`, judged as of the read's start:
@@ -119,3 +123,8 @@ pub(super) fn list_read<'c, 's>(
     )?;
     Ok((page, answers, joiner.into_inner()))
 }
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "read_state_tests.rs"]
+mod tests;
