@@ -206,7 +206,7 @@ const FORMS: &[(&str, Check, bool, &str)] = &[
         "debug, the marker",
         Check::Debug,
         true,
-        "WipedBytes(\"W13-e-marker\")",
+        "WipedBytes(\"W13-e-marker\") len 12",
     ),
     (
         "debug, decimal bytes",
