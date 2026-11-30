@@ -122,12 +122,23 @@ async fn gateway(fixture: Fixture) -> Gateway {
         }
     }
     register_http_backend(&state, "docs");
-    Gateway {
+    let gw = Gateway {
         router: create_router(state),
         caps,
         _store: store,
-    }
+    };
+    // The shell's assets carry content hashes the gateway computes at startup, so their served names are read
+    // from the served document, once: every gateway built here serves the same one.
+    let shell = Request::get("/ui/overview/status")
+        .body(Body::empty())
+        .expect("a shell request");
+    let (_, _, document) = send(&gw, shell).await;
+    let _ = SERVED_SHELL.set(String::from_utf8(document).expect("the shell document is UTF-8"));
+    gw
 }
+
+/// The served shell document, read by `gateway()` before any row is sent.
+static SERVED_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// A minimal `OpenAPI` document, as in `openapi_import.rs`.
 const OPENAPI_SPEC: &str = r#"
@@ -145,9 +156,9 @@ paths:
           description: User found
 "#;
 
-/// A row's URI that names no fixed asset: the shell's assets carry content
-/// hashes that change with every edit, so this is resolved per run to the
-/// stylesheet the shell document links.
+/// A row's URI that names no fixed asset: the shell's assets are served under
+/// content-hashed names the gateway computes, so this is resolved per run to the
+/// stylesheet the served shell document links.
 const SHELL_STYLESHEET: &str = "/ui/assets/{the shell stylesheet}";
 
 /// The concrete URI to send: the placeholder becomes the linked stylesheet.
@@ -155,7 +166,9 @@ fn concrete_uri(uri: &str) -> String {
     if uri != SHELL_STYLESHEET {
         return uri.to_string();
     }
-    let document = include_str!("../../src/gateway/ui/shell/index.html");
+    let document = SERVED_SHELL
+        .get()
+        .expect("gateway() reads the served shell document before a row is sent");
     // The stylesheet link itself: the document also names screen stylesheets
     // (the screens table), which load only when their screen does.
     let name = document

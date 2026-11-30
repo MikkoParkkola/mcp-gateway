@@ -2,129 +2,55 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The new web UI's shell (MIK-8870): every `/ui/*` deep link answers one
 //! static document, and `/ui/assets/*` serves its content-hashed files with
-//! an immutable cache. Both are compile-time constants, unauthenticated like
-//! `/ui` and holding no gateway data: the shell's script reads `/ui/api`
-//! after load. A page not yet built shows a "Not built yet" state linking
-//! `/ui/classic`; `/ui` stays the classic page until the cutover.
-//! `scripts/dev/rehash_ui_assets.py` renames edited assets and rewrites this
-//! table and the references to them.
+//! an immutable cache. Both are built once at startup from compile-time
+//! constants, unauthenticated like `/ui` and holding no gateway data: the
+//! shell's script reads `/ui/api` after load. A page not yet built shows a
+//! "Not built yet" state linking `/ui/classic`; `/ui` stays the classic page
+//! until the cutover. The asset files carry plain names in the source; the
+//! build script lists them and `build_set` computes each served name from
+//! the served bytes, so no hashed name is ever written by hand.
 
 use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-/// The shell document.
-const DOCUMENT: &str = include_str!("shell/index.html");
+/// Every asset in source form, as the build script lists it (scripts/dev/test-parts-build.rs `ui_assets`):
+/// (file name, path under shell/, bytes), sorted by path. A file is served by its plain name plus a hash.
+const SOURCES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 
-/// Every asset by its content-hashed name: the name's hash is the first 12
-/// hex digits of the SHA-256 of its bytes (a test holds this), so an edited
-/// asset gets a new name and a cached copy can never go stale.
-pub(super) const ASSETS: &[(&str, &[u8])] = &[
-    (
-        "activity-list.3e4eec96100d.js",
-        include_bytes!("shell/activity-list.3e4eec96100d.js"),
-    ),
-    (
-        "activity.237d685089d2.css",
-        include_bytes!("shell/activity.237d685089d2.css"),
-    ),
-    (
-        "activity.e465b73a98df.js",
-        include_bytes!("shell/activity.e465b73a98df.js"),
-    ),
-    (
-        "chart.7f698a8be224.js",
-        include_bytes!("shell/chart.7f698a8be224.js"),
-    ),
-    (
-        "chart.812bfa2e8150.css",
-        include_bytes!("shell/chart.812bfa2e8150.css"),
-    ),
-    (
-        "BigShoulders-700.5faff1f81ec2.woff2",
-        include_bytes!("shell/fonts/BigShoulders-700.5faff1f81ec2.woff2"),
-    ),
-    (
-        "BigShoulders-800.dee5cd68621c.woff2",
-        include_bytes!("shell/fonts/BigShoulders-800.dee5cd68621c.woff2"),
-    ),
-    (
-        "Overpass-400.3d4945e84023.woff2",
-        include_bytes!("shell/fonts/Overpass-400.3d4945e84023.woff2"),
-    ),
-    (
-        "OverpassMono-400.9b51e031ff0d.woff2",
-        include_bytes!("shell/fonts/OverpassMono-400.9b51e031ff0d.woff2"),
-    ),
-    (
-        "gateway.896c5131000b.css",
-        include_bytes!("shell/gateway.896c5131000b.css"),
-    ),
-    (
-        "gateway.b651538c0d6b.js",
-        include_bytes!("shell/gateway.b651538c0d6b.js"),
-    ),
-    (
-        "overview.29422e52622e.css",
-        include_bytes!("shell/overview.29422e52622e.css"),
-    ),
-    (
-        "overview.46dfb18d7d13.js",
-        include_bytes!("shell/overview.46dfb18d7d13.js"),
-    ),
-    (
-        "server-page.61cb2bb1a232.js",
-        include_bytes!("shell/server-page.61cb2bb1a232.js"),
-    ),
-    (
-        "server-paths.15a075bb0cb1.js",
-        include_bytes!("shell/server-paths.15a075bb0cb1.js"),
-    ),
-    (
-        "servers.6a5b5d4dc8df.css",
-        include_bytes!("shell/servers.6a5b5d4dc8df.css"),
-    ),
-    (
-        "servers.a4f442a460c3.js",
-        include_bytes!("shell/servers.a4f442a460c3.js"),
-    ),
-    (
-        "shell.41809b035384.css",
-        include_bytes!("shell/shell.41809b035384.css"),
-    ),
-    (
-        "shell.52a3a7584ac3.js",
-        include_bytes!("shell/shell.52a3a7584ac3.js"),
-    ),
-    (
-        "shell.nojs.4e34f233c1ba.css",
-        include_bytes!("shell/shell.nojs.4e34f233c1ba.css"),
-    ),
-    (
-        "tips.beb206330845.json",
-        include_bytes!("shell/tips.beb206330845.json"),
-    ),
-    (
-        "tools.49b4ad43fcf0.css",
-        include_bytes!("shell/tools.49b4ad43fcf0.css"),
-    ),
-    (
-        "tools.e863c2c9c953.js",
-        include_bytes!("shell/tools.e863c2c9c953.js"),
-    ),
-    (
-        "tooltip.5251c22696fd.css",
-        include_bytes!("shell/tooltip.5251c22696fd.css"),
-    ),
-    (
-        "tooltip.fb009a93019b.js",
-        include_bytes!("shell/tooltip.fb009a93019b.js"),
-    ),
-];
+/// The shell document in source form: plain asset names, an empty frame element and an empty screens element.
+const SOURCE_DOCUMENT: &str = include_str!("shell/index.html");
 
-/// The frame stylesheet the document inlines (`<style id="frame">`).
-#[cfg(test)]
+/// The frame stylesheet the served document inlines (`<style id="frame">`).
 const FRAME_CSS: &str = include_str!("shell-src/frame.css");
+
+/// The served set, built once from the sources: every asset under its content-hashed name (the first 12 hex
+/// digits of the SHA-256 of its served bytes, so an edited asset gets a new name and a cached copy can never go
+/// stale), and the document with every reference rewritten, the frame inlined and the screens manifest derived.
+/// The inputs are compile-time constants, so a tree that cannot build fails here, when the routes are made
+/// (`html_router` forces it), never on a request; the rows build the same set in memory.
+pub(super) static BUILT: std::sync::LazyLock<ServedSet> = std::sync::LazyLock::new(|| {
+    build_set(SOURCES, SOURCE_DOCUMENT, FRAME_CSS).unwrap_or_else(|err| {
+        panic!(
+            "the web UI's assets do not build ({}): {}",
+            err.kind, err.message
+        )
+    })
+});
+
+/// Every served asset as (served name, bytes): the table the asset route answers from.
+pub(super) static ASSETS: std::sync::LazyLock<Vec<(&'static str, &'static [u8])>> =
+    std::sync::LazyLock::new(|| {
+        BUILT
+            .assets
+            .iter()
+            .map(|a| (a.served.as_str(), a.bytes.as_slice()))
+            .collect()
+    });
+
+/// The served shell document.
+pub(super) static DOCUMENT: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| BUILT.document.as_str());
 
 /// The shell's policy with `{frame}` for the inlined frame's hash source:
 /// everything from this origin, nothing else inline, no framing. Fonts come
@@ -149,9 +75,10 @@ pub(super) fn csp() -> &'static str {
 /// exactly as served; empty when there is none (a shell test refuses that).
 fn inlined_frame() -> &'static str {
     let open = r#"<style id="frame">"#;
-    DOCUMENT
+    let document: &'static str = *DOCUMENT;
+    document
         .find(open)
-        .map(|i| &DOCUMENT[i + open.len()..])
+        .map(|i| &document[i + open.len()..])
         .and_then(|rest| rest.find("</style>").map(|end| &rest[..end]))
         .unwrap_or_default()
 }
@@ -172,7 +99,7 @@ pub(super) async fn document(Path(path): Path<String>) -> Response {
             // same-origin still sends no Referer off this origin.
             (header::REFERRER_POLICY, "same-origin"),
         ],
-        Html(DOCUMENT),
+        Html(*DOCUMENT),
     )
         .into_response()
 }
@@ -212,19 +139,7 @@ pub(super) async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
-/// How the built document's screens element is filled. `AsWritten` exists only for C2's
-/// byte-for-byte proof against today's hashed tree, and goes at C3 with the normaliser.
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Manifest {
-    /// The screens the tree holds (D1's rule), sorted by stem.
-    Derive,
-    /// The given screens text, its references rewritten to served names.
-    AsWritten(String),
-}
-
 /// One served asset: its plain (file) name, its served name and its served bytes.
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ServedAsset {
     plain: String,
@@ -233,24 +148,28 @@ struct ServedAsset {
 }
 
 /// The built set: the served assets, the served document, and its screens as (stem, js served, css served).
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct ServedSet {
+pub(super) struct ServedSet {
     assets: Vec<ServedAsset>,
     document: String,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the document carries the manifest; the rows read it as a list"
+        )
+    )]
     manifest: Vec<(String, String, String)>,
 }
 
 /// Why a tree cannot be built. `kind` is one of the eight literal kinds the node module gives too (T3 compares
 /// them); `message` names the cause (the chain, the name, the two paths).
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BuildError {
     kind: &'static str,
     message: String,
 }
 
-#[cfg(test)]
 impl BuildError {
     fn new(kind: &'static str, message: String) -> Self {
         Self { kind, message }
@@ -258,15 +177,12 @@ impl BuildError {
 }
 
 /// Where every reference starts.
-#[cfg(test)]
 const ASSET_PREFIX: &str = "/ui/assets/";
 
 /// The frame element's exact open tag and its close.
-#[cfg(test)]
 const FRAME_TAGS: (&str, &str) = (r#"<style id="frame">"#, "</style>");
 
 /// The screens element's exact open tag and its close.
-#[cfg(test)]
 const SCREENS_TAGS: (&str, &str) = (
     r#"<script type="application/json" id="screens">"#,
     "</script>",
@@ -276,7 +192,6 @@ const SCREENS_TAGS: (&str, &str) = (
 /// digit, '_', '.', '-') after "/ui/assets/", so a name ends at the end of the text or at the first character
 /// outside the class (the boundary of `rehash_ui_assets.py:50`). A bare prefix is a reference to the empty name,
 /// which no asset has, so it fails at "unknown-reference": a broken src or href is never let through.
-#[cfg(test)]
 fn references(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut from = 0;
@@ -292,7 +207,6 @@ fn references(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// `text` with each referenced name replaced by `to(name)`; a name `to` gives `None` stays as written.
-#[cfg(test)]
 fn map_references(text: &str, to: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
@@ -309,7 +223,6 @@ fn map_references(text: &str, to: impl Fn(&str) -> Option<String>) -> String {
 }
 
 /// Refuses unless the document holds exactly one element with these tags, and it is empty (zero bytes between).
-#[cfg(test)]
 fn empty_element(
     document: &str,
     (open, close): (&str, &str),
@@ -328,7 +241,6 @@ fn empty_element(
 }
 
 /// `document` with `content` put into its (empty) element opened by `open`.
-#[cfg(test)]
 fn fill(document: &str, open: &str, content: &str) -> String {
     let at = document
         .find(open)
@@ -339,7 +251,6 @@ fn fill(document: &str, open: &str, content: &str) -> String {
 /// Whether a module's HEADER imports `register` from the shell (delta D1): the header is the leading run of
 /// blank lines, `//` lines, `/* */` comments and import statements, ending at the first other line, so text in a
 /// string, template literal or code is never read. `register as r` counts; `el as register` does not.
-#[cfg(test)]
 fn imports_register(text: &str) -> bool {
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -377,7 +288,6 @@ fn imports_register(text: &str) -> bool {
 }
 
 /// Whether one `import { ... } from '<spec>'` statement names `register` (before any `as`) from the shell.
-#[cfg(test)]
 fn register_from_shell(statement: &str) -> bool {
     let (Some(open), Some(close)) = (statement.find('{'), statement.find('}')) else {
         return false;
@@ -397,7 +307,6 @@ fn register_from_shell(statement: &str) -> bool {
 }
 
 /// A served name: the plain name's stem, the first 12 hex digits of the SHA-256 of `bytes`, its extension.
-#[cfg(test)]
 fn served_name(plain: &str, bytes: &[u8]) -> String {
     let hex = crate::hashing::sha256_hex(bytes);
     match plain.rsplit_once('.') {
@@ -407,14 +316,12 @@ fn served_name(plain: &str, bytes: &[u8]) -> String {
 }
 
 /// Whether an asset's text is scanned for references (and rewritten): css and js, as the rehash script does.
-#[cfg(test)]
 fn is_text(name: &str) -> bool {
     matches!(name.rsplit_once('.'), Some((_, "css" | "js")))
 }
 
 /// Puts `name` into `order` after everything it names (depth first); a name met again on `stack` is a cycle,
 /// refused with its chain.
-#[cfg(test)]
 fn visit<'a>(
     name: &'a str,
     deps: &'a std::collections::BTreeMap<&'a str, Vec<String>>,
@@ -445,7 +352,6 @@ fn visit<'a>(
 /// path under shell/, bytes); the path only names a name collision. Checks run in a fixed order, so Rust and the
 /// node module (ui-tests/asset-names.mjs) fail a tree with the same kind: name-collision, frame-elements /
 /// frame-not-empty, screens-elements / screens-not-empty, unknown-reference, cycle, screen-without-css.
-#[cfg(test)]
 #[allow(
     clippy::too_many_lines,
     reason = "one pass in the check order node mirrors step for step"
@@ -454,7 +360,6 @@ fn build_set(
     sources: &[(&str, &str, &[u8])],
     document: &str,
     frame_css: &str,
-    manifest: Manifest,
 ) -> Result<ServedSet, BuildError> {
     use std::collections::BTreeMap;
     let mut paths: BTreeMap<&str, &str> = BTreeMap::new();
@@ -490,17 +395,12 @@ fn build_set(
     for &name in bytes.keys() {
         deps.insert(name, text_of(name).map(names_in).unwrap_or_default());
     }
-    let written = match &manifest {
-        Manifest::AsWritten(text) => text.as_str(),
-        Manifest::Derive => "",
-    };
     let owners = deps
         .iter()
         .map(|(owner, names)| ((*owner).to_owned(), names.clone()))
         .chain([
             ("index.html".to_owned(), names_in(document)),
             ("frame.css".to_owned(), names_in(frame_css)),
-            ("the written screens".to_owned(), names_in(written)),
         ]);
     for (owner, names) in owners {
         if let Some(name) = names.iter().find(|n| !bytes.contains_key(n.as_str())) {
@@ -556,20 +456,14 @@ fn build_set(
     }
     screens.sort();
 
-    let content = match manifest {
-        Manifest::AsWritten(text) => rewrite(&text),
-        Manifest::Derive => {
-            let entries: Vec<String> = screens
-                .iter()
-                .map(|(stem, js, css)| {
-                    format!(
-                        r#""{stem}": {{"js": "{ASSET_PREFIX}{js}", "css": "{ASSET_PREFIX}{css}"}}"#
-                    )
-                })
-                .collect();
-            format!("{{{}}}", entries.join(", "))
-        }
-    };
+    // The screens element holds the derived manifest, sorted by stem (D1's rule).
+    let entries: Vec<String> = screens
+        .iter()
+        .map(|(stem, js, css)| {
+            format!(r#""{stem}": {{"js": "{ASSET_PREFIX}{js}", "css": "{ASSET_PREFIX}{css}"}}"#)
+        })
+        .collect();
+    let content = format!("{{{}}}", entries.join(", "));
     let built = fill(&rewrite(document), FRAME_TAGS.0, &rewrite(frame_css));
     let built = fill(&built, SCREENS_TAGS.0, &content);
     Ok(ServedSet {
@@ -577,68 +471,6 @@ fn build_set(
         document: built,
         manifest: screens,
     })
-}
-
-/// What the normaliser hands back: the sources as (file name, path, bytes), the document, frame.css and the
-/// written screens text.
-#[cfg(test)]
-type Normalised = (Vec<(String, String, Vec<u8>)>, String, String, String);
-
-/// C2 only (goes at C3): today's hashed tree in source form (delta D8). Each known served name becomes its plain
-/// name (its `.<12 hex>` label removed), and so does each reference to it, only at the builder's boundary; a
-/// hashed reference naming no known asset stays as written. The frame and screens elements are emptied, and the
-/// screens text comes back, in plain form, as the written manifest. The path of a source is its name (C2's table
-/// does not record folders; the path only names a collision).
-#[cfg(test)]
-fn normalise(assets: &[(&str, &[u8])], document: &str, frame_css: &str) -> Normalised {
-    let known: std::collections::BTreeMap<&str, String> = assets
-        .iter()
-        .map(|(served, _)| (*served, plain_name(served)))
-        .collect();
-    let plain = |text: &str| map_references(text, |n| known.get(n).cloned());
-    let sources = assets
-        .iter()
-        .map(|(served, bytes)| {
-            let name = known[served].clone();
-            let bytes = match std::str::from_utf8(bytes) {
-                Ok(text) if is_text(&name) => plain(text).into_bytes(),
-                _ => bytes.to_vec(),
-            };
-            (name.clone(), name, bytes)
-        })
-        .collect();
-    let (document, _) = take_element(&plain(document), FRAME_TAGS);
-    let (document, written) = take_element(&document, SCREENS_TAGS);
-    (sources, document, plain(frame_css), written)
-}
-
-/// A served name with its 12-hex label removed: `shell.509e3442f83e.js` is `shell.js`; any other name is kept.
-#[cfg(test)]
-fn plain_name(served: &str) -> String {
-    let mut parts = served.rsplitn(3, '.');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(ext), Some(label), Some(stem))
-            if label.len() == 12 && label.bytes().all(|b| b.is_ascii_hexdigit()) =>
-        {
-            format!("{stem}.{ext}")
-        }
-        _ => served.to_owned(),
-    }
-}
-
-/// `document` with the content of its first element with these tags removed, and that content; a document
-/// without the element is returned whole, with no content.
-#[cfg(test)]
-fn take_element(document: &str, (open, close): (&str, &str)) -> (String, String) {
-    let Some(start) = document.find(open).map(|at| at + open.len()) else {
-        return (document.to_owned(), String::new());
-    };
-    let Some(len) = document[start..].find(close) else {
-        return (document.to_owned(), String::new());
-    };
-    let content = document[start..start + len].to_owned();
-    let rest = format!("{}{}", &document[..start], &document[start + len..]);
-    (rest, content)
 }
 
 #[cfg(tp3)]

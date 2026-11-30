@@ -461,10 +461,10 @@ body { margin: 0; background: var(--color-bg-canvas); color: var(--color-text-pr
 @media (prefers-reduced-motion: reduce) { .skel::after { animation: none; } }
 .state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) 0; }
 /* ---- Shell layout (frames r6 "all", 40 at 390/820/1440). ---- */
-@font-face { font-family: "Big Shoulders"; font-weight: 700; font-display: swap; src: url(/ui/assets/BigShoulders-700.5faff1f81ec2.woff2) format("woff2"); }
-@font-face { font-family: "Big Shoulders"; font-weight: 800; font-display: swap; src: url(/ui/assets/BigShoulders-800.dee5cd68621c.woff2) format("woff2"); }
-@font-face { font-family: Overpass; font-weight: 400 700; font-display: swap; src: url(/ui/assets/Overpass-400.3d4945e84023.woff2) format("woff2"); }
-@font-face { font-family: "Overpass Mono"; font-weight: 400 700; font-display: swap; src: url(/ui/assets/OverpassMono-400.9b51e031ff0d.woff2) format("woff2"); }
+@font-face { font-family: "Big Shoulders"; font-weight: 700; font-display: swap; src: url(/ui/assets/BigShoulders-700.woff2) format("woff2"); }
+@font-face { font-family: "Big Shoulders"; font-weight: 800; font-display: swap; src: url(/ui/assets/BigShoulders-800.woff2) format("woff2"); }
+@font-face { font-family: Overpass; font-weight: 400 700; font-display: swap; src: url(/ui/assets/Overpass-400.woff2) format("woff2"); }
+@font-face { font-family: "Overpass Mono"; font-weight: 400 700; font-display: swap; src: url(/ui/assets/OverpassMono-400.woff2) format("woff2"); }
 
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; padding: 0; }

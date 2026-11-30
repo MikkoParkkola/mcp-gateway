@@ -139,10 +139,10 @@ const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Builds the served set from source-form files [{ name, path, bytes }], in Rust's check order: name-collision,
- * frame elements, screens elements, unknown-reference, cycle, screen-without-css. `manifest` is 'derive' or
- * { asWritten: text }. Returns { assets: [{ plain, served, bytes }], document, manifest: [[stem, js, css]] }.
+ * frame elements, screens elements, unknown-reference, cycle, screen-without-css. The screens element gets the
+ * derived manifest. Returns { assets: [{ plain, served, bytes }], document, manifest: [[stem, js, css]] }.
  */
-export function buildSet(files, document, frameCss, manifest) {
+export function buildSet(files, document, frameCss) {
   const byFile = new Map();
   for (const file of files) {
     const first = byFile.get(file.name);
@@ -162,12 +162,10 @@ export function buildSet(files, document, frameCss, manifest) {
     }
   };
   const deps = new Map(names.map((name) => [name, textOf(name) === undefined ? [] : namesIn(textOf(name))]));
-  const written = typeof manifest === 'object' ? manifest.asWritten : '';
   const owners = [
     ...deps,
     ['index.html', namesIn(document)],
     ['frame.css', namesIn(frameCss)],
-    ['the written screens', namesIn(written)],
   ];
   for (const [owner, refs] of owners) {
     const name = refs.find((ref) => !byFile.has(ref));
@@ -213,19 +211,9 @@ export function buildSet(files, document, frameCss, manifest) {
   }
   screens.sort((a, b) => byName(a[0], b[0]));
 
-  const content =
-    typeof manifest === 'object'
-      ? rewrite(manifest.asWritten)
-      : `{${screens.map(([stem, js, css]) => `"${stem}": {"js": "${PREFIX}${js}", "css": "${PREFIX}${css}"}`).join(', ')}}`;
+  const content = `{${screens.map(([stem, js, css]) => `"${stem}": {"js": "${PREFIX}${js}", "css": "${PREFIX}${css}"}`).join(', ')}}`;
   const framed = fill(rewrite(document), FRAME_TAGS[0], rewrite(frameCss));
   return { assets, document: fill(framed, SCREENS_TAGS[0], content), manifest: screens };
-}
-
-/** A served name with its 12-hex label removed (shell.<hex>.js is shell.js); any other name is kept. */
-function plainName(served) {
-  const parts = served.split('.');
-  if (parts.length < 3 || !/^[0-9a-fA-F]{12}$/.test(parts[parts.length - 2])) return served;
-  return [...parts.slice(0, -2), parts[parts.length - 1]].join('.');
 }
 
 /** `document` with its first element's content cut out, and that content ('' when there is no element). */
@@ -236,31 +224,6 @@ function takeElement(document, [open, close]) {
   const end = document.indexOf(close, start);
   if (end < 0) return [document, ''];
   return [document.slice(0, start) + document.slice(end), document.slice(start, end)];
-}
-
-/**
- * C2 only (goes at C3 with Rust's): today's hashed tree in source form, as Rust's normalise does. Known served
- * names and the references to them become plain; an unknown hashed reference stays; the frame and screens elements
- * are emptied and the screens text comes back as the written manifest.
- */
-export function normalise(assets, document, frameCss) {
-  const known = new Map(assets.map(({ name }) => [name, plainName(name)]));
-  const plain = (text) => mapReferences(text, (n) => known.get(n));
-  const files = assets.map(({ name, path, bytes }) => {
-    const plainAs = known.get(name);
-    let out = bytes;
-    if (isText(plainAs)) {
-      try {
-        out = Buffer.from(plain(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), 'utf8');
-      } catch {
-        out = bytes;
-      }
-    }
-    return { name: plainAs, path: plainName(path), bytes: out };
-  });
-  const [unframed] = takeElement(plain(document), FRAME_TAGS);
-  const [bare, written] = takeElement(unframed, SCREENS_TAGS);
-  return { files, document: bare, frameCss: plain(frameCss), written };
 }
 
 /** Every served file under the asset folder as { name, path, bytes }; path is relative, joined with '/'. */
@@ -301,12 +264,15 @@ function outcome(build) {
   }
 }
 
-/** The real tree, normalised and built with the derived manifest (as Rust's real_built(Derive)). */
-function realOutcome() {
+/**
+ * The real tree's served set, built as the gateway builds it, with its policy: { assets, document, manifest, csp }.
+ * The fixture server serves from this, so it serves what the gateway serves.
+ */
+export function servedSet() {
   const index = readFileSync(join(UI, 'shell/index.html'), 'utf8');
   const frame = readFileSync(join(UI, 'shell-src/frame.css'), 'utf8');
-  const { files, document, frameCss } = normalise(readTree(), index, frame);
-  return outcome(() => buildSet(files, document, frameCss, 'derive'));
+  const set = buildSet(readTree(), index, frame);
+  return { ...set, csp: policy(set.document) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -314,13 +280,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for await (const chunk of process.stdin) chunks.push(chunk);
   const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const result = input.real
-    ? realOutcome()
+    ? outcome(servedSet)
     : outcome(() =>
         buildSet(
           input.files.map(({ name, path, text }) => ({ name, path, bytes: Buffer.from(text, 'utf8') })),
           input.document,
           input.frameCss,
-          input.manifest,
         ),
       );
   process.stdout.write(`${JSON.stringify(result)}\n`);

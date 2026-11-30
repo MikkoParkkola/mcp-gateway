@@ -7,7 +7,13 @@
 //! part a directory is in). `MCP_GATEWAY_TEST_PART=K` builds part K only and sets `tp_partial`, under which the
 //! crate root allows the dead code a partial build leaves. `0` builds no part: the code every part shares, which is
 //! how that floor is measured. Unset, every part compiles, so local `cargo test`, `cargo build` and the release build
-//! are unchanged. Nothing else happens here.
+//! are unchanged. The script also lists the web UI's asset files for the shell ([`ui_assets`]); nothing else
+//! happens here.
+
+use std::path::Path;
+
+/// The extensions the web UI serves; any other file in its folder (index.html, licence texts) is not an asset.
+const SERVED: &[&str] = &["css", "js", "json", "woff2", "svg", "png"];
 
 fn main() {
     const N: u32 = 5;
@@ -33,5 +39,60 @@ fn main() {
             }
         }
         Err(err) => panic!("MCP_GATEWAY_TEST_PART must be 0..={N}: {err}"),
+    }
+    ui_assets();
+}
+
+/// Writes `OUT_DIR/ui_assets.rs`: every served file under `src/gateway/ui/shell`, as (file name, path under
+/// shell/, bytes), sorted by that path. The path is joined from its components with '/', never from a platform
+/// path, so the list is byte-identical on every host, and each entry's bytes come from `include_bytes!`. A
+/// missing folder (the Dockerfile's dependency-cache build has no src) writes an empty list; the real build then
+/// fails closed, since the document names assets the empty set lacks. The folder line matters beyond the folder:
+/// any rerun line turns off cargo's whole-package default, so without it an added asset would leave a stale list.
+fn ui_assets() {
+    println!("cargo::rerun-if-changed=src/gateway/ui/shell");
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let mut found = Vec::new();
+    walk(
+        &Path::new(&manifest).join("src/gateway/ui/shell"),
+        &mut Vec::new(),
+        &mut found,
+    );
+    found.sort();
+    let mut list = String::from("&[\n");
+    for parts in &found {
+        let rel = parts.join("/");
+        let name = &parts[parts.len() - 1];
+        list.push_str(&format!(
+            "    ({name:?}, {rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/gateway/ui/shell/\", {rel:?}))),\n"
+        ));
+    }
+    list.push_str("]\n");
+    let out = std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");
+    std::fs::write(Path::new(&out).join("ui_assets.rs"), list).expect("write OUT_DIR/ui_assets.rs");
+}
+
+/// Collects the served files under `dir` as path components below the asset folder; a missing folder adds none.
+fn walk(dir: &Path, prefix: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let entry = entry.expect("read an asset folder entry");
+        let name = entry
+            .file_name()
+            .into_string()
+            .unwrap_or_else(|raw| panic!("asset file name is not UTF-8: {raw:?}"));
+        prefix.push(name);
+        if entry.file_type().expect("an asset entry's type").is_dir() {
+            walk(&entry.path(), prefix, found);
+        } else if prefix
+            .last()
+            .and_then(|n| n.rsplit_once('.'))
+            .is_some_and(|(_, ext)| SERVED.contains(&ext))
+        {
+            found.push(prefix.clone());
+        }
+        prefix.pop();
     }
 }

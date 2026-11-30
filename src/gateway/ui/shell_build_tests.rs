@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
 //! The served set is computed from the asset files, never written by hand: T1 its names are honest hashes and
-//! every reference resolves, T2 (C2 only) it equals today's committed table, document and policy byte for byte,
-//! T3 the node module computes the same, T4 small trees build or fail by kind, T5 the screens manifest follows
-//! the rule. The normaliser rows (C2 only) pin its exact inverse.
+//! every reference resolves, T2b (C3 only) the rename to plain names changed no served name, policy or document
+//! byte outside the screens element, T3 the node module computes the same, T4 small trees build or fail by kind,
+//! T5 the screens manifest follows the rule.
 
 use super::*;
 
@@ -50,18 +50,9 @@ fn plain_names_on_disk() -> Vec<String> {
     out
 }
 
-/// The real tree, normalised (C2) and built with `manifest`.
-fn real_built(manifest: &Manifest) -> Result<ServedSet, BuildError> {
-    let (sources, document, frame_css, written) = normalise(ASSETS, DOCUMENT, FRAME_CSS);
-    let manifest = match manifest {
-        Manifest::AsWritten(_) => Manifest::AsWritten(written),
-        Manifest::Derive => Manifest::Derive,
-    };
-    let borrowed: Vec<(&str, &str, &[u8])> = sources
-        .iter()
-        .map(|(name, path, bytes)| (name.as_str(), path.as_str(), bytes.as_slice()))
-        .collect();
-    build_set(&borrowed, &document, &frame_css, manifest)
+/// The real tree, built as the routes build it.
+fn real_built() -> Result<ServedSet, BuildError> {
+    build_set(SOURCES, SOURCE_DOCUMENT, FRAME_CSS)
 }
 
 /// Every `/ui/assets/<name>` reference in `text`, the name ending at the builder's boundary.
@@ -82,7 +73,7 @@ fn asset_references(text: &str) -> Vec<String> {
 
 #[test]
 fn t1_every_served_name_is_its_hash_and_every_reference_resolves() {
-    let set = real_built(&Manifest::Derive).expect("the real tree builds");
+    let set = real_built().expect("the real tree builds");
     let mut plains: Vec<String> = set.assets.iter().map(|a| a.plain.clone()).collect();
     plains.sort();
     assert_eq!(
@@ -141,23 +132,66 @@ fn frame_of(document: &str) -> &str {
     &document[start..start + end]
 }
 
-/// C2 only (goes at C3 with the normaliser): over the normalised tree, the written manifest reproduces today's
-/// committed table, document and policy exactly.
+/// C2's served names, as its T2 proved the built set equal to the committed table (a3671d0285). T2b goes at C4
+/// with the rehash script: a pin of hashes would make every later asset edit touch it.
+const C2_SERVED: [&str; 25] = [
+    "BigShoulders-700.5faff1f81ec2.woff2",
+    "BigShoulders-800.dee5cd68621c.woff2",
+    "Overpass-400.3d4945e84023.woff2",
+    "OverpassMono-400.9b51e031ff0d.woff2",
+    "activity-list.3e4eec96100d.js",
+    "activity.237d685089d2.css",
+    "activity.e465b73a98df.js",
+    "chart.7f698a8be224.js",
+    "chart.812bfa2e8150.css",
+    "gateway.896c5131000b.css",
+    "gateway.b651538c0d6b.js",
+    "overview.29422e52622e.css",
+    "overview.46dfb18d7d13.js",
+    "server-page.61cb2bb1a232.js",
+    "server-paths.15a075bb0cb1.js",
+    "servers.6a5b5d4dc8df.css",
+    "servers.a4f442a460c3.js",
+    "shell.41809b035384.css",
+    "shell.52a3a7584ac3.js",
+    "shell.nojs.4e34f233c1ba.css",
+    "tips.beb206330845.json",
+    "tools.49b4ad43fcf0.css",
+    "tools.e863c2c9c953.js",
+    "tooltip.5251c22696fd.css",
+    "tooltip.fb009a93019b.js",
+];
+
+/// SHA-256 of C2's served document with its screens element emptied.
+const C2_DOCUMENT_WITHOUT_SCREENS: &str =
+    "d53f625e7bbd8ee91a0254bf7620fa8491263263c3b642f96dcb8c88d942a54e";
+
+/// C2's screens element, as it was written (its order is not the derived one).
+const C2_SCREENS: &str = r#"{"overview": {"js": "/ui/assets/overview.46dfb18d7d13.js", "css": "/ui/assets/overview.29422e52622e.css"}, "tools": {"js": "/ui/assets/tools.e863c2c9c953.js", "css": "/ui/assets/tools.49b4ad43fcf0.css"}, "gateway": {"js": "/ui/assets/gateway.b651538c0d6b.js", "css": "/ui/assets/gateway.896c5131000b.css"}, "activity": {"js": "/ui/assets/activity.e465b73a98df.js", "css": "/ui/assets/activity.237d685089d2.css"}, "servers": {"js": "/ui/assets/servers.a4f442a460c3.js", "css": "/ui/assets/servers.6a5b5d4dc8df.css"}}"#;
+
+/// A document's screens element content, and the document with that content cut out.
+fn split_screens(document: &str) -> (String, &str) {
+    let open = r#"<script type="application/json" id="screens">"#;
+    let start = document.find(open).expect("a screens element") + open.len();
+    let end = start
+        + document[start..]
+            .find("</script>")
+            .expect("a closed screens element");
+    (
+        format!("{}{}", &document[..start], &document[end..]),
+        &document[start..end],
+    )
+}
+
+/// C3 only (goes at C4): the rename to plain names changed no served name, no policy and no document byte
+/// outside the screens element, whose derived manifest equals C2's written one as parsed JSON.
 #[test]
-fn t2_the_built_set_equals_todays_table_document_and_policy() {
-    let set = real_built(&Manifest::AsWritten(String::new())).expect("the real tree builds");
-    let mut built: Vec<&str> = set.assets.iter().map(|a| a.served.as_str()).collect();
-    built.sort_unstable();
-    let mut committed: Vec<&str> = ASSETS.iter().map(|(name, _)| *name).collect();
-    committed.sort_unstable();
-    assert_eq!(
-        built, committed,
-        "every served name equals today's ASSETS name"
-    );
-    assert!(
-        set.document == DOCUMENT,
-        "the built document equals index.html byte for byte"
-    );
+fn t2b_the_rename_changed_no_served_name_policy_or_document_byte() {
+    let set = real_built().expect("the real tree builds");
+    let mut names: Vec<&str> = set.assets.iter().map(|a| a.served.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, C2_SERVED, "every served name equals C2's");
+    let golden = include_str!("csp.golden").trim_end();
     let policy = CSP_BASE.trim_end().replace(
         "{frame}",
         &format!(
@@ -166,38 +200,21 @@ fn t2_the_built_set_equals_todays_table_document_and_policy() {
         ),
     );
     assert_eq!(
-        policy,
-        include_str!("csp.golden").trim_end(),
-        "the built document's policy equals csp.golden"
+        policy, golden,
+        "the built document's policy equals C2's (csp.golden)"
     );
-}
-
-/// C2 only: the normaliser rewrites a KNOWN hashed reference back to its plain name, and leaves a hashed
-/// reference that names no known asset exactly as written (its build then fails at "unknown-reference").
-#[test]
-fn n1_the_normaliser_leaves_an_unknown_hashed_reference_as_written() {
-    let assets: &[(&str, &[u8])] = &[("shell.0123456789ab.js", b"export const x = 1;\n")];
-    let document = "<p>/ui/assets/shell.0123456789ab.js /ui/assets/ghost.0123456789ab.js</p>";
-    let (sources, out, _, _) = normalise(assets, document, "");
+    assert_eq!(csp(), golden, "the served policy equals C2's");
+    let (bare, screens) = split_screens(&set.document);
     assert_eq!(
-        sources[0].0, "shell.js",
-        "the known asset's file name is plain"
+        crate::hashing::sha256_hex(bare.as_bytes()),
+        C2_DOCUMENT_WITHOUT_SCREENS,
+        "the document equals C2's outside the screens element"
     );
+    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("screens JSON");
     assert_eq!(
-        out,
-        "<p>/ui/assets/shell.js /ui/assets/ghost.0123456789ab.js</p>"
-    );
-}
-
-/// C2 only: a known served name followed by a name-class character is a different name, so it is not rewritten.
-#[test]
-fn n2_the_normaliser_keeps_the_reference_boundary() {
-    let assets: &[(&str, &[u8])] = &[("shell.0123456789ab.js", b"export const x = 1;\n")];
-    let document = "<p>/ui/assets/shell.0123456789ab.js\" /ui/assets/shell.0123456789ab.js.map</p>";
-    let (_, out, _, _) = normalise(assets, document, "");
-    assert_eq!(
-        out,
-        "<p>/ui/assets/shell.js\" /ui/assets/shell.0123456789ab.js.map</p>"
+        parse(screens),
+        parse(C2_SCREENS),
+        "the derived manifest equals C2's written one as JSON"
     );
 }
 
@@ -206,11 +223,7 @@ const DOC: &str =
     r#"<style id="frame"></style><script type="application/json" id="screens"></script>"#;
 
 /// A small tree in source form: (path under shell/, text). The file name is the path's last segment.
-fn build_tree(
-    files: &[(&str, &str)],
-    document: &str,
-    manifest: Manifest,
-) -> Result<ServedSet, BuildError> {
+fn build_tree(files: &[(&str, &str)], document: &str) -> Result<ServedSet, BuildError> {
     let sources: Vec<(&str, &str, &[u8])> = files
         .iter()
         .map(|(path, text)| {
@@ -221,7 +234,7 @@ fn build_tree(
             )
         })
         .collect();
-    build_set(&sources, document, "", manifest)
+    build_set(&sources, document, "")
 }
 
 /// The failure kind of a build that must fail, with its message.
@@ -252,7 +265,6 @@ struct Tree {
     what: String,
     files: Vec<(&'static str, &'static str)>,
     document: String,
-    manifest: Manifest,
     want: Want,
 }
 
@@ -260,14 +272,11 @@ struct Tree {
 #[allow(clippy::too_many_lines)] // one table of trees, one entry per case
 fn small_trees() -> Vec<Tree> {
     let tree =
-        |what: &str, files: Vec<(&'static str, &'static str)>, document: String, manifest, want| {
-            Tree {
-                what: what.to_owned(),
-                files,
-                document,
-                manifest,
-                want,
-            }
+        |what: &str, files: Vec<(&'static str, &'static str)>, document: String, want| Tree {
+            what: what.to_owned(),
+            files,
+            document,
+            want,
         };
     let mut trees = vec![
         tree(
@@ -277,21 +286,18 @@ fn small_trees() -> Vec<Tree> {
                 ("b.js", "import '/ui/assets/a.js';\n"),
             ],
             DOC.to_owned(),
-            Manifest::Derive,
             Want::Fails("cycle", &["a.js", "b.js"]),
         ),
         tree(
             "a reference to a name not in the tree",
             vec![("a.js", "import '/ui/assets/none.js';\n")],
             DOC.to_owned(),
-            Manifest::Derive,
             Want::Fails("unknown-reference", &["none.js"]),
         ),
         tree(
             "two sources with one file name",
             vec![("x.woff2", "a"), ("fonts/x.woff2", "b")],
             DOC.to_owned(),
-            Manifest::Derive,
             Want::Fails("name-collision", &["fonts/x.woff2", "x.woff2"]),
         ),
         tree(
@@ -304,7 +310,6 @@ fn small_trees() -> Vec<Tree> {
                 ),
             ],
             DOC.to_owned(),
-            Manifest::Derive,
             Want::Fails("screen-without-css", &["page"]),
         ),
     ];
@@ -335,16 +340,12 @@ fn small_trees() -> Vec<Tree> {
         ),
     ];
     for (what, document, kind) in elements {
-        for manifest in [Manifest::Derive, Manifest::AsWritten("{}".to_owned())] {
-            let what = format!("{what}, {manifest:?}");
-            trees.push(tree(
-                &what,
-                vec![("a.css", "p{}")],
-                document.clone(),
-                manifest,
-                Want::Fails(kind, &[]),
-            ));
-        }
+        trees.push(tree(
+            what,
+            vec![("a.css", "p{}")],
+            document,
+            Want::Fails(kind, &[]),
+        ));
     }
     let json = "{\"k\": 1}\n";
     let served = format!(
@@ -355,7 +356,6 @@ fn small_trees() -> Vec<Tree> {
         "a shorter name that prefixes a longer one",
         vec![("a.js", "export const a = 1;\n"), ("a.json", json)],
         format!("{DOC}<link href=\"/ui/assets/a.json\">"),
-        Manifest::Derive,
         Want::DocumentHolds(format!("/ui/assets/{served}\"")),
     ));
     let recognition: [(&str, &'static str, bool); 10] = [
@@ -416,7 +416,7 @@ fn small_trees() -> Vec<Tree> {
         files.push(("m.css", "p{}"));
         let stems: &'static [&'static str] = if screen { &["ctl", "m"] } else { &["ctl"] };
         let want = Want::Screens(stems);
-        trees.push(tree(what, files, DOC.to_owned(), Manifest::Derive, want));
+        trees.push(tree(what, files, DOC.to_owned(), want));
     }
     trees
 }
@@ -424,7 +424,7 @@ fn small_trees() -> Vec<Tree> {
 #[test]
 fn t4_each_small_tree_builds_or_fails_as_it_must() {
     for tree in small_trees() {
-        let result = build_tree(&tree.files, &tree.document, tree.manifest.clone());
+        let result = build_tree(&tree.files, &tree.document);
         match &tree.want {
             Want::Fails(kind, named) => {
                 let err = failure(result, &tree.what);
@@ -477,7 +477,7 @@ const BASE: &[(&str, &str)] = &[
 
 #[test]
 fn t5_the_real_manifest_is_exactly_the_five_screens() {
-    let set = real_built(&Manifest::Derive).expect("the real tree builds");
+    let set = real_built().expect("the real tree builds");
     let stems: Vec<&str> = set
         .manifest
         .iter()
@@ -572,29 +572,22 @@ fn node_outcome(input: &serde_json::Value) -> serde_json::Value {
 }
 
 /// The stdin form of a tree for the node module.
-fn tree_input(files: &[(&str, &str)], document: &str, manifest: &Manifest) -> serde_json::Value {
+fn tree_input(files: &[(&str, &str)], document: &str) -> serde_json::Value {
     let files: Vec<serde_json::Value> = files
         .iter()
         .map(|(path, text)| {
             serde_json::json!({ "name": path.rsplit('/').next().unwrap_or(path), "path": path, "text": text })
         })
         .collect();
-    let manifest = match manifest {
-        Manifest::Derive => serde_json::json!("derive"),
-        Manifest::AsWritten(text) => serde_json::json!({ "asWritten": text }),
-    };
-    serde_json::json!({ "files": files, "document": document, "frameCss": "", "manifest": manifest })
+    serde_json::json!({ "files": files, "document": document, "frameCss": "" })
 }
 
 #[test]
 fn t3_node_computes_the_same_set_for_the_real_tree() {
     // Node first: on a broken or missing module the row fails at node's exit-status assertion.
     let node = node_outcome(&serde_json::json!({ "real": true }));
-    let rust = outcome(&real_built(&Manifest::Derive));
-    assert_eq!(
-        node, rust,
-        "Rust and node agree on the real (normalised) tree"
-    );
+    let rust = outcome(&real_built());
+    assert_eq!(node, rust, "Rust and node agree on the real tree");
     assert_eq!(rust["ok"], true, "the real tree builds");
 }
 
@@ -602,12 +595,8 @@ fn t3_node_computes_the_same_set_for_the_real_tree() {
 fn t3_node_builds_or_fails_each_small_tree_as_rust_does() {
     // The same list T4 runs (small_trees), so parity covers every T4 tree.
     for tree in small_trees() {
-        let node = node_outcome(&tree_input(&tree.files, &tree.document, &tree.manifest));
-        let rust = outcome(&build_tree(
-            &tree.files,
-            &tree.document,
-            tree.manifest.clone(),
-        ));
+        let node = node_outcome(&tree_input(&tree.files, &tree.document));
+        let rust = outcome(&build_tree(&tree.files, &tree.document));
         assert_eq!(node, rust, "{}", tree.what);
     }
 }

@@ -8,10 +8,11 @@
 // the first paint.
 import { request as httpRequest } from 'node:http';
 import { gunzipSync } from 'node:zlib';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './base.mjs';
 import { PAGES, shellReady } from './shell.mjs';
+import { servedSet } from '../asset-names.mjs';
 
 const PORT = Number(process.env.UI_TESTS_PORT ?? 4173);
 const UI = fileURLToPath(new URL('../../src/gateway/ui/', import.meta.url));
@@ -39,15 +40,9 @@ function raw(path, headers = {}) {
 
 const decoded = (r) => (r.headers['content-encoding'] === 'gzip' ? gunzipSync(r.body) : r.body);
 
-/** Every hashed shell asset, by its served path. */
+/** Every shell asset, by its served path (the served set, as the gateway computes it). */
 function assetPaths() {
-  const out = [];
-  for (const dir of ['shell', 'shell/fonts']) {
-    for (const f of readdirSync(`${UI}${dir}`)) {
-      if (/\.[0-9a-f]{12}\.\w+$/.test(f)) out.push(`/ui/assets/${f}`);
-    }
-  }
-  return out;
+  return servedSet().assets.map((a) => `/ui/assets/${a.served}`);
 }
 
 test.describe('compression', () => {

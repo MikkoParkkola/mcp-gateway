@@ -18,8 +18,10 @@ use super::tests::test_router_app_state_with_auth_and_key_server;
 use super::{AppState, create_router};
 use crate::config::AuthConfig;
 
-/// The one asset U17 ships, by its content-hashed name.
-const SHELL: &[u8] = include_bytes!("../ui/shell/index.html");
+/// The one document U17 ships, as served: built at startup from the source (`ui::shell_document`).
+fn shell() -> &'static [u8] {
+    crate::gateway::ui::shell_document().as_bytes()
+}
 const CLASSIC: &[u8] = include_bytes!("../ui/index.html");
 /// The shell's policy, from the checked-in golden the fixture server is
 /// also held to, so the served header is checked against one written copy,
@@ -85,7 +87,7 @@ async fn t1_a_deep_link_answers_the_shell_document() {
     ] {
         let reply = send(&state, "GET", uri).await;
         assert_eq!(reply.status, StatusCode::OK, "{uri}");
-        assert_eq!(reply.body, SHELL, "{uri}");
+        assert_eq!(reply.body, shell(), "{uri}");
         assert!(
             reply
                 .header(header::CONTENT_TYPE)
@@ -167,8 +169,7 @@ async fn t2_the_classic_page_is_also_at_ui_classic() {
 /// Every asset the shell names, and the fonts its stylesheet names, read
 /// from the document rather than pinned, so a rehash cannot strand a test.
 fn shell_asset_names() -> Vec<String> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
-    let mut texts = vec![String::from_utf8_lossy(SHELL).into_owned()];
+    let mut texts = vec![String::from_utf8_lossy(shell()).into_owned()];
     let mut names = Vec::new();
     while let Some(text) = texts.pop() {
         for reference in text.split("/ui/assets/").skip(1) {
@@ -181,7 +182,7 @@ fn shell_asset_names() -> Vec<String> {
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
             {
-                texts.push(std::fs::read_to_string(dir.join(&name)).expect("stylesheet"));
+                texts.push(String::from_utf8_lossy(shell_asset_bytes(&name)).into_owned());
             }
             names.push(name);
         }
@@ -189,11 +190,43 @@ fn shell_asset_names() -> Vec<String> {
     names
 }
 
-fn shell_asset_bytes(name: &str) -> Vec<u8> {
+/// A served asset's bytes, from the served set (no file on disk carries a served name).
+fn shell_asset_bytes(name: &str) -> &'static [u8] {
+    crate::gateway::ui::shell_assets()
+        .iter()
+        .find(|(served, _)| *served == name)
+        .map(|(_, bytes)| *bytes)
+        .unwrap_or_else(|| panic!("{name} is not a served asset"))
+}
+
+/// The source file a served asset is built from: its plain name (the 12-hex label removed), under shell/ or
+/// shell/fonts/.
+fn source_file(served: &str) -> Vec<u8> {
+    let (rest, ext) = served
+        .rsplit_once('.')
+        .expect("a served name has an extension");
+    let (stem, _hash) = rest
+        .rsplit_once('.')
+        .expect("a served name has a hash label");
+    let plain = format!("{stem}.{ext}");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
-    std::fs::read(dir.join(name))
-        .or_else(|_| std::fs::read(dir.join("fonts").join(name)))
-        .expect("asset file")
+    std::fs::read(dir.join(&plain))
+        .or_else(|_| std::fs::read(dir.join("fonts").join(&plain)))
+        .unwrap_or_else(|_| panic!("{plain}: the source file of {served}"))
+}
+
+/// `body` with every served asset name given back its plain name: what a served text asset's source holds.
+fn with_plain_names(body: &[u8]) -> Vec<u8> {
+    let mut text = String::from_utf8_lossy(body).into_owned();
+    for (served, _) in crate::gateway::ui::shell_assets() {
+        let (rest, ext) = served.rsplit_once('.').expect("an extension");
+        let stem = rest.rsplit_once('.').map_or(rest, |(stem, _)| stem);
+        text = text.replace(
+            &format!("/ui/assets/{served}"),
+            &format!("/ui/assets/{stem}.{ext}"),
+        );
+    }
+    text.into_bytes()
 }
 
 #[tokio::test]
@@ -210,6 +243,18 @@ async fn t3_a_hashed_asset_is_served_immutable() {
         let reply = send(&state, "GET", &format!("/ui/assets/{name}")).await;
         assert_eq!(reply.status, StatusCode::OK, "{name}");
         assert_eq!(reply.body, shell_asset_bytes(&name), "{name}");
+        // Independently of the built set: the body is its source file, with every reference given its served
+        // name (a font, which references nothing, is the file byte for byte).
+        let text = name.ends_with(".css") || name.ends_with(".js");
+        let body = if text {
+            with_plain_names(&reply.body)
+        } else {
+            reply.body.clone()
+        };
+        assert!(
+            body == source_file(&name),
+            "{name}: the served bytes are not its source file's"
+        );
         let want = match name.rsplit('.').next() {
             Some("css") => "text/css; charset=utf-8",
             Some("js") => "text/javascript; charset=utf-8",
@@ -242,7 +287,7 @@ async fn t3b_an_unknown_or_nested_asset_path_is_not_found() {
     ] {
         let reply = send(&state, "GET", uri).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
-        assert_ne!(reply.body, SHELL, "{uri}");
+        assert_ne!(reply.body, shell(), "{uri}");
     }
 }
 
@@ -259,7 +304,7 @@ async fn t4_the_api_subtree_never_reaches_the_shell() {
     ] {
         let reply = send(&state, method, uri).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {uri}");
-        assert_ne!(reply.body, SHELL, "{method} {uri}");
+        assert_ne!(reply.body, shell(), "{method} {uri}");
     }
     for (method, uri) in [
         ("GET", "/ui/api/status"),
@@ -269,7 +314,7 @@ async fn t4_the_api_subtree_never_reaches_the_shell() {
         // Routed: the auth layer answers, never the shell.
         let reply = send(&state, method, uri).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
-        assert_ne!(reply.body, SHELL, "{method} {uri}");
+        assert_ne!(reply.body, shell(), "{method} {uri}");
     }
 }
 
@@ -291,7 +336,7 @@ async fn t10_encodings_and_methods_on_deep_links() {
     for uri in ["/ui/%61pi/nope", "/ui/%61ssets/x"] {
         let reply = send(&state, "GET", uri).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
-        assert_ne!(reply.body, SHELL, "{uri}");
+        assert_ne!(reply.body, shell(), "{uri}");
     }
     let head = send(&state, "HEAD", "/ui/servers").await;
     assert_eq!(head.status, StatusCode::OK);

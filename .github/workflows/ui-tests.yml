@@ -14,8 +14,6 @@ on:
     paths:
       - 'src/gateway/ui/**'
       - 'ui-tests/**'
-      - 'scripts/dev/rehash_ui_assets.py'
-      - 'scripts/dev/test_rehash_ui_assets.py'
       - 'scripts/dev/merge_ui_line.py'
       - 'scripts/dev/test_merge_ui_line.py'
       - '.github/workflows/ui-tests.yml'
@@ -24,8 +22,6 @@ on:
     paths:
       - 'src/gateway/ui/**'
       - 'ui-tests/**'
-      - 'scripts/dev/rehash_ui_assets.py'
-      - 'scripts/dev/test_rehash_ui_assets.py'
       - 'scripts/dev/merge_ui_line.py'
       - 'scripts/dev/test_merge_ui_line.py'
       - '.github/workflows/ui-tests.yml'
@@ -52,11 +48,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Asset names carry their bytes' hash, and a screen imports the shell by
-      # that name: the rehash script must hash a file after what it imports.
-      - name: Check the asset rehash script hashes in import order
-        working-directory: .
-        run: python3 -I scripts/dev/test_rehash_ui_assets.py
       # Two UI branches collide on the hashed files; the merge script re-derives them, and refuses rather than
       # half-merge. Its rows build throwaway git repos, so they need only git and python.
       - name: Check the UI branch merge script on fixture repos

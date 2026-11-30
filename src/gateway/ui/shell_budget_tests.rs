@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The shell's scripts, gzipped as the gateway serves them, stay under the ceiling.
 //!
-//! The bytes are the ones compiled into `ASSETS`.
+//! The bytes are the served ones, from the built set (`ASSETS`).
 
 use std::io::Write as _;
 
@@ -19,31 +19,11 @@ const CORE_JS_BUDGET: usize = 200 * 1024;
 /// `src/lib.rs:266`).
 const GZIP_LEVEL: u32 = 6;
 
-/// Stems of every script asset today.
-///
-/// A content hash changes on every edit of that file, so the row names the
-/// stem: a script that joins the table, or one left out of the sum, fails this
-/// equality. Order in the asset table is not part of the budget; the comparison
-/// sorts both sides.
-const CORE_JS_STEMS: &[&str] = &[
-    "activity",
-    "activity-list",
-    "chart",
-    "gateway",
-    "overview",
-    "server-page",
-    "server-paths",
-    "servers",
-    "shell",
-    "tools",
-    "tooltip",
-];
-
 #[test]
 fn core_js_stays_under_200_kb_compressed() {
     let mut total = 0usize;
     let mut stems = Vec::new();
-    for &(name, bytes) in super::ASSETS {
+    for &(name, bytes) in super::ASSETS.iter() {
         if !std::path::Path::new(name)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
@@ -63,11 +43,20 @@ fn core_js_stays_under_200_kb_compressed() {
         "compressed core js is {total} bytes, budget is {CORE_JS_BUDGET}"
     );
     stems.sort_unstable();
-    let mut expected: Vec<&str> = CORE_JS_STEMS.to_vec();
+    // Every script the build script lists is in the sum: the stems counted equal the stems of the source files,
+    // so a script skipped here fails without a hand list (design item 7).
+    let mut expected: Vec<&str> = super::SOURCES
+        .iter()
+        .filter_map(|(name, _, _)| name.strip_suffix(".js"))
+        .collect();
     expected.sort_unstable();
+    assert!(
+        !expected.is_empty(),
+        "premise: the build script lists scripts"
+    );
     assert_eq!(
         stems, expected,
-        "core js stems changed; a script joined or left the sum"
+        "every listed script is counted once in the sum"
     );
 }
 

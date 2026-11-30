@@ -5,8 +5,8 @@
 // Filters live in the page URL. Every server-supplied string goes in with
 // textContent. The shell is imported by its exact hashed name, so this page
 // registers in the same module instance the document loaded.
-import { register, segmented } from '/ui/assets/shell.52a3a7584ac3.js';
-import * as listCore from '/ui/assets/activity-list.3e4eec96100d.js';
+import { register, segmented } from '/ui/assets/shell.js';
+import * as listCore from '/ui/assets/activity-list.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -185,7 +185,7 @@ async function statusTab(body, ctx) {
   // every page's first paint. Not awaited: the controls are live from here, and a
   // slow or failing module must neither hold the list back nor open a window in
   // which a click reaches state not yet set up; it only leaves the labels without (i).
-  import('/ui/assets/tooltip.fb009a93019b.js').then(({ tip }) => {
+  import('/ui/assets/tooltip.js').then(({ tip }) => {
     outcomeTip.append(tip('activity.status.outcome'));
     blockedTip.append(tip('activity.status.blocked'));
     memberTip.append(tip('activity.status.calls-made-with-your-key'));
