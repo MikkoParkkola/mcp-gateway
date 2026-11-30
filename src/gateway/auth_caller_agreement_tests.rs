@@ -187,41 +187,99 @@ fn w3u_a_dashboard_session_client_never_shows_the_old_secret() {
     );
 }
 
-/// The non-test Rust sources under `src/`, each with its path relative to it.
+/// The production part of every source file the crate compiles outside test:
+/// reached from `src/lib.rs` and `src/main.rs` along `mod` declarations,
+/// skipping each module the shared judgement marks test-only (its `mod` line
+/// carries `#[cfg(test)]`, whatever its file or folder is called), with the
+/// test-only items inside each reached file blanked. Each entry is the path
+/// relative to `src/` and that production text.
 fn production_sources() -> Vec<(String, String)> {
-    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(dir).expect("src reads").flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                // Test modules live in `tests/`, `*_tests/` and `test_support/`;
-                // match those names whole (`attestation/` is production code).
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if name != "tests" && !name.ends_with("_tests") && name != "test_support" {
-                    walk(&path, root, out);
-                }
+    use std::path::{Path, PathBuf};
+    /// The `#[path = "..."]` a module declaration names, if any.
+    fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
+        attrs
+            .iter()
+            .find(|a| a.path().is_ident("path"))
+            .and_then(|a| {
+                let syn::Meta::NameValue(nv) = &a.meta else {
+                    return None;
+                };
+                let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) = &nv.value
+                else {
+                    return None;
+                };
+                Some(s.value())
+            })
+    }
+    /// Follow the `mod x;` lines in `items`: `here` is the folder a child's
+    /// own file is looked up in, `file` the file declaring them.
+    fn follow(items: &[syn::Item], file: &Path, here: &Path, out: &mut Vec<(PathBuf, String)>) {
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            if crate::test_source_text::test_only(&module.attrs) {
                 continue;
             }
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let is_test = name.as_deref().is_some_and(|n| n.contains("test"));
-            if path.extension().is_some_and(|e| e == "rs") && !is_test {
-                // One spelling on every platform (CI runs Windows too).
-                let rel = path
-                    .strip_prefix(root)
-                    .expect("under src")
-                    .display()
-                    .to_string()
-                    .replace('\\', "/");
-                out.push((rel, std::fs::read_to_string(&path).expect("a source reads")));
+            let name = module.ident.to_string();
+            if let Some((_, inner)) = &module.content {
+                follow(inner, file, &here.join(&name), out);
+                continue;
             }
+            let child = match path_attr(&module.attrs) {
+                Some(rel) => file.parent().expect("a folder").join(rel),
+                None if here.join(format!("{name}.rs")).exists() => here.join(format!("{name}.rs")),
+                None => here.join(&name).join("mod.rs"),
+            };
+            visit(&child, out);
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    fn visit(file: &Path, out: &mut Vec<(PathBuf, String)>) {
+        // Resolve `..` in a `#[path]`, so each file has one spelling.
+        let file = &std::fs::canonicalize(file)
+            .unwrap_or_else(|e| panic!("premise: {} exists: {e}", file.display()));
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("premise: {} reads: {e}", file.display()));
+        let ast = syn::parse_file(&text)
+            .unwrap_or_else(|e| panic!("premise: {} parses: {e}", file.display()));
+        // A `mod.rs`, `lib.rs` or `main.rs` owns its folder; any other file
+        // `a/b.rs` owns `a/b/`.
+        let owns_folder = matches!(
+            file.file_name().and_then(|n| n.to_str()),
+            Some("mod.rs" | "lib.rs" | "main.rs")
+        );
+        let here = if owns_folder {
+            file.parent().expect("a folder").to_path_buf()
+        } else {
+            file.with_extension("")
+        };
+        follow(&ast.items, file, &here, out);
+        out.push((
+            file.to_path_buf(),
+            crate::test_source_text::production_text(&text),
+        ));
+    }
+    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
+        .expect("src exists");
     let mut out = Vec::new();
-    walk(&root, &root, &mut out);
-    out
+    visit(&root.join("lib.rs"), &mut out);
+    if root.join("main.rs").exists() {
+        visit(&root.join("main.rs"), &mut out);
+    }
+    out.into_iter()
+        .map(|(path, text)| {
+            // Relative to src/ where it lies there (one spelling on every
+            // platform: CI runs Windows too); a module file elsewhere keeps
+            // its full path.
+            let rel = path
+                .strip_prefix(&root)
+                .map_or_else(|_| path.display().to_string(), |p| p.display().to_string());
+            (rel.replace('\\', "/"), text)
+        })
+        .collect()
 }
 
 /// The source half of w3u's session pin (ROTATE.2, delta :96 and :101): the
