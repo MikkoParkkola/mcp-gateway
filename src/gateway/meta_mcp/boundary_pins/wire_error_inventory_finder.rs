@@ -216,23 +216,6 @@ fn chain_keeps_origin(expr: &syn::Expr) -> bool {
     }
 }
 
-/// Whether every value `expr` can end in is a tuple literal.
-fn ends_in_tuples(expr: &syn::Expr) -> bool {
-    match expr {
-        syn::Expr::Tuple(_) => true,
-        syn::Expr::Paren(p) => ends_in_tuples(&p.expr),
-        syn::Expr::Block(b) => block_tail(&b.block).is_some_and(ends_in_tuples),
-        syn::Expr::If(i) => {
-            block_tail(&i.then_branch).is_some_and(ends_in_tuples)
-                && i.else_branch
-                    .as_ref()
-                    .is_some_and(|(_, e)| ends_in_tuples(e))
-        }
-        syn::Expr::Match(m) => m.arms.iter().all(|arm| ends_in_tuples(&arm.body)),
-        _ => false,
-    }
-}
-
 /// The closures handed to the calls of a method chain after its head (`.unwrap_or_else(|| ..)`).
 fn chain_closures(expr: &syn::Expr) -> Vec<&syn::ExprClosure> {
     match expr {
@@ -347,36 +330,6 @@ fn binding_in(pat: &syn::Pat, reach: Reach<'_>) -> Option<Origin> {
         syn::Pat::Slice(s) => s.elems.iter().find_map(|e| binding_in(e, Reach::Nested)),
         _ => None,
     }
-}
-
-/// Whether an assignment's left side is a field named `code` or `*code`.
-fn assigns_code(left: &syn::Expr) -> bool {
-    match left {
-        syn::Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "code"),
-        syn::Expr::Unary(u) => {
-            matches!(u.op, syn::UnOp::Deref(_))
-                && matches!(u.expr.as_ref(), syn::Expr::Path(p) if p.path.is_ident("code"))
-        }
-        _ => false,
-    }
-}
-
-/// Whether `op` assigns as it computes (`+=`, `-=`, `|=`, ...).
-fn is_compound_assign(op: &syn::BinOp) -> bool {
-    use syn::BinOp as B;
-    matches!(
-        op,
-        B::AddAssign(_)
-            | B::SubAssign(_)
-            | B::MulAssign(_)
-            | B::DivAssign(_)
-            | B::RemAssign(_)
-            | B::BitXorAssign(_)
-            | B::BitAndAssign(_)
-            | B::BitOrAssign(_)
-            | B::ShlAssign(_)
-            | B::ShrAssign(_)
-    )
 }
 
 /// One function body's bindings of `code`, scope by scope: every bare `code` it reads is
