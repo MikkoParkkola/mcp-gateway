@@ -40,7 +40,7 @@ pub(super) use evaluate::IMPLICIT_STARTUP_ENV_KEYS;
 use evaluate::nothing_published;
 pub(super) use evaluate::{EvaluatedReload, changed_startup_env_keys, load_config_patch};
 use lock_api::{ReloadRefusal, ReloadRefusalKind};
-use refusals::BeforeApplyKind;
+use refusals::{BeforeApplyKind, first_key_refusal};
 
 // ============================================================================
 // ReloadContext — imperative reload handle for the meta-tool
@@ -520,7 +520,7 @@ impl ReloadContext {
 
     async fn reload_transaction(
         &self,
-        path: &std::path::Path,
+        config_file: &std::path::Path,
         source: Source,
         slot: &mut crate::config_reload::history::RecordSlot,
         judged: &mut Option<super::live_config::FirstKeyWait>,
@@ -528,83 +528,43 @@ impl ReloadContext {
     ) -> std::result::Result<ReloadOutcome, ReloadRefusal> {
         #[cfg(test)]
         super::reload_pause::pause_here(&self.config_path).await;
-        let evaluated = self.load_off_worker(path.to_path_buf()).await?;
+        let evaluated = self.load_off_worker(config_file.to_path_buf()).await?;
         *judged = self.wait_judged_on(&evaluated.config);
-        // First: a posture change also changes what the posture forces (signing
-        // among it), and the posture is the cause the operator must act on.
-        if let Some(refusal) =
-            posture::reload_refusal(self.live_config.running(), &evaluated.config)
-        {
-            return Err(refusal.into());
-        }
-        self.restart_only_refusal(&evaluated)?;
         // Measured against the overlay startup captured, so a requirement stays
         // reported on every reload until the process actually restarts.
         let env_restart_keys = changed_startup_env_keys(&self.env, &evaluated);
-        let EvaluatedReload {
-            config: new_config,
-            mut patch,
-            overlay,
-            inputs,
-            configured,
-            ..
-        } = evaluated;
-        // A backend whose configured credentials changed (a value newly
-        // written as a reference, or no longer) is modified: replacing its
-        // instance clears what it cached and seeds the new one, and the
-        // publish moves every cache key on.
-        for name in self.registry.marking_changes(&configured) {
-            let Some(cfg) = new_config
-                .enabled_backends()
-                .find(|(n, _)| **n == name)
-                .map(|(_, c)| c)
-            else {
-                continue;
+        // The checks before anything applies, in the one order the writer's check shares.
+        let (patch, generation, overlay, inputs, configured) =
+            match self.check_before_apply(evaluated)? {
+                Checked::Unchanged { overlay, inputs } => {
+                    // The env files can rotate under an unchanged config file, so the
+                    // overlay is published even here — a resolver reading the old one
+                    // would serve a value the operator has already replaced.
+                    // The same rotation changes what the config was built from: the
+                    // inputs swap first, then the overlay, then the record (design D-1).
+                    let pending =
+                        self.live_config
+                            .set_inputs_from(inputs, &env_restart_keys, source);
+                    self.publish_overlay(overlay);
+                    slot.spawn(&self.live_config, pending);
+                    // No difference from the published snapshot does not mean nothing is
+                    // outstanding: a restart-only edit was published on an earlier
+                    // reload and the running process still has not applied it.
+                    return Ok(with_pending_restart(
+                        ReloadOutcome::no_changes(),
+                        &self.live_config,
+                        env_restart_keys,
+                    ));
+                }
+                Checked::FirstKey(answer) => return Err(first_key_refusal(answer)),
+                Checked::Ready {
+                    patch,
+                    generation,
+                    overlay,
+                    inputs,
+                    configured,
+                } => (patch, generation, overlay, inputs, configured),
             };
-            let mut listed = patch.backends_added.iter().chain(&patch.backends_modified);
-            if !listed.any(|(n, _)| *n == name) {
-                patch.backends_modified.push((name, cfg.clone()));
-            }
-        }
-
-        if patch.is_empty() {
-            // The env files can rotate under an unchanged config file, so the
-            // overlay is published even here — a resolver reading the old one
-            // would serve a value the operator has already replaced.
-            // The same rotation changes what the config was built from: the
-            // inputs swap first, then the overlay, then the record (design D-1).
-            let pending = self
-                .live_config
-                .set_inputs_from(inputs, &env_restart_keys, source);
-            self.publish_overlay(overlay);
-            slot.spawn(&self.live_config, pending);
-            // No difference from the published snapshot does not mean nothing is
-            // outstanding: a restart-only edit was published on an earlier
-            // reload and the running process still has not applied it.
-            return Ok(with_pending_restart(
-                ReloadOutcome::no_changes(),
-                &self.live_config,
-                env_restart_keys,
-            ));
-        }
-
-        if let Some(refusal) = self.before_apply_refusal(&new_config, &patch) {
-            return Err(ReloadRefusal {
-                kind: match refusal.kind {
-                    BeforeApplyKind::NetworkPosture => ReloadRefusalKind::Posture,
-                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
-                        ReloadRefusalKind::Other
-                    }
-                },
-                text: refusal.text,
-                waiting: Vec::new(),
-            });
-        }
-        // Every view this config compiles to is built before `apply_patch`, so a
-        // refused build starts and stops no backend.
-        self.first_key_check(&new_config, &overlay)?;
-        let prepared = self.live_config.prepare(new_config, &overlay);
-        let generation = Arc::new(prepared.map_err(|reason| nothing_published(&reason))?);
 
         let outcome = patch.outcome();
         // After every refusal: a backend `apply_patch` registers is seeded
@@ -659,7 +619,107 @@ impl ReloadContext {
     }
 }
 
+/// What [`ReloadContext::check_before_apply`] found.
+pub(super) enum Checked {
+    /// Nothing to apply; the reload still publishes the inputs and the overlay.
+    Unchanged {
+        overlay: Arc<EnvOverlay>,
+        inputs: crate::config_reload::revision::RawInputs,
+    },
+    /// Every refusal passed and the generation is built.
+    Ready {
+        patch: super::diff::ConfigPatch,
+        generation: Arc<super::generation::Generation>,
+        overlay: Arc<EnvOverlay>,
+        inputs: crate::config_reload::revision::RawInputs,
+        configured: crate::config::configured_secrets::ConfiguredByBackend,
+    },
+    /// The first-key question answered Yes or Faulty. Prepare did not run: it
+    /// would ask the status rule again.
+    FirstKey(super::first_key::Waiting),
+}
+
 impl ReloadContext {
+    /// The refusals a reload answers before it applies anything, and the generation
+    /// build, in one order: posture, restart-only, the marking step, the empty-patch
+    /// return, `before_apply`, the first-key question, prepare. The reload and the config
+    /// writer's check before any write both call it, so neither keeps a copy. It returns
+    /// `Checked::FirstKey` only for a Yes or Faulty answer, never for `Waiting::No`.
+    pub(super) fn check_before_apply(
+        &self,
+        evaluated: EvaluatedReload,
+    ) -> std::result::Result<Checked, ReloadRefusal> {
+        // First: a posture change also changes what the posture forces (signing
+        // among it), and the posture is the cause the operator must act on.
+        if let Some(refusal) =
+            posture::reload_refusal(self.live_config.running(), &evaluated.config)
+        {
+            return Err(refusal.into());
+        }
+        self.restart_only_refusal(&evaluated)?;
+        let EvaluatedReload {
+            config: new_config,
+            mut patch,
+            overlay,
+            inputs,
+            configured,
+            ..
+        } = evaluated;
+        // A backend whose configured credentials changed (a value newly
+        // written as a reference, or no longer) is modified: replacing its
+        // instance clears what it cached and seeds the new one, and the
+        // publish moves every cache key on.
+        for name in self.registry.marking_changes(&configured) {
+            let Some(cfg) = new_config
+                .enabled_backends()
+                .find(|(n, _)| **n == name)
+                .map(|(_, c)| c)
+            else {
+                continue;
+            };
+            let mut listed = patch.backends_added.iter().chain(&patch.backends_modified);
+            if !listed.any(|(n, _)| *n == name) {
+                patch.backends_modified.push((name, cfg.clone()));
+            }
+        }
+        if patch.is_empty() {
+            return Ok(Checked::Unchanged { overlay, inputs });
+        }
+        if let Some(refusal) = self.before_apply_refusal(&new_config, &patch) {
+            return Err(ReloadRefusal {
+                kind: match refusal.kind {
+                    BeforeApplyKind::NetworkPosture => ReloadRefusalKind::Posture,
+                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
+                        ReloadRefusalKind::Other
+                    }
+                },
+                text: refusal.text,
+                waiting: Vec::new(),
+            });
+        }
+        let live = &self.live_config;
+        let answer = super::first_key::waiting_first_key(
+            live.running(),
+            &live.generation(),
+            &new_config,
+            &overlay,
+        );
+        if !matches!(answer, super::first_key::Waiting::No) {
+            return Ok(Checked::FirstKey(answer));
+        }
+        // Every view this config compiles to is built before `apply_patch`, so a
+        // refused build starts and stops no backend.
+        let prepared = self.live_config.prepare(new_config, &overlay);
+        let generation = Arc::new(prepared.map_err(|reason| nothing_published(&reason))?);
+        Ok(Checked::Ready {
+            patch,
+            generation,
+            overlay,
+            inputs,
+            configured,
+        })
+    }
+
     /// While a first key waits, a refusal of this file keeps the wait as
     /// judged on the file itself: the keys it holds that the published table
     /// lacks, and whether a start from it would be refused. `None` when nothing
@@ -670,37 +730,6 @@ impl ReloadContext {
         (!keys.is_empty()).then(|| super::live_config::FirstKeyWait {
             keys,
             start_refusal: crate::gateway::next_start_refusal(file),
-        })
-    }
-
-    /// The first-key question on the file a reload read: a file whose one
-    /// fault is a first key is refused as a status change naming its keys;
-    /// one that also fails another check, by that check, as a faulty first key.
-    fn first_key_check(
-        &self,
-        file: &Config,
-        overlay: &EnvOverlay,
-    ) -> std::result::Result<(), ReloadRefusal> {
-        let live = &self.live_config;
-        let answer =
-            super::first_key::waiting_first_key(live.running(), &live.generation(), file, overlay);
-        let (kind, text, waiting) = match answer {
-            super::first_key::Waiting::No => return Ok(()),
-            super::first_key::Waiting::Yes { keys, .. } => (
-                ReloadRefusalKind::StatusChange,
-                super::first_key::held_refusal(&keys),
-                keys,
-            ),
-            super::first_key::Waiting::Faulty { reason, .. } => (
-                ReloadRefusalKind::Faulty,
-                nothing_published(&reason),
-                Vec::new(),
-            ),
-        };
-        Err(ReloadRefusal {
-            kind,
-            text,
-            waiting,
         })
     }
 }

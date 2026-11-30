@@ -553,7 +553,7 @@ impl BudgetEnforcer {
     ) -> &'a CostGovernanceConfig {
         generation
             .map(|generation| &generation.config().cost_governance)
-            .filter(|governance| governance.enabled)
+            .filter(|governance| governance.is_enabled())
             .unwrap_or(&self.config)
     }
 

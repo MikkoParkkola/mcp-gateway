@@ -168,7 +168,6 @@ backends:
   my_google:
     url: "https://mcp.googleapis.com/mcp"
     oauth:
-      enabled: true
       scopes:
         - "https://www.googleapis.com/auth/drive.readonly"
       client_id: "env:GOOGLE_CLIENT_ID"

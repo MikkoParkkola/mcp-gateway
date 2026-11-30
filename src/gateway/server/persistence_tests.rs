@@ -107,7 +107,7 @@ fn s_log_a_refused_state_save_names_its_reason() {
 #[cfg(feature = "cost-governance")]
 pub(super) fn enforcer_with_spend(usd: f64) -> Arc<BudgetEnforcer> {
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));
@@ -120,7 +120,7 @@ pub(super) fn enforcer_with_spend(usd: f64) -> Arc<BudgetEnforcer> {
 #[cfg(feature = "cost-governance")]
 fn restored_global(dir: &Path) -> f64 {
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let (_, enforcer) = boot_cost_governance(&cfg, dir);

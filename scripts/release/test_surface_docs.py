@@ -78,6 +78,50 @@ def test_r1_the_repository_lists_only_keep_keys() -> None:
     assert errs == [], f"{len(errs)} problem(s):\n" + names(errs[:60])
 
 
+# ── S1: a dotted key written with its value (`key.path: value`) ──────────────
+
+
+def test_s1_a_dotted_key_with_its_value_is_seen_in_prose() -> None:
+    # Whatever follows the colon: one word or several.
+    for span in ("server.shutdown_timeout: 30", "server.shutdown_timeout: thirty seconds or more"):
+        errs = md_errs(f"Set `{span}` to slow it down.\n")
+        assert len(errs) == 1 and "server.shutdown_timeout is INTERNAL" in errs[0], (span, errs)
+    assert md_errs("Set `server.port: 8080` there.\n") == []
+
+
+def test_s1_a_dotted_key_with_its_value_is_seen_in_a_fence() -> None:
+    # The fence holds nothing else, so no other top-level key carries it past the block filter.
+    errs = md_errs("```yaml\nserver.shutdown_timeout: 30\n```\n")
+    assert len(errs) == 1 and "server.shutdown_timeout is INTERNAL" in errs[0], errs
+    assert md_errs("```yaml\nserver.port: 8080\n```\n") == []
+    assert md_errs("```yaml\nfulcrum.x: 1\n```\n") == []
+
+
+def test_s1b_a_planted_auto_key_in_the_readme_fails() -> None:
+    import tempfile
+
+    rows = sd.Rows.from_doc(sd.inv.DOC.read_text(encoding="utf-8"))
+    text = (sd.ROOT / "README.md").read_text(encoding="utf-8")
+    real = sd.file_errors(sd.ROOT / "README.md", rows, set())
+    plant = "Set `playbooks.enabled: true` to run playbooks."
+    planted_text = text.rstrip("\n") + "\n\n" + plant + "\n"
+    line = planted_text.splitlines().index(plant) + 1
+    saved = sd.inv.ROOT
+    try:
+        with tempfile.TemporaryDirectory() as plain_root, tempfile.TemporaryDirectory() as planted_root:
+            (Path(plain_root) / "README.md").write_text(text, encoding="utf-8")
+            (Path(planted_root) / "README.md").write_text(planted_text, encoding="utf-8")
+            # file_errors names a file against the checker's root, so each copy is checked under its own.
+            sd.inv.ROOT = Path(plain_root)
+            plain = sd.file_errors(Path(plain_root) / "README.md", rows, set())
+            sd.inv.ROOT = Path(planted_root)
+            planted = sd.file_errors(Path(planted_root) / "README.md", rows, set())
+    finally:
+        sd.inv.ROOT = saved
+    assert plain == real, (plain, real)
+    assert any(e.startswith(f"README.md:{line}: playbooks.enabled is AUTO") for e in planted), planted
+
+
 # ── The YAML walk ────────────────────────────────────────────────────────────
 
 
