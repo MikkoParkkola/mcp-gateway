@@ -538,3 +538,100 @@ fn w13_f_no_unsafe_elsewhere_names_an_owner() {
     }
     assert!(hits.is_empty(), "unsafe code naming an owner: {hits:#?}");
 }
+
+/// Asks, for a concrete type, whether it implements a trait: the inherent
+/// method exists only under the bound, and the trait's default answers
+/// otherwise. Resolved at compile time on the named type, so a check is
+/// exact and needs no extra crate.
+struct Has<T>(std::marker::PhantomData<T>);
+
+trait Lacks {
+    fn has_display(&self) -> bool {
+        false
+    }
+    fn has_deref(&self) -> bool {
+        false
+    }
+    fn has_default(&self) -> bool {
+        false
+    }
+    fn has_serialize(&self) -> bool {
+        false
+    }
+    fn into_string(&self) -> bool {
+        false
+    }
+    fn as_str_ref(&self) -> bool {
+        false
+    }
+    fn borrow_str(&self) -> bool {
+        false
+    }
+}
+
+impl<T> Lacks for Has<T> {}
+
+impl<T: std::fmt::Display> Has<T> {
+    fn has_display(&self) -> bool {
+        true
+    }
+}
+impl<T: std::ops::Deref> Has<T> {
+    fn has_deref(&self) -> bool {
+        true
+    }
+}
+impl<T: Default> Has<T> {
+    fn has_default(&self) -> bool {
+        true
+    }
+}
+impl<T: serde::Serialize> Has<T> {
+    fn has_serialize(&self) -> bool {
+        true
+    }
+}
+impl<T: Into<String>> Has<T> {
+    fn into_string(&self) -> bool {
+        true
+    }
+}
+impl<T: AsRef<str>> Has<T> {
+    fn as_str_ref(&self) -> bool {
+        true
+    }
+}
+impl<T: std::borrow::Borrow<str>> Has<T> {
+    fn borrow_str(&self) -> bool {
+        true
+    }
+}
+
+/// W7, the text owner's cases: no silent way out of a `WipedText`. It has no
+/// `Display`, `Deref`, `Default`, `Serialize`, conversion into a `String`,
+/// `AsRef<str>` or `Borrow<str>`. The twin, `String`, has every one, which
+/// shows each check can say yes. And `Debug`, both forms, prints a length.
+#[test]
+fn w7_the_text_owner_gives_no_silent_way_out() {
+    use crate::wiped_bytes::WipedText;
+    let text = Has::<WipedText>(std::marker::PhantomData);
+    let twin = Has::<String>(std::marker::PhantomData);
+    let checks = [
+        ("Display", text.has_display(), twin.has_display()),
+        ("Deref", text.has_deref(), twin.has_deref()),
+        ("Default", text.has_default(), twin.has_default()),
+        ("Serialize", text.has_serialize(), twin.has_serialize()),
+        ("Into<String>", text.into_string(), twin.into_string()),
+        ("AsRef<str>", text.as_str_ref(), twin.as_str_ref()),
+        ("Borrow<str>", text.borrow_str(), twin.borrow_str()),
+    ];
+    for (name, owner_has, twin_has) in checks {
+        assert!(!owner_has, "WipedText implements {name}");
+        assert!(twin_has, "the check for {name} cannot say yes");
+    }
+    let marked = WipedText::from("W7-marker".to_owned());
+    for shown in [format!("{marked:?}"), format!("{marked:#?}")] {
+        assert!(!shown.contains("W7-marker"), "{shown}");
+        assert!(shown.contains('9'), "the length is shown: {shown}");
+    }
+}
