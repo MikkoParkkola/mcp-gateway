@@ -67,13 +67,17 @@ fn stored_fields(body: &Value) -> Vec<&str> {
 const PLANTED: &str = "mcp-gateway.t1.1.0000000000000a17";
 
 /// Leaves [`PLANTED`] beside `route`'s config as the files store leaves an
-/// unused entry: a live line in its index and the entry's own file.
+/// unused entry: a live line added to its index and the entry's own file.
+/// Called after a save, so the store made its entries folder itself: on
+/// Windows the store refuses a folder whose access list it did not set.
 fn plant_unused(route: &Route) {
     let dir = route.dir.path();
     std::fs::create_dir_all(dir.join("secrets")).expect("entries dir");
     write_owner_only(dir.join("secrets").join(PLANTED), "planted").expect("entry file");
+    let index = dir.join("secrets-index.jsonl");
+    let kept = std::fs::read_to_string(&index).unwrap_or_default();
     let line = json!({"name": PLANTED, "store": "files", "created_at": 1});
-    write_owner_only(dir.join("secrets-index.jsonl"), format!("{line}\n")).expect("index line");
+    write_owner_only(&index, format!("{kept}{line}\n")).expect("index line");
 }
 
 async fn list(route: &Route) -> (StatusCode, Value) {
@@ -110,7 +114,6 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
     const ROW: &str = "ui_writes_on_a_files_config_skip_the_shared_home_lock";
     let panel = Panel::new().await;
     let route = Route::new(BASE).await;
-    plant_unused(&route);
     let shared = hold(&home_lock());
 
     let (status, body) = add_three(&panel).await;
@@ -123,6 +126,7 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 
     let (status, body) = route.save(json!([secret("own-lock-settings-7a90")])).await;
     assert_eq!(status, StatusCode::OK, "{ROW} settings save: {body}");
+    plant_unused(&route);
 
     let (status, body) = list(&route).await;
     assert_eq!(status, StatusCode::OK, "{ROW} list: {body}");
