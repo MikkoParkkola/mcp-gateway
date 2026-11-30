@@ -299,10 +299,16 @@ impl AuditWho {
             account: account.unwrap_or("anonymous").to_string(),
             authority: grant_subject.map(|g| g.authority().to_owned()),
             subject: grant_subject.map(|g| g.subject().to_owned()),
-            // Only an API key has a previous secret to have matched.
-            previous_secret: previous_secret && credential_kind == CredentialKind::ApiKey,
+            previous_secret: shows_previous_secret(credential_kind, previous_secret),
         }
     }
+}
+
+/// Whether a record's `who` shows the request's previous-secret match: only
+/// an API key has a previous secret to have matched. Every record that names
+/// a caller asks this one question here.
+pub(crate) fn shows_previous_secret(kind: CredentialKind, previous_secret: bool) -> bool {
+    previous_secret && kind == CredentialKind::ApiKey
 }
 
 /// Which route served an invocation (D2-f).

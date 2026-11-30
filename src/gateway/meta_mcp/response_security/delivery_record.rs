@@ -253,9 +253,8 @@ async fn append_delivery_attempt(
     let mut who = AuditWho::from_actor_id(correlation.caller);
     who.credential_kind = Some(credential.kind);
     who.principal = credential.principal;
-    // Only an API key has a previous secret to have matched (from_parts's rule).
     who.previous_secret =
-        credential.previous_secret && credential.kind == crate::security::audit::CredentialKind::ApiKey;
+        crate::security::audit::shows_previous_secret(credential.kind, credential.previous_secret);
     if let Some(grant) = correlation.subject {
         who.authority = Some(grant.authority().to_owned());
         who.subject = Some(grant.subject().to_owned());

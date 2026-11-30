@@ -54,7 +54,7 @@ const ALLOWLIST: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/security/audit.rs",
-        "from_parts",
+        "shows_previous_secret",
         "ApiKey",
         "the previous-secret flag: only an API key has a previous secret",
     ),
