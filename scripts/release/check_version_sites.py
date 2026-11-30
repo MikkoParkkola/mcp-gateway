@@ -162,8 +162,11 @@ def run(root, files, history=(), quoting=(), quoted_lines=(), counted=()):
             if not (tokens or phrase):
                 continue
             named = (path, line_digest(line))
-            hit_files.add(path)
-            hit_lines.add(named)
+            # Only a pre-release token keeps a list entry alive: on a final version a listed file with nothing but
+            # bump prose left has no literal to exempt, so its entry must go stale.
+            if tokens:
+                hit_files.add(path)
+                hit_lines.add(named)
             for lit in tokens:
                 seen[(path, lit)] = seen.get((path, lit), 0) + 1
             free = (path in history or path in quoting or path.startswith(FRAGMENT_DIRS) or named in quoted)

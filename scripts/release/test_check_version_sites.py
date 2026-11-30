@@ -285,7 +285,8 @@ class PhraseRows(unittest.TestCase):
                 self.assertEqual(pre.run(), (0, ""))
                 other = phrase.replace("1.2.3", "1.2.2").replace("1.2 is", "1.1 is")
                 self.assertEqual(Tree(self, extra={"README.md": other + "\n"}).run(), (0, ""))
-                hist = Tree(self, extra={"docs/h.md": phrase + "\n"})
+                # The listed file also holds a token, so the entry is not stale (only a token keeps one alive).
+                hist = Tree(self, extra={"docs/h.md": phrase + "\nPinned at 1.2.3-beta.4 then.\n"})
                 self.assertEqual(hist.run(history=("docs/h.md",)), (0, ""))
 
     def test_v8p_any_case(self):
