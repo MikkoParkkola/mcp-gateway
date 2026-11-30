@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Header, TokenData, Validation,
+    Algorithm, DecodingKey, Header, Validation,
     jwk::{AlgorithmParameters, JwkSet},
 };
 use serde::Deserialize;
@@ -446,9 +446,8 @@ impl OidcVerifier {
         validation.validate_nbf = false;
 
         // Verify signature, then exp.
-        let token_data: TokenData<IdTokenClaims> =
-            jsonwebtoken::decode(token, &decoding_key, &validation)?;
-        let claims = token_data.claims;
+        let claims =
+            jsonwebtoken::decode::<IdTokenClaims>(token, &decoding_key, &validation)?.claims;
         let (verified_exp, verified_leeway) = (claims.exp, validation.leeway);
         let exp = crate::clock::JwtClaimTime::At(claims.exp);
         let nbf = crate::clock::JwtClaimTime::Absent;

@@ -272,14 +272,15 @@ fn the_actor_id_is_length_prefixed_in_bytes() {
 /// not compile.
 #[test]
 fn checked_takes_a_provenance() {
-    let built: fn(
+    type Checked = fn(
         super::Provenance,
         String,
         String,
         String,
         Option<String>,
         Vec<String>,
-    ) -> Option<VerifiedIdentity> = VerifiedIdentity::checked;
+    ) -> Option<VerifiedIdentity>;
+    let built: Checked = VerifiedIdentity::checked;
     let identity = built(
         super::Provenance::for_test(),
         ISSUER.to_owned(),

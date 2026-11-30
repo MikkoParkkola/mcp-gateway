@@ -121,7 +121,7 @@ impl VerifiedIdentity {
         groups: Vec<String>,
     ) -> Option<Self> {
         // Holding the token is the whole proof; nothing reads it.
-        drop(from);
+        let _ = from;
         crate::identity_grants::names_someone(&issuer, &subject).then_some(Self {
             subject,
             email,
@@ -248,7 +248,7 @@ impl VerifiedIdentity {
 pub(crate) enum Provenance {
     /// An OIDC id token whose signature and claims the key server checked.
     OidcToken(super::OidcTokenChecked),
-    /// An OpenWebUI assertion the adapter decoded and judged.
+    /// An `OpenWebUI` assertion the adapter decoded and judged.
     OpenWebUiAssertion(crate::gateway::AssertionChecked),
     /// A browser session the session endpoint answered for.
     BrowserSession(crate::gateway::SessionConfirmed),
