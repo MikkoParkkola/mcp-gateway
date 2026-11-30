@@ -297,7 +297,15 @@ pub(super) struct Source {
     pub(super) found: Found,
 }
 
-/// Every production source under src (a `*_tests.rs` file is test code),
+/// Whether `path` is test code by the crate's layout: a file named
+/// `*tests.rs`, or one under a `tests` directory (the `#[cfg(test)] mod
+/// tests;` children, for example config_reload/tests/).
+fn is_test_file(path: &std::path::Path) -> bool {
+    path.to_string_lossy().ends_with("tests.rs")
+        || path.components().any(|part| part.as_os_str() == "tests")
+}
+
+/// Every production source under src (test files skipped, `is_test_file`),
 /// parsed once and walked with the whole crate's owner names (M2).
 pub(super) fn crate_walk() -> &'static [Source] {
     static WALK: std::sync::OnceLock<Vec<Source>> = std::sync::OnceLock::new();
@@ -308,7 +316,7 @@ pub(super) fn crate_walk() -> &'static [Source] {
         paths.sort();
         let (keys, files): (Vec<String>, Vec<syn::File>) = paths
             .into_iter()
-            .filter(|path| !path.to_string_lossy().ends_with("_tests.rs"))
+            .filter(|path| !is_test_file(path.strip_prefix(&root).unwrap_or(path)))
             .map(|path| {
                 let key = path
                     .strip_prefix(&root)
@@ -334,7 +342,48 @@ pub(super) fn crate_walk() -> &'static [Source] {
 /// The reviewed `macro_rules!` definitions that can emit a W13 form (M3):
 /// (file, name, SHA-256 of the printed definition). A new one, or an edit to
 /// one, fails W13 until this list changes in the same PR.
-const LISTED: &[(&str, &str, &str)] = &[];
+const LISTED: &[(&str, &str, &str)] = &[
+    (
+        "src/cli/stdout.rs",
+        "print",
+        "a7bcea005f50c614861a7d15c863ff9f28d6f84f056ea78e33beef5a8f5c929d",
+    ),
+    (
+        "src/cli/stdout.rs",
+        "println",
+        "2f86d0d57387448a244b22536357115821af1b7526e7454d538e9a4e6dbcaaf8",
+    ),
+    (
+        "src/gateway/meta_mcp/dispatch_names.rs",
+        "meta_arms",
+        "f048ad43ed86e17253c5c32a5aef3536e8d57f72e008ce4d351bff6f775b217f",
+    ),
+    (
+        "src/gateway/outbound/reads_token_probe.rs",
+        "later",
+        "011fed40401d0a7ac7fa47d42093f2050fe0fe2f7a4c3106772623c4a753c124",
+    ),
+    (
+        "src/gateway/routes.rs",
+        "owned_routes",
+        "1f429879aa315224e3a6b44de09d2a878d5b0267ec7dddb29f7784daaccd9b2c",
+    ),
+    (
+        "src/yaml/number.rs",
+        "from_int",
+        "84e82ba397e21edcfd216a37a67fd36bf72f447e292c06e66ba2ddd8cdf6762a",
+    ),
+    (
+        "src/yaml/value.rs",
+        "from_number",
+        "eddf736d7e885928286c67c6d47970771c203ecf96b61fb00d48038172d38247",
+    ),
+    (
+        "src/yaml/value.rs",
+        "index_by_key",
+        "f0c3b6dd02e75aa8ce40cd7f7e93ea2f7105052740e6aa623631f470a12d5ff9",
+    ),
+];
 
 /// Owner-bearing calls of a listed or another crate's macro that review
 /// permitted: (file, macro, reason).
