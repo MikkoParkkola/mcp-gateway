@@ -12,6 +12,7 @@ from __future__ import annotations
 import itertools
 import unittest
 
+import check_timing_asserts_deadline as deadline
 from check_timing_asserts_fixtures import PATH, guard, scan, wrap
 
 # The rule's name as the checker reports it (guard.DEADLINE_SUCCESS once it exists).
@@ -308,3 +309,27 @@ class DeadlineNewCode(unittest.TestCase):
         self.clean(self.CALL5 + oracle)
         found = [f for f in scan(D1 + oracle) if f.rule == RULE]
         self.assertEqual(len(found), 1, found)
+
+
+def _large_file(calls):
+    """A test file of `calls` ordinary calls, each with a comment line, and one D1 site at the very end."""
+    lines = [f"    let v{i} = helper(a{i}, b).len();\n    // an ordinary line between calls\n" for i in range(calls)]
+    return wrap("".join(lines) + D1)
+
+
+class DeadlineScanCost(unittest.TestCase):
+    """The rule's cost grows with the file, not with calls times file size: pre-push runs it on every test
+    file twice (tree-wide and new code), so a per-call walk over the whole file made that step take minutes.
+    Counted, not timed: a wall-clock bound would flake on a loaded runner."""
+
+    def test_d29_only_a_deadline_shaped_call_walks_back_to_its_receiver(self):
+        text = _large_file(2_000)
+        seen = []
+        real = deadline._receiver_start
+        deadline._receiver_start = lambda code, at: seen.append(at) or real(code, at)
+        try:
+            found = [f for f in guard.scan_text(PATH, text, {}) if f.rule == RULE]
+        finally:
+            deadline._receiver_start = real
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(len(seen), 1, f"{len(seen)} receiver walks for one deadline-shaped call")
