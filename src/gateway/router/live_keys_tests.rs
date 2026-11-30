@@ -85,7 +85,7 @@ fn ping() -> serde_json::Value {
 }
 
 /// `body` with `secret` on `path`, through `router`.
-async fn send(
+pub(super) async fn send(
     router: &axum::Router,
     path: &str,
     secret: &str,

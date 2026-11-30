@@ -281,6 +281,129 @@ async fn w3d_the_direct_route_flags_the_old_secrets_call() {
     }
 }
 
+/// What the held backend answers one JSON-RPC message with: a call gets an
+/// event stream whose progress line goes out at once and whose result waits
+/// for `gate`; the handshake and the listing get plain JSON; a notification
+/// gets 202.
+fn held_answer(
+    ask: &Value,
+    gate: std::sync::Arc<tokio::sync::Notify>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    use futures::StreamExt as _;
+    let Some(id) = ask.get("id").cloned() else {
+        return axum::http::StatusCode::ACCEPTED.into_response();
+    };
+    let result = match ask["method"].as_str().unwrap_or_default() {
+        "tools/call" => {
+            let token = ask["params"]["_meta"]["progressToken"].clone();
+            let progress = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/progress",
+                "params": {"progressToken": token, "progress": 1}});
+            let outcome = serde_json::json!({"jsonrpc": "2.0", "id": id,
+                "result": {"content": [{"type": "text", "text": "released"}]}});
+            let lines = [progress, outcome].map(|frame| format!("event: message\ndata: {frame}\n\n"));
+            let [early, late] = lines;
+            let parts = futures::stream::once(std::future::ready(early)).chain(
+                futures::stream::once(async move {
+                    gate.notified().await;
+                    late
+                }),
+            );
+            let body = axum::body::Body::from_stream(parts.map(Ok::<_, std::convert::Infallible>));
+            return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], body)
+                .into_response();
+        }
+        "tools/list" => serde_json::json!({"tools": [{"name": "read",
+            "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}),
+        "initialize" => serde_json::json!({"protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}}, "serverInfo": {"name": "held", "version": "0"}}),
+        _ => serde_json::json!({}),
+    };
+    axum::Json(serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+}
+
+/// Backend `alpha` replaced by a real Streamable HTTP server on this host
+/// that answers with [`held_answer`]; `gate` releases each call's result.
+async fn hold_alpha(fx: &Fx, gate: &std::sync::Arc<tokio::sync::Notify>) {
+    let held = std::sync::Arc::clone(gate);
+    let app = axum::Router::new().fallback(move |bytes: axum::body::Bytes| {
+        let held = std::sync::Arc::clone(&held);
+        async move { held_answer(&serde_json::from_slice(&bytes).unwrap_or_default(), held) }
+    });
+    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("a loopback socket");
+    let port = socket.local_addr().expect("its port").port();
+    tokio::spawn(axum::serve(socket, app).into_future());
+    let config = crate::config::BackendConfig {
+        enabled: true,
+        transport: crate::config::TransportConfig::Http {
+            http_url: format!("http://127.0.0.1:{port}/mcp"),
+            streamable_http: Some(true),
+            protocol_version: None,
+        },
+        timeout: std::time::Duration::from_secs(30),
+        ..crate::config::BackendConfig::default()
+    };
+    let failsafe = crate::config::FailsafeConfig::default();
+    let backend = crate::backend::Backend::new(SERVER, config, &failsafe, POLL_EVERY);
+    let backend = std::sync::Arc::new(backend);
+    assert!(fx.state.backends.register(std::sync::Arc::clone(&backend)));
+    backend.get_tools_shared().await.expect("premise: the held backend lists read");
+}
+
+/// How often the held backend's health is polled; the row never waits on it.
+const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// W3s (ROTATE.2, the flag-route delta): a streamed call on the old secret.
+/// The handler has returned once the client holds the response head and the
+/// backend's notification while the answer is still held; at that point no
+/// invocation record exists (the premise, asserted). The answer is then
+/// released, and the invocation record written after it carries the flag. A
+/// flag carried only in a scope around the handler fails here.
+#[tokio::test]
+async fn w3s_a_streamed_calls_late_record_is_flagged() {
+    use futures::StreamExt as _;
+    let (fx, _dir) = rotated_fixture().await;
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    hold_alpha(&fx, &gate).await;
+    let invocations = |fx: &Fx| -> Vec<Value> {
+        records(fx).into_iter().filter(|r| r["route"] == "meta").collect()
+    };
+    let before = invocations(&fx).len();
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+        "name": "gateway_invoke",
+        "arguments": {"server": SERVER, "tool": "read", "arguments": {}},
+        "_meta": {"progressToken": "w3s"}}});
+    let router = super::create_router(std::sync::Arc::clone(&fx.state));
+    let answer = super::live_keys_tests::send(&router, "/mcp", ADMIN, &call).await;
+    let mut stream = answer.into_body().into_data_stream();
+    let mut text = String::new();
+    while !text.contains("notifications/progress") {
+        let next = tokio::time::timeout(crate::test_wait::HANG_BOUND, stream.next()).await;
+        let chunk = next.expect("premise: the notification came while the answer is held");
+        text.push_str(&String::from_utf8_lossy(&chunk.expect("an open stream").expect("bytes")));
+    }
+    assert_eq!(
+        invocations(&fx).len(),
+        before,
+        "premise: no invocation record exists while the answer is held"
+    );
+    gate.notify_one();
+    while let Some(chunk) = tokio::time::timeout(crate::test_wait::HANG_BOUND, stream.next())
+        .await
+        .expect("the stream ends")
+    {
+        text.push_str(&String::from_utf8_lossy(&chunk.expect("bytes")));
+    }
+    assert!(text.contains("released"), "premise: the held answer came: {text}");
+    let late: Vec<Value> = invocations(&fx).into_iter().skip(before).collect();
+    assert!(!late.is_empty(), "premise: the invocation record was written");
+    for record in late {
+        assert_eq!(record["who"]["previous_secret"], true, "unflagged: {record}");
+    }
+}
+
 /// W3b (ROTATE.2): the flag records the call's own match, not what the key
 /// table says when the record is finally written. A call made with the old
 /// secret inside the grace is parked at the backend, so no record of it
