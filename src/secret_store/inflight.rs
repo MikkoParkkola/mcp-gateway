@@ -106,8 +106,9 @@ fn owner_only_dir(dir: &Path) -> Result<(), String> {
 pub(super) fn resolve(index: &Index, store: &dyn SecretStore, name: &str) -> Probed {
     let kind = store.kind();
     let written = match store.exists(name) {
-        Ok(false) => index
-            .append_removed_in(name, kind)
+        Ok(false) => store
+            .settle_absent(name)
+            .and_then(|()| index.append_removed_in(name, kind))
             .map(|()| Probed::Retired),
         Ok(true) => index.append_ended(name, kind).map(|()| Probed::Ended),
         Err(error) => Err(error),

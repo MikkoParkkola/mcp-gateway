@@ -114,4 +114,11 @@ impl SecretStore for FilesStore {
         crate::events::sync_dir(&self.dir)
             .map_err(|e| failed("cannot sync the secrets directory", &e))
     }
+
+    // An unlink seen before its folder sync is not durable yet: a crash could
+    // bring the file back after the index marks it removed.
+    fn settle_absent(&self, _name: &str) -> Result<(), StoreError> {
+        crate::events::sync_dir(&self.dir)
+            .map_err(|e| failed("cannot sync the secrets directory", &e))
+    }
 }
