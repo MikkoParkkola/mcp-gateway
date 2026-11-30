@@ -552,7 +552,7 @@ pub(super) fn last_ident(ty: &syn::Type) -> Option<String> {
     }
 }
 
-fn path_text(path: &syn::Path) -> String {
+pub(super) fn path_text(path: &syn::Path) -> String {
     path.segments
         .iter()
         .map(|s| name(&s.ident))
