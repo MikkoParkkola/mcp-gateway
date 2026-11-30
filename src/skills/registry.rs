@@ -146,6 +146,14 @@ impl SkillRegistry {
         // The lock sits beside the file the save replaces: the canonical folder joined with the file's own name.
         // The name is not followed, because the save replaces a link at `path` with a plain file, and a lock that
         // followed the link would move after the first save.
+        // A path that names no file (`.`, a trailing `..`) is refused before anything is made or
+        // locked, never read as some folder's `skills.json`.
+        let name = path.file_name().ok_or_else(|| {
+            NotEdited::Unsaved(Error::Config(format!(
+                "'{}' names a folder, not a registry file",
+                path.display()
+            )))
+        })?;
         let folder = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
             _ => PathBuf::from("."),
@@ -158,9 +166,6 @@ impl SkillRegistry {
         };
         std::fs::create_dir_all(&folder).map_err(|e| unsaved("create", e))?;
         let canonical = folder.canonicalize().map_err(|e| unsaved("resolve", e))?;
-        let name = path
-            .file_name()
-            .unwrap_or(std::ffi::OsStr::new("skills.json"));
         // The file in the folder that was locked: the load and the save go through it, so a linked
         // folder re-pointed while this writer waits cannot move them out from under the lock.
         let locked = canonical.join(name);
