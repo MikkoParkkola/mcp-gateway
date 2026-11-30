@@ -30,6 +30,10 @@ const FIELD: &str = "_sealed";
 const HOME: &str = "src/events/records.rs";
 const OWNERS: [&str; 2] = ["StoredIdentity::verified", "LiveBinding::oidc_identity"];
 
+/// Derives the design lets a source token carry: none. Design r3 3.1 rules out
+/// Clone, Default and Deserialize, and r4 R2 adds Copy and Debug.
+const ALLOWED_DERIVES: [&str; 0] = [];
+
 /// What one scan found: every construction as (file, owner), and every form
 /// refused outright.
 #[derive(Default, Debug)]
@@ -107,7 +111,10 @@ impl Rules for Visitor<'_> {
             }
             syn::Item::Use(import) => self.check_import(&import.tree),
             syn::Item::Struct(def) if name(&def.ident) == TOKEN => {
-                let derived = super::super::scan::derives_in(&def.attrs);
+                let derived: Vec<String> = super::super::scan::derives_in(&def.attrs)
+                    .into_iter()
+                    .filter(|word| !ALLOWED_DERIVES.contains(&word.as_str()))
+                    .collect();
                 if !derived.is_empty() {
                     self.reject(&format!("the token carries derives {derived:?}"));
                 }
@@ -211,17 +218,23 @@ fn scan_file(file: &str, text: &str, parsed: &syn::File, mints: &mut Mints) {
     }
 }
 
-/// Every `allow` or `expect` attribute in a file that names `unsafe_code`.
+/// Every attribute in a file that lifts `unsafe_code`: an `allow` or `expect`
+/// naming it, bare or inside a `cfg_attr`.
 struct UnsafeLifted(Vec<String>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnsafeLifted {
     fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
         let lint = path_text(attr.path());
-        if let syn::Meta::List(list) = &attr.meta
-            && (lint == "allow" || lint == "expect")
-            && list.tokens.to_string().contains("unsafe_code")
-        {
-            self.0.push(lint);
+        if let syn::Meta::List(list) = &attr.meta {
+            let words = list.tokens.to_string();
+            let lifts = match lint.as_str() {
+                "allow" | "expect" => true,
+                "cfg_attr" => words.contains("allow") || words.contains("expect"),
+                _ => false,
+            };
+            if lifts && words.contains("unsafe_code") {
+                self.0.push(lint);
+            }
         }
         syn::visit::visit_attribute(self, attr);
     }

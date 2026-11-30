@@ -37,6 +37,11 @@ fn a_stored_identity_is_verified_only_through_checked() {
         "and it goes through checked: {}",
         ways_out[0]
     );
+    assert!(
+        ways_out[0].contains("Provenance::OwnStore("),
+        "with the own-store read-back as its provenance: {}",
+        ways_out[0]
+    );
 }
 
 #[test]
@@ -71,20 +76,22 @@ fn no_conversion_turns_a_stored_identity_into_a_verified_one() {
 }
 
 /// Every path an import tree reaches, with its last name (`None` for a glob).
+/// Names are compared without a raw prefix: `r#StoredIdentity` is the type too.
 fn import_leaves(
     tree: &syn::UseTree,
     path: &mut Vec<String>,
     out: &mut Vec<(Vec<String>, Option<String>)>,
 ) {
+    use syn::ext::IdentExt;
     match tree {
         syn::UseTree::Path(step) => {
-            path.push(step.ident.to_string());
+            path.push(step.ident.unraw().to_string());
             import_leaves(&step.tree, path, out);
             path.pop();
         }
-        syn::UseTree::Name(name) => out.push((path.clone(), Some(name.ident.to_string()))),
+        syn::UseTree::Name(name) => out.push((path.clone(), Some(name.ident.unraw().to_string()))),
         syn::UseTree::Rename(rename) => {
-            out.push((path.clone(), Some(rename.ident.to_string())));
+            out.push((path.clone(), Some(rename.ident.unraw().to_string())));
         }
         syn::UseTree::Glob(_) => out.push((path.clone(), None)),
         syn::UseTree::Group(group) => {
@@ -165,5 +172,33 @@ fn events_reexports_no_stored_identity() {
     assert!(
         matches!(records[0].vis, syn::Visibility::Inherited) && records[0].content.is_none(),
         "records is declared as a private `mod records;`"
+    );
+}
+
+/// N2's import check sees each spelling that names the type or globs into
+/// `records`, the raw identifier included, and passes one that does neither.
+#[test]
+fn n2_sees_every_spelling_of_the_stored_identity_import() {
+    let seen = |source: &str| {
+        let parsed = syn::parse_file(source).expect("case parses");
+        let mut imports = StoredImports {
+            file: "case.rs".to_owned(),
+            found: Vec::new(),
+        };
+        syn::visit::Visit::visit_file(&mut imports, &parsed);
+        imports.found
+    };
+    for refused in [
+        "pub(crate) use records::StoredIdentity;",
+        "pub(crate) use records::r#StoredIdentity;",
+        "pub(crate) use r#records::*;",
+        "pub(crate) use records::{StoredIdentity as Kept};",
+        "mod inner { pub(crate) use super::records::r#StoredIdentity; }",
+    ] {
+        assert_eq!(seen(refused).len(), 1, "{refused}");
+    }
+    assert_eq!(
+        seen("pub(crate) use records::LiveBinding;"),
+        Vec::<String>::new()
     );
 }

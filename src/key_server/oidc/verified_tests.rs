@@ -310,3 +310,36 @@ fn provenance_lists_exactly_its_sources() {
     }
     assert_eq!(source(&super::Provenance::for_test()), "test");
 }
+
+/// Each source variant holds exactly one token, and the one variant with no
+/// token, `Test`, exists only in test builds: dropping its gate would let
+/// production code name a provenance no source made.
+#[test]
+fn only_the_test_variant_holds_no_token_and_it_is_test_only() {
+    let file = source();
+    let provenance = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(e) if e.ident == "Provenance" => Some(e),
+            _ => None,
+        })
+        .expect("verified.rs defines Provenance");
+    let mut tokenless = Vec::new();
+    for variant in &provenance.variants {
+        match &variant.fields {
+            syn::Fields::Unnamed(one) if one.unnamed.len() == 1 => {}
+            syn::Fields::Unit => {
+                let gated = variant.attrs.iter().any(|a| {
+                    a.path().is_ident("cfg")
+                        && a.meta
+                            .require_list()
+                            .is_ok_and(|l| l.tokens.to_string() == "test")
+                });
+                tokenless.push((variant.ident.to_string(), gated));
+            }
+            _ => panic!("{} holds something other than one token", variant.ident),
+        }
+    }
+    assert_eq!(tokenless, [("Test".to_owned(), true)]);
+}

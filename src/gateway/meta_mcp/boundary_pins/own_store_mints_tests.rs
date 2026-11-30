@@ -139,6 +139,11 @@ fn a_macro_writing_the_token_is_refused_in_the_records_module() {
     let extra =
         "macro_rules! mint { () => { TOK { SEAL: () } }; }\nfn other() { let _ = mint!(); }";
     fails_with(HOME, &with(extra), "macro `macro_rules!`");
+    fails_with(
+        HOME,
+        &with("fn other() { let _ = vec![TOK { SEAL: () }]; }"),
+        "macro `vec!` writes the token",
+    );
     let elsewhere = refused_in("src/other.rs", "fn f() { let _ = format!(\"SEAL\"); }");
     assert_eq!(elsewhere, Vec::<String>::new());
 }
@@ -157,8 +162,8 @@ fn a_derive_on_the_token_is_refused() {
     }
 }
 
-/// Sweep 11 and 12 (mutants k and m): a struct update and a const item are
-/// constructions too, owned by their fn or item.
+/// Sweep 11 and 12 (mutants k and m): a struct update and a const or static
+/// item are constructions too, owned by their fn or item.
 #[test]
 fn a_struct_update_and_a_const_are_counted() {
     fails_with(
@@ -171,15 +176,34 @@ fn a_struct_update_and_a_const_are_counted() {
         &with("const T: TOK = TOK { SEAL: () };"),
         "built in `T`",
     );
+    fails_with(
+        HOME,
+        &with("static S: TOK = TOK { SEAL: () };"),
+        "built in `S`",
+    );
 }
 
 /// Sweep 13 (mutant l): lifting the crate's ban on unsafe code is refused in
-/// a file that names the token, and left alone in one that does not.
+/// a file that names the token, by `allow` or `expect`, bare or wrapped in a
+/// `cfg_attr`, and left alone in one that does not.
 #[test]
 fn allowing_unsafe_code_is_refused_where_the_token_is_named() {
-    let extra = "#[allow(unsafe_code)]\nfn other() {}";
-    fails_with(HOME, &with(extra), "allow(unsafe_code)");
-    assert_eq!(refused_in("src/other.rs", extra), Vec::<String>::new());
+    for (lift, says) in [
+        ("#[allow(unsafe_code)]", "allow(unsafe_code)"),
+        ("#[expect(unsafe_code)]", "expect(unsafe_code)"),
+        (
+            "#[cfg_attr(all(), allow(unsafe_code))]",
+            "cfg_attr(unsafe_code)",
+        ),
+        (
+            "#[cfg_attr(unix, expect(unsafe_code))]",
+            "cfg_attr(unsafe_code)",
+        ),
+    ] {
+        let extra = format!("{lift}\nfn other() {{}}");
+        fails_with(HOME, &with(&extra), says);
+        assert_eq!(refused_in("src/other.rs", &extra), Vec::<String>::new());
+    }
 }
 
 /// A construction outside the records file fails wherever it is, a missing
@@ -193,6 +217,16 @@ fn the_place_the_count_and_test_code_are_judged() {
     );
     let one_owner = "impl StoredIdentity { fn verified(&self) { let _ = TOK { SEAL: () }; } }";
     fails_with(HOME, one_owner, "builds the token 0 times");
+    let twice = GOOD.replacen(
+        "fn verified(&self) { let _ = TOK { SEAL: () }; }",
+        "fn verified(&self) { let _ = TOK { SEAL: () }; let _ = TOK { SEAL: () }; }",
+        1,
+    );
+    fails_with(
+        HOME,
+        &twice,
+        "`StoredIdentity::verified` builds the token 2 times",
+    );
     let tested = with("#[cfg(test)]\nfn fixture() { let _ = TOK { SEAL: () }; }");
     assert_eq!(verdict(HOME, &tested), Vec::<String>::new());
 }

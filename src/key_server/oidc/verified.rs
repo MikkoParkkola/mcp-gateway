@@ -240,9 +240,9 @@ impl VerifiedIdentity {
 }
 
 /// Where an identity's fields were checked, as a token only that checker can
-/// build: each variant needs its source's token, and each token has a
+/// build: each source variant needs its source's token, and each token has a
 /// private field, so naming a variant opens no way in. A new source is a new
-/// variant here.
+/// variant here. `Test` holds no token and exists only in test builds.
 pub(crate) enum Provenance {
     /// An OIDC id token whose signature and claims the key server checked.
     OidcToken(super::OidcTokenChecked),
