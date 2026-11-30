@@ -728,3 +728,6 @@ fn a_chain_keeps_provenance_only_through_steps_that_cannot_change_it() {
         "the fallback's tuple is read: {seen:#?}"
     );
 }
+
+#[path = "wire_error_inventory_review_rows.rs"]
+mod review_rows;
