@@ -29,6 +29,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +128,31 @@ impl SkillRegistry {
         Ok(())
     }
 
+    /// The registry's one production writer: load the file at `path`, run `edit` on it, and save it when the edit
+    /// says [`Edit::Save`], all inside one hold of the registry's lock, so a writer that saved meanwhile is never
+    /// overwritten by an older copy. On [`Edit::Leave`] the file is not touched.
+    ///
+    /// # Errors
+    ///
+    /// [`NotEdited`] when the lock was busy until `deadline` or cannot be taken, or the load or the save failed;
+    /// in each case the edit's result was not written.
+    pub(crate) fn edit_locked<T>(
+        path: &Path,
+        deadline: Instant,
+        edit: impl FnOnce(&mut Self) -> Edit<T>,
+    ) -> std::result::Result<T, NotEdited> {
+        // Red-stage stand-in: today's unlocked load, edit and save; it takes no lock and tells no observer.
+        let _ = deadline;
+        let mut registry = Self::load(path).map_err(NotEdited::Unreadable)?;
+        match edit(&mut registry) {
+            Edit::Save(value) => {
+                registry.save(path).map_err(NotEdited::Unsaved)?;
+                Ok(value)
+            }
+            Edit::Leave(value) => Ok(value),
+        }
+    }
+
     /// Insert or replace a skill.  Returns `true` if a previous record with
     /// the same name was replaced.
     pub fn insert(&mut self, skill: ImportedSkill) -> bool {
@@ -201,6 +227,70 @@ impl SkillRegistry {
         scored.into_iter().map(|(_, s)| s).collect()
     }
 }
+
+/// What an edit run by [`SkillRegistry::edit_locked`] decided.
+pub(crate) enum Edit<T> {
+    /// Save the edited registry, then hand back the value.
+    Save(T),
+    /// Write nothing; hand back the value.
+    Leave(T),
+}
+
+/// Why [`SkillRegistry::edit_locked`] wrote nothing.
+#[derive(Debug)]
+pub(crate) enum NotEdited {
+    /// Another writer held the registry's lock until the deadline, or the lock cannot be taken at all.
+    Locked(crate::config_persistence::lock::NotLocked),
+    /// The registry could not be read.
+    Unreadable(Error),
+    /// The edited registry could not be saved.
+    Unsaved(Error),
+}
+
+/// Where a row stands inside [`SkillRegistry::edit_locked`]'s hold of the lock.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Point {
+    /// The lock is held and the registry is not loaded yet.
+    AfterLock,
+    /// The edit said save and the save has not run.
+    BeforeSave,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The observer a row installed on this thread.
+    static OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut(Point)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Install `observer` for this thread's calls of `edit_locked`; `None` removes it (rows only).
+#[cfg(test)]
+pub(crate) fn observe(observer: Option<Box<dyn FnMut(Point)>>) {
+    OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+/// Tell this thread's observer, if one is installed, that the hold reached `point`.
+#[cfg(test)]
+#[allow(dead_code, reason = "red-stage stand-in: the locked writer calls it")]
+fn reached(point: Point) {
+    // Taken out while it runs, so an observer that calls edit_locked itself does not borrow the slot twice.
+    let taken = OBSERVER.with(|slot| slot.borrow_mut().take());
+    if let Some(mut observer) = taken {
+        observer(point);
+        OBSERVER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(observer);
+            }
+        });
+    }
+}
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "registry_lock_tests.rs"]
+mod lock_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]

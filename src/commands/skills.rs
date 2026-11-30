@@ -18,6 +18,13 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_write.rs"]
+mod write;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "skills_write_tests.rs"]
+mod write_tests;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

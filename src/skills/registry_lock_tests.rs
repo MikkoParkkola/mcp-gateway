@@ -1,0 +1,288 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Rows K2-K8: the registry's one writer holds its lock from the load to the save. The witness is always the
+//! registry's bytes on disk, read back here, or a lock attempt this row makes itself; every sidecar path is spelled
+//! here, never asked of the code under test.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+
+use super::{Edit, NotEdited, Point, SkillRegistry, observe};
+use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
+
+/// A skill called `name`, through the SKILL.md parser.
+fn skill(name: &str) -> super::ImportedSkill {
+    crate::skills::parse_skill_md(&format!(
+        "---\nname: {name}\ndescription: row skill {name}\n---\nbody of {name}\n"
+    ))
+    .expect("a row skill parses")
+}
+
+/// A folder for one row, and the registry path in it, with the folder spelled canonically (on macOS the temp
+/// folder sits behind /var -> /private/var).
+fn folder() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let canonical = dir.path().canonicalize().expect("canonical folder");
+    (dir, canonical)
+}
+
+/// The sidecar this ticket puts beside `skills.json` in `folder`, spelled literally.
+fn sidecar(folder: &Path) -> PathBuf {
+    folder.join(".skills.json.lock")
+}
+
+/// Write a registry holding exactly `names` at `path`, as another writer finishing would.
+fn holding(path: &Path, names: &[&str]) {
+    let mut registry = SkillRegistry::new();
+    for name in names {
+        registry.insert(skill(name));
+    }
+    registry.save(path).expect("a row registry is written");
+}
+
+/// The skill names in the file at `path`, read from its JSON, not through the registry's own load.
+fn names_on_disk(path: &Path) -> Vec<String> {
+    let bytes = std::fs::read(path).expect("the registry file");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("registry JSON");
+    value["skills"]
+        .as_object()
+        .map(|skills| skills.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Hold the sidecar at `lock` as another writer would, with no wait.
+fn hold(lock: &Path) -> crate::fs_lock::ExclusiveFileLock {
+    lock_file_blocking(lock, "a row's other writer", Instant::now())
+        .expect("the row takes the lock")
+}
+
+/// K2: what another writer saved just as this one got the lock is in the file afterwards.
+#[test]
+fn k2_the_edit_loads_under_the_lock() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    holding(&path, &[]);
+    let other = path.clone();
+    observe(Some(Box::new(move |point| {
+        if point == Point::AfterLock {
+            holding(&other, &["a"]);
+        }
+    })));
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("b")))
+    });
+    observe(None);
+    result.expect("the edit is saved");
+    assert_eq!(
+        names_on_disk(&path),
+        ["a", "b"],
+        "the load ran after the lock: both skills are kept"
+    );
+}
+
+/// K3: at the save the lock is still held: a try of the sidecar from inside the hold is busy.
+#[test]
+fn k3_the_lock_is_still_held_at_the_save() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    let lock = sidecar(&folder);
+    let seen: Rc<RefCell<Option<bool>>> = Rc::default();
+    let record = Rc::clone(&seen);
+    observe(Some(Box::new(move |point| {
+        if point == Point::BeforeSave {
+            let busy = matches!(
+                lock_file_blocking(&lock, "the row", Instant::now()),
+                Err(NotLocked::Busy)
+            );
+            *record.borrow_mut() = Some(busy);
+        }
+    })));
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("a")))
+    });
+    observe(None);
+    result.expect("the edit is saved");
+    assert_eq!(
+        *seen.borrow(),
+        Some(true),
+        "just before the save, the sidecar is busy"
+    );
+    assert_eq!(names_on_disk(&path), ["a"]);
+}
+
+/// K4: while another writer holds the sidecar, the edit never runs and nothing is written; released, it runs.
+#[test]
+fn k4_a_held_sidecar_keeps_a_second_writer_out() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    holding(&path, &["a"]);
+    let before = std::fs::read(&path).expect("bytes");
+    let held = hold(&sidecar(&folder));
+    let mut ran = false;
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        ran = true;
+        Edit::Save(registry.insert(skill("b")))
+    });
+    assert!(
+        matches!(result, Err(NotEdited::Locked(NotLocked::Busy))),
+        "busy: {result:?}"
+    );
+    assert!(!ran, "the edit never ran");
+    assert_eq!(
+        std::fs::read(&path).expect("bytes"),
+        before,
+        "nothing written"
+    );
+    drop(held);
+    SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("b")))
+    })
+    .expect("released, the same write goes through");
+    assert_eq!(names_on_disk(&path), ["a", "b"]);
+}
+
+/// K5: an edit that says LEAVE writes nothing: same bytes, same modification time, no save reached; the sidecar
+/// the lock needed stays behind.
+#[test]
+fn k5_leave_writes_nothing() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    holding(&path, &["a"]);
+    let before = std::fs::read(&path).expect("bytes");
+    let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open")
+        .set_modified(past)
+        .expect("set the time");
+    let saving: Rc<RefCell<bool>> = Rc::default();
+    let record = Rc::clone(&saving);
+    observe(Some(Box::new(move |point| {
+        if point == Point::BeforeSave {
+            *record.borrow_mut() = true;
+        }
+    })));
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        match registry.remove("zzz") {
+            Some(_) => Edit::Save(true),
+            None => Edit::Leave(false),
+        }
+    });
+    observe(None);
+    assert!(!result.expect("a leave is not an error"), "not found");
+    assert!(!*saving.borrow(), "no save was reached");
+    assert_eq!(std::fs::read(&path).expect("bytes"), before, "same bytes");
+    assert_eq!(
+        std::fs::metadata(&path)
+            .expect("meta")
+            .modified()
+            .expect("time"),
+        past,
+        "not rewritten"
+    );
+    assert!(sidecar(&folder).is_file(), "the lock's sidecar stays");
+}
+
+/// K6 (i): one folder reached through a linked folder shares the sidecar with its canonical spelling.
+#[cfg(unix)]
+#[test]
+fn k6_two_spellings_of_one_folder_share_the_lock() {
+    let (_dir, folder) = folder();
+    let real = folder.join("real");
+    std::fs::create_dir(&real).expect("real folder");
+    let linked = folder.join("linked");
+    std::os::unix::fs::symlink(&real, &linked).expect("a linked folder");
+    let held = hold(&sidecar(&real));
+    let result = SkillRegistry::edit_locked(&linked.join("skills.json"), Instant::now(), |_| {
+        Edit::Save(())
+    });
+    assert!(
+        matches!(result, Err(NotEdited::Locked(NotLocked::Busy))),
+        "the linked spelling meets the same lock: {result:?}"
+    );
+    drop(held);
+}
+
+/// K6 (ii): a registry file that is a link is locked beside the LINK, before and after its first save replaces
+/// the link with a plain file, and never beside the link's target.
+#[cfg(unix)]
+#[test]
+fn k6_a_linked_registry_is_locked_beside_the_link() {
+    let (_dir, folder) = folder();
+    let here = folder.join("here");
+    let there = folder.join("there");
+    std::fs::create_dir(&here).expect("here");
+    std::fs::create_dir(&there).expect("there");
+    let target = there.join("target.json");
+    holding(&target, &["a"]);
+    let path = here.join("skills.json");
+    std::os::unix::fs::symlink(&target, &path).expect("a linked registry");
+    let add = |registry: &mut SkillRegistry| Edit::Save(registry.insert(skill("b")));
+
+    let held = hold(&sidecar(&here));
+    let first = SkillRegistry::edit_locked(&path, Instant::now(), add);
+    assert!(
+        matches!(first, Err(NotEdited::Locked(NotLocked::Busy))),
+        "locked beside the link: {first:?}"
+    );
+    drop(held);
+    SkillRegistry::edit_locked(&path, Instant::now(), add).expect("released, it saves");
+    let held = hold(&sidecar(&here));
+    let again = SkillRegistry::edit_locked(&path, Instant::now(), add);
+    assert!(
+        matches!(again, Err(NotEdited::Locked(NotLocked::Busy))),
+        "the same sidecar after the save: {again:?}"
+    );
+    drop(held);
+    for name in [".skills.json.lock", ".target.json.lock"] {
+        assert!(
+            !there.join(name).exists(),
+            "no sidecar beside the target: {name}"
+        );
+    }
+}
+
+/// K7: a sidecar that cannot be taken (a folder has its name) refuses the write; the edit never runs.
+#[test]
+fn k7_a_sidecar_that_cannot_be_taken_refuses_the_write() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    holding(&path, &["a"]);
+    let before = std::fs::read(&path).expect("bytes");
+    std::fs::create_dir(sidecar(&folder)).expect("a folder where the sidecar goes");
+    let mut ran = false;
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |_| {
+        ran = true;
+        Edit::Save(())
+    });
+    assert!(
+        matches!(result, Err(NotEdited::Locked(NotLocked::Failed(_)))),
+        "cannot lock: {result:?}"
+    );
+    assert!(!ran, "the edit never ran");
+    assert_eq!(
+        std::fs::read(&path).expect("bytes"),
+        before,
+        "nothing written"
+    );
+}
+
+/// K8: the save keeps an owner-only registry owner-only.
+#[cfg(unix)]
+#[test]
+fn k8_the_mode_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    holding(&path, &["a"]);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("b")))
+    })
+    .expect("saved");
+    let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "still owner-only");
+}
