@@ -15,7 +15,9 @@ use super::subcommands::{
     AuditCommand, CapCommand, KubernetesCommand, ProtocolImportCommand, ProvenanceCommand,
     RankingCommand, TlsCommand, TrustCommand,
 };
-use super::{AccountsCommand, InitProfile, ToolCommand, api, dashboard_link, events};
+use super::{
+    AccountsCommand, InitProfile, ToolCommand, api, dashboard_link, events, remote_config,
+};
 use crate::cli::output::OutputFormat;
 
 /// The value of an off switch read from a flag or its environment
@@ -280,6 +282,10 @@ pub(crate) enum Command {
         /// Stdio command and arguments (after `--` separator, claude/codex style)
         #[arg(last = true)]
         trailing_command: Vec<String>,
+
+        /// Send the change to a running gateway instead of the local file
+        #[command(flatten)]
+        destination: remote_config::ConfigDestination,
     },
 
     /// Remove an MCP backend from the gateway configuration
@@ -292,6 +298,10 @@ pub(crate) enum Command {
         /// (comments and layout are lost); without it such a write is refused
         #[arg(long)]
         force: bool,
+
+        /// Send the removal to a running gateway instead of the local file
+        #[command(flatten)]
+        destination: remote_config::ConfigDestination,
     },
 
     /// List configured MCP backends
@@ -303,6 +313,9 @@ pub(crate) enum Command {
         /// List the built-in server library instead: login, default state
         #[arg(long)]
         available: bool,
+        /// With --available, read a running gateway's server library
+        #[command(flatten)]
+        destination: remote_config::ConfigDestination,
     },
 
     /// Get details about a specific MCP backend
@@ -315,7 +328,18 @@ pub(crate) enum Command {
         /// Print one JSON document on stdout; values stay hidden as in the text form
         #[arg(long)]
         json: bool,
+        /// Refused: get reads the local file only (use `api GET /ui/api/config`)
+        #[command(flatten)]
+        destination: remote_config::ConfigDestination,
     },
+
+    /// Change or revive one backend on a running gateway
+    #[command(subcommand)]
+    Backends(remote_config::BackendsCommand),
+
+    /// Act on servers a running gateway discovered
+    #[command(subcommand)]
+    Discovery(remote_config::DiscoveryCommand),
 
     /// Diagnose gateway and backend health
     ///
