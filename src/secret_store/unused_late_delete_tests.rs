@@ -642,6 +642,7 @@ fn l15a_sync_holding_keeps_the_lock_until_the_delete_returns() {
 fn l15b_bounded_holding_keeps_the_lock_after_the_caller_times_out() {
     const ROW: &str = "L15b bounded_holding_keeps_the_lock_after_the_caller_times_out";
     /// The caller's wait: far shorter than the parked call.
+    // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
     const WAIT: Duration = Duration::from_millis(50);
     use crate::config::keychain::{KeychainError, bounded_holding};
     let (dir, _vault) = bare_dir();

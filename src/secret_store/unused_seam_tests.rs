@@ -157,10 +157,12 @@ fn delete_crash_between_delete_and_line() {
         .strip_prefix(index.as_slice())
         .map(String::from_utf8_lossy);
     assert!(
-        added.as_deref().is_some_and(|line| line.matches('\n').count() == 1
-            && line.contains(&format!("\"name\":\"{name}\""))
-            && line.contains("\"store\":\"files\"")
-            && line.contains("\"op\":\"deleting\"")),
+        added
+            .as_deref()
+            .is_some_and(|line| line.matches('\n').count() == 1
+                && line.contains(&format!("\"name\":\"{name}\""))
+                && line.contains("\"store\":\"files\"")
+                && line.contains("\"op\":\"deleting\"")),
         "{ROW}: the stop should leave only this entry's deleting mark: {added:?}"
     );
     STOP_AFTER_STORE_DELETE.with(|cell| cell.set(false));
