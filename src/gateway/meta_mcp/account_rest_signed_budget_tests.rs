@@ -50,7 +50,7 @@ fn signed_and_budgeted(mut meta: MetaMcp) -> MetaMcp {
         true,
     );
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert(TOOL.to_string(), 1.0);

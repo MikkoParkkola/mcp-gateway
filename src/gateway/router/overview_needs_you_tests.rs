@@ -241,7 +241,7 @@ async fn s7b_needs_you_orders_invalid_config_refused_then_limits() {
     let (mut state, dir) = fixture(0, false).await;
     let _clock = test_clock::at_secs(super::overview_tests::BUDGET_NOW);
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.daily = Some(1.0);
@@ -519,7 +519,7 @@ async fn n2_sign_in_rows_sit_after_refusals_and_before_budgets() {
     let (mut state, dir) = fixture(0, false).await;
     let _clock = test_clock::at_secs(super::overview_tests::BUDGET_NOW);
     let mut governance = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     governance.budgets.daily = Some(1.0);

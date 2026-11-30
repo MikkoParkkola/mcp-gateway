@@ -86,7 +86,7 @@ async fn s4_budget_save() {
 /// S5: red oracle is 500 failed after a refusing reload, with byte-exact rollback.
 #[tokio::test]
 async fn s5_refusing_reload() {
-    let route = Route::with_reload(BASE, true).await;
+    let route = Route::with_reload(BASE, true, &crate::config::AuthConfig::default()).await;
     refused(
         route
             .save(json!([set("environment", &json!("prod"))]))
@@ -225,7 +225,7 @@ async fn s9b_invalid_config() {
 /// S9b: red oracle is 500, never 422, for an injected post-write Internal refusal.
 #[tokio::test]
 async fn s9b_internal_after_write() {
-    let route = Route::with_reload(BASE, true).await;
+    let route = Route::with_reload(BASE, true, &crate::config::AuthConfig::default()).await;
     refused(
         route
             .save(json!([set("environment", &json!("prod"))]))

@@ -550,7 +550,7 @@ async fn a_non_interactive_restart_cancels_nothing() {
     );
 }
 
-/// MIK-7982 C2 (NonInteractive): a health probe on an OAuth backend with no
+/// C2 (`NonInteractive`): a health probe on an OAuth backend with no
 /// token never begins a login. It answers `AuthorizationRequired` at once,
 /// and the browser stays closed.
 #[cfg(tp3)]

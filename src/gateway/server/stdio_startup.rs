@@ -125,7 +125,7 @@ impl Gateway {
             meta_mcp.set_capabilities(cap_backend);
         }
 
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = crate::playbook::PlaybookEngine::new();
             for dir in &self.config.playbooks.directories {
                 if let Ok(count) = engine.load_from_directory(dir) {
