@@ -186,3 +186,82 @@ fn w3u_a_dashboard_session_client_never_shows_the_old_secret() {
         "a dashboard session carries an old-secret match"
     );
 }
+
+/// The non-test Rust sources under `src/`, each with its path relative to it.
+fn production_sources() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("src reads").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "tests") {
+                    walk(&path, root, out);
+                }
+                continue;
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let is_test = name.as_deref().is_some_and(|n| n.contains("test"));
+            if path.extension().is_some_and(|e| e == "rs") && !is_test {
+                // One spelling on every platform (CI runs Windows too).
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("under src")
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
+                out.push((rel, std::fs::read_to_string(&path).expect("a source reads")));
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out);
+    out
+}
+
+/// The source half of w3u's session pin (ROTATE.2, delta :96 and :101): the
+/// unit row above proves something only if every validated session is judged
+/// with `dashboard_client()`. So exactly one place in the production sources
+/// builds a dashboard-session client, `dashboard_client` itself, and the
+/// session paths (the cookie attach, the session `who`, the live re-check)
+/// take their client from it. A second builder, or a path that stops naming
+/// it, fails here.
+#[cfg(tp4)]
+#[test]
+fn w3u_every_session_path_takes_the_one_session_client() {
+    let sources = production_sources();
+    let builders: Vec<&str> = sources
+        .iter()
+        .filter(|(_, text)| {
+            text.lines().any(|line| {
+                line.contains("credential_kind:")
+                    && line.contains("CredentialKind::DashboardSession")
+            })
+        })
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(
+        builders,
+        ["gateway/auth_clients.rs"],
+        "a dashboard-session client is built outside dashboard_client()"
+    );
+    let text = |path: &str| {
+        &sources
+            .iter()
+            .find(|(p, _)| p == path)
+            .unwrap_or_else(|| panic!("premise: {path} is a source"))
+            .1
+    };
+    for (path, call) in [
+        ("gateway/auth.rs", "insert(dashboard_client())"),
+        (
+            "gateway/auth.rs",
+            "from_request(Some(&dashboard_client()), None, key)",
+        ),
+        ("gateway/auth_live.rs", "found(dashboard_client(), None)"),
+    ] {
+        assert!(
+            text(path).contains(call),
+            "{path} no longer takes the session client from dashboard_client(): {call}"
+        );
+    }
+}
