@@ -285,10 +285,7 @@ async fn w3d_the_direct_route_flags_the_old_secrets_call() {
 /// event stream whose progress line goes out at once and whose result waits
 /// for `gate`; the handshake and the listing get plain JSON; a notification
 /// gets 202.
-fn held_answer(
-    ask: &Value,
-    gate: std::sync::Arc<tokio::sync::Notify>,
-) -> axum::response::Response {
+fn held_answer(ask: &Value, gate: std::sync::Arc<tokio::sync::Notify>) -> axum::response::Response {
     use axum::response::IntoResponse as _;
     use futures::StreamExt as _;
     let Some(id) = ask.get("id").cloned() else {
@@ -301,7 +298,8 @@ fn held_answer(
                 "params": {"progressToken": token, "progress": 1}});
             let outcome = serde_json::json!({"jsonrpc": "2.0", "id": id,
                 "result": {"content": [{"type": "text", "text": "released"}]}});
-            let lines = [progress, outcome].map(|frame| format!("event: message\ndata: {frame}\n\n"));
+            let lines =
+                [progress, outcome].map(|frame| format!("event: message\ndata: {frame}\n\n"));
             let [early, late] = lines;
             let parts = futures::stream::once(std::future::ready(early)).chain(
                 futures::stream::once(async move {
@@ -310,7 +308,10 @@ fn held_answer(
                 }),
             );
             let body = axum::body::Body::from_stream(parts.map(Ok::<_, std::convert::Infallible>));
-            return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], body)
+            return (
+                [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                body,
+            )
                 .into_response();
         }
         "tools/list" => serde_json::json!({"tools": [{"name": "read",
@@ -349,7 +350,10 @@ async fn hold_alpha(fx: &Fx, gate: &std::sync::Arc<tokio::sync::Notify>) {
     let backend = crate::backend::Backend::new(SERVER, config, &failsafe, POLL_EVERY);
     let backend = std::sync::Arc::new(backend);
     assert!(fx.state.backends.register(std::sync::Arc::clone(&backend)));
-    backend.get_tools_shared().await.expect("premise: the held backend lists read");
+    backend
+        .get_tools_shared()
+        .await
+        .expect("premise: the held backend lists read");
 }
 
 /// How often the held backend's health is polled; the row never waits on it.
@@ -368,7 +372,10 @@ async fn w3s_a_streamed_calls_late_record_is_flagged() {
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
     hold_alpha(&fx, &gate).await;
     let invocations = |fx: &Fx| -> Vec<Value> {
-        records(fx).into_iter().filter(|r| r["route"] == "meta").collect()
+        records(fx)
+            .into_iter()
+            .filter(|r| r["route"] == "meta")
+            .collect()
     };
     let before = invocations(&fx).len();
     let call = serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
@@ -382,7 +389,9 @@ async fn w3s_a_streamed_calls_late_record_is_flagged() {
     while !text.contains("notifications/progress") {
         let next = tokio::time::timeout(crate::test_wait::HANG_BOUND, stream.next()).await;
         let chunk = next.expect("premise: the notification came while the answer is held");
-        text.push_str(&String::from_utf8_lossy(&chunk.expect("an open stream").expect("bytes")));
+        text.push_str(&String::from_utf8_lossy(
+            &chunk.expect("an open stream").expect("bytes"),
+        ));
     }
     assert_eq!(
         invocations(&fx).len(),
@@ -396,11 +405,20 @@ async fn w3s_a_streamed_calls_late_record_is_flagged() {
     {
         text.push_str(&String::from_utf8_lossy(&chunk.expect("bytes")));
     }
-    assert!(text.contains("released"), "premise: the held answer came: {text}");
+    assert!(
+        text.contains("released"),
+        "premise: the held answer came: {text}"
+    );
     let late: Vec<Value> = invocations(&fx).into_iter().skip(before).collect();
-    assert!(!late.is_empty(), "premise: the invocation record was written");
+    assert!(
+        !late.is_empty(),
+        "premise: the invocation record was written"
+    );
     for record in late {
-        assert_eq!(record["who"]["previous_secret"], true, "unflagged: {record}");
+        assert_eq!(
+            record["who"]["previous_secret"], true,
+            "unflagged: {record}"
+        );
     }
 }
 

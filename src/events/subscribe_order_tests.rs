@@ -139,7 +139,10 @@ async fn w3e_a_subscribe_on_the_old_secret_is_flagged() {
         by_key.previous_secret = flag;
         let params = serde_json::json!({"name": NAME, "arguments": {"k": "v"},
             "delivery": {"mode": "webhook", "url": url("p"), "secret": whsec()}});
-        let answer = hub.subscribe(&by_key, Some(&params)).await.expect("subscribed");
+        let answer = hub
+            .subscribe(&by_key, Some(&params))
+            .await
+            .expect("subscribed");
         let handle = answer["id"].as_str().expect("a handle").to_owned();
         let records: Vec<serde_json::Value> = std::fs::read_to_string(&path)
             .unwrap_or_default()
@@ -149,9 +152,16 @@ async fn w3e_a_subscribe_on_the_old_secret_is_flagged() {
                 r["action"] == "events.subscribe" && r["subscription_id"] == handle.as_str()
             })
             .collect();
-        assert_eq!(records.len(), 1, "premise: the subscribe's own record (flag {flag})");
+        assert_eq!(
+            records.len(),
+            1,
+            "premise: the subscribe's own record (flag {flag})"
+        );
         let who = &records[0]["who"];
-        assert_eq!(who["credential_kind"], "api_key", "premise: an API-key caller: {who}");
+        assert_eq!(
+            who["credential_kind"], "api_key",
+            "premise: an API-key caller: {who}"
+        );
         if flag {
             assert_eq!(who["previous_secret"], true, "unflagged: {who}");
         } else {
