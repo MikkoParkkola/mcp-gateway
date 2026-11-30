@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/commands/skills_write.rs	not_edited	locked_refusal	1	no-record	the skills commands refuse a registry write when its lock is busy or cannot be taken; an offline command, no tool call to record
