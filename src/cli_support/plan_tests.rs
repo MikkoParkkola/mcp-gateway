@@ -65,7 +65,7 @@ impl Home {
     fn new(text: &str) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let config = dir.path().join("gateway.yaml");
-        std::fs::write(&config, text).expect("the config");
+        crate::gateway::test_helpers::write_owner_only(&config, text).expect("the config");
         Self {
             _dir: dir,
             config,

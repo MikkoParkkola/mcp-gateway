@@ -36,7 +36,11 @@ fn listed_without_the_lock(dir: &Path) -> Vec<String> {
 fn d19_a_removal_nobody_consented_to_is_refused_by_the_plan() {
     let home = tempfile::tempdir().expect("a folder");
     let config = home.path().join("gateway.yaml");
-    std::fs::write(&config, "backends:\n  a:\n    command: echo a\n").expect("the config");
+    crate::gateway::test_helpers::write_owner_only(
+        &config,
+        "backends:\n  a:\n    command: echo a\n",
+    )
+    .expect("the config");
     let before = std::fs::read(&config).expect("its bytes");
     let folder = listed_without_the_lock(home.path());
 

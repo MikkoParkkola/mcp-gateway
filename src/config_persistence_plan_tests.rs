@@ -17,7 +17,7 @@ const AB: &str = "backends:\n  a:\n    command: echo a\n  b:\n    command: echo 
 fn holding(text: &str) -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().expect("a folder");
     let config = home.path().join("gateway.yaml");
-    std::fs::write(&config, text).expect("the config");
+    crate::gateway::test_helpers::write_owner_only(&config, text).expect("the config");
     (home, config)
 }
 
@@ -376,7 +376,7 @@ fn d20_an_unchanged_plan_on_a_deleted_config_is_refused() {
 fn d20_an_unchanged_plan_on_a_re_pointed_config_is_refused() {
     let (home, real) = holding(AB);
     let other = home.path().join("other.yaml");
-    std::fs::write(&other, AB).expect("the other file");
+    crate::gateway::test_helpers::write_owner_only(&other, AB).expect("the other file");
     let config = home.path().join("linked.yaml");
     std::os::unix::fs::symlink(&real, &config).expect("a link to the config");
     // Bytes alone cannot show a same-bytes atomic replace: both files' inodes are taken before planning and must not
