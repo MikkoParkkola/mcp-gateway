@@ -280,6 +280,10 @@ impl ChildTree {
             self.group_signals_sent += 1;
             #[cfg(unix)]
             if let Some(pid) = self.pid {
+                // PROBE (scratch, never merged): the leader as seen at this kill.
+                eprintln!(
+                    "PROBE10374 kill pid={pid} exited_before={exited_before} exited={exited}"
+                );
                 signal_log::record(pid, signal_log::kill_outcome(pid, &sent, exited));
             }
         }
