@@ -298,6 +298,43 @@ fn ui_vaults_outside_tests_take_the_per_user_lock() {
     assert_eq!(calls, 3, "{ROW}: call sites of the opener");
 }
 
+/// The delete locks for the store its request names: inside the delete
+/// handler, the one opener call passes the request's store as its target. No
+/// route row can see that argument once a test build has no keychain client.
+#[test]
+fn the_delete_site_locks_for_the_requests_store() {
+    const ROW: &str = "the_delete_site_locks_for_the_requests_store";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/settings_unused.rs");
+    let text = std::fs::read_to_string(path).expect("settings_unused.rs");
+    let code = crate::test_source_text::sanitize(&text);
+    let body = block_after(&code, "fn delete_unused_entry(")
+        .unwrap_or_else(|| panic!("{ROW}: no delete handler"));
+    let calls: Vec<String> = body
+        .match_indices("ui_vault(")
+        .map(|(at, _)| {
+            let rest = &body[at..];
+            let mut depth = 0_i32;
+            let end = rest
+                .char_indices()
+                .find_map(|(i, c)| {
+                    depth += match c {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    (c == ')' && depth == 0).then_some(i + 1)
+                })
+                .unwrap_or(rest.len());
+            rest[..end].split_whitespace().collect()
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        ["ui_vault(config_dir(&worker.config_path),configured,target_store)"],
+        "{ROW}: the delete handler's opener call"
+    );
+}
+
 /// The value of each string literal in `src`, comments skipped: plain strings
 /// with `\n`, `\"`, `\\` and line-continuation escapes read; raw strings as
 /// written.
