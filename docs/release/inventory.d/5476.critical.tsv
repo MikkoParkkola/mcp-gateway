@@ -1,0 +1,1 @@
+src/gateway/router/judged_answer.rs	commit_before_early_answer	1	critical	d	commit_before_early_answer	Writes an early answer's held invocation records before it leaves and, when a write fails under fail-closed, replaces the answer with the audit-unavailable refusal (fail closed).
