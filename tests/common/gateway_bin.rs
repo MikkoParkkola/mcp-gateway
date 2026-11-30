@@ -470,19 +470,35 @@ fn wait_blocking(child: &mut tokio::process::Child, bound: std::time::Duration) 
 /// with none, stdin is closed from the start. Not for `serve`, which runs on.
 pub fn run_cli(args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> std::process::Output {
     let home = tempfile::tempdir().expect("isolated home for the command");
-    run_cli_in(home.path(), args, env, stdin)
+    run_in(home.path(), None, args, env, stdin)
 }
 
-/// `run_cli` with the home given, so the caller can look afterwards at what
-/// the command wrote there, or that it wrote nothing.
+/// `run_cli` with the home given and used as the working directory too, so
+/// the local commands' default `./gateway.yaml` is the home's file. The
+/// caller keeps the home, to look afterwards at what the command wrote there,
+/// or that it wrote nothing.
 pub fn run_cli_in(
     home: &Path,
     args: &[&str],
     env: &[(&str, &str)],
     stdin: Option<&[u8]>,
 ) -> std::process::Output {
+    run_in(home, Some(home), args, env, stdin)
+}
+
+/// The one runner; `cwd` is left as the test's own when not given.
+fn run_in(
+    home: &Path,
+    cwd: Option<&Path>,
+    args: &[&str],
+    env: &[(&str, &str)],
+    stdin: Option<&[u8]>,
+) -> std::process::Output {
     use std::io::Write as _;
     let mut cmd = command(home, Inherit::Nothing);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     cmd.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
