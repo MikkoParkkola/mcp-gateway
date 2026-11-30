@@ -516,7 +516,6 @@ async function statusTab(body, ctx) {
     countNote.textContent = finished ? ''
       : data.stopped === 'window_passed' ? COUNT_NOTE_WINDOW_PASSED : `${COUNT_NOTE_CAP} ${COUNT_HINT_NARROW}`;
     countNote.hidden = finished;
-    countNote.style.opacity = '0.15';
   }
 
   /** Read the counts for the filters and the page-1 window commit just asked for. */
@@ -528,13 +527,7 @@ async function statusTab(body, ctx) {
     clearCounts();
     const span = list.flight?.kind === 'page1' ? list.flight.window : null;
     if (!span) return;
-    const params = new URLSearchParams();
-    if (filters.server) params.set('server', filters.server);
-    if (filters.key) params.set('caller', filters.key);
-    if (filters.q) params.set('q', filters.q);
-    if (filters.rule) params.set('rule', filters.rule);
-    params.set('from', utcSeconds(new Date(span.from)));
-    params.set('to', utcSeconds(new Date(span.to)));
+    const params = paramsOf({ ...filters, outcome: null }, { window: span });
     const mine = new AbortController();
     counts.abort = mine;
     counts.pending = key;
