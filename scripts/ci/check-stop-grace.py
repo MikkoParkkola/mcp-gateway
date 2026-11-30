@@ -51,7 +51,7 @@ CLI_SRC = "src/cli/command.rs"
 # (`kubernetes controller` runs a reconcile loop) and need the grace. A first word
 # in neither set needs it too: a longer grace never cuts a stop short.
 ONE_SHOT_COMMANDS = frozenset({
-    "accounts", "add", "api", "audit", "cap", "dashboard-link", "doctor", "events", "get", "hash-key",
+    "accounts", "add", "api", "audit", "backends", "cap", "dashboard-link", "discovery", "doctor", "events", "get", "hash-key",
     "identity", "import", "init", "list", "provenance", "ranking", "remove", "runtime", "setup", "skills",
     "stats", "tls", "tool", "trust", "upgrade", "validate",
 })
