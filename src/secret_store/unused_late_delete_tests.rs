@@ -457,6 +457,8 @@ fn l10b_a_non_busy_lock_error_fails_the_delete_with_its_class() {
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(
+        // Matched by text: the lock error has no kind of its own to match
+        // (`NotLocked::Failed` and `DeleteRefused::Failed` both carry a String).
         why.contains("the in-flight lock could not be taken: "),
         "{ROW}: the lock error is not named: {why}"
     );
@@ -544,6 +546,27 @@ fn l13_a_delete_of_a_pending_name_probes_first() {
         1,
         "{ROW}: a second mark:\n{text}"
     );
+}
+
+#[test]
+fn l17_a_delete_refuses_when_its_earlier_mark_cannot_be_settled() {
+    const ROW: &str = "L17 a_delete_refuses_when_its_earlier_mark_cannot_be_settled (guard)";
+    let (rig, planted) = marked_rig();
+    // The probe's read errors; a delete that carried on past it would then
+    // see the entry and delete it.
+    rig.store.script_exists(vec![
+        Err(StoreError::Failed("injected".to_owned())),
+        Ok(true),
+    ]);
+    let got = rig.delete();
+    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
+    assert_eq!(
+        index_bytes(rig.dir.path()),
+        planted,
+        "{ROW}: a line was written"
+    );
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
 }
 
 #[cfg(unix)]
