@@ -355,7 +355,7 @@ register('servers', {
   tabs: {
     status: tab(serverStatus, statusTab),
     actions: tab(serverActions, notBuilt),
-    settings: tab(serverSettings, addCard),
+    settings: tab(addCard, serverSettings),
   },
   entries: [],
 });
