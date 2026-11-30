@@ -203,7 +203,7 @@ async fn the_history_restores_with_cost_governance_off() {
 
     let config = one_key_config(dir.path());
     assert!(
-        !config.cost_governance.enabled,
+        !config.cost_governance.is_enabled(),
         "premise: governance is off"
     );
     let gateway = crate::gateway::Gateway::new(config)

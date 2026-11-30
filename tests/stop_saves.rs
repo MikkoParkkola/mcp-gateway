@@ -87,7 +87,7 @@ fn write_config(root: &Path, mode: &str) -> PathBuf {
     }];
     config.capabilities.enabled = false;
     config.cache.default_ttl = Duration::ZERO;
-    config.cost_governance.enabled = true;
+    config.cost_governance.enabled = Some(true);
     config.cost_governance.default_cost = 0.01;
     config.tasks.store_dir = root.join("tasks").display().to_string();
     config.backends.insert(

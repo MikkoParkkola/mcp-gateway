@@ -176,7 +176,7 @@ pub(super) fn pending_restart_fields(running: &Config, wanted: &Config) -> Vec<&
     let control_plane_without_role_mapping = |c: &Config| {
         let mut cp = c.control_plane.clone();
         cp.role_mapping = crate::control_plane::ControlPlaneRoleMappingConfig::default();
-        canonical_json(&cp)
+        canonical_json(&(cp.export.is_enabled(), &cp))
     };
     if control_plane_without_role_mapping(running) != control_plane_without_role_mapping(wanted) {
         pending.push("control_plane");
@@ -200,6 +200,21 @@ pub(super) fn pending_restart_fields(running: &Config, wanted: &Config) -> Vec<&
     }
 
     pending
+}
+
+/// One section's comparable view, for the sections compared beside their switch.
+type SectionView = fn(&Config) -> String;
+
+/// Playbooks beside its switch: presence alone can turn it on while every
+/// serialised field stays equal. One view for the reload fingerprint and the
+/// restart list, so the two cannot drift apart.
+fn playbooks_view(c: &Config) -> String {
+    canonical_json(&(c.playbooks.is_enabled(), &c.playbooks))
+}
+
+/// Events beside its switch, as [`playbooks_view`].
+fn events_view(c: &Config) -> String {
+    canonical_json(&(c.events.is_enabled(), &c.events))
 }
 
 /// Every tracked section, paired with whether the file differs from the running
@@ -268,6 +283,15 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
     if let Some(entry) = sections.iter_mut().find(|(name, _)| *name == "meta_mcp") {
         entry.1 = meta_mcp_restart_only(running) != meta_mcp_restart_only(wanted);
     }
+    // Presence alone can turn playbooks or events on while every serialised
+    // field stays equal, so each is compared beside its switch.
+    let switched: [(&str, SectionView); 2] =
+        [("playbooks", playbooks_view), ("events", events_view)];
+    for (name, view) in switched {
+        if let Some(entry) = sections.iter_mut().find(|(n, _)| *n == name) {
+            entry.1 = view(running) != view(wanted);
+        }
+    }
     #[cfg(feature = "cost-governance")]
     if let Some(entry) = sections
         .iter_mut()
@@ -285,14 +309,15 @@ pub(super) fn tracked_sections(running: &Config, wanted: &Config) -> Vec<(&'stat
 /// across that line must still report.
 #[cfg(feature = "cost-governance")]
 fn cost_governance_differs(running: &Config, wanted: &Config) -> bool {
-    let live_budgets = running.cost_governance.enabled && wanted.cost_governance.enabled;
+    let live_budgets = running.cost_governance.is_enabled() && wanted.cost_governance.is_enabled();
     let view = |config: &Config| {
         let mut governance = config.cost_governance.clone();
         if live_budgets {
             governance.budgets = crate::cost_accounting::config::BudgetLimits::default();
             governance.alerts.clear();
         }
-        canonical_json(&governance)
+        // Its switch too: presence alone can turn governance on.
+        canonical_json(&(governance.is_enabled(), &governance))
     };
     view(running) != view(wanted)
 }
@@ -477,7 +502,7 @@ impl MetaFields {
             error_budget: canonical_json(&c.error_budget),
             capabilities: canonical_json(&c.capabilities),
             cache: canonical_json(&c.cache),
-            playbooks: canonical_json(&c.playbooks),
+            playbooks: playbooks_view(c),
             security: canonical_json(&c.security),
             webhooks: canonical_json(&c.webhooks),
             routing_profiles: canonical_json(&c.routing_profiles),
@@ -487,13 +512,13 @@ impl MetaFields {
             key_server: canonical_json(&c.key_server),
             agent_auth: canonical_json(&c.agent_auth),
             runtime: canonical_json(&c.runtime),
-            control_plane: canonical_json(&c.control_plane),
+            control_plane: canonical_json(&(c.control_plane.export.is_enabled(), &c.control_plane)),
             server_public_url: c.server.public_url.clone().unwrap_or_default(),
             #[cfg(feature = "cost-governance")]
-            cost_governance: canonical_json(&c.cost_governance),
+            cost_governance: canonical_json(&(c.cost_governance.is_enabled(), &c.cost_governance)),
             tasks: canonical_json(&c.tasks),
             idempotency: canonical_json(&c.idempotency),
-            events: canonical_json(&c.events),
+            events: events_view(c),
             server: canonical_json(&c.server),
             environment: c.environment.clone(),
             accounts: canonical_json(&c.accounts),

@@ -107,6 +107,28 @@ fn the_config_file_is_read_once_and_judged_by_kind() {
     assert_eq!(revision, FileRevision::of(GATEWAY.as_bytes()));
 }
 
+/// The UI's read is a save base, so a config whose env file does not read is
+/// not served as the file: a save on it would decide each feature switch
+/// without that environment. The unquoted `\U` makes the parser refuse it.
+#[test]
+fn a_config_whose_env_file_does_not_read_is_not_served() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vars = dir.path().join("vars.env");
+    write_owner_only(
+        &vars,
+        "MCP_GATEWAY_EVENTS__STORE_DIR=C:\\Users\\x\\events\n",
+    )
+    .expect("vars");
+    let path = gateway_file(
+        dir.path(),
+        &format!("env_files:\n  - '{}'\n", vars.display()),
+    );
+    assert_eq!(
+        read_gateway("discovery", Some(&path)).err(),
+        Some("gateway.yaml could not be loaded")
+    );
+}
+
 #[tokio::test]
 async fn each_find_is_judged_against_the_config_read() {
     let dir = tempfile::tempdir().expect("tempdir");

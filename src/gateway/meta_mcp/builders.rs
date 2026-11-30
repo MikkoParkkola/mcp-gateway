@@ -616,7 +616,7 @@ impl MetaMcp {
     pub(crate) fn with_spend_refusing_for_test(self, tool: &str) -> Self {
         use crate::cost_accounting::config::CostGovernanceConfig;
         let mut governance = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             ..Default::default()
         };
         governance.tool_costs.insert(tool.to_owned(), 2.0);
