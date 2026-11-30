@@ -80,6 +80,11 @@ fn the_test_constructor_is_crate_only_and_test_only() {
             continue;
         };
         let gated = crate::test_source_text::test_only(&block.attrs);
+        let owner = match block.self_ty.as_ref() {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        }
+        .unwrap_or_default();
         for inner in &block.items {
             let syn::ImplItem::Fn(f) = inner else {
                 continue;
@@ -90,13 +95,17 @@ fn the_test_constructor_is_crate_only_and_test_only() {
             }
             let crate_only = matches!(&f.vis, syn::Visibility::Restricted(r)
                 if r.in_token.is_none() && r.path.is_ident("crate"));
-            found.push((name, gated, crate_only));
+            found.push((owner.clone(), name, gated, crate_only));
         }
     }
     // Sorted, so the row does not pin source order; a second definition
     // of any name still fails on the count.
     found.sort();
-    let mut expected = NAMES.map(|n| (n.to_owned(), true, true)).to_vec();
+    let mut expected: Vec<_> = NAMES
+        .map(|n| ("VerifiedIdentity".to_owned(), n.to_owned(), true, true))
+        .to_vec();
+    // The provenance the crate's tests pass is test-only and crate-only too.
+    expected.push(("Provenance".to_owned(), "for_test".to_owned(), true, true));
     expected.sort();
     assert_eq!(found, expected);
 }
@@ -256,4 +265,47 @@ fn the_actor_id_is_length_prefixed_in_bytes() {
         VerifiedIdentity::stable_actor_id_for("https://\u{fc}.test", "s"),
         Some("oidc:15:https://\u{fc}.test:1:s".to_owned())
     );
+}
+
+/// T6: the checked constructor's first parameter is the source's proof and
+/// nothing else is new: if it took another type there, this coercion would
+/// not compile.
+#[test]
+fn checked_takes_a_provenance() {
+    let built: fn(
+        super::Provenance,
+        String,
+        String,
+        String,
+        Option<String>,
+        Vec<String>,
+    ) -> Option<VerifiedIdentity> = VerifiedIdentity::checked;
+    let identity = built(
+        super::Provenance::for_test(),
+        ISSUER.to_owned(),
+        "subject-1".to_owned(),
+        EMAIL.to_owned(),
+        None,
+        Vec::new(),
+    );
+    assert_eq!(
+        identity.map(|i| i.subject().to_owned()).as_deref(),
+        Some("subject-1")
+    );
+}
+
+/// X1: every source is named here, with no wildcard arm, so a new kind of
+/// provenance does not compile until this row names it too.
+#[test]
+fn provenance_lists_exactly_its_sources() {
+    fn source(from: &super::Provenance) -> &'static str {
+        match from {
+            super::Provenance::OidcToken(_) => "oidc id token",
+            super::Provenance::OpenWebUiAssertion(_) => "openwebui assertion",
+            super::Provenance::BrowserSession(_) => "browser session",
+            super::Provenance::OwnStore(_) => "own store",
+            super::Provenance::Test => "test",
+        }
+    }
+    assert_eq!(source(&super::Provenance::for_test()), "test");
 }

@@ -124,6 +124,10 @@ impl StoredIdentity {
     /// The verified identity these fields name, through the checked
     /// constructor: `None` for one that names nobody (an empty or blank
     /// issuer or subject), which then observes as no one.
+    ///
+    /// What it vouches for, and no more: these fields arrived through a stored
+    /// row. Code inside this module could still deserialize such a row from
+    /// any text, so nothing here proves a verifier ever saw the values.
     pub(super) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         crate::key_server::oidc::VerifiedIdentity::checked(
             crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
@@ -223,6 +227,10 @@ impl LiveBinding {
     /// The identity an OIDC bearer binding names, read back from the fields
     /// this gateway stored when it verified the bearer: `None` for any other
     /// binding, and for one that names nobody.
+    ///
+    /// The same limit as the stored identity's read-back: any crate code that
+    /// can name this enum can fill an OIDC binding from plain strings and hand
+    /// it in, so the token says where the fields came from, not who checked them.
     pub(super) fn oidc_identity(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         let Self::OidcBearer {
             issuer,

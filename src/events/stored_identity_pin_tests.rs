@@ -69,3 +69,101 @@ fn no_conversion_turns_a_stored_identity_into_a_verified_one() {
     offenders.retain(|o| !o.contains("stored_identity_pin_tests.rs"));
     assert!(offenders.is_empty(), "{offenders:?}");
 }
+
+/// Every path an import tree reaches, with its last name (`None` for a glob).
+fn import_leaves(
+    tree: &syn::UseTree,
+    path: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, Option<String>)>,
+) {
+    match tree {
+        syn::UseTree::Path(step) => {
+            path.push(step.ident.to_string());
+            import_leaves(&step.tree, path, out);
+            path.pop();
+        }
+        syn::UseTree::Name(name) => out.push((path.clone(), Some(name.ident.to_string()))),
+        syn::UseTree::Rename(rename) => {
+            out.push((path.clone(), Some(rename.ident.to_string())));
+        }
+        syn::UseTree::Glob(_) => out.push((path.clone(), None)),
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                import_leaves(item, path, out);
+            }
+        }
+    }
+}
+
+/// Imports, at any depth of one file, that would hand a stored identity a
+/// name: one naming the type, or a glob reaching into `records`.
+struct StoredImports {
+    file: String,
+    found: Vec<String>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for StoredImports {
+    fn visit_item_use(&mut self, import: &'ast syn::ItemUse) {
+        let mut leaves = Vec::new();
+        import_leaves(&import.tree, &mut Vec::new(), &mut leaves);
+        for (path, last) in leaves {
+            let glob_into_records = last.is_none() && path.iter().any(|s| s.as_str() == "records");
+            if glob_into_records || last.as_deref() == Some("StoredIdentity") {
+                self.found.push(format!(
+                    "{}: {}::{}",
+                    self.file,
+                    path.join("::"),
+                    last.as_deref().unwrap_or("*")
+                ));
+            }
+        }
+        syn::visit::visit_item_use(self, import);
+    }
+}
+
+/// N2: outside the events module a stored identity has no name, so its read-back
+/// method cannot be reached from there. No import anywhere under src/events, at
+/// any depth or visibility, names the type or globs into `records`, and
+/// `records` stays a private module.
+#[test]
+fn events_reexports_no_stored_identity() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/events");
+    let mut pending = vec![root.clone()];
+    let mut found = Vec::new();
+    let mut files = 0;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("events dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).expect("source");
+                let parsed =
+                    syn::parse_file(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let mut imports = StoredImports {
+                    file: path.display().to_string(),
+                    found: Vec::new(),
+                };
+                syn::visit::Visit::visit_file(&mut imports, &parsed);
+                found.extend(imports.found);
+                files += 1;
+            }
+        }
+    }
+    assert!(files > 10, "the walk read the events module: {files} files");
+    assert!(found.is_empty(), "{found:?}");
+    let module = syn::parse_file(include_str!("mod.rs")).expect("events/mod.rs parses");
+    let records: Vec<&syn::ItemMod> = module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(m) if m.ident == "records" => Some(m),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(records.len(), 1, "one records module");
+    assert!(
+        matches!(records[0].vis, syn::Visibility::Inherited) && records[0].content.is_none(),
+        "records is declared as a private `mod records;`"
+    );
+}
