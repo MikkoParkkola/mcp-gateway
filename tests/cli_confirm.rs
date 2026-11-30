@@ -166,6 +166,8 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
             ),
             "{label}: stderr"
         );
+        // Nothing on stdout: the question is not printed when nobody can answer it.
+        assert_eq!(text(&out.stdout), "", "{label}: stdout");
         assert_eq!(
             std::fs::read_to_string(&config).expect("config"),
             CONFIG,
