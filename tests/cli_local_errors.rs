@@ -23,10 +23,13 @@ use std::process::Output;
 use clap::CommandFactory as _;
 
 /// The remote leaves, which report on the remote error shape instead.
-const REMOTE: [&str; 4] = [
+const REMOTE: [&str; 7] = [
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
     "dashboard-link",
+    "discovery adopt",
     "events dead-letters",
 ];
 

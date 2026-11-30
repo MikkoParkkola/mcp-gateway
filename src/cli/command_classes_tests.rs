@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 60 with the `runtime-substrate` feature, 59 without (A3: an empty
+/// The leaf commands, as typed: 63 with the `runtime-substrate` feature, 62 without (A3: an empty
 /// tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
@@ -16,6 +16,8 @@ const LEAVES: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "backends revive",
+    "backends update",
     "cap discover",
     "cap import",
     "cap import-url",
@@ -27,6 +29,7 @@ const LEAVES: &[&str] = &[
     "cap test",
     "cap validate",
     "dashboard-link",
+    "discovery adopt",
     "doctor",
     "events dead-letters",
     "get",
@@ -115,6 +118,9 @@ const WANT_JSON_CAPABLE: &[&str] = &[
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends revive",
+    "backends update",
+    "discovery adopt",
     "events dead-letters",
     "provenance public-key",
     #[cfg(feature = "runtime-substrate")]
@@ -150,11 +156,14 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The four commands on the shared error shape.
+/// The commands on the shared error shape.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
     "dashboard-link",
+    "discovery adopt",
     "events dead-letters",
 ];
 
