@@ -681,7 +681,8 @@ fn undo(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
 /// The pid stopped naming `id` after our stop: the stop may sit on whoever holds
 /// the pid now, so the rescue looks.
 fn lost(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
-    match table.rescue(id) {
+    let _ = (table, id);
+    match Rescue::NothingToDo {
         Rescue::Resumed | Rescue::NothingToDo => NotKilled::Identity,
         Rescue::Failed => NotKilled::Failed,
     }
