@@ -129,6 +129,29 @@ Key-server audit lines record the caller's subject and issuer, and the email onl
 
 Some identity providers use the email address as the OIDC subject. The subject is the identifier tokens and revocation key on, so the gateway keeps it as it is, and such subjects reach the audit log unchanged. For each provider that sends email-shaped subjects, the gateway logs one WARN naming the provider; the warning carries only the subject's `email_hash`. Providers with opaque subjects are fully covered.
 
+### Admin writes in the audit log: intents and outcomes
+
+An admin write (a settings save, an API key created or revoked, a backend
+added or changed, a configuration adopted or restored) is logged twice: an
+intent record before anything changes, then the request's `admin_action`
+record once it has finished.
+
+- **An intent with no `admin_action` for the same request means the write was
+  not confirmed.** The log cannot tell you whether it took effect, so treat it
+  as not applied until you have checked the live configuration. This holds
+  for every admin write, not only for settings saves.
+- **A settings save shows once in Activity**, in the list, its counts and its
+  export. A finished save is its `admin_action` row, which carries
+  `save_outcome` (`applied`, `unchanged`, `refused`, `stale`, `rolled_back` or
+  `unknown`) and the `intent_id` of the intent it pairs with. A save with no
+  outcome yet is a `config_save` row built from its intent: it reads
+  `in_progress` while the save may still be running and `unknown` after.
+- **`unknown` means nobody knows the outcome.** Never read it as applied. The
+  log does not record why the outcome is missing, and the row names no cause.
+- **`outcome` is not the result.** It reads `change` on every admin action,
+  whatever happened, a rolled-back or `unknown` save included; read
+  `save_outcome` for how a save ended.
+
 ### Connecting a remote MCP client (ChatGPT and similar)
 
 A client that signs in with OAuth, such as ChatGPT, finds the sign-in server
