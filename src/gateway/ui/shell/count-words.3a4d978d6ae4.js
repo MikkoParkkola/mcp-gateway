@@ -22,5 +22,3 @@ export const COUNT_HINT_NARROW = 'Choose a shorter range to get exact counts.';
 export const COUNT_NOTE_ROTATED = 'The log changed over while the count was running; reload the page for a fresh count.';
 /** Policies' cell form for a count that is a lower bound; {n} is the grouped number. */
 export const COUNT_CELL_AT_LEAST = 'at least {n}';
-/** Policies' cell form when the part read held no hits. */
-export const COUNT_CELL_NONE_READ = 'no hits in the part read';

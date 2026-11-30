@@ -7,7 +7,7 @@
 // registers in the same module instance the document loaded.
 import { register, segmented } from '/ui/assets/shell.0b737b2f3188.js';
 import * as listCore from '/ui/assets/activity-list.3e4eec96100d.js';
-import { COUNT_HINT_NARROW, COUNT_MORE, COUNT_NOTE_CAP, COUNT_NOTE_WINDOW_PASSED } from '/ui/assets/count-words.747225320662.js';
+import { COUNT_HINT_NARROW, COUNT_MORE, COUNT_NOTE_CAP, COUNT_NOTE_WINDOW_PASSED } from '/ui/assets/count-words.3a4d978d6ae4.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -516,7 +516,6 @@ async function statusTab(body, ctx) {
     countNote.textContent = finished ? ''
       : data.stopped === 'window_passed' ? COUNT_NOTE_WINDOW_PASSED : `${COUNT_NOTE_CAP} ${COUNT_HINT_NARROW}`;
     countNote.hidden = finished;
-    countNote.style.opacity = '0.15';
   }
 
   /** Read the counts for the filters and the page-1 window commit just asked for. */
