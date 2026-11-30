@@ -499,3 +499,163 @@ fn a_forwarded_code_is_read_in_each_shape() {
         "{seen:#?}"
     );
 }
+
+/// The forms `what`'s sites were judged as.
+fn forms_at<'a>(seen: &'a [(String, String)], what: &str) -> Vec<&'a str> {
+    seen.iter()
+        .filter(|(w, _)| w == what)
+        .map(|(_, f)| f.as_str())
+        .collect()
+}
+
+/// A `Self { code }` literal is a site (it needs a row): the walk cannot tell which impl it is
+/// in, so the integer check keeps it.
+#[test]
+fn a_self_literal_is_kept_as_a_site() {
+    let source = "struct Reply { code: i32 }
+        impl Reply { fn new(n: i32) -> Self { Self { code: n.abs() } } }";
+    let seen = judged(source, "");
+    assert_eq!(
+        forms_at(&seen, "literal Self"),
+        ["OTHER n.abs(..)"],
+        "{seen:#?}"
+    );
+}
+
+/// An or-pattern whose alternatives bind `code` from different types proves no copy: OTHER.
+#[test]
+fn an_or_pattern_of_different_origins_proves_nothing() {
+    let source = "enum Wire { Rpc { code: i32 } }
+        enum Local { Note { code: i32 } }
+        fn build(code: i32) -> i32 { code }
+        fn pick(e: Result<Wire, Local>) {
+            match e { Ok(Wire::Rpc { code }) | Err(Local::Note { code }) => { build(code); } }
+        }";
+    let seen = judged(source, "");
+    let forms = forms_at(&seen, "call -::build");
+    assert!(
+        !forms.is_empty() && forms.iter().all(|f| f.starts_with("OTHER")),
+        "{seen:#?}"
+    );
+}
+
+/// A number under a cast is OTHER (the cast can change it); a forwarded code under a cast keeps
+/// its form.
+#[test]
+fn a_cast_number_is_other_a_cast_forward_is_not() {
+    let source = "struct W { code: i32 }
+        fn fixed() -> W { W { code: 70000 as i16 as i32 } }
+        fn passed(code: i64) -> W { W { code: code as i32 } }";
+    let seen = judged(source, "");
+    let forms = forms_at(&seen, "literal W");
+    assert!(
+        forms.iter().any(|f| f.starts_with("OTHER")),
+        "a cast number is OTHER: {seen:#?}"
+    );
+    assert!(
+        forms.contains(&"forwarded code"),
+        "a cast forward keeps its form: {seen:#?}"
+    );
+    assert!(!forms.iter().any(|f| f.starts_with("literal")), "{seen:#?}");
+}
+
+/// In a JSON body written as text, a number is whole only where the value ends: `-32{s}` is
+/// OTHER, `-32601,` is the literal.
+#[test]
+fn a_text_number_must_end_where_the_value_ends() {
+    let source = r#"
+        fn joined(s: u8) -> String { format!("{{\"code\":-32{s}}}") }
+        fn whole() -> String { format!("{{\"code\": -32601, \"m\": 1}}") }
+    "#;
+    let seen = judged(source, "");
+    assert!(
+        seen.iter()
+            .any(|(w, f)| w == "key" && f.starts_with("OTHER")),
+        "{seen:#?}"
+    );
+    assert!(has(&seen, "key", "literal -32601"), "{seen:#?}");
+    assert!(!has(&seen, "key", "literal -32"), "{seen:#?}");
+}
+
+/// A macro value is read whole even with a comma inside `<..>`, so its inner numbers are
+/// checked; a raw-string `code` key is a key.
+#[test]
+fn a_macro_value_is_read_whole_and_raw_keys_count() {
+    let source = r##"
+        fn turbo() -> Value { json!({"code": make::<u8, u16>(-32016), "m": 1}) }
+        fn raw() -> Value { json!({r#"code"#: -32602}) }
+    "##;
+    let seen = judged(source, "");
+    assert!(has(&seen, "key", "OTHER make(..)"), "{seen:#?}");
+    assert!(has(&seen, "key", "literal -32602"), "{seen:#?}");
+    let table = BTreeSet::from([-32602]);
+    let forward = "site\tsrc/lib.rs\tturbo\tkey\tforward\t-\tr\n";
+    assert_eq!(
+        wrong_count(source, forward, Some(&table)),
+        1,
+        "the -32016 inside the turbofish call is checked"
+    );
+}
+
+/// A compound assignment to `.code` is an OTHER site.
+#[test]
+fn a_compound_assignment_to_code_is_a_site() {
+    let source = "struct W { code: i32 }
+        fn bump(w: &mut W) { w.code += 1; }";
+    let seen = judged(source, "");
+    let forms = forms_at(&seen, "assign");
+    assert!(
+        !forms.is_empty() && forms.iter().all(|f| f.starts_with("OTHER")),
+        "{seen:#?}"
+    );
+}
+
+/// A duplicate row and a row that matches nothing are both wrong.
+#[test]
+fn duplicate_and_stale_rows_are_wrong() {
+    let source = "enum Wire { Rpc { code: i32 } }
+        fn build(n: i32) -> Wire { Wire::Rpc { code: n.abs() } }";
+    let site = "site\tsrc/lib.rs\tbuild\tliteral Rpc\tforward\t-\tr\n";
+    assert_eq!(
+        wrong_count(source, &format!("{WIRE_SENDS}{site}"), None),
+        0,
+        "one row each"
+    );
+    assert_eq!(
+        wrong_count(source, &format!("{WIRE_SENDS}{site}{site}"), None),
+        1,
+        "a duplicate site row"
+    );
+    assert_eq!(
+        wrong_count(source, &format!("{WIRE_SENDS}{WIRE_SENDS}{site}"), None),
+        1,
+        "a duplicate definition row"
+    );
+    let stale = "site\tsrc/lib.rs\tgone\tliteral Rpc\tforward\t-\tr\n";
+    assert_eq!(
+        wrong_count(source, &format!("{WIRE_SENDS}{site}{stale}"), None),
+        1,
+        "a site row that matches nothing"
+    );
+}
+
+/// A numbers row whose entry reads as no number is wrong with or without a table.
+#[test]
+fn a_numbers_row_must_read_as_numbers() {
+    let source = "enum Wire { Rpc { code: i32 } }
+        fn build(n: i32) -> Wire { Wire::Rpc { code: n.abs() } }";
+    let row = |numbers: &str| {
+        format!("{WIRE_SENDS}site\tsrc/lib.rs\tbuild\tliteral Rpc\tnumbers\t{numbers}\tr\n")
+    };
+    assert_eq!(wrong_count(source, &row("-32603"), None), 0);
+    assert_eq!(wrong_count(source, &row("not-a-number"), None), 1);
+}
+
+/// While the production row is ignored, the walk still reads the whole crate: it finds
+/// definitions and sites, and nothing in it panics.
+#[test]
+fn the_walk_reads_the_real_crate() {
+    let inv = scan(crate_root(), &ROOTS);
+    assert!(!inv.definitions.is_empty(), "the walk found no definition");
+    assert!(!all_sites(&inv).is_empty(), "the walk found no site");
+}
