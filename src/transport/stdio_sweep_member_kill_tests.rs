@@ -127,7 +127,7 @@ fn m2_no_kill_without_a_confirmed_stop() {
         [Sig::Stop, Sig::Cont],
         "a Kill was asked for a member never seen stopped"
     );
-    let spent = table.clock - began;
+    let spent = table.clock.saturating_sub(began);
     assert!(
         spent >= PAUSE_CAP && spent <= PAUSE_CAP + ms(4),
         "the polling did not end at the per-member budget: {spent:?}"
@@ -234,9 +234,9 @@ fn m5_a_held_handle_needs_no_stop() {
 }
 
 /// M5b. A slot is free but no pidfd can be had, and the member runs: the first
-/// Kill comes back NotStopped, which is not the answer; the stop route follows
+/// Kill comes back `NotStopped`, which is not the answer; the stop route follows
 /// and ends in a by-pid Kill of a stopped member.
-/// Red when that NotStopped is taken as a failure.
+/// Red when that `NotStopped` is taken as a failure.
 #[test]
 fn m5b_no_pidfd_despite_a_slot_falls_through_to_the_stop() {
     let mut table = Fake::new(&[(10, 1), (11, 10)]);
@@ -262,10 +262,10 @@ fn m6_each_member_gives_up_at_its_own_budget() {
         let began = table.clock;
         let left = deadline.saturating_sub(began);
         assert_eq!(end_one(&mut table, pid, 0, left), Err(NotKilled::Failed));
+        let spent = table.clock.saturating_sub(began);
         assert!(
-            table.clock - began <= PAUSE_CAP + ms(4),
-            "pid {pid} held the walk for {:?}",
-            table.clock - began
+            spent <= PAUSE_CAP + ms(4),
+            "pid {pid} held the walk for {spent:?}"
         );
         assert_eq!(table.attempted(pid), [Sig::Stop, Sig::Cont], "pid {pid}");
     }

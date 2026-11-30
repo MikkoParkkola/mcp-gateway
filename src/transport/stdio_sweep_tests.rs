@@ -56,6 +56,23 @@ struct Proc {
     fork_at: Option<u32>,
 }
 
+impl Proc {
+    /// A plain running process leading its own group, with no staged behaviour.
+    fn running(pid: u32, ppid: u32) -> Self {
+        Self {
+            id: id(pid),
+            ppid,
+            pgid: pid,
+            state: ProcState::Running,
+            churns: false,
+            ignores_stop: false,
+            stop_lag: 0,
+            stop_in: None,
+            fork_at: None,
+        }
+    }
+}
+
 struct Fake {
     procs: Vec<Proc>,
     /// Every signal the sweep ATTEMPTED: (pid, start time it named, signal).
@@ -124,17 +141,7 @@ impl Fake {
     fn new(tree: &[(u32, u32)]) -> Self {
         let procs = tree
             .iter()
-            .map(|&(pid, ppid)| Proc {
-                id: id(pid),
-                ppid,
-                pgid: pid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            })
+            .map(|&(pid, ppid)| Proc::running(pid, ppid))
             .collect();
         Self {
             procs,
@@ -221,18 +228,7 @@ impl Fake {
             .collect();
         for parent in forking {
             self.next_pid += 1;
-            let pgid = self.next_pid;
-            self.procs.push(Proc {
-                id: id(self.next_pid),
-                ppid: parent,
-                pgid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            });
+            self.procs.push(Proc::running(self.next_pid, parent));
         }
         for p in &mut self.procs {
             if let Some(left) = p.stop_in {
@@ -254,18 +250,7 @@ impl Fake {
             .collect();
         for parent in spawning {
             self.next_pid += 1;
-            let pgid = self.next_pid;
-            self.procs.push(Proc {
-                id: id(self.next_pid),
-                ppid: parent,
-                pgid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            });
+            self.procs.push(Proc::running(self.next_pid, parent));
         }
     }
 }
@@ -286,17 +271,7 @@ impl ProcessTable for Fake {
             };
         }
         if self.appear_at_read == Some(self.reads) {
-            self.procs.push(Proc {
-                id: id(900),
-                ppid: 1,
-                pgid: 900,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            });
+            self.procs.push(Proc::running(900, 1));
         }
         if self.blind {
             return Listing {
