@@ -56,6 +56,11 @@ pub(crate) trait SecretStore {
     /// the store's own call is over, even once the caller has stopped waiting.
     /// There is no default: every store states how it keeps the lock.
     fn delete_holding(&self, name: &str, held: InFlight) -> Result<(), StoreError>;
+    /// Makes an absence this store reported durable, before the index records
+    /// the entry removed. A store whose answer is already durable does nothing.
+    fn settle_absent(&self, _name: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// The lock on one name that a delete keeps while its store call can still run.

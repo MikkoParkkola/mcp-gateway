@@ -30,6 +30,9 @@ pub(super) struct Fault {
     exists_replies: Mutex<std::collections::VecDeque<Result<bool, StoreError>>>,
     /// Runs inside the next `delete`, before it answers.
     on_delete: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs inside the next `settle_absent`, before it answers.
+    on_settle: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    settle_error: Mutex<Option<StoreError>>,
 }
 
 impl Fault {
@@ -41,12 +44,23 @@ impl Fault {
             delete_error: Mutex::default(),
             exists_replies: Mutex::default(),
             on_delete: Mutex::default(),
+            on_settle: Mutex::default(),
+            settle_error: Mutex::default(),
         }
     }
 
     /// Runs `hook` inside the next `delete` call.
     pub(super) fn on_delete(&self, hook: impl FnOnce() + Send + 'static) {
         *self.on_delete.lock().expect("delete hook") = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` inside the next `settle_absent` call.
+    pub(super) fn on_settle(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.on_settle.lock().expect("settle hook") = Some(Box::new(hook));
+    }
+
+    pub(super) fn set_settle(&self, error: StoreError) {
+        *self.settle_error.lock().expect("settle fault") = Some(error);
     }
 
     /// Queues answers for the next `exists` calls, one per call.
@@ -148,6 +162,19 @@ impl SecretStore for Fault {
         self.entries.lock().expect("entries").remove(name);
         Ok(())
     }
+
+    fn settle_absent(&self, name: &str) -> Result<(), StoreError> {
+        self.note("settle", name);
+        let hook = self.on_settle.lock().expect("settle hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.settle_error
+            .lock()
+            .expect("settle fault")
+            .clone()
+            .map_or(Ok(()), Err)
+    }
 }
 
 pub(super) fn fault_entry() -> (
@@ -205,6 +232,11 @@ pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
 /// created or removal line.
 fn ops_written(dir: &std::path::Path, before: &[u8]) -> Vec<String> {
     let all = index_bytes(dir);
+    assert!(
+        all.starts_with(before),
+        "the lines before the delete changed:\n{}",
+        String::from_utf8_lossy(&all)
+    );
     String::from_utf8_lossy(&all[before.len()..])
         .lines()
         .map(|line| {
