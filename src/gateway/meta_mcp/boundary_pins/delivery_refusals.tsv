@@ -340,7 +340,7 @@ src/oauth/client/refresh_flight.rs	send	is_ssrf_refusal	1	not-delivered	predicat
 src/oauth/client/refresh_flight.rs	send	refuse_oversized_expires_in	1	not-a-decision	a malformed token answer from the identity provider
 src/oauth/client/registration.rs	ensure_client_id_with_redirect	is_ssrf_refusal	1	not-delivered	predicate
 src/oauth/client/renewal.rs	attempt_background_renewal	is_ssrf_refusal	2	not-delivered	predicate
-src/oauth/client/token_access.rs	get_token	is_ssrf_refusal	1	not-delivered	predicate
+src/oauth/client/token_access.rs	refresh_before_login	is_ssrf_refusal	1	not-delivered	predicate
 src/oauth/client/token_access.rs	get_token_detached	is_ssrf_refusal	1	not-delivered	predicate
 src/personal_accounts/vault.rs	after_upstream_401	refusal	1	not-a-decision	an account credential failure
 src/personal_accounts/vault.rs	mint_refusal	refusal	2	not-a-decision	an account credential failure

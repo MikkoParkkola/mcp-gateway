@@ -19,7 +19,7 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
-    pub(super) fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             opened: StdMutex::new(Vec::new()),
             signal: tokio::sync::Notify::new(),
@@ -96,7 +96,7 @@ pub(super) async fn counted_authorization_server() -> (String, Arc<AtomicUsize>)
 /// An HTTP backend at `origin` whose OAuth client keeps tokens in `dir` and
 /// opens `browser`, with `timeout` as its request (and fill) bound. A fixed
 /// `callback_port` makes a held callback listener visible as a held port.
-pub(super) fn login_backend(
+pub(crate) fn login_backend(
     origin: &str,
     dir: &std::path::Path,
     browser: &Arc<Browser>,
@@ -124,7 +124,7 @@ pub(crate) enum Account {
 }
 
 /// [`login_backend`] with an explicit [`Account`].
-pub(super) fn login_backend_with(
+pub(crate) fn login_backend_with(
     origin: &str,
     dir: &std::path::Path,
     browser: &Arc<Browser>,

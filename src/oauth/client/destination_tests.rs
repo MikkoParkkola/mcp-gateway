@@ -575,7 +575,7 @@ async fn a_refused_token_refresh_redirect_is_typed_ssrf_blocked() {
         .save(&key, &client.resource_url, &stored)
         .unwrap();
     let error = client
-        .refresh_token()
+        .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
         .await
         .expect_err("a refused refresh hop must surface");
     assert!(error.to_string().contains("SSRF blocked"), "{error}");

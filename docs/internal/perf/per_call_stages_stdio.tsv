@@ -481,12 +481,14 @@ src/gateway/server/warmstart.rs	warm	-	hot-reload registration warming (tools/li
 src/gateway/server/warmstart.rs	warm_locked	-	hot-reload registration warming, off the request path
 src/gateway/server/warmstart.rs	warm_start_prefetches_tools	-	startup warm-start (tools/list prefetch), before serving
 src/gateway/server/warmstart.rs	warm_start_until_cached	-	startup warm-start retry loop, off the request path
+src/gateway/server/warmstart.rs	warm_until_cached	-	startup warm-start retry loop body, run inside the non-interactive scope, off the request path
 src/gateway/server/warmstart/retry.rs	default	-	warm-start retry policy default, read at startup
 src/gateway/server/warmstart/retry.rs	dormant_action	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	effective_attempt_timeout	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	gap_before_attempt	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	is_readiness_error	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/retry.rs	is_transient_io	-	startup warm-start retry loop, off the request path
+src/gateway/server/warmstart/retry.rs	log_sign_in_needed	-	startup warm-start sign-in line, off the request path
 src/gateway/server/warmstart/retry.rs	retry_warm_start_attempts	-	startup warm-start retry loop, off the request path
 src/gateway/server/warmstart/tests.rs	a_backend_that_becomes_reachable_later_is_still_cached	-	test-only (the module is cfg(test))
 src/gateway/server/warmstart/tests.rs	a_backend_that_really_has_no_tools_is_accepted	-	test-only (the module is cfg(test))
