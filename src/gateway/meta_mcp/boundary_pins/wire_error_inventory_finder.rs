@@ -26,6 +26,9 @@ struct Inventory {
     functions: BTreeSet<(String, String)>,
     /// (file, function) -> the integer member of the tuple it returns.
     tuple_fns: BTreeMap<(String, String), usize>,
+    /// (file, function) names that two tuple functions share (two impls' `make`): the walk
+    /// cannot tell their bodies apart, so every member of their tuples is a site (fail closed).
+    ambiguous_tuple_fns: BTreeSet<(String, String)>,
     /// (file, line, column) of a bare `code` -> the binding it names.
     origins: BTreeMap<(String, usize, usize), Origin>,
 }
@@ -79,8 +82,10 @@ impl Inventory {
                 member: String::new(),
                 kind: DefKind::Tuple { member },
             });
-            self.tuple_fns
-                .insert((file.to_owned(), name.clone()), member);
+            let key = (file.to_owned(), name.clone());
+            if self.tuple_fns.insert(key.clone(), member).is_some() {
+                self.ambiguous_tuple_fns.insert(key);
+            }
         }
         if let Some(body) = body {
             let mut walk = Bindings::new(file, sig);
@@ -191,8 +196,9 @@ fn head_call(expr: &syn::Expr) -> Option<(Option<String>, String)> {
 
 /// Whether a chain keeps its head call's tuple: every step after the head either passes the
 /// tuple through (`?`, `.await`, `.unwrap()`, `.expect(..)`, `.clone()`, `.ok()`, `.as_ref()`)
-/// or is a fallback (`unwrap_or_else`, `or_else`, `map_or_else`) whose closures all end in a
-/// tuple literal, read as a body tuple. Any other step can supply or change the code.
+/// or is a fallback (`unwrap_or_else`, `or_else`, `map_or_else`) whose closures' bodies ARE tuple
+/// literals, each read as a body tuple. Anything else (a block, an `if`, a `match`, a call, a
+/// `return`) makes the binding OTHER: the boundary is the shape read whole, never a guess.
 fn chain_keeps_origin(expr: &syn::Expr) -> bool {
     match expr {
         syn::Expr::Try(t) => chain_keeps_origin(&t.expr),
@@ -204,10 +210,9 @@ fn chain_keeps_origin(expr: &syn::Expr) -> bool {
             let name = m.method.to_string();
             let step_keeps = match name.as_str() {
                 "unwrap" | "expect" | "clone" | "ok" | "as_ref" => true,
-                "unwrap_or_else" | "or_else" | "map_or_else" => m
-                    .args
-                    .iter()
-                    .all(|arg| matches!(arg, syn::Expr::Closure(c) if ends_in_tuples(&c.body))),
+                "unwrap_or_else" | "or_else" | "map_or_else" => m.args.iter().all(|arg| {
+                    matches!(arg, syn::Expr::Closure(c) if matches!(c.body.as_ref(), syn::Expr::Tuple(_)))
+                }),
                 _ => false,
             };
             step_keeps && chain_keeps_origin(&m.receiver)
@@ -216,13 +221,14 @@ fn chain_keeps_origin(expr: &syn::Expr) -> bool {
     }
 }
 
-/// The closures handed to the calls of a method chain after its head (`.unwrap_or_else(|| ..)`).
+/// The closures handed to the calls of a method chain AFTER its head (`.unwrap_or_else(|| ..)`);
+/// a closure passed to the head call itself is no fallback of its result.
 fn chain_closures(expr: &syn::Expr) -> Vec<&syn::ExprClosure> {
     match expr {
         syn::Expr::Try(t) => chain_closures(&t.expr),
         syn::Expr::Await(a) => chain_closures(&a.base),
         syn::Expr::Paren(p) => chain_closures(&p.expr),
-        syn::Expr::MethodCall(m) => {
+        syn::Expr::MethodCall(m) if head_call(&m.receiver).is_some() => {
             let mut found = chain_closures(&m.receiver);
             found.extend(m.args.iter().filter_map(|a| match a {
                 syn::Expr::Closure(c) => Some(c),
@@ -648,7 +654,15 @@ impl Sink for Inventory {
             // member at that place is a site (whether the function is SOURCE is its row's).
             syn::Expr::Tuple(t) => {
                 let key = (at.file.clone(), at.func.clone().unwrap_or_default());
-                if let Some(&member) = self.tuple_fns.get(&key)
+                if self.ambiguous_tuple_fns.contains(&key) {
+                    // Two tuple functions share this name: every member may be the code.
+                    for (member, value) in t.elems.iter().enumerate() {
+                        for form in forms_of(value) {
+                            let what = format!("tuple member {member}");
+                            self.site(at, line(value.span()), what, form);
+                        }
+                    }
+                } else if let Some(&member) = self.tuple_fns.get(&key)
                     && let Some(value) = t.elems.iter().nth(member)
                 {
                     for form in forms_of(value) {
@@ -713,9 +727,12 @@ fn reaches(inv: &Inventory, call: &Call, def: &Definition) -> Option<usize> {
     let owner_fits = match call.owner.as_deref() {
         Some("Self") => def.file == call.file && def.owner != "-",
         Some(o) if o.starts_with(|c: char| c.is_ascii_uppercase()) => def.owner == o,
-        // A bare or module-path call names a free function. One of that name in
-        // the caller's own file without a `code` parameter is the one it calls.
-        _ => {
+        // A module-path call (`remote::emit`) may name a free function in any file; a local one
+        // of that name never hides it (the inventory may over-report, never under-report).
+        Some(_) => def.owner == "-",
+        // A bare call names a free function. One of that name in the caller's own file without
+        // a `code` parameter is the one it calls.
+        None => {
             def.owner == "-"
                 && (def.file == call.file
                     || !inv

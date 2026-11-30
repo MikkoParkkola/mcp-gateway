@@ -153,7 +153,9 @@ fn listed_name(name: &str) -> bool {
 fn tuple_integer(ty: &syn::Type) -> Option<usize> {
     match ty {
         syn::Type::Tuple(t) => t.elems.iter().position(|e| {
-            is_integer(e) || matches!(e, syn::Type::Tuple(_)) && tuple_integer(e).is_some()
+            // A member holding an integer tuple through Option, Result, a reference or another
+            // tuple counts as well as a direct one: `(Option<(i32,)>,)`.
+            is_integer(e) || tuple_integer(e).is_some()
         }),
         syn::Type::Reference(r) => tuple_integer(&r.elem),
         syn::Type::Paren(p) => tuple_integer(&p.elem),
@@ -265,7 +267,8 @@ fn form_of(expr: &syn::Expr) -> Form {
         },
         syn::Expr::Path(p) => {
             let last = last_ident(&p.path);
-            if p.path.segments.len() == 1 && last == "code" {
+            // `<T>::code` (a qualified self) names an associated item, never the local `code`.
+            if p.qself.is_none() && p.path.segments.len() == 1 && last == "code" {
                 let at = p.path.segments[0].ident.span().start();
                 Form::Bare {
                     line: at.line,
@@ -328,13 +331,19 @@ impl<'ast> syn::visit::Visit<'ast> for InnerNumbers {
     }
 }
 
-/// A literal, a negated literal or a constant path, read as one number; `None` for the rest.
+/// A literal, a negated literal or a constant path, read as one number; `None` for the rest. A
+/// parenthesised literal is read through (`-(32600)` is -32600); an integer too large for `i64`
+/// is kept by its text as a number whose value is not read, so a table check fails it.
 fn form_of_leaf(expr: &syn::Expr) -> Option<Inner> {
     match expr {
         syn::Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Int(n),
             ..
-        }) => n.base10_parse::<i64>().ok().map(Inner::Literal),
+        }) => Some(n.base10_parse::<i64>().map_or_else(
+            |_| Inner::Constant(n.base10_digits().to_owned()),
+            Inner::Literal,
+        )),
+        syn::Expr::Paren(p) => form_of_leaf(&p.expr),
         syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => match form_of_leaf(&u.expr)? {
             Inner::Literal(n) => Some(Inner::Literal(-n)),
             Inner::Constant(_) => None,
@@ -474,26 +483,11 @@ fn text_keys(text: &str) -> Vec<Form> {
         .collect()
 }
 
-/// Whether every value `expr` can end in is a tuple literal.
-fn ends_in_tuples(expr: &syn::Expr) -> bool {
-    match expr {
-        syn::Expr::Tuple(_) => true,
-        syn::Expr::Paren(p) => ends_in_tuples(&p.expr),
-        syn::Expr::Block(b) => block_tail(&b.block).is_some_and(ends_in_tuples),
-        syn::Expr::If(i) => {
-            block_tail(&i.then_branch).is_some_and(ends_in_tuples)
-                && i.else_branch
-                    .as_ref()
-                    .is_some_and(|(_, e)| ends_in_tuples(e))
-        }
-        syn::Expr::Match(m) => m.arms.iter().all(|arm| ends_in_tuples(&arm.body)),
-        _ => false,
-    }
-}
-
-/// Whether an assignment's left side is a field named `code` or `*code`.
+/// Whether an assignment's left side is a field named `code` or `*code`, parentheses read
+/// through (`(error.code) = v`, `(*code) += v`).
 fn assigns_code(left: &syn::Expr) -> bool {
     match left {
+        syn::Expr::Paren(p) => assigns_code(&p.expr),
         syn::Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "code"),
         syn::Expr::Unary(u) => {
             matches!(u.op, syn::UnOp::Deref(_))

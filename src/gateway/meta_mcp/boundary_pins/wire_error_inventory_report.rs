@@ -45,6 +45,16 @@ fn copy_eligible(inv: &Inventory, classes: &BTreeMap<String, String>, path: &str
             .all(|d| classes.get(&def_key(d)).map(String::as_str) != Some("NOT WIRE"))
 }
 
+/// A number form as the inner numbers SUB.1 checks: an unread constant is kept by name, so a
+/// table check fails it instead of losing it.
+fn inner_of(form: &Form) -> Vec<Inner> {
+    match form {
+        Form::Literal(n) => vec![Inner::Literal(*n)],
+        Form::Constant(name) => vec![Inner::Constant(name.clone())],
+        _ => Vec::new(),
+    }
+}
+
 fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Judged {
     let other = |desc: &str| Judged::Other {
         rest: Rest {
@@ -54,6 +64,18 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
         },
         copy_of: false,
     };
+    // A `Self { code }` literal always needs a row: the walk cannot tell its impl (fail closed);
+    // a number written there is still checked.
+    if site.what == "literal Self" && !matches!(site.form, Form::Other(_)) {
+        return Judged::Other {
+            rest: Rest {
+                desc: "a Self literal's code".to_owned(),
+                inner: inner_of(&site.form),
+                field_read: false,
+            },
+            copy_of: false,
+        };
+    }
     match &site.form {
         Form::Literal(_) | Form::Constant(_) => {
             number(inv, &site.form).unwrap_or_else(|| other("a number"))
@@ -90,14 +112,25 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
                     member,
                     ..
                 } => {
-                    let source = inv.definitions.iter().any(|d| {
-                        d.kind == DefKind::Tuple { member: *member }
-                            && d.name == *callee
-                            && owner.as_ref().is_none_or(|o| {
-                                !o.starts_with(|c: char| c.is_ascii_uppercase()) || *o == d.owner
-                            })
-                            && classes.get(&def_key(d)).map(String::as_str) == Some("SOURCE")
-                    });
+                    // Every tuple function the call could name must be SOURCE at that member: one
+                    // same-named function classed otherwise makes it OTHER (fail closed).
+                    let mut candidates = inv
+                        .definitions
+                        .iter()
+                        .filter(|d| {
+                            matches!(d.kind, DefKind::Tuple { .. })
+                                && d.name == *callee
+                                && owner.as_ref().is_none_or(|o| {
+                                    !o.starts_with(|c: char| c.is_ascii_uppercase())
+                                        || *o == d.owner
+                                })
+                        })
+                        .peekable();
+                    let source = candidates.peek().is_some()
+                        && candidates.all(|d| {
+                            d.kind == DefKind::Tuple { member: *member }
+                                && classes.get(&def_key(d)).map(String::as_str) == Some("SOURCE")
+                        });
                     if source {
                         Judged::Copied(format!("tuple from {callee}"))
                     } else {
@@ -113,10 +146,7 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
                         Form::Other(rest) => rest.clone(),
                         allowed => Rest {
                             desc: "a let of a number".to_owned(),
-                            inner: match number(inv, allowed) {
-                                Some(Judged::Number(_, Some(n))) => vec![Inner::Literal(n)],
-                                _ => Vec::new(),
-                            },
+                            inner: inner_of(allowed),
                             field_read: false,
                         },
                     };
@@ -196,18 +226,16 @@ fn all_sites(inv: &Inventory) -> Vec<(Option<String>, Site)> {
 }
 
 /// The definition a non-call site belongs to: the tuple function for a tuple member, the
-/// struct or variant's `code` field for a literal (the first of that name).
+/// struct or variant's `code` field for a literal (the first of that name). A tuple site whose
+/// function name two tuple functions in its file share has no single owner: `None`, so neither
+/// one's NOT WIRE class can hide it.
 fn owning_def(inv: &Inventory, site: &Site) -> Option<String> {
     if site.what.starts_with("tuple member") {
-        return inv
-            .definitions
-            .iter()
-            .find(|d| {
-                matches!(d.kind, DefKind::Tuple { .. })
-                    && d.file == site.file
-                    && d.name == site.func
-            })
-            .map(def_key);
+        let mut owners = inv.definitions.iter().filter(|d| {
+            matches!(d.kind, DefKind::Tuple { .. }) && d.file == site.file && d.name == site.func
+        });
+        let first = owners.next()?;
+        return owners.next().is_none().then(|| def_key(first));
     }
     let ty = site.what.strip_prefix("literal ")?;
     code_fields(inv, ty).first().map(|d| def_key(d))
