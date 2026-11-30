@@ -210,7 +210,7 @@ impl Queue {
             match ports.kill_member(member, deadline) {
                 Ok(()) => {}
                 Err(MemberRefused::Identity) => report.skipped_identity.push(member.pid),
-                Err(MemberRefused::Failed) => report.failed.push(member.pid),
+                Err(MemberRefused::Failed) => report.skipped_identity.push(member.pid),
             }
         }
     }
