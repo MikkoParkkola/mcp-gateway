@@ -6,6 +6,7 @@
 //! attribute or derive, is carried by review, not by W13 (the M3 limit).
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens as _;
@@ -297,46 +298,126 @@ pub(super) struct Source {
     pub(super) found: Found,
 }
 
-/// Whether `path` is test code by the crate's layout: a file named
-/// `*tests.rs`, or one under a `tests` directory (the `#[cfg(test)] mod
-/// tests;` children, for example config_reload/tests/).
-fn is_test_file(path: &std::path::Path) -> bool {
-    path.to_string_lossy().ends_with("tests.rs")
-        || path.components().any(|part| part.as_os_str() == "tests")
+/// The directory a file's outline modules live in: its own for `lib.rs`,
+/// `main.rs` and `mod.rs`, else one named after the file.
+fn children_dir(file: &Path) -> PathBuf {
+    let parent = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    match file.file_name().and_then(|n| n.to_str()) {
+        Some("lib.rs" | "main.rs" | "mod.rs") => parent,
+        _ => parent.join(file.file_stem().unwrap_or_default()),
+    }
 }
 
-/// Every production source under src (test files skipped, `is_test_file`),
-/// parsed once and walked with the whole crate's owner names (M2).
+/// Follows the `mod` declarations in `items`, queueing each outline module's
+/// file with whether its chain holds a test-only declaration.
+fn declared(
+    items: &[syn::Item],
+    base: &Path,
+    dir: &Path,
+    in_test: bool,
+    queue: &mut Vec<(PathBuf, bool)>,
+) {
+    for item in items {
+        let syn::Item::Mod(m) = item else { continue };
+        let test = in_test || test_only(&m.attrs);
+        let name = m.ident.to_string();
+        if let Some((_, inner)) = &m.content {
+            declared(inner, &dir.join(&name), &dir.join(&name), test, queue);
+            continue;
+        }
+        let at = m.attrs.iter().find_map(|attr| match &attr.meta {
+            syn::Meta::NameValue(nv) if attr.path().is_ident("path") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => Some(s.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let file = match at {
+            Some(at) => base.join(at),
+            None if dir.join(format!("{name}.rs")).exists() => dir.join(format!("{name}.rs")),
+            None => dir.join(&name).join("mod.rs"),
+        };
+        queue.push((file, test));
+    }
+}
+
+/// The files the module tree under `root` declares ONLY through a chain
+/// holding a test-only declaration. A file no root reaches is not in it:
+/// such a file is walked as production, the strict side.
+fn test_declared(root: &Path) -> BTreeSet<PathBuf> {
+    let mut queue: Vec<(PathBuf, bool)> = vec![
+        (root.join("src/lib.rs"), false),
+        (root.join("src/main.rs"), false),
+    ];
+    if let Ok(bins) = std::fs::read_dir(root.join("src/bin")) {
+        queue.extend(bins.flatten().map(|entry| (entry.path(), false)));
+    }
+    let (mut live, mut test, mut seen) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    while let Some((file, in_test)) = queue.pop() {
+        let Ok(real) = file.canonicalize() else {
+            continue;
+        };
+        if !seen.insert((real.clone(), in_test)) {
+            continue;
+        }
+        let reached = if in_test { &mut test } else { &mut live };
+        reached.insert(real.clone());
+        let Ok(parsed) = syn::parse_file(&std::fs::read_to_string(&real).unwrap_or_default())
+        else {
+            continue;
+        };
+        let base = real.parent().unwrap_or(Path::new("")).to_path_buf();
+        declared(
+            &parsed.items,
+            &base,
+            &children_dir(&real),
+            in_test,
+            &mut queue,
+        );
+    }
+    test.difference(&live).cloned().collect()
+}
+
+/// Every production source under `root`/src, parsed and walked with the
+/// owner names of all of them (M2). Test code is a `*_tests.rs` file, or a
+/// file the module tree declares only under `#[cfg(test)]`.
+pub(super) fn walk_tree(root: &Path) -> Vec<Source> {
+    let tests = test_declared(root);
+    let mut paths = Vec::new();
+    crate::test_source_files::rust_files(&root.join("src"), &mut paths);
+    paths.sort();
+    let (keys, files): (Vec<String>, Vec<syn::File>) = paths
+        .into_iter()
+        .filter(|path| !path.to_string_lossy().ends_with("_tests.rs"))
+        .filter(|path| !path.canonicalize().is_ok_and(|real| tests.contains(&real)))
+        .map(|path| {
+            let key = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = super::read(&path);
+            let file = syn::parse_file(&text).unwrap_or_else(|e| panic!("{key} parses: {e}"));
+            (key, file)
+        })
+        .unzip();
+    let names = owner_names(&files);
+    keys.into_iter()
+        .zip(&files)
+        .map(|(key, file)| Source {
+            key,
+            found: walk(file, &names),
+        })
+        .collect()
+}
+
+/// The crate's own walk, taken once.
 pub(super) fn crate_walk() -> &'static [Source] {
     static WALK: std::sync::OnceLock<Vec<Source>> = std::sync::OnceLock::new();
-    WALK.get_or_init(|| {
-        let root = super::crate_root();
-        let mut paths = Vec::new();
-        crate::test_source_files::rust_files(&root.join("src"), &mut paths);
-        paths.sort();
-        let (keys, files): (Vec<String>, Vec<syn::File>) = paths
-            .into_iter()
-            .filter(|path| !is_test_file(path.strip_prefix(&root).unwrap_or(path)))
-            .map(|path| {
-                let key = path
-                    .strip_prefix(&root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let text = super::read(&path);
-                let file = syn::parse_file(&text).unwrap_or_else(|e| panic!("{key} parses: {e}"));
-                (key, file)
-            })
-            .unzip();
-        let names = owner_names(&files);
-        keys.into_iter()
-            .zip(&files)
-            .map(|(key, file)| Source {
-                key,
-                found: walk(file, &names),
-            })
-            .collect()
-    })
+    WALK.get_or_init(|| walk_tree(&super::crate_root()))
 }
 
 /// The reviewed `macro_rules!` definitions that can emit a W13 form (M3):

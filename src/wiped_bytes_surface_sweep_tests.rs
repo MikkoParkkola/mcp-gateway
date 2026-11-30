@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use super::walk::{Found, owner_names, refused_calls, walk};
+use super::walk::{Found, owner_names, refused_calls, walk, walk_tree};
 
 /// The W13 check a form is judged by.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +25,9 @@ enum Check {
     Debug,
     /// (f): unsafe code outside the owner file names an owner.
     Unsafe,
+    /// Which files W13 walks: a small tree, each file as `--- path` and its
+    /// text, whose walk must or must not find an owner impl.
+    Layout,
 }
 
 /// The exact `Debug` text W13 (e) accepts for the 12-byte marker value.
@@ -53,6 +56,9 @@ fn caught(check: Check, src: &str) -> bool {
     if matches!(check, Check::Debug) {
         return src != DEBUG_TEXT;
     }
+    if matches!(check, Check::Layout) {
+        return tree_walk_finds_an_impl(src);
+    }
     let (found, macros) = walked(src);
     macros
         || match check {
@@ -61,8 +67,23 @@ fn caught(check: Check, src: &str) -> bool {
             Check::Child => !found.children.is_empty() || !found.include_renames.is_empty(),
             Check::Allow => !found.unsafe_allows.is_empty(),
             Check::Unsafe => !found.unsafes.is_empty(),
-            Check::Debug => unreachable!("judged above"),
+            Check::Debug | Check::Layout => unreachable!("judged above"),
         }
+}
+
+/// Writes the `--- path` blocks of `tree` into a fresh directory and walks it
+/// as W13 walks the crate: whether any walked file holds an owner impl.
+fn tree_walk_finds_an_impl(tree: &str) -> bool {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for block in tree.split("--- ").filter(|b| !b.is_empty()) {
+        let (path, text) = block.split_once('\n').expect("a path line");
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&file, text).expect("write");
+    }
+    walk_tree(dir.path())
+        .iter()
+        .any(|source| !source.found.impls.is_empty())
 }
 
 /// (name, check, must the check catch it, source or printed text).
@@ -357,6 +378,19 @@ const FORMS: &[(&str, Check, bool, &str)] = &[
         Check::Unsafe,
         true,
         "unsafe trait Tr { fn f(x: &WipedText); }",
+    ),
+    // Which files are walked: test code only by a test-only declaration chain.
+    (
+        "layout, a production module under a tests directory",
+        Check::Layout,
+        true,
+        "--- src/lib.rs\nmod x;\n--- src/x.rs\nmod tests;\n--- src/x/tests.rs\nmod y;\n--- src/x/tests/y.rs\nimpl Clone for WipedBytes {}\n",
+    ),
+    (
+        "layout, twin: the same module declared under cfg(test)",
+        Check::Layout,
+        false,
+        "--- src/lib.rs\nmod x;\n--- src/x.rs\n#[cfg(test)]\nmod tests;\n--- src/x/tests.rs\nmod y;\n--- src/x/tests/y.rs\nimpl Clone for WipedBytes {}\n",
     ),
     // The stated limits: each must be caught, and none can be by W13.
     (
