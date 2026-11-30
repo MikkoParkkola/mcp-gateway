@@ -101,7 +101,7 @@ impl OwnedRouterAuthorizer {
         // no credential to find again.
         let credential = client.quota_principal.as_ref().ok_or(KeyGone)?;
         let binding = crate::gateway::auth::KeyBinding::Credential(credential);
-        let fresh = at
+        let mut fresh = at
             .and_then(|at| {
                 keys.client_for_key_at(name, client.principal.storage_form(), binding, at)
             })
@@ -109,13 +109,11 @@ impl OwnedRouterAuthorizer {
             // Gateway > InScope > None ends it.
             .filter(|fresh| fresh.admin_standing() >= client.admin_standing())
             .ok_or(KeyGone)?;
+        fresh.previous_secret = client.previous_secret;
         Ok(Some(Self {
             // The re-check re-reads standing, not which secret the request
             // matched: the key table cannot know that, so the match stays.
-            client: Some(crate::gateway::auth::AuthenticatedClient {
-                previous_secret: client.previous_secret,
-                ..fresh
-            }),
+            client: Some(fresh),
             oauth_agent_identity: self.oauth_agent_identity.clone(),
             cert_identity: self.cert_identity.clone(),
             principal: self.principal.clone(),
