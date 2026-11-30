@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Secret bytes that are overwritten when they are dropped.
+// No allow, from a macro or anywhere else, can lower this: the compiler
+// refuses unsafe code in this file (row W13 (d)).
+#![forbid(unsafe_code)]
 
 /// Secret bytes overwritten on drop. `Debug` shows only the length. A clone is
 /// its own buffer and wipes itself when it drops. Equality compares plainly:

@@ -8,10 +8,9 @@ use std::path::{Path, PathBuf};
 
 use syn::spanned::Spanned as _;
 
-use crate::test_source_text::{exactly_test, sanitize, test_only};
+use crate::test_source_text::{exactly_test, test_only};
 
 const OWNER_FILE: &str = "src/wiped_bytes.rs";
-const OWNER_TYPES: [&str; 3] = ["WipedBytes", "WipedText", "RawBytes"];
 
 fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -39,18 +38,6 @@ fn between(src: &str, from: proc_macro2::LineColumn, to: proc_macro2::LineColumn
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Whether `text` names an owner type as a whole word.
-fn names_an_owner(text: &str) -> bool {
-    OWNER_TYPES.iter().any(|name| {
-        text.match_indices(name).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
-            let after = text[at + name.len()..].chars().next();
-            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-            !word(before) && !word(after)
-        })
-    })
 }
 
 /// `text` without its comment lines, whitespace runs collapsed: a doc edit
@@ -96,58 +83,6 @@ fn owner_surface(src: &str) -> (Vec<String>, Vec<String>) {
         }
     }
     (surface, children)
-}
-
-/// Where `word` starts in `text` as a whole word.
-fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
-    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    text.match_indices(word)
-        .map(|(at, _)| at)
-        .filter(move |&at| {
-            !part(text[..at].chars().next_back()) && !part(text[at + word.len()..].chars().next())
-        })
-}
-
-/// The block that opens at the first `{` from `at`, through its matching `}`.
-fn block_from(text: &str, at: usize) -> &str {
-    let Some(open) = text[at..].find('{').map(|i| at + i) else {
-        return &text[at..];
-    };
-    let mut depth = 0usize;
-    for (i, c) in text[open..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &text[at..=open + i];
-                }
-            }
-            _ => {}
-        }
-    }
-    &text[at..]
-}
-
-/// Every production and test file in src but the owner file, comments and
-/// literals blanked, keyed by its path from the crate root.
-fn other_files() -> Vec<(String, String)> {
-    let root = crate_root();
-    let mut files = Vec::new();
-    crate::test_source_files::rust_files(&root.join("src"), &mut files);
-    files.sort();
-    files
-        .into_iter()
-        .map(|path| {
-            let key = path
-                .strip_prefix(&root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            (key, sanitize(&read(&path)))
-        })
-        .filter(|(key, _)| key != OWNER_FILE)
-        .collect()
 }
 
 fn drop_docs(attrs: &mut Vec<syn::Attribute>) {
@@ -458,171 +393,147 @@ fn w13_a_pairs_that_must_hash_alike() {
     }
 }
 
-/// Every impl in a source whose header (generics, trait and self type) names
-/// an owner, at any depth, with whether it sits inside a function body. The
-/// parser sees past layout, so an attribute or a module opener on the same
-/// line hides nothing. Macro bodies stay opaque to it: W13 (c)'s text scan
-/// covers impls written inside a macro.
-fn owner_impls(src: &str) -> Vec<(bool, String)> {
-    #[derive(Default)]
-    struct Finder {
-        bodies: usize,
-        found: Vec<(bool, String)>,
-    }
-    impl<'ast> syn::visit::Visit<'ast> for Finder {
-        fn visit_block(&mut self, block: &'ast syn::Block) {
-            self.bodies += 1;
-            syn::visit::visit_block(self, block);
-            self.bodies -= 1;
-        }
-        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-            use quote::ToTokens as _;
-            let of = item
-                .trait_
-                .as_ref()
-                .map(|(_, path, _)| path.to_token_stream());
-            let header = format!(
-                "impl{} {} for {}",
-                item.generics.to_token_stream(),
-                of.unwrap_or_default(),
-                item.self_ty.to_token_stream()
-            );
-            if names_an_owner(&header) {
-                self.found.push((self.bodies > 0, header));
-            }
-            syn::visit::visit_item_impl(self, item);
-        }
-    }
-    let file = syn::parse_file(src).unwrap_or_else(|e| panic!("the source parses: {e}"));
-    let mut finder = Finder::default();
-    syn::visit::Visit::visit_file(&mut finder, &file);
-    finder.found
-}
-
-/// The finder can say yes: an impl behind an attribute inside a one-line
-/// module, and one declared in a function body, are both found, and an impl
-/// of another type is not.
-#[test]
-fn owner_impls_sees_past_layout_and_into_bodies() {
-    let found = owner_impls(
-        "mod m { #[allow(unused)] impl Clone for WipedBytes { } }\n\
-         fn f() { impl WipedText { pub fn leak(&self) {} } }\n\
-         impl Other {}\n",
-    );
-    let places: Vec<bool> = found.iter().map(|(in_body, _)| *in_body).collect();
-    assert_eq!(places, [false, true], "{found:#?}");
-}
-
 /// W13 (a), the body limit: the hash empties function bodies, so an impl
 /// declared inside one would change no hashed byte. None may name an owner.
 #[test]
 fn w13_a_no_owner_impl_hides_in_an_owner_file_body() {
-    let hidden: Vec<String> = owner_impls(&read(&crate_root().join(OWNER_FILE)))
-        .into_iter()
-        .filter_map(|(in_body, header)| in_body.then_some(header))
-        .collect();
+    let hidden = &walk::owner_source().body_impls;
     assert!(
         hidden.is_empty(),
         "owner impls inside a function body: {hidden:#?}"
     );
 }
 
-/// W13 (b): the owner file declares no child module but its tests, and
-/// includes no file: a child module could read the private field.
+/// W13 (b): the owner file declares no child module but its tests, carries
+/// no `#[path]`, and includes no file by any path ending in `include`; and no
+/// file binds an include macro under another name.
 #[test]
 fn w13_b_the_owner_file_has_no_child_module() {
     let (_, children) = owner_surface(&read(&crate_root().join(OWNER_FILE)));
+    let walked = &walk::owner_source().children;
     assert!(
-        children.is_empty(),
-        "child modules or includes: {children:?}"
+        children.is_empty() && walked.is_empty(),
+        "child modules or includes: {children:?} {walked:?}"
+    );
+    let renamed = walk::everywhere(|found| &found.include_renames);
+    assert!(
+        renamed.is_empty(),
+        "include bound under another name: {renamed:?}"
     );
 }
 
 /// W13 (c): outside the owner file, no impl header names an owner type, for
-/// the type itself, behind a reference, or inside the trait's parameters.
-/// Two readers, both must find nothing: the text scan (it sees impls written
-/// inside macros) and the parser (`owner_impls`; it sees past layout).
+/// the type itself, behind a reference, or inside the trait's parameters,
+/// at any depth of the parsed walk and by any alias (the mechanism erratum).
 #[test]
 fn w13_c_no_impl_elsewhere_names_an_owner() {
-    let mut hits = Vec::new();
-    for (key, text) in other_files() {
-        for header in impl_text_hits(&text) {
-            hits.push(format!("{key}: {header}"));
-        }
-        for (_, header) in owner_impls(&read(&crate_root().join(&key))) {
-            hits.push(format!("{key}: {header}"));
-        }
-    }
+    let hits = walk::elsewhere(|found| &found.impls);
     assert!(hits.is_empty(), "impls naming an owner: {hits:#?}");
 }
 
-/// W13 (c)'s text scan over one sanitized source: each impl header that
-/// starts its line and names an owner.
-fn impl_text_hits(text: &str) -> Vec<String> {
-    let mut hits = Vec::new();
-    for at in word_starts(text, "impl") {
-        // An impl item starts its line; `impl Trait` in a signature does not.
-        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
-        if !matches!(line.trim(), "" | "unsafe") {
-            continue;
-        }
-        let end = text[at..].find(['{', ';']).map_or(text.len(), |i| at + i);
-        if names_an_owner(&text[at..end]) {
-            hits.push(pinned(&text[at..end]));
-        }
-    }
-    hits
-}
-
-/// W13 (d): the owner file allows no unsafe code.
+/// W13 (d): the owner file allows no unsafe code: no allow or expect, direct
+/// or under `cfg_attr`, lists `unsafe_code` in any position. And it carries
+/// the inner `#![forbid(unsafe_code)]`, which no later allow can lower, so
+/// the compiler refuses unsafe code there whatever a macro injects.
 #[test]
 fn w13_d_the_owner_file_allows_no_unsafe() {
-    let text = sanitize(&read(&crate_root().join(OWNER_FILE)));
-    assert!(!allows_unsafe(&text), "the owner file allows unsafe code");
+    let allows = &walk::owner_source().unsafe_allows;
+    assert!(
+        allows.is_empty(),
+        "the owner file allows unsafe code: {allows:?}"
+    );
+    let file = syn::parse_file(&read(&crate_root().join(OWNER_FILE))).expect("it parses");
+    assert!(
+        file.attrs.iter().any(walk::forbids_unsafe),
+        "the owner file carries #![forbid(unsafe_code)]"
+    );
 }
 
-/// W13 (d)'s check over one sanitized source.
-fn allows_unsafe(text: &str) -> bool {
-    pinned(text).replace(' ', "").contains("allow(unsafe_code")
-}
-
-/// W13 (e): `Debug`, both forms, prints a length and never the bytes.
+/// W13 (e): `Debug`, both forms, of each owner EQUALS a written literal (the
+/// mechanism erratum), for an empty value, a binary or multibyte one and two
+/// lengths: bytes printed as numbers beside the length would fail.
 #[test]
 fn w13_e_debug_prints_no_bytes() {
-    let marker = b"W13-e-marker".to_vec();
-    let owner = crate::wiped_bytes::WipedBytes::new(marker);
-    for shown in [format!("{owner:?}"), format!("{owner:#?}")] {
-        assert!(debug_hides(&shown, "W13-e-marker", 12), "{shown}");
+    use crate::wiped_bytes::{WipedBytes, WipedText};
+    fn both<T: std::fmt::Debug>(value: &T) -> [String; 2] {
+        [format!("{value:?}"), format!("{value:#?}")]
+    }
+    let cases = [
+        (
+            both(&WipedBytes::new(Vec::new())),
+            [
+                "WipedBytes { len: 0, .. }",
+                "WipedBytes {\n    len: 0,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedBytes::new(vec![0, 255, 7])),
+            [
+                "WipedBytes { len: 3, .. }",
+                "WipedBytes {\n    len: 3,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedBytes::new(b"W13-e-marker".to_vec())),
+            [
+                "WipedBytes { len: 12, .. }",
+                "WipedBytes {\n    len: 12,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedBytes::new(b"W13-e".to_vec())),
+            [
+                "WipedBytes { len: 5, .. }",
+                "WipedBytes {\n    len: 5,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedText::from(String::new())),
+            [
+                "WipedText { len: 0, .. }",
+                "WipedText {\n    len: 0,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedText::from("é".to_owned())),
+            [
+                "WipedText { len: 2, .. }",
+                "WipedText {\n    len: 2,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedText::from("W13-e-marker".to_owned())),
+            [
+                "WipedText { len: 12, .. }",
+                "WipedText {\n    len: 12,\n    ..\n}",
+            ],
+        ),
+        (
+            both(&WipedText::from("W13-e".to_owned())),
+            [
+                "WipedText { len: 5, .. }",
+                "WipedText {\n    len: 5,\n    ..\n}",
+            ],
+        ),
+    ];
+    for (shown, want) in cases {
+        assert_eq!(shown, want.map(str::to_owned));
     }
 }
 
-/// W13 (e)'s judgement of one `Debug` text: it shows the length and not the
-/// marker.
-fn debug_hides(shown: &str, marker: &str, len: usize) -> bool {
-    !shown.contains(marker) && shown.contains(&len.to_string())
-}
-
-/// W13 (f): outside the owner file, no unsafe block, function or impl names
-/// an owner type. Unsafe code that reaches an owner without naming it is the
-/// stated limit.
+/// W13 (f): outside the owner file, no unsafe block, fn (signature and body),
+/// impl, trait or extern block names an owner or an alias, at any depth.
+/// Unsafe code that reaches an owner without naming it is the stated limit.
 #[test]
 fn w13_f_no_unsafe_elsewhere_names_an_owner() {
-    let mut hits = Vec::new();
-    for (key, text) in other_files() {
-        for at in unsafe_text_hits(&text) {
-            hits.push(format!("{key}: unsafe at byte {at}"));
-        }
-    }
+    let hits = walk::elsewhere(|found| &found.unsafes);
     assert!(hits.is_empty(), "unsafe code naming an owner: {hits:#?}");
 }
 
-/// W13 (f)'s text scan over one sanitized source: where each `unsafe` whose
-/// block or item names an owner starts.
-fn unsafe_text_hits(text: &str) -> Vec<usize> {
-    word_starts(text, "unsafe")
-        .filter(|&at| names_an_owner(block_from(text, at)))
-        .collect()
-}
+/// W13's parsed reader (the mechanism erratum, M1 to M4) and the M3 macro
+/// rows, in their own file.
+#[path = "wiped_bytes_surface_walk_tests.rs"]
+mod walk;
 
 /// The cross-product sweep of every W13 text check against every hiding
 /// form a seat named, in its own file (this one is near the size ceiling).

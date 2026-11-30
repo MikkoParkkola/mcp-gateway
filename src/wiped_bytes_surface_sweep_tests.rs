@@ -6,10 +6,9 @@
 //! permitted twin must pass). A form a check misses today is listed in
 //! `OWED`: the row fails when a new hole opens and when an owed one closes.
 
-use super::{
-    allows_unsafe, debug_hides, impl_text_hits, owner_impls, owner_surface, unsafe_text_hits,
-};
-use crate::test_source_text::sanitize;
+use std::collections::BTreeSet;
+
+use super::walk::{Found, owner_names, refused_calls, walk};
 
 /// The W13 check a form is judged by.
 #[derive(Clone, Copy, Debug)]
@@ -28,18 +27,42 @@ enum Check {
     Unsafe,
 }
 
+/// The exact `Debug` text W13 (e) accepts for the 12-byte marker value.
+const DEBUG_TEXT: &str = "WipedBytes { len: 12, .. }";
+
+/// One fixture walked as a file of its own, and whether its macros fail M3:
+/// no fixture definition is on the reviewed list, so one able to emit a form
+/// fails, and the calls follow M3's rule.
+fn walked(src: &str) -> (Found, bool) {
+    let file = syn::parse_file(src).unwrap_or_else(|e| panic!("the fixture parses: {e}\n{src}"));
+    let found = walk(&file, &owner_names(std::slice::from_ref(&file)));
+    let local: BTreeSet<String> = found.macro_names.iter().cloned().collect();
+    let listed: BTreeSet<String> = found
+        .dangerous_defs
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    let refused = refused_calls("fixture", &found, &local, &listed);
+    let macros = !found.dangerous_defs.is_empty() || !refused.is_empty();
+    (found, macros)
+}
+
 /// Whether `check` catches `src`: a whole source file, or for `Debug` the
 /// printed text.
 fn caught(check: Check, src: &str) -> bool {
-    let text = sanitize(src);
-    match check {
-        Check::Impl => !impl_text_hits(&text).is_empty() || !owner_impls(src).is_empty(),
-        Check::BodyImpl => owner_impls(src).iter().any(|(in_body, _)| *in_body),
-        Check::Child => !owner_surface(src).1.is_empty(),
-        Check::Allow => allows_unsafe(&text),
-        Check::Debug => !debug_hides(src, "W13-e-marker", 12),
-        Check::Unsafe => !unsafe_text_hits(&text).is_empty(),
+    if matches!(check, Check::Debug) {
+        return src != DEBUG_TEXT;
     }
+    let (found, macros) = walked(src);
+    macros
+        || match check {
+            Check::Impl => !found.impls.is_empty(),
+            Check::BodyImpl => !found.body_impls.is_empty(),
+            Check::Child => !found.children.is_empty() || !found.include_renames.is_empty(),
+            Check::Allow => !found.unsafe_allows.is_empty(),
+            Check::Unsafe => !found.unsafes.is_empty(),
+            Check::Debug => unreachable!("judged above"),
+        }
 }
 
 /// (name, check, must the check catch it, source or printed text).
@@ -224,7 +247,7 @@ const FORMS: &[(&str, Check, bool, &str)] = &[
         "debug, twin: the length",
         Check::Debug,
         false,
-        "WipedBytes { len: 12 }",
+        "WipedBytes { len: 12, .. }",
     ),
     (
         "unsafe, a block",
@@ -268,23 +291,116 @@ const FORMS: &[(&str, Check, bool, &str)] = &[
         false,
         "fn f(x: &u8) { unsafe { let _ = x as *const u8; } }",
     ),
+    // The mechanism erratum's added forms (M5).
+    (
+        "impl, of a type alias",
+        Check::Impl,
+        true,
+        "type Wb = WipedBytes;\nimpl Clone for Wb {}",
+    ),
+    (
+        "impl, of an alias of an alias",
+        Check::Impl,
+        true,
+        "use crate::wiped_bytes::WipedBytes as A;\ntype B = A;\nimpl Clone for B {}",
+    ),
+    (
+        "impl, from a type template called with an owner",
+        Check::Impl,
+        true,
+        "macro_rules! m { ($t:ty) => { impl Clone for $t {} }; }\nm!(WipedBytes);",
+    ),
+    (
+        "impl, after a macro-built alias",
+        Check::Impl,
+        true,
+        "macro_rules! alias { ($a:ident, $b:ty) => { type $a = $b; }; }\nalias!(Wb, WipedBytes);\nimpl Clone for Wb {}",
+    ),
+    (
+        "child, ::core::include!",
+        Check::Child,
+        true,
+        "::core::include!(\"x.rs\");",
+    ),
+    (
+        "child, a path under cfg_attr",
+        Check::Child,
+        true,
+        "#[cfg_attr(unix, path = \"x.rs\")]\nfn f() {}",
+    ),
+    (
+        "child, include bound under another name",
+        Check::Child,
+        true,
+        "use std::include as splice;",
+    ),
+    (
+        "child, include in a macro template",
+        Check::Child,
+        true,
+        "macro_rules! m { () => { include!(\"x.rs\"); }; }",
+    ),
+    (
+        "allow, injected by a macro around a body",
+        Check::Allow,
+        true,
+        "macro_rules! m { ($b:block) => { #[allow(unsafe_code)] fn f() $b }; }",
+    ),
+    (
+        "unsafe, an extern block with a safe fn",
+        Check::Unsafe,
+        true,
+        "unsafe extern \"C\" { safe fn f(x: &WipedBytes); }",
+    ),
+    (
+        "unsafe, a trait whose method takes an owner",
+        Check::Unsafe,
+        true,
+        "unsafe trait Tr { fn f(x: &WipedText); }",
+    ),
+    // The stated limits: each must be caught, and none can be by W13.
+    (
+        "limit, unsafe that never names the type",
+        Check::Unsafe,
+        true,
+        "unsafe fn f<T>(x: &T) -> u8 { *(x as *const T as *const u8) }",
+    ),
+    (
+        "limit, another crate's macro, no owner in its call",
+        Check::Impl,
+        true,
+        "other::make_impl!();",
+    ),
+    (
+        "limit, an impl pasted from fragments",
+        Check::Impl,
+        true,
+        "other::paste!(impl Clone for [<Wiped Bytes>] {});",
+    ),
+    (
+        "limit, another crate's attribute",
+        Check::Impl,
+        true,
+        "#[other::expose]\nstruct Shown;",
+    ),
+    (
+        "limit, a derive",
+        Check::Impl,
+        true,
+        "#[derive(other::Expose)]\nstruct Shown;",
+    ),
 ];
 
-/// The forms today's checks judge wrongly, in table order. Owed to the spec
-/// request on W13's mechanism (the clauses name a text scan, so a parser or
-/// alias-aware reader is a design change). Each fix removes its line here.
+/// The forms W13 judges wrongly, in table order: after the mechanism
+/// erratum, only its stated limits. W13 reads unexpanded source, so a surface
+/// any macro makes (`macro_rules`, attribute or derive) is carried by review,
+/// and unsafe code that never names the type is out of its sight.
 const OWED: &[&str] = &[
-    "impl, from a macro, one line",
-    "impl, of a use-renamed owner",
-    "body impl, from a macro",
-    "body impl, of a use-renamed owner",
-    "child, std::include!",
-    "allow, second in a group",
-    "allow, as expect",
-    "debug, decimal bytes",
-    "debug, hex bytes",
-    "unsafe, after a const block",
-    "unsafe, of a use-renamed owner",
+    "limit, unsafe that never names the type",
+    "limit, another crate's macro, no owner in its call",
+    "limit, an impl pasted from fragments",
+    "limit, another crate's attribute",
+    "limit, a derive",
 ];
 
 /// Every form against its check: exactly the owed forms are judged wrongly.
@@ -299,5 +415,13 @@ fn w13_every_hiding_form_is_caught_or_owed() {
     assert_eq!(
         wrong, OWED,
         "forms judged wrongly (left) against the owed list (right)"
+    );
+    // A macro that wraps a body in an allow is refused by the compiler, not
+    // by W13: the owner file's pinned surface holds the inner forbid.
+    let owner = super::read(&super::crate_root().join(super::OWNER_FILE));
+    let surface = super::normalised_surface(&owner);
+    assert!(
+        surface.contains("# ! [forbid (unsafe_code)]"),
+        "the pinned surface holds #![forbid(unsafe_code)]: {surface}"
     );
 }

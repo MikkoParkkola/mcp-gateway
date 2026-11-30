@@ -58,7 +58,10 @@ pub(super) fn owner_names(files: &[syn::File]) -> BTreeSet<String> {
     }
     let mut names: BTreeSet<String> = OWNERS.iter().map(|n| (*n).to_owned()).collect();
     loop {
-        let mut aliases = Aliases { names: &names, found: Vec::new() };
+        let mut aliases = Aliases {
+            names: &names,
+            found: Vec::new(),
+        };
         for file in files {
             aliases.visit_file(file);
         }
@@ -105,7 +108,9 @@ pub(super) struct Found {
 }
 
 /// The tokens that make a `macro_rules!` body able to emit a W13 form (M3).
-const DANGEROUS: [&str; 8] = ["impl", "unsafe", "include", "path", "allow", "expect", "type", "use"];
+const DANGEROUS: [&str; 8] = [
+    "impl", "unsafe", "include", "path", "allow", "expect", "type", "use",
+];
 
 struct Walker<'n> {
     names: &'n BTreeSet<String>,
@@ -128,7 +133,10 @@ impl Walker<'_> {
 
 /// The last segment of `path`, as text.
 fn last(path: &syn::Path) -> String {
-    path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()
+    path.segments
+        .last()
+        .map(|s| s.ident.to_string())
+        .unwrap_or_default()
 }
 
 impl<'ast> Visit<'ast> for Walker<'_> {
@@ -150,7 +158,10 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         if test_only(&node.attrs) {
             return;
         }
-        let of = node.trait_.as_ref().map(|(_, path, _)| path.to_token_stream());
+        let of = node
+            .trait_
+            .as_ref()
+            .map(|(_, path, _)| path.to_token_stream());
         let mut header = node.self_ty.to_token_stream();
         header.extend(of.clone().unwrap_or_default());
         if self.names(header) {
@@ -254,7 +265,11 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         }
         if last(&node.mac.path) == "macro_rules" {
             let body = node.mac.tokens.clone();
-            let name = node.ident.as_ref().map(ToString::to_string).unwrap_or_default();
+            let name = node
+                .ident
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
             self.found.macro_names.push(name.clone());
             if holds_word(body.clone(), &DANGEROUS) || self.names(body) {
                 let hash = super::surface_hash(&node.to_token_stream().to_string());
@@ -335,7 +350,11 @@ pub(super) fn refused_calls(
     local: &BTreeSet<String>,
     listed: &BTreeSet<String>,
 ) -> Vec<String> {
-    let permitted = |name: &str| PERMITTED_CALLS.iter().any(|(f, m, _)| *f == key && *m == name);
+    let permitted = |name: &str| {
+        PERMITTED_CALLS
+            .iter()
+            .any(|(f, m, _)| *f == key && *m == name)
+    };
     found
         .owner_calls
         .iter()
@@ -346,7 +365,7 @@ pub(super) fn refused_calls(
         .collect()
 }
 
-fn owner_source() -> &'static Found {
+pub(super) fn owner_source() -> &'static Found {
     let sources = crate_walk();
     &sources
         .iter()
@@ -356,12 +375,90 @@ fn owner_source() -> &'static Found {
 }
 
 fn other_sources() -> impl Iterator<Item = &'static Source> {
-    crate_walk().iter().filter(|source| source.key != super::OWNER_FILE)
+    crate_walk()
+        .iter()
+        .filter(|source| source.key != super::OWNER_FILE)
 }
 
 /// Each entry of `pick` over the other sources, keyed by file.
-fn elsewhere(pick: impl Fn(&Found) -> &Vec<String>) -> Vec<String> {
+pub(super) fn elsewhere(pick: impl Fn(&Found) -> &Vec<String>) -> Vec<String> {
     other_sources()
-        .flat_map(|source| pick(&source.found).iter().map(|hit| format!("{}: {hit}", source.key)))
+        .flat_map(|source| {
+            pick(&source.found)
+                .iter()
+                .map(|hit| format!("{}: {hit}", source.key))
+        })
         .collect()
+}
+
+/// Each entry of `pick` over every source, the owner file's included.
+pub(super) fn everywhere(pick: impl Fn(&Found) -> &Vec<String>) -> Vec<String> {
+    crate_walk()
+        .iter()
+        .flat_map(|source| {
+            pick(&source.found)
+                .iter()
+                .map(|hit| format!("{}: {hit}", source.key))
+        })
+        .collect()
+}
+
+/// Whether `attr` is an inner `forbid` whose lint list holds `unsafe_code`.
+pub(super) fn forbids_unsafe(attr: &syn::Attribute) -> bool {
+    matches!(attr.style, syn::AttrStyle::Inner(_))
+        && last(attr.path()) == "forbid"
+        && holds_word(attr.meta.to_token_stream(), &["unsafe_code"])
+}
+
+/// M3, the definitions: every `macro_rules!` able to emit a W13 form, at
+/// its file and with its definition's hash, is exactly the reviewed list.
+/// On a miss the list as it should read is printed, for review.
+#[test]
+fn w13_m3_listed_macros_are_the_reviewed_ones() {
+    let mut found: Vec<(String, String, String)> = crate_walk()
+        .iter()
+        .flat_map(|source| {
+            source
+                .found
+                .dangerous_defs
+                .iter()
+                .map(|def| (source.key.clone(), def.name.clone(), def.hash.clone()))
+        })
+        .collect();
+    found.sort();
+    let mut listed: Vec<(String, String, String)> = LISTED
+        .iter()
+        .map(|(file, name, hash)| ((*file).to_owned(), (*name).to_owned(), (*hash).to_owned()))
+        .collect();
+    listed.sort();
+    let printed: String = found
+        .iter()
+        .map(|(file, name, hash)| format!("    (\"{file}\", \"{name}\", \"{hash}\"),\n"))
+        .collect();
+    assert!(
+        found == listed,
+        "the macro list changed; as found:\n{printed}"
+    );
+}
+
+/// M3, the calls: outside the owner file, no call of a listed macro or of
+/// another crate's macro carries an owner name unless permitted, and no
+/// call carries an owner name beside `impl` or `unsafe`.
+#[test]
+fn w13_m3_no_owner_call_of_a_listed_or_foreign_macro() {
+    let local: BTreeSet<String> = crate_walk()
+        .iter()
+        .flat_map(|source| source.found.macro_names.iter().cloned())
+        .collect();
+    let listed: BTreeSet<String> = LISTED
+        .iter()
+        .map(|(_, name, _)| (*name).to_owned())
+        .collect();
+    let refused: Vec<String> = other_sources()
+        .flat_map(|source| refused_calls(&source.key, &source.found, &local, &listed))
+        .collect();
+    assert!(
+        refused.is_empty(),
+        "owner-bearing macro calls: {refused:#?}"
+    );
 }
