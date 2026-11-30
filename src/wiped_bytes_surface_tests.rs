@@ -150,6 +150,184 @@ fn other_files() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether `attrs` hold an attribute that is exactly `cfg(test)`: the path
+/// `cfg` with the single path `test` as its argument. `cfg(all(test, x))` and
+/// the rest are not, and their items stay in the pinned surface.
+fn exactly_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Path>()
+                .is_ok_and(|p| p.is_ident("test"))
+    })
+}
+
+fn drop_docs(attrs: &mut Vec<syn::Attribute>) {
+    attrs.retain(|attr| !attr.path().is_ident("doc"));
+}
+
+fn drop_field_docs(fields: &mut syn::Fields) {
+    for field in fields.iter_mut() {
+        drop_docs(&mut field.attrs);
+    }
+}
+
+/// The attributes of `item`, for the item kinds that carry them.
+fn item_attrs_mut(item: &mut syn::Item) -> Option<&mut Vec<syn::Attribute>> {
+    use syn::Item as I;
+    Some(match item {
+        I::Const(i) => &mut i.attrs,
+        I::Enum(i) => &mut i.attrs,
+        I::ExternCrate(i) => &mut i.attrs,
+        I::Fn(i) => &mut i.attrs,
+        I::ForeignMod(i) => &mut i.attrs,
+        I::Impl(i) => &mut i.attrs,
+        I::Macro(i) => &mut i.attrs,
+        I::Mod(i) => &mut i.attrs,
+        I::Static(i) => &mut i.attrs,
+        I::Struct(i) => &mut i.attrs,
+        I::Trait(i) => &mut i.attrs,
+        I::TraitAlias(i) => &mut i.attrs,
+        I::Type(i) => &mut i.attrs,
+        I::Union(i) => &mut i.attrs,
+        I::Use(i) => &mut i.attrs,
+        _ => return None,
+    })
+}
+
+/// Steps 2 to 4 of the normaliser over `items`, at any depth: an item under
+/// exactly `cfg(test)` goes, doc attributes go, every function body is
+/// emptied. Macros are opaque to the parser and are kept whole.
+fn strip_items(items: &mut Vec<syn::Item>) {
+    items.retain_mut(|item| item_attrs_mut(item).is_none_or(|attrs| !exactly_cfg_test(attrs)));
+    for item in items.iter_mut() {
+        if let Some(attrs) = item_attrs_mut(item) {
+            drop_docs(attrs);
+        }
+        match item {
+            syn::Item::Fn(f) => f.block.stmts.clear(),
+            syn::Item::Impl(i) => {
+                i.items
+                    .retain(|inner| !exactly_cfg_test(impl_item_attrs(inner)));
+                for inner in &mut i.items {
+                    strip_impl_item(inner);
+                }
+            }
+            syn::Item::Trait(t) => {
+                t.items
+                    .retain(|inner| !exactly_cfg_test(trait_item_attrs(inner)));
+                for inner in &mut t.items {
+                    if let syn::TraitItem::Fn(f) = inner {
+                        drop_docs(&mut f.attrs);
+                        if let Some(body) = &mut f.default {
+                            body.stmts.clear();
+                        }
+                    } else if let syn::TraitItem::Const(c) = inner {
+                        drop_docs(&mut c.attrs);
+                    } else if let syn::TraitItem::Type(t) = inner {
+                        drop_docs(&mut t.attrs);
+                    }
+                }
+            }
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &mut m.content {
+                    strip_items(inner);
+                }
+            }
+            syn::Item::Struct(s) => drop_field_docs(&mut s.fields),
+            syn::Item::Union(u) => {
+                for field in &mut u.fields.named {
+                    drop_docs(&mut field.attrs);
+                }
+            }
+            syn::Item::Enum(e) => {
+                for variant in &mut e.variants {
+                    drop_docs(&mut variant.attrs);
+                    drop_field_docs(&mut variant.fields);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn impl_item_attrs(item: &syn::ImplItem) -> &[syn::Attribute] {
+    match item {
+        syn::ImplItem::Const(i) => &i.attrs,
+        syn::ImplItem::Fn(i) => &i.attrs,
+        syn::ImplItem::Type(i) => &i.attrs,
+        syn::ImplItem::Macro(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attrs(item: &syn::TraitItem) -> &[syn::Attribute] {
+    match item {
+        syn::TraitItem::Const(i) => &i.attrs,
+        syn::TraitItem::Fn(i) => &i.attrs,
+        syn::TraitItem::Type(i) => &i.attrs,
+        syn::TraitItem::Macro(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn strip_impl_item(item: &mut syn::ImplItem) {
+    match item {
+        syn::ImplItem::Fn(f) => {
+            drop_docs(&mut f.attrs);
+            f.block.stmts.clear();
+        }
+        syn::ImplItem::Const(c) => drop_docs(&mut c.attrs),
+        syn::ImplItem::Type(t) => drop_docs(&mut t.attrs),
+        syn::ImplItem::Macro(m) => drop_docs(&mut m.attrs),
+        _ => {}
+    }
+}
+
+/// The normalised surface of a Rust source text (erratum 2, section 3): parse,
+/// drop exact-`cfg(test)` items, drop doc attributes (the file's own too),
+/// empty every function body, print the rest as tokens.
+fn normalised_surface(src: &str) -> String {
+    use quote::ToTokens as _;
+    let mut file = syn::parse_file(src).expect("the source parses");
+    drop_docs(&mut file.attrs);
+    strip_items(&mut file.items);
+    file.to_token_stream().to_string()
+}
+
+/// SHA-256 of `surface`'s UTF-8 bytes, as lowercase hex.
+fn surface_hash(surface: &str) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha256::digest(surface.as_bytes()))
+}
+
+/// The surface with a line break after each `;`, `{` and `}`, for reading
+/// only: the breaks are never in the hashed bytes.
+fn readable(surface: &str) -> String {
+    surface
+        .replace("; ", ";\n")
+        .replace("{ ", "{\n")
+        .replace("} ", "}\n")
+}
+
+/// The SHA-256 of the owner file's normalised surface. Set from the printed
+/// surface of a run on the finished tree, read against the owner file's diff.
+const SURFACE_SHA256: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// W13 (a): the owner surface hashes to the pinned constant. On failure the
+/// surface, its hash and the pinned hash are printed, so the CI log shows
+/// what changed.
+#[test]
+fn w13_a_the_owner_surface_hashes_to_the_pin() {
+    let surface = normalised_surface(&read(&crate_root().join(OWNER_FILE)));
+    let hash = surface_hash(&surface);
+    assert!(
+        hash == SURFACE_SHA256,
+        "the owner surface changed.\nsurface:\n{}\nits hash: {hash}\npinned:   {SURFACE_SHA256}",
+        readable(&surface)
+    );
+}
+
 /// W13 (b): the owner file declares no child module but its tests, and
 /// includes no file: a child module could read the private field.
 #[test]
