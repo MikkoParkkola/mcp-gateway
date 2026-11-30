@@ -185,9 +185,10 @@ async fn tool_completions(
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error writing completions: {error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => fail(
+            CliExit::LocalFailure,
+            &format!("the completion script could not be written: {error}"),
+            "check that standard output can take it (a full disk or a closed file stops it), then run the command again",
+        ),
     }
 }
