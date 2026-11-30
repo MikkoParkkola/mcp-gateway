@@ -162,6 +162,9 @@ pub(crate) enum BusyReason {
     Locked,
     /// A restart is being prepared.
     Restart,
+    /// Another holder kept the secret vault's lock past the wait; nothing
+    /// was written.
+    Vault,
 }
 
 /// Why `ui_diff` gave no preview, or `ui_save` wrote nothing.
