@@ -173,7 +173,8 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 
 /// A keychain delete on a files config can reach the host's keychain, so it
 /// keeps the shared lock: no lock file appears in the row's directory, and the
-/// home's lock file is there after the call. Where the keychain delete is
+/// answer is the one only the vault can give (the entry is not in its index),
+/// so the delete did not return before the vault. Where the keychain delete is
 /// refused up front, it is refused before any vault lock.
 #[tokio::test]
 async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
@@ -192,6 +193,16 @@ async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
             "{ROW}: {body}"
         );
     } else {
+        // A file left by another row would pass the lock-file check alone.
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{ROW} through the vault: {body}"
+        );
+        assert_eq!(
+            body["error"], "not_listed",
+            "{ROW} through the vault: {body}"
+        );
         assert!(
             home_lock().exists(),
             "{ROW} the shared lock was taken: {body}"
