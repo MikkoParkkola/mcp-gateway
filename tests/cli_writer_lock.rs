@@ -228,3 +228,28 @@ fn skills_import_with_the_lock_free_says_no_wait() {
     assert!(!stderr.contains("Waiting for"), "stderr={stderr:?}");
     assert_eq!(skill_names(&home.join("skills.json")), ["b"]);
 }
+
+/// A registry another writer leaves malformed while `skills import` waits is refused once the
+/// lock is free, never replaced: its bytes stay as that writer left them.
+#[test]
+fn a_registry_broken_while_import_waits_is_not_replaced() {
+    const BROKEN: &str = "{ not json";
+    let (_dir, home) = skills_home();
+    let registry = home.join("skills.json");
+    let lock = hold_lock(&home, ".skills.json.lock");
+    let args = import_args(&home);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+
+    let (mut child, mut stderr, _) = spawn_waiting(&home, &args);
+    std::fs::write(&registry, BROKEN).expect("the other writer breaks it");
+    lock.unlock().expect("release the registry lock");
+
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut stderr, &mut rest).expect("read stderr");
+    let status = child.wait().expect("wait for the import");
+    assert!(
+        !status.success() && rest.contains("Failed to load registry"),
+        "the import refuses a registry that no longer loads; stderr={rest:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&registry).expect("read"), BROKEN);
+}

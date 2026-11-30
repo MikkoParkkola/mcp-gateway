@@ -245,6 +245,46 @@ fn k6_a_linked_registry_is_locked_beside_the_link() {
     }
 }
 
+/// K6 (iii): a linked folder re-pointed while the writer holds the lock does not move its load
+/// or save: both stay in the folder whose sidecar it locked, and the new target is untouched.
+#[cfg(unix)]
+#[test]
+fn k6_a_re_pointed_folder_does_not_move_the_write() {
+    let (_dir, folder) = folder();
+    let first = folder.join("first");
+    let second = folder.join("second");
+    std::fs::create_dir(&first).expect("first");
+    std::fs::create_dir(&second).expect("second");
+    holding(&first.join("skills.json"), &["a"]);
+    holding(&second.join("skills.json"), &["z"]);
+    let other_before = std::fs::read(second.join("skills.json")).expect("bytes");
+    let linked = folder.join("linked");
+    std::os::unix::fs::symlink(&first, &linked).expect("a linked folder");
+    let (link, target) = (linked.clone(), second.clone());
+    observe(Some(Box::new(move |point| {
+        if point == Point::AfterLock {
+            std::fs::remove_file(&link).expect("the link removed");
+            std::os::unix::fs::symlink(&target, &link).expect("the link re-pointed");
+        }
+    })));
+    let result =
+        SkillRegistry::edit_locked(&linked.join("skills.json"), Instant::now(), |registry| {
+            Edit::Save(registry.insert(skill("b")))
+        });
+    observe(None);
+    result.expect("saved");
+    assert_eq!(
+        names_on_disk(&first.join("skills.json")),
+        ["a", "b"],
+        "the locked folder's registry got the edit"
+    );
+    assert_eq!(
+        std::fs::read(second.join("skills.json")).expect("bytes"),
+        other_before,
+        "the re-pointed target is untouched"
+    );
+}
+
 /// K7: a sidecar that cannot be taken (a folder has its name) refuses the write; the edit never runs.
 #[test]
 fn k7_a_sidecar_that_cannot_be_taken_refuses_the_write() {
