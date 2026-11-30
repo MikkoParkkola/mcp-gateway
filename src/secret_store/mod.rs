@@ -10,6 +10,7 @@
 
 mod files;
 mod index;
+mod inflight;
 mod pending;
 mod report;
 mod save;

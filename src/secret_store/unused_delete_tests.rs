@@ -16,12 +16,9 @@ use crate::secret_store::{
     FilesStore, NewSecret, SaveError, SecretStore, StoreError, StoreKind, Vault, save_secrets,
 };
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Mutex;
-#[cfg(unix)]
 use std::sync::mpsc;
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 /// In-memory keychain store. `exists` and `delete` can be faulted after a save.
@@ -30,6 +27,10 @@ pub(super) struct Fault {
     calls: Mutex<Vec<String>>,
     exists_error: Mutex<Option<StoreError>>,
     delete_error: Mutex<Option<StoreError>>,
+    /// Answers `exists` gives in turn before the override above is read.
+    exists_replies: Mutex<std::collections::VecDeque<Result<bool, StoreError>>>,
+    /// Runs inside the next `delete`, before it answers.
+    on_delete: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Fault {
@@ -39,11 +40,25 @@ impl Fault {
             calls: Mutex::default(),
             exists_error: Mutex::default(),
             delete_error: Mutex::default(),
+            exists_replies: Mutex::default(),
+            on_delete: Mutex::default(),
         }
     }
 
-    #[cfg(unix)]
-    fn land(&self, name: &str) {
+    /// Runs `hook` inside the next `delete` call.
+    pub(super) fn on_delete(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.on_delete.lock().expect("delete hook") = Some(Box::new(hook));
+    }
+
+    /// Queues answers for the next `exists` calls, one per call.
+    pub(super) fn script_exists(&self, replies: Vec<Result<bool, StoreError>>) {
+        self.exists_replies
+            .lock()
+            .expect("exists script")
+            .extend(replies);
+    }
+
+    pub(super) fn land(&self, name: &str) {
         self.entries
             .lock()
             .expect("entries")
@@ -54,7 +69,7 @@ impl Fault {
         *self.exists_error.lock().expect("exists fault") = Some(error);
     }
 
-    fn clear_exists(&self) {
+    pub(super) fn clear_exists(&self) {
         *self.exists_error.lock().expect("exists fault") = None;
     }
 
@@ -62,15 +77,15 @@ impl Fault {
         *self.delete_error.lock().expect("delete fault") = Some(error);
     }
 
-    fn clear(&self) {
+    pub(super) fn clear(&self) {
         self.calls.lock().expect("calls").clear();
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().expect("calls").clone()
     }
 
-    fn saw(&self, prefix: &str) -> bool {
+    pub(super) fn saw(&self, prefix: &str) -> bool {
         self.calls().iter().any(|call| call.starts_with(prefix))
     }
 
@@ -98,6 +113,9 @@ impl SecretStore for Fault {
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
         self.note("exists", name);
+        if let Some(reply) = self.exists_replies.lock().expect("exists script").pop_front() {
+            return reply;
+        }
         if let Some(error) = self.exists_error.lock().expect("exists fault").clone() {
             return Err(error);
         }
@@ -116,6 +134,10 @@ impl SecretStore for Fault {
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.note("delete", name);
+        let hook = self.on_delete.lock().expect("delete hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
         if let Some(error) = self.delete_error.lock().expect("delete fault").clone() {
             return Err(error);
         }
@@ -162,13 +184,11 @@ pub(super) fn fault_entry() -> (
 
 /// The vault lock, held on another thread. A same-thread flock does not
 /// exclude the caller that is about to delete.
-#[cfg(unix)]
 pub(super) struct LockHold {
     release: Option<mpsc::Sender<()>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(unix)]
 pub(super) fn hold_vault(lock: PathBuf) -> LockHold {
     let (held_tx, held_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -192,7 +212,6 @@ pub(super) fn hold_vault(lock: PathBuf) -> LockHold {
     }
 }
 
-#[cfg(unix)]
 impl LockHold {
     pub(super) fn release(mut self) {
         self.join();
@@ -208,7 +227,6 @@ impl LockHold {
     }
 }
 
-#[cfg(unix)]
 impl Drop for LockHold {
     fn drop(&mut self) {
         if let Some(tx) = self.release.take() {

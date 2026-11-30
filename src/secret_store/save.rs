@@ -373,6 +373,11 @@ pub(crate) fn unused_entries_until(
 ) -> Result<Vec<UnusedEntry>, StoreError> {
     // A save holding the lock may have created entries it has not committed.
     let _lock = take_lock(&vault.lock_path, deadline)?;
+    // A delete's mark is settled first where no call can still be running, so
+    // an entry whose late delete landed is not listed again.
+    for (name, store, probed) in super::inflight::probe_all(&vault.index, stores) {
+        tracing::debug!(entry = %name, store = store.as_str(), ?probed, "a pending delete was probed");
+    }
     let mut unused = Vec::new();
     for live in vault.index.live()? {
         if referenced.contains(&live.name) {

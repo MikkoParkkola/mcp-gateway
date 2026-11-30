@@ -24,7 +24,18 @@ struct Line {
     created_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removed_at: Option<u64>,
+    /// A delete's own lines: `deleting` before its store call, `delete_ended`
+    /// when the store refused it; `at` is when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    op: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
 }
+
+/// The `op` of a delete's intent line.
+const DELETING: &str = "deleting";
+/// The `op` of a line ending an intent whose store call refused the delete.
+const DELETE_ENDED: &str = "delete_ended";
 
 /// The index of one config directory.
 #[derive(Clone)]
@@ -52,6 +63,8 @@ impl Index {
             store: Some(kind.as_str().to_owned()),
             created_at: Some(now_ms()),
             removed_at: None,
+            op: None,
+            at: None,
         })
     }
 
@@ -63,7 +76,37 @@ impl Index {
             store: Some(kind.as_str().to_owned()),
             created_at: None,
             removed_at: Some(now_ms()),
+            op: None,
+            at: None,
         })
+    }
+
+    /// Records, durably, that a delete of `name` from `kind` is about to call
+    /// the store: until a later line ends it, the name is pending.
+    pub(super) fn append_deleting(&self, name: &str, kind: StoreKind) -> Result<(), StoreError> {
+        self.append_op(name, kind, DELETING)
+    }
+
+    /// Records that the store refused the delete of `name` from `kind`: the
+    /// entry is still there, and no call is left running.
+    pub(super) fn append_ended(&self, name: &str, kind: StoreKind) -> Result<(), StoreError> {
+        self.append_op(name, kind, DELETE_ENDED)
+    }
+
+    fn append_op(&self, name: &str, kind: StoreKind, op: &str) -> Result<(), StoreError> {
+        self.append(&Line {
+            name: name.to_owned(),
+            store: Some(kind.as_str().to_owned()),
+            created_at: None,
+            removed_at: None,
+            op: Some(op.to_owned()),
+            at: Some(now_ms()),
+        })
+    }
+
+    /// The directory this index lives in: the config directory.
+    pub(super) fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or_else(|| Path::new("."))
     }
 
     fn append(&self, line: &Line) -> Result<(), StoreError> {
@@ -127,6 +170,26 @@ impl Index {
         }))
     }
 
+    /// Every (name, store) a delete marked and no later line ended, oldest
+    /// mark first.
+    pub(super) fn pending(&self) -> Result<Vec<Pending>, StoreError> {
+        // STUB (red base): every intent line, outcome lines not read yet.
+        let mut pending: Vec<Pending> = Vec::new();
+        for line in self.lines()? {
+            if line.op.as_deref() == Some(DELETING)
+                && let Some(store) = line.store
+                && !pending.iter().any(|p| p.name == line.name && p.store == store)
+            {
+                pending.push(Pending {
+                    name: line.name,
+                    store,
+                    at_ms: line.at.unwrap_or(0),
+                });
+            }
+        }
+        Ok(pending)
+    }
+
     /// Every readable line, in order. Unreadable lines, such as a torn last
     /// one, are skipped; a missing index has none.
     fn lines(&self) -> Result<Vec<Line>, StoreError> {
@@ -149,6 +212,15 @@ pub(super) struct Live {
     pub(super) name: String,
     pub(super) store: String,
     pub(super) created_at_ms: u64,
+}
+
+/// A delete's mark: its store call may still be running, so the entry is
+/// neither surely there nor surely gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Pending {
+    pub(super) name: String,
+    pub(super) store: String,
+    pub(super) at_ms: u64,
 }
 
 /// Whether `file` is empty or ends in a newline.

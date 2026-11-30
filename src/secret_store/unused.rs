@@ -440,8 +440,15 @@ mod seam {
         pub(super) static STOP_AFTER_STORE_DELETE: Cell<bool> = const { Cell::new(false) };
         /// `Some` forces the keychain guard on or off for this thread; `None` follows the platform.
         pub(super) static GUARD_KEYCHAIN: Cell<Option<bool>> = const { Cell::new(None) };
+        /// Runs once the store's delete has answered, before its outcome line.
+        pub(super) static BEFORE_OUTCOME: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
     }
 }
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "unused_late_delete_tests.rs"]
+mod late_delete_tests;
 #[cfg(test)]
 #[path = "unused_delete_tests.rs"]
 mod delete_tests;

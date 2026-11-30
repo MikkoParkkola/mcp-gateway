@@ -96,18 +96,37 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) type Removal = Box<dyn FnOnce() -> Result<(), KeychainError> + Send>;
 
-/// The one body of the macOS and Windows `delete_holding`: `removal` runs under
-/// [`bounded_holding`], keeping `held` until it ends, and its error is mapped by
-/// the keychain's own `to_store`.
+/// The `delete` and `delete_holding` of a bounded keychain, written once for
+/// macOS and Windows. The store supplies `bound`, `delay` and a `removal(name)`
+/// method; `$to_store` maps its errors, and `$first`, when given, runs before
+/// either delete (macOS refuses prompts there).
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) fn delete_holding_in(
-    (bound, delay): (std::time::Duration, std::time::Duration),
-    held: crate::secret_store::InFlight,
-    removal: Removal,
-    to_store: fn(KeychainError) -> crate::secret_store::StoreError,
-) -> Result<(), crate::secret_store::StoreError> {
-    bounded_holding(bound, delay, held, removal).map_err(to_store)
+macro_rules! bounded_deletes {
+    ($to_store:path $(, $first:path)?) => {
+        fn delete(&self, name: &str) -> Result<(), $crate::secret_store::StoreError> {
+            $( $first().map_err($to_store)?; )?
+            $crate::config::keychain::bounded(self.bound, self.delay, self.removal(name))
+                .map_err($to_store)
+        }
+
+        fn delete_holding(
+            &self,
+            name: &str,
+            held: $crate::secret_store::InFlight,
+        ) -> Result<(), $crate::secret_store::StoreError> {
+            $( $first().map_err($to_store)?; )?
+            $crate::config::keychain::bounded_holding(
+                self.bound,
+                self.delay,
+                held,
+                self.removal(name),
+            )
+            .map_err($to_store)
+        }
+    };
 }
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use bounded_deletes;
 
 /// How many times a delete asks whether the entry is gone, and the wait
 /// between asks. The whole wait stays well inside [`BOUND`].
