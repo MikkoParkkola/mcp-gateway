@@ -38,11 +38,14 @@ pub(super) fn read_start() -> Option<DateTime<FixedOffset>> {
 /// none either, so their unfinished saves still read `unknown` instead of
 /// being aged from a page that began later.
 pub(super) fn as_of(
-    continued: Option<Option<&str>>,
+    continued: Option<&Cursor>,
     start: Option<DateTime<FixedOffset>>,
 ) -> Option<DateTime<FixedOffset>> {
     match continued {
-        Some(carried) => carried.and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+        Some(cursor) => cursor
+            .as_of
+            .as_deref()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
         None => start,
     }
 }
