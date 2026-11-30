@@ -133,6 +133,12 @@ impl Rules for Visitor<'_> {
             }
             syn::Item::Macro(def) => self.check_macro_definition(def),
             syn::Item::ExternCrate(krate) => self.check_extern_crate(krate),
+            syn::Item::Mod(module) if self.home && trusted_root(&name(&module.ident)) => {
+                self.reject(&format!(
+                    "module `{}` in records shadows a root",
+                    module.ident
+                ));
+            }
             syn::Item::Mod(module) if self.home && redirected(&module.attrs) => {
                 self.reject(&format!(
                     "child module `{}` of records loaded from a #[path]",
@@ -194,6 +200,15 @@ impl Rules for Visitor<'_> {
                 path_text(&mac.path)
             ));
         }
+        for inner in nested_calls(&mac.tokens) {
+            if !trusted_words(&inner) {
+                self.reject(&format!(
+                    "macro `{}!` inside `{}!` is not on records' trusted list",
+                    inner.join("::"),
+                    path_text(&mac.path)
+                ));
+            }
+        }
         let text = mac.tokens.to_string();
         if text.contains(TOKEN) || text.contains(FIELD) {
             self.reject(&format!(
@@ -248,6 +263,12 @@ impl Visitor<'_> {
                         from.join("::")
                     ));
                 }
+                if self.home && trusted_root(&word) {
+                    self.reject(&format!(
+                        "the root `{word}` bound in records by an import from `{}`",
+                        from.join("::")
+                    ));
+                }
             }
             syn::UseTree::Glob(_) if self.home && !std_root => {
                 self.reject(&format!(
@@ -286,7 +307,10 @@ impl Visitor<'_> {
     /// a crate onto a trusted root would redirect a trusted path.
     fn check_extern_crate(&mut self, krate: &syn::ItemExternCrate) {
         let word = name(&krate.ident);
-        let macro_use = krate.attrs.iter().any(|a| a.path().is_ident("macro_use"));
+        let macro_use = krate
+            .attrs
+            .iter()
+            .any(|a| applies(&a.meta, &mut |m| m.path().is_ident("macro_use")));
         if macro_use && !STD_ROOTS.contains(&word.as_str()) {
             self.reject(&format!("`#[macro_use] extern crate {word}`"));
         }
@@ -306,10 +330,51 @@ fn trusted_root(word: &str) -> bool {
             .any(|p| p.split("::").next() == Some(word))
 }
 
+/// Every macro call written inside `tokens`, at any depth of nesting, as its
+/// path segments: a name (with any `a::b::` before it), a lone `!`, then a
+/// delimited group. `a != b` is no call: its `!` is joined to the `=`.
+fn nested_calls(tokens: &proc_macro2::TokenStream) -> Vec<Vec<String>> {
+    use proc_macro2::{Spacing, TokenTree};
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut calls = Vec::new();
+    for (i, tree) in trees.iter().enumerate() {
+        if let TokenTree::Group(group) = tree {
+            calls.extend(nested_calls(&group.stream()));
+        }
+        let (Some(TokenTree::Ident(last)), Some(TokenTree::Punct(bang)), Some(TokenTree::Group(_))) =
+            (trees.get(i), trees.get(i + 1), trees.get(i + 2))
+        else {
+            continue;
+        };
+        if bang.as_char() != '!' || bang.spacing() != Spacing::Alone {
+            continue;
+        }
+        let mut words = vec![last.to_string()];
+        let mut at = i;
+        while at >= 3 {
+            let colons = |t: &TokenTree| matches!(t, TokenTree::Punct(p) if p.as_char() == ':');
+            match (&trees[at - 3], &trees[at - 2], &trees[at - 1]) {
+                (TokenTree::Ident(seg), a, b) if colons(a) && colons(b) => {
+                    words.insert(0, seg.to_string());
+                    at -= 3;
+                }
+                _ => break,
+            }
+        }
+        calls.push(words);
+    }
+    calls
+}
+
 /// Whether records may invoke the macro at `path` (A3.1).
 fn trusted_invocation(path: &syn::Path) -> bool {
     let words: Vec<String> = path.segments.iter().map(|s| name(&s.ident)).collect();
-    let listed = match words.as_slice() {
+    trusted_words(&words)
+}
+
+/// The trusted-list rule on a macro path given as its segments.
+fn trusted_words(words: &[String]) -> bool {
+    let listed = match words {
         [one] => {
             STD_TRUSTED.contains(&one.as_str())
                 || CRATE_TRUSTED.iter().any(|(c, _)| *c == one.as_str())
@@ -328,15 +393,29 @@ fn crate_macro_drift(list: &[(&str, &str)], word: &str, mac: &syn::Macro) -> Opt
         .then(|| format!("trusted crate macro `{word}` changed: pinned {pinned}, now {now}"))
 }
 
-/// A `#[path]` on a module, bare or under `cfg_attr` (A3.2).
+/// A `#[path]` on a module, bare or under any depth of `cfg_attr` (A3.2).
 fn redirected(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("path")
-            || (a.path().is_ident("cfg_attr")
-                && a.meta
-                    .require_list()
-                    .is_ok_and(|l| l.tokens.to_string().contains("path")))
-    })
+    attrs
+        .iter()
+        .any(|a| applies(&a.meta, &mut |m| m.path().is_ident("path")))
+}
+
+/// Whether `meta`, or an attribute it applies through `cfg_attr` (nested at
+/// any depth, several attributes per `cfg_attr`), satisfies `test`. The
+/// condition, a `cfg_attr`'s first entry, is not an attribute and is skipped.
+fn applies(meta: &syn::Meta, test: &mut dyn FnMut(&syn::Meta) -> bool) -> bool {
+    if test(meta) {
+        return true;
+    }
+    let syn::Meta::List(list) = meta else {
+        return false;
+    };
+    if !list.path.is_ident("cfg_attr") {
+        return false;
+    }
+    let parser = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
+    list.parse_args_with(parser)
+        .is_ok_and(|entries| entries.iter().skip(1).any(|inner| applies(inner, test)))
 }
 
 /// Scan one production file: `file` is relative to the crate root and
@@ -365,22 +444,26 @@ fn scan_file(file: &str, text: &str, parsed: &syn::File, mints: &mut Mints) {
 }
 
 /// Every attribute in a file that lifts `unsafe_code`: an `allow` or `expect`
-/// naming it, bare or inside a `cfg_attr`.
+/// naming it, bare or applied through `cfg_attr` at any depth.
 struct UnsafeLifted(Vec<String>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnsafeLifted {
     fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-        let lint = path_text(attr.path());
-        if let syn::Meta::List(list) = &attr.meta {
-            let words = list.tokens.to_string();
-            let lifts = match lint.as_str() {
-                "allow" | "expect" => true,
-                "cfg_attr" => words.contains("allow") || words.contains("expect"),
-                _ => false,
-            };
-            if lifts && words.contains("unsafe_code") {
-                self.0.push(lint);
+        let mut lint = None;
+        applies(&attr.meta, &mut |m| {
+            let lifting = (m.path().is_ident("allow") || m.path().is_ident("expect"))
+                && m.require_list().is_ok_and(|l| {
+                    l.tokens.clone().into_iter().any(
+                        |t| matches!(&t, proc_macro2::TokenTree::Ident(i) if i == "unsafe_code"),
+                    )
+                });
+            if lifting {
+                lint = Some(path_text(m.path()));
             }
+            lifting
+        });
+        if let Some(lint) = lint {
+            self.0.push(lint);
         }
         syn::visit::visit_attribute(self, attr);
     }

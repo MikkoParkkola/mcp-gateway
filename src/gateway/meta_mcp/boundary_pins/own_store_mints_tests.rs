@@ -193,11 +193,11 @@ fn allowing_unsafe_code_is_refused_where_the_token_is_named() {
         ("#[expect(unsafe_code)]", "expect(unsafe_code)"),
         (
             "#[cfg_attr(all(), allow(unsafe_code))]",
-            "cfg_attr(unsafe_code)",
+            "allow(unsafe_code)",
         ),
         (
             "#[cfg_attr(unix, expect(unsafe_code))]",
-            "cfg_attr(unsafe_code)",
+            "expect(unsafe_code)",
         ),
     ] {
         let extra = format!("{lift}\nfn other() {{}}");
@@ -389,4 +389,99 @@ fn a_trusted_crate_macro_is_pinned_by_its_hash() {
         "{changed}"
     );
     assert_eq!(crate_macro_drift(&list, "other", &def("2").mac), None);
+}
+
+/// The sweep after the second `cfg_attr` escape (lead, register 2716's
+/// lesson): every attribute N1 checks is seen in every wrapping, bare, under
+/// `cfg_attr`, under a nested `cfg_attr`, and as one of several attributes in
+/// one `cfg_attr`; the same wrappings of an attribute N1 does not check pass.
+#[test]
+fn every_checked_attribute_is_seen_in_every_wrapping() {
+    let wrappings: [fn(&str) -> String; 4] = [
+        |a| format!("#[{a}]"),
+        |a| format!("#[cfg_attr(all(), {a})]"),
+        |a| format!("#[cfg_attr(all(), cfg_attr(unix, {a}))]"),
+        |a| format!("#[cfg_attr(all(), inline, {a}, cold)]"),
+    ];
+    // (attribute, the item it sits on, its file, what N1 says)
+    let checked = [
+        (
+            "macro_use",
+            "extern crate minting;",
+            "src/lib.rs",
+            "#[macro_use] extern crate minting",
+        ),
+        (
+            "path = \"x.rs\"",
+            "mod side;",
+            HOME,
+            "loaded from a #[path]",
+        ),
+        (
+            "allow(unsafe_code)",
+            "fn other() {}",
+            HOME,
+            "allow(unsafe_code)",
+        ),
+        (
+            "expect(unsafe_code)",
+            "fn other() {}",
+            HOME,
+            "expect(unsafe_code)",
+        ),
+    ];
+    for wrap in wrappings {
+        for (attr, item, file, says) in checked {
+            let case = format!("{}\n{item}", wrap(attr));
+            let text = if file == HOME { with(&case) } else { case };
+            let refused = refused_across(&[(file, text.clone())]);
+            assert!(
+                refused.iter().any(|r| r.contains(says)),
+                "{text}\n{refused:?}"
+            );
+        }
+        let harmless = format!("{}\nfn other() {{}}", wrap("inline"));
+        assert_eq!(
+            refused_across(&[(HOME, with(&harmless))]),
+            Vec::<String>::new()
+        );
+    }
+}
+
+/// Every way to bind the root `tracing` inside records fails N1, since a
+/// local one would turn the trusted `tracing::warn!` into any macro; outside
+/// records a local `tracing` does not reach records' scope.
+#[test]
+fn every_way_to_bind_tracing_in_records_is_refused() {
+    for binding in [
+        "mod tracing {}",
+        "use other::tracing;",
+        "use other::shim as tracing;",
+        "extern crate minting as tracing;",
+    ] {
+        assert!(
+            !refused_across(&[(HOME, with(binding))]).is_empty(),
+            "{binding} passed"
+        );
+    }
+    let outside = refused_across(&[("src/other.rs", "mod tracing {}".to_owned())]);
+    assert_eq!(outside, Vec::<String>::new());
+}
+
+/// A macro called inside a trusted call's tokens is judged by the same list,
+/// at any path depth; a trusted one inside, and `!=`, pass.
+#[test]
+fn a_macro_inside_a_trusted_call_is_judged_too() {
+    fails_with(
+        HOME,
+        &with("fn other() { let _ = format!(\"{}\", mint!()); }"),
+        "macro `mint!` inside `format!`",
+    );
+    fails_with(
+        HOME,
+        &with("fn other() { tracing::warn!(\"{}\", a::b::mint!()); }"),
+        "macro `a::b::mint!` inside `tracing::warn!`",
+    );
+    let fine = with("fn other() { let _ = format!(\"{}\", matches!(a, b) && a != b); }");
+    assert_eq!(verdict(HOME, &fine), Vec::<String>::new());
 }
