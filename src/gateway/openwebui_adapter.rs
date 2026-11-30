@@ -403,7 +403,9 @@ fn verify(
 /// Proof that this module decoded an adapter assertion with its configured
 /// key and judged its expiry, lifetime and issue time. Its field is private,
 /// so only this module can make one.
-pub(crate) struct AssertionChecked(());
+pub(crate) struct AssertionChecked {
+    _sealed: (),
+}
 
 /// Verify one assertion against one adapter's material and rules.
 fn verify_assertion(
@@ -462,7 +464,7 @@ fn verify_assertion(
     // and either taken from it would flow into role mapping as if an IdP had
     // verified it. An empty subject names nobody (MIK-8286).
     let identity = VerifiedIdentity::checked(
-        crate::key_server::oidc::Provenance::OpenWebUiAssertion(AssertionChecked(())),
+        crate::key_server::oidc::Provenance::OpenWebUiAssertion(AssertionChecked { _sealed: () }),
         namespaced_issuer(&runtime.installation_id),
         claims.sub,
         String::new(),

@@ -165,7 +165,9 @@ pub use verified::VerifiedIdentity;
 /// Proof that this module checked an OIDC id token: the issuer's signature,
 /// expiry, audience, verified email and allowed domain. Its field is private,
 /// so only this module and its children can make one.
-pub(crate) struct OidcTokenChecked(());
+pub(crate) struct OidcTokenChecked {
+    _sealed: (),
+}
 
 // `VerifiedAssertion` lives in `oidc_identity.rs` (size ceiling).
 #[path = "oidc_identity.rs"]
@@ -506,7 +508,7 @@ impl OidcVerifier {
         // missing required claim, so no identity that collapses every such
         // token at the issuer is ever made (MIK-8287).
         VerifiedIdentity::checked(
-            Provenance::OidcToken(OidcTokenChecked(())),
+            Provenance::OidcToken(OidcTokenChecked { _sealed: () }),
             claims.iss,
             claims.sub,
             email,

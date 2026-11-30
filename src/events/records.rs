@@ -100,7 +100,9 @@ pub(crate) struct Subscription {
 /// Proof that an identity's fields came from a row this gateway stored. Its
 /// field is private, so only this module can make one; it is minted only by
 /// the two read-back methods below, which the events module alone can call.
-pub(crate) struct ReadFromOwnStore(());
+pub(crate) struct ReadFromOwnStore {
+    _sealed: (),
+}
 
 /// A subscriber's observed identity as a row stores it on disk: the fields of
 /// the verified identity it was written from, in the same JSON shape, so rows
@@ -124,7 +126,7 @@ impl StoredIdentity {
     /// issuer or subject), which then observes as no one.
     pub(super) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         crate::key_server::oidc::VerifiedIdentity::checked(
-            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore(())),
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
             self.issuer.clone(),
             self.subject.clone(),
             self.email.clone(),
@@ -233,7 +235,7 @@ impl LiveBinding {
             return None;
         };
         crate::key_server::oidc::VerifiedIdentity::checked(
-            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore(())),
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
             issuer.clone(),
             subject.clone(),
             email.clone(),

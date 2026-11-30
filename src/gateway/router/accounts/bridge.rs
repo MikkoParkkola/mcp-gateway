@@ -71,7 +71,9 @@ pub(super) struct OwuiSessionBridge {
 
 /// Proof that the session endpoint answered for a browser's cookie. Its
 /// field is private, so only this module can make one.
-pub(crate) struct SessionConfirmed(());
+pub(crate) struct SessionConfirmed {
+    _sealed: (),
+}
 
 impl OwuiSessionBridge {
     /// No redirect is followed (reqwest follows by default), no proxy sees
@@ -96,7 +98,7 @@ impl OwuiSessionBridge {
         let token = sole_cookie(headers, &session.cookie_name)?;
         let id = self.session_user(&session.user_endpoint, token).await?;
         let (issuer, subject) = session_principal(&session.installation_id, &id);
-        Some((issuer, subject, SessionConfirmed(())))
+        Some((issuer, subject, SessionConfirmed { _sealed: () }))
     }
 
     /// [`Self::principal`] as the identity the account key is derived from,
