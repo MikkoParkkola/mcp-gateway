@@ -21,8 +21,8 @@ fn two_rows_lock_in_their_own_directories() {
 }
 
 /// Only a files write on a files config gets its own lock. A config on auto or
-/// the keychain, and a keychain write on a files config (a keychain delete),
-/// keep the per-user lock.
+/// the keychain (whatever the write targets), and a keychain write on a files
+/// config (a keychain delete), keep the per-user lock.
 #[test]
 fn only_a_files_write_on_a_files_config_gets_its_own_lock() {
     let dir = tempfile::tempdir().expect("dir");
@@ -30,7 +30,13 @@ fn only_a_files_write_on_a_files_config_gets_its_own_lock() {
         own_lock(dir.path(), Files, Files),
         Some(dir.path().join("vault.lock"))
     );
-    for (store, target) in [(Auto, Auto), (Keychain, Keychain), (Files, Keychain)] {
+    for (store, target) in [
+        (Auto, Auto),
+        (Keychain, Keychain),
+        (Files, Keychain),
+        (Auto, Files),
+        (Keychain, Files),
+    ] {
         assert_eq!(
             own_lock(dir.path(), store, target),
             None,

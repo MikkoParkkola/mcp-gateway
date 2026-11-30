@@ -73,6 +73,9 @@ pub(super) async fn open_store(
     }
 }
 
+/// What a UI vault open gives.
+type Opened = Result<Vault, StoreError>;
+
 /// The vault a UI write into `target` opens beside `config_dir`, on a config
 /// whose secrets go to `store`. A real build always takes the per-user lock:
 /// gateways that share a keychain must share it.
@@ -81,7 +84,7 @@ pub(super) fn ui_vault(
     config_dir: &Path,
     _store: SecretStoreChoice,
     _target: SecretStoreChoice,
-) -> Result<Vault, StoreError> {
+) -> Opened {
     Vault::for_config_dir(config_dir)
 }
 
@@ -94,7 +97,7 @@ pub(super) fn ui_vault(
     config_dir: &Path,
     store: SecretStoreChoice,
     target: SecretStoreChoice,
-) -> Result<Vault, StoreError> {
+) -> Opened {
     match own_lock(config_dir, store, target) {
         Some(lock) => Ok(Vault::with_lock(config_dir, lock)),
         None => Vault::for_config_dir(config_dir),
