@@ -332,6 +332,18 @@ pub(crate) fn delete_unused(
             "an earlier delete of this entry could not be settled: {why}"
         )));
     }
+    delete_settled(store, name, sources, index, kind, in_flight)
+}
+/// The rest of [`delete_unused`], still under its vault lock and with the
+/// in-flight lock taken and any earlier mark settled.
+fn delete_settled(
+    store: &dyn SecretStore,
+    name: &str,
+    sources: &NamingSources,
+    index: &super::index::Index,
+    kind: StoreKind,
+    in_flight: super::InFlight,
+) -> Result<Deleted, DeleteRefused> {
     let live = index.live().map_err(|_| refuse(INDEX_UNREAD))?;
     let in_this = live
         .iter()
