@@ -41,6 +41,7 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "backends.<name>.a2a_agent_card_path",
     "backends.<name>.http_url",
     "backends.<name>.max_frame_bytes",
+    "backends.<name>.oauth.enabled",
     "backends.<name>.oauth.token_refresh_buffer_secs",
     "backends.<name>.protocol_version",
     "backends.<name>.streamable_http",
@@ -50,11 +51,14 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "cache.max_entries",
     "capabilities.files.downloads_quota_bytes",
     "capabilities.name",
+    "control_plane.export.enabled",
     "control_plane.export.max_batch",
     "control_plane.export.poll_interval_secs",
+    "cost_governance.enabled",
     "events.dead_letter_max_bytes",
     "events.dead_letter_max_records",
     "events.default_ttl",
+    "events.enabled",
     "events.max_in_flight",
     "events.max_outbox",
     "events.max_outbox_per_subscription",
@@ -102,6 +106,7 @@ pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[
     "meta_mcp.cache_ttl",
     "meta_mcp.projection_mode",
     "meta_mcp.prompts_resources_fetch_timeout",
+    "playbooks.enabled",
     "security.firewall.anomaly_min_observations",
     "security.firewall.anomaly_threshold",
     "security.firewall.collusion.common_principals",
@@ -150,6 +155,188 @@ pub(super) fn set_hidden_keys(config: &Dict) -> Vec<&'static str> {
             })
         })
         .collect()
+}
+
+/// Hidden environment variables: the inventory's INTERNAL and AUTO env rows,
+/// sorted. Some are read only by test builds or repository scripts, so doctor
+/// names them as set, never as applied. The test hooks a debug build reads are
+/// under that build's cfg here too: a release binary holds none of their names.
+pub(super) const HIDDEN_ENV_VARS: &[&str] = &[
+    "MCP_GATEWAY_AUTH__ENABLED",
+    "MCP_GATEWAY_CAPABILITIES",
+    "MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK",
+    "MCP_GATEWAY_HOST",
+    "MCP_GATEWAY_KIND_CLUSTER",
+    "MCP_GATEWAY_KIND_KEEP",
+    "MCP_GATEWAY_KIND_NAMESPACE",
+    "MCP_GATEWAY_MUTANT",
+    "MCP_GATEWAY_MUTANT_CHILD",
+    "MCP_GATEWAY_PROTOCOL_REVISION_WINDOW",
+    "MCP_GATEWAY_ROLLOUT_TIMEOUT",
+    "MCP_GATEWAY_RUNTIME_DOCKER_IMAGE",
+    "MCP_GATEWAY_RUNTIME_DOCKER_RESTART_IMAGE",
+    "MCP_GATEWAY_RUNTIME_DOCKER_SMOKE",
+    "MCP_GATEWAY_SECRETS__STORE",
+    "MCP_GATEWAY_SERVER__PUBLIC_URL",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_CLOCK",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_ERA_PROBE_CAP_MS",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_HOLD_CAPABILITY_SCAN",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_HOME_DIR",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_PAUSE_AT_PUBLISHED",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_SANDBOX_FAULT",
+    #[cfg(debug_assertions)]
+    "MCP_GATEWAY_TEST_TRUST_CA",
+];
+
+/// The prefix every gateway variable carries.
+const PREFIX: &str = "MCP_GATEWAY_";
+
+/// The names of the gateway variables this process has, for [`check_hidden`].
+/// Every value is dropped here and never leaves this function.
+pub(super) fn gateway_variable_names() -> Vec<String> {
+    std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.starts_with(PREFIX))
+        .collect()
+}
+
+/// Whether `var` is the environment form of the hidden config key `key`: its
+/// dots become double underscores and its letters upper case, and a `<name>`
+/// segment matches one non-empty segment of the variable.
+fn is_overlay_of(var: &str, key: &str) -> bool {
+    let Some(rest) = var.strip_prefix(PREFIX) else {
+        return false;
+    };
+    let got: Vec<&str> = rest.split("__").collect();
+    let want: Vec<&str> = key.split('.').collect();
+    got.len() == want.len()
+        && got.iter().zip(&want).all(|(g, w)| {
+            if *w == "<name>" {
+                !g.is_empty()
+            } else {
+                !w.ends_with("[]") && g.eq_ignore_ascii_case(w) && *g == g.to_ascii_uppercase()
+            }
+        })
+}
+
+/// The hidden variables among `names`: the table's, in table order, then the
+/// environment forms of hidden config keys, sorted, each name once. Names
+/// only: no value ever reaches this function.
+pub(super) fn set_hidden_env<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let names: std::collections::BTreeSet<&str> = names.into_iter().collect();
+    let mut out: Vec<String> = HIDDEN_ENV_VARS
+        .iter()
+        .filter(|var| names.contains(*var))
+        .map(|var| (*var).to_owned())
+        .collect();
+    for name in &names {
+        let overlay = HIDDEN_CONFIG_KEYS
+            .iter()
+            .any(|key| is_overlay_of(name, key));
+        if overlay && !out.iter().any(|known| known == name) {
+            out.push((*name).to_owned());
+        }
+    }
+    out
+}
+
+/// One presence-switched feature, as doctor reads it from the file alone: its
+/// section, the keys that configure it, and each key read alone through the
+/// section's type (so a short form of a default, such as `budgets: {}`, reads as the
+/// default) beside the default's own serialised form.
+struct Switched {
+    section: &'static [&'static str],
+    keys: &'static [&'static str],
+    typed: fn(&serde_json::Value) -> Option<serde_json::Value>,
+    default: fn() -> serde_json::Value,
+}
+
+fn typed<T: serde::de::DeserializeOwned + serde::Serialize>(
+    raw: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    serde_json::from_value::<T>(raw.clone())
+        .ok()
+        .and_then(|t| serde_json::to_value(t).ok())
+}
+
+fn default_of<T: Default + serde::Serialize>() -> serde_json::Value {
+    serde_json::to_value(T::default()).unwrap_or_default()
+}
+
+const SWITCHED: &[Switched] = &[
+    Switched {
+        section: &["control_plane", "export"],
+        keys: &["sink_path"],
+        typed: typed::<crate::control_plane::ExportConfig>,
+        default: default_of::<crate::control_plane::ExportConfig>,
+    },
+    #[cfg(feature = "cost-governance")]
+    Switched {
+        section: &["cost_governance"],
+        keys: &["budgets", "tool_costs"],
+        typed: typed::<crate::cost_accounting::config::CostGovernanceConfig>,
+        default: default_of::<crate::cost_accounting::config::CostGovernanceConfig>,
+    },
+    Switched {
+        section: &["events"],
+        keys: &["store_dir", "sources"],
+        typed: typed::<crate::config::EventsConfig>,
+        default: default_of::<crate::config::EventsConfig>,
+    },
+    Switched {
+        section: &["playbooks"],
+        keys: &["directories"],
+        typed: typed::<crate::config::PlaybooksConfig>,
+        default: default_of::<crate::config::PlaybooksConfig>,
+    },
+];
+
+/// One sentence per feature the file configures but switches off with an
+/// explicit `enabled: false`, naming the configured keys. A key at its
+/// default value is not counted, since a full rewrite writes exactly that.
+fn switched_off(tree: &serde_json::Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for feature in SWITCHED {
+        let Some(raw) = feature
+            .section
+            .iter()
+            .try_fold(tree, |node, key| node.get(*key))
+        else {
+            continue;
+        };
+        if raw.get("enabled") != Some(&serde_json::Value::Bool(false)) {
+            continue;
+        }
+        let default = (feature.default)();
+        let configured: Vec<&str> = feature
+            .keys
+            .iter()
+            .copied()
+            .filter(|key| raw.get(*key).is_some())
+            .filter(|key| {
+                // Read through the type with this key alone, so a sibling
+                // field that does not read cannot spoil the comparison.
+                let mut alone = serde_json::Map::new();
+                alone.insert((*key).to_owned(), raw[*key].clone());
+                (feature.typed)(&serde_json::Value::Object(alone))
+                    .is_none_or(|read| read.get(*key) != default.get(*key))
+            })
+            .collect();
+        if !configured.is_empty() {
+            lines.push(format!(
+                "{}: configured ({}) but switched off by enabled: false in the file.",
+                feature.section.join("."),
+                configured.join(", ")
+            ));
+        }
+    }
+    lines
 }
 
 /// Whether the section at the plain `path` (no `<name>` or `[]` segment)
@@ -214,39 +401,55 @@ fn read_key_names(path: &Path) -> Option<(String, Dict)> {
     Some((text, dict))
 }
 
-/// The `doctor` row listing the advanced keys the config file at `path` sets.
+/// The `doctor` row listing the advanced keys the config file at `path` sets
+/// and the hidden variables among `env_names`, by name only.
 ///
-/// A passing row, not a warning: a set value is applied, so nothing is wrong.
-/// `None` when the file cannot be read or parsed (the configuration check
-/// already reports that) or when it sets no such key.
-pub(super) fn check_hidden_keys(path: &Path) -> Option<CheckResult> {
-    let (text, dict) = read_key_names(path)?;
-    let set = set_hidden_keys(&dict);
-    if set.is_empty() {
+/// A passing row, not a warning: setting a hidden key or variable is not a
+/// fault, so the row only names them (with a variable set it claims nothing
+/// about which value applies).
+/// `None` when nothing hidden is set (a file that cannot be read or parsed
+/// adds nothing; the configuration check already reports it).
+pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<CheckResult> {
+    let env = set_hidden_env(env_names.iter().map(String::as_str));
+    let file = path.and_then(|path| read_key_names(path).map(|read| (path, read)));
+    let mut sentences = Vec::new();
+    if let Some((path, (text, dict))) = &file {
+        let set = set_hidden_keys(dict);
+        if !set.is_empty() {
+            let rewrite = super::super::backend_url_keys::rewrite_url_aliases(text, None);
+            let named: Vec<String> = set
+                .iter()
+                .map(|key| {
+                    if URL_ALIASES.contains(key) && upgrade_rewrites(text, &rewrite, key) {
+                        format!("{key} (run mcp-gateway upgrade to rewrite it as url)")
+                    } else {
+                        (*key).to_string()
+                    }
+                })
+                .collect();
+            let shown = format!("{} sets {}.", path.display(), named.join(", "));
+            // With a hidden variable set, a file value may be overridden, so the
+            // file sentence then claims nothing about what applies.
+            sentences.push(if env.is_empty() {
+                format!("{shown} Each value is applied; these keys are not in the configuration reference.")
+            } else {
+                format!("{shown} The configuration reference leaves these keys out.")
+            });
+        }
+        if let Ok(tree) = crate::yaml::from_str::<serde_json::Value>(text) {
+            sentences.extend(switched_off(&tree));
+        }
+    }
+    if !env.is_empty() {
+        sentences.push(format!(
+            "Hidden variables set in the environment: {}. The reference leaves them out, and a variable overrides the file wherever both give the same key.",
+            env.join(", ")
+        ));
+    }
+    if sentences.is_empty() {
         return None;
     }
-    let rewrite = super::super::backend_url_keys::rewrite_url_aliases(&text, None);
-    let named: Vec<String> = set
-        .iter()
-        .map(|key| {
-            if URL_ALIASES.contains(key) && upgrade_rewrites(&text, &rewrite, key) {
-                format!("{key} (run mcp-gateway upgrade to rewrite it as url)")
-            } else {
-                (*key).to_string()
-            }
-        })
-        .collect();
-    Some(
-        CheckResult::pass(
-            "Advanced settings",
-            format!(
-                "{} sets {}. Each value is applied; these keys are not in the configuration reference.",
-                path.display(),
-                named.join(", ")
-            ),
-        )
-        .with_category("config"),
-    )
+    Some(CheckResult::pass("Advanced settings", sentences.join(" ")).with_category("config"))
 }
 
 /// The older spellings of a backend's `url`, which `mcp-gateway upgrade` rewrites.
