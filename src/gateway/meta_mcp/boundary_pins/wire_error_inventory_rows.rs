@@ -659,3 +659,68 @@ fn the_walk_reads_the_real_crate() {
     assert!(!inv.definitions.is_empty(), "the walk found no definition");
     assert!(!all_sites(&inv).is_empty(), "the walk found no site");
 }
+
+/// TUPLE.1 covers a tuple on either side of a `Result`: one on the error side is a definition
+/// that needs a class row.
+#[test]
+fn a_tuple_on_a_results_error_side_is_a_definition() {
+    let source = "fn refused() -> Result<(), (i32, String)> { Ok(()) }";
+    let unrowed = report(&inventory_of(source), "", None);
+    assert_eq!(unrowed.unclassed, 1, "{}", unrowed.text);
+    let row = "definition\tsrc/lib.rs\t-\trefused\ttuple 0\tNOT WIRE\tr\n";
+    let rowed = report(&inventory_of(source), row, None);
+    assert_eq!(
+        (rowed.unclassed, rowed.wrong.len()),
+        (0, 0),
+        "{}",
+        rowed.text
+    );
+}
+
+/// COPY.1 through a chain (delta-1's chain shape): a pass-through step or a fallback closure
+/// ending in a tuple literal keeps the SOURCE call's provenance, and that tuple's numbers are
+/// read; any other step makes the code OTHER.
+#[test]
+fn a_chain_keeps_provenance_only_through_steps_that_cannot_change_it() {
+    let source = "fn request_refusal(v: u8) -> Option<(i32, String)> { None }
+        fn build(code: i32) -> i32 { code }
+        fn one(v: u8, x: String) { let (code, m) = request_refusal(v).unwrap_or_else(|| (-32600, x)); build(code); }
+        fn two(v: u8) { let (code, m) = request_refusal(v).unwrap_or_default(); build(code); }
+        fn three(v: u8) { let (code, m) = request_refusal(v).map(|(c, m)| (c + 1, m)).unwrap(); build(code); }
+        fn four(v: u8) -> Option<()> { let (code, m) = request_refusal(v)?; build(code); None }";
+    let source_row = "definition\tsrc/lib.rs\t-\trequest_refusal\ttuple 0\tSOURCE\tr\n";
+    let inv = inventory_of(source);
+    let (classes, _, _) = reviewed(source_row);
+    let form_in = |func: &str| -> String {
+        all_sites(&inv)
+            .into_iter()
+            .find(|(_, s)| s.func == func && s.what == "call -::build")
+            .map(|(_, s)| judged_text(&judge(&inv, &classes, &s)))
+            .unwrap_or_default()
+    };
+    assert!(
+        form_in("one").starts_with("copied"),
+        "one: {}",
+        form_in("one")
+    );
+    assert!(
+        form_in("four").starts_with("copied"),
+        "four: {}",
+        form_in("four")
+    );
+    assert!(
+        form_in("two").starts_with("OTHER"),
+        "two: {}",
+        form_in("two")
+    );
+    assert!(
+        form_in("three").starts_with("OTHER"),
+        "three: {}",
+        form_in("three")
+    );
+    let seen = judged(source, source_row);
+    assert!(
+        has(&seen, "tuple member 0", "literal -32600"),
+        "the fallback's tuple is read: {seen:#?}"
+    );
+}
