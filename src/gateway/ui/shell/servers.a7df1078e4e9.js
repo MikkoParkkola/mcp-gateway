@@ -342,7 +342,7 @@ function statusTab(body, ctx) {
 
 /**
  * Each tab first drops a listener a server page left. With an object it draws
- * that server's tab; without one, Status is the list and Actions and Settings are not built.
+ * that server's tab; without one, Status is the list, Settings is the add card and Actions is not built.
  */
 const notBuilt = (body, ctx) => body.append(ctx.state('not-built'));
 const tab = (onServer, onList) => (body, ctx) => {
