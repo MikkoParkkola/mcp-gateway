@@ -9,7 +9,7 @@
 //! alone to keep from counting its fixtures; built from pieces, this file
 //! never holds the name or the field as written code.
 
-use super::{HOME, Mints, OWNERS, TOKEN, problems, scan_file};
+use super::{HOME, Mints, OWNERS, STD_TRUSTED, TOKEN, crate_macro_drift, problems, scan_file};
 
 const SEAL: &str = concat!("_", "sealed");
 
@@ -229,4 +229,164 @@ fn the_place_the_count_and_test_code_are_judged() {
     );
     let tested = with("#[cfg(test)]\nfn fixture() { let _ = TOK { SEAL: () }; }");
     assert_eq!(verdict(HOME, &tested), Vec::<String>::new());
+}
+
+/// The forms refused across several case files scanned as one crate.
+fn refused_across(files: &[(&str, String)]) -> Vec<String> {
+    let mut mints = Mints::default();
+    for (file, template) in files {
+        let text = source(template);
+        let parsed = syn::parse_file(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        scan_file(file, &text, &parsed, &mut mints);
+    }
+    mints.refused
+}
+
+/// A3.1, the one resolution rule swept as a cross product: every trusted std
+/// name, brought within records' reach by each import form, fails N1, and
+/// the real std macro with no such import passes.
+#[test]
+fn a_trusted_std_name_resolves_only_to_std_by_any_import_form() {
+    for word in STD_TRUSTED {
+        let call = format!("fn f() {{ let _ = {word}!(); }}");
+        let forms = [
+            (
+                "plain use",
+                vec![(HOME, format!("use other::{word};\n{call}"))],
+            ),
+            (
+                "use as",
+                vec![(HOME, format!("use other::mint as {word};\n{call}"))],
+            ),
+            ("glob use", vec![(HOME, format!("use other::*;\n{call}"))]),
+            (
+                "macro_use extern crate",
+                vec![
+                    (
+                        "src/lib.rs",
+                        "#[macro_use] extern crate minting;".to_owned(),
+                    ),
+                    (HOME, call.clone()),
+                ],
+            ),
+            (
+                "macro_rules",
+                vec![
+                    (
+                        "src/other.rs",
+                        format!("macro_rules! {word} {{ () => {{ () }}; }}"),
+                    ),
+                    (HOME, call.clone()),
+                ],
+            ),
+        ];
+        for (form, files) in forms {
+            assert!(
+                !refused_across(&files).is_empty(),
+                "`{word}` by {form} passed N1"
+            );
+        }
+        assert_eq!(
+            refused_across(&[(HOME, call)]),
+            Vec::<String>::new(),
+            "`{word}` from std"
+        );
+    }
+}
+
+/// A3.1 mutants n, p, q and r as fixtures: a no-argument macro defined
+/// outside records, a trusted macro whose argument builds the token, a
+/// `macro_rules!` under a std name, and a std name imported from a module.
+#[test]
+fn a_macro_records_does_not_trust_is_refused_however_it_arrives() {
+    let mint = "macro_rules! mint { () => { TOK { SEAL: () } }; }".to_owned();
+    let n = refused_across(&[
+        ("src/other.rs", mint),
+        (HOME, with("fn other() { let _ = mint!(); }")),
+    ]);
+    assert!(
+        n.iter()
+            .any(|r| r.contains("macro `mint!` is not on records' trusted list")),
+        "{n:?}"
+    );
+    fails_with(
+        HOME,
+        &with("fn other() { let _ = format!(\"{}\", { let _ = TOK { SEAL: () }; \"\" }); }"),
+        "macro `format!` writes the token",
+    );
+    let q = refused_across(&[
+        (
+            "src/other.rs",
+            "macro_rules! format { () => { TOK { SEAL: () } }; }".to_owned(),
+        ),
+        (HOME, with("fn other() { let _ = format!(); }")),
+    ]);
+    assert!(
+        q.iter()
+            .any(|r| r.contains("`macro_rules! format` takes a trusted std name")),
+        "{q:?}"
+    );
+    fails_with(
+        HOME,
+        &with("use other_module::format;\nfn other() { let _ = format!(); }"),
+        "the trusted std name `format` imported from `other_module`",
+    );
+    fails_with(
+        HOME,
+        &with("fn other() { include!(\"x.rs\"); }"),
+        "macro `include!` is not on records' trusted list",
+    );
+}
+
+/// A trusted path holds only as written: `tracing::warn!` passes in records,
+/// another crate's `warn!` does not, and renaming something onto the
+/// `tracing` root there is refused.
+#[test]
+fn a_trusted_path_is_trusted_only_as_written() {
+    let refused = refused_across(&[(
+        HOME,
+        with("fn other() { tracing::warn!(\"a\"); log::warn!(\"b\"); }"),
+    )]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("macro `log::warn!`"), "{refused:?}");
+    fails_with(
+        HOME,
+        &with("use other as tracing;"),
+        "imported as the root `tracing`",
+    );
+}
+
+/// A3.2 and mutant o: a child of records loaded from a #[path], bare or
+/// under `cfg_attr`, is refused there and nowhere else.
+#[test]
+fn a_records_child_at_a_path_is_refused() {
+    for declared in [
+        "#[path = \"../elsewhere.rs\"] mod side;",
+        "#[cfg_attr(any(), path = \"x.rs\")] mod side;",
+    ] {
+        fails_with(
+            HOME,
+            &with(declared),
+            "child module `side` of records loaded from a #[path]",
+        );
+        assert_eq!(refused_in("src/other.rs", declared), Vec::<String>::new());
+    }
+}
+
+/// A listed crate macro is pinned by the hash of its definition: the pinned
+/// text passes, one changed token fails, and an unlisted macro is not judged.
+#[test]
+fn a_trusted_crate_macro_is_pinned_by_its_hash() {
+    let def = |body: &str| -> syn::ItemMacro {
+        syn::parse_str(&format!("macro_rules! helper {{ () => {{ {body} }}; }}")).expect("parses")
+    };
+    let pinned = super::super::file_fingerprint(def("1").mac.tokens.to_string().as_bytes());
+    let list = [("helper", pinned.as_str())];
+    assert_eq!(crate_macro_drift(&list, "helper", &def("1").mac), None);
+    let changed = crate_macro_drift(&list, "helper", &def("2").mac).expect("drift found");
+    assert!(
+        changed.contains("trusted crate macro `helper` changed"),
+        "{changed}"
+    );
+    assert_eq!(crate_macro_drift(&list, "other", &def("2").mac), None);
 }

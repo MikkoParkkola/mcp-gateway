@@ -9,12 +9,13 @@
 //! elsewhere). Refused on sight, whatever the count: a type alias or a
 //! renamed import reaching the token, any impl of it (trait or inherent, so
 //! no `From` or `Default` either), a derive on it, a macro in the records
-//! module whose tokens name it or its field, and an `allow` or `expect` of
-//! `unsafe_code` in a file that names it.
+//! module that is not on its trusted list or whose tokens name it or its
+//! field, a macro of a trusted std name brought in from anywhere but std, a
+//! `#[path]` child of records, and an `allow` or `expect` of `unsafe_code` in
+//! a file that names it.
 //!
-//! Boundary: a macro that pastes the name together from pieces never writes
-//! either word, so it is invisible here; review carries that case, and the
-//! private field confines it to the records module.
+//! A macro that pastes the name together from pieces can no longer run in
+//! records unless someone adds it to the trusted list, a reviewed change.
 
 use super::super::{
     packaged::crate_root,
@@ -33,6 +34,17 @@ const OWNERS: [&str; 2] = ["StoredIdentity::verified", "LiveBinding::oidc_identi
 /// Derives the design lets a source token carry: none. Design r3 3.1 rules out
 /// Clone, Default and Deserialize, and r4 R2 adds Copy and Debug.
 const ALLOWED_DERIVES: [&str; 0] = [];
+
+/// Erratum A3.1: the macros records may invoke, the ones it uses today. The
+/// std names resolve only to std: anywhere in the crate, bringing a macro in
+/// under one of them from elsewhere is refused, whatever the import form.
+const STD_TRUSTED: [&str; 2] = ["format", "matches"];
+const STD_ROOTS: [&str; 3] = ["std", "core", "alloc"];
+/// Trusted only when invoked by exactly this path.
+const PATH_TRUSTED: [&str; 1] = ["tracing::warn"];
+/// Crate macros records may invoke, each with the sha256 of its definition's
+/// tokens: none today. Editing one changes its hash, a reviewed row change.
+const CRATE_TRUSTED: [(&str, &str); 0] = [];
 
 /// What one scan found: every construction as (file, owner), and every form
 /// refused outright.
@@ -109,7 +121,7 @@ impl Rules for Visitor<'_> {
             syn::Item::Type(alias) if self.type_reaches_token(&alias.ty) => {
                 self.reject(&format!("`type {}` stands for the token", alias.ident));
             }
-            syn::Item::Use(import) => self.check_import(&import.tree),
+            syn::Item::Use(import) => self.check_import(&[], &import.tree),
             syn::Item::Struct(def) if name(&def.ident) == TOKEN => {
                 let derived: Vec<String> = super::super::scan::derives_in(&def.attrs)
                     .into_iter()
@@ -118,6 +130,14 @@ impl Rules for Visitor<'_> {
                 if !derived.is_empty() {
                     self.reject(&format!("the token carries derives {derived:?}"));
                 }
+            }
+            syn::Item::Macro(def) => self.check_macro_definition(def),
+            syn::Item::ExternCrate(krate) => self.check_extern_crate(krate),
+            syn::Item::Mod(module) if self.home && redirected(&module.attrs) => {
+                self.reject(&format!(
+                    "child module `{}` of records loaded from a #[path]",
+                    module.ident
+                ));
             }
             _ => {}
         }
@@ -161,11 +181,21 @@ impl Rules for Visitor<'_> {
     }
 
     /// In the records module a macro could expand to a construction the
-    /// count never sees, so one whose tokens hold the token's name or its
-    /// field is refused there.
+    /// count never sees. Every invocation there must be on the trusted list
+    /// (A3.1), and the tokens of every one, trusted or not, must not hold the
+    /// token's name or its field.
     fn macro_call(&mut self, mac: &syn::Macro) {
+        if !self.home {
+            return;
+        }
+        if !trusted_invocation(&mac.path) {
+            self.reject(&format!(
+                "macro `{}!` is not on records' trusted list",
+                path_text(&mac.path)
+            ));
+        }
         let text = mac.tokens.to_string();
-        if self.home && (text.contains(TOKEN) || text.contains(FIELD)) {
+        if text.contains(TOKEN) || text.contains(FIELD) {
             self.reject(&format!(
                 "macro `{}!` writes the token or its field",
                 path_text(&mac.path)
@@ -175,22 +205,138 @@ impl Rules for Visitor<'_> {
 }
 
 impl Visitor<'_> {
-    /// A `use .. as` that renames the token would hide its constructions
-    /// from the count, so it is refused.
-    fn check_import(&mut self, tree: &syn::UseTree) {
+    /// Imports, judged with `from`, the path walked so far. A rename of the
+    /// token hides its constructions from the count. Under the resolution
+    /// rule (A3.1) a trusted std name may come only from std, core or alloc,
+    /// by a plain or a renaming import; and in records a glob from anywhere
+    /// else, or a rename onto a root a trusted path starts with, is refused.
+    fn check_import(&mut self, from: &[String], tree: &syn::UseTree) {
+        let std_root = from
+            .first()
+            .is_some_and(|r| STD_ROOTS.contains(&r.as_str()));
         match tree {
-            syn::UseTree::Path(step) => self.check_import(&step.tree),
+            syn::UseTree::Path(step) => {
+                let mut longer = from.to_vec();
+                longer.push(name(&step.ident));
+                self.check_import(&longer, &step.tree);
+            }
             syn::UseTree::Group(group) => {
                 for inner in &group.items {
-                    self.check_import(inner);
+                    self.check_import(from, inner);
                 }
             }
-            syn::UseTree::Rename(r) if name(&r.ident) == TOKEN => {
-                self.reject(&format!("the token imported as `{}`", r.rename));
+            syn::UseTree::Rename(r) => {
+                let (was, now) = (name(&r.ident), name(&r.rename));
+                if was == TOKEN {
+                    self.reject(&format!("the token imported as `{now}`"));
+                }
+                if STD_TRUSTED.contains(&now.as_str()) && !(std_root && was == now) {
+                    self.reject(&format!(
+                        "`{was}` from `{}` imported as the trusted std name `{now}`",
+                        from.join("::")
+                    ));
+                }
+                if self.home && trusted_root(&now) {
+                    self.reject(&format!("`{was}` imported as the root `{now}`"));
+                }
             }
-            _ => {}
+            syn::UseTree::Name(n) => {
+                let word = name(&n.ident);
+                if STD_TRUSTED.contains(&word.as_str()) && !std_root {
+                    self.reject(&format!(
+                        "the trusted std name `{word}` imported from `{}`",
+                        from.join("::")
+                    ));
+                }
+            }
+            syn::UseTree::Glob(_) if self.home && !std_root => {
+                self.reject(&format!(
+                    "glob import from `{}` in records",
+                    from.join("::")
+                ));
+            }
+            syn::UseTree::Glob(_) => {}
         }
     }
+
+    /// A `macro_rules!` under a trusted std name would stand in for std
+    /// anywhere it is in scope. A listed crate macro must match its pinned
+    /// hash, and its body must not write the token or its field.
+    fn check_macro_definition(&mut self, def: &syn::ItemMacro) {
+        let Some(ident) = &def.ident else {
+            return;
+        };
+        let word = name(ident);
+        if STD_TRUSTED.contains(&word.as_str()) {
+            self.reject(&format!("`macro_rules! {word}` takes a trusted std name"));
+        }
+        if CRATE_TRUSTED.iter().any(|(listed, _)| *listed == word) {
+            let body = def.mac.tokens.to_string();
+            if body.contains(TOKEN) || body.contains(FIELD) {
+                self.reject(&format!("trusted crate macro `{word}` writes the token"));
+            }
+        }
+        if let Some(drift) = crate_macro_drift(&CRATE_TRUSTED, &word, &def.mac) {
+            self.reject(&drift);
+        }
+    }
+
+    /// `#[macro_use] extern crate` brings every macro of that crate in under
+    /// its own names, so outside std, core and alloc it is refused; renaming
+    /// a crate onto a trusted root would redirect a trusted path.
+    fn check_extern_crate(&mut self, krate: &syn::ItemExternCrate) {
+        let word = name(&krate.ident);
+        let macro_use = krate.attrs.iter().any(|a| a.path().is_ident("macro_use"));
+        if macro_use && !STD_ROOTS.contains(&word.as_str()) {
+            self.reject(&format!("`#[macro_use] extern crate {word}`"));
+        }
+        if let Some((_, alias)) = &krate.rename
+            && trusted_root(&name(alias))
+        {
+            self.reject(&format!("crate `{word}` renamed to the root `{alias}`"));
+        }
+    }
+}
+
+/// A root a trusted macro path starts with, or a std root.
+fn trusted_root(word: &str) -> bool {
+    STD_ROOTS.contains(&word)
+        || PATH_TRUSTED
+            .iter()
+            .any(|p| p.split("::").next() == Some(word))
+}
+
+/// Whether records may invoke the macro at `path` (A3.1).
+fn trusted_invocation(path: &syn::Path) -> bool {
+    let words: Vec<String> = path.segments.iter().map(|s| name(&s.ident)).collect();
+    let listed = match words.as_slice() {
+        [one] => {
+            STD_TRUSTED.contains(&one.as_str())
+                || CRATE_TRUSTED.iter().any(|(c, _)| *c == one.as_str())
+        }
+        [root, one] => STD_ROOTS.contains(&root.as_str()) && STD_TRUSTED.contains(&one.as_str()),
+        _ => false,
+    };
+    listed || PATH_TRUSTED.contains(&words.join("::").as_str())
+}
+
+/// A listed crate macro whose definition no longer matches its pinned hash.
+fn crate_macro_drift(list: &[(&str, &str)], word: &str, mac: &syn::Macro) -> Option<String> {
+    let (_, pinned) = list.iter().find(|(listed, _)| *listed == word)?;
+    let now = super::file_fingerprint(mac.tokens.to_string().as_bytes());
+    (now != *pinned)
+        .then(|| format!("trusted crate macro `{word}` changed: pinned {pinned}, now {now}"))
+}
+
+/// A `#[path]` on a module, bare or under `cfg_attr` (A3.2).
+fn redirected(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("path")
+            || (a.path().is_ident("cfg_attr")
+                && a.meta
+                    .require_list()
+                    .is_ok_and(|l| l.tokens.to_string().contains("path")))
+    })
 }
 
 /// Scan one production file: `file` is relative to the crate root and
