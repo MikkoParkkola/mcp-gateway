@@ -622,7 +622,8 @@ fn s5a_a_lock_wait_that_runs_out_is_busy_and_writes_nothing() {
         &vault,
         &store,
         &three(),
-        std::time::Instant::now() + super::LOCK_WAIT,
+        // Hang guard only: the lock is free, so this save succeeds at once.
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
     );
     assert!(later.is_ok(), "{:?}", later.as_ref().err());
 }
