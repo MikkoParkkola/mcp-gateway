@@ -175,14 +175,14 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
     assert_eq!(body["error"], RETRY_LATER, "{ROW} own lock held: {body}");
 }
 
-/// A keychain delete on a files config can reach the host's keychain, so it
-/// keeps the shared lock: no lock file appears in the row's directory, and the
-/// answer is the one only the vault can give (the entry is not in its index),
-/// so the delete did not return before the vault. Where the keychain delete is
-/// refused up front, it is refused before any vault lock.
+/// A keychain delete on a files config never takes the row's own lock. A test
+/// build has no keychain client, so on Linux the route answers that there is
+/// none, before the vault; macOS and Windows refuse the delete up front. Which
+/// lock a real keychain delete takes is pinned by the opener's own rows and by
+/// the delete site's source row.
 #[tokio::test]
-async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
-    const ROW: &str = "a_keychain_delete_on_a_files_config_keeps_the_shared_lock";
+async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
+    const ROW: &str = "a_keychain_delete_on_a_files_config_takes_no_own_lock";
     let route = Route::new(BASE).await;
     let (status, body) = delete(&route, NEVER_STORED, "keychain").await;
     let own = route.dir.path().join("vault.lock");
@@ -197,20 +197,8 @@ async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
             "{ROW}: {body}"
         );
     } else {
-        // A file left by another row would pass the lock-file check alone.
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "{ROW} through the vault: {body}"
-        );
-        assert_eq!(
-            body["error"], "not_listed",
-            "{ROW} through the vault: {body}"
-        );
-        assert!(
-            home_lock().exists(),
-            "{ROW} the shared lock was taken: {body}"
-        );
+        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+        assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
     }
 }
 
