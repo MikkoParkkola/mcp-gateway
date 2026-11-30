@@ -785,7 +785,8 @@ async fn t_eq_a_task_worker_and_a_live_call_name_one_principal() {
 /// `key-a`'s old secret, inside the grace of a hand rotation, runs later in a
 /// worker, and every record that worker writes for it carries the flag. The
 /// twin, the same task created on the current secret, writes none. Each half
-/// first requires the worker to have written a record with a `who`.
+/// first requires the worker to have written an API-key record (erratum 3:
+/// the claim is about API-key records).
 #[tokio::test]
 async fn w3c_a_tasks_worker_carries_its_creators_old_secret_flag() {
     let mut rotated = two_principal_auth();
@@ -809,13 +810,15 @@ async fn w3c_a_tasks_worker_carries_its_creators_old_secret_flag() {
         let fx = fixture(setup, Path::Worker).await;
         let (id, _) = fx.settle(Path::Worker, |_| {}).await;
         let records = fx.records();
+        // API-key records only: the task's recovery record names its OIDC
+        // actor (`AuditWho::from_actor_id`), which has no API key to flag.
         let worker: Vec<&Value> = records
             .iter()
-            .filter(|r| r["task_id"] == json!(id))
+            .filter(|r| r["task_id"] == json!(id) && r["who"]["credential_kind"] == "api_key")
             .collect();
         std::assert!(
             !worker.is_empty(),
-            "premise ({flagged}): the worker wrote a record"
+            "premise ({flagged}): the worker wrote an API-key record"
         );
         for record in worker {
             std::assert_eq!(
