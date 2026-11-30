@@ -110,18 +110,16 @@ impl VerifiedIdentity {
     /// `None` when the issuer or the subject is empty, since such
     /// an identity names nobody and its actor id would merge every such
     /// caller at the issuer. It checks only that the identity names someone
-    /// (a non-empty, non-blank issuer and subject). `from` is the proof that
+    /// (a non-empty, non-blank issuer and subject). The first argument is the proof that
     /// the source's own checks ran: only the module that ran them can make it.
     pub(crate) fn checked(
-        from: Provenance,
+        _: Provenance,
         issuer: String,
         subject: String,
         email: String,
         name: Option<String>,
         groups: Vec<String>,
     ) -> Option<Self> {
-        // Holding the token is the whole proof; nothing reads it.
-        let _ = from;
         crate::identity_grants::names_someone(&issuer, &subject).then_some(Self {
             subject,
             email,
