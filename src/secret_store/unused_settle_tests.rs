@@ -3,11 +3,15 @@
 //! A settle retires a mark only once the store has made the absence durable:
 //! the rows L18, L18b and L18c.
 
-use super::super::tests::{index_bytes, rig as bare_dir};
+use super::super::tests::index_bytes;
+#[cfg(unix)]
+use super::super::tests::rig as bare_dir;
 use super::{Rig, index_text, mark_of, marked_rig, pending, removed_after_mark};
+#[cfg(unix)]
+use crate::secret_store::fresh_name;
 use crate::secret_store::index::Index;
 use crate::secret_store::inflight::{Probed, probe_all};
-use crate::secret_store::{SecretStore, StoreError, fresh_name};
+use crate::secret_store::{SecretStore, StoreError};
 use std::sync::{Arc, Mutex};
 
 /// Probes `rig`'s marks directly, so a row can read each outcome.
