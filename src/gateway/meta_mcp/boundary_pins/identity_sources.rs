@@ -23,7 +23,7 @@ use super::fragments::{Table, shown};
 use super::packaged::crate_root;
 use super::scan::{Place, Sink, expr_attrs, item_attrs, test_only, walk};
 
-const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
+pub(super) const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
 
 /// (file, owner, kind) -> count, or the file hash for kind `file`.
 pub(super) type Rows = BTreeMap<(String, String, String), String>;
@@ -85,8 +85,7 @@ pub(super) fn scan_file(file: &str, parsed: &syn::File, scan: &mut Scan) {
         leaf,
         near_fields: leaf,
         shadowed: Vec::new(),
-        owner: Vec::new(),
-        impl_ty: None,
+        at: OwnerStack::default(),
         scan,
     };
     for item in &parsed.items {
@@ -99,24 +98,45 @@ pub(super) fn scan_file(file: &str, parsed: &syn::File, scan: &mut Scan) {
     }
 }
 
+/// Where an identity scanner stands while it descends a file: the names of
+/// the items around it, and the self type of the impl it is in. Shared by
+/// every scanner that names an owner as `Type::fn`.
+#[derive(Default)]
+pub(super) struct OwnerStack {
+    pub(super) stack: Vec<String>,
+    pub(super) impl_ty: Option<String>,
+}
+
+impl OwnerStack {
+    /// The enclosing names joined by `::`; `<module>` at a file's top level.
+    pub(super) fn owner(&self) -> String {
+        if self.stack.is_empty() {
+            return "<module>".to_owned();
+        }
+        self.stack.join("::")
+    }
+
+    /// Step into `block`: its self type becomes the current impl type. The
+    /// return value is the one to put back on the way out.
+    pub(super) fn enter_impl(&mut self, block: &syn::ItemImpl) -> Option<String> {
+        self.impl_ty
+            .replace(last_ident(&block.self_ty).unwrap_or_default())
+    }
+}
+
 struct Visitor<'a> {
     file: &'a str,
     leaf: bool,
     /// The file defines an identity type or holds an impl of one.
     near_fields: bool,
     shadowed: Vec<String>,
-    owner: Vec<String>,
-    impl_ty: Option<String>,
+    at: OwnerStack,
     scan: &'a mut Scan,
 }
 
 impl Visitor<'_> {
     fn owner(&self) -> String {
-        if self.owner.is_empty() {
-            "<module>".to_owned()
-        } else {
-            self.owner.join("::")
-        }
+        self.at.owner()
     }
 
     fn count(&mut self, kind: &str) {
@@ -147,7 +167,8 @@ impl Visitor<'_> {
                     .is_some_and(|q| self.mentions_identity(&q.ty))
                     || p.path.segments.last().is_some_and(|s| {
                         let n = name(&s.ident);
-                        is_type(&n) || (n == "Self" && self.impl_ty.as_deref().is_some_and(is_type))
+                        is_type(&n)
+                            || (n == "Self" && self.at.impl_ty.as_deref().is_some_and(is_type))
                     })
             }
             syn::Type::Group(g) => self.aliases_identity(&g.elem),
@@ -159,7 +180,7 @@ impl Visitor<'_> {
     fn mentions_identity(&self, ty: &syn::Type) -> bool {
         let mut found = false;
         let mut mentions = Mentions {
-            in_identity_impl: self.impl_ty.as_deref().is_some_and(is_type),
+            in_identity_impl: self.at.impl_ty.as_deref().is_some_and(is_type),
             found: &mut found,
         };
         syn::visit::Visit::visit_type(&mut mentions, ty);
@@ -179,7 +200,7 @@ impl Visitor<'_> {
             return Some(name);
         }
         (name == "Self")
-            .then(|| self.impl_ty.clone())
+            .then(|| self.at.impl_ty.clone())
             .flatten()
             .filter(|t| is_type(t))
     }
@@ -195,11 +216,11 @@ impl Visitor<'_> {
                     self.refuse(&format!("child module `{}` of a defining module", m.ident));
                 }
                 if let Some((_, items)) = &m.content {
-                    self.owner.push(name(&m.ident));
+                    self.at.stack.push(name(&m.ident));
                     for inner in items {
                         self.item(inner);
                     }
-                    self.owner.pop();
+                    self.at.stack.pop();
                 }
                 return;
             }
@@ -236,19 +257,17 @@ impl Visitor<'_> {
         }
         let name = item_name(item);
 
-        self.owner.push(name);
+        self.at.stack.push(name);
         syn::visit::visit_item(self, item);
-        self.owner.pop();
+        self.at.stack.pop();
     }
 
     fn impl_block(&mut self, block: &syn::ItemImpl) {
-        let saved = self
-            .impl_ty
-            .replace(last_ident(&block.self_ty).unwrap_or_default());
-        if self.impl_ty.as_deref().is_some_and(is_type) && !test_only(&block.attrs) {
+        let saved = self.at.enter_impl(block);
+        if self.at.impl_ty.as_deref().is_some_and(is_type) && !test_only(&block.attrs) {
             self.near_fields = true;
         }
-        let ty = self.impl_ty.clone().unwrap_or_default();
+        let ty = self.at.impl_ty.clone().unwrap_or_default();
         for inner in &block.items {
             let (attrs, name) = match inner {
                 syn::ImplItem::Const(i) => (&i.attrs, name(&i.ident)),
@@ -262,11 +281,11 @@ impl Visitor<'_> {
             }
             let owner = format!("{ty}::{name}");
 
-            self.owner.push(owner);
+            self.at.stack.push(owner);
             syn::visit::visit_impl_item(self, inner);
-            self.owner.pop();
+            self.at.stack.pop();
         }
-        self.impl_ty = saved;
+        self.at.impl_ty = saved;
     }
 
     /// `prefix` is the path the tree is imported from, its first segment
@@ -400,7 +419,7 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let near_fields = self.leaf || self.impl_ty.as_deref().is_some_and(is_type);
+        let near_fields = self.leaf || self.at.impl_ty.as_deref().is_some_and(is_type);
         let segments: Vec<String> = mac.path.segments.iter().map(|s| name(&s.ident)).collect();
         let last = segments.last().cloned().unwrap_or_default();
         let trusted = MACROS.contains(&last.as_str())
@@ -418,7 +437,7 @@ impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
                 path_text(&mac.path)
             ));
         }
-        let in_impl = self.impl_ty.as_deref().is_some_and(is_type);
+        let in_impl = self.at.impl_ty.as_deref().is_some_and(is_type);
         if names_identity(mac, in_impl) {
             self.count("macro");
         }
