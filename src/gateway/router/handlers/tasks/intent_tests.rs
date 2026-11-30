@@ -231,3 +231,32 @@ async fn s3b1_premise_a_key_holders_task_worker_carries_the_prefixed_owner() {
         "the task worker's principal is not the prefixed owner S3b1 assumes"
     );
 }
+
+/// W3c-cap, the intake half (erratum 4): the owned context a task-augmented
+/// call builds for its worker copies the request's own previous-secret match,
+/// true and false. Its red is the planted fault MW3c-c (the intake passes
+/// `false`), which the true half rejects.
+#[tokio::test]
+async fn w3c_cap_a_tasks_owned_context_copies_the_requests_match() {
+    let state = state(true).await;
+    let (args, retry) = (json!({}), keyed());
+    for flagged in [true, false] {
+        let mut client = key_holder("digest-alice");
+        client.previous_secret = flagged;
+        let proven = crate::gateway::router::identity::subject_key(None, None);
+        let owner = task_owner_key(proven.as_deref(), Some(&client));
+        let caller = TaskIntentRequest {
+            owner: &owner,
+            client: Some(&client),
+            ..request(&args, &retry, true)
+        };
+        let Ok(Some(intent)) = task_intent_for_call(&state, RequestId::Number(5), caller) else {
+            panic!("premise ({flagged}): an API-key caller gets a task intent");
+        };
+        assert_eq!(
+            intent.owned.previous_secret_for_test(),
+            flagged,
+            "the task's owned context changed the request's match"
+        );
+    }
+}

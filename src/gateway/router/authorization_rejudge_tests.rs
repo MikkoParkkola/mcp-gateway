@@ -136,10 +136,12 @@ fn queued_work_ends_when_its_key_steps_down_from_gateway_admin() {
     );
 }
 
-/// The re-check re-reads standing from the key table, but which secret the
-/// request matched is not in the table: work admitted on the old secret inside
-/// the grace comes back still flagged, and its twin on the current secret
-/// comes back unflagged.
+/// S15-u (erratum 4; erratum 2's rule, keep the captured flag): the re-check
+/// re-reads standing from the key table, but which secret the request
+/// matched is not in the table, and a client re-derived from it carries no
+/// match: work admitted on the old secret inside the grace comes back still
+/// flagged, and its twin on the current secret comes back unflagged. Its red
+/// is the planted fault MS15 (the rebuilt client takes the fresh flag).
 #[test]
 fn the_re_check_keeps_the_requests_own_secret_match() {
     let rotated = table(B, Some(A));

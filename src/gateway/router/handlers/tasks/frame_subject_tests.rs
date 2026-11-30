@@ -153,6 +153,13 @@ async fn delivered_frame_record(previous_secret: bool) -> Value {
         input_capabilities: crate::protocol::meta::Declared::NONE,
         session_id: None,
     };
+    // W3c-cap, the resume half (erratum 4): the owned context a `tasks/update`
+    // resume builds from THIS request copies its own previous-secret match.
+    assert_eq!(
+        super::update_caller(&state, "owner-8672", None, &caller).previous_secret_for_test(),
+        previous_secret,
+        "update_caller dropped the request's own match"
+    );
     let frames = task_frames(&state, "owner-8672", &caller);
     let notification = json!({"jsonrpc": "2.0", "method": "notifications/tasks",
                               "params": {"taskId": "t-8672", "status": "working"}});

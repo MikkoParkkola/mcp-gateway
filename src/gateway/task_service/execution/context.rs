@@ -208,6 +208,13 @@ impl OwnedCallerContext {
         &self.credential_principal
     }
 
+    /// Test-only: the creating request's previous-secret match this context
+    /// carries into its worker (erratum 4's W3c-cap and W3c-u rows).
+    #[cfg(test)]
+    pub(crate) fn previous_secret_for_test(&self) -> bool {
+        self.previous_secret
+    }
+
     /// Rebuild the dispatch funnel.
     ///
     /// - Retry metadata is not forwarded: admission already reserved the key

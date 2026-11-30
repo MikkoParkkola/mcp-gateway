@@ -106,6 +106,12 @@ async fn create_row(service: &Arc<TaskService>) -> (String, u64) {
 }
 
 fn owned_context(fx: &Fixture) -> OwnedCallerContext {
+    owned_context_matching(fx, false)
+}
+
+/// [`owned_context`] built from a creating request whose own previous-secret
+/// match was `previous_secret`.
+fn owned_context_matching(fx: &Fixture, previous_secret: bool) -> OwnedCallerContext {
     OwnedCallerContext::new(
         TaskHost::Http(Arc::downgrade(&fx.state)),
         OwnedRouterAuthorizer::capture(None, None, None),
@@ -118,7 +124,7 @@ fn owned_context(fx: &Fixture) -> OwnedCallerContext {
         crate::gateway::record_principal::RecordPrincipal::none(),
         crate::gateway::meta_mcp::Authentication::Anonymous,
         crate::security::audit::CredentialKind::None,
-        false,
+        previous_secret,
         crate::gateway::authz::AdminStanding::None,
         Declared::NONE,
         None,
@@ -500,5 +506,40 @@ impl TaskExecutor {
                 Ok(())
             })))
             .await;
+    }
+}
+
+/// W3c-u (erratum 4): the worker's caller context carries the creating
+/// request's own previous-secret match, from both rebuilds: the plain
+/// dispatch and the continuation of an input round. Built true, both give
+/// true; built false, both give false. Both rebuilds write the field at one
+/// place (`dispatch_context` delegates to `dispatch_context_retrying`), so
+/// the planted faults MW3c-a and MW3c-b are one mutation there; the true
+/// half rejects it.
+#[cfg(tp3)]
+#[tokio::test]
+async fn w3c_u_the_workers_context_carries_the_creating_requests_match() {
+    let fx = fixture().await;
+    for flagged in [true, false] {
+        let owned = owned_context_matching(&fx, flagged);
+        assert_eq!(
+            owned.previous_secret_for_test(),
+            flagged,
+            "premise: built {flagged}"
+        );
+        let live = LiveHost::Http(Arc::clone(&fx.state));
+        let generation = live.generation();
+        let authorizer = live.authorizer(owned.authorizer(), &generation);
+        let plain = owned.dispatch_context(&live, &authorizer, &generation);
+        assert_eq!(
+            plain.previous_secret, flagged,
+            "the plain dispatch changed the match"
+        );
+        let retry = owned.continuation(None, None);
+        let resumed = owned.dispatch_context_retrying(&live, &authorizer, (&retry, &generation));
+        assert_eq!(
+            resumed.previous_secret, flagged,
+            "the continuation changed the match"
+        );
     }
 }
