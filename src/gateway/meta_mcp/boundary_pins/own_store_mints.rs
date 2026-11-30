@@ -209,6 +209,15 @@ impl Rules for Visitor<'_> {
                 ));
             }
         }
+        // A macro's tokens are opaque to the item checks, so an import, module
+        // or extern crate written inside them could rebind a trusted name
+        // unseen: none is allowed there.
+        for keyword in binding_keywords(&mac.tokens) {
+            self.reject(&format!(
+                "`{keyword}` inside `{}!`, where N1 cannot judge it",
+                path_text(&mac.path)
+            ));
+        }
         let text = mac.tokens.to_string();
         if text.contains(TOKEN) || text.contains(FIELD) {
             self.reject(&format!(
@@ -241,7 +250,7 @@ impl Visitor<'_> {
                 }
             }
             syn::UseTree::Rename(r) => {
-                let (was, now) = (name(&r.ident), name(&r.rename));
+                let (was, now) = (bound(&r.ident, from), name(&r.rename));
                 if was == TOKEN {
                     self.reject(&format!("the token imported as `{now}`"));
                 }
@@ -256,7 +265,7 @@ impl Visitor<'_> {
                 }
             }
             syn::UseTree::Name(n) => {
-                let word = name(&n.ident);
+                let word = bound(&n.ident, from);
                 if STD_TRUSTED.contains(&word.as_str()) && !std_root {
                     self.reject(&format!(
                         "the trusted std name `{word}` imported from `{}`",
@@ -322,12 +331,41 @@ impl Visitor<'_> {
     }
 }
 
+/// The name an import leaf binds: its own, or for `self` (as in
+/// `use a::tracing::{self};`) the segment it stands for.
+fn bound(ident: &syn::Ident, from: &[String]) -> String {
+    let word = name(ident);
+    if word == "self" {
+        return from.last().cloned().unwrap_or(word);
+    }
+    word
+}
+
 /// A root a trusted macro path starts with, or a std root.
 fn trusted_root(word: &str) -> bool {
     STD_ROOTS.contains(&word)
         || PATH_TRUSTED
             .iter()
             .any(|p| p.split("::").next() == Some(word))
+}
+
+/// The item keywords that bind a name (`use`, `mod`, `extern`) anywhere in
+/// `tokens`, at any depth. String literals are their own tokens, so a word
+/// inside one is not seen.
+fn binding_keywords(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut found = Vec::new();
+    for tree in tokens.clone() {
+        match tree {
+            proc_macro2::TokenTree::Group(group) => found.extend(binding_keywords(&group.stream())),
+            proc_macro2::TokenTree::Ident(word)
+                if ["use", "mod", "extern"].iter().any(|k| word == k) =>
+            {
+                found.push(word.to_string());
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Every macro call written inside `tokens`, at any depth of nesting, as its
@@ -414,8 +452,11 @@ fn applies(meta: &syn::Meta, test: &mut dyn FnMut(&syn::Meta) -> bool) -> bool {
         return false;
     }
     let parser = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
-    list.parse_args_with(parser)
-        .is_ok_and(|entries| entries.iter().skip(1).any(|inner| applies(inner, test)))
+    // A `cfg_attr` N1 cannot read counts as applying the attribute: rustc may
+    // still apply it, so a parse miss must fail the pin, not pass it.
+    list.parse_args_with(parser).map_or(true, |entries| {
+        entries.iter().skip(1).any(|inner| applies(inner, test))
+    })
 }
 
 /// Scan one production file: `file` is relative to the crate root and
@@ -450,7 +491,7 @@ struct UnsafeLifted(Vec<String>);
 impl<'ast> syn::visit::Visit<'ast> for UnsafeLifted {
     fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
         let mut lint = None;
-        applies(&attr.meta, &mut |m| {
+        let lifted = applies(&attr.meta, &mut |m| {
             let lifting = (m.path().is_ident("allow") || m.path().is_ident("expect"))
                 && m.require_list().is_ok_and(|l| {
                     l.tokens.clone().into_iter().any(
@@ -464,6 +505,9 @@ impl<'ast> syn::visit::Visit<'ast> for UnsafeLifted {
         });
         if let Some(lint) = lint {
             self.0.push(lint);
+        } else if lifted {
+            // A cfg_attr N1 could not read: refused as if it lifted the ban.
+            self.0.push("cfg_attr".to_owned());
         }
         syn::visit::visit_attribute(self, attr);
     }

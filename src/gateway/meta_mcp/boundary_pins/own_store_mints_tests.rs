@@ -429,6 +429,18 @@ fn every_checked_attribute_is_seen_in_every_wrapping() {
             HOME,
             "expect(unsafe_code)",
         ),
+        (
+            "allow(unsafe_code, reason = \"r\")",
+            "fn other() {}",
+            HOME,
+            "allow(unsafe_code)",
+        ),
+        (
+            "derive(Clone)",
+            "pub(crate) struct TOK { SEAL: () }",
+            HOME,
+            "the token carries derives",
+        ),
     ];
     for wrap in wrappings {
         for (attr, item, file, says) in checked {
@@ -458,6 +470,11 @@ fn every_way_to_bind_tracing_in_records_is_refused() {
         "use other::tracing;",
         "use other::shim as tracing;",
         "extern crate minting as tracing;",
+        "use crate::helper::tracing::{self};",
+        "use other::{tracing, shim};",
+        "use other::{shim as tracing};",
+        "fn other() { use other::tracing; }",
+        "fn other() { mod tracing {} }",
     ] {
         assert!(
             !refused_across(&[(HOME, with(binding))]).is_empty(),
@@ -484,4 +501,26 @@ fn a_macro_inside_a_trusted_call_is_judged_too() {
     );
     let fine = with("fn other() { let _ = format!(\"{}\", matches!(a, b) && a != b); }");
     assert_eq!(verdict(HOME, &fine), Vec::<String>::new());
+}
+
+/// An import, module or extern crate written inside a records macro's
+/// tokens is refused: N1's item checks cannot read inside a macro, so one
+/// could rebind a trusted name there unseen (gpt confirm2 F2). The same
+/// words inside a string literal pass.
+#[test]
+fn a_binding_item_hidden_in_a_macro_is_refused() {
+    for hidden in [
+        "{ use crate::helper::mint as matches; let _ = matches!(); 0 }",
+        "{ mod inner {} 0 }",
+        "{ extern crate minting; 0 }",
+    ] {
+        let case = format!("fn other() {{ let _ = format!(\"{{}}\", {hidden}); }}");
+        fails_with(
+            HOME,
+            &with(&case),
+            "inside `format!`, where N1 cannot judge it",
+        );
+    }
+    let words = with("fn other() { let _ = format!(\"use mod extern\"); }");
+    assert_eq!(verdict(HOME, &words), Vec::<String>::new());
 }
