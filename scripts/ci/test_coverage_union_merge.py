@@ -19,6 +19,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 DEPS = Path("target/llvm-cov-target/debug/deps")
 PARTS = [f"lib-{k}" for k in range(1, 6)]
+EXE = DEPS / "mcp_gateway-abc123"
+# The fake coverage run "builds" the lib test executable, as a real run writes it: the helper moves only a binary
+# newer than the run's start marker, into deps/pK/ under its own name.
+FAKE_BUILD = f"#!/bin/sh\ntouch {EXE}\nexit 0\n"
 FAKE_RUSTC = '''#!/bin/sh
 case "$*" in
   -Vv) printf 'rustc 1.99.1\nrelease: 1.99.1\ncommit-hash: fixture-compiler\n' ;;
@@ -157,10 +161,7 @@ class MergeRow(unittest.TestCase):
                                "scripts/ci/lib_union.py"])
             write(leg, "scripts/dev/test-parts-build.rs", "const N: u32 = 5;\n")
             write(leg, "scripts/ci/compile-cgroup.sh", '#!/bin/sh\nexec "$@"\n', True)
-            # The fake run "builds" the lib test executable, as a real run writes it: the helper moves only a binary
-            # newer than the run's start, into deps/pK/ under its own name.
-            write(leg, "fake-runner/python3",
-                  "#!/bin/sh\ntouch target/llvm-cov-target/debug/deps/mcp_gateway-abc123\nexit 0\n", True)
+            write(leg, "fake-runner/python3", FAKE_BUILD, True)
             content = f"#!/bin/sh\n# distinct coverage executable for part {k}\nexit 0\n"
             write(leg, DEPS / "mcp_gateway-abc123", content, True)
             contents[f"p{k}/mcp_gateway-abc123"] = content
@@ -194,6 +195,67 @@ class MergeRow(unittest.TestCase):
                 else:
                     self.assertNotEqual(done.returncode, 0, "unmoved colliding executables were accepted")
                     self.assertIn("mcp_gateway-abc123: coverage sections differ between shards", output)
+
+
+# Find the helper's start marker from inside a fake runner (the helper has made it before it calls the runner).
+FIND_MARKER = f"marker=$(find {DEPS} -maxdepth 1 -name '.coverage-start.*')\n"
+FOUND_0 = "expected one lib test executable, found 0"
+
+
+class StartMarkerTie(unittest.TestCase):
+    """The helper keeps only an executable strictly newer than its start marker, so a fake build
+    whose stamp ties the marker's must be refused, and the fixture's own fake build must never tie it."""
+
+    def helper(self, root, runner, touch=None):
+        """Run the helper for part lib-4 once, with `runner` as the fake coverage run and, if given, `touch`
+        first on that run's PATH."""
+        copy_scripts(root, ["scripts/ci/lib-parts.sh", "scripts/ci/coverage_shards.py",
+                            "scripts/ci/shard_tests.py", "scripts/ci/lib_union.py"])
+        write(root, "scripts/dev/test-parts-build.rs", "const N: u32 = 5;\n")
+        write(root, "scripts/ci/compile-cgroup.sh", '#!/bin/sh\nexec "$@"\n', True)
+        write(root, EXE, "#!/bin/sh\nexit 0\n", True)
+        write(root, "fake-runner/python3", runner, True)
+        if touch is not None:
+            write(root, "fake-runner/touch", touch, True)
+        env = fixture_env(root)
+        env["PATH"] = f"{root / 'fake-runner'}:{env['PATH']}"
+        return run(["bash", "scripts/ci/lib-parts.sh", "cov", "4", "lib-4"], root, env)
+
+    def test_t2_an_executable_no_newer_than_the_marker_is_refused(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # The tie made on purpose, and both stamps recorded here: the helper removes its marker on exit.
+            stamps = ('import os, sys; print(*(os.stat(p).st_mtime_ns for p in sys.argv[1:]))')
+            tie = (f"#!/bin/sh\n{FIND_MARKER}touch -r \"$marker\" {EXE}\n"
+                   f"{shlex.quote(sys.executable)} -c {shlex.quote(stamps)} \"$marker\" {EXE} > stamps.txt\n"
+                   "exit 0\n")
+            done = self.helper(root, tie)
+            marker_ns, exe_ns = (root / "stamps.txt").read_text().split()
+            self.assertEqual(marker_ns, exe_ns, "premise: the fake build did not tie the marker's stamp")
+            self.assertNotEqual(done.returncode, 0, "an executable as old as the marker was taken as this run's")
+            self.assertIn(FOUND_0, done.stderr)
+
+    def test_t2_twin_the_fixtures_build_is_taken_and_moved(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            done = self.helper(root, FAKE_BUILD)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertTrue((root / DEPS / "p4" / EXE.name).is_file(), "the executable was not moved to p4")
+
+    def test_t4_a_first_stamp_that_ties_the_marker_still_ends_newer(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = shutil.which("touch")
+            calls = root / "touch-calls"
+            # The first touch ties the marker; every later one comes a second after it.
+            touch = (f"#!/bin/sh\necho x >> {calls}\n"
+                     f"if [ \"$(wc -l < {calls})\" -eq 1 ]; then\n  {FIND_MARKER}"
+                     f"  exec {real} -r \"$marker\" \"$@\"\nfi\nsleep 1\nexec {real} \"$@\"\n")
+            done = self.helper(root, FAKE_BUILD, touch)
+            self.assertNotIn(FOUND_0, done.stderr, "a fake build whose first stamp tied the marker was refused")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertTrue((root / DEPS / "p4" / EXE.name).is_file(), "the executable was not moved to p4")
+            self.assertEqual(len(calls.read_text().splitlines()), 2, "the fake build touched other than twice")
 
 
 if __name__ == "__main__":
