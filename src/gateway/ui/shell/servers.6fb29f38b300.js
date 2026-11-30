@@ -9,9 +9,10 @@
 // events that arrive during a read ask for one more read after it. The
 // listener goes away at the first event after the screen has left the page
 // (the shell gives a screen no leave hook). Gateway strings go in as text.
-import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.0b737b2f3188.js';
+import { register, el, serverBadge, SERVER_STATES, GLOSSARY } from '/ui/assets/shell.1034c720f942.js';
 import { serverPath, addressable } from '/ui/assets/server-paths.15a075bb0cb1.js';
-import { leave, statusTab as serverStatus, actionsTab as serverActions, settingsTab as serverSettings } from '/ui/assets/server-page.50b16d5bd433.js';
+import { leave, statusTab as serverStatus, actionsTab as serverActions, settingsTab as serverSettings } from '/ui/assets/server-page.7f282c42258e.js';
+import { addCard } from '/ui/assets/server-add.e10342f19eec.js';
 
 /** Registry category to group label; a server with no labelled category goes under Other. */
 export const GROUP_LABELS = {
@@ -281,7 +282,7 @@ function statusTab(body, ctx) {
     ctx.show(null);
     const parts = [];
     if (!servers.length) {
-      const add = el('a', { class: 'btn', href: '/ui/classic' }, 'Add a server');
+      const add = el('a', { class: 'btn', href: '/ui/servers/settings' }, 'Add a server');
       parts.push(ctx.state('empty', { title: 'No servers behind the gateway yet', body: 'Add one and it shows here with its state.', action: add }));
     }
     // Turned-off servers sit apart: never counted as answering, never a thing to look at.
@@ -341,7 +342,7 @@ function statusTab(body, ctx) {
 
 /**
  * Each tab first drops a listener a server page left. With an object it draws
- * that server's tab; without one, Status is the list and Actions and Settings are not built.
+ * that server's tab; without one, Status is the list, Settings is the add card and Actions is not built.
  */
 const notBuilt = (body, ctx) => body.append(ctx.state('not-built'));
 const tab = (onServer, onList) => (body, ctx) => {
@@ -354,7 +355,7 @@ register('servers', {
   tabs: {
     status: tab(serverStatus, statusTab),
     actions: tab(serverActions, notBuilt),
-    settings: tab(serverSettings, notBuilt),
+    settings: tab(addCard, serverSettings),
   },
   entries: [],
 });

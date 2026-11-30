@@ -11,8 +11,8 @@
 // read: the first-run checklist, Needs you and Last actions. The 24 h calls chart
 // draws from the calls series and the markers with the shared chart module. The
 // flow map is its own slice; every panel takes its place through place().
-import { register, go, el as h } from '/ui/assets/shell.0b737b2f3188.js';
-import { chart, spark } from '/ui/assets/chart.a89801b90304.js';
+import { register, go, el as h } from '/ui/assets/shell.1034c720f942.js';
+import { chart, spark } from '/ui/assets/chart.44eeb109a775.js';
 
 const NOT_YET = 'Not available yet';
 const CLOCK = "Not available right now: the counter clock can't be read";
