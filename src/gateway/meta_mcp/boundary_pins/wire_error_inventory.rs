@@ -166,11 +166,12 @@ fn tuple_integer(ty: &syn::Type) -> Option<usize> {
             let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
                 return None;
             };
-            // `Result<T, E>`: the ok side only; `Option<T>`: its one argument.
-            match args.args.first()? {
+            // `Option<T>`: its one argument; `Result<T, E>`: either side (TUPLE.1 covers a tuple
+            // inside a Result whichever side holds it).
+            args.args.iter().find_map(|arg| match arg {
                 syn::GenericArgument::Type(t) => tuple_integer(t),
                 _ => None,
-            }
+            })
         }
         _ => None,
     }

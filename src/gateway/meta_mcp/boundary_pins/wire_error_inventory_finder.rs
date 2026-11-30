@@ -189,6 +189,50 @@ fn head_call(expr: &syn::Expr) -> Option<(Option<String>, String)> {
     }
 }
 
+/// Whether a chain keeps its head call's tuple: every step after the head either passes the
+/// tuple through (`?`, `.await`, `.unwrap()`, `.expect(..)`, `.clone()`, `.ok()`, `.as_ref()`)
+/// or is a fallback (`unwrap_or_else`, `or_else`, `map_or_else`) whose closures all end in a
+/// tuple literal, read as a body tuple. Any other step can supply or change the code.
+fn chain_keeps_origin(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Try(t) => chain_keeps_origin(&t.expr),
+        syn::Expr::Await(a) => chain_keeps_origin(&a.base),
+        syn::Expr::Paren(p) => chain_keeps_origin(&p.expr),
+        syn::Expr::Call(_) => true,
+        syn::Expr::MethodCall(m) if head_call(&m.receiver).is_none() => true,
+        syn::Expr::MethodCall(m) => {
+            let name = m.method.to_string();
+            let step_keeps = match name.as_str() {
+                "unwrap" | "expect" | "clone" | "ok" | "as_ref" => true,
+                "unwrap_or_else" | "or_else" | "map_or_else" => m
+                    .args
+                    .iter()
+                    .all(|arg| matches!(arg, syn::Expr::Closure(c) if ends_in_tuples(&c.body))),
+                _ => false,
+            };
+            step_keeps && chain_keeps_origin(&m.receiver)
+        }
+        _ => false,
+    }
+}
+
+/// Whether every value `expr` can end in is a tuple literal.
+fn ends_in_tuples(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Tuple(_) => true,
+        syn::Expr::Paren(p) => ends_in_tuples(&p.expr),
+        syn::Expr::Block(b) => block_tail(&b.block).is_some_and(ends_in_tuples),
+        syn::Expr::If(i) => {
+            block_tail(&i.then_branch).is_some_and(ends_in_tuples)
+                && i.else_branch
+                    .as_ref()
+                    .is_some_and(|(_, e)| ends_in_tuples(e))
+        }
+        syn::Expr::Match(m) => m.arms.iter().all(|arm| ends_in_tuples(&arm.body)),
+        _ => false,
+    }
+}
+
 /// The closures handed to the calls of a method chain after its head (`.unwrap_or_else(|| ..)`).
 fn chain_closures(expr: &syn::Expr) -> Vec<&syn::ExprClosure> {
     match expr {
@@ -240,12 +284,15 @@ fn binding_in(pat: &syn::Pat, reach: Reach<'_>) -> Option<Origin> {
                     mutable,
                 },
                 Reach::Member(Some(init), member) => match head_call(init) {
-                    Some((owner, callee)) => Origin::Tuple {
+                    Some((owner, callee)) if chain_keeps_origin(init) => Origin::Tuple {
                         owner,
                         callee,
                         member,
                         mutable,
                     },
+                    Some(_) => Origin::Elsewhere(
+                        "a tuple member past a chain step that can change it".to_owned(),
+                    ),
                     None => Origin::Elsewhere("a tuple member not from a call".to_owned()),
                 },
                 Reach::Member(None, _) | Reach::Nested => {
