@@ -33,6 +33,8 @@ struct Fake {
     probes: HashMap<i32, Probe>,
     refuse_group: HashMap<i32, i32>,
     stale: Vec<i32>,
+    /// Members whose kill is refused as failed (still ours, not killed).
+    unkillable: Vec<i32>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -44,6 +46,7 @@ impl Fake {
             probes: HashMap::new(),
             refuse_group: HashMap::new(),
             stale: Vec::new(),
+            unkillable: Vec::new(),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -81,6 +84,9 @@ impl Ports for Fake {
         self.clock.set(self.clock.get() + self.gate_cost);
         if self.stale.contains(&raw(member.pid)) {
             return Err(MemberRefused::Identity);
+        }
+        if self.unkillable.contains(&raw(member.pid)) {
+            return Err(MemberRefused::Failed);
         }
         self.calls.borrow_mut().push(Call::Member(raw(member.pid)));
         Ok(())
@@ -413,4 +419,22 @@ fn f5c_k_never_touches_the_members_of_a_reaped_tree() {
     let report = kill_at_return(&ends, &fake, fake.far_deadline());
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     assert_eq!(report, Report::default());
+}
+
+/// M7 at K: the two refusals land in different lists, because they tell an operator opposite things: an identity
+/// loss means nothing of ours is at that pid, a failure means a process of ours is still alive. Red when every
+/// refusal is filed under `skipped_identity`.
+#[test]
+fn m7_k_files_an_identity_loss_and_a_failure_apart() {
+    let mut fake = Fake::new();
+    fake.stale.push(8411);
+    fake.unkillable.push(8412);
+    let ends = [end_with(8401, EndState::Pending, &[8411, 8412])];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(raws(&report.skipped_identity), [8411]);
+    assert_eq!(
+        raws(&report.failed),
+        [8412],
+        "a member still ours and alive was not named failed"
+    );
 }
