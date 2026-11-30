@@ -165,3 +165,24 @@ fn t1b_unauthenticated_api_key_gives_none_everywhere() {
 fn t3_credential_owner_prefix_is_pinned() {
     assert_eq!(super::CREDENTIAL_OWNER_PREFIX, "credential:");
 }
+
+/// W3u's session half (ROTATE.2, the flag-route delta): every request on a
+/// dashboard session is judged with the one client a validated session
+/// carries, which takes nothing from the key that opened the session. So a
+/// session opened with a key's old secret never shows the flag; that key's
+/// own sign-in does (w3u, router/signin_rotate_tests.rs). Its red is the
+/// planted fault "the session client carries the flag".
+#[cfg(tp4)]
+#[test]
+fn w3u_a_dashboard_session_client_never_shows_the_old_secret() {
+    let session = super::dashboard_client();
+    assert_eq!(
+        session.credential_kind,
+        CredentialKind::DashboardSession,
+        "premise: the session client is the dashboard-session kind"
+    );
+    assert!(
+        !session.previous_secret,
+        "a dashboard session carries an old-secret match"
+    );
+}

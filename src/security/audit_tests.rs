@@ -364,7 +364,21 @@ fn w3k_only_an_api_key_who_carries_the_flag() {
         CredentialKind::StaticBearer,
         CredentialKind::LocalTransport,
         CredentialKind::None,
+        CredentialKind::DashboardSession,
+        CredentialKind::KeyServerToken,
+        CredentialKind::OidcBearer,
     ] {
+        // Every kind but the API key: a new kind fails to compile at this
+        // match until it is named, the prompt to add it to the list above.
+        match kind {
+            CredentialKind::ApiKey => unreachable!("the API key is the control above"),
+            CredentialKind::None
+            | CredentialKind::LocalTransport
+            | CredentialKind::StaticBearer
+            | CredentialKind::DashboardSession
+            | CredentialKind::KeyServerToken
+            | CredentialKind::OidcBearer => {}
+        }
         assert!(
             !who(kind, true).previous_secret,
             "{kind:?} carried the old-secret flag"

@@ -625,8 +625,15 @@ fn flagged_log() -> (TempLog, Arc<TransparencyLogConfig>) {
     let tmp = TempLog::new();
     let cfg = cfg_with_sig(tmp.path());
     let logger = TransparencyLogger::open(cfg.clone()).unwrap();
-    let mut who = crate::security::audit::AuditWho::gateway();
-    who.previous_secret = true;
+    // The shape production signs: an API-key who whose request matched the
+    // key's previous secret.
+    let who = crate::security::audit::AuditWho::from_parts(
+        crate::security::audit::CredentialKind::ApiKey,
+        crate::gateway::record_principal::RecordPrincipal::none(),
+        Some("ops"),
+        None,
+        true,
+    );
     let mut fields = serde_json::Map::new();
     fields.insert("event".into(), serde_json::json!("w4"));
     logger
@@ -651,6 +658,17 @@ fn w4_the_old_secret_flag_cannot_be_edited_out() {
         verify_log_signed(tmp.path(), &cfg).unwrap().ok,
         "control: the intact log verifies"
     );
+    {
+        // Control for the rewrite the tampers use: read and written back
+        // untouched, the log still verifies, so a failure below is the tamper's.
+        let (tmp, cfg) = flagged_log();
+        let entries = read_entries(tmp.path());
+        write_entries(tmp.path(), &entries);
+        assert!(
+            verify_log_signed(tmp.path(), &cfg).unwrap().ok,
+            "control: an untouched rewrite verifies"
+        );
+    }
     let tampers: [(&str, Tamper); 3] = [
         ("turned off", |who| who["previous_secret"] = false.into()),
         ("dropped", |who| {
@@ -669,13 +687,23 @@ fn w4_the_old_secret_flag_cannot_be_edited_out() {
             "premise: the record is flagged"
         );
         tamper(&mut last["who"]);
-        if label.ends_with("recomputed") {
+        let recomputed = label.ends_with("recomputed");
+        if recomputed {
             last["entry_hash"] = recompute_entry_hash(last).unwrap().into();
         }
+        let counter = last["counter"].as_u64();
         write_entries(tmp.path(), &entries);
-        assert!(
-            !verify_log_signed(tmp.path(), &cfg).unwrap().ok,
-            "{label}: the tamper verified"
-        );
+        let verdict = verify_log_signed(tmp.path(), &cfg).unwrap();
+        assert!(!verdict.ok, "{label}: the tamper verified");
+        if recomputed {
+            // The hash now matches the edited record, so only the signature
+            // can refuse it: the refusal is the signature's, at that record.
+            assert_eq!(
+                verdict.error_at_counter, counter,
+                "{label}: refused elsewhere"
+            );
+            let msg = verdict.error_message.unwrap_or_default();
+            assert!(msg.contains("HMAC sig mismatch"), "{label}: {msg}");
+        }
     }
 }

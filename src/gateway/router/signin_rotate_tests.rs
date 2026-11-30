@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-use super::e5_dashboard_session_tests::link::session_handle;
-use super::e5_dashboard_session_tests::{request, send, with_audit};
+use super::e5_dashboard_session_tests::{send, with_audit};
 use super::signin_form_tests::{
     ADMIN_SECRET, assert_mint, fixture, fixture_keys, http_origin, post_signin,
 };
@@ -24,7 +23,13 @@ fn keys_file() -> String {
 
 /// The audit records `dir`'s log holds, oldest first.
 fn logged(dir: &tempfile::TempDir) -> Vec<serde_json::Value> {
-    let text = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
+    // No file yet means no record yet; any other read error is the test's
+    // failure, never an empty log that lets a "no flagged record" assert pass.
+    let text = match std::fs::read_to_string(dir.path().join("audit.jsonl")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("the audit log cannot be read: {error}"),
+    };
     text.split('\n')
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str(line).expect("a record"))
@@ -33,9 +38,10 @@ fn logged(dir: &tempfile::TempDir) -> Vec<serde_json::Value> {
 
 /// W3u (ROTATE.2, the flag-route delta): a sign-in made with the admin key's
 /// old secret in the grace writes its record flagged, since the sign-in
-/// builds its client on the same token path as any call. The session it
-/// opens is the dashboard-session kind, so the record that session's logout
-/// writes carries no flag: a key match is flagged, a session it opened is not.
+/// builds its client on the same token path as any call; one made with the
+/// current secret writes none. The session the sign-in opens is judged with
+/// the dashboard-session client, which takes nothing from the opening key: its
+/// half is pinned in gateway/auth_caller_agreement_tests.rs.
 #[tokio::test]
 async fn w3u_the_sign_in_is_flagged_and_its_session_is_not() {
     let (mut state, _store) = fixture().await;
@@ -58,30 +64,40 @@ async fn w3u_the_sign_in_is_flagged_and_its_session_is_not() {
         .await
         .expect("the hand rotation applies");
 
-    let at_signin = logged(&audit).len();
     let origin = http_origin(&state, "127.0.0.1");
-    let body = format!("key={ADMIN_SECRET}");
-    let minted = send(&state, post_signin(Some(&origin), &body, None, true)).await;
-    assert_mint(&minted);
-    let signin: Vec<_> = logged(&audit).into_iter().skip(at_signin).collect();
-    assert!(!signin.is_empty(), "premise: the sign-in wrote a record");
-    for record in &signin {
-        assert_eq!(
-            record["who"]["previous_secret"], true,
-            "unflagged: {record}"
-        );
-    }
-
-    let at_logout = logged(&audit).len();
-    let session = session_handle(&minted);
-    let route = crate::gateway::routes::DASHBOARD_LOGOUT;
-    let _ = send(&state, request("POST", route, Some(&session), None, false)).await;
-    let logout: Vec<_> = logged(&audit).into_iter().skip(at_logout).collect();
-    assert!(!logout.is_empty(), "premise: the logout wrote a record");
-    for record in &logout {
+    for (secret, flagged) in [
+        (ADMIN_SECRET, true),
+        ("w3u-admin-rotated-secret-0123456789", false),
+    ] {
+        let at_signin = logged(&audit).len();
+        let body = format!("key={secret}");
+        let minted = send(&state, post_signin(Some(&origin), &body, None, true)).await;
+        assert_mint(&minted);
+        let signin: Vec<_> = logged(&audit)
+            .into_iter()
+            .skip(at_signin)
+            .filter(|record| record["event"] == "admin_action" && record["surface"] == "ui_signin")
+            .collect();
         assert!(
-            record["who"].get("previous_secret").is_none(),
-            "the session's record is flagged: {record}"
+            !signin.is_empty(),
+            "premise ({flagged}): the sign-in wrote its record"
         );
+        for record in &signin {
+            assert_eq!(
+                record["who"]["credential_kind"], "api_key",
+                "premise: the sign-in is judged by its key: {record}"
+            );
+            if flagged {
+                assert_eq!(
+                    record["who"]["previous_secret"], true,
+                    "unflagged: {record}"
+                );
+            } else {
+                assert!(
+                    record["who"].get("previous_secret").is_none(),
+                    "the current secret's sign-in is flagged: {record}"
+                );
+            }
+        }
     }
 }
