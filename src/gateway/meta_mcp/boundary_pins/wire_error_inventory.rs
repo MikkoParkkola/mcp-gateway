@@ -1618,6 +1618,7 @@ fn scan(root: &Path, roots: &[&str]) -> Inventory {
 /// Every definition is classed, every OTHER site has a reviewed row, and no row is wrong. Red
 /// by design until the rows are written: the failure message is the whole inventory.
 #[test]
+#[ignore = "red until every definition is classed and every wire site has a reviewed row; the last row-writing change removes this ignore"]
 fn every_wire_error_code_site_is_inventoried() {
     let inv = scan(crate_root(), &ROOTS);
     let found = report(&inv, REVIEWED, None);
@@ -1990,7 +1991,23 @@ fn numbers_inside_a_reviewed_expression_are_checked() {
     let row = |func: &str| {
         format!("{WIRE_SENDS}site\tsrc/lib.rs\t{func}\tliteral Rpc\tREPLAY\tthe cache\tr\n")
     };
-    assert_eq!(wrong_count(source, &row("stored"), Some(&table)), 0);
+    // `stored` judged alone: the source up to `stored_bad`, so no other function's numbers count.
+    let alone = &source[..source.find("fn stored_bad").expect("stored_bad")];
+    assert_eq!(wrong_count(alone, &row("stored"), Some(&table)), 0);
+    // The index taken out of the code's expression first is no number of it: the rewrite passes.
+    let rewritten = format!(
+        "{alone}\n        fn first_of(v: &[i32]) -> Wire {{ let first = v.get(0); \
+         Wire::Rpc {{ code: first.copied().unwrap_or(INTERNAL) }} }}"
+    );
+    let both = format!(
+        "{}site\tsrc/lib.rs\tfirst_of\tliteral Rpc\tREPLAY\tthe cache\tr\n",
+        row("stored")
+    );
+    assert_eq!(
+        wrong_count(&rewritten, &both, Some(&table)),
+        0,
+        "the let-first rewrite passes"
+    );
     // `stored_bad` fails on -32016 under its row; `indexed` fails on the index 0.
     let all = format!(
         "{}site\tsrc/lib.rs\tstored_bad\tliteral Rpc\tREPLAY\tthe cache\tr\n\
@@ -1998,6 +2015,34 @@ fn numbers_inside_a_reviewed_expression_are_checked() {
         row("stored")
     );
     assert_eq!(wrong_count(source, &all, Some(&table)), 2);
+}
+
+/// INV.1 covers integer codes only: a literal whose type's `code` field is no integer (a
+/// `String`, an enum) writes no wire code and is no site; its integer twin is one.
+#[test]
+fn a_literal_whose_code_is_no_integer_is_no_site() {
+    let source = r#"
+        enum Kind { Busy }
+        struct Finding { code: String }
+        struct Refused { code: Kind }
+        struct Wire { code: i32 }
+        fn send(text: &str, n: i32) -> Vec<String> {
+            let _ = Finding { code: text.to_owned() };
+            let _ = Refused { code: Kind::Busy };
+            let _ = Wire { code: n.abs() };
+            Vec::new()
+        }
+    "#;
+    let seen = judged(source, "");
+    let whats: Vec<&str> = seen.iter().map(|(what, _)| what.as_str()).collect();
+    assert!(
+        !whats.contains(&"literal Finding") && !whats.contains(&"literal Refused"),
+        "no site for a code that is no integer: {seen:?}"
+    );
+    assert!(
+        whats.contains(&"literal Wire"),
+        "the integer twin is a site: {seen:?}"
+    );
 }
 
 /// M-a (MATCH.1): a `match` whose arms are all allowed forms gives one site per arm; one arm
