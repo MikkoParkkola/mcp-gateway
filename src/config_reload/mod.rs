@@ -328,6 +328,9 @@ pub(crate) use first_key::ReplaceReload;
 pub(crate) use first_key::StatusChange;
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use reload_context::replace::order as write_order;
+// The Activity rows append a save's intent through the real sink.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use reload_context::replace::{Audit, Intent};
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::{
     AuditPosture, BackendOp, Expected, FileRevision, GatewayAuth, IntentKind, NO_AUDIT_LOG,
