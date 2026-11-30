@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use mcp_gateway::config_persistence::lock::lock_file_blocking;
+use mcp_gateway::config_persistence::lock::{NotLocked, lock_file_blocking};
 use mcp_gateway::skills::registry::{NotEdited, Point, observe};
 use mcp_gateway::skills::{SkillRegistry, parse_skill_md};
 
@@ -152,6 +152,16 @@ fn k12_the_question_is_asked_before_the_lock() {
         .expect("remove applies under the lock");
     assert!(asked < applied, "the question comes before the lock");
     assert_eq!(
+        body.matches("write::apply_remove(").count(),
+        1,
+        "the remove body applies once"
+    );
+    assert_eq!(
+        skills.matches("write::apply_remove(").count(),
+        1,
+        "and nothing else in the file applies a removal"
+    );
+    assert_eq!(
         skills.matches("edit_locked").count(),
         0,
         "no other route to the writer"
@@ -178,10 +188,14 @@ fn k13_the_commands_words() {
         let Err(NotEdited::Locked(e)) = result else {
             panic!("{command}: busy, got {result:?}");
         };
-        let (exit, message, _) = write::locked_refusal(&path, e);
+        let (exit, message, remedy) = write::locked_refusal(&path, e);
         assert_eq!(
-            (exit, message.as_str()),
-            (CliExit::LocalFailure, busy.as_str()),
+            (exit, message.as_str(), remedy.as_str()),
+            (
+                CliExit::LocalFailure,
+                busy.as_str(),
+                "Run the command again once the other writer has finished."
+            ),
             "{command}"
         );
     }
@@ -198,8 +212,17 @@ fn k13_the_commands_words() {
     let Err(NotEdited::Locked(e)) = write::import_into(&path, skill("b"), NO_WAIT) else {
         panic!("cannot lock");
     };
-    let (exit, message, _) = write::locked_refusal(&path, e);
+    let (exit, message, remedy) = write::locked_refusal(&path, e);
     assert_eq!(exit, CliExit::LocalFailure);
+    assert_eq!(
+        remedy,
+        format!("Check that you can write {}.", folder.display()),
+        "the cannot-lock remedy names the registry's folder"
+    );
+    // A bare file name's folder is the current one, written as `.`, not left empty.
+    let (_, _, bare) =
+        write::locked_refusal(Path::new("skills.json"), NotLocked::Failed("x".to_owned()));
+    assert_eq!(bare, "Check that you can write ..");
     assert!(
         message.starts_with(&format!(
             "Not saved: cannot lock the skill registry (lock file {}): ",

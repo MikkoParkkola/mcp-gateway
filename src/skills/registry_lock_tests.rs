@@ -296,8 +296,8 @@ fn a_path_naming_no_file_is_refused() {
         Edit::Save(())
     });
     assert!(
-        matches!(result, Err(NotEdited::Unsaved(_))),
-        "refused: {result:?}"
+        matches!(result, Err(NotEdited::Unreadable(_))),
+        "refused as a path that names no registry file: {result:?}"
     );
     assert!(!ran, "the edit never ran");
     // `X/..` has `X` as its parent folder: that is where a fallback name would have written.
@@ -305,6 +305,57 @@ fn a_path_naming_no_file_is_refused() {
     assert!(
         !folder.join("skills.json").exists(),
         "no registry was written"
+    );
+}
+
+/// A path that ends in a separator or in `/.` names a folder, not `skills.json`: refused, and
+/// the file of that name is left as it was.
+#[test]
+fn a_path_ending_in_a_separator_is_refused() {
+    let (_dir, folder) = folder();
+    let file = folder.join("skills.json");
+    holding(&file, &["a"]);
+    let before = std::fs::read(&file).expect("bytes");
+    for spelling in [
+        format!("{}/", file.display()),
+        format!("{}/.", file.display()),
+    ] {
+        let result = SkillRegistry::edit_locked(Path::new(&spelling), Instant::now(), |registry| {
+            Edit::Save(registry.insert(skill("b")))
+        });
+        assert!(
+            matches!(result, Err(NotEdited::Unreadable(_))),
+            "{spelling}: {result:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(&file).expect("bytes"),
+        before,
+        "the file is untouched"
+    );
+}
+
+/// A registry that is a link to a missing file is refused, never replaced by a fresh registry
+/// (the config writers refuse the same dangling link).
+#[cfg(unix)]
+#[test]
+fn a_dangling_registry_link_is_refused() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    std::os::unix::fs::symlink(folder.join("gone.json"), &path).expect("a dangling link");
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("b")))
+    });
+    assert!(
+        matches!(result, Err(NotEdited::Unreadable(_))),
+        "refused: {result:?}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .expect("still there")
+            .file_type()
+            .is_symlink(),
+        "the link is not replaced"
     );
 }
 

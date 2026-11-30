@@ -184,6 +184,7 @@ fn skills_import_waits_for_the_registry_lock() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let (mut child, mut stderr, waiting) = spawn_waiting(&home, &args);
+    assert!(!registry.exists(), "the waiting import has written nothing");
     let mut other = mcp_gateway::skills::SkillRegistry::new();
     other.insert(
         mcp_gateway::skills::parse_skill_md(
