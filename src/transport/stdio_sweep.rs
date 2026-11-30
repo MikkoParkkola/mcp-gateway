@@ -621,7 +621,7 @@ pub(super) fn kill_one_member(
     id: Identity,
     left: Duration,
 ) -> Result<(), NotKilled> {
-    let until = table.now().saturating_add(left.min(PAUSE_CAP));
+    let until = table.now().saturating_add(left);
     let running = match table.state(id) {
         ProcState::Gone => return Err(NotKilled::Identity),
         ProcState::Zombie => return Ok(()),
