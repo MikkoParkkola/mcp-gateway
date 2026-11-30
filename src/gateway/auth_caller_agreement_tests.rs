@@ -193,7 +193,13 @@ fn production_sources() -> Vec<(String, String)> {
         for entry in std::fs::read_dir(dir).expect("src reads").flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if path.file_name().is_some_and(|n| n != "tests") {
+                // Test modules live in `tests/`, `*_tests/` and `test_support/`;
+                // match those names whole (`attestation/` is production code).
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if name != "tests" && !name.ends_with("_tests") && name != "test_support" {
                     walk(&path, root, out);
                 }
                 continue;
