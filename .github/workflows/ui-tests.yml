@@ -121,6 +121,26 @@ jobs:
           CI: 'true'
           PERF_LOADS: '20'
         run: npx playwright test --project=perf --workers=1
+      # The perf readings on the run's summary page: the interaction rows' summary and the page budgets'
+      # summary, as JSON, whether the perf step passed or not; tee prints the same text in the log, which is
+      # the record of what the page shows. It reads the files and gates nothing.
+      - name: Show the perf summaries on the run's summary page
+        if: ${{ always() }}
+        # Reporting only: a failed write to the summary page must not fail the job.
+        continue-on-error: true
+        run: |
+          for f in test-results/perf/interaction/summary.json test-results/perf-summary.json; do
+            {
+              echo "### ${f}"
+              if [ -s "$f" ]; then
+                echo '```json'
+                cat "$f"
+                echo '```'
+              else
+                echo "Not written: the perf step did not reach this summary."
+              fi
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: Keep the page budgets' spread
         # always(), not !cancelled(): a job that hits its time limit is
         # cancelled, and the rows it measured are the evidence most needed.

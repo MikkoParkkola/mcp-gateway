@@ -6,10 +6,12 @@
 //! entry the same way.
 
 use chrono::{DateTime, FixedOffset};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::answer::{Effect, Joined, Searched};
 use super::reader::{Line, Which};
+use crate::control_plane::UiDecisionRecord;
 use crate::gateway::authz::BackendGrant;
 use crate::security::decision_record::{Decision, read};
 use std::cell::{OnceCell, RefCell};
@@ -252,6 +254,19 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
     }
 }
 
+/// A governance record's outcome: "declined" when its `ui_decision` body is a
+/// decline, "change" for every other record. A decline (`is_decline`) has its
+/// decision word absent or "decline", no grant rows and no expiry.
+/// Nothing of the body is shown. A body that does not read stays "change";
+/// the store names it where it reads the log.
+fn config_outcome(entry: &Value) -> &'static str {
+    let declined = entry
+        .get("ui_decision")
+        .and_then(|body| UiDecisionRecord::deserialize(body).ok())
+        .is_some_and(|record| record.is_decline());
+    if declined { "declined" } else { "change" }
+}
+
 /// The row for `line`, or `None` for a kind Activity does not list.
 pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Value> {
     let kind = kind_of(line)?;
@@ -323,7 +338,7 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
         }
         Kind::Config => {
             copy(&mut row, e, &["action", "actor_id", "target_id"]);
-            row.insert("outcome".into(), "change".into());
+            row.insert("outcome".into(), config_outcome(e).into());
         }
         Kind::AdminAction => {
             // A capability editor's record also says what changed; the file

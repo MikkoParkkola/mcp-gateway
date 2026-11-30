@@ -286,18 +286,23 @@ fn w8_a_removal_that_changes_status_is_faulty_as_removal_only() {
     }
 }
 
+/// A first key whose digest is the running bearer's: W8's candidate, which R1-e2 reuses.
+fn colliding_first_key() -> String {
+    // The file's own bearer differs, so the loader accepts it; only the key
+    // table built on the RUNNING bearer sees the collision.
+    starter(&[("clash", BEARER)]).replacen(
+        &format!("bearer_token: \"{BEARER}\""),
+        "bearer_token: \"first-key-tests-another-bearer-0123456789\"",
+        1,
+    )
+}
+
 /// (c) fails: a new key whose digest is the running bearer's is faulty with
 /// the collision's text, never the restart sentence.
 #[test]
 fn w8_a_colliding_key_is_faulty_with_the_collision() {
     let gw = Gw::start(&starter(&[]));
-    // The file's own bearer differs, so the loader accepts it; only the key
-    // table built on the RUNNING bearer sees the collision.
-    let candidate = starter(&[("clash", BEARER)]).replacen(
-        &format!("bearer_token: \"{BEARER}\""),
-        "bearer_token: \"first-key-tests-another-bearer-0123456789\"",
-        1,
-    );
+    let candidate = colliding_first_key();
     match ask(&gw, &candidate) {
         Waiting::Faulty { reason, cause } => {
             assert_eq!(cause, FaultCause::KeyTable);
@@ -676,7 +681,7 @@ async fn w4_a_held_first_key_whose_start_is_refused_is_refused_with_it() {
 
 /// W5: a held write whose reload refuses for any reason but the status
 /// change is rolled back as any write is: the old bytes, no journal, today's
-/// class, no fact. Red today: the pre-check refuses before the write.
+/// class, no fact. The refusal comes after the write.
 #[tokio::test]
 async fn w5_a_held_write_refused_for_another_reason_rolls_back() {
     let gw = Gw::start_refusing_reloads(&starter(&[]));
@@ -692,6 +697,7 @@ async fn w5_a_held_write_refused_for_another_reason_rolls_back() {
         }
         other => panic!("expected ReloadRefused, got {other:?}"),
     }
+    assert!(gw.wrote(), "the refusal came after the write");
     assert_eq!(gw.file(), before);
     assert!(!gw.journal_left());
     assert_eq!(gw.live.waiting_keys(), None);
@@ -773,3 +779,5 @@ async fn l4_a_refused_status_change_records_no_fact() {
 mod fact;
 #[path = "first_key_hold_tests.rs"]
 mod hold;
+#[path = "first_key_order_tests.rs"]
+mod order;

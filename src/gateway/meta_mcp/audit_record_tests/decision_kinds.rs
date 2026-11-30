@@ -92,7 +92,7 @@ async fn a_budget_refusal_records_cost_budget() {
     use crate::cost_accounting::config::CostGovernanceConfig;
     let dir = crate::test_dir_keep::kept_tempdir();
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     // One call costs more than the tool's whole day.

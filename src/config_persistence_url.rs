@@ -54,5 +54,75 @@ pub(super) fn render(config: &Config, existing: Option<&str>) -> Result<String, 
             }
         }
     }
+    leave_out_unheld_presence(&mut value, file.as_ref());
     crate::yaml::to_string(&value).map_err(|e| format!("Failed to serialize config: {e}"))
+}
+
+/// The env-latch rule: a rewrite never adds a presence key the file did not
+/// have. A switch left unset (on only through the environment) is not written,
+/// so a default presence key written beside it would keep the feature on from
+/// the file once the variable goes. For each such switch, a presence key the
+/// replaced text lacks whose value is still its default is left out. A key
+/// the file holds, or one a write set to another value, is written.
+fn leave_out_unheld_presence(value: &mut Value, file: Option<&Value>) {
+    for switch in crate::config::presence::PRESENCE_SWITCHES {
+        // An unset switch is the one not serialised (`skip_serializing_if = "Option::is_none"`).
+        if at(value, switch.key).is_some() {
+            continue;
+        }
+        let Some((section, _)) = switch.key.rsplit_once('.') else {
+            continue;
+        };
+        let default = (switch.default)();
+        for key in switch.presence {
+            if file.and_then(|f| at(f, key)).is_some() {
+                continue;
+            }
+            // A presence key that is the whole section is compared without its own switch.
+            let field = switch
+                .key
+                .strip_prefix(key)
+                .and_then(|r| r.strip_prefix('.'));
+            let bare = |v: &Value| {
+                let mut v = v.clone();
+                if let (Some(field), Some(m)) = (field, v.as_mapping_mut()) {
+                    m.remove(field);
+                }
+                v
+            };
+            // The key's path inside its section's default; empty when the key is the section.
+            let inner = key.strip_prefix(section).map(|r| r.trim_start_matches('.'));
+            let held = default.as_ref().zip(inner).and_then(|(d, inner)| {
+                if inner.is_empty() {
+                    Some(d)
+                } else {
+                    at(d, inner)
+                }
+            });
+            if at(value, key).map(bare) == held.map(bare) {
+                remove(value, key);
+            }
+        }
+    }
+}
+
+/// The value at the dotted `key`.
+fn at<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    key.split('.').try_fold(value, |node, part| node.get(part))
+}
+
+/// Removes the dotted `key` from its parent mapping.
+fn remove(value: &mut Value, key: &str) {
+    let (parent, last) = key
+        .rsplit_once('.')
+        .map_or((None, key), |(p, l)| (Some(p), l));
+    let node = match parent {
+        Some(parent) => parent
+            .split('.')
+            .try_fold(&mut *value, |node, part| node.get_mut(part)),
+        None => Some(value),
+    };
+    if let Some(m) = node.and_then(Value::as_mapping_mut) {
+        m.remove(last);
+    }
 }

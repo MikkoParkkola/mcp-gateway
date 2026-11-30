@@ -14,7 +14,7 @@ fn enforcer_with(
     tool_costs: &[(&str, f64)],
 ) -> BudgetEnforcer {
     let mut cfg = CostGovernanceConfig {
-        enabled,
+        enabled: Some(enabled),
         budgets: BudgetLimits {
             daily,
             per_tool: per_tool.iter().map(|(k, v)| (k.to_string(), *v)).collect(),

@@ -1,0 +1,212 @@
+# path, method, request shape, caller, answer. One route per file; a digest named in ../ui_access_matrix_bodies.tsv is written as status:@name.
+# An admin's 503 here is the fixture's: the matrix gateway has no reload context, so the read answers no_reload_read; with one it answers 200 (costs_settings_route_tests.rs r1).
+/ui/api/costs/settings	DELETE	plain	AdminKey	405
+/ui/api/costs/settings	DELETE	plain	AdminKeyUnmapped	405
+/ui/api/costs/settings	DELETE	plain	AuthOff	405
+/ui/api/costs/settings	DELETE	plain	Bearer	405
+/ui/api/costs/settings	DELETE	plain	NoKey	401:error.code=-32000
+/ui/api/costs/settings	DELETE	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	DELETE	plain	OidcAdmin	405
+/ui/api/costs/settings	DELETE	plain	OidcAuditor	405
+/ui/api/costs/settings	DELETE	plain	OidcDeveloper	405
+/ui/api/costs/settings	DELETE	plain	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	DELETE	plain	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	DELETE	plain	OidcReviewer	405
+/ui/api/costs/settings	DELETE	plain	OidcUnmapped	405
+/ui/api/costs/settings	DELETE	plain	Session	405
+/ui/api/costs/settings	DELETE	plain	StandardKey	405
+/ui/api/costs/settings	GET	bad-query	AdminKey	503
+/ui/api/costs/settings	GET	bad-query	AdminKeyUnmapped	503
+/ui/api/costs/settings	GET	bad-query	AuthOff	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	Bearer	503
+/ui/api/costs/settings	GET	bad-query	NoKey	401:error.code=-32000
+/ui/api/costs/settings	GET	bad-query	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	GET	bad-query	OidcAdmin	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcAuditor	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcDeveloper	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcDeveloperNoIssuer	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcDeveloperNoSubject	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcReviewer	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	OidcUnmapped	401:error="Authentication required"
+/ui/api/costs/settings	GET	bad-query	Session	503
+/ui/api/costs/settings	GET	bad-query	StandardKey	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	AdminKey	503
+/ui/api/costs/settings	GET	plain	AdminKeyUnmapped	503
+/ui/api/costs/settings	GET	plain	AuthOff	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	Bearer	503
+/ui/api/costs/settings	GET	plain	NoKey	401:error.code=-32000
+/ui/api/costs/settings	GET	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	GET	plain	OidcAdmin	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcAuditor	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcDeveloper	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcDeveloperNoIssuer	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcDeveloperNoSubject	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcReviewer	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	OidcUnmapped	401:error="Authentication required"
+/ui/api/costs/settings	GET	plain	Session	503
+/ui/api/costs/settings	GET	plain	StandardKey	401:error="Authentication required"
+/ui/api/costs/settings	HEAD	plain	AdminKey	503
+/ui/api/costs/settings	HEAD	plain	AdminKeyUnmapped	503
+/ui/api/costs/settings	HEAD	plain	AuthOff	401
+/ui/api/costs/settings	HEAD	plain	Bearer	503
+/ui/api/costs/settings	HEAD	plain	NoKey	401
+/ui/api/costs/settings	HEAD	plain	NoKeyPublicStatus	401
+/ui/api/costs/settings	HEAD	plain	OidcAdmin	401
+/ui/api/costs/settings	HEAD	plain	OidcAuditor	401
+/ui/api/costs/settings	HEAD	plain	OidcDeveloper	401
+/ui/api/costs/settings	HEAD	plain	OidcDeveloperNoIssuer	401
+/ui/api/costs/settings	HEAD	plain	OidcDeveloperNoSubject	401
+/ui/api/costs/settings	HEAD	plain	OidcReviewer	401
+/ui/api/costs/settings	HEAD	plain	OidcUnmapped	401
+/ui/api/costs/settings	HEAD	plain	Session	503
+/ui/api/costs/settings	HEAD	plain	StandardKey	401
+/ui/api/costs/settings	OPTIONS	plain	AdminKey	405
+/ui/api/costs/settings	OPTIONS	plain	AdminKeyUnmapped	405
+/ui/api/costs/settings	OPTIONS	plain	AuthOff	405
+/ui/api/costs/settings	OPTIONS	plain	Bearer	405
+/ui/api/costs/settings	OPTIONS	plain	NoKey	401:error.code=-32000
+/ui/api/costs/settings	OPTIONS	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	OPTIONS	plain	OidcAdmin	405
+/ui/api/costs/settings	OPTIONS	plain	OidcAuditor	405
+/ui/api/costs/settings	OPTIONS	plain	OidcDeveloper	405
+/ui/api/costs/settings	OPTIONS	plain	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	OPTIONS	plain	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	OPTIONS	plain	OidcReviewer	405
+/ui/api/costs/settings	OPTIONS	plain	OidcUnmapped	405
+/ui/api/costs/settings	OPTIONS	plain	Session	405
+/ui/api/costs/settings	OPTIONS	plain	StandardKey	405
+/ui/api/costs/settings	PATCH	bad-json	AdminKey	405
+/ui/api/costs/settings	PATCH	bad-json	AdminKeyUnmapped	405
+/ui/api/costs/settings	PATCH	bad-json	AuthOff	405
+/ui/api/costs/settings	PATCH	bad-json	Bearer	405
+/ui/api/costs/settings	PATCH	bad-json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PATCH	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PATCH	bad-json	OidcAdmin	405
+/ui/api/costs/settings	PATCH	bad-json	OidcAuditor	405
+/ui/api/costs/settings	PATCH	bad-json	OidcDeveloper	405
+/ui/api/costs/settings	PATCH	bad-json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PATCH	bad-json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PATCH	bad-json	OidcReviewer	405
+/ui/api/costs/settings	PATCH	bad-json	OidcUnmapped	405
+/ui/api/costs/settings	PATCH	bad-json	Session	405
+/ui/api/costs/settings	PATCH	bad-json	StandardKey	405
+/ui/api/costs/settings	PATCH	bad-type	AdminKey	405
+/ui/api/costs/settings	PATCH	bad-type	AdminKeyUnmapped	405
+/ui/api/costs/settings	PATCH	bad-type	AuthOff	405
+/ui/api/costs/settings	PATCH	bad-type	Bearer	405
+/ui/api/costs/settings	PATCH	bad-type	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PATCH	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PATCH	bad-type	OidcAdmin	405
+/ui/api/costs/settings	PATCH	bad-type	OidcAuditor	405
+/ui/api/costs/settings	PATCH	bad-type	OidcDeveloper	405
+/ui/api/costs/settings	PATCH	bad-type	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PATCH	bad-type	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PATCH	bad-type	OidcReviewer	405
+/ui/api/costs/settings	PATCH	bad-type	OidcUnmapped	405
+/ui/api/costs/settings	PATCH	bad-type	Session	405
+/ui/api/costs/settings	PATCH	bad-type	StandardKey	405
+/ui/api/costs/settings	PATCH	json	AdminKey	405
+/ui/api/costs/settings	PATCH	json	AdminKeyUnmapped	405
+/ui/api/costs/settings	PATCH	json	AuthOff	405
+/ui/api/costs/settings	PATCH	json	Bearer	405
+/ui/api/costs/settings	PATCH	json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PATCH	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PATCH	json	OidcAdmin	405
+/ui/api/costs/settings	PATCH	json	OidcAuditor	405
+/ui/api/costs/settings	PATCH	json	OidcDeveloper	405
+/ui/api/costs/settings	PATCH	json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PATCH	json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PATCH	json	OidcReviewer	405
+/ui/api/costs/settings	PATCH	json	OidcUnmapped	405
+/ui/api/costs/settings	PATCH	json	Session	405
+/ui/api/costs/settings	PATCH	json	StandardKey	405
+/ui/api/costs/settings	POST	bad-json	AdminKey	405
+/ui/api/costs/settings	POST	bad-json	AdminKeyUnmapped	405
+/ui/api/costs/settings	POST	bad-json	AuthOff	405
+/ui/api/costs/settings	POST	bad-json	Bearer	405
+/ui/api/costs/settings	POST	bad-json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	POST	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	POST	bad-json	OidcAdmin	405
+/ui/api/costs/settings	POST	bad-json	OidcAuditor	405
+/ui/api/costs/settings	POST	bad-json	OidcDeveloper	405
+/ui/api/costs/settings	POST	bad-json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	POST	bad-json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	POST	bad-json	OidcReviewer	405
+/ui/api/costs/settings	POST	bad-json	OidcUnmapped	405
+/ui/api/costs/settings	POST	bad-json	Session	405
+/ui/api/costs/settings	POST	bad-json	StandardKey	405
+/ui/api/costs/settings	POST	bad-type	AdminKey	405
+/ui/api/costs/settings	POST	bad-type	AdminKeyUnmapped	405
+/ui/api/costs/settings	POST	bad-type	AuthOff	405
+/ui/api/costs/settings	POST	bad-type	Bearer	405
+/ui/api/costs/settings	POST	bad-type	NoKey	401:error.code=-32000
+/ui/api/costs/settings	POST	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	POST	bad-type	OidcAdmin	405
+/ui/api/costs/settings	POST	bad-type	OidcAuditor	405
+/ui/api/costs/settings	POST	bad-type	OidcDeveloper	405
+/ui/api/costs/settings	POST	bad-type	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	POST	bad-type	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	POST	bad-type	OidcReviewer	405
+/ui/api/costs/settings	POST	bad-type	OidcUnmapped	405
+/ui/api/costs/settings	POST	bad-type	Session	405
+/ui/api/costs/settings	POST	bad-type	StandardKey	405
+/ui/api/costs/settings	POST	json	AdminKey	405
+/ui/api/costs/settings	POST	json	AdminKeyUnmapped	405
+/ui/api/costs/settings	POST	json	AuthOff	405
+/ui/api/costs/settings	POST	json	Bearer	405
+/ui/api/costs/settings	POST	json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	POST	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	POST	json	OidcAdmin	405
+/ui/api/costs/settings	POST	json	OidcAuditor	405
+/ui/api/costs/settings	POST	json	OidcDeveloper	405
+/ui/api/costs/settings	POST	json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	POST	json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	POST	json	OidcReviewer	405
+/ui/api/costs/settings	POST	json	OidcUnmapped	405
+/ui/api/costs/settings	POST	json	Session	405
+/ui/api/costs/settings	POST	json	StandardKey	405
+/ui/api/costs/settings	PUT	bad-json	AdminKey	405
+/ui/api/costs/settings	PUT	bad-json	AdminKeyUnmapped	405
+/ui/api/costs/settings	PUT	bad-json	AuthOff	405
+/ui/api/costs/settings	PUT	bad-json	Bearer	405
+/ui/api/costs/settings	PUT	bad-json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PUT	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PUT	bad-json	OidcAdmin	405
+/ui/api/costs/settings	PUT	bad-json	OidcAuditor	405
+/ui/api/costs/settings	PUT	bad-json	OidcDeveloper	405
+/ui/api/costs/settings	PUT	bad-json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PUT	bad-json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PUT	bad-json	OidcReviewer	405
+/ui/api/costs/settings	PUT	bad-json	OidcUnmapped	405
+/ui/api/costs/settings	PUT	bad-json	Session	405
+/ui/api/costs/settings	PUT	bad-json	StandardKey	405
+/ui/api/costs/settings	PUT	bad-type	AdminKey	405
+/ui/api/costs/settings	PUT	bad-type	AdminKeyUnmapped	405
+/ui/api/costs/settings	PUT	bad-type	AuthOff	405
+/ui/api/costs/settings	PUT	bad-type	Bearer	405
+/ui/api/costs/settings	PUT	bad-type	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PUT	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PUT	bad-type	OidcAdmin	405
+/ui/api/costs/settings	PUT	bad-type	OidcAuditor	405
+/ui/api/costs/settings	PUT	bad-type	OidcDeveloper	405
+/ui/api/costs/settings	PUT	bad-type	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PUT	bad-type	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PUT	bad-type	OidcReviewer	405
+/ui/api/costs/settings	PUT	bad-type	OidcUnmapped	405
+/ui/api/costs/settings	PUT	bad-type	Session	405
+/ui/api/costs/settings	PUT	bad-type	StandardKey	405
+/ui/api/costs/settings	PUT	json	AdminKey	405
+/ui/api/costs/settings	PUT	json	AdminKeyUnmapped	405
+/ui/api/costs/settings	PUT	json	AuthOff	405
+/ui/api/costs/settings	PUT	json	Bearer	405
+/ui/api/costs/settings	PUT	json	NoKey	401:error.code=-32000
+/ui/api/costs/settings	PUT	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/costs/settings	PUT	json	OidcAdmin	405
+/ui/api/costs/settings	PUT	json	OidcAuditor	405
+/ui/api/costs/settings	PUT	json	OidcDeveloper	405
+/ui/api/costs/settings	PUT	json	OidcDeveloperNoIssuer	405
+/ui/api/costs/settings	PUT	json	OidcDeveloperNoSubject	405
+/ui/api/costs/settings	PUT	json	OidcReviewer	405
+/ui/api/costs/settings	PUT	json	OidcUnmapped	405
+/ui/api/costs/settings	PUT	json	Session	405
+/ui/api/costs/settings	PUT	json	StandardKey	405

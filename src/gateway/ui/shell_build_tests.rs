@@ -132,8 +132,10 @@ fn frame_of(document: &str) -> &str {
     &document[start..start + end]
 }
 
-/// C2's served names, as its T2 proved the built set equal to the committed table (a3671d0285). T2b goes at C4
-/// with the rehash script: a pin of hashes would make every later asset edit touch it.
+/// The served names the hashed pipeline gives this exact content: `rehash_ui_assets.py` run on the release line at
+/// f4ccc44455 plus C2's one comment edit to shell.js (built in a throwaway tree, never committed), so T2b proves the
+/// rename to plain names changed nothing the old tool would have served. T2b goes at C4 with the rehash script: a
+/// pin of hashes would make every later asset edit touch it.
 const C2_SERVED: [&str; 25] = [
     "BigShoulders-700.5faff1f81ec2.woff2",
     "BigShoulders-800.dee5cd68621c.woff2",
@@ -141,33 +143,33 @@ const C2_SERVED: [&str; 25] = [
     "OverpassMono-400.9b51e031ff0d.woff2",
     "activity-list.3e4eec96100d.js",
     "activity.237d685089d2.css",
-    "activity.e465b73a98df.js",
-    "chart.7f698a8be224.js",
+    "activity.fa2d9c5ea6e9.js",
     "chart.812bfa2e8150.css",
+    "chart.8550502f9f4c.js",
     "gateway.896c5131000b.css",
-    "gateway.b651538c0d6b.js",
+    "gateway.e58bd2b7e764.js",
     "overview.29422e52622e.css",
-    "overview.46dfb18d7d13.js",
-    "server-page.61cb2bb1a232.js",
+    "overview.87d0b7f0ebc0.js",
+    "server-page.92dd802bf3c0.js",
     "server-paths.15a075bb0cb1.js",
+    "servers.56513a8d29bd.js",
     "servers.6a5b5d4dc8df.css",
-    "servers.a4f442a460c3.js",
     "shell.41809b035384.css",
-    "shell.52a3a7584ac3.js",
+    "shell.e2937a34ba1f.js",
     "shell.nojs.4e34f233c1ba.css",
-    "tips.beb206330845.json",
+    "tips.58aab273385b.json",
+    "tools.0af823ca0bc6.js",
     "tools.49b4ad43fcf0.css",
-    "tools.e863c2c9c953.js",
     "tooltip.5251c22696fd.css",
-    "tooltip.fb009a93019b.js",
+    "tooltip.f6afaacd800f.js",
 ];
 
-/// SHA-256 of C2's served document with its screens element emptied.
+/// SHA-256 of that pipeline's served document with its screens element emptied.
 const C2_DOCUMENT_WITHOUT_SCREENS: &str =
-    "d53f625e7bbd8ee91a0254bf7620fa8491263263c3b642f96dcb8c88d942a54e";
+    "c20bcf88b56a1550c47ac741bf68058b9b6c564afd0c0190d4426a1bc79902cb";
 
-/// C2's screens element, as it was written (its order is not the derived one).
-const C2_SCREENS: &str = r#"{"overview": {"js": "/ui/assets/overview.46dfb18d7d13.js", "css": "/ui/assets/overview.29422e52622e.css"}, "tools": {"js": "/ui/assets/tools.e863c2c9c953.js", "css": "/ui/assets/tools.49b4ad43fcf0.css"}, "gateway": {"js": "/ui/assets/gateway.b651538c0d6b.js", "css": "/ui/assets/gateway.896c5131000b.css"}, "activity": {"js": "/ui/assets/activity.e465b73a98df.js", "css": "/ui/assets/activity.237d685089d2.css"}, "servers": {"js": "/ui/assets/servers.a4f442a460c3.js", "css": "/ui/assets/servers.6a5b5d4dc8df.css"}}"#;
+/// That pipeline's screens element, as it was written (its order is not the derived one).
+const C2_SCREENS: &str = r#"{"overview": {"js": "/ui/assets/overview.87d0b7f0ebc0.js", "css": "/ui/assets/overview.29422e52622e.css"}, "tools": {"js": "/ui/assets/tools.0af823ca0bc6.js", "css": "/ui/assets/tools.49b4ad43fcf0.css"}, "gateway": {"js": "/ui/assets/gateway.e58bd2b7e764.js", "css": "/ui/assets/gateway.896c5131000b.css"}, "activity": {"js": "/ui/assets/activity.fa2d9c5ea6e9.js", "css": "/ui/assets/activity.237d685089d2.css"}, "servers": {"js": "/ui/assets/servers.56513a8d29bd.js", "css": "/ui/assets/servers.6a5b5d4dc8df.css"}}"#;
 
 /// A document's screens element content, and the document with that content cut out.
 fn split_screens(document: &str) -> (String, &str) {
