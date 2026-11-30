@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Deleting one unused entry: re-checked under the vault lock, one store at a time, no line before the delete.
 
-#[cfg(unix)]
 use super::Deleted;
 use super::tests::{index_bytes, list, quiet, rig, saved, secret_path, soon, sources};
 #[cfg(unix)]
@@ -113,7 +112,12 @@ impl SecretStore for Fault {
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
         self.note("exists", name);
-        if let Some(reply) = self.exists_replies.lock().expect("exists script").pop_front() {
+        if let Some(reply) = self
+            .exists_replies
+            .lock()
+            .expect("exists script")
+            .pop_front()
+        {
             return reply;
         }
         if let Some(error) = self.exists_error.lock().expect("exists fault").clone() {
@@ -180,6 +184,49 @@ pub(super) fn fault_entry() -> (
     let index = index_bytes(dir.path());
     let sources = quiet(dir.path());
     (dir, vault, store, name, index, sources)
+}
+
+/// The delete every row here makes: `name` from `store`, deadline [`soon`].
+pub(super) fn delete_now(
+    vault: &Vault,
+    store: &dyn SecretStore,
+    name: &str,
+    sources: &NamingSources,
+) -> Result<Deleted, DeleteRefused> {
+    delete_unused(vault, store, name, sources, soon())
+}
+
+/// Whether a delete was refused as a plain failure.
+pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
+    matches!(got, Err(DeleteRefused::Failed(_)))
+}
+
+/// [`fault_entry`]'s parts by name, for rows that only delete it.
+pub(super) struct Rig {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) vault: Vault,
+    pub(super) store: Fault,
+    pub(super) name: String,
+    pub(super) index: Vec<u8>,
+    pub(super) sources: NamingSources,
+}
+
+pub(super) fn fault_rig() -> Rig {
+    let (dir, vault, store, name, index, sources) = fault_entry();
+    Rig {
+        dir,
+        vault,
+        store,
+        name,
+        index,
+        sources,
+    }
+}
+
+impl Rig {
+    pub(super) fn delete(&self) -> Result<Deleted, DeleteRefused> {
+        delete_now(&self.vault, &self.store, &self.name, &self.sources)
+    }
 }
 
 /// The vault lock, held on another thread. A same-thread flock does not
@@ -402,16 +449,13 @@ fn delete_failure_writes_no_line() {
     const ROW: &str = "delete_failure_writes_no_line";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_delete(StoreError::Failed("injected delete failure".to_owned()));
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert!(
         store.saw("delete "),
         "{ROW}: delete was not asked: {:?}",
         store.calls()
     );
-    assert!(
-        matches!(got, Err(DeleteRefused::Failed(_))),
-        "{ROW}: {got:?}"
-    );
+    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
@@ -424,7 +468,7 @@ fn exists_error_writes_no_line() {
     const ROW: &str = "exists_error_writes_no_line";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_exists(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert!(
         store.saw("exists "),
         "{ROW}: exists was not asked: {:?}",
@@ -450,7 +494,7 @@ fn delete_timed_out_keeps_listing() {
     const ROW: &str = "delete_timed_out_keeps_listing";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_delete(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
     let listed = list(&vault, &[&store]);
@@ -467,14 +511,14 @@ fn already_gone_writes_the_line() {
     std::fs::remove_file(secret_path(dir.path(), &name)).expect("remove by hand");
     let sources = quiet(dir.path());
     let store = FilesStore::new(dir.path());
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
     let text = std::fs::read_to_string(dir.path().join("secrets-index.jsonl")).expect("index");
     assert!(
         scoped_removal(&text, &name),
         "{ROW}: no store-scoped removal line:\n{text}"
     );
-    let again = delete_unused(&vault, &store, &name, &sources, soon());
+    let again = delete_now(&vault, &store, &name, &sources);
     assert_eq!(
         again,
         Ok(Deleted::AlreadyGone),
@@ -593,7 +637,7 @@ fn retired_name_still_held_is_not_already_gone() {
     Index::at(dir.path())
         .append_removed_in(&name, StoreKind::Keychain)
         .unwrap_or_else(|error| panic!("{ROW}: retire: {error:?}"));
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::NotListed), "{ROW}: {got:?}");
     assert_eq!(store.exists(&name), Ok(true), "{ROW}: entry is gone");
 }
@@ -610,7 +654,7 @@ fn retired_name_with_a_failing_store_is_not_already_gone() {
         .unwrap_or_else(|error| panic!("{ROW}: retire: {error:?}"));
     let before = index_bytes(dir.path());
     store.set_exists(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
     assert_eq!(index_bytes(dir.path()), before, "{ROW}: index changed");
 }

@@ -178,7 +178,9 @@ impl Index {
         for line in self.lines()? {
             if line.op.as_deref() == Some(DELETING)
                 && let Some(store) = line.store
-                && !pending.iter().any(|p| p.name == line.name && p.store == store)
+                && !pending
+                    .iter()
+                    .any(|p| p.name == line.name && p.store == store)
             {
                 pending.push(Pending {
                     name: line.name,
