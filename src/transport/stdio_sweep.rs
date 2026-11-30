@@ -635,7 +635,7 @@ pub(super) fn kill_one_member(
         match held {
             Ok(_) => return Ok(()),
             // No handle could be had and it is running: the stop route below.
-            Err(SignalError::NotStopped) => {}
+            Err(SignalError::NotStopped) => return Err(NotKilled::Failed),
             Err(SignalError::Mismatch) => return Err(NotKilled::Identity),
             Err(SignalError::Denied | SignalError::Failed) => return Err(NotKilled::Failed),
         }
