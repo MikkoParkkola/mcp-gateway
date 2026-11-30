@@ -157,7 +157,9 @@ example a settings save refused before its intent) leaves only the
   - `rolled_back`: the new configuration was written, the save then failed,
     and the previous file was put back.
   - `unknown`: the gateway cannot tell whether the change took, for example a
-    write it could not confirm or a rollback that failed.
+    write it could not confirm, a rollback that failed, or new bytes on disk
+    that the gateway never took up. The audit log file stores this result as
+    `indeterminate`; Activity shows it as `unknown`.
 - **A save with no outcome yet** is a `config_save` row built from its intent.
   It reads `in_progress` while it is younger than the time a save may take,
   measured at `as_of`, the moment the read began; this is a judgement by age,
