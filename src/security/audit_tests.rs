@@ -338,3 +338,36 @@ fn w2_the_flag_is_written_only_when_set() {
         assert_eq!(serde_json::to_value(&read).expect("a who"), written);
     }
 }
+
+/// W3k (ROTATE.2, the flag-route delta): only an API key has a previous
+/// secret, so the request's match flag reaches its `who` for the API-key
+/// kind alone. A pin: it passes on the mechanical commit; its red is the
+/// mutant "`from_parts` sets the field for any kind".
+#[test]
+fn w3k_only_an_api_key_who_carries_the_flag() {
+    use super::CredentialKind;
+    let who = |kind, matched| {
+        super::AuditWho::from_parts(
+            kind,
+            crate::gateway::record_principal::RecordPrincipal::none(),
+            Some("ops"),
+            None,
+            matched,
+        )
+    };
+    assert!(
+        who(CredentialKind::ApiKey, true).previous_secret,
+        "control: an API key's own match is kept"
+    );
+    assert!(!who(CredentialKind::ApiKey, false).previous_secret);
+    for kind in [
+        CredentialKind::StaticBearer,
+        CredentialKind::LocalTransport,
+        CredentialKind::None,
+    ] {
+        assert!(
+            !who(kind, true).previous_secret,
+            "{kind:?} carried the old-secret flag"
+        );
+    }
+}

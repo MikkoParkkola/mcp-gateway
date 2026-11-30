@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::live_key_authz_tests::FIXTURE_SETTINGS;
 use super::ui_tool_call_tests::{
-    ADMIN, Fx, fixture, install_slow_gated, invoke, post_mcp, records, sent,
+    ADMIN, Fx, SERVER, fixture, install_slow_gated, invoke, post_mcp, records, sent,
 };
 
 /// The admin key `fixture` starts with, as a reload writes it: `name` and
@@ -40,11 +40,11 @@ async fn call_whos(fx: &Fx) -> Vec<Value> {
     reaching_whos(fx, ADMIN).await
 }
 
-/// One `gateway_invoke` call with `key` as the bearer; the `who` of every
-/// record it wrote.
-async fn call_whos_as(fx: &Fx, key: &str) -> Vec<Value> {
+/// The `who` of every record `call` wrote, which must be one at least; the
+/// count starts before `call` runs, since a future does nothing until awaited.
+async fn call_whos_as(fx: &Fx, call: impl std::future::Future) -> Vec<Value> {
     let before = records(fx).len();
-    let _ = post_mcp(fx, key, invoke("read"), None).await;
+    let _ = call.await;
     let whos: Vec<Value> = records(fx)
         .into_iter()
         .skip(before)
@@ -145,9 +145,9 @@ fn rotated_yaml(name: &str) -> String {
 
 /// [`call_whos_as`] for a call that must reach the backend: a refused call
 /// writes records too, so a row judging them proves nothing about a call.
-async fn reaching_whos(fx: &Fx, key: &str) -> Vec<Value> {
+async fn reaching(fx: &Fx, call: impl std::future::Future) -> Vec<Value> {
     let before = sent(fx);
-    let whos = call_whos_as(fx, key).await;
+    let whos = call_whos_as(fx, call).await;
     assert_eq!(
         sent(fx),
         before + 1,
@@ -156,14 +156,56 @@ async fn reaching_whos(fx: &Fx, key: &str) -> Vec<Value> {
     whos
 }
 
-/// W3 (ROTATE.2): inside a rotation's grace, a call made with the old secret
-/// is recorded as such, and a call with the new one is not: the flag is in
-/// every record the old-secret call wrote and in none the other wrote.
-#[tokio::test]
-async fn w3_a_call_with_the_old_secret_in_the_grace_is_flagged() {
+/// [`reaching`] for one `gateway_invoke` of `read` with `key` as the bearer.
+async fn reaching_whos(fx: &Fx, key: &str) -> Vec<Value> {
+    reaching(fx, post_mcp(fx, key, invoke("read"), None)).await
+}
+
+/// One direct-route call (`POST /mcp/{backend}`) of `read`, `key` the bearer.
+async fn direct(fx: &Fx, key: &str) {
+    use tower::ServiceExt;
+    let revision = crate::protocol::meta::FIRST_STATELESS_VERSION;
+    let frame = serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "read", "arguments": {}, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": revision,
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }},
+    });
+    let mut request = axum::http::Request::post(format!("/mcp/{SERVER}"))
+        .body(axum::body::Body::from(frame.to_string()))
+        .expect("a request");
+    for (header, value) in [
+        ("authorization", format!("Bearer {key}")),
+        ("content-type", "application/json".to_owned()),
+        ("mcp-protocol-version", revision.to_owned()),
+        ("mcp-method", "tools/call".to_owned()),
+        ("mcp-name", "read".to_owned()),
+    ] {
+        let value = axum::http::HeaderValue::from_str(&value).expect("a header value");
+        request.headers_mut().insert(header, value);
+    }
+    let answer = super::create_router(std::sync::Arc::clone(&fx.state))
+        .oneshot(request)
+        .await
+        .expect("an answer");
+    let _ = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+}
+
+/// The fixture's gateway after a reload of [`rotated_yaml`]: its
+/// admin key's secret is now `ROTATED`, and `ADMIN` works on in the grace.
+async fn rotated_fixture() -> (Fx, std::sync::Arc<tempfile::TempDir>) {
     let fx = fixture().await;
     let dir = crate::test_dir_keep::kept_tempdir();
     reload(&fx, dir.path(), rotated_yaml(ADMIN)).await;
+    (fx, dir)
+}
+
+/// W3 (ROTATE.2): inside the grace, each record of a call on the old secret
+/// carries the flag, and no record of the same call on the new one does.
+#[tokio::test]
+async fn w3_a_call_with_the_old_secret_in_the_grace_is_flagged() {
+    let (fx, _dir) = rotated_fixture().await;
     for who in reaching_whos(&fx, ADMIN).await {
         assert_eq!(
             who["previous_secret"], true,
@@ -224,6 +266,21 @@ fn l1_the_old_secret_line_names_only_the_key() {
     }
 }
 
+/// W3d (ROTATE.2, the flag-route delta): the direct route builds its record
+/// from the client, the family w3 does not reach. Its call on the old secret
+/// is flagged and its call on the new one is not, so an always-true flag on
+/// that route fails as well.
+#[tokio::test]
+async fn w3d_the_direct_route_flags_the_old_secrets_call() {
+    let (fx, _dir) = rotated_fixture().await;
+    for who in reaching(&fx, direct(&fx, ADMIN)).await {
+        assert_eq!(who["previous_secret"], true, "unflagged: {who}");
+    }
+    for who in reaching(&fx, direct(&fx, ROTATED)).await {
+        assert!(who.get("previous_secret").is_none(), "flagged: {who}");
+    }
+}
+
 /// W3b (ROTATE.2): the flag records the call's own match, not what the key
 /// table says when the record is finally written. A call made with the old
 /// secret inside the grace is parked at the backend, so no record of it
@@ -233,9 +290,7 @@ fn l1_the_old_secret_line_names_only_the_key() {
 #[tokio::test]
 async fn w3b_the_flag_is_the_calls_own_match() {
     use std::ops::ControlFlow;
-    let fx = fixture().await;
-    let dir = crate::test_dir_keep::kept_tempdir();
-    reload(&fx, dir.path(), rotated_yaml(ADMIN)).await;
+    let (fx, dir) = rotated_fixture().await;
     let gate = install_slow_gated(&fx).await;
     let first_record = records(&fx).len();
     let calls_before = sent(&fx);
