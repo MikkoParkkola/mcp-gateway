@@ -161,7 +161,10 @@ impl SkillRegistry {
         let name = path
             .file_name()
             .unwrap_or(std::ffi::OsStr::new("skills.json"));
-        let sidecar = lock::lock_path(&canonical.join(name));
+        // The file in the folder that was locked: the load and the save go through it, so a linked
+        // folder re-pointed while this writer waits cannot move them out from under the lock.
+        let locked = canonical.join(name);
+        let sidecar = lock::lock_path(&locked);
         let _held =
             lock::lock_file_blocking_saying(&sidecar, "the skill registry", deadline, |held| {
                 crate::config_persistence::say_waiting(path, held);
@@ -169,12 +172,12 @@ impl SkillRegistry {
             .map_err(NotEdited::Locked)?;
         #[cfg(test)]
         reached(Point::AfterLock);
-        let mut registry = Self::load(path).map_err(NotEdited::Unreadable)?;
+        let mut registry = Self::load(&locked).map_err(NotEdited::Unreadable)?;
         match edit(&mut registry) {
             Edit::Save(value) => {
                 #[cfg(test)]
                 reached(Point::BeforeSave);
-                registry.save(path).map_err(NotEdited::Unsaved)?;
+                registry.save(&locked).map_err(NotEdited::Unsaved)?;
                 Ok(value)
             }
             Edit::Leave(value) => Ok(value),
