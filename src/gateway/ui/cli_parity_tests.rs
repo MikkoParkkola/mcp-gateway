@@ -200,7 +200,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2; bootstrap without a config stays local",
+            note: "with --gateway it sends this; bootstrap without a config stays local",
         },
     ),
     cmd("api", NoLocalWrite("sends one UI API request")),
@@ -210,6 +210,14 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("audit show", NoLocalWrite("reads the local audit log")),
     cmd("audit verify", NoLocalWrite("verifies the local audit log")),
+    cmd(
+        "backends revive",
+        NoLocalWrite("asks the gateway; writes nothing"),
+    ),
+    cmd(
+        "backends update",
+        NoLocalWrite("changes the gateway's backend; writes nothing"),
+    ),
     cmd(
         "cap discover",
         PartB(1, "--write-config adds discovered servers to the config"),
@@ -244,6 +252,10 @@ const CLI_COMMANDS: &[CliCommand] = &[
             path: routes::UI_DASHBOARD_LINK,
             note: "already remote",
         },
+    ),
+    cmd(
+        "discovery adopt",
+        NoLocalWrite("asks the gateway to adopt a find; writes nothing"),
     ),
     cmd("doctor", NoLocalWrite("checks; its --fix writes nothing")),
     cmd(
@@ -289,7 +301,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "with --gateway it sends this",
         },
     ),
     CliCommand {
@@ -384,7 +396,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2",
+            note: "with --gateway it sends this",
         },
     ),
     site(
@@ -394,7 +406,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "with --gateway it sends this",
         },
     ),
     site(

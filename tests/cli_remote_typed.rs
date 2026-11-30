@@ -13,7 +13,7 @@ mod stand_in;
 
 use remote_cli::{
     Dest, Home, NOTHING_TO_CHANGE, SEED, SEED_BAD, STDIN_TWICE, body_is, code, nothing_sent,
-    one_request, stderr, stdout,
+    one_request, stderr, stdout, stdout_is_json,
 };
 use stand_in::StandIn;
 
@@ -216,7 +216,7 @@ fn revive_exits_zero_only_when_revived_and_rebuilt() {
         one_request(&stand.finish(), "POST", "/ui/api/backends/b1/revive", &why);
         assert_eq!(code(&out), Some(exit), "{why}: {}", stderr(&out));
         assert!(
-            stdout(&out).contains(answer),
+            stdout_is_json(&out, answer),
             "{why}: the body was not printed: {}",
             stdout(&out)
         );
@@ -236,7 +236,7 @@ fn adopt_sends_the_find_and_revision_unchanged() {
     body_is(request, r#"{"find_id":"f-1","revision":"r-9"}"#, "A3a");
     assert_eq!(code(&out), Some(0), "A3a: {}", stderr(&out));
     assert!(
-        stdout(&out).contains(answer),
+        stdout_is_json(&out, answer),
         "A3a: the answer was not printed: {}",
         stdout(&out)
     );
@@ -307,7 +307,7 @@ fn each_documented_api_line_works() {
         let out = home.run(&args, &[], None);
         one_request(&stand.finish(), method, target, id);
         assert_eq!(code(&out), Some(0), "{id} {args:?}: {}", stderr(&out));
-        assert!(stdout(&out).contains(&answer), "{id}: {}", stdout(&out));
+        assert!(stdout_is_json(&out, &answer), "{id}: {}", stdout(&out));
     }
 }
 

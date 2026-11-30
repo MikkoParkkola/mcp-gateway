@@ -278,15 +278,116 @@ fn gateway_flag<'a>(cli: &'a clap::Command, path: &[&str]) -> &'a clap::Arg {
         .unwrap_or_else(|| panic!("{path:?} has no --gateway"))
 }
 
-/// `add --url` is a backend's own address, a different meaning: it keeps its
-/// name, and `add` has no `--gateway`.
+/// The config commands and the typed remote ones, each with what it needs to
+/// parse, and whether it has a `--url` of its own (the backend's address).
+const CONFIG_COMMANDS: &[(&[&str], &[&str], bool)] = &[
+    (&["add"], &["add", "b1"], true),
+    (&["remove"], &["remove", "b1"], false),
+    (&["list"], &["list"], false),
+    (&["get"], &["get", "b1"], false),
+    (&["backends", "update"], &["backends", "update", "b1"], true),
+    (
+        &["backends", "revive"],
+        &["backends", "revive", "b1"],
+        false,
+    ),
+    (
+        &["discovery", "adopt"],
+        &["discovery", "adopt", "f-1", "--revision", "r-1"],
+        false,
+    ),
+];
+
+/// Parses `args` as typed after the binary name.
+fn matches_of(args: &[&str]) -> Result<clap::ArgMatches, clap::Error> {
+    use clap::CommandFactory as _;
+    Cli::command().try_get_matches_from(std::iter::once("mcp-gateway").chain(args.iter().copied()))
+}
+
+/// The deepest subcommand's value for the argument `id`, if it has one.
+fn leaf_value(matches: &clap::ArgMatches, id: &str) -> Option<String> {
+    let mut level = matches;
+    while let Some((_, deeper)) = level.subcommand() {
+        level = deeper;
+    }
+    level.try_get_one::<String>(id).ok().flatten().cloned()
+}
+
+/// The config commands take `--gateway` and `MCP_GATEWAY_URL` with no old
+/// spelling: `add` and `backends update` keep `--url` as the backend's
+/// address, so neither `--url` nor `-u` can ever name a gateway there.
 #[test]
-fn add_keeps_its_own_url_and_takes_no_gateway() {
-    use clap::Parser as _;
-    let backend = "https://backend.example/mcp";
-    assert_carries(&["add", "--url", backend, "b1"], &[backend]);
-    let refused = Cli::try_parse_from(["mcp-gateway", "add", "--gateway", backend, "b1"]);
-    assert!(refused.is_err(), "add must not take --gateway");
+fn the_config_commands_take_gateway_and_no_alias() {
+    use clap::CommandFactory as _;
+    let mut cli = Cli::command();
+    cli.build();
+    let gw = "https://gw.example:1";
+    for (path, args, own_url) in CONFIG_COMMANDS {
+        let flag = gateway_flag(&cli, path);
+        let env = flag.get_env().and_then(|name| name.to_str());
+        assert_eq!(env, Some("MCP_GATEWAY_URL"), "{path:?}");
+        assert!(
+            flag.get_all_aliases().is_none_or(|a| a.is_empty()),
+            "{path:?} has a long alias"
+        );
+        assert!(
+            flag.get_all_short_aliases().is_none_or(|a| a.is_empty()),
+            "{path:?} has a short alias"
+        );
+        assert_ne!(
+            flag.get_id().as_str(),
+            "url",
+            "{path:?}: the destination's id collides with --url"
+        );
+        let with = |extra: [&'static str; 2]| [*args, &extra[..]].concat();
+        let parsed =
+            matches_of(&with(["--gateway", gw])).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        assert_eq!(
+            leaf_value(&parsed, "config_gateway").as_deref(),
+            Some(gw),
+            "{path:?}"
+        );
+        assert!(matches_of(&with(["-u", gw])).is_err(), "{path:?} took -u");
+        let by_url = matches_of(&with(["--url", gw]));
+        if *own_url {
+            let parsed = by_url.unwrap_or_else(|e| panic!("{path:?} --url: {e}"));
+            assert_eq!(
+                leaf_value(&parsed, "url").as_deref(),
+                Some(gw),
+                "{path:?}: --url is the backend's"
+            );
+            assert_eq!(
+                leaf_value(&parsed, "config_gateway"),
+                None,
+                "{path:?}: --url named a gateway"
+            );
+        } else {
+            assert!(by_url.is_err(), "{path:?} took --url");
+        }
+    }
+}
+
+/// `--local` parses on add, remove, list and get and help does not show it;
+/// the typed commands' help shows `--gateway` and never `--local`.
+#[test]
+fn local_is_hidden_and_the_typed_commands_show_gateway() {
+    for (path, args, _) in CONFIG_COMMANDS {
+        let words = help_words(path);
+        assert!(
+            !words.iter().any(|w| w == "--local"),
+            "{path:?} help shows --local"
+        );
+        if path.len() == 1 {
+            let mut with = args.to_vec();
+            with.push("--local");
+            assert!(matches_of(&with).is_ok(), "{path:?} does not take --local");
+        } else {
+            assert!(
+                words.iter().any(|w| w == "--gateway"),
+                "{path:?} help lacks --gateway"
+            );
+        }
+    }
 }
 
 /// The words of `help` that can be a flag or a value name.

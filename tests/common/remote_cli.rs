@@ -149,6 +149,13 @@ pub fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// Whether stdout is the JSON value `expected`: api prints JSON in its own
+/// layout, so the value is compared, not the text.
+pub fn stdout_is_json(out: &Output, expected: &str) -> bool {
+    let want: serde_json::Value = serde_json::from_str(expected).expect("the expected JSON");
+    serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok_and(|got| got == want)
+}
+
 /// Exactly one request arrived, with this method and target, carrying the
 /// placeholder token; it is returned for the body check.
 pub fn one_request<'a>(seen: &'a Seen, method: &str, target: &str, why: &str) -> &'a Request {

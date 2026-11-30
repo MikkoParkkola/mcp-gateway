@@ -50,6 +50,9 @@ pub(crate) const JSON_CAPABLE: &[&str] = &[
 pub(crate) const JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends revive",
+    "backends update",
+    "discovery adopt",
     "events dead-letters",
     "provenance public-key",
     #[cfg(feature = "runtime-substrate")]
@@ -85,7 +88,10 @@ pub(crate) const SCRIPT: &[&str] = &["tool completions"];
 pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
     "dashboard-link",
+    "discovery adopt",
     "events dead-letters",
 ];
 /// `JSON_CAPABLE` leaves whose `format` is free text (no declared values): each is classed JSON-capable only because
