@@ -186,7 +186,7 @@ async fn unused_listed_with_write_time() {
 async fn failed_commit_entry_listed() {
     const ROW: &str = "failed_commit_entry_listed";
     const VALUE: &str = "failed-commit-canary";
-    let mut route = Route::with_reload(BASE, true).await;
+    let mut route = Route::with_reload(BASE, true, &crate::config::AuthConfig::default()).await;
     let store = recording(&route, None);
     store.fail_delete.store(true, Ordering::SeqCst);
     route.store = Some(SettingsStoreForTest::Store(store.clone()));

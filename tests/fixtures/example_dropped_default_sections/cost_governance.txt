@@ -1,0 +1,16 @@
+cost_governance:
+  enabled: false
+  budgets:
+    daily: null
+    per_tool: {}
+    per_key: {}
+  alerts:
+  - at_percent: 50
+    action: log
+  - at_percent: 80
+    action: notify
+  - at_percent: 100
+    action: block
+  tool_costs: {}
+  default_cost: 0.0
+  alternatives: null

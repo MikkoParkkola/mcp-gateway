@@ -10,7 +10,7 @@ use super::*;
 fn report(path: &Path) -> String {
     let (config_row, config) = check_config(Some(path), false);
     let mut rows = vec![config_row];
-    rows.extend(hidden_keys::check_hidden_keys(path));
+    rows.extend(hidden_keys::check_hidden(Some(path), &[]));
     if let Some(config) = config {
         rows.push(posture::check_security_posture(&config));
         rows.extend(provenance::check_remote_provenance(&config));
