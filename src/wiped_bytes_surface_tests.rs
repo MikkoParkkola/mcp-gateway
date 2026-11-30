@@ -546,16 +546,8 @@ fn w13_b_the_owner_file_has_no_child_module() {
 fn w13_c_no_impl_elsewhere_names_an_owner() {
     let mut hits = Vec::new();
     for (key, text) in other_files() {
-        for at in word_starts(&text, "impl") {
-            // An impl item starts its line; `impl Trait` in a signature does not.
-            let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
-            if !matches!(line.trim(), "" | "unsafe") {
-                continue;
-            }
-            let end = text[at..].find(['{', ';']).map_or(text.len(), |i| at + i);
-            if names_an_owner(&text[at..end]) {
-                hits.push(format!("{key}: {}", pinned(&text[at..end])));
-            }
+        for header in impl_text_hits(&text) {
+            hits.push(format!("{key}: {header}"));
         }
         for (_, header) in owner_impls(&read(&crate_root().join(&key))) {
             hits.push(format!("{key}: {header}"));
@@ -564,14 +556,34 @@ fn w13_c_no_impl_elsewhere_names_an_owner() {
     assert!(hits.is_empty(), "impls naming an owner: {hits:#?}");
 }
 
+/// W13 (c)'s text scan over one sanitized source: each impl header that
+/// starts its line and names an owner.
+fn impl_text_hits(text: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    for at in word_starts(text, "impl") {
+        // An impl item starts its line; `impl Trait` in a signature does not.
+        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+        if !matches!(line.trim(), "" | "unsafe") {
+            continue;
+        }
+        let end = text[at..].find(['{', ';']).map_or(text.len(), |i| at + i);
+        if names_an_owner(&text[at..end]) {
+            hits.push(pinned(&text[at..end]));
+        }
+    }
+    hits
+}
+
 /// W13 (d): the owner file allows no unsafe code.
 #[test]
 fn w13_d_the_owner_file_allows_no_unsafe() {
     let text = sanitize(&read(&crate_root().join(OWNER_FILE)));
-    assert!(
-        !pinned(&text).replace(' ', "").contains("allow(unsafe_code"),
-        "the owner file allows unsafe code"
-    );
+    assert!(!allows_unsafe(&text), "the owner file allows unsafe code");
+}
+
+/// W13 (d)'s check over one sanitized source.
+fn allows_unsafe(text: &str) -> bool {
+    pinned(text).replace(' ', "").contains("allow(unsafe_code")
 }
 
 /// W13 (e): `Debug`, both forms, prints a length and never the bytes.
@@ -580,9 +592,14 @@ fn w13_e_debug_prints_no_bytes() {
     let marker = b"W13-e-marker".to_vec();
     let owner = crate::wiped_bytes::WipedBytes::new(marker);
     for shown in [format!("{owner:?}"), format!("{owner:#?}")] {
-        assert!(!shown.contains("W13-e-marker"), "{shown}");
-        assert!(shown.contains("12"), "the length is shown: {shown}");
+        assert!(debug_hides(&shown, "W13-e-marker", 12), "{shown}");
     }
+}
+
+/// W13 (e)'s judgement of one `Debug` text: it shows the length and not the
+/// marker.
+fn debug_hides(shown: &str, marker: &str, len: usize) -> bool {
+    !shown.contains(marker) && shown.contains(&len.to_string())
 }
 
 /// W13 (f): outside the owner file, no unsafe block, function or impl names
@@ -592,14 +609,25 @@ fn w13_e_debug_prints_no_bytes() {
 fn w13_f_no_unsafe_elsewhere_names_an_owner() {
     let mut hits = Vec::new();
     for (key, text) in other_files() {
-        for at in word_starts(&text, "unsafe") {
-            if names_an_owner(block_from(&text, at)) {
-                hits.push(format!("{key}: unsafe at byte {at}"));
-            }
+        for at in unsafe_text_hits(&text) {
+            hits.push(format!("{key}: unsafe at byte {at}"));
         }
     }
     assert!(hits.is_empty(), "unsafe code naming an owner: {hits:#?}");
 }
+
+/// W13 (f)'s text scan over one sanitized source: where each `unsafe` whose
+/// block or item names an owner starts.
+fn unsafe_text_hits(text: &str) -> Vec<usize> {
+    word_starts(text, "unsafe")
+        .filter(|&at| names_an_owner(block_from(text, at)))
+        .collect()
+}
+
+/// The cross-product sweep of every W13 text check against every hiding
+/// form a seat named, in its own file (this one is near the size ceiling).
+#[path = "wiped_bytes_surface_sweep_tests.rs"]
+mod sweep;
 
 /// Asks, for a concrete type, whether it implements a trait: the inherent
 /// method exists only under the bound, and the trait's default answers

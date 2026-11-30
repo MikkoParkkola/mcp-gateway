@@ -16,9 +16,7 @@ fn read_wiping(
 ) -> Result<WipedBytes, ReadFault> {
     WipedBytes::read(source, reported, limit)
 }
-use crate::wiped_bytes::{
-    probe_allocations, probe_any_holds, probe_reset, probe_wipe_at, probe_wipes,
-};
+use crate::wiped_bytes::{probe_allocations, probe_any_holds, probe_reset, probe_wipes};
 
 /// The class limit the rows use: the `file:` reference's, 64 KiB.
 const LIMIT: u64 = 64 * 1024;
@@ -83,17 +81,31 @@ impl Read for StandIn {
     }
 }
 
-/// Whether the wipe at `addr` ran and was handed only zeros.
-fn wiped_to_zero(addr: usize) -> bool {
-    probe_wipe_at(addr).is_some_and(|w| !w.bytes.is_empty() && w.bytes.iter().all(|b| *b == 0))
-}
-
-/// Every allocation the probe saw, but the one at `kept`, has an all-zero wipe.
-fn every_other_allocation_wiped(kept: Option<usize>) -> bool {
-    probe_allocations()
-        .iter()
-        .filter(|(addr, _)| Some(*addr) != kept)
-        .all(|(addr, _)| wiped_to_zero(*addr))
+/// Each allocation the probe logged, in order, paired with the wipe at its
+/// address in the same order: an address the allocator hands out again is a
+/// new allocation and needs a wipe of its own. All but a `kept` last one
+/// must have an all-zero wipe as long as the bytes it held: its capacity for
+/// an outgrown one (the read grows a buffer only when it is full), and
+/// `last_len`, or else its capacity, for the last one.
+fn allocations_wiped(kept: bool, last_len: Option<usize>) -> bool {
+    let (made, wipes) = (probe_allocations(), probe_wipes());
+    let mut seen = std::collections::HashMap::<usize, usize>::new();
+    !made.is_empty()
+        && made.iter().enumerate().all(|(i, &(addr, capacity))| {
+            let last = i + 1 == made.len();
+            if last && kept {
+                return true;
+            }
+            let nth = seen.entry(addr).or_default();
+            let wipe = wipes.iter().filter(|w| w.addr == addr).nth(*nth);
+            *nth += 1;
+            let want = if last {
+                last_len.unwrap_or(capacity)
+            } else {
+                capacity
+            };
+            wipe.is_some_and(|w| w.bytes.len() == want && w.bytes.iter().all(|b| *b == 0))
+        })
 }
 
 /// W10 (i): a file as long as its metadata says is read into one owner
@@ -135,9 +147,10 @@ fn w10_ii_an_outgrown_allocation_is_wiped() {
         "the read outgrew its first owner allocation: {:?}",
         probe_allocations()
     );
+    assert_eq!(probe_allocations().last().map(|a| a.0), Some(kept));
     assert!(
-        every_other_allocation_wiped(Some(kept)),
-        "each outgrown allocation has an all-zero wipe"
+        allocations_wiped(true, None),
+        "each outgrown allocation has an all-zero wipe of its whole capacity"
     );
     assert!(!probe_any_holds(marker), "no wipe saw the secret");
 }
@@ -157,8 +170,8 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
     ));
     assert!(!probe_allocations().is_empty(), "the read used an owner");
     assert!(
-        every_other_allocation_wiped(None),
-        "the partial read is wiped"
+        allocations_wiped(false, Some(2000)),
+        "the partial read, all 2000 bytes, is wiped"
     );
     assert!(!probe_any_holds(marker));
 
@@ -174,7 +187,7 @@ fn w10_iii_a_failed_or_oversized_read_is_wiped() {
     ));
     assert!(!probe_allocations().is_empty(), "the read used an owner");
     assert!(
-        every_other_allocation_wiped(None),
+        allocations_wiped(false, Some(over)),
         "the over-limit buffer is wiped before the refusal returns"
     );
     assert!(!probe_any_holds(marker));
@@ -213,7 +226,7 @@ fn w10_iv_lying_metadata_cannot_grow_a_limited_read() {
                 matches!(read, Err(ReadFault::OverLimit(LIMIT))),
                 "{case}: refused"
             );
-            assert!(every_other_allocation_wiped(None), "{case}: wiped");
+            assert!(allocations_wiped(false, Some(limit + 1)), "{case}: wiped");
             assert!(!probe_any_holds(marker), "{case}");
         }
     }
@@ -260,9 +273,13 @@ fn w10_vii_each_of_several_growths_is_wiped() {
     assert_eq!(bytes_of(&got), &bytes[..]);
     let made = probe_allocations();
     assert!(made.len() >= 3, "the read grew more than once: {made:?}");
+    assert_eq!(
+        made.last().map(|a| a.0),
+        Some(bytes_of(&got).as_ptr() as usize)
+    );
     assert!(
-        every_other_allocation_wiped(Some(bytes_of(&got).as_ptr() as usize)),
-        "every outgrown allocation has an all-zero wipe: {made:?}"
+        allocations_wiped(true, None),
+        "every outgrown allocation has an all-zero wipe of its whole capacity: {made:?}"
     );
     assert!(!probe_any_holds(marker), "no wipe saw the secret");
 }
@@ -283,17 +300,10 @@ fn w10_viii_a_read_that_panics_is_wiped() {
     let made = probe_allocations();
     assert!(made.len() >= 2, "the read grew before the panic: {made:?}");
     assert!(
-        every_other_allocation_wiped(None),
-        "every allocation is wiped after the unwind: {made:?}"
+        allocations_wiped(false, None),
+        "every allocation, the one the panic left full included, is wiped: {made:?}"
     );
     assert!(!probe_any_holds(marker), "no wipe saw the secret");
-}
-
-/// Whether the read used an owner, and every allocation it made has an
-/// all-zero wipe at its own address.
-#[cfg(unix)]
-fn all_allocations_wiped() -> bool {
-    !probe_allocations().is_empty() && every_other_allocation_wiped(None)
 }
 
 /// A 0600 file at `name` in `dir` holding `bytes`.
@@ -321,12 +331,19 @@ fn w4d_i_a_read_that_is_not_utf8_is_wiped() {
     let path = private_file(dir.path(), "gateway.yaml", &not_text);
     probe_reset();
     match read_guarded_file(&path, SecretFile::Config) {
-        Err(GuardedRead::Refused(text)) => {
-            assert_eq!(text, super::not_utf8_message(SecretFile::Config, &path));
-        }
+        Err(GuardedRead::Refused(text)) => assert_eq!(
+            text,
+            format!(
+                "Cannot read config file {}: it is not UTF-8.",
+                path.display()
+            )
+        ),
         other => panic!("not UTF-8 must be refused, got {other:?}"),
     }
-    assert!(all_allocations_wiped(), "the refused bytes were wiped");
+    assert!(
+        allocations_wiped(false, Some(not_text.len())),
+        "the refused bytes, all of them, were wiped"
+    );
     assert!(!probe_any_holds(marker));
 }
 
@@ -352,6 +369,9 @@ fn w4d_ii_an_oversized_read_is_wiped() {
         ),
         other => panic!("an oversized secret must be refused, got {other:?}"),
     }
-    assert!(all_allocations_wiped(), "the over-limit bytes were wiped");
+    assert!(
+        allocations_wiped(false, Some(over)),
+        "the over-limit bytes, all of them, were wiped"
+    );
     assert!(!probe_any_holds(marker));
 }
