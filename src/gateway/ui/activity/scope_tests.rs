@@ -153,3 +153,19 @@ fn a_scoped_receipt_answers_as_a_missing_one() {
         );
     }
 }
+
+#[test]
+fn c5_a_backend_scoped_reader_sees_no_decline_row() {
+    let line = Line {
+        log: Which::Governance,
+        entry: json!({"kind": "control_plane_audit", "action": "mutate_grant",
+                      "actor_id": "alice", "target_id": "srv",
+                      "ui_decision": {"authority": "https://x", "subject": "subject-9487",
+                                      "agent": "agent:9487", "scope_digest": "sha256:cc",
+                                      "entries": [{"capability": "cap", "positions": [["sha256:dd", 1]]}]}}),
+        segment: 0,
+        span: None,
+    };
+    let kind = super::rows::kind_of(&line).unwrap();
+    assert!(!super::rows::in_scope(&line, kind, &["srv".to_string()]));
+}
