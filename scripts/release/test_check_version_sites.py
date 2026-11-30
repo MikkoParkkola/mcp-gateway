@@ -350,6 +350,12 @@ class CodeReviewRows(unittest.TestCase):
                 code, out = Tree(self, extra={path: "Until 1.2.3 is released, read the notes.\n"}).run(**{kind: (path,)})
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"stale entry, no hit in {path}", out)
+        with self.subTest("quoted line"):
+            line = "Until 1.2.3 is released, read the notes."
+            entry = q("docs/w.md", line)
+            code, out = Tree(self, extra={"docs/w.md": line + "\n"}).run(quoted_lines=(entry,))
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"stale entry, no hit for the quoted line {entry[1]} in docs/w.md", out)
 
 
 if __name__ == "__main__":
