@@ -144,8 +144,9 @@ impl Walker<'_> {
 
     /// An unsafe item or block: recorded when it names an owner anywhere.
     fn unsafe_item(&mut self, what: &str, tokens: TokenStream) {
-        if self.names(tokens.clone()) {
-            self.found.unsafes.push(format!("{what}: {tokens}"));
+        let text = tokens.to_string();
+        if names_in(tokens, self.names) {
+            self.found.unsafes.push(format!("{what}: {text}"));
         }
     }
 }
@@ -569,10 +570,13 @@ fn w13_m3_listed_macros_are_the_reviewed_ones() {
         .map(|(file, name, hash)| ((*file).to_owned(), (*name).to_owned(), (*hash).to_owned()))
         .collect();
     listed.sort();
-    let printed: String = found
+    let printed = found
         .iter()
-        .map(|(file, name, hash)| format!("    (\"{file}\", \"{name}\", \"{hash}\"),\n"))
-        .collect();
+        .fold(String::new(), |mut out, (file, name, hash)| {
+            use std::fmt::Write as _;
+            let _ = writeln!(out, "    (\"{file}\", \"{name}\", \"{hash}\"),");
+            out
+        });
     assert!(
         found == listed,
         "the macro list changed; as found:\n{printed}"
