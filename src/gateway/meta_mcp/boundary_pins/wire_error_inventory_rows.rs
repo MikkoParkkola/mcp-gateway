@@ -224,7 +224,7 @@ fn a_code_from_a_source_tuple_is_a_copy() {
         fn plain() -> Option<Denied> { let (code, _m) = refusal()?; Some(Denied { code }) }
         fn guarded() { if let Some((code, _m)) = refusal() { let _ = Denied { code }; } }
         fn fallback() { let (code, _m) = refusal().unwrap_or_else(|| (-32600, String::new())); let _ = Denied { code }; }
-        fn reassigned() { let (mut code, _m) = refusal().unwrap_or_default(); code = -32016; let _ = Denied { code }; }";
+        fn reassigned() { let (mut code, _m) = refusal().unwrap(); code = -32016; let _ = Denied { code }; }";
     let field = "definition\tsrc/lib.rs\tDenied\tcode\tfield\tSENDS\tr\n";
     let source_row = format!("{field}definition\tsrc/lib.rs\t-\trefusal\ttuple 0\tSOURCE\tr\n");
     let seen = judged(source, &source_row);
@@ -720,7 +720,11 @@ fn a_chain_keeps_provenance_only_through_steps_that_cannot_change_it() {
     );
     let seen = judged(source, source_row);
     assert!(
-        has(&seen, "tuple member 0", "literal -32600"),
+        has(
+            &seen,
+            "tuple from -::request_refusal member 0 (closure)",
+            "literal -32600"
+        ),
         "the fallback's tuple is read: {seen:#?}"
     );
 }
