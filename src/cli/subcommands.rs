@@ -29,7 +29,9 @@ pub enum CapCommand {
         /// Path to the capability YAML file to validate
         #[arg(required = true)]
         file: PathBuf,
-        /// Print one JSON document on stdout; warnings stay on stderr as well
+        /// Print one JSON document on stdout
+        ///
+        /// Warnings also stay on stderr.
         #[arg(long)]
         json: bool,
     },
@@ -103,7 +105,9 @@ pub enum CapCommand {
         /// JSON object of arguments to pass to the capability
         #[arg(short, long, default_value = "{}")]
         args: String,
-        /// Print one JSON document on stdout (capability, arguments, result); nothing before the call
+        /// Print one JSON document on stdout
+        ///
+        /// The document holds the capability, its arguments and the result; nothing is printed before the call.
         #[arg(long)]
         json: bool,
     },

@@ -325,7 +325,9 @@ pub enum AuditCommand {
         /// public-key` prints it (default: this gateway's configured key)
         #[arg(long, requires = "export")]
         jwk: Option<PathBuf>,
-        /// Print one JSON document on stdout: the verdict, pass or fail
+        /// Print one JSON document on stdout
+        ///
+        /// The document is the verdict, pass or fail.
         #[arg(long)]
         json: bool,
     },
@@ -392,7 +394,9 @@ pub enum ProvenanceCommand {
         /// result can ever be checked against it.
         #[arg(long)]
         accept_unbound: bool,
-        /// Print one JSON document on stdout: the verdict, valid or not
+        /// Print one JSON document on stdout
+        ///
+        /// The document is the verdict, valid or not.
         #[arg(long)]
         json: bool,
     },

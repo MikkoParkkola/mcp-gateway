@@ -138,7 +138,9 @@ pub(crate) enum Command {
         /// a mismatch, 2 on a malformed digest.
         #[arg(long, value_name = "DIGEST")]
         verify: Option<String>,
-        /// Print one JSON document on stdout (`key_sha256`); the `--verify` answer is its exit code
+        /// Print one JSON document on stdout
+        ///
+        /// The document holds the digest (`key_sha256`); with `--verify`, the answer is the exit code.
         #[arg(long, conflicts_with = "verify")]
         json: bool,
     },
@@ -175,7 +177,9 @@ pub(crate) enum Command {
         /// to), else `http://127.0.0.1:39400`.
         #[command(flatten)]
         gateway: dashboard_link::GatewayArg,
-        /// Print one JSON document on stdout instead of the text summary
+        /// Print one JSON document on stdout
+        ///
+        /// It replaces the text summary.
         #[arg(long)]
         json: bool,
     },
@@ -377,7 +381,9 @@ pub(crate) enum Command {
     Get {
         /// Backend name to inspect
         name: String,
-        /// Print one JSON document on stdout; values stay hidden as in the text form
+        /// Print one JSON document on stdout
+        ///
+        /// Values stay hidden, as in the text form.
         #[arg(long)]
         json: bool,
     },
