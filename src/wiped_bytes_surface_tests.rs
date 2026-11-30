@@ -458,6 +458,75 @@ fn w13_a_pairs_that_must_hash_alike() {
     }
 }
 
+/// Every impl in a source whose header (generics, trait and self type) names
+/// an owner, at any depth, with whether it sits inside a function body. The
+/// parser sees past layout, so an attribute or a module opener on the same
+/// line hides nothing. Macro bodies stay opaque to it: W13 (c)'s text scan
+/// covers impls written inside a macro.
+fn owner_impls(src: &str) -> Vec<(bool, String)> {
+    #[derive(Default)]
+    struct Finder {
+        bodies: usize,
+        found: Vec<(bool, String)>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Finder {
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            self.bodies += 1;
+            syn::visit::visit_block(self, block);
+            self.bodies -= 1;
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            use quote::ToTokens as _;
+            let of = item
+                .trait_
+                .as_ref()
+                .map(|(_, path, _)| path.to_token_stream());
+            let header = format!(
+                "impl{} {} for {}",
+                item.generics.to_token_stream(),
+                of.unwrap_or_default(),
+                item.self_ty.to_token_stream()
+            );
+            if names_an_owner(&header) {
+                self.found.push((self.bodies > 0, header));
+            }
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+    let file = syn::parse_file(src).unwrap_or_else(|e| panic!("the source parses: {e}"));
+    let mut finder = Finder::default();
+    syn::visit::Visit::visit_file(&mut finder, &file);
+    finder.found
+}
+
+/// The finder can say yes: an impl behind an attribute inside a one-line
+/// module, and one declared in a function body, are both found, and an impl
+/// of another type is not.
+#[test]
+fn owner_impls_sees_past_layout_and_into_bodies() {
+    let found = owner_impls(
+        "mod m { #[allow(unused)] impl Clone for WipedBytes { } }\n\
+         fn f() { impl WipedText { pub fn leak(&self) {} } }\n\
+         impl Other {}\n",
+    );
+    let places: Vec<bool> = found.iter().map(|(in_body, _)| *in_body).collect();
+    assert_eq!(places, [false, true], "{found:#?}");
+}
+
+/// W13 (a), the body limit: the hash empties function bodies, so an impl
+/// declared inside one would change no hashed byte. None may name an owner.
+#[test]
+fn w13_a_no_owner_impl_hides_in_an_owner_file_body() {
+    let hidden: Vec<String> = owner_impls(&read(&crate_root().join(OWNER_FILE)))
+        .into_iter()
+        .filter_map(|(in_body, header)| in_body.then_some(header))
+        .collect();
+    assert!(
+        hidden.is_empty(),
+        "owner impls inside a function body: {hidden:#?}"
+    );
+}
+
 /// W13 (b): the owner file declares no child module but its tests, and
 /// includes no file: a child module could read the private field.
 #[test]
@@ -471,6 +540,8 @@ fn w13_b_the_owner_file_has_no_child_module() {
 
 /// W13 (c): outside the owner file, no impl header names an owner type, for
 /// the type itself, behind a reference, or inside the trait's parameters.
+/// Two readers, both must find nothing: the text scan (it sees impls written
+/// inside macros) and the parser (`owner_impls`; it sees past layout).
 #[test]
 fn w13_c_no_impl_elsewhere_names_an_owner() {
     let mut hits = Vec::new();
@@ -485,6 +556,9 @@ fn w13_c_no_impl_elsewhere_names_an_owner() {
             if names_an_owner(&text[at..end]) {
                 hits.push(format!("{key}: {}", pinned(&text[at..end])));
             }
+        }
+        for (_, header) in owner_impls(&read(&crate_root().join(&key))) {
+            hits.push(format!("{key}: {header}"));
         }
     }
     assert!(hits.is_empty(), "impls naming an owner: {hits:#?}");
@@ -555,6 +629,15 @@ trait Lacks {
     fn borrow_str(&self) -> bool {
         false
     }
+    fn has_index_all(&self) -> bool {
+        false
+    }
+    fn has_iteration(&self) -> bool {
+        false
+    }
+    fn as_bytes_ref(&self) -> bool {
+        false
+    }
 }
 
 impl<T> Lacks for Has<T> {}
@@ -603,11 +686,31 @@ impl<T: std::borrow::Borrow<str>> Has<T> {
         true
     }
 }
+#[allow(clippy::unused_self)]
+impl<T: std::ops::Index<std::ops::RangeFull>> Has<T> {
+    fn has_index_all(&self) -> bool {
+        true
+    }
+}
+#[allow(clippy::unused_self)]
+impl<T: IntoIterator> Has<T> {
+    fn has_iteration(&self) -> bool {
+        true
+    }
+}
+#[allow(clippy::unused_self)]
+impl<T: AsRef<[u8]>> Has<T> {
+    fn as_bytes_ref(&self) -> bool {
+        true
+    }
+}
 
 /// W7, the text owner's cases: no silent way out of a `WipedText`. It has no
 /// `Display`, `Deref`, `Default`, `Serialize`, conversion into a `String`,
-/// `AsRef<str>` or `Borrow<str>`. The twin, `String`, has every one, which
-/// shows each check can say yes. And `Debug`, both forms, prints a length.
+/// `AsRef<str>` or `Borrow<str>`, nor `Index`, `AsRef<[u8]>` or
+/// `IntoIterator`. Each check has a twin that has the trait (`String`, or a
+/// byte vector for iteration), which shows the check can say yes. And
+/// `Debug`, both forms, prints a length.
 #[test]
 fn w7_the_text_owner_gives_no_silent_way_out() {
     use crate::wiped_bytes::WipedText;
@@ -621,6 +724,19 @@ fn w7_the_text_owner_gives_no_silent_way_out() {
         ("Into<String>", text.has_into(), twin.has_into()),
         ("AsRef<str>", text.as_str_ref(), twin.as_str_ref()),
         ("Borrow<str>", text.borrow_str(), twin.borrow_str()),
+        ("Index<..>", text.has_index_all(), twin.has_index_all()),
+        ("AsRef<[u8]>", text.as_bytes_ref(), twin.as_bytes_ref()),
+        // `String` iterates neither owned nor borrowed; a byte vector does both.
+        (
+            "IntoIterator",
+            text.has_iteration(),
+            Has::<Vec<u8>>(std::marker::PhantomData).has_iteration(),
+        ),
+        (
+            "IntoIterator for a borrow",
+            Has::<&'static WipedText>(std::marker::PhantomData).has_iteration(),
+            Has::<&'static Vec<u8>>(std::marker::PhantomData).has_iteration(),
+        ),
     ];
     for (name, owner_has, twin_has) in checks {
         assert!(!owner_has, "WipedText implements {name}");

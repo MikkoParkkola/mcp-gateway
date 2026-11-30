@@ -38,13 +38,15 @@ fn content(marker: &[u8], len: usize) -> Vec<u8> {
 }
 
 /// A handle that yields `bytes` at most `per_call` at a time, can return
-/// `Interrupted` once at offset `interrupt_at`, and fails at `fail_at`.
+/// `Interrupted` once at offset `interrupt_at`, fails at `fail_at`, and
+/// panics at `panic_at`.
 struct StandIn {
     bytes: Vec<u8>,
     at: usize,
     per_call: usize,
     interrupt_at: Option<usize>,
     fail_at: Option<usize>,
+    panic_at: Option<usize>,
 }
 
 impl StandIn {
@@ -55,6 +57,7 @@ impl StandIn {
             per_call: usize::MAX,
             interrupt_at: None,
             fail_at: None,
+            panic_at: None,
         }
     }
 }
@@ -68,6 +71,10 @@ impl Read for StandIn {
         if self.fail_at.is_some_and(|at| self.at >= at) {
             return Err(std::io::Error::other("the stand-in fails here"));
         }
+        assert!(
+            self.panic_at.is_none_or(|at| self.at < at),
+            "the stand-in panics here"
+        );
         let left = self.bytes.len() - self.at;
         let n = buf.len().min(self.per_call).min(left);
         buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
@@ -240,12 +247,53 @@ fn w10_vi_short_and_interrupted_reads_are_handled() {
     assert_eq!(bytes_of(&got), &bytes[..]);
 }
 
-/// Whether some wipe of `len` bytes ran and was handed only zeros.
+/// W10 (vii): a handle that under-reports by far makes the read grow again
+/// and again; every allocation it left behind, not only the first, is wiped.
+#[test]
+fn w10_vii_each_of_several_growths_is_wiped() {
+    let marker = b"W10-vii-marker";
+    let bytes = content(marker, 40_000);
+    let mut source = StandIn::new(bytes.clone());
+    source.per_call = 700;
+    probe_reset();
+    let got = read_wiping(source, Some(16), None).expect("reads");
+    assert_eq!(bytes_of(&got), &bytes[..]);
+    let made = probe_allocations();
+    assert!(made.len() >= 3, "the read grew more than once: {made:?}");
+    assert!(
+        every_other_allocation_wiped(Some(bytes_of(&got).as_ptr() as usize)),
+        "every outgrown allocation has an all-zero wipe: {made:?}"
+    );
+    assert!(!probe_any_holds(marker), "no wipe saw the secret");
+}
+
+/// W10 (viii): a handle that panics part-way, after the read has grown,
+/// unwinds through the owner: what it held is wiped on the way out.
+#[test]
+fn w10_viii_a_read_that_panics_is_wiped() {
+    let marker = b"W10-viii-marker";
+    let mut source = StandIn::new(content(marker, 6000));
+    source.per_call = 500;
+    source.panic_at = Some(4000);
+    probe_reset();
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read_wiping(source, Some(1000), None)
+    }));
+    assert!(unwound.is_err(), "the stand-in panicked");
+    let made = probe_allocations();
+    assert!(made.len() >= 2, "the read grew before the panic: {made:?}");
+    assert!(
+        every_other_allocation_wiped(None),
+        "every allocation is wiped after the unwind: {made:?}"
+    );
+    assert!(!probe_any_holds(marker), "no wipe saw the secret");
+}
+
+/// Whether the read used an owner, and every allocation it made has an
+/// all-zero wipe at its own address.
 #[cfg(unix)]
-fn a_zero_wipe_of(len: usize) -> bool {
-    probe_wipes()
-        .iter()
-        .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
+fn all_allocations_wiped() -> bool {
+    !probe_allocations().is_empty() && every_other_allocation_wiped(None)
 }
 
 /// A 0600 file at `name` in `dir` holding `bytes`.
@@ -278,10 +326,7 @@ fn w4d_i_a_read_that_is_not_utf8_is_wiped() {
         }
         other => panic!("not UTF-8 must be refused, got {other:?}"),
     }
-    assert!(
-        a_zero_wipe_of(not_text.len()),
-        "the refused bytes were wiped"
-    );
+    assert!(all_allocations_wiped(), "the refused bytes were wiped");
     assert!(!probe_any_holds(marker));
 }
 
@@ -307,6 +352,6 @@ fn w4d_ii_an_oversized_read_is_wiped() {
         ),
         other => panic!("an oversized secret must be refused, got {other:?}"),
     }
-    assert!(a_zero_wipe_of(over), "the over-limit bytes were wiped");
+    assert!(all_allocations_wiped(), "the over-limit bytes were wiped");
     assert!(!probe_any_holds(marker));
 }
