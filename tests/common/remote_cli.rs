@@ -17,15 +17,16 @@ pub const SEED: &str = "backends:\n  b1:\n    command: probe-server\n";
 /// A config that does not parse, so any read of it shows as a parse error.
 pub const SEED_BAD: &str = "backends:\n  b1:\n    command: \"unterminated\n";
 
-// The refusals this slice adds. None of them can come from clap.
-pub const FORCE_REMOTE: &str = "--force and --keep-as-text apply to writing the local file; with a gateway destination nothing local is written";
+// The refusals this slice adds, each by its distinctive part (the cause or
+// the remedy): enough that a changed or missing refusal fails the row. None
+// can come from clap.
+pub const FORCE_REMOTE: &str = "--force and --keep-as-text only shape a local write";
 pub const PAIR_REMOTE: &str = "use --command or --url, not both";
-pub const CONFIG_REMOTE: &str = "this command is going to a gateway, so it takes no local --config: remove --config and MCP_GATEWAY_CONFIG, or pass --local instead of --gateway";
-pub const READ_LOCAL: &str = "list and get only read the local config: add --local, or see the gateway's servers with mcp-gateway api GET /ui/api/config";
-pub const LOCAL_GATEWAY: &str = "--local and --gateway cannot be used together: choose one";
-pub const STDIN_TWICE: &str =
-    "only one of --env-file and --allowed-tools-file can read standard input (-)";
-pub const NOTHING_TO_CHANGE: &str = "nothing to change: give at least one field to update";
+pub const CONFIG_REMOTE: &str = "takes no local --config or MCP_GATEWAY_CONFIG";
+pub const READ_LOCAL: &str = "add --local, or run mcp-gateway api GET /ui/api/config";
+pub const LOCAL_GATEWAY: &str = "--local and --gateway cannot be used together";
+pub const STDIN_TWICE: &str = "--env-file and --allowed-tools-file can read standard input";
+pub const NOTHING_TO_CHANGE: &str = "give at least one field to update";
 // What api already says about a destination it cannot use (shared validation).
 pub const PATH_DESTINATION: &str = "Gateway URL must have no path, query or fragment.";
 pub const BAD_DESTINATION: &str = "Gateway URL must use HTTPS or loopback HTTP.";

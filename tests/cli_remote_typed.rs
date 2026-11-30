@@ -17,8 +17,9 @@ use remote_cli::{
 };
 use stand_in::StandIn;
 
-/// What a stale adopt tells the operator to do instead of retrying.
-const ADOPT_STALE: &str = "the finds changed since that revision: list them again with mcp-gateway api GET /ui/api/discovery and adopt with the revision it prints";
+/// What a stale adopt tells the operator to do instead of retrying (its
+/// distinctive part).
+const ADOPT_STALE: &str = "list the finds again (mcp-gateway api GET /ui/api/discovery)";
 
 const TYPED: [&[&str]; 3] = [
     &["backends", "update", "b1", "--description", "d"],
