@@ -153,37 +153,41 @@ impl Default for KeychainReader {
     }
 }
 
-/// The platform keychain, once per process.
+/// The platform keychain, once per process. A test build reads none: a row
+/// that needs answers installs its own reader.
 fn os_keychain() -> Arc<dyn KeychainRead> {
     static OS: std::sync::OnceLock<Arc<dyn KeychainRead>> = std::sync::OnceLock::new();
     OS.get_or_init(|| {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(not(test), target_os = "linux"))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_linux::LinuxKeychain::from_path());
-        #[cfg(target_os = "macos")]
+        #[cfg(all(not(test), target_os = "macos"))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_macos::MacKeychain::search_list());
-        #[cfg(windows)]
+        #[cfg(all(not(test), windows))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_windows::WindowsKeychain::new());
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
         let os: Arc<dyn KeychainRead> = Arc::new(Unsupported);
+        #[cfg(test)]
+        let os: Arc<dyn KeychainRead> = Arc::new(NoKeychainInTests);
         os
     })
     .clone()
 }
 
 /// The platform keychain as a store new secrets are written to, `None` on
-/// a target without one. Each call builds a fresh client: `auto` probes it
+/// a target without one. Never one in a test build, so no lib test writes to
+/// the keychain of whoever runs it. Each call builds a fresh client: `auto` probes it
 /// once per choice.
 pub(crate) fn os_secret_store() -> Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(not(test), target_os = "linux"))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_linux::LinuxKeychain::from_path()));
-    #[cfg(target_os = "macos")]
+    #[cfg(all(not(test), target_os = "macos"))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_macos::MacKeychain::search_list()));
-    #[cfg(windows)]
+    #[cfg(all(not(test), windows))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_windows::WindowsKeychain::new()));
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
     let os = None;
     os
 }
@@ -219,14 +223,28 @@ pub(crate) fn with_test_keychain<T>(reader: Arc<dyn KeychainRead>, body: impl Fn
 }
 
 /// A target with no keychain reader yet: every read is refused by name.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
 struct Unsupported;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
 impl KeychainRead for Unsupported {
     fn read(&self, _name: &str) -> Result<WipedBytes, KeychainError> {
         Err(KeychainError::Unavailable(
             "no keychain reader on this platform yet".to_owned(),
+        ))
+    }
+}
+
+/// The reader a test build gets when its row installed none: it refuses every
+/// name, so no lib test reads the keychain of whoever runs it.
+#[cfg(test)]
+struct NoKeychainInTests;
+
+#[cfg(test)]
+impl KeychainRead for NoKeychainInTests {
+    fn read(&self, _name: &str) -> Result<WipedBytes, KeychainError> {
+        Err(KeychainError::Unavailable(
+            "no OS keychain in a test build".to_owned(),
         ))
     }
 }
