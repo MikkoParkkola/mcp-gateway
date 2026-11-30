@@ -629,7 +629,7 @@ pub(super) fn kill_one_member(
         ProcState::Running => true,
         ProcState::Stopped => false,
     };
-    if let Some(_slot) = budget.take() {
+    if let Some(_slot) = budget.take().filter(|_| false) {
         let held = table.signal(id, Sig::Kill, true);
         table.release(id);
         match held {
