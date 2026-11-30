@@ -527,13 +527,7 @@ async function statusTab(body, ctx) {
     clearCounts();
     const span = list.flight?.kind === 'page1' ? list.flight.window : null;
     if (!span) return;
-    const params = new URLSearchParams();
-    if (filters.server) params.set('server', filters.server);
-    if (filters.key) params.set('caller', filters.key);
-    if (filters.q) params.set('q', filters.q);
-    if (filters.rule) params.set('rule', filters.rule);
-    params.set('from', utcSeconds(new Date(span.from)));
-    params.set('to', utcSeconds(new Date(span.to)));
+    const params = paramsOf({ ...filters, outcome: null }, { window: span });
     const mine = new AbortController();
     counts.abort = mine;
     counts.pending = key;
