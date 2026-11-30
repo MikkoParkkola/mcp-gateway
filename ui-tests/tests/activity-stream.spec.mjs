@@ -643,8 +643,12 @@ for (const [why, reply] of [
 ]) {
   test(`A33 a failed counts read (${why}) leaves the words and the list`, async ({ page }) => {
     const urls = await install(page, { answer: () => list(ROWS), counts: () => reply });
+    const failed = page.waitForResponse((r) => r.url().includes('/ui/api/activity/counts'));
     await open(page, urls, '/ui/activity/status');
     await expect.poll(() => urls.counts.length, 'the premise: a counts read went out').toBe(1);
+    // Bare words with no note is also how a pending read looks: wait for the failure to land and be handled.
+    await (await failed).finished();
+    await page.clock.runFor(1000);
     await expect.poll(async () => (await shownRows(page)).length).toBe(ROWS.length);
     await expect(outcomeButtons(page)).toHaveText(['All', 'ok', 'failed', 'blocked', 'cleaned']);
     await expect(countNote(page), 'a failed read shows no note').toBeHidden();
@@ -677,6 +681,10 @@ for (const [stopped, words, line] of [
       // One line, exactly this text: the other stop's note never shows beside it.
       await expect(countNote(page)).toBeVisible();
       await expect(countNote(page)).toHaveText(line, { useInnerText: true });
+      // The other stop's sentence appears nowhere, in this element or a second one.
+      for (const other of [NOTE_WINDOW, NOTE_CAP].filter((s) => !line.includes(s))) {
+        await expect(page.locator('#content')).not.toContainText(other);
+      }
     }
     const bare = (await outcomeButtons(page).allTextContents()).filter((t) => /\d$/.test(t));
     expect(bare, 'a count ending in a digit').toEqual(stopped === 'end' ? words : []);
@@ -688,6 +696,8 @@ axeEachLook('A37 no blocking axe findings with the counts and the window note sh
   const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'window_passed') });
   await open(page, urls, '/ui/activity/status');
   await expect(countNote(page), 'the premise: the note is shown').toHaveText(NOTE_WINDOW);
+  await expect(countNote(page), 'the premise: axe sees the note in this look').toBeVisible();
+  await expect(outcomeButtons(page), 'the premise: the unfinished counts are drawn').toHaveText(UNFINISHED);
   // axe waits on timers, and install() paused the clock: let time run before the check.
   await page.clock.resume();
 });
@@ -724,6 +734,8 @@ test('A38 the counts arrive with no animation', async ({ page }) => {
   const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(FIVE) });
   await open(page, urls, '/ui/activity/status');
   await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  // A few frames, so an animation the page starts on a later frame has begun.
+  await page.clock.runFor(100);
   expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
 });
 
@@ -745,6 +757,8 @@ test('A31a time passing and an Outcome click read no counts again', async ({ pag
   expect(urls.counts, 'five minutes later').toHaveLength(1);
   await page.getByRole('group', { name: 'Outcome' }).locator('button[data-value="blocked"]').click();
   await expect.poll(() => filters(urls.at(-1)).outcome).toBe('blocked');
+  // Time runs first, so a read put off by a timer would have gone out.
+  await page.clock.runFor(1000);
   expect(urls.counts, 'after an Outcome click').toHaveLength(1);
   await expect(outcomeButtons(page)).toHaveText(['All 12', 'ok 3', 'failed 2', 'blocked 5', 'cleaned 2']);
 });
