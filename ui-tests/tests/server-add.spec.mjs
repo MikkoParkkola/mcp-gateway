@@ -933,3 +933,25 @@ test.describe('A2 the whole flow with Tab, Enter and Space only', () => {
     expect(seen.adds.map((b) => 'allow_cleartext_credentials' in b)).toEqual([false, true]);
   });
 });
+
+// The Settings tab has two bodies behind one switch: the list's is the add
+// card, a single server's is that server's own settings. A swap of the two
+// would pass every row that opens only one of them.
+test.describe('S2 Settings on the list and on a server are different pages', () => {
+  test('S2 the list shows the add card and no server settings; a server shows its settings and no card', async ({ page }) => {
+    const ownSettings = page.getByRole('heading', { level: 2, name: 'Who can use it' });
+    await fakeServerGateway(page, {
+      status: fullView(entry('git', 'running'), entry('other', 'running')),
+      config: { code: 200, body: { servers: [], secret_references: {}, secret_reference_records: [] } },
+    });
+    await page.goto('/ui/servers/settings');
+    await shellReady(page);
+    await expect(card(page)).toBeVisible();
+    await expect(ownSettings).toHaveCount(0);
+    await page.goto('/ui/servers/git/settings');
+    await shellReady(page);
+    expect(new URL(page.url()).pathname).toBe('/ui/servers/git/settings');
+    await expect(ownSettings).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+  });
+});
