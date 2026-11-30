@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 use super::e5_dashboard_session_tests::link::session_handle;
-use super::e5_dashboard_session_tests::{get, request, send, with_audit};
+use super::e5_dashboard_session_tests::{request, send, with_audit};
 use super::signin_form_tests::{
     ADMIN_SECRET, assert_mint, fixture, fixture_keys, http_origin, post_signin,
 };
