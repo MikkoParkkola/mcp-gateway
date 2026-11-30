@@ -118,7 +118,7 @@ fn budget(
 ) {
     use crate::cost_accounting::config::CostGovernanceConfig;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);

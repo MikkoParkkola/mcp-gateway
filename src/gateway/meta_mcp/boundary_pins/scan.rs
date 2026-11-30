@@ -449,3 +449,15 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         self.owner = saved;
     }
 }
+
+/// The production roots every source census walks.
+pub(super) const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
+
+/// A path expression's segment names, outermost first.
+pub(super) fn segment_names(path: &syn::ExprPath) -> Vec<String> {
+    path.path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect()
+}

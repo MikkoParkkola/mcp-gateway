@@ -23,7 +23,7 @@ pub(super) const KEY: &str = "k-budget";
 /// budgets `budgets` sets.
 pub(super) fn governance(budgets: impl FnOnce(&mut CostGovernanceConfig)) -> CostGovernanceConfig {
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);
@@ -280,7 +280,7 @@ async fn t15b_governance_turned_off_by_reload_keeps_judging() {
     let fx = fixture(&governance(|c| Scope::Key.set(c, Some(0.5)))).await;
     assert!(refused(&call(&fx).await), "premise: 1.0 > 0.5 at startup");
     reload(&fx, |c| {
-        c.enabled = false;
+        c.enabled = Some(false);
         c.budgets = crate::cost_accounting::config::BudgetLimits::default();
     });
     let body = call(&fx).await;

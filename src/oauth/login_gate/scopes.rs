@@ -147,6 +147,32 @@ pub(in crate::oauth) enum ContentionClass {
     Short,
 }
 
+/// How a refresh meets its credential's in-process flight while another
+/// exchange holds it. A start no person waits for must not queue behind a
+/// refresh someone else began: it answers `AuthorizationRequired`, as it did
+/// before starts refreshed, and the next request adopts what that refresh stores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlightWait {
+    /// Wait for the flight, up to the contention budget, then adopt or exchange.
+    Queue,
+    /// Take the flight only if it is free; a held flight answers
+    /// `AuthorizationRequired` without a request. Only the in-process flight is
+    /// skipped: another process's lease is still waited for, within the
+    /// contention budget, and a held one ends with the busy error.
+    IfFree,
+}
+
+impl FlightWait {
+    /// A start's mode: it queues only when someone waits for it.
+    pub(crate) fn for_start(interactive: bool) -> Self {
+        if interactive {
+            Self::Queue
+        } else {
+            Self::IfFree
+        }
+    }
+}
+
 /// Run `work` as a caller that never begins or waits on a login (the health
 /// probe, MIK-7982 C2): where it would, it gets `AuthorizationRequired`.
 /// It keeps the caller's contention class: Long by default, Short inside [`short_contention`].

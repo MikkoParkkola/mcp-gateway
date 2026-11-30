@@ -44,11 +44,8 @@ fn a_cli_write_refuses_a_pending_journal_and_changes_nothing() {
         NEW,
         "the config is unchanged"
     );
-    // The refusal released the lock: a writer can take it again at once.
-    let again = lock::lock_config_blocking_deferred(
-        &config,
-        std::time::Instant::now() + std::time::Duration::from_millis(200),
-        |_| {},
-    );
+    // The refusal released the lock: a writer can take it again at once. The refusal returned in
+    // this thread with its lock already dropped (`cli_lock`), so one attempt, now, is the check.
+    let again = lock::lock_config_blocking_deferred(&config, std::time::Instant::now(), |_| {});
     assert!(again.is_ok(), "the refusal left the lock held");
 }

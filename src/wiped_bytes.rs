@@ -2,8 +2,23 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Secret bytes that are overwritten when they are dropped.
 
-/// Secret bytes overwritten on drop. `Debug` shows only the length.
+/// Secret bytes overwritten on drop. `Debug` shows only the length. A clone is
+/// its own buffer and wipes itself when it drops. Equality compares plainly:
+/// the bytes compared are local files, which no remote caller can time.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct WipedBytes(Vec<u8>);
+
+impl AsRef<[u8]> for WipedBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for WipedBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
 
 impl WipedBytes {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
@@ -66,6 +81,26 @@ mod tests {
         let before = WIPES.with(std::cell::Cell::get);
         drop(WipedBytes::new(b"s3cret-token".to_vec()));
         assert_eq!(WIPES.with(std::cell::Cell::get), before + 1);
+    }
+
+    /// A clone is its own buffer holding the same bytes: dropping one wipes
+    /// it and leaves the other readable, and the other wipes on its own drop.
+    #[test]
+    fn a_buffer_and_its_clone_each_wipe_on_their_own_drop() {
+        let wipes = || WIPES.with(std::cell::Cell::get);
+        let before = wipes();
+        let original = WipedBytes::new(b"s3cret-token".to_vec());
+        let copy = original.clone();
+        assert_eq!(copy.as_bytes(), b"s3cret-token", "the clone is a real copy");
+        drop(copy);
+        assert_eq!(wipes(), before + 1, "the clone wiped on its drop");
+        assert_eq!(
+            original.as_bytes(),
+            b"s3cret-token",
+            "the original is untouched"
+        );
+        drop(original);
+        assert_eq!(wipes(), before + 2, "the original wiped on its own drop");
     }
 
     /// `wipe` (what `Drop` runs) goes through `zeroize`'s `Vec` impl, the one

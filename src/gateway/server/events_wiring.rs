@@ -12,7 +12,8 @@ use crate::gateway::WebhookRegistry;
 use crate::gateway::meta_mcp::MetaMcp;
 
 /// Hand the webhook registry to `meta_mcp` (for `gateway_webhook_status`)
-/// when webhooks are on; then, when `events.enabled`, open the events store
+/// when webhooks are on; then, when events are on (`config.events.is_enabled()`:
+/// a spelled switch, else the section's presence), open the events store
 /// and install the hub, with webhook routes as a source when webhooks are
 /// on, and start its delivery pipeline over the live config. A store that
 /// cannot be opened stops startup, like the task store.
@@ -38,13 +39,13 @@ pub(super) fn install(
             Arc::new(move |name: &str| meta.upgrade().is_some_and(|m| m.configured_server(name)))
         },
     };
-    if !(config.events.enabled && config.events.sources.operational) {
+    if !(config.events.is_enabled() && config.events.sources.operational) {
         crate::events::install_marker_observers(&meta_mcp.kill_switch(), registry, markers.clone());
     }
     if config.webhooks.enabled {
         meta_mcp.set_webhook_registry(Arc::clone(webhooks));
     }
-    if !config.events.enabled {
+    if !config.events.is_enabled() {
         return Ok(());
     }
     let store_dir = expand_home_path(&config.events.store_dir);
