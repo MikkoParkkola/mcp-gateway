@@ -6,6 +6,7 @@
 //! Each caller keeps its own answers; this module only says why a store could
 //! not be opened, never with the store's own text.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::config::SecretStoreChoice;
@@ -60,13 +61,56 @@ pub(super) async fn open_store(
     dir: std::path::PathBuf,
 ) -> Result<(Store, Result<Vault, StoreError>), Unopened> {
     let open = tokio::task::spawn_blocking(move || {
-        (choose_store(configured, &dir), Vault::for_config_dir(&dir))
+        (
+            choose_store(configured, &dir),
+            ui_vault(&dir, configured, configured),
+        )
     });
     match tokio::time::timeout(RELOAD_LOCK_WAIT, open).await {
         Ok(Ok((choice, vault))) => Ok((chosen(choice)?, vault)),
         Ok(Err(_)) => Err(Unopened::Failed),
         Err(_) => Err(Unopened::TimedOut),
     }
+}
+
+/// The vault a UI write into `target` opens beside `config_dir`, on a config
+/// whose secrets go to `store`. A real build always takes the per-user lock:
+/// gateways that share a keychain must share it.
+#[cfg(not(test))]
+pub(super) fn ui_vault(
+    config_dir: &Path,
+    _store: SecretStoreChoice,
+    _target: SecretStoreChoice,
+) -> Result<Vault, StoreError> {
+    Vault::for_config_dir(config_dir)
+}
+
+/// A test build: every row in the process resolves one home, so a files
+/// write on a files config locks in the row's own directory and no row waits
+/// on another. A write that can reach the host keychain keeps the per-user
+/// lock that guards it.
+#[cfg(test)]
+pub(super) fn ui_vault(
+    config_dir: &Path,
+    store: SecretStoreChoice,
+    target: SecretStoreChoice,
+) -> Result<Vault, StoreError> {
+    match own_lock(config_dir, store, target) {
+        Some(lock) => Ok(Vault::with_lock(config_dir, lock)),
+        None => Vault::for_config_dir(config_dir),
+    }
+}
+
+/// The row's own lock file when both the config's store and the write's
+/// target are the files store; `None` keeps the per-user lock.
+#[cfg(test)]
+fn own_lock(
+    config_dir: &Path,
+    store: SecretStoreChoice,
+    target: SecretStoreChoice,
+) -> Option<std::path::PathBuf> {
+    (store == SecretStoreChoice::Files && target == SecretStoreChoice::Files)
+        .then(|| config_dir.join("vault.lock"))
 }
 
 /// The writer's secret step: each `(field, value)` (value wiped on drop) saved under
@@ -109,3 +153,8 @@ pub(super) fn refused_values(reasons: &[(&'static str, String)]) -> axum::respon
     )
         .into_response()
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "secret_slots_tests.rs"]
+mod tests;
