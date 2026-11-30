@@ -350,6 +350,9 @@ class CodeReviewRows(unittest.TestCase):
                 code, out = Tree(self, extra={path: "Until 1.2.3 is released, read the notes.\n"}).run(**{kind: (path,)})
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"stale entry, no hit in {path}", out)
+                # Only a history file is exempt from the wording rule, so a quoting file's prose is still refused.
+                wording = self.assertNotIn if kind == "history" else self.assertIn
+                wording(f"{path}:1: pre-release wording", out)
         with self.subTest("quoted line"):
             line = "Until 1.2.3 is released, read the notes."
             entry = q("docs/w.md", line)
