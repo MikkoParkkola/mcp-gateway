@@ -155,9 +155,15 @@ fn the_real_clients_are_built_only_outside_test_builds() {
                 wrong.push(format!("{head} builds no {name}"));
             }
             for at in found {
+                // The cfg must govern the statement that names the type: no `;` may end a
+                // statement between the attribute and the name.
                 let attr = body[..at].rfind("#[cfg(").map_or("", |cfg| {
                     let end = body[cfg..].find(']').map_or(body.len(), |e| cfg + e);
-                    &body[cfg..end]
+                    if body[end..at].contains(';') {
+                        ""
+                    } else {
+                        &body[cfg..end]
+                    }
                 });
                 if !attr.contains("not(test)") {
                     wrong.push(format!("{head}: {name} under {attr:?}"));
@@ -189,11 +195,9 @@ fn no_other_code_names_a_platform_client() {
         }
         let text = std::fs::read_to_string(&path).expect("source");
         let is_test = rel.contains("test");
-        let code = if is_test {
-            crate::test_source_text::sanitize(&text)
-        } else {
-            crate::test_source_text::sanitize(&crate::test_source_text::production_text(&text))
-        };
+        // The whole text of every file, test items included: an inline test module in an
+        // ordinary file is a test site like any other and must be listed to name a client.
+        let code = crate::test_source_text::sanitize(&text);
         scanned += 1;
         let bodies: Vec<_> = if rel == "config/keychain.rs" {
             BUILDERS
