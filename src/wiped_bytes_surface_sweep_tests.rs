@@ -379,6 +379,18 @@ const FORMS: &[(&str, Check, bool, &str)] = &[
         true,
         "unsafe trait Tr { fn f(x: &WipedText); }",
     ),
+    (
+        "child, a path attribute in a macro template",
+        Check::Child,
+        true,
+        "macro_rules! m { () => { #[path = \"x.rs\"] mod child; }; }",
+    ),
+    (
+        "child, twin: a macro whose variable is named path",
+        Check::Child,
+        false,
+        "macro_rules! m { ($path:expr) => { let _ = $path; }; }",
+    ),
     // Which files are walked: test code only by a test-only declaration chain.
     (
         "layout, a production module under a tests directory",

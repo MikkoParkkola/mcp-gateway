@@ -108,10 +108,28 @@ pub(super) struct Found {
     pub(super) owner_calls: Vec<(String, bool)>,
 }
 
-/// The tokens that make a `macro_rules!` body able to emit a W13 form (M3).
-const DANGEROUS: [&str; 8] = [
-    "impl", "unsafe", "include", "path", "allow", "expect", "type", "use",
+/// The tokens that make a `macro_rules!` body able to emit a W13 form (M3);
+/// `path` counts only inside an attribute (`attr_path`).
+const DANGEROUS: [&str; 7] = [
+    "impl", "unsafe", "include", "allow", "expect", "type", "use",
 ];
+
+/// Whether `tokens`, at any depth, hold an attribute (`#[..]` or `#![..]`)
+/// that names `path`: a `path` that is a macro variable or a field is not one.
+fn attr_path(tokens: TokenStream) -> bool {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    trees.iter().enumerate().any(|(i, tree)| match tree {
+        TokenTree::Punct(p) if p.as_char() == '#' => trees[i + 1..]
+            .iter()
+            .find(|t| !matches!(t, TokenTree::Punct(q) if q.as_char() == '!'))
+            .is_some_and(|t| {
+                matches!(t, TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Bracket
+                    && holds_word(g.stream(), &["path"]))
+            }),
+        TokenTree::Group(group) => attr_path(group.stream()),
+        _ => false,
+    })
+}
 
 struct Walker<'n> {
     names: &'n BTreeSet<String>,
@@ -272,7 +290,7 @@ impl<'ast> Visit<'ast> for Walker<'_> {
                 .map(ToString::to_string)
                 .unwrap_or_default();
             self.found.macro_names.push(name.clone());
-            if holds_word(body.clone(), &DANGEROUS) || self.names(body) {
+            if holds_word(body.clone(), &DANGEROUS) || attr_path(body.clone()) || self.names(body) {
                 let hash = super::surface_hash(&node.to_token_stream().to_string());
                 self.found.dangerous_defs.push(MacroDef { name, hash });
             }
@@ -438,16 +456,6 @@ const LISTED: &[(&str, &str, &str)] = &[
         "src/gateway/meta_mcp/dispatch_names.rs",
         "meta_arms",
         "f048ad43ed86e17253c5c32a5aef3536e8d57f72e008ce4d351bff6f775b217f",
-    ),
-    (
-        "src/gateway/outbound/reads_token_probe.rs",
-        "later",
-        "011fed40401d0a7ac7fa47d42093f2050fe0fe2f7a4c3106772623c4a753c124",
-    ),
-    (
-        "src/gateway/routes.rs",
-        "owned_routes",
-        "1f429879aa315224e3a6b44de09d2a878d5b0267ec7dddb29f7784daaccd9b2c",
     ),
     (
         "src/yaml/number.rs",
