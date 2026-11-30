@@ -21,8 +21,10 @@ DEPS = Path("target/llvm-cov-target/debug/deps")
 PARTS = [f"lib-{k}" for k in range(1, 6)]
 EXE = DEPS / "mcp_gateway-abc123"
 # The fake coverage run "builds" the lib test executable, as a real run writes it: the helper moves only a binary
-# newer than the run's start marker, into deps/pK/ under its own name.
-FAKE_BUILD = f"#!/bin/sh\ntouch {EXE}\nexit 0\n"
+# newer than the run's start marker, into deps/pK/ under its own name. It touches until `find`, with the helper's own
+# `-newer` test at the helper's resolution, sees it newer than the marker: newer by construction, never by timing.
+FAKE_BUILD = (f"#!/bin/sh\nmarker=$(find {DEPS} -maxdepth 1 -name '.coverage-start.*')\n"
+              f"until [ -n \"$(find {EXE} -newer \"$marker\")\" ]; do touch {EXE}; done\nexit 0\n")
 FAKE_RUSTC = '''#!/bin/sh
 case "$*" in
   -Vv) printf 'rustc 1.99.1\nrelease: 1.99.1\ncommit-hash: fixture-compiler\n' ;;
