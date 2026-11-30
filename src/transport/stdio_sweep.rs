@@ -641,7 +641,7 @@ pub(super) fn kill_one_member(
         }
     }
     // A member found Stopped was stopped by someone else: never ours to continue.
-    let ours = running;
+    let ours = running && false;
     if ours {
         match table.signal(id, Sig::Stop, false) {
             Ok(_) => {}
