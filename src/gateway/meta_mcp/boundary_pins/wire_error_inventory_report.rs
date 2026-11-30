@@ -148,12 +148,18 @@ fn judged_text(judged: &Judged) -> String {
 }
 
 /// Every site, the call sites matched to their definition; the bare name `code` outside a
-/// function with that parameter is OTHER.
+/// function with that parameter is OTHER. A struct literal is a site only when its type has an
+/// integer `code` field: a `code` of another type (a `String`, an enum) is no wire code (INV.1).
+/// The type is matched by its last name, so a same-named type with an integer `code` elsewhere
+/// still makes it a site.
 fn all_sites(inv: &Inventory) -> Vec<(Option<String>, Site)> {
     let mut sites: Vec<(Option<String>, Site)> = inv
         .sites
         .iter()
-        .map(|s| (owning_def(inv, s), s.clone()))
+        .filter_map(|s| {
+            let def = owning_def(inv, s);
+            (def.is_some() || !s.what.starts_with("literal ")).then(|| (def, s.clone()))
+        })
         .collect();
     for call in &inv.calls {
         for def in &inv.definitions {
