@@ -2,13 +2,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The skills commands' writes to the registry. Each is one locked load, edit and save through
 //! `SkillRegistry::edit_locked`; nothing that can wait on a person or the network runs inside that hold.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "red stage: the commands call these once the writer locks"
-    )
-)]
 
 use std::path::Path;
 use std::process::ExitCode;

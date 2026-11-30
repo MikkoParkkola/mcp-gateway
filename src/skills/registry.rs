@@ -31,6 +31,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::config_persistence::lock;
+
 use serde::{Deserialize, Serialize};
 
 use super::parser::ImportedSkill;
@@ -141,11 +143,37 @@ impl SkillRegistry {
         deadline: Instant,
         edit: impl FnOnce(&mut Self) -> Edit<T>,
     ) -> std::result::Result<T, NotEdited> {
-        // Red-stage stand-in: today's unlocked load, edit and save; it takes no lock and tells no observer.
-        let _ = deadline;
+        // The lock sits beside the file the save replaces: the canonical folder joined with the file's own name.
+        // The name is not followed, because the save replaces a link at `path` with a plain file, and a lock that
+        // followed the link would move after the first save.
+        let folder = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let unsaved = |what: &str, e: std::io::Error| {
+            NotEdited::Unsaved(Error::Config(format!(
+                "Cannot {what} '{}': {e}",
+                folder.display()
+            )))
+        };
+        std::fs::create_dir_all(&folder).map_err(|e| unsaved("create", e))?;
+        let canonical = folder.canonicalize().map_err(|e| unsaved("resolve", e))?;
+        let name = path
+            .file_name()
+            .unwrap_or(std::ffi::OsStr::new("skills.json"));
+        let sidecar = lock::lock_path(&canonical.join(name));
+        let _held =
+            lock::lock_file_blocking_saying(&sidecar, "the skill registry", deadline, |held| {
+                crate::config_persistence::say_waiting(path, held);
+            })
+            .map_err(NotEdited::Locked)?;
+        #[cfg(test)]
+        reached(Point::AfterLock);
         let mut registry = Self::load(path).map_err(NotEdited::Unreadable)?;
         match edit(&mut registry) {
             Edit::Save(value) => {
+                #[cfg(test)]
+                reached(Point::BeforeSave);
                 registry.save(path).map_err(NotEdited::Unsaved)?;
                 Ok(value)
             }
@@ -272,7 +300,6 @@ pub(crate) fn observe(observer: Option<Box<dyn FnMut(Point)>>) {
 
 /// Tell this thread's observer, if one is installed, that the hold reached `point`.
 #[cfg(test)]
-#[allow(dead_code, reason = "red-stage stand-in: the locked writer calls it")]
 fn reached(point: Point) {
     // Taken out while it runs, so an observer that calls edit_locked itself does not borrow the slot twice.
     let taken = OBSERVER.with(|slot| slot.borrow_mut().take());
