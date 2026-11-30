@@ -328,6 +328,148 @@ fn w13_a_the_owner_surface_hashes_to_the_pin() {
     );
 }
 
+/// Hashes two snippets and checks they hash `alike` or not; on a miss both
+/// normalised forms are printed.
+fn check_pair(label: &str, first: &str, second: &str, alike: bool) {
+    let (one, two) = (normalised_surface(first), normalised_surface(second));
+    let same = surface_hash(&one) == surface_hash(&two);
+    assert!(
+        same == alike,
+        "{label}: expected {} hashes\n one: {one}\n two: {two}",
+        if alike { "equal" } else { "different" }
+    );
+}
+
+/// Paired fixtures, the D cases: each pair differs by one surface form, and
+/// the hashes must differ.
+#[test]
+fn w13_a_pairs_that_must_hash_apart() {
+    let apart = |label: &str, first: &str, second: &str| check_pair(label, first, second, false);
+    apart(
+        "D7 an added trailing comma is a token",
+        "fn add(x: u8, y: u8) {}",
+        "fn add(x: u8, y: u8,) {}",
+    );
+    apart(
+        "D1 a one-element tuple is not a paren",
+        "fn pick() -> (i32,) { todo!() }",
+        "fn pick() -> (i32) { todo!() }",
+    );
+    apart(
+        "D2 mut keeps its own token",
+        "fn take(mut buf: String) {}",
+        "fn take(mutbuf: String) {}",
+    );
+    apart(
+        "D5 a const block",
+        "struct Grid([u8; { WIDTH }]);",
+        "struct Grid([u8; { WIDTH * 2 }]);",
+    );
+    apart(
+        "D4 a token inside macro_rules",
+        "macro_rules! twice { ($e:expr) => { $e * 2 }; }",
+        "macro_rules! twice { ($e:expr) => { $e * 3 }; }",
+    );
+    apart(
+        "D4 a token inside thread_local",
+        "thread_local! { static COUNT: u32 = 0; }",
+        "thread_local! { static COUNT: u32 = 9; }",
+    );
+    apart(
+        "D6 an attribute on a fn",
+        "#[must_use] fn a() -> u8 { 0 }",
+        "#[must_use = \"keep\"] fn a() -> u8 { 0 }",
+    );
+    apart(
+        "D6 an attribute on an impl",
+        "#[allow(unused)] impl Pump {}",
+        "#[allow(clippy::all)] impl Pump {}",
+    );
+    apart(
+        "D6 an attribute on a field",
+        "struct Tank { #[allow(unused)] level: u16 }",
+        "struct Tank { #[allow(dead_code)] level: u16 }",
+    );
+    apart(
+        "D6 the second of two attributes",
+        "#[inline] #[cold] fn b() {}",
+        "#[inline] #[track_caller] fn b() {}",
+    );
+    let base = "struct Kept;";
+    for gate in [
+        "cfg(feature = \"test\")",
+        "cfg(all(test, unix))",
+        "cfg_attr(test, inline)",
+        "cfg(any(test, unix))",
+        "cfg(not(test))",
+    ] {
+        for shown in ["pub(crate) ", ""] {
+            let grown = format!("{base}\n#[{gate}] {shown}mod extra {{ fn helper() {{}} }}");
+            apart(
+                &format!("D3 a {shown}module under {gate} stays"),
+                base,
+                &grown,
+            );
+        }
+    }
+}
+
+/// Paired fixtures, the E cases: each pair differs only by what the
+/// normaliser ignores, and the hashes must be equal.
+#[test]
+fn w13_a_pairs_that_must_hash_alike() {
+    let alike = |label: &str, first: &str, second: &str| check_pair(label, first, second, true);
+    alike(
+        "E4 relaid out, no token changed",
+        "fn mix(left: u8) -> u8 { left }",
+        "fn mix (\n left : u8 ) -> u8 {left}",
+    );
+    alike(
+        "E1 line and block comments",
+        "struct Plain;",
+        "// above\nstruct Plain; /* after */",
+    );
+    alike(
+        "E2 an item's doc reworded",
+        "/// old words\nstruct Noted;",
+        "/// new words\nstruct Noted;",
+    );
+    alike(
+        "E2 a field's doc reworded",
+        "struct Box2 { /// width\n w: u8 }",
+        "struct Box2 { /// how wide\n w: u8 }",
+    );
+    alike(
+        "E2 the file's own doc reworded",
+        "//! first\nstruct Top;",
+        "//! second\nstruct Top;",
+    );
+    alike(
+        "E3 a free fn body",
+        "fn count() -> u8 { 1 }",
+        "fn count() -> u8 { 2 + 2 }",
+    );
+    alike(
+        "E3 a method body",
+        "impl Gauge { fn read(&self) -> u8 { 1 } }",
+        "impl Gauge { fn read(&self) -> u8 { 7 } }",
+    );
+    alike(
+        "E3 a trait default body",
+        "trait Bell { fn ring(&self) { let _ = 1; } }",
+        "trait Bell { fn ring(&self) {} }",
+    );
+    let base = "struct Kept;";
+    for shown in ["", "pub(crate) "] {
+        let grown = format!("{base}\n#[cfg(test)] {shown}mod checks {{ fn probe() {{}} }}");
+        alike(
+            &format!("E5 a {shown}module under exactly cfg(test) leaves"),
+            base,
+            &grown,
+        );
+    }
+}
+
 /// W13 (b): the owner file declares no child module but its tests, and
 /// includes no file: a child module could read the private field.
 #[test]
