@@ -22,7 +22,7 @@ use crate::cost_accounting::registry::CostRegistry;
 fn a_cost_save_stamps_saved_at_with_its_own_reading() {
     const T: u64 = 1_800_000_000;
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let enforcer = BudgetEnforcer::new(cfg.clone(), Arc::new(CostRegistry::new(&cfg)));

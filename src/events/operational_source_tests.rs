@@ -297,7 +297,7 @@ async fn a_spent_budget_becomes_threshold_and_exhaustion_events() {
     let dir = tempfile::tempdir().expect("dir");
     let (hub, _) = hub(dir.path(), Vec::new());
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.per_key.insert("dev".into(), 1.0);

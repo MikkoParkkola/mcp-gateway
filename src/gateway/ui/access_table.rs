@@ -563,6 +563,14 @@ pub(super) static ROWS: &[Row] = &[
         &[(Page::Costs, Tab::Status)],
         true,
     ),
+    #[cfg(feature = "cost-governance")]
+    row(
+        routes::UI_COSTS_SETTINGS,
+        Get,
+        Admin(AdminShape::Unauthorized),
+        &[(Page::Costs, Tab::Settings)],
+        true,
+    ),
     row(
         routes::UI_CONTROL_PLANE,
         Get,

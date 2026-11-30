@@ -6,10 +6,12 @@
 //! entry the same way.
 
 use chrono::{DateTime, FixedOffset};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::answer::{Effect, Joined, Searched};
 use super::reader::{Line, Which};
+use crate::control_plane::UiDecisionRecord;
 use crate::gateway::authz::BackendGrant;
 use crate::security::decision_record::{Decision, read};
 use std::cell::{OnceCell, RefCell};
@@ -224,10 +226,14 @@ pub(super) fn kind_of(line: &Line) -> Option<Kind> {
 }
 
 fn feed_outcome(entry: &Value) -> Option<FeedOutcome> {
-    match str_field(entry, "outcome")? {
+    let word = str_field(entry, "outcome")?;
+    // The counters' rule: a rule's refusal is blocked; an invalid call fails.
+    if crate::security::audit::AuditOutcome::is_blocked_label(word) {
+        return Some(FeedOutcome::Blocked);
+    }
+    match word {
         "ok" => Some(FeedOutcome::Ok),
-        "tool_error" | "error" => Some(FeedOutcome::Failed),
-        "denied" | "invalid" => Some(FeedOutcome::Blocked),
+        "tool_error" | "error" | "invalid" => Some(FeedOutcome::Failed),
         _ => None,
     }
 }
@@ -250,6 +256,19 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
             row.insert((*key).to_string(), v.clone());
         }
     }
+}
+
+/// A governance record's outcome: "declined" when its `ui_decision` body is a
+/// decline, "change" for every other record. A decline (`is_decline`) has its
+/// decision word absent or "decline", no grant rows and no expiry.
+/// Nothing of the body is shown. A body that does not read stays "change";
+/// the store names it where it reads the log.
+fn config_outcome(entry: &Value) -> &'static str {
+    let declined = entry
+        .get("ui_decision")
+        .and_then(|body| UiDecisionRecord::deserialize(body).ok())
+        .is_some_and(|record| record.is_decline());
+    if declined { "declined" } else { "change" }
 }
 
 /// The row for `line`, or `None` for a kind Activity does not list.
@@ -323,7 +342,7 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
         }
         Kind::Config => {
             copy(&mut row, e, &["action", "actor_id", "target_id"]);
-            row.insert("outcome".into(), "change".into());
+            row.insert("outcome".into(), config_outcome(e).into());
         }
         Kind::AdminAction => {
             // A capability editor's record also says what changed; the file

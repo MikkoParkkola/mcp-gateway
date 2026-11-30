@@ -234,7 +234,10 @@ pub(crate) async fn read_identity_grants_file_with_bytes(
         ));
     }
 
-    Ok((file, content.into_bytes()))
+    Ok((
+        file,
+        crate::config_reload::revision::RawBytes::from(content.into_bytes()),
+    ))
 }
 
 /// Replace the identity-grants file at `path` atomically.

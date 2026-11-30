@@ -104,8 +104,15 @@ impl Default for EventsSourcesConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EventsConfig {
-    /// Master switch.
-    pub enabled: bool,
+    /// Master switch: `Some` as spelled, `Some(false)` when nothing configures
+    /// events, `None` (on) when the loader found a store or sources and no
+    /// spelled switch ([`Self::is_enabled`], `config::presence::decide`).
+    #[serde(
+        default = "crate::config::presence::switched_off",
+        deserialize_with = "crate::config::presence::null_is_off",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enabled: Option<bool>,
     /// Store root; `~` is expanded at startup.
     pub store_dir: String,
     /// TTL granted when the client suggests none.
@@ -183,7 +190,7 @@ pub struct EventsConfig {
 impl Default for EventsConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: crate::config::presence::switched_off(),
             store_dir: "~/.mcp-gateway/events".to_string(),
             default_ttl: Duration::from_secs(3600),
             min_ttl: Duration::from_secs(60),
@@ -220,6 +227,13 @@ impl Default for EventsConfig {
 }
 
 impl EventsConfig {
+    /// Whether events run: an explicit switch wins, else the configuration's
+    /// presence decides, settled by the loader: an unset switch is on (surface-4.0 AUTO).
+    #[must_use]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+
     /// Nonzero caps, an ordered TTL range and parseable CIDRs.
     ///
     /// # Errors
@@ -323,7 +337,7 @@ mod tests {
     #[test]
     fn defaults_validate_and_are_off() {
         let config = EventsConfig::default();
-        assert!(!config.enabled);
+        assert!(!config.is_enabled());
         config.validate().expect("defaults validate");
     }
 

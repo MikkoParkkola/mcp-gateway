@@ -270,7 +270,7 @@ async fn registered_gateway_events_opener_refuses_a_plain_tempdir() {
     let path = dir.path().join("events");
     let data = crate::test_dir_keep::kept_tempdir();
     let mut config = Config::default();
-    config.events.enabled = true;
+    config.events.enabled = Some(true);
     config.events.store_dir = path.display().to_string();
     let gateway = Gateway::new(config.clone())
         .await

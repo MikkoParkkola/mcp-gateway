@@ -87,7 +87,7 @@ pub(super) const ALLOWED: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/oauth/client/refresh_flight.rs",
-        "refresh_stored",
+        "refresh_stored_with",
         "warn!: Refresh state unreadable; retiring the stored token",
         "the cause precedes the retirement that runs under the guard; the lossy writer never waits",
     ),
@@ -138,6 +138,12 @@ pub(super) const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "connect_as",
         "info!: OAuth required - initiating authorization flow",
         "the line precedes the login that runs under the client mutex; the lossy writer never waits",
+    ),
+    (
+        "src/transport/http/startup.rs",
+        "connect_as",
+        "debug!: OAuth required; this start begins no login",
+        "the non-interactive twin of the line above, under the same client mutex; the lossy writer never waits",
     ),
     (
         "src/transport/http/transport_impl.rs",

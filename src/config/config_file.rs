@@ -91,11 +91,21 @@ impl super::Config {
     /// bytes the strict checks ran on, from one read, for a caller that edits
     /// that text and must not edit any other.
     pub(crate) fn load_literal_with_text(path: &Path) -> Result<(Self, String)> {
+        Self::literal_with_text(path, super::Tolerance::Warn)
+    }
+
+    /// As [`Self::load_literal_with_text`], refusing a config whose env file
+    /// does not read, for a write or the base a write starts from.
+    pub(crate) fn load_literal_with_text_checked(path: &Path) -> Result<(Self, String)> {
+        Self::literal_with_text(path, super::Tolerance::Fail)
+    }
+
+    fn literal_with_text(path: &Path, tolerance: super::Tolerance) -> Result<(Self, String)> {
         let file = ConfigFile::read(path.to_path_buf())?;
         let evaluated = Self::evaluate(
             Some(&file),
             &super::SystemHome,
-            super::Tolerance::Warn,
+            tolerance,
             super::Expansion::Literal,
         )?;
         Ok((evaluated.config, file.text))
@@ -149,9 +159,35 @@ impl super::Config {
             path: PathBuf::from("gateway.yaml"),
             text: text.to_owned(),
         };
-        figment::Figment::from(file)
-            .extract()
-            .map_err(super::load_error::from_figment)
+        let tree = figment::Figment::from(file);
+        let mut config: Self = tree.extract().map_err(super::load_error::from_figment)?;
+        // Switches as a literal load decides them, so the splice proof's two
+        // sides agree: a spelled bool from the file, presence from the tree a
+        // resolving load of this text would read.
+        let presence = Self::merged_tree(Some(text))?;
+        super::presence::decide(&mut config, &tree, &presence);
+        Ok(config)
+    }
+
+    /// The tree a resolving load of `text` would read: the text (or no file)
+    /// merged with the process's `MCP_GATEWAY_*` variables and the env files
+    /// the loader chooses: the presence tree of a load that takes its values
+    /// from the file alone. An env-file list that does not read is the error
+    /// a load of the same text gives, so no write decides on half a tree.
+    pub(crate) fn merged_tree(text: Option<&str>) -> Result<figment::Figment> {
+        let file = text.map(|text| ConfigFile {
+            path: PathBuf::from("gateway.yaml"),
+            text: text.to_owned(),
+        });
+        // The env files the loader would choose, applied in order; one that
+        // does not read is the error, so no write decides on half the tree.
+        let chosen = Self::chosen_env_files(file.as_ref())?;
+        let overlay = Self {
+            env_files: chosen.env_files,
+            ..Self::default()
+        }
+        .overlay_with(super::Tolerance::Fail)?;
+        Ok(Self::figment(file.as_ref(), &overlay))
     }
 }
 

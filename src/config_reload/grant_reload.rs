@@ -197,7 +197,7 @@ impl ReloadContext {
         if outgoing == incoming_rows {
             // The rows are the same but the file may not be: the revision
             // names the bytes, so a comment-only edit is a new revision.
-            self.live_config.set_grants(Some(&bytes));
+            self.live_config.set_grants(Some(bytes.as_ref()));
             // Still recorded: an identical-content `--replace` has an entry.
             let clause = audit_clause(sink.auditor.as_deref(), prepared);
             return Some(Ok(format!("identity grants unchanged{clause}")));
@@ -211,7 +211,7 @@ impl ReloadContext {
             incoming,
             sink.rule_key.as_ref(),
         );
-        self.live_config.set_grants(Some(&bytes));
+        self.live_config.set_grants(Some(bytes.as_ref()));
         drop(bytes);
 
         // Three distinct outcomes, and they must not share a counter:

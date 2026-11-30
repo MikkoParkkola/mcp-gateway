@@ -9,7 +9,7 @@ use super::{Bounds, ConfigHistory, Event, HistoryHook, Outcome, Snapshot, Source
 use crate::backend::BackendRegistry;
 use crate::config::{Config, FailsafeConfig};
 use crate::config_reload::reload_context::replace::{Expected, Replace, Replaced, StatusChange};
-use crate::config_reload::revision::{ConsumedInput, ConsumedSource, RawInputs};
+use crate::config_reload::revision::{ConsumedInput, ConsumedSource, RawBytes, RawInputs};
 use crate::config_reload::{LiveConfig, ReloadContext};
 use crate::gateway::record_principal::test_record_key;
 use crate::gateway::test_helpers::write_owner_only;
@@ -214,19 +214,19 @@ pub(super) fn history_file_bytes(dir: &Path) -> Vec<u8> {
     out
 }
 
-fn with_marker(consumed: Vec<ConsumedInput<Vec<u8>>>) -> RawInputs {
+fn with_marker(consumed: Vec<ConsumedInput<RawBytes>>) -> RawInputs {
     RawInputs {
-        gateway_yaml: b"marker: GWMARK-7f3a\n".to_vec(),
+        gateway_yaml: b"marker: GWMARK-7f3a\n".to_vec().into(),
         consumed,
         ..RawInputs::default()
     }
 }
 
-fn token(value: &[u8]) -> Vec<ConsumedInput<Vec<u8>>> {
+fn token(value: &[u8]) -> Vec<ConsumedInput<RawBytes>> {
     vec![ConsumedInput {
         source: ConsumedSource::EnvVar,
         name: "TOKEN".into(),
-        value: value.to_vec(),
+        value: value.to_vec().into(),
     }]
 }
 

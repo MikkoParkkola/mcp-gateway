@@ -162,6 +162,9 @@ pub(crate) enum BusyReason {
     Locked,
     /// A restart is being prepared.
     Restart,
+    /// Another holder kept the secret vault's lock past the wait; nothing
+    /// was written.
+    Vault,
 }
 
 /// Why `ui_diff` gave no preview, or `ui_save` wrote nothing.
@@ -281,6 +284,13 @@ pub(super) fn changes_for(
     edit: &PreviewEdit,
     text: &str,
 ) -> Result<Vec<(FieldPath, Change)>, UiRefused> {
+    let doc = parsed(text)?;
+    resolve(edit, &doc)
+}
+
+/// gateway.yaml's text as a document, an empty file being the empty root: the
+/// one parse the diff, the save and the Costs Settings read share.
+fn parsed(text: &str) -> Result<Value, UiRefused> {
     let doc = match crate::yaml::from_str::<Value>(text) {
         Ok(Value::Null) => Value::Mapping(crate::yaml::Mapping::new()),
         Ok(doc) => doc,
@@ -290,7 +300,7 @@ pub(super) fn changes_for(
             )));
         }
     };
-    resolve(edit, &doc)
+    Ok(doc)
 }
 
 /// Each entry as the editor's change at its path, the path's parameters
@@ -416,6 +426,15 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
             | UnreadConfig::NotTheConfig(why),
         ) => Err(UiRefused::Preview(PreviewRefused::Unread(why))),
     }
+}
+
+/// gateway.yaml as written, through the read the diff uses (an empty file is
+/// the empty root): for a page that shows what the file says, refused as the
+/// diff refuses.
+#[cfg(all(feature = "webui", feature = "cost-governance"))]
+pub(crate) fn written_document(ctx: &ReloadContext) -> Result<Value, UiRefused> {
+    let (_, text) = read(ctx)?;
+    parsed(&text)
 }
 
 /// The writer's own check before any write, on stand-ins for the slots.
