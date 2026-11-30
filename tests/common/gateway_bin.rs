@@ -469,9 +469,20 @@ fn wait_blocking(child: &mut tokio::process::Child, bound: std::time::Duration) 
 /// hands back its output. Given bytes are piped to stdin and the pipe closed;
 /// with none, stdin is closed from the start. Not for `serve`, which runs on.
 pub fn run_cli(args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> std::process::Output {
-    use std::io::Write as _;
     let home = tempfile::tempdir().expect("isolated home for the command");
-    let mut cmd = command(home.path(), Inherit::Nothing);
+    run_cli_in(home.path(), args, env, stdin)
+}
+
+/// `run_cli` with the home given, so the caller can look afterwards at what
+/// the command wrote there, or that it wrote nothing.
+pub fn run_cli_in(
+    home: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    stdin: Option<&[u8]>,
+) -> std::process::Output {
+    use std::io::Write as _;
+    let mut cmd = command(home, Inherit::Nothing);
     cmd.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
@@ -479,7 +490,7 @@ pub fn run_cli(args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> std
     });
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    cmd.env("MCP_GATEWAY_CONFIG_DIR", home.path());
+    cmd.env("MCP_GATEWAY_CONFIG_DIR", home);
     for (name, value) in env {
         cmd.env(name, value);
     }

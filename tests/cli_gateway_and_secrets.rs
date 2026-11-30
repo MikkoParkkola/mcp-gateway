@@ -9,63 +9,13 @@
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
+#[path = "common/stand_in.rs"]
+mod stand_in;
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::JoinHandle;
 
-/// A loopback listener that only counts the connections it accepts; each is
-/// dropped at once, so the client fails fast after reaching it.
-struct Counting {
-    url: String,
-    addr: SocketAddr,
-    hits: Arc<AtomicUsize>,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Counting {
-    fn start() -> Self {
-        let socket = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
-        let addr = socket.local_addr().expect("local address");
-        let hits = Arc::new(AtomicUsize::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (counter, stopping) = (Arc::clone(&hits), Arc::clone(&stop));
-        let thread = std::thread::spawn(move || {
-            while let Ok((conn, _)) = socket.accept() {
-                if stopping.load(Ordering::SeqCst) {
-                    break;
-                }
-                counter.fetch_add(1, Ordering::SeqCst);
-                drop(conn);
-            }
-        });
-        Self {
-            url: format!("http://{addr}"),
-            addr,
-            hits,
-            stop,
-            thread: Some(thread),
-        }
-    }
-
-    fn port(&self) -> u16 {
-        self.addr.port()
-    }
-
-    /// Stops the listener and returns how many connections it took.
-    fn finish(mut self) -> usize {
-        self.stop.store(true, Ordering::SeqCst);
-        let _wake = TcpStream::connect(self.addr);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-        self.hits.load(Ordering::SeqCst)
-    }
-}
+use stand_in::StandIn;
 
 /// A gateway config whose server address is `port` on loopback.
 fn config_pointing_at(dir: &Path, port: u16) -> PathBuf {
@@ -108,11 +58,12 @@ fn stdout(out: &Output) -> String {
 #[test]
 fn the_flag_beats_the_environment() {
     for (command, stdin) in ALL {
-        let (flag, env) = (Counting::start(), Counting::start());
+        let (flag, env) = (StandIn::hanging_up(), StandIn::hanging_up());
         let mut args = command.to_vec();
-        args.extend(["--gateway", flag.url.as_str()]);
-        let out = invoke(&args, Some(env.url.as_str()), stdin);
-        let (flag_hits, env_hits) = (flag.finish(), env.finish());
+        let flag_url = flag.url();
+        args.extend(["--gateway", flag_url.as_str()]);
+        let out = invoke(&args, Some(env.url().as_str()), stdin);
+        let (flag_hits, env_hits) = (flag.finish().connections, env.finish().connections);
         assert!(
             flag_hits >= 1,
             "{command:?}: the flag's listener saw nothing: {}",
@@ -128,13 +79,13 @@ fn the_flag_beats_the_environment() {
 #[test]
 fn the_environment_beats_the_default() {
     for (command, stdin) in ALL {
-        let (env, default) = (Counting::start(), Counting::start());
+        let (env, default) = (StandIn::hanging_up(), StandIn::hanging_up());
         let dir = tempfile::tempdir().expect("config dir");
         let config = config_pointing_at(dir.path(), default.port());
         let mut args = command.to_vec();
         args.extend(["--config", config.to_str().expect("utf-8 path")]);
-        let out = invoke(&args, Some(env.url.as_str()), stdin);
-        let (env_hits, default_hits) = (env.finish(), default.finish());
+        let out = invoke(&args, Some(env.url().as_str()), stdin);
+        let (env_hits, default_hits) = (env.finish().connections, default.finish().connections);
         assert!(
             env_hits >= 1,
             "{command:?}: the variable's listener saw nothing: {}",
@@ -153,14 +104,14 @@ fn the_environment_beats_the_default() {
 #[test]
 fn without_flag_or_variable_the_config_address_is_used() {
     for (command, stdin) in ALL {
-        let default = Counting::start();
+        let default = StandIn::hanging_up();
         let dir = tempfile::tempdir().expect("config dir");
         let config = config_pointing_at(dir.path(), default.port());
         let mut args = command.to_vec();
         args.extend(["--config", config.to_str().expect("utf-8 path")]);
         let out = invoke(&args, None, stdin);
         assert!(
-            default.finish() >= 1,
+            default.finish().connections >= 1,
             "{command:?}: the config's address saw nothing: {}",
             stderr(&out)
         );
