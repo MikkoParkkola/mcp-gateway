@@ -324,12 +324,15 @@ class DeadlineScanCost(unittest.TestCase):
 
     def test_d29_only_a_deadline_shaped_call_walks_back_to_its_receiver(self):
         text = _large_file(2_000)
-        seen = []
-        real = deadline._receiver_start
+        seen, counted = [], []
+        real, real_line = deadline._receiver_start, deadline._line
         deadline._receiver_start = lambda code, at: seen.append(at) or real(code, at)
+        # A line number by counting newlines from the file's start: only for the one site's own statements.
+        deadline._line = lambda code, at: counted.append(at) or real_line(code, at)
         try:
             found = [f for f in guard.scan_text(PATH, text, {}) if f.rule == RULE]
         finally:
-            deadline._receiver_start = real
+            deadline._receiver_start, deadline._line = real, real_line
         self.assertEqual(len(found), 1, found)
         self.assertEqual(len(seen), 1, f"{len(seen)} receiver walks for one deadline-shaped call")
+        self.assertLess(len(counted), 10, f"{len(counted)} newline counts from the file's start for one site")
