@@ -40,21 +40,23 @@ async fn call_whos(fx: &Fx) -> Vec<Value> {
     reaching_whos(fx, ADMIN).await
 }
 
-/// The `who` of every record `call` wrote, which must be one at least; the
-/// count starts before `call` runs, since a future does nothing until awaited.
+/// The `who` of every record `call` wrote; the call's own invocation record
+/// (the one naming its `route`) must be among them. The count starts before
+/// `call` runs, since a future does nothing until awaited.
 async fn call_whos_as(fx: &Fx, call: impl std::future::Future) -> Vec<Value> {
     let before = records(fx).len();
     let _ = call.await;
-    let whos: Vec<Value> = records(fx)
-        .into_iter()
-        .skip(before)
-        .filter_map(|record| record.get("who").cloned())
-        .collect();
+    let written: Vec<Value> = records(fx).into_iter().skip(before).collect();
     assert!(
-        !whos.is_empty(),
-        "premise: the call wrote a record with a who"
+        written
+            .iter()
+            .any(|record| record.get("route").is_some() && record.get("who").is_some()),
+        "premise: the call wrote its invocation record with a who: {written:?}"
     );
-    whos
+    written
+        .into_iter()
+        .filter_map(|record| record.get("who").cloned())
+        .collect()
 }
 
 /// K5 `name` (MIK-9255.IDENT.4): a kept key renamed by reload is recorded
@@ -451,25 +453,39 @@ async fn w3b_the_flag_is_the_calls_own_match() {
         .await;
         parked.expect("premise: the call reached the backend");
         reload(&fx, dir.path(), dropped).await;
+        assert!(
+            !records(&fx)
+                .into_iter()
+                .skip(first_record)
+                .any(|record| record.get("route").is_some()),
+            "premise: no invocation record exists while the call is parked"
+        );
         gate.notify_one();
     };
     let _ = tokio::join!(
         post_mcp(&fx, ADMIN, invoke("slow"), None),
         leak_then_release
     );
-    let whos: Vec<Value> = records(&fx)
+    let invocations: Vec<Value> = records(&fx)
         .into_iter()
         .skip(first_record)
-        .filter_map(|record| record.get("who").cloned())
+        .filter(|record| record.get("route").is_some())
         .collect();
     assert!(
-        !whos.is_empty(),
-        "premise: the parked call wrote a record with a who"
+        !invocations.is_empty(),
+        "premise: the released call wrote its invocation record"
     );
-    for who in whos {
+    for record in invocations {
         assert_eq!(
-            who["previous_secret"], true,
-            "the parked call lost its own match: {who}"
+            record["who"]["previous_secret"], true,
+            "the parked call lost its own match: {record}"
         );
     }
+    let reached = sent(&fx);
+    let _ = post_mcp(&fx, ADMIN, invoke("read"), None).await;
+    assert_eq!(
+        sent(&fx),
+        reached,
+        "premise: the leaked rotation dropped the old secret, yet a new call on it reached the backend"
+    );
 }
