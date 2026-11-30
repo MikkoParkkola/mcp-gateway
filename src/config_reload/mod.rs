@@ -200,6 +200,9 @@ mod replica_restart_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
+mod presence_diff_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 mod restart_required_tests;
 
 #[cfg(tp3)]
@@ -325,6 +328,9 @@ pub(crate) use first_key::ReplaceReload;
 pub(crate) use first_key::StatusChange;
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use reload_context::replace::order as write_order;
+// The Activity rows append a save's intent through the real sink.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use reload_context::replace::{Audit, Intent};
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::{
     AuditPosture, BackendOp, Expected, FileRevision, GatewayAuth, IntentKind, NO_AUDIT_LOG,
@@ -337,6 +343,9 @@ pub(crate) use reload_context::replace::{
 pub(crate) use reload_context::replace::ui_diff::{
     BusyReason, Patch, PatchStep, PreviewRefused, Shown, UiPreview, UiRefused, path_text, ui_diff,
 };
+// The Costs Settings read is mounted only with cost governance.
+#[cfg(all(feature = "webui", feature = "cost-governance"))]
+pub(crate) use reload_context::replace::ui_diff::written_document;
 #[cfg(feature = "webui")]
 pub(crate) use reload_context::replace::ui_save::{
     SaveEdit, SaveOutcome, SaveValue, SecretTarget, UiSaved, ui_save,

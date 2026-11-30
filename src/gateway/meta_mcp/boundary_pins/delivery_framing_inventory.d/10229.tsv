@@ -1,0 +1,3 @@
+# file	fn	needle	count (generated; see delivery_framing.rs)
+src/gateway/router/handlers.rs	meta_mcp_dispatch	error_response_preserving_status	1
+src/gateway/router/judged_answer.rs	commit_before_early_answer	error_response_preserving_status	1

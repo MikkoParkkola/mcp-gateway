@@ -627,7 +627,7 @@ fn reload_refused(class: RefusalClass) -> Response {
     }
 }
 
-fn answer(refusal: UiRefused, asked: Asked) -> Response {
+pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
     let retryable = retryable(&refusal);
     let class = save_class(&refusal, asked);
     let error = |status, code, text| structured_error(status, code, text).into_response();
@@ -695,6 +695,7 @@ fn answer(refusal: UiRefused, asked: Asked) -> Response {
             match reason {
                 BusyReason::Locked => "the config is being written; retry",
                 BusyReason::Restart => RESTART_BUSY,
+                BusyReason::Vault => "the secret store is busy; retry",
             },
         )
         .into_response(),
@@ -740,6 +741,11 @@ fn secret_target(
     match opened {
         Ok((store, Ok(vault))) => Ok(SecretTarget { vault, store }),
         Ok((_, Err(_))) | Err(Unopened::Failed) => {
+            // Its own cause word beside the shared 500, never the opener's text.
+            tracing::warn!(
+                variant = "vault_open",
+                "settings save: the secret vault could not be opened"
+            );
             Err(
                 structured_error(StatusCode::INTERNAL_SERVER_ERROR, "failed", FAILED)
                     .into_response(),
@@ -770,6 +776,10 @@ mod answer_tests;
 #[path = "settings_cli_tests.rs"]
 mod cli_tests;
 #[cfg(tp3)]
+#[cfg(all(test, feature = "cost-governance"))]
+#[path = "costs_settings_route_tests.rs"]
+mod costs_read_tests;
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "settings_floor_tests.rs"]
 mod floor_tests;
@@ -777,6 +787,10 @@ mod floor_tests;
 #[cfg(test)]
 #[path = "settings_log_check_tests.rs"]
 mod log_check_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "settings_presence_tests.rs"]
+mod presence_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "restart_advice_route_tests.rs"]
@@ -796,3 +810,7 @@ mod test_support;
 #[cfg(test)]
 #[path = "settings_unused_tests.rs"]
 mod unused_route_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "settings_vault_lock_tests.rs"]
+mod vault_lock_tests;

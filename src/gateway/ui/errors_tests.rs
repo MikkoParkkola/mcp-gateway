@@ -378,6 +378,7 @@ fn the_503_sites_match_the_survey() {
     assert_eq!(
         readers,
         vec![
+            ("costs_settings.rs".to_owned(), 1),
             ("settings.rs".to_owned(), 1),
             ("settings_unused.rs".to_owned(), 1)
         ],
