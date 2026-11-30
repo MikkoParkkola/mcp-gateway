@@ -792,7 +792,7 @@ async fn w3c_a_tasks_worker_carries_its_creators_old_secret_flag() {
     let entry = rotated
         .api_keys
         .iter_mut()
-        .find(|k| k.name == "key-a")
+        .find(|k| k.name == "principal-a")
         .expect("premise: the fixture holds key-a");
     let old = entry.key_sha256.replace(crate::config::api_key_digest_spec(
         b"w3c-key-a-rotated-secret-0123456789",
