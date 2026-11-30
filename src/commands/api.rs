@@ -82,17 +82,7 @@ pub async fn run_api_command(
                             .map_err(|e| e.to_string())?;
                         Ok(input)
                     },
-                    |request| async move {
-                        admin_call_url(
-                            request.method,
-                            request.url,
-                            &request.token,
-                            &request.tls,
-                            request.body.as_ref(),
-                            request.if_match.as_ref(),
-                        )
-                        .await
-                    },
+                    send_admin,
                 )
                 .await
             }
@@ -663,4 +653,18 @@ fn render_response(
         &[token],
         StdoutRule::RedactedJsonBody,
     )
+}
+
+/// The production send: one request on the shared admin transport. `api`
+/// and the typed config commands both send through it, so there is one path.
+pub(crate) async fn send_admin(request: ApiRequest) -> Result<AdminResponse, AdminCallError> {
+    admin_call_url(
+        request.method,
+        request.url,
+        &request.token,
+        &request.tls,
+        request.body.as_ref(),
+        request.if_match.as_ref(),
+    )
+    .await
 }
