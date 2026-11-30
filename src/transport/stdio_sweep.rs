@@ -654,7 +654,7 @@ pub(super) fn kill_one_member(
                 ProcState::Zombie => return Ok(()),
                 ProcState::Gone => return Err(lost(table, id)),
                 ProcState::Running | ProcState::Unknown if table.now() < until => {
-                    table.idle(PAUSE_FLOOR);
+                    break;
                 }
                 ProcState::Running | ProcState::Unknown => return Err(undo(table, id)),
             }
