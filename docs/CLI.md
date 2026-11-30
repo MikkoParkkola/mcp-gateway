@@ -125,6 +125,8 @@ Every command is in one class:
 | `audit lookup-email` | `JSON_DEFAULT` |
 | `audit show` | `JSON_DEFAULT` |
 | `audit verify` | `JSON_CAPABLE` |
+| `backends revive` | `JSON_DEFAULT` |
+| `backends update` | `JSON_DEFAULT` |
 | `cap discover` | `JSON_CAPABLE` |
 | `cap import` | `ACTION` |
 | `cap import-url` | `ACTION` |
@@ -136,6 +138,7 @@ Every command is in one class:
 | `cap test` | `JSON_CAPABLE` |
 | `cap validate` | `JSON_CAPABLE` |
 | `dashboard-link` | `JSON_CAPABLE` |
+| `discovery adopt` | `JSON_DEFAULT` |
 | `doctor` | `JSON_CAPABLE` |
 | `events dead-letters` | `JSON_DEFAULT` |
 | `get` | `JSON_CAPABLE` |
@@ -191,6 +194,8 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
 | `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `backends revive` | (none) | the gateway's answer, passed through |
+| `backends update` | (none) | the gateway's answer, passed through |
 | `cap discover` | `--format json` | the discovered servers |
 | `cap list` | `--json` | schema_version, directory, capabilities |
 | `cap registry-list` | `--json` | schema_version, capabilities |
@@ -198,6 +203,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `cap test` | `--json` | schema_version, capability, arguments, result |
 | `cap validate` | `--json` | schema_version, name, description, provider, auth, warnings |
 | `dashboard-link` | `--json` | schema_version, url |
+| `discovery adopt` | (none) | the gateway's answer, passed through |
 | `doctor` | `--format json` | the doctor report (`doctor.v1`) |
 | `events dead-letters` | (none) | the gateway's answer, passed through |
 | `get` | `--json` | schema_version, name, transport, description, enabled, command, url, env, headers |
