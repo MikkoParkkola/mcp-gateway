@@ -625,7 +625,7 @@ pub(super) fn kill_one_member(
     let running = match table.state(id) {
         ProcState::Gone => return Err(NotKilled::Identity),
         ProcState::Zombie => return Ok(()),
-        ProcState::Unknown => return Err(NotKilled::Failed),
+        ProcState::Unknown => return Err(NotKilled::Identity),
         ProcState::Running => true,
         ProcState::Stopped => false,
     };
