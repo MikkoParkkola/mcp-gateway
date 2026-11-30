@@ -810,3 +810,7 @@ mod test_support;
 #[cfg(test)]
 #[path = "settings_unused_tests.rs"]
 mod unused_route_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "settings_vault_lock_tests.rs"]
+mod vault_lock_tests;
