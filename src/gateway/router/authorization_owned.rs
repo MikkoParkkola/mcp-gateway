@@ -110,7 +110,12 @@ impl OwnedRouterAuthorizer {
             .filter(|fresh| fresh.admin_standing() >= client.admin_standing())
             .ok_or(KeyGone)?;
         Ok(Some(Self {
-            client: Some(fresh),
+            // The re-check re-reads standing, not which secret the request
+            // matched: the key table cannot know that, so the match stays.
+            client: Some(crate::gateway::auth::AuthenticatedClient {
+                previous_secret: client.previous_secret,
+                ..fresh
+            }),
             oauth_agent_identity: self.oauth_agent_identity.clone(),
             cert_identity: self.cert_identity.clone(),
             principal: self.principal.clone(),
