@@ -185,12 +185,14 @@ pub(super) async fn audited_call(
     crate::gateway::meta_mcp::sealed_hold::scoped(Box::pin(judged)).await
 }
 
-/// The credential `request` presented, as the delivery record names it.
+/// The credential `request` presented, as the delivery record names it, with
+/// the request's own previous-secret match.
 fn presented_credential(
     request: &axum::http::Request<axum::body::Body>,
 ) -> (
     crate::security::audit::CredentialKind,
     crate::gateway::record_principal::InternalPrincipal,
+    bool,
 ) {
     let client = request
         .extensions()
@@ -198,6 +200,7 @@ fn presented_credential(
     (
         crate::security::audit::CredentialKind::of(client),
         client.map(|c| c.principal.clone()).unwrap_or_default(),
+        client.is_some_and(|c| c.previous_secret),
     )
 }
 
@@ -208,7 +211,7 @@ async fn audited_call_judged(
 ) -> crate::gateway::outbound::OutboundReply {
     // MIK-8672: captured before the request moves on, so a refusal in any later stage still names the
     // presented credential; a local, not an Option, so the writer below cannot be reached without it.
-    let (credential_kind, principal) = presented_credential(&request);
+    let (credential_kind, principal, previous_secret) = presented_credential(&request);
     let mut call = None;
     let mut reads = DirectReads::default();
     let guard = super::super::helpers::read_guard(&state);
@@ -290,6 +293,7 @@ async fn audited_call_judged(
                 DeliveryCredential {
                     kind: credential_kind,
                     principal: principal.record_form(&state.record_key()),
+                    previous_secret,
                 },
                 read,
             )

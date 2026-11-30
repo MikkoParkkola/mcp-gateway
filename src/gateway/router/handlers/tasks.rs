@@ -686,6 +686,7 @@ impl crate::gateway::streaming::TaskFrames for TaskFrameSource {
                 caller: reader.name.clone(),
                 credential_kind: credential.kind,
                 principal: credential.principal,
+                previous_secret: credential.previous_secret,
                 session_id: self.session_id.clone().unwrap_or_default(),
                 subject: self.grant_subject.clone(),
             }),
@@ -702,6 +703,9 @@ struct FrameDelivery {
     credential_kind: CredentialKind,
     /// The reader's keyed record principal (MIK-8697 §16.11).
     principal: crate::gateway::record_principal::RecordPrincipal,
+    /// The reader's own previous-secret match, from the client this frame
+    /// was built for.
+    previous_secret: bool,
     session_id: String,
     subject: Option<crate::identity_grants::GrantSubject>,
 }
@@ -715,6 +719,7 @@ impl crate::gateway::streaming::TaskFrameDelivery for FrameDelivery {
             caller,
             credential_kind,
             principal,
+            previous_secret,
             session_id,
             subject,
         } = *self;
@@ -725,6 +730,7 @@ impl crate::gateway::streaming::TaskFrameDelivery for FrameDelivery {
             credential: DeliveryCredential {
                 kind: credential_kind,
                 principal,
+                previous_secret,
             },
         };
         state.meta_mcp.finish_task_frame(pending, sent, &who).await
