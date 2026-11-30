@@ -192,6 +192,8 @@ fn k13_the_commands_words() {
         "nothing written"
     );
 
+    // The lock file the busy half left (it is never deleted) gives way to a folder of its name.
+    std::fs::remove_file(folder.join(".skills.json.lock")).expect("the lock file goes");
     std::fs::create_dir(folder.join(".skills.json.lock")).expect("a folder where the sidecar goes");
     let Err(NotEdited::Locked(e)) = write::import_into(&path, skill("b"), NO_WAIT) else {
         panic!("cannot lock");
