@@ -1,0 +1,1 @@
+src/gateway/router/handlers/events.rs	caller	1	standard	borderline	caller	Builds the events caller of one request: admin standing from is_gateway_admin, the previous-secret flag from the client's own match; refuses nothing itself

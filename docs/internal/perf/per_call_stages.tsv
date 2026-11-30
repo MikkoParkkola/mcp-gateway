@@ -618,7 +618,8 @@ src/gateway/router/handlers/dispatch_tools_call/route_stage.rs	caller_context	ht
 src/gateway/router/handlers/dispatch_tools_call/route_stage.rs	scan_targets	http_invoke_tiny	the HTTP tools/call arm's request scan
 src/gateway/router/handlers/events.rs	answer	-	events/list, events/subscribe and events/unsubscribe only, not the tools/call path
 src/gateway/router/handlers/events.rs	api_key	-	events/* subscription credentials only, not the tools/call path
-src/gateway/router/handlers/events.rs	capture	http_invoke_tiny	captured at intake on every HTTP request, before the body is read
+src/gateway/router/handlers/events.rs	caller	-	built for an events/* request only; a tools/call never builds an events caller
+src/gateway/router/handlers/events.rs	capturehttp_invoke_tiny	captured at intake on every HTTP request, before the body is read
 src/gateway/router/handlers/events.rs	credential	-	events/* subscription credentials only, not the tools/call path
 src/gateway/router/handlers/events.rs	digests_for_test	-	test-only helper (cfg(test))
 src/gateway/router/handlers/events.rs	principal	-	events/* methods only, not the tools/call path
