@@ -74,7 +74,7 @@ pub(super) enum Gate {
 pub(super) fn by_pid_gate(sig: Sig, state: ProcState) -> Result<Gate, SignalError> {
     match (sig, state) {
         (Sig::Kill, ProcState::Stopped) | (Sig::Stop | Sig::Cont, _) => Ok(Gate::Send),
-        (Sig::Kill, ProcState::Zombie) => Ok(Gate::Done),
+        (Sig::Kill, ProcState::Zombie) => Ok(Gate::Send),
         (Sig::Kill, _) => Err(SignalError::NotStopped),
     }
 }
