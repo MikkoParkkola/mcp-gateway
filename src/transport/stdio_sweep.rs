@@ -683,7 +683,7 @@ fn undo(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
 fn lost(table: &mut dyn ProcessTable, id: Identity) -> NotKilled {
     match table.rescue(id) {
         Rescue::Resumed | Rescue::NothingToDo => NotKilled::Identity,
-        Rescue::Failed => NotKilled::Failed,
+        Rescue::Failed => NotKilled::Identity,
     }
 }
 
