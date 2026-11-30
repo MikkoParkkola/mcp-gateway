@@ -510,6 +510,7 @@ export const SCREENS = [
       {
         name: 'status',
         action: 'the data paint, as the series reads fill the sparklines',
+        trap: (page) => page.locator('#content'),
         async step(page) {
           await serveOverview(page);
           await overviewDrawn(page);
@@ -554,5 +555,6 @@ export const SCREENS = [
       },
     ],
     frames: [],
+    frames_deferred: 'operator cut U13: pixel comparison with the design frames moves to v4.0.1',
   },
 ];
