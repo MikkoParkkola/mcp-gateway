@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use syn::spanned::Spanned as _;
 
-use crate::test_source_text::{sanitize, test_only};
+use crate::test_source_text::{exactly_test, sanitize, test_only};
 
 const OWNER_FILE: &str = "src/wiped_bytes.rs";
 const OWNER_TYPES: [&str; 3] = ["WipedBytes", "WipedText", "RawBytes"];
@@ -150,18 +150,6 @@ fn other_files() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether `attrs` hold an attribute that is exactly `cfg(test)`: the path
-/// `cfg` with the single path `test` as its argument. `cfg(all(test, x))` and
-/// the rest are not, and their items stay in the pinned surface.
-fn exactly_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        attr.path().is_ident("cfg")
-            && attr
-                .parse_args::<syn::Path>()
-                .is_ok_and(|p| p.is_ident("test"))
-    })
-}
-
 fn drop_docs(attrs: &mut Vec<syn::Attribute>) {
     attrs.retain(|attr| !attr.path().is_ident("doc"));
 }
@@ -199,7 +187,7 @@ fn item_attrs_mut(item: &mut syn::Item) -> Option<&mut Vec<syn::Attribute>> {
 /// exactly `cfg(test)` goes, doc attributes go, every function body is
 /// emptied. Macros are opaque to the parser and are kept whole.
 fn strip_items(items: &mut Vec<syn::Item>) {
-    items.retain_mut(|item| item_attrs_mut(item).is_none_or(|attrs| !exactly_cfg_test(attrs)));
+    items.retain_mut(|item| item_attrs_mut(item).is_none_or(|attrs| !exactly_test(attrs)));
     for item in items.iter_mut() {
         if let Some(attrs) = item_attrs_mut(item) {
             drop_docs(attrs);
@@ -208,14 +196,14 @@ fn strip_items(items: &mut Vec<syn::Item>) {
             syn::Item::Fn(f) => f.block.stmts.clear(),
             syn::Item::Impl(i) => {
                 i.items
-                    .retain(|inner| !exactly_cfg_test(impl_item_attrs(inner)));
+                    .retain(|inner| !exactly_test(impl_item_attrs(inner)));
                 for inner in &mut i.items {
                     strip_impl_item(inner);
                 }
             }
             syn::Item::Trait(t) => {
                 t.items
-                    .retain(|inner| !exactly_cfg_test(trait_item_attrs(inner)));
+                    .retain(|inner| !exactly_test(trait_item_attrs(inner)));
                 for inner in &mut t.items {
                     if let syn::TraitItem::Fn(f) = inner {
                         drop_docs(&mut f.attrs);
