@@ -52,7 +52,12 @@ impl Home {
     /// A home whose `gateway.yaml` holds `seed`.
     pub fn seeded(seed: &str) -> Self {
         let dir = tempfile::tempdir().expect("a home folder");
-        std::fs::write(dir.path().join("gateway.yaml"), seed).expect("seed the config");
+        // Owner-only, as the gateway refuses to load a config others can read.
+        mcp_gateway::gateway::test_helpers::write_owner_only(
+            &dir.path().join("gateway.yaml"),
+            seed.to_owned(),
+        )
+        .expect("seed the config");
         Self {
             dir,
             seed: Some(seed.to_owned()),
