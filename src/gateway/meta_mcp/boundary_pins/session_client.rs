@@ -156,8 +156,9 @@ struct Session {
     mentions: Vec<Mention>,
     /// (file, fn) of each production call to `dashboard_client`.
     callers: Vec<(String, String)>,
-    /// The non-doc attributes of `CredentialKind` and its variants, as
-    /// (file, variant or "", attribute text).
+    /// The non-doc attributes of `CredentialKind`, of every enum with a
+    /// `DashboardSession` variant, and of their variants, as (file, enum or
+    /// enum::variant, attribute text).
     kind_attrs: Vec<(String, String, String)>,
 }
 
@@ -193,18 +194,18 @@ impl Sink for Session {
 
     fn item(&mut self, at: &Place, item: &syn::Item) {
         let syn::Item::Enum(kind) = item else { return };
-        if kind.ident != "CredentialKind" {
+        // `CredentialKind`, and every enum with a session variant: one that
+        // maps to the kind (`LiveBinding::kind`) adds a text form for it too.
+        let session_variant = kind.variants.iter().any(|v| v.ident == "DashboardSession");
+        if kind.ident != "CredentialKind" && !session_variant {
             return;
         }
-        let variants = kind
-            .variants
-            .iter()
-            .flat_map(|v| v.attrs.iter().map(move |a| (v.ident.to_string(), a)));
-        let attrs = kind
-            .attrs
-            .iter()
-            .map(|a| (String::new(), a))
-            .chain(variants);
+        let name = kind.ident.to_string();
+        let variants = kind.variants.iter().flat_map(|v| {
+            let at = format!("{name}::{}", v.ident);
+            v.attrs.iter().map(move |a| (at.clone(), a))
+        });
+        let attrs = kind.attrs.iter().map(|a| (name.clone(), a)).chain(variants);
         for (variant, attr) in attrs {
             if !attr.path().is_ident("doc") {
                 self.kind_attrs
@@ -369,17 +370,28 @@ const CALLERS: [(&str, &str); 3] = [
     ("src/gateway/auth_live.rs", "current_caller"),
 ];
 
-/// The serde attributes of `CredentialKind`: one text form per variant, the
-/// snake-case name, and no rename or alias on any variant.
-const KIND_ATTRS: [(&str, &str, &str); 2] = [
+/// The serde attributes of `CredentialKind` and of `LiveBinding` (the one
+/// other enum with a session variant, mapped to the kind by its `kind()`):
+/// one text form per variant, and no rename or alias on any variant.
+const KIND_ATTRS: [(&str, &str, &str); 4] = [
+    (
+        "src/events/records.rs",
+        "LiveBinding",
+        "derive(Clone,PartialEq,Eq,Serialize,Deserialize)",
+    ),
+    (
+        "src/events/records.rs",
+        "LiveBinding",
+        r#"serde(tag="kind",rename_all="snake_case")"#,
+    ),
     (
         "src/security/audit.rs",
-        "",
+        "CredentialKind",
         "derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)",
     ),
     (
         "src/security/audit.rs",
-        "",
+        "CredentialKind",
         r#"serde(rename_all="snake_case")"#,
     ),
 ];
