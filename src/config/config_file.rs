@@ -263,3 +263,13 @@ fn resolve_backend_urls(dict: &mut Dict) -> std::result::Result<(), String> {
 #[cfg(test)]
 #[path = "refusal_text_tests.rs"]
 mod refusal_text_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "parser_gap_doc_tests.rs"]
+mod parser_gap_doc_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "holder_wipe_tests.rs"]
+mod holder_wipe_tests;

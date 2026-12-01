@@ -78,3 +78,20 @@ fn w5_a_malformed_env_line_refusal_holds_no_value() {
     );
     assert!(!refusal.contains("W5-C4-VALUE"), "{refusal}");
 }
+
+/// W7, the holder cases (erratum E2, PR 2): `Debug`, both forms, of a
+/// loaded `ConfigFile` and of an `EnvOverlay` holding a marker contains no
+/// marker.
+#[test]
+fn w7_the_holders_debug_prints_no_text() {
+    let (_dir, path) = file("gateway.yaml", "server:\n  name: W7-CONFIG-MARKER\n");
+    let config_file = super::ConfigFile::read(path).expect("the config file reads");
+    let shown = format!("{config_file:?} {config_file:#?}");
+    assert!(!shown.contains("W7-CONFIG-MARKER"), "{shown}");
+
+    let (_env_dir, env) = file(".env", "W7_KEY=W7-ENV-MARKER\n");
+    let mut overlay = EnvOverlay::default();
+    overlay.apply_file(&env).expect("the env file loads");
+    let shown = format!("{overlay:?} {overlay:#?}");
+    assert!(!shown.contains("W7-ENV-MARKER"), "{shown}");
+}
