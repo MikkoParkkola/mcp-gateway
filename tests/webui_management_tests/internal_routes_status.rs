@@ -78,13 +78,37 @@ async fn ui_status_redacts_for_a_non_admin() {
     assert_eq!(status, StatusCode::OK);
     let json: Value = serde_json::from_slice(&body).expect("status is JSON");
     assert_eq!(json["servers"][0]["name"], "docs", "{json}");
-    // V2: the full view carries it too.
+    // V2: the full view carries it too, in its exact key set.
     assert_eq!(json["ui_api_version"], 1, "{json}");
+    let mut keys: Vec<&str> = json
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "access",
+            "auth",
+            "circuit_breakers",
+            "counts_since",
+            "restart",
+            "server_count",
+            "servers",
+            "tool_count",
+            "ui_api_version",
+            "uptime_secs",
+            "version"
+        ],
+        "{json}"
+    );
 }
 
-/// V4 (MIK-9681.CLIUX.20): the number `--version` prints after `UI API ` is the number the status route serves, so the
-/// two cannot drift apart. (V3, the builder's two views, is covered by V2: the route builds both, full for the admin
-/// and counts-only for everyone else.)
+/// The number `--version` prints after `UI API ` is the number the status route serves, end to end through the
+/// router. (V3 and V4, the builder's two views and their agreement with `--version`, are lib rows in
+/// src/gateway/ui/restart_tests.rs.)
 #[tokio::test]
 async fn the_version_line_and_the_status_route_agree() {
     use clap::CommandFactory;

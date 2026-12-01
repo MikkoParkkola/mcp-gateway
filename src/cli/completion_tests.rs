@@ -551,30 +551,80 @@ fn no_hidden_item_reaches_a_script() {
             .map(str::to_owned)
             .collect()
     };
-    for shell in [CompletionShell::Bash, CompletionShell::Zsh] {
-        let t = tokens(&script(shell));
-        for (_, long, global) in &args {
-            if *global || long == "--subject-label" || long == "--host" {
-                assert!(!t.contains(long), "{shell:?} carries {long}");
-            }
-        }
-    }
-    for shell in [
+    // A hidden long that no visible argument anywhere in the tree uses must reach no script at all, in every shell:
+    // that covers the hidden locals (`--host`, `--no-meta-mcp`, `--protocol-revision-window`, `--subject-label`) in
+    // every context at once. A hidden long that is also visible elsewhere (`--capabilities`) is held per context above.
+    let visible_longs: std::collections::BTreeSet<String> = visible_commands()
+        .iter()
+        .flat_map(|(_, cmd)| {
+            cmd.get_arguments()
+                .filter(|a| !a.is_hide_set())
+                .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let all = [
         CompletionShell::Bash,
         CompletionShell::Zsh,
         CompletionShell::Fish,
         CompletionShell::Powershell,
-    ] {
+    ];
+    for shell in all {
         let t = tokens(&script(shell));
+        for (path, long, _) in &args {
+            if !visible_longs.contains(long) {
+                assert!(
+                    !t.contains(long),
+                    "{shell:?} carries hidden {long} (`{path}`)"
+                );
+            }
+        }
         assert!(
             !t.contains("--out"),
             "{shell:?} carries the hidden alias --out"
         );
     }
+    // zsh: no hidden command is named as a command entry (`'name:about'`) or given its own context function.
+    let zsh = script(CompletionShell::Zsh);
+    for hidden in &commands {
+        let name = hidden.rsplit(' ').next().unwrap_or(hidden);
+        assert!(!zsh.contains(&format!("'{name}:")), "zsh offers {hidden}");
+        assert!(
+            !zsh.contains(&format!("__{}_commands", hidden.replace(' ', "__"))),
+            "zsh context for {hidden}"
+        );
+    }
+    // bash: no hidden command's parent offers its name among the parent case's opts.
+    let label = |path: &str| -> String {
+        let tool = bash.find("__subcmd__tool)\n").expect("the bash tool case");
+        let start = bash[..tool].rfind('\n').map_or(0, |n| n + 1);
+        let root = bash[start..tool].trim();
+        if path.is_empty() {
+            format!("{root})")
+        } else {
+            format!("{root}__subcmd__{})", path.replace(' ', "__subcmd__"))
+        }
+    };
+    for hidden in &commands {
+        let (parent, name) = hidden.rsplit_once(' ').unwrap_or(("", hidden));
+        let head = format!("        {}\n", label(parent));
+        let body = &bash[bash
+            .find(&head)
+            .unwrap_or_else(|| panic!("bash case {head:?}"))
+            + head.len()..];
+        let opts = body
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("opts=\""))
+            .unwrap_or_default();
+        assert!(
+            !opts.split_whitespace().any(|w| w == name),
+            "bash parent `{parent}` offers {hidden}: {opts}"
+        );
+    }
 }
 
-/// C3b: through the command's own load, a clean directory's capability names are exactly the tool values each shell
-/// offers at `tool invoke`.
+/// C3b: through the command's own path (the `-C` directory resolved and loaded as `tool completions` does, then the
+/// one generator), a clean directory's capability names are exactly the `tool invoke` values each shell offers.
 #[tokio::test]
 async fn the_tool_values_are_exactly_the_directory_names() {
     let dir = tempfile::tempdir().expect("dir");
@@ -588,7 +638,8 @@ async fn the_tool_values_are_exactly_the_directory_names() {
         )
         .expect("write");
     }
-    let dirs = crate::commands::capability_dirs::CapabilityDirs::Override(dir.path().to_path_buf());
+    let dirs = crate::commands::capability_dirs::resolve(Some(dir.path().to_path_buf()), None)
+        .unwrap_or_else(|_| panic!("the -C directory resolves"));
     let mut names: Vec<String> = crate::commands::capability_dirs::load(&dirs)
         .await
         .expect("load")
@@ -598,21 +649,29 @@ async fn the_tool_values_are_exactly_the_directory_names() {
         .collect();
     names.sort();
     let tree = || completion_tree(&names);
-    assert!(
-        generate(CompletionShell::Bash, tree())
-            .script
-            .contains("good_cap other_cap")
-    );
+    // bash: the words of the `tool invoke` case's opts that are neither flags nor a positional's `[NAME]`/`<NAME>`
+    // placeholder are exactly the tool names.
+    let bash = generate(CompletionShell::Bash, tree()).script;
+    let head = "        mcp__subcmd__gateway__subcmd__tool__subcmd__invoke)\n";
+    let body = &bash[bash.find(head).expect("bash tool invoke case") + head.len()..];
+    let opts = body
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("opts=\""))
+        .and_then(|o| o.strip_suffix('"'))
+        .expect("bash opts");
+    let words: Vec<&str> = opts
+        .split_whitespace()
+        .filter(|w| !w.starts_with(['-', '[', '<']))
+        .collect();
+    assert_eq!(words, TOOLS, "bash tool invoke opts: {opts}");
     assert!(
         generate(CompletionShell::Zsh, tree())
             .script
             .contains("':tool -- Tool name to invoke:(good_cap other_cap)'")
     );
-    assert!(
-        generate(CompletionShell::Fish, tree())
-            .script
-            .contains("printf '%s\\n' 'good_cap' 'other_cap'")
-    );
+    assert!(generate(CompletionShell::Fish, tree()).script.contains(
+        "            case 'tool invoke 0'\n                printf '%s\\n' 'good_cap' 'other_cap'\n"
+    ));
     let pwsh = pwsh_table(&generate(CompletionShell::Powershell, tree()).script);
     let values: Vec<&str> = pwsh
         .iter()

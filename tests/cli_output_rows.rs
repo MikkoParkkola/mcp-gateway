@@ -259,8 +259,12 @@ fn remote_commands_refuse_with_the_table_through_the_binary() {
 
 // ── H3: a typo never names a hidden command (MIK-9681.CLIUX.18; design addendum H3) ─────────────────────────────
 
-/// The hidden top-level commands, written out (A8); H3a checks the tree agrees.
-const HIDDEN: [&str; 4] = ["kubernetes", "ranking", "runtime", "trust"];
+/// The hidden top-level commands, written out (A8); H3a checks the tree agrees. `runtime` exists only with the
+/// opt-in `runtime-substrate` feature, so a default build's list leaves it out.
+#[cfg(feature = "runtime-substrate")]
+const HIDDEN: &[&str] = &["kubernetes", "ranking", "runtime", "trust"];
+#[cfg(not(feature = "runtime-substrate"))]
+const HIDDEN: &[&str] = &["kubernetes", "ranking", "trust"];
 
 /// clap's own suggestions for `argv`, before the binary rewrites the error: the premise that a hidden name is offered.
 fn clap_suggests(argv: &[&str]) -> Vec<String> {

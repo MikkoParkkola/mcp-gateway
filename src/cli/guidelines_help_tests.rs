@@ -14,15 +14,12 @@ fn help_problems(path: &str, cmd: &clap::Command) -> Vec<String> {
     }
     let short = cmd.clone().render_help().to_string();
     let long = cmd.clone().render_long_help().to_string();
-    // clap wraps a description at the help width and shows `long_about`, when a command has one, in `--help`: compare
-    // with runs of whitespace collapsed, against the description each render shows.
+    // clap wraps a description at the help width: compare with runs of whitespace collapsed. Both renders must show the
+    // about sentence itself, `--help` included, where clap prints `long_about` instead when a command has one.
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let long_about = cmd
-        .get_long_about()
-        .map_or_else(|| about.clone(), ToString::to_string);
-    for (name, text, description) in [("-h", &short, &about), ("--help", &long, &long_about)] {
-        if !description.trim().is_empty() && !flat(text).contains(&flat(description)) {
-            problems.push(format!("`{path}` {name}: the description is not shown"));
+    for (name, text) in [("-h", &short), ("--help", &long)] {
+        if !about.trim().is_empty() && !flat(text).contains(&flat(&about)) {
+            problems.push(format!("`{path}` {name}: the about sentence is not shown"));
         }
         if !text.lines().any(|l| l.starts_with("Usage: ")) {
             problems.push(format!("`{path}` {name}: no `Usage: ` line"));
@@ -39,7 +36,8 @@ fn help_problems(path: &str, cmd: &clap::Command) -> Vec<String> {
     problems
 }
 
-/// The `mcp-gateway ...` lines under `Examples:` in a long render.
+/// The `mcp-gateway ...` lines under `Examples:` in a long render, up to the next section heading (an unindented
+/// line), blank lines between examples included.
 fn example_lines(long: &str) -> Vec<String> {
     // clap wraps the examples at the help width: a line in the section that does not start a new `mcp-gateway`
     // command continues the one before it.
@@ -48,8 +46,9 @@ fn example_lines(long: &str) -> Vec<String> {
         .lines()
         .skip_while(|l| l.trim() != "Examples:")
         .skip(1)
-        .take_while(|l| !l.trim().is_empty())
+        .take_while(|l| l.trim().is_empty() || l.starts_with(' '))
         .map(str::trim)
+        .filter(|l| !l.is_empty())
     {
         if line.starts_with("mcp-gateway ") {
             examples.push(line.to_owned());
@@ -126,6 +125,28 @@ fn a_command_without_about_is_reported() {
     let mut cmd = clap::Command::new("bare").after_long_help("Examples:\n  mcp-gateway bare\n");
     cmd.build();
     assert!(help_problems("bare", &cmd).contains(&"`bare`: no about text".to_owned()));
+}
+
+/// H1's negative proof for `--help`: a `long_about` that leaves out the about sentence is reported there.
+#[test]
+fn a_long_about_without_the_about_sentence_is_reported() {
+    let mut cmd = clap::Command::new("odd")
+        .about("Say what odd does")
+        .long_about("Something unrelated entirely")
+        .after_long_help("Examples:\n  mcp-gateway odd\n");
+    cmd.build();
+    assert_eq!(
+        help_problems("odd", &cmd),
+        ["`odd` --help: the about sentence is not shown"]
+    );
+}
+
+/// H2's reader goes past a blank line inside `Examples:`, so a malformed example after it is still checked.
+#[test]
+fn an_example_after_a_blank_line_is_read() {
+    let lines =
+        example_lines("Examples:\n  mcp-gateway a\n\n  mcp-gateway a 'open\n\nOptions:\n  -h\n");
+    assert_eq!(lines, ["mcp-gateway a", "mcp-gateway a 'open"]);
 }
 
 /// H2 (MIK-9681.CLIUX.18): every command has an example that parses to it.

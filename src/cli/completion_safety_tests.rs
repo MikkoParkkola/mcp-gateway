@@ -61,8 +61,8 @@ fn only_safe_values_are_offered_and_display_text_is_escaped() {
     assert_eq!(fish.left_out, REFUSED.map(str::to_owned).to_vec());
     assert!(
         fish.script
-            .contains("printf '%s\\n' 'good_cap' 'café' 'x.y-z' '_private' '9' '2fa_check'"),
-        "{}",
+            .contains("printf '%s\\n' 'good_cap' 'café' 'x.y-z' '_private' '9' '2fa_check'\n"),
+        "the printer offers exactly the safe values: {}",
         fish.script
     );
     let fish_help = HOSTILE_HELP.replace('\\', "\\\\").replace('\'', "\\'");
@@ -93,23 +93,19 @@ fn only_safe_values_are_offered_and_display_text_is_escaped() {
         })
         .collect();
     assert_eq!(offered, want);
-    let doubled: String = HOSTILE_HELP
-        .chars()
-        .flat_map(|c| {
-            if is_pwsh_quote(c) {
-                vec![c, c]
-            } else {
-                vec![c]
-            }
-        })
-        .collect();
+    // The five PowerShell quote characters (' and the four single curly quotes) doubled, written out rather than
+    // computed with is_pwsh_quote, so the oracle does not share the classifier it checks.
+    let doubled = "say ''hi'' $(touch help_canary) a\\''b ~x *y \u{2018}\u{2018}a\u{2019}\u{2019} \
+                   \u{201a}\u{201a}b\u{201b}\u{201b} \\`";
     assert!(
         pwsh.script.contains(&format!("'{doubled}'")),
         "{}",
         pwsh.script
     );
+    // Every refused value with a character no generated line holds innocently is absent from both scripts; a tab or
+    // newline inside a value is held out by the exact offered lists above.
     for script in [&fish.script, &pwsh.script] {
-        for value in ["a b", "$(touch canary)", "a;b", "a\u{1b}b", "a\u{7f}b"] {
+        for value in REFUSED.iter().filter(|v| !v.contains(['\t', '\n'])) {
             assert!(!script.contains(value), "{value:?} reached a script");
         }
     }
@@ -226,6 +222,13 @@ fn no_argument_takes_an_unmodelled_shape() {
         assert!(
             arg.get_possible_values().is_empty(),
             "{path} {id} has no closed list"
+        );
+        assert!(
+            arg.is_positional()
+                && arg
+                    .get_num_args()
+                    .is_some_and(|n| n.max_values() == usize::MAX),
+            "{path} {id} is still a variadic positional, the one shape the exemption covers"
         );
     }
     assert_eq!(unmodelled(&root, &allowed), Vec::<String>::new());

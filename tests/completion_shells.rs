@@ -169,6 +169,34 @@ fn both(s: &Shells, line: &str, want: &[&str]) {
     assert_eq!(pwsh_got, sorted(want), "pwsh: {line:?}");
 }
 
+/// The install line the module documents (`... | Out-String | Invoke-Expression` in `$PROFILE`) registers the same
+/// completer as loading the file: the script's lines go through `Out-String`, as a native command's output does,
+/// in an 80-column host, and the first word still completes to the two tools.
+#[test]
+fn the_documented_powershell_line_registers_the_completer() {
+    let Some(s) = shells() else { return };
+    let line = "mcp-gateway tool invoke ";
+    let out = Command::new("pwsh")
+        .current_dir(s.work.path())
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            "Get-Content '{}' | Out-String -Width 80 | Invoke-Expression; (TabExpansion2 -inputScript '{line}' \
+             -cursorColumn {}).CompletionMatches | ForEach-Object {{ $_.CompletionText }}",
+            s.pwsh_script.display(),
+            line.len()
+        ))
+        .output()
+        .expect("pwsh must be on this job");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "", "pwsh stderr");
+    assert!(out.status.success(), "{:?}", out.status);
+    let mut got: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    got.sort();
+    assert_eq!(got, sorted(&TOOLS));
+}
+
 /// C5: each command line gets exactly its expected candidates in fish and PowerShell.
 #[test]
 fn completions_bind_values_to_their_argument() {
@@ -242,8 +270,14 @@ fn config_paths_complete_from_the_working_folder(s: &Shells) {
         );
         let default = pwsh(work.path(), &pwsh_script, line, false);
         assert!(
-            !default.is_empty(),
-            "PowerShell's own path completion found the planted file"
+            default.iter().any(|c| c.contains("planted.yaml")),
+            "PowerShell's own path completion holds the planted file: {default:?}"
+        );
+        assert!(
+            default
+                .iter()
+                .all(|c| !TOOLS.contains(&c.as_str()) && !c.starts_with('-')),
+            "path completion holds no tool name and no flag: {default:?}"
         );
         assert_eq!(
             pwsh(work.path(), &pwsh_script, line, true),
@@ -270,32 +304,67 @@ fn config_paths_complete_from_the_working_folder(s: &Shells) {
     );
 }
 
-/// C5: after `--` only flags are offered, and PowerShell matches a finished word exactly and refuses wildcards.
+/// C5: after `--` exactly the command's flags are offered, and PowerShell matches a finished word exactly and refuses
+/// wildcards.
 fn flags_and_powershell_case_rules(s: &Shells) {
     let (work, fish_script, pwsh_script) = (&s.work, s.fish_script.clone(), s.pwsh_script.clone());
-    for (line, member) in [
-        ("mcp-gateway tool invoke good_cap --", "--format"),
-        ("mcp-gateway tool completions bash --", "--help"),
-        ("mcp-gateway identity grants grant --", "--grant-id"),
-        ("mcp-gateway init --with-examples --", "--profile"),
-        ("mcp-gateway doctor --no-registry-check --", "--help"),
+    for (line, path, members) in [
+        (
+            "mcp-gateway tool invoke good_cap --",
+            &["tool", "invoke"][..],
+            &["--format"][..],
+        ),
+        (
+            "mcp-gateway tool completions bash --",
+            &["tool", "completions"][..],
+            &["--help"][..],
+        ),
+        (
+            "mcp-gateway identity grants grant --",
+            &["identity", "grants", "grant"][..],
+            &["--grant-id", "--scope"][..],
+        ),
+        (
+            "mcp-gateway init --with-examples --",
+            &["init"][..],
+            &["--profile"][..],
+        ),
+        (
+            "mcp-gateway doctor --no-registry-check --",
+            &["doctor"][..],
+            &["--help"][..],
+        ),
     ] {
-        for got in [
-            fish(work.path(), &fish_script, line),
-            pwsh(work.path(), &pwsh_script, line, true),
-        ] {
-            assert!(got.contains(&member.to_owned()), "{line:?}: {got:?}");
+        let want = tree_flags(path);
+        for member in members {
             assert!(
-                got.iter().all(|c| c.starts_with('-')),
-                "{line:?}: only flags: {got:?}"
+                want.contains(&(*member).to_owned()),
+                "{path:?} has {member}: {want:?}"
+            );
+        }
+        assert_eq!(
+            fish(work.path(), &fish_script, line),
+            want,
+            "fish: {line:?}"
+        );
+        assert_eq!(
+            pwsh(work.path(), &pwsh_script, line, true),
+            want,
+            "pwsh: {line:?}"
+        );
+    }
+    let subcommands = ["completions", "help", "inspect", "invoke", "list"];
+    for upper in [
+        fish(work.path(), &fish_script, "mcp-gateway TOOL "),
+        pwsh(work.path(), &pwsh_script, "mcp-gateway TOOL ", true),
+    ] {
+        for name in subcommands {
+            assert!(
+                !upper.contains(&name.to_owned()),
+                "a finished word matches exactly: {upper:?}"
             );
         }
     }
-    let upper = pwsh(work.path(), &pwsh_script, "mcp-gateway TOOL ", true);
-    assert!(
-        !upper.contains(&"invoke".to_owned()),
-        "a finished word matches exactly: {upper:?}"
-    );
     assert_eq!(
         pwsh(work.path(), &pwsh_script, "mcp-gateway to", true),
         ["tool"]
@@ -306,17 +375,40 @@ fn flags_and_powershell_case_rules(s: &Shells) {
         ["tls", "tool"]
     );
     assert!(pwsh(work.path(), &pwsh_script, "mcp-gateway t*", true).is_empty());
-    let upper_flag = pwsh(
-        work.path(),
-        &pwsh_script,
-        "mcp-gateway tool invoke --LOG-LEVEL ",
-        true,
-    );
-    assert_eq!(
-        upper_flag,
-        sorted(&TOOLS),
-        "an uppercase option name is a flag word, not a waiting option"
-    );
+    let line = "mcp-gateway tool invoke --LOG-LEVEL ";
+    for (shell, upper_flag) in [
+        ("fish", fish(work.path(), &fish_script, line)),
+        ("pwsh", pwsh(work.path(), &pwsh_script, line, true)),
+    ] {
+        assert_eq!(
+            upper_flag,
+            sorted(&TOOLS),
+            "{shell}: an uppercase option name is a flag word, not a waiting option"
+        );
+    }
+}
+
+/// The long flags clap shows on the command at `path` once the tree is built (globals and `--help` included): the
+/// exact set a `--` completion offers there.
+fn tree_flags(path: &[&str]) -> Vec<String> {
+    use clap::CommandFactory;
+    let mut root = mcp_gateway::cli::Cli::command();
+    root.build();
+    let mut at = &root;
+    for name in path {
+        at = at
+            .find_subcommand(name)
+            .unwrap_or_else(|| panic!("{name} in {path:?}"));
+    }
+    let mut flags: Vec<String> = at
+        .get_arguments()
+        .filter(|a| !a.is_hide_set())
+        .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
+        .collect();
+    flags.sort();
+    flags.dedup();
+    assert!(!flags.is_empty(), "{path:?} has flags");
+    flags
 }
 
 /// C5's red proof against `clap_complete`: its own fish and PowerShell scripts for the same tree get these cases wrong,
@@ -445,11 +537,7 @@ fn hostile_input_stays_inert() {
         .arg(&fish_script)
         .output()
         .expect("fish");
-    assert!(
-        parse.status.success(),
-        "fish parses the whole script: {}",
-        String::from_utf8_lossy(&parse.stderr)
-    );
+    clean(&parse, "fish parses the whole script");
     let mut want: Vec<String> = safe.map(str::to_owned).to_vec();
     want.sort();
     assert_eq!(
@@ -458,7 +546,7 @@ fn hostile_input_stays_inert() {
     );
     listed_and_described(&work, &fish_script, &pwsh_script, &want);
     for value in safe {
-        one_word_in_both(&work, &fish_script, value);
+        one_word_in_both(&work, &fish_script, &pwsh_script, value);
     }
     nothing_ran(&work, &home);
 }
@@ -479,6 +567,7 @@ fn listed_and_described(
         ))
         .output()
         .expect("pwsh");
+    clean(&pwsh_list, "pwsh list");
     let mut listed: Vec<String> = String::from_utf8_lossy(&pwsh_list.stdout)
         .lines()
         .map(str::to_owned)
@@ -494,6 +583,7 @@ fn listed_and_described(
         ))
         .output()
         .expect("fish");
+    clean(&fish_desc, "fish description");
     assert_eq!(
         String::from_utf8_lossy(&fish_desc.stdout).trim_end(),
         format!("--note\t{HELP}")
@@ -507,11 +597,13 @@ fn listed_and_described(
         ))
         .output()
         .expect("pwsh");
+    clean(&pwsh_tip, "pwsh tooltip");
     assert_eq!(String::from_utf8_lossy(&pwsh_tip.stdout).trim_end(), HELP);
 }
 
-/// C6: fish inserts a safe value as one literal word, PowerShell as one argument.
-fn one_word_in_both(work: &tempfile::TempDir, fish_script: &Path, value: &str) {
+/// C6: fish inserts a safe value as one literal word, PowerShell as one argument. Each inserted text is the one the
+/// generated completer gives, run in `work`, the folder `nothing_ran` checks.
+fn one_word_in_both(work: &tempfile::TempDir, fish_script: &Path, pwsh_script: &Path, value: &str) {
     let prefix = &value[..1];
     let line = format!("mcp-gateway tool invoke {prefix}");
     let escaped = Command::new("fish")
@@ -524,36 +616,46 @@ fn one_word_in_both(work: &tempfile::TempDir, fish_script: &Path, value: &str) {
         ))
         .output()
         .expect("fish");
+    clean(&escaped, "fish complete --escape");
     let inserted = String::from_utf8_lossy(&escaped.stdout)
         .lines()
         .map(|l| l.split('\t').next().unwrap_or_default().to_owned())
         .find(|c| c.trim_matches('\'') == value || c == value)
         .unwrap_or_else(|| panic!("fish offers {value}"));
     let printed = Command::new("fish")
+        .current_dir(work.path())
         .args(["--no-config", "-c"])
         .arg(format!("printf '%s\\n' {inserted}"))
         .output()
         .expect("fish");
+    clean(&printed, "fish printf");
     assert_eq!(
         String::from_utf8_lossy(&printed.stdout),
         format!("{value}\n"),
         "fish inserts {value} as one word"
     );
-    let text = if value.starts_with(|c: char| c.is_ascii_digit()) {
-        format!("'{value}'")
-    } else {
-        value.to_owned()
-    };
+    let text = pwsh(work.path(), pwsh_script, &line, true)
+        .into_iter()
+        .find(|c| c == value || *c == format!("'{value}'"))
+        .unwrap_or_else(|| panic!("PowerShell offers {value}"));
     let printed = Command::new("pwsh")
+        .current_dir(work.path())
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(format!("& {{ $args.Count; $args }} {text}"))
         .output()
         .expect("pwsh");
+    clean(&printed, "pwsh argument printer");
     assert_eq!(
         String::from_utf8_lossy(&printed.stdout),
         format!("1\n{value}\n"),
         "pwsh inserts {value} as one argument"
     );
+}
+
+/// A shell run C6 reads succeeded and wrote nothing to stderr.
+fn clean(out: &std::process::Output, what: &str) {
+    assert!(out.status.success(), "{what}: {:?}", out.status);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{what} stderr");
 }
 
 /// C6's last check: no hostile value ran anything in either folder.
