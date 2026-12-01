@@ -12,7 +12,10 @@
 //! name. It pins by name, not by shape: every production line that names the
 //! variant `DashboardSession`, the builder `dashboard_client`, or the
 //! variant's serialised text `"dashboard_session"` is on a reviewed list with
-//! its reason. Code cannot make the variant without naming it or its text, so
+//! its reason. Each listed line is keyed by its innermost fn and the pattern
+//! and guard of its innermost match arm too, so a listed line moved into
+//! another fn, or an arm widened by `X |` on the line above, fails as well.
+//! Code cannot make the variant without naming it or its text, so
 //! a rename, a const, a constructor argument or a changed fallback each puts a
 //! new line on the list. The serde attributes of `CredentialKind` are pinned
 //! too, so a rename or an alias cannot add a second text form unseen.
@@ -61,11 +64,96 @@ fn attr_text(attr: &syn::Attribute) -> String {
     text.split_whitespace().collect()
 }
 
+/// Where each line of a file sits, from the parsed file's spans: its
+/// innermost fn, and the pattern and guard of its innermost match arm. A
+/// listed line keeps its key only while it stays in the same fn and arm, so
+/// a listed line moved into another fn, or an arm widened by `X |` on the
+/// line above, fails the pin.
+struct Spans<'a> {
+    /// The file's lines, to slice an arm's pattern out of.
+    lines: Vec<&'a str>,
+    /// (first line, last line, name) of every fn.
+    fns: Vec<(usize, usize, String)>,
+    /// (first line, last line, pattern and guard) of every match arm.
+    arms: Vec<(usize, usize, String)>,
+}
+
+impl Spans<'_> {
+    fn add_fn(&mut self, sig: &syn::Signature, block: &syn::Block) {
+        let first = sig.fn_token.span.start().line;
+        let last = block.brace_token.span.close().end().line;
+        self.fns.push((first, last, sig.ident.to_string()));
+    }
+
+    /// The source from `from` up to (not including) `to`, whitespace collapsed.
+    fn slice(&self, from: proc_macro2::LineColumn, to: proc_macro2::LineColumn) -> String {
+        let mut out = Vec::new();
+        for n in from.line..=to.line {
+            let line: Vec<char> = self.lines.get(n - 1).unwrap_or(&"").chars().collect();
+            let start = if n == from.line { from.column } else { 0 };
+            let end = if n == to.line { to.column } else { line.len() };
+            out.push(
+                line[start.min(line.len())..end.min(line.len())]
+                    .iter()
+                    .collect::<String>(),
+            );
+        }
+        out.join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The (fn, arm) a line sits in; "" where there is none.
+    fn place_of(&self, line: usize) -> (String, String) {
+        let innermost = |spans: &[(usize, usize, String)]| {
+            spans
+                .iter()
+                .filter(|(first, last, _)| (*first..=*last).contains(&line))
+                .min_by_key(|(first, last, _)| last - first)
+                .map(|(_, _, name)| name.clone())
+                .unwrap_or_default()
+        };
+        (innermost(&self.fns), innermost(&self.arms))
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Spans<'_> {
+    fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+        self.add_fn(&func.sig, &func.block);
+        syn::visit::visit_item_fn(self, func);
+    }
+
+    fn visit_impl_item_fn(&mut self, func: &'ast syn::ImplItemFn) {
+        self.add_fn(&func.sig, &func.block);
+        syn::visit::visit_impl_item_fn(self, func);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        use syn::spanned::Spanned as _;
+        let from = arm.pat.span().start();
+        let arrow = arm.fat_arrow_token.spans[0].start();
+        let last = arm.body.span().end().line.max(arrow.line);
+        let pattern = self.slice(from, arrow);
+        self.arms.push((from.line, last, pattern));
+        syn::visit::visit_arm(self, arm);
+    }
+}
+
+/// A production line naming one of `NAMES` in code, or holding one of
+/// `TEXT_FORMS`: its file, innermost fn, innermost arm's pattern and guard
+/// ("" where there is none), and its trimmed text.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Mention {
+    file: String,
+    func: String,
+    arm: String,
+    line: String,
+}
+
 #[derive(Default)]
 struct Session {
-    /// (file, trimmed line) of every production line naming one of `NAMES`
-    /// in code, or holding one of `TEXT_FORMS`.
-    mentions: Vec<(String, String)>,
+    mentions: Vec<Mention>,
     /// (file, fn) of each production call to `dashboard_client`.
     callers: Vec<(String, String)>,
     /// The non-doc attributes of `CredentialKind` and its variants, as
@@ -74,7 +162,7 @@ struct Session {
 }
 
 impl Sink for Session {
-    fn file(&mut self, at: &Place, _file: &syn::File) {
+    fn file(&mut self, at: &Place, file: &syn::File) {
         let path = crate_root().join(&at.file);
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -82,12 +170,23 @@ impl Sink for Session {
         // name match, the lines kept aligned.
         let production = production_text(&text);
         let code = sanitize(&production);
-        for (line, code_line) in production.lines().zip(code.lines()) {
+        let mut spans = Spans {
+            lines: text.lines().collect(),
+            fns: Vec::new(),
+            arms: Vec::new(),
+        };
+        syn::visit::Visit::visit_file(&mut spans, file);
+        for (n, (line, code_line)) in production.lines().zip(code.lines()).enumerate() {
             let named = NAMES.iter().any(|w| names(code_line, w));
             let text_form = TEXT_FORMS.iter().any(|t| line.contains(t));
             if named || text_form {
-                self.mentions
-                    .push((at.file.clone(), line.trim().to_owned()));
+                let (func, arm) = spans.place_of(n + 1);
+                self.mentions.push(Mention {
+                    file: at.file.clone(),
+                    func,
+                    arm,
+                    line: line.trim().to_owned(),
+                });
             }
         }
     }
@@ -130,97 +229,134 @@ impl Sink for Session {
 }
 
 /// Every production line naming the variant, the builder or the variant's
-/// text: (file, trimmed line, why it is not a second dashboard-session
-/// source). The `auth_clients.rs` kind line IS the one builder.
-const MENTIONS: &[(&str, &str, &str)] = &[
+/// text: (file, innermost fn, innermost match arm's pattern and guard, trimmed
+/// line, why it is not a second dashboard-session source); "" where a line
+/// sits in no fn or no arm. The `auth_clients.rs` kind line IS the one builder.
+const MENTIONS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "src/config/features/auth.rs",
+        "fmt",
+        "",
         r#".field("dashboard_session", &self.dashboard_session)"#,
         "the Debug label of the config section, not a credential kind",
     ),
     (
         "src/counters/mod.rs",
+        "caller_label",
+        "CredentialKind::DashboardSession",
         r#"CredentialKind::DashboardSession => format!("session:{account}"),"#,
         "a match arm that reads the kind to name a counter",
     ),
     (
         "src/events/records.rs",
+        "",
+        "",
         "DashboardSession { session_sha256: String },",
         "the live-binding enum's own session variant, a different enum",
     ),
     (
         "src/events/records.rs",
+        "kind",
+        "Self::DashboardSession { .. }",
         "Self::DashboardSession { .. } => Kind::DashboardSession,",
         "maps a session live binding back to its kind; the binding is made \
          only from a session caller (handlers/events.rs) or read from a record",
     ),
     (
         "src/events/records.rs",
+        "fmt",
+        "Self::DashboardSession { .. }",
         r#"Self::DashboardSession { .. } => "DashboardSession","#,
         "the live binding's Debug text, a match arm that reads",
     ),
     (
         "src/events/services.rs",
+        "binding_live",
+        "LiveBinding::DashboardSession { session_sha256 }",
         "LiveBinding::DashboardSession { session_sha256 } => {",
         "a match arm that reads a session live binding to re-check it",
     ),
     (
         "src/gateway/auth.rs",
+        "dashboard_session_who",
+        "",
         "crate::security::audit::AuditWho::from_request(Some(&dashboard_client()), None, key)",
         "the session who: takes its client from the one builder",
     ),
     (
         "src/gateway/auth.rs",
+        "",
+        "",
         "dashboard_client, is_poll, is_ui_stream, presented_credential, public_client,",
         "imports the builder under its own name",
     ),
     (
         "src/gateway/auth.rs",
+        "auth_middleware",
+        "SessionCheck::Valid if !has_authorization && !is_bootstrap",
         "request.extensions_mut().insert(dashboard_client());",
         "the cookie attach: takes its client from the one builder",
     ),
     (
         "src/gateway/auth_clients.rs",
+        "dashboard_client",
+        "",
         "credential_kind: crate::security::audit::CredentialKind::DashboardSession,",
         "THE one dashboard-session builder",
     ),
     (
         "src/gateway/auth_clients.rs",
+        "dashboard_client",
+        "",
         "pub(super) fn dashboard_client() -> AuthenticatedClient {",
         "the builder's declaration",
     ),
     (
         "src/gateway/auth_live.rs",
+        "",
+        "",
         "AuthState, AuthenticatedClient, Now, SessionCheck, Touch, anonymous_client, dashboard_client,",
         "imports the builder under its own name",
     ),
     (
         "src/gateway/auth_live.rs",
+        "current_caller",
+        "",
         ".then(|| found(dashboard_client(), None));",
         "the live re-check: takes its client from the one builder",
     ),
     (
         "src/gateway/router/handlers/events.rs",
+        "credential",
+        "CredentialKind::DashboardSession",
         "CredentialKind::DashboardSession => {",
         "a match arm that reads the kind to bound the subscription",
     ),
     (
         "src/gateway/router/handlers/events.rs",
+        "credential",
+        "CredentialKind::DashboardSession",
         "CredentialKind::DashboardSession => self",
         "a match arm that reads the kind to pick the live binding",
     ),
     (
         "src/gateway/router/handlers/events.rs",
+        "credential",
+        "CredentialKind::DashboardSession",
         ".map(|session_sha256| LiveBinding::DashboardSession { session_sha256 }),",
         "makes a session live binding, only inside that session arm",
     ),
     (
         "src/gateway/ui/principal.rs",
+        "cursor_principal",
+        "CredentialKind::DashboardSession",
         "CredentialKind::DashboardSession => {",
         "a match arm that reads the kind to digest the cookie handle",
     ),
     (
         "src/security/audit.rs",
+        "",
+        "",
         "DashboardSession,",
         "the variant's declaration",
     ),
@@ -265,11 +401,27 @@ fn w3u_every_session_path_takes_the_one_session_client() {
     let mut session = Session::default();
     walk(crate_root(), &ROOTS, &mut session).expect("the walk reads every module");
     let own = |(a, b): (&str, &str)| (a.to_owned(), b.to_owned());
-    let want = sorted(MENTIONS.iter().map(|(f, l, _)| own((f, l))).collect());
+    let want = sorted(
+        MENTIONS
+            .iter()
+            .map(|&(file, func, arm, line, _)| Mention {
+                file: file.to_owned(),
+                func: func.to_owned(),
+                arm: arm.to_owned(),
+                line: line.to_owned(),
+            })
+            .collect(),
+    );
+    let found = sorted(session.mentions);
+    // Paste-ready, so a reviewed change is listed as the walk sees it.
+    let listing: String = found
+        .iter()
+        .map(|m| format!("({:?}, {:?}, {:?}, {:?}),\n", m.file, m.func, m.arm, m.line))
+        .collect();
     assert_eq!(
-        sorted(session.mentions),
-        want,
-        "a production line naming the session variant, its builder or its text changed: review it"
+        found, want,
+        "a production line naming the session variant, its builder or its text changed, \
+         or moved to another fn or arm: review it. Found:\n{listing}"
     );
     let want = sorted(CALLERS.iter().map(|&(f, func)| own((f, func))).collect());
     assert_eq!(
