@@ -67,12 +67,24 @@ pub(crate) fn eval(meta: &syn::Meta) -> Cfg {
     reason = "the binary's and integration tests' copies use only production_text"
 )]
 pub(crate) fn test_only(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        attr.path().is_ident("cfg")
-            && attr
-                .parse_args::<syn::Meta>()
-                .is_ok_and(|meta| eval(&meta) == Cfg::False)
-    })
+    cfg_predicates(attrs).any(|meta| eval(&meta) == Cfg::False)
+}
+
+/// Whether `attrs` hold a cfg whose predicate is the bare word `test`.
+/// Compound forms such as `cfg(all(test, x))` answer no.
+#[allow(dead_code, reason = "only the library's surface pin asks this")]
+pub(crate) fn exactly_test(attrs: &[syn::Attribute]) -> bool {
+    cfg_predicates(attrs).any(|meta| matches!(&meta, syn::Meta::Path(p) if p.is_ident("test")))
+}
+
+/// The one attribute scan behind both judgements: each `cfg` attribute's
+/// predicate, parsed. Other attributes, and predicates that do not parse,
+/// are skipped.
+fn cfg_predicates(attrs: &[syn::Attribute]) -> impl Iterator<Item = syn::Meta> + '_ {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg"))
+        .filter_map(|attr| attr.parse_args::<syn::Meta>().ok())
 }
 
 /// Whether `attr` is a lib test split part tag, `#[cfg(tpK)]`. It only picks

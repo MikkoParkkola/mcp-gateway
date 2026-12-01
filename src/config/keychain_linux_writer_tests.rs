@@ -199,9 +199,9 @@ fn b18_the_real_secret_service_round_trips_then_refuses_locked() {
     assert_eq!(store.exists(name), Ok(false));
     assert_eq!(store.create(name, b" a\n"), Ok(format!("keychain:{name}")));
     assert_eq!(store.exists(name), Ok(true));
-    assert_eq!(store.read(name).expect("read back").as_bytes(), b" a\n");
+    assert_eq!(store.read(name).expect("read back").expose_bytes(), b" a\n");
     assert_eq!(store.create(name, b"other"), Err(StoreError::Exists));
-    assert_eq!(store.read(name).expect("kept").as_bytes(), b" a\n");
+    assert_eq!(store.read(name).expect("kept").expose_bytes(), b" a\n");
     store.delete(name).expect("delete");
     assert_eq!(store.exists(name), Ok(false));
     let locked = std::process::Command::new("gdbus")

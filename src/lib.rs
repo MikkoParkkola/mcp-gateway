@@ -276,6 +276,10 @@ mod win_cred;
 #[cfg(all(test, windows))]
 mod win_cred_tests;
 mod wiped_bytes;
+/// Row W13: what a caller can see of the wiping owners.
+#[cfg(tp3)]
+#[cfg(test)]
+mod wiped_bytes_surface_tests;
 /// The one YAML seam (MIK-8425); crate-private.
 pub(crate) mod yaml;
 
