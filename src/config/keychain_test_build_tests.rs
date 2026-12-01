@@ -135,39 +135,101 @@ fn occurrences(text: &str, name: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Whether `attrs` hold a cfg that is certainly false in a test build.
+fn off_in_tests(attrs: &[syn::Attribute]) -> bool {
+    use crate::test_source_text::{Cfg, eval_with};
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| eval_with(&meta, Cfg::True) == Cfg::False)
+    })
+}
+
+/// The attributes a statement carries. A statement shape not listed here gives
+/// none, so a name under it reads as unguarded: the row fails, never passes.
+fn stmt_attrs(stmt: &syn::Stmt) -> &[syn::Attribute] {
+    match stmt {
+        syn::Stmt::Local(local) => &local.attrs,
+        syn::Stmt::Macro(mac) => &mac.attrs,
+        syn::Stmt::Item(syn::Item::Fn(item)) => &item.attrs,
+        syn::Stmt::Item(syn::Item::Const(item)) => &item.attrs,
+        syn::Stmt::Item(syn::Item::Static(item)) => &item.attrs,
+        syn::Stmt::Item(syn::Item::Use(item)) => &item.attrs,
+        syn::Stmt::Expr(syn::Expr::Block(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Call(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::MethodCall(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Path(expr), _) => &expr.attrs,
+        _ => &[],
+    }
+}
+
+/// Every platform type named in a block, each with whether a statement around
+/// the name, the one it is in or one enclosing it, is compiled out of tests.
+struct Names<'a> {
+    names: &'a [&'a str],
+    depth_off: usize,
+    found: Vec<(String, bool)>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Names<'_> {
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let off = off_in_tests(stmt_attrs(stmt));
+        self.depth_off += usize::from(off);
+        syn::visit::visit_stmt(self, stmt);
+        self.depth_off -= usize::from(off);
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        for segment in &path.segments {
+            if let Some(name) = self.names.iter().find(|name| segment.ident == **name) {
+                self.found.push(((*name).to_owned(), self.depth_off > 0));
+            }
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+fn platform_names(block: &syn::Block, names: &[&str]) -> Vec<(String, bool)> {
+    let mut walk = Names {
+        names,
+        depth_off: 0,
+        found: Vec::new(),
+    };
+    syn::visit::Visit::visit_block(&mut walk, block);
+    walk.found
+}
+
 /// PRESENT: inside each of the two builder functions every platform type is
-/// constructed at least once, and each construction sits in a statement whose
-/// cfg excludes a test build (`not(test)`); a target cfg alone does not.
+/// constructed at least once, and each construction sits in a statement (or
+/// inside one) whose cfg is certainly false in a test build, judged on the
+/// parsed source; a target cfg alone, or `any(not(test), test)`, is not.
 #[test]
 fn the_real_clients_are_built_only_outside_test_builds() {
     const ROW: &str = "the_real_clients_are_built_only_outside_test_builds";
     let text = std::fs::read_to_string(src().join("config/keychain.rs")).expect("keychain.rs");
-    let code = crate::test_source_text::sanitize(&text);
+    let file = syn::parse_file(&text).expect("keychain.rs parses");
+    let names: Vec<&str> = PLATFORM.iter().map(|(name, _)| *name).collect();
     let mut wrong = Vec::new();
     for head in BUILDERS {
-        let Some(body) = body_range(&code, head) else {
-            panic!("{ROW}: no body for {head}");
+        let ident = head.trim_start_matches("fn ").trim_end_matches('(');
+        let Some(builder) = file.items.iter().find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == ident => Some(f),
+            _ => None,
+        }) else {
+            panic!("{ROW}: no {head}");
         };
-        let body = &code[body];
-        for (name, _) in PLATFORM {
-            let found = occurrences(body, name);
-            if found.is_empty() {
+        let found = platform_names(&builder.block, &names);
+        for name in &names {
+            if !found.iter().any(|(seen, _)| seen == name) {
                 wrong.push(format!("{head} builds no {name}"));
             }
-            for at in found {
-                // The cfg must govern the statement that names the type: no `;` may end a
-                // statement between the attribute and the name.
-                let attr = body[..at].rfind("#[cfg(").map_or("", |cfg| {
-                    let end = body[cfg..].find(']').map_or(body.len(), |e| cfg + e);
-                    if body[end..at].contains(';') {
-                        ""
-                    } else {
-                        &body[cfg..end]
-                    }
-                });
-                if !attr.contains("not(test)") {
-                    wrong.push(format!("{head}: {name} under {attr:?}"));
-                }
+        }
+        for (name, off) in found {
+            if !off {
+                wrong.push(format!(
+                    "{head}: {name} in no statement compiled out of tests"
+                ));
             }
         }
     }
@@ -175,8 +237,9 @@ fn the_real_clients_are_built_only_outside_test_builds() {
 }
 
 /// ABSENT: outside the two builder functions, a platform type is named only in
-/// its own file; a test file names one only when it is listed. So a client
-/// built anywhere else, by any spelling, alias or function item, fails here.
+/// its own file; a test file names one only when it is listed. An alias, a
+/// binding of a constructor or a wrapper function still names the type where
+/// it is made, so a client built anywhere else that way fails here.
 #[test]
 fn no_other_code_names_a_platform_client() {
     const ROW: &str = "no_other_code_names_a_platform_client";
@@ -221,4 +284,36 @@ fn no_other_code_names_a_platform_client() {
     }
     assert!(scanned > 0, "{ROW}: no file scanned");
     assert!(wrong.is_empty(), "{ROW}: {wrong:#?}");
+}
+
+/// The scope rule PRESENT uses, on small blocks: a cfg covers the statement it
+/// is attached to and what that statement contains, nothing after it.
+/// Separators inside strings, and blocks that end early, change nothing.
+#[test]
+fn the_cfg_scope_rule_reads_the_governed_statement() {
+    const ROW: &str = "the_cfg_scope_rule_reads_the_governed_statement";
+    let cases = [
+        ("#[cfg(not(test))] {} let os = X::new();", false),
+        ("#[cfg(not(test))] let os = { let a = 1; X::new() };", true),
+        ("#[cfg(not(test))] let a = 1; let os = X::new();", false),
+        (
+            r#"#[cfg(all(not(test), target_os = "linux"))] let os = Arc::new(X::new());"#,
+            true,
+        ),
+        (
+            r#"#[cfg(not(test))] let s = "}"; let os = X::new();"#,
+            false,
+        ),
+        (r#"#[cfg(not(test))] let os = ("; {", X::new());"#, true),
+        ("#[cfg(any(not(test), test))] let os = X::new();", false),
+        ("#[cfg(test)] let os = X::new();", false),
+    ];
+    for (body, off) in cases {
+        let block: syn::Block = syn::parse_str(&format!("{{ {body} }}")).expect("a block");
+        assert_eq!(
+            platform_names(&block, &["X"]),
+            [("X".to_owned(), off)],
+            "{ROW}: {body}"
+        );
+    }
 }

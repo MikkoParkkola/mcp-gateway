@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use axum::extract::{Path as Named, Query, State};
 use axum::http::{Method, StatusCode};
@@ -38,7 +38,7 @@ fn hold(lock: &Path) -> crate::fs_lock::ExclusiveFileLock {
     crate::config_persistence::lock::lock_file_blocking(
         lock,
         "a row holding a vault lock",
-        Instant::now() + Duration::from_secs(30),
+        Instant::now() + crate::test_wait::HANG_BOUND,
     )
     .unwrap_or_else(|_| panic!("could not take {}", lock.display()))
 }
@@ -176,8 +176,9 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 }
 
 /// A keychain delete on a files config never takes the row's own lock. A test
-/// build has no keychain client, so on Linux the route answers that there is
-/// none, before the vault; macOS and Windows refuse the delete up front. Which
+/// build has no keychain client on any target (`os_secret_store()` is `None`):
+/// macOS and Windows refuse the delete up front, and every other target
+/// answers that there is none, before the vault. Which
 /// lock a real keychain delete takes is pinned by the opener's own rows and by
 /// the delete site's source row.
 #[tokio::test]
