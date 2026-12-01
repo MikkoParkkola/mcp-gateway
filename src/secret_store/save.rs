@@ -178,6 +178,8 @@ pub(super) fn begin(
     deadline: Instant,
 ) -> Result<(ExclusiveFileLock, Written, Vec<String>), SaveError<Infallible>> {
     // Held from the first absence check through commit or rollback.
+    #[cfg(test)]
+    staging_seam::run(&vault.lock_path);
     let lock = take_lock(&vault.lock_path, deadline).map_err(SaveError::Refused)?;
     for secret in secrets {
         let refusal = if secret.value.is_empty() {
@@ -495,5 +497,34 @@ pub(crate) fn writer_check(
         Ok(WriterCheck::StillPending(class))
     } else {
         Ok(WriterCheck::Clear)
+    }
+}
+
+/// A hook a row runs just before a save takes the vault lock to stage its
+/// entries, by the vault's lock path; staging runs on a blocking thread, so
+/// the hook is process-wide, taken once.
+#[cfg(test)]
+pub(crate) mod staging_seam {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    type Hook = Box<dyn FnOnce() + Send>;
+    static HOOKS: Mutex<Vec<(PathBuf, Hook)>> = Mutex::new(Vec::new());
+
+    /// Runs `hook` once, before the next save on `lock_path` takes the lock.
+    pub(crate) fn before_lock(lock_path: &Path, hook: impl FnOnce() + Send + 'static) {
+        let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        hooks.push((lock_path.to_path_buf(), Box::new(hook)));
+    }
+
+    pub(super) fn run(lock_path: &Path) {
+        let hook = {
+            let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = hooks.iter().position(|(path, _)| path == lock_path);
+            at.map(|at| hooks.remove(at).1)
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }

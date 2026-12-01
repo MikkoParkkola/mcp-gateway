@@ -569,6 +569,7 @@ async fn delete_without_reload_answers_409() {
 fn plant_files_mark(route: &Route, name: &str) {
     use std::io::Write as _;
     let mut index = std::fs::OpenOptions::new()
+        .create(true)
         .append(true)
         .open(route.dir.path().join("secrets-index.jsonl"))
         .expect("the index");
@@ -699,4 +700,27 @@ async fn f1_the_routes_naming_sources_failing_is_not_attempted() {
         secret_file(&route, &name).is_file(),
         "{ROW}: the entry was touched"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn w11_the_settings_save_answers_409() {
+    const ROW: &str = "W11 the_settings_save_answers_409";
+    let route = Route::new(BASE).await;
+    let pending = crate::secret_store::fresh_name("pending", 1_700_000_000_000, 0x11);
+    plant_files_mark(&route, &pending);
+    // gateway.yaml already names the pending entry (a comment), so any save's
+    // result names it too; the held lock keeps the probe from ending the mark.
+    route.write(&format!("{BASE}# {pending}\n"));
+    let before = route.text();
+    let release = hold_inflight(&route, &pending);
+    let (status, body) = route.save(json!([secret("w11-value")])).await;
+    drop(release);
+    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+    assert_eq!(body["error"], "secret_entry_being_deleted", "{ROW}: {body}");
+    assert_eq!(route.text(), before, "{ROW}: gateway.yaml changed");
+    let created = std::fs::read_dir(route.dir.path().join("secrets"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(created, 0, "{ROW}: the save created an entry");
 }

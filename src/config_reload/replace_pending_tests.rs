@@ -421,3 +421,121 @@ async fn w10_no_store_on_this_platform() {
     f.refused(&got, ROW);
     assert_eq!(f.index(), before, "{ROW}: the mark was not kept");
 }
+
+/// Whether another thread finds `lock` free right now; it never waits, and
+/// drops at once a lock its try took.
+#[cfg(unix)]
+fn vault_free(lock: &Path) -> bool {
+    let lock = lock.to_path_buf();
+    std::thread::spawn(move || {
+        crate::config_persistence::lock::lock_file_blocking(&lock, "the vault", Instant::now())
+            .is_ok()
+    })
+    .join()
+    .expect("the oracle thread")
+}
+
+/// A files store that, inside `create` (staging, under the vault lock), asks
+/// the oracle whether the vault lock is free.
+#[cfg(unix)]
+struct Staged {
+    files: crate::secret_store::FilesStore,
+    lock: PathBuf,
+    free_while_staging: Arc<Mutex<Option<bool>>>,
+}
+
+#[cfg(unix)]
+impl SecretStore for Staged {
+    crate::secret_store::sync_delete_holding!();
+    fn kind(&self) -> StoreKind {
+        self.files.kind()
+    }
+    fn limit(&self) -> usize {
+        self.files.limit()
+    }
+    fn probe(&self) -> Result<(), StoreError> {
+        self.files.probe()
+    }
+    fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        self.files.exists(name)
+    }
+    fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
+        *self.free_while_staging.lock().expect("seen") = Some(vault_free(&self.lock));
+        self.files.create(name, value)
+    }
+    fn delete(&self, name: &str) -> Result<(), StoreError> {
+        self.files.delete(name)
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn w9_the_vault_guard_is_dropped_before_staging() {
+    use crate::config_persistence::keyedit::{Segment, SlotId};
+    const ROW: &str = "W9 the_vault_guard_is_dropped_before_staging (guard)";
+    let f = Fixture::new();
+    let lock = f.dir.path().join("vault.lock");
+    // The check holds the vault lock while it probes the named mark.
+    let (probe_lock, free_at_probe) = (lock.clone(), Arc::new(Mutex::new(None)));
+    let seen = Arc::clone(&free_at_probe);
+    *f.store.on_exists.lock().expect("hook") = Some(Box::new(move || {
+        *seen.lock().expect("seen") = Some(vault_free(&probe_lock))
+    }));
+    // Just before staging takes the lock, the check's guard must be gone.
+    let free_before_staging = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&free_before_staging);
+    let hook_lock = lock.clone();
+    crate::secret_store::staging_seam::before_lock(&lock, move || {
+        *seen.lock().expect("seen") = Some(vault_free(&hook_lock));
+    });
+    let free_while_staging = Arc::new(Mutex::new(None));
+    let store = Arc::new(Staged {
+        files: crate::secret_store::FilesStore::new(f.dir.path()),
+        lock: lock.clone(),
+        free_while_staging: Arc::clone(&free_while_staging),
+    });
+    let slot = SlotId(
+        ["backends", "b", "env", "K"]
+            .map(|k| Segment::Key(k.to_owned()))
+            .to_vec(),
+    );
+    let text = format!(
+        "{}      K: {}\n",
+        naming(&f.name),
+        Template::placeholder_for(&slot)
+    );
+    let template = Template::from_placeholders(text.into_bytes(), &[slot]).expect("one slot");
+    let save = Replace {
+        expected: Expected::Any,
+        compute: Box::new(move |_| Ok(template)),
+        replaced: Replaced::Discard,
+        secrets: Some(super::super::SecretStep {
+            vault: Vault::with_lock(f.dir.path(), lock),
+            store,
+            values: vec![crate::secret_store::NewSecretOwned {
+                field: "backends.b.env.K".to_owned(),
+                value: crate::wiped_bytes::WipedBytes::new(b"w9-value".to_vec()),
+            }],
+        }),
+        status_change: StatusChange::Refuse,
+    };
+    let got = tokio::time::timeout(HUNG, replace_detached(Arc::clone(&f.ctx), save, WAIT))
+        .await
+        .unwrap_or_else(|_| panic!("{ROW}: the save hung"));
+    assert_eq!(
+        *free_at_probe.lock().expect("seen"),
+        Some(false),
+        "{ROW}: the check probed without the vault lock"
+    );
+    assert_eq!(
+        *free_before_staging.lock().expect("seen"),
+        Some(true),
+        "{ROW}: the check's vault guard was still held when staging took the lock"
+    );
+    assert_eq!(
+        *free_while_staging.lock().expect("seen"),
+        Some(false),
+        "{ROW}: the oracle does not see staging's lock"
+    );
+    assert!(got.is_ok(), "{ROW}: the save did not complete: {got:?}");
+}

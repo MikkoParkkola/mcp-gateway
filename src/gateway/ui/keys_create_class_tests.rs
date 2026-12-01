@@ -56,6 +56,14 @@ async fn key_create_refusals_follow_the_class() {
             None,
             flat("audit_unavailable"),
         ),
+        // W11's twin: the key create route answers the being-deleted refusal
+        // 409 with its code, and no Retry-After (it clears when a delete ends).
+        (
+            ReplaceError::SecretBeingDeleted { class: None },
+            StatusCode::CONFLICT,
+            None,
+            flat("secret_entry_being_deleted"),
+        ),
         (
             ReplaceError::AuditRefused("a".into()),
             StatusCode::SERVICE_UNAVAILABLE,

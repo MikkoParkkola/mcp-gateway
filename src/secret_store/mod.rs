@@ -31,6 +31,9 @@ pub(crate) use save::{
 // Test seam only: the config writer's rows hold or break a name's in-flight lock.
 #[cfg(test)]
 pub(crate) use inflight::inflight_lock_path;
+// Test seam only: the writer's W9 row checks the vault lock just before staging.
+#[cfg(test)]
+pub(crate) use save::staging_seam;
 // Test seam only: the writer's naming row cross-checks the listing's rule.
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use unused::{Naming, naming};
