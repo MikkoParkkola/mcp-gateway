@@ -147,9 +147,16 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
     let cancelled = runtime.block_on(async {
         TEST_READER.with(|slot| slot.set(Some(read)));
         let load = read_identity_grants_file_with_bytes(Path::new("grants.json"));
-        let result = tokio::time::timeout(Duration::from_millis(50), load).await;
+        tokio::pin!(load);
+        // Polled once (the read thread starts and blocks on the gate), then
+        // dropped: a cancel with no clock in it.
+        let finished = tokio::select! {
+            biased;
+            _ = &mut load => true,
+            () = std::future::ready(()) => false,
+        };
         TEST_READER.with(|slot| slot.set(None));
-        result.is_err()
+        !finished
     });
     assert!(cancelled, "the timeout fired while the read was held");
     W4C_III_GATE.store(true, Ordering::SeqCst);
