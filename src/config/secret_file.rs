@@ -528,14 +528,40 @@ pub(crate) enum CheckedFile {
 /// size or encoding is `PermissionDenied`; a missing file keeps `NotFound`.
 pub(crate) fn read_checked_file(path: &Path, what: CheckedFile) -> std::io::Result<String> {
     let bytes = read_checked_bytes(path, what)?;
-    String::from_utf8(bytes).map_err(|_| {
-        GuardedRead::Refused(format!(
-            "Cannot read {} {}: it is not UTF-8.",
-            checked_class(what).noun(),
-            path.display()
-        ))
-        .into()
-    })
+    String::from_utf8(bytes).map_err(|_| not_utf8_checked(what, path))
+}
+
+/// [`read_checked_file`] with no plain copy: the text stays in the read's own
+/// owner, zeroed on drop, and bytes that are not UTF-8 are zeroed too.
+///
+/// # Errors
+///
+/// As [`read_checked_file`].
+pub(crate) fn read_checked_text(path: &Path, what: CheckedFile) -> std::io::Result<WipedText> {
+    let class = checked_class(what);
+    let owner = read_guarded_bytes(path, class).map_err(|e| checked_error(class, path, e))?;
+    WipedText::from_utf8(owner).map_err(|_| not_utf8_checked(what, path))
+}
+
+/// The refusal for a checked file whose bytes are not UTF-8.
+fn not_utf8_checked(what: CheckedFile, path: &Path) -> std::io::Error {
+    GuardedRead::Refused(format!(
+        "Cannot read {} {}: it is not UTF-8.",
+        checked_class(what).noun(),
+        path.display()
+    ))
+    .into()
+}
+
+/// A guarded read's failure as a checked read reports it, naming the file.
+fn checked_error(class: SecretFile, path: &Path, e: GuardedRead) -> std::io::Error {
+    match e {
+        GuardedRead::Io(e) => std::io::Error::new(
+            e.kind(),
+            format!("Cannot read {} {}: {e}", class.noun(), path.display()),
+        ),
+        refused @ GuardedRead::Refused(_) => refused.into(),
+    }
 }
 
 fn checked_class(what: CheckedFile) -> SecretFile {
@@ -566,13 +592,7 @@ pub(crate) fn read_checked_bytes(path: &Path, what: CheckedFile) -> std::io::Res
     // buffer is wiped. It stays until the secret-file family ticket lands.
     read_guarded_bytes(path, class)
         .map(|owner| owner.expose_bytes().to_vec())
-        .map_err(|e| match e {
-            GuardedRead::Io(e) => std::io::Error::new(
-                e.kind(),
-                format!("Cannot read {} {}: {e}", class.noun(), path.display()),
-            ),
-            refused @ GuardedRead::Refused(_) => refused.into(),
-        })
+        .map_err(|e| checked_error(class, path, e))
 }
 
 /// Why [`read_config_text`] returned no text.

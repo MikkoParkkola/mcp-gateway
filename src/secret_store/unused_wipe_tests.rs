@@ -151,9 +151,7 @@ fn w11_iii_take_strings_zeroes_the_trees_own_strings() {
     string_addresses(&tree, &mut addresses);
     probe_reset();
     let mut scalars = Vec::new();
-    // By reference at the red base; B8 makes this call move `tree`.
-    super::take_strings(&tree, &mut scalars);
-    drop(tree);
+    super::take_strings(tree, &mut scalars);
     drop(scalars);
     for addr in addresses {
         let wipe = probe_wipe_at(addr).unwrap_or_else(|| panic!("string at {addr:#x} not zeroed"));
