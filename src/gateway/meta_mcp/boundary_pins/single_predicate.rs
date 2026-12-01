@@ -747,9 +747,9 @@ fn single_principal_predicate() {
     );
 }
 
-/// The ApiKey detector takes `matches!` bare, by its core or std path, and in
+/// The `ApiKey` detector takes `matches!` bare, by its core or std path, and in
 /// raw-identifier spellings, and nothing else: another root's `matches!`,
-/// or a `matches!` that never names ApiKey, is not a check.
+/// or a `matches!` that never names `ApiKey`, is not a check.
 #[test]
 fn the_matches_detector_reads_each_spelling() {
     let seen = |code: &str| {
