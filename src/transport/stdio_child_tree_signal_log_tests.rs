@@ -239,25 +239,34 @@ async fn an_exit_after_the_kill_is_still_the_kill_of_a_gone_group() {
         .expect("the leader is held in its TERM trap");
     arm(pid);
     inject(pid, Esrch::AfterExit);
-    // Releases the leader once the answer's wait has begun, or at once when the
-    // kill returned without waiting, so no thread outlives the row.
-    let returned = std::sync::Arc::new(AtomicBool::new(false));
-    let releaser = std::thread::spawn({
-        let (release, returned) = (release.clone(), std::sync::Arc::clone(&returned));
-        move || {
+    // A scoped thread releases the leader once the answer's wait has begun, or
+    // when the kill came back without one; the scope joins it on every path, a
+    // panic in start_kill included. Reaching its bound instead fails the row by
+    // name: a gate opened by time alone proves nothing about the wait.
+    let returned = AtomicBool::new(false);
+    let on_bound = std::thread::scope(|s| {
+        let releaser = s.spawn(|| {
             let by = std::time::Instant::now() + bound;
-            while !waiting_for_exit(pid)
-                && !returned.load(Ordering::SeqCst)
-                && std::time::Instant::now() < by
-            {
+            let on_bound = loop {
+                if waiting_for_exit(pid) || returned.load(Ordering::SeqCst) {
+                    break false;
+                }
+                if std::time::Instant::now() >= by {
+                    break true;
+                }
                 std::thread::sleep(Duration::from_millis(1));
-            }
+            };
             std::fs::write(&release, "").expect("release the leader");
-        }
+            on_bound
+        });
+        tree.start_kill();
+        returned.store(true, Ordering::SeqCst);
+        releaser.join().expect("the release thread")
     });
-    tree.start_kill();
-    returned.store(true, Ordering::SeqCst);
-    releaser.join().expect("the release thread");
+    assert!(
+        !on_bound,
+        "the gate opened on the release thread's bound, not on the answer's wait"
+    );
     assert_eq!(take(pid), [Sent::KillGone]);
     assert!(
         mark("trap_done.mark"),
