@@ -385,22 +385,50 @@ pub(crate) fn unused_entries_until(
     let _lock = take_lock(&vault.lock_path, deadline)?;
     // A delete's mark is settled first where no call can still be running, so
     // an entry whose late delete landed is not listed again.
+    let mut classes = Vec::new();
     for (name, store, probed) in super::inflight::probe_all(&vault.index, stores) {
         tracing::debug!(entry = %name, store = store.as_str(), ?probed, "a pending delete was probed");
+        if let super::inflight::Probed::Kept { class: Some(class) } = probed {
+            classes.push((name, store, class));
+        }
     }
+    // A mark the probe kept: its entry is listed whatever the store answers,
+    // so an absence not yet durable is shown, never dropped (and an `exists`
+    // error cannot fail the listing for it).
+    let marks = vault.index.pending()?;
     let mut unused = Vec::new();
     for live in vault.index.live()? {
         if referenced.contains(&live.name) {
             continue;
         }
-        // An index row is a candidate: the store is asked whether it exists.
         let Some(store) = stores.iter().find(|s| s.kind().as_str() == live.store) else {
             continue;
         };
+        let kind = store.kind();
+        if let Some(mark) = marks
+            .iter()
+            .find(|m| m.name == live.name && m.store == kind.as_str())
+        {
+            let error = classes
+                .iter()
+                .find(|(name, store, _)| *name == live.name && *store == kind)
+                .map(|(_, _, class)| class.clone());
+            unused.push(UnusedEntry {
+                name: live.name,
+                store: kind,
+                created_at_ms: live.created_at_ms,
+                pending: Some(PendingState {
+                    since_ms: mark.at_ms,
+                    error,
+                }),
+            });
+            continue;
+        }
+        // Any other index row is a candidate: the store is asked whether it exists.
         if store.exists(&live.name)? {
             unused.push(UnusedEntry {
                 name: live.name,
-                store: store.kind(),
+                store: kind,
                 created_at_ms: live.created_at_ms,
                 pending: None,
             });
