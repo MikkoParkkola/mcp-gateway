@@ -286,6 +286,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) source scanner reading the crate's own source for the MIK-8387 boundary pins; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/session_client.rs",
+        "cfg(test) session pin re-reading each production source file the shared walk reaches, to list the lines naming the session kind; no secret",
+    ),
+    (
         "src/gateway/meta_mcp/boundary_pins/caller_view.rs",
         "cfg(test) source scanner reading the crate's own sources to count unfiltered capability-provider reads; no secret",
     ),

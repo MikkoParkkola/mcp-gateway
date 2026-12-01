@@ -271,6 +271,7 @@ fn breaker() -> CircuitBreakerConfig {
 /// (quota from the identity, principal from the token), limited to 1/min.
 fn oidc_client(actor: &str, token: &str) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: Some(QuotaPrincipal::oidc_identity(actor)),
         name: actor.to_string(),
         // MIK-6704.IDENT.1a: a test fixture minting the key-server shape,

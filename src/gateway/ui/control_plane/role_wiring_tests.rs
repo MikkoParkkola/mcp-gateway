@@ -12,6 +12,7 @@ use crate::key_server::policy::{PolicyEngine, RequestedScopes, ScopeRefusal};
 
 fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         quota_principal: None,
         name: "c".to_string(),

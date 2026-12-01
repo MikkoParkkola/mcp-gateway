@@ -12,7 +12,9 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::keys_create_fixture_tests::{Call, Fixture, KNOWN, ROOT, Sent, Setup, admin_client};
+use super::keys_create_fixture_tests::{
+    Call, Fixture, KNOWN, ROOT, Sent, Setup, admin_client, single_user_solo,
+};
 use crate::config::{AuthConfig, Config};
 
 /// The single operator's token in these rows.
@@ -466,27 +468,7 @@ fn f8_the_held_answer_carries_the_secret_once() {
 /// in use and never used; the gateway read names only the new one.
 #[test]
 fn k1_the_keys_list_shows_the_waiting_key_not_live() {
-    let solo = "solo-key-route-secret";
-    let text = format!(
-        "secrets:\n  store: files\nbackends: {{}}\nauth:\n  enabled: true\n  single_user: true\n  api_keys:\n    - name: solo\n      key_sha256: \"{}\"\n      backends: [\"*\"]\n",
-        digest_of(solo)
-    );
-    let running = AuthConfig {
-        enabled: true,
-        single_user: true,
-        api_keys: vec![crate::config::ApiKeyConfig {
-            name: "solo".into(),
-            key_sha256: Some(digest_of(solo)),
-            backends: vec!["*".into()],
-            ..Default::default()
-        }],
-        ..AuthConfig::default()
-    };
-    let fx = Fixture::new(Setup {
-        text,
-        running,
-        ..Setup::default()
-    });
+    let fx = Fixture::new(single_user_solo());
     let sent = fx.post(Call::new(&fx.body("second")));
     assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
     let listed = fx.get();

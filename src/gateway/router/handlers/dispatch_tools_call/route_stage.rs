@@ -338,6 +338,7 @@ pub(super) fn caller_context<'a>(
         ),
         authentication: crate::gateway::meta_mcp::Authentication::of(client.as_ref()),
         credential_kind: crate::security::audit::CredentialKind::of(client.as_ref()),
+        previous_secret: client.as_ref().is_some_and(|c| c.previous_secret),
         authorizer,
         api_key_name: client.as_ref().map(|c| c.name.as_str()),
         agent_id,

@@ -318,13 +318,13 @@ fn p6b_the_expiry_checked_is_the_expiry_written() {
     assert!(file.contains(&at(NOW + 1)), "{file}");
 }
 
-/// P6 under the lock: an expiry still ahead when the route checks, but past
-/// when the writer holds the lock, is refused. The test holds the config lock
-/// until the writer itself is waiting on it (the lock's own waiter count, a
-/// signal only the writer's wait raises), then moves the clock and lets go, so
-/// only a clock read made under the lock sees the later time.
-#[test]
-fn p6_the_clock_is_read_again_under_the_lock() {
+/// Shared by the two rows on the second expiry check: posts an expiry one
+/// minute out, keeps gateway.yaml's lock until the route's writer is queued
+/// for it, calls `then` and releases. Returns the fixture, its bytes before
+/// the post, the reply, and `then`'s value, which outlives the request.
+fn expiry_checked_while_the_writer_waits<T>(
+    then: impl FnOnce() -> T,
+) -> (Fixture, Vec<u8>, Sent, T) {
     use crate::config_persistence::lock::{lock_config, lock_path, waiters_for_test};
     use std::time::{Duration, Instant};
     let _clock = crate::clock::test_clock::at_secs(NOW);
@@ -349,12 +349,25 @@ fn p6_the_clock_is_read_again_under_the_lock() {
                 .await
                 .expect("the writer never waited on the lock; a hung row is not a red");
             waited.set(true);
-            *later.borrow_mut() = Some(crate::clock::test_clock::at_secs(NOW + 120));
+            *later.borrow_mut() = Some(then());
             drop(held);
         };
         tokio::join!(send, advance).0
     });
     assert!(waited.get(), "premise: the writer's lock wait never began");
+    let kept = later.into_inner().expect("set once the writer waited");
+    (fx, before, sent, kept)
+}
+
+/// P6 under the lock: an expiry still ahead when the route checks, but past
+/// when the writer holds the lock, is refused. The test holds the config lock
+/// until the writer itself is waiting on it (the lock's own waiter count, a
+/// signal only the writer's wait raises), then moves the clock and lets go, so
+/// only a clock read made under the lock sees the later time.
+#[test]
+fn p6_the_clock_is_read_again_under_the_lock() {
+    let (fx, before, sent, _later) =
+        expiry_checked_while_the_writer_waits(|| crate::clock::test_clock::at_secs(NOW + 120));
     let status = StatusCode::UNPROCESSABLE_ENTITY;
     let expected = invalid_field("expires_at");
     assert_refusal(

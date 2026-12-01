@@ -44,6 +44,7 @@ fn meta(signing_enabled: bool) -> MetaMcp {
 /// Built exactly as `router/handlers.rs` builds one; only the authorizer varies.
 fn ctx(authorizer: &(dyn ToolAuthorizer + Sync)) -> MetaMcpCallerContext<'_> {
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         execution: None,
         signing: None,
