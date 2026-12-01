@@ -16,7 +16,8 @@ fn config_listing(env_files: &[&Path]) -> (tempfile::TempDir, PathBuf) {
     use std::fmt::Write as _;
     let mut text = String::from("env_files:\n");
     for path in env_files {
-        writeln!(text, "  - \"{}\"", path.display()).expect("write to a String");
+        // Single-quoted: YAML reads a Windows path's backslashes literally.
+        writeln!(text, "  - '{}'", path.display()).expect("write to a String");
     }
     file("gateway.yaml", &text)
 }

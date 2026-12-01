@@ -9,16 +9,10 @@ use std::path::{Path, PathBuf};
 use super::{Naming, NamingSources, naming};
 use crate::wiped_bytes::{probe_allocations, probe_any_holds, probe_reset, probe_wipe_at};
 
-/// Writes `text` to `dir/name`, readable by its owner only.
+/// Writes `text` to `dir/name`, readable by its owner only on every platform.
 fn private(dir: &Path, name: &str, text: &str) -> PathBuf {
-    use std::io::Write as _;
     let path = dir.join(name);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut out = options.open(&path).expect("create");
-    out.write_all(text.as_bytes()).expect("fill");
+    crate::gateway::test_helpers::write_owner_only(&path, text).expect("write owner-only");
     path
 }
 

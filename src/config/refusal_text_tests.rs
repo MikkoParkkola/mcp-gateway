@@ -5,24 +5,10 @@
 //! the refusal, as an operator reads it, must not contain it. Names may
 //! appear (a variable name, a key name), values never.
 
-use std::path::PathBuf;
-
+// Fixtures are owner-only on every platform, so the guarded read's mode or
+// ACL check passes and the refusal under test is the one the row means.
+use super::holder_wipe_tests::file;
 use crate::config::{Config, EnvOverlay, PENDING_SLOT_PREFIX};
-
-/// A temp directory holding `name` with `text`, private to its owner (0600)
-/// so the guarded read's mode check passes and the refusal under test is
-/// the one the row means, kept alive with its path.
-fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join(name);
-    std::fs::write(&path, text).expect("write");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-    }
-    (dir, path)
-}
 
 /// The refusal `load` gives for `text` as gateway.yaml, as the operator reads
 /// it (the whole cause chain).

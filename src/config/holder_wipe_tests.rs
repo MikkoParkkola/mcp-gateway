@@ -10,16 +10,13 @@ use std::path::PathBuf;
 use crate::config::{EnvOverlay, PENDING_SLOT_PREFIX};
 use crate::wiped_bytes::{probe_any_holds, probe_reset, probe_wipes};
 
-/// A private (0600) temp file holding `text`, kept alive with its path.
+/// A temp file holding `text`, private to its owner on every platform (0600
+/// on Unix, an owner-only ACL on Windows) so the guarded read takes it; kept
+/// alive with its path.
 pub(super) fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(name);
-    std::fs::write(&path, text).expect("write");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-    }
+    crate::gateway::test_helpers::write_owner_only(&path, text).expect("write owner-only");
     (dir, path)
 }
 
