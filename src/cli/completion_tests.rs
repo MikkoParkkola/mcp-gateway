@@ -17,6 +17,29 @@ fn script(shell: CompletionShell) -> String {
     generate(shell, completion_tree(&tools())).script
 }
 
+/// What bash offers for the command at `path` (empty for the root): the words of that case's `opts` that are neither
+/// a flag nor a positional's `[NAME]`/`<NAME>` placeholder.
+fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
+    let label = std::iter::once("mcp__subcmd__gateway")
+        .chain(path.split_whitespace())
+        .collect::<Vec<_>>()
+        .join("__subcmd__");
+    let head = format!("        {label})\n");
+    let at = bash
+        .find(&head)
+        .unwrap_or_else(|| panic!("no bash case {label}"));
+    let rest = &bash[at + head.len()..];
+    rest[..rest.find("\n            ;;\n").unwrap_or(rest.len())]
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("opts=\""))
+        .unwrap_or_default()
+        .trim_end_matches('"')
+        .split_whitespace()
+        .filter(|w| !w.starts_with(['-', '[', '<']))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// C0: bash and zsh are `clap_complete`'s own output for the completion copy, byte for byte.
 #[test]
 fn bash_and_zsh_are_clap_completes_own() {
@@ -40,25 +63,22 @@ fn bash_and_zsh_are_clap_completes_own() {
 #[test]
 fn bash_and_zsh_carry_the_closed_lists() {
     let bash = script(CompletionShell::Bash);
-    let case = |name: &str| -> String {
-        let head = format!("        {name})\n");
-        let start = bash
-            .find(&head)
-            .unwrap_or_else(|| panic!("no bash case {name}"));
-        let rest = &bash[start + head.len()..];
-        rest[..rest.find("\n            ;;\n").unwrap_or(rest.len())].to_owned()
-    };
-    for leaf in ["invoke", "inspect"] {
-        let body = case(&format!(
-            "mcp__subcmd__gateway__subcmd__tool__subcmd__{leaf}"
-        ));
-        assert!(body.contains("good_cap other_cap"), "{leaf}: {body}");
+    for (leaf, want) in [
+        ("tool invoke", &TOOLS[..]),
+        ("tool inspect", &TOOLS[..]),
+        (
+            "tool completions",
+            &["bash", "fish", "powershell", "zsh"][..],
+        ),
+    ] {
+        let want: std::collections::BTreeSet<String> =
+            want.iter().map(|w| (*w).to_owned()).collect();
+        assert_eq!(bash_words(&bash, leaf), want, "{leaf}");
     }
-    assert!(
-        case("mcp__subcmd__gateway__subcmd__tool__subcmd__completions")
-            .contains("bash zsh fish powershell")
-    );
-    let grant = case("mcp__subcmd__gateway__subcmd__identity__subcmd__grants__subcmd__grant");
+    let grant = &bash[bash
+        .find("__subcmd__grants__subcmd__grant)\n")
+        .expect("the bash grant case")..];
+    let grant = &grant[..grant.find("\n            ;;\n").unwrap_or(grant.len())];
     assert!(
         grant.contains("--grant-id") && grant.contains("--scope"),
         "{grant}"
@@ -67,13 +87,56 @@ fn bash_and_zsh_carry_the_closed_lists() {
         grant.contains(r#"compgen -W "read execute any""#),
         "{grant}"
     );
-    assert!(
-        bash.contains(r#"COMPREPLY=($(compgen -W "trace debug info warn error" -- "${cur}"))"#),
-        "no log-level values in bash"
+    // Exact command sets. The root's oracle is the code's own tree (lead 2026-12-02: the frozen row's written-out
+    // list is not reproduced here): the visible top-level names of the built `Cli::command()`, clap's `help`
+    // included, equal the root case's command words in both directions, and there are 25.
+    let mut built = <crate::cli::Cli as clap::CommandFactory>::command();
+    built.build();
+    let top: std::collections::BTreeSet<String> = built
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .map(|c| c.get_name().to_owned())
+        .collect();
+    assert_eq!(top.len(), 25, "the visible top-level commands: {top:?}");
+    for member in ["serve", "tls", "tool", "identity", "help"] {
+        assert!(
+            top.contains(member),
+            "{member} is a visible top-level command"
+        );
+    }
+    assert_eq!(bash_words(&bash, ""), top, "bash root commands");
+    assert!(bash_words(&bash, "cap").contains("list"));
+    let set = |names: &[&str]| -> std::collections::BTreeSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    };
+    assert_eq!(
+        bash_words(&bash, "tool"),
+        set(&["invoke", "list", "inspect", "completions", "help"])
     );
-    assert!(
-        bash.contains("compopt -o filenames"),
-        "no file hint in bash"
+    assert_eq!(
+        bash_words(&bash, "identity grants"),
+        set(&["list", "grant", "revoke", "help"])
+    );
+    // Every visible command's context (clap's generated help subtree carries no global options) has both branches.
+    let contexts = visible_commands().len();
+    let log_branch = "            --log-level)\n                COMPREPLY=($(compgen -W \"trace debug info warn error\" -- \"${cur}\"))";
+    assert_eq!(
+        bash.matches(log_branch).count(),
+        contexts,
+        "bash --log-level branches"
+    );
+    let config_branches = bash
+        .split("            --config)\n")
+        .skip(1)
+        .filter(|rest| {
+            rest.split(";;")
+                .next()
+                .is_some_and(|b| b.contains("compopt -o filenames"))
+        })
+        .count();
+    assert_eq!(
+        config_branches, contexts,
+        "bash --config branches with the file hint"
     );
     let zsh = script(CompletionShell::Zsh);
     // clap_complete's zsh positional spec is `'<cardinality>:<id> -- <help>:<values>'`.
@@ -423,18 +486,99 @@ fn fish_and_powershell_carry_the_tree() {
         .map(|(p, f, k)| (pwsh_path(p), f.clone(), k.clone()))
         .collect();
     assert_eq!(pwsh_flags, want_flags, "PowerShell flags");
-    for v in TOOLS {
-        let want: Vec<String> = ["mcp-gateway;tool;invoke", "pos", "0", v, v]
-            .map(str::to_owned)
-            .to_vec();
-        assert!(entries.contains(&want), "PowerShell tool value {v}");
+    // Value bindings, `(path, positional index or option, value)`: the closed lists read from the visible tree plus
+    // the lists the completion copy adds (the five log levels at every path, the tool names, the four shells), equal
+    // fish's printer cases and PowerShell's `pos`/`val` entries, each compared on its own.
+    let mut bindings = BTreeSet::new();
+    for (path, cmd) in visible_commands() {
+        let p = path.join(" ");
+        for (i, arg) in cmd
+            .get_positionals()
+            .filter(|a| !a.is_hide_set())
+            .enumerate()
+        {
+            for v in arg
+                .get_possible_values()
+                .iter()
+                .filter(|v| !v.is_hide_set())
+            {
+                bindings.insert((p.clone(), i.to_string(), v.get_name().to_owned()));
+            }
+        }
+        for arg in cmd
+            .get_arguments()
+            .filter(|a| !a.is_hide_set() && !a.is_positional())
+        {
+            if let Some(long) = arg.get_long() {
+                for v in arg
+                    .get_possible_values()
+                    .iter()
+                    .filter(|v| !v.is_hide_set())
+                {
+                    bindings.insert((p.clone(), format!("--{long}"), v.get_name().to_owned()));
+                }
+            }
+        }
+        for v in ["trace", "debug", "info", "warn", "error"] {
+            bindings.insert((p.clone(), "--log-level".to_owned(), v.to_owned()));
+        }
     }
-    for v in ["read", "execute", "any"] {
-        let want: Vec<String> = ["mcp-gateway;identity;grants;grant", "val", "--scope", v, v]
-            .map(str::to_owned)
-            .to_vec();
-        assert!(entries.contains(&want), "PowerShell --scope value {v}");
+    for leaf in ["tool invoke", "tool inspect"] {
+        for t in TOOLS {
+            bindings.insert((leaf.to_owned(), "0".to_owned(), t.to_owned()));
+        }
     }
+    for s in ["bash", "zsh", "fish", "powershell"] {
+        bindings.insert(("tool completions".to_owned(), "0".to_owned(), s.to_owned()));
+    }
+    for member @ (p, k, v) in [
+        ("tool invoke", "--format", "json"),
+        ("tool invoke", "--format", "table"),
+        ("tool invoke", "--format", "plain"),
+        ("init", "--profile", "local"),
+        ("init", "--profile", "minimal"),
+    ] {
+        let (p, k, v) = (p.to_owned(), k.to_owned(), v.to_owned());
+        assert!(
+            bindings.contains(&(p, k, v)),
+            "the tree read holds {member:?}"
+        );
+    }
+    let mut fish_bindings = BTreeSet::new();
+    let mut lines = fish.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let Some(at) = line
+            .strip_prefix("case '")
+            .and_then(|r| r.strip_suffix('\''))
+        else {
+            continue;
+        };
+        let Some(values) = lines.peek().and_then(|l| l.strip_prefix("printf '%s\\n' ")) else {
+            continue;
+        };
+        let (path, key) = at.rsplit_once(' ').unwrap_or(("", at));
+        for v in values.split(' ') {
+            fish_bindings.insert((
+                path.to_owned(),
+                key.to_owned(),
+                v.trim_matches('\'').to_owned(),
+            ));
+        }
+    }
+    assert_eq!(fish_bindings, bindings, "fish printer cases");
+    let pwsh_bindings: BTreeSet<_> = entries
+        .iter()
+        .filter(|e| e.len() == 5 && (e[1] == "pos" || e[1] == "val"))
+        .map(|e| {
+            let path = e[0]
+                .strip_prefix("mcp-gateway")
+                .unwrap_or(&e[0])
+                .trim_start_matches(';')
+                .replace(';', " ");
+            (path, e[2].clone(), e[3].clone())
+        })
+        .collect();
+    assert_eq!(pwsh_bindings, bindings, "PowerShell value entries");
 }
 
 /// Every hidden command path and hidden argument of the full tree: `(path, long or command name, global)`.
@@ -594,31 +738,12 @@ fn no_hidden_item_reaches_a_script() {
             "zsh context for {hidden}"
         );
     }
-    // bash: no hidden command's parent offers its name among the parent case's opts.
-    let label = |path: &str| -> String {
-        let tool = bash.find("__subcmd__tool)\n").expect("the bash tool case");
-        let start = bash[..tool].rfind('\n').map_or(0, |n| n + 1);
-        let root = bash[start..tool].trim();
-        if path.is_empty() {
-            format!("{root})")
-        } else {
-            format!("{root}__subcmd__{})", path.replace(' ', "__subcmd__"))
-        }
-    };
+    // bash: no hidden command's parent offers its name.
     for hidden in &commands {
         let (parent, name) = hidden.rsplit_once(' ').unwrap_or(("", hidden));
-        let head = format!("        {}\n", label(parent));
-        let body = &bash[bash
-            .find(&head)
-            .unwrap_or_else(|| panic!("bash case {head:?}"))
-            + head.len()..];
-        let opts = body
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("opts=\""))
-            .unwrap_or_default();
         assert!(
-            !opts.split_whitespace().any(|w| w == name),
-            "bash parent `{parent}` offers {hidden}: {opts}"
+            !bash_words(&bash, parent).contains(name),
+            "bash parent `{parent}` offers {hidden}"
         );
     }
 }
@@ -649,21 +774,12 @@ async fn the_tool_values_are_exactly_the_directory_names() {
         .collect();
     names.sort();
     let tree = || completion_tree(&names);
-    // bash: the words of the `tool invoke` case's opts that are neither flags nor a positional's `[NAME]`/`<NAME>`
-    // placeholder are exactly the tool names.
     let bash = generate(CompletionShell::Bash, tree()).script;
-    let head = "        mcp__subcmd__gateway__subcmd__tool__subcmd__invoke)\n";
-    let body = &bash[bash.find(head).expect("bash tool invoke case") + head.len()..];
-    let opts = body
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("opts=\""))
-        .and_then(|o| o.strip_suffix('"'))
-        .expect("bash opts");
-    let words: Vec<&str> = opts
-        .split_whitespace()
-        .filter(|w| !w.starts_with(['-', '[', '<']))
-        .collect();
-    assert_eq!(words, TOOLS, "bash tool invoke opts: {opts}");
+    assert_eq!(
+        bash_words(&bash, "tool invoke"),
+        std::collections::BTreeSet::from(TOOLS.map(str::to_owned)),
+        "bash tool invoke"
+    );
     assert!(
         generate(CompletionShell::Zsh, tree())
             .script

@@ -98,6 +98,11 @@ const RULED: &[Ruled] = &[
         signature: sig_kind,
     },
     Ruled {
+        long: "--output",
+        meaning: "Directory to write the generated files into",
+        signature: sig_output,
+    },
+    Ruled {
         long: "--path",
         meaning: "Path to the log (default: ~/.mcp-gateway/transparency/transparency.jsonl)",
         signature: sig_path,
@@ -140,43 +145,43 @@ const EXCEPTIONS: &[Exception] = &[
         long: "--ca-cert",
         leaf: "tls issue-server",
         meaning: "Path to the CA certificate file",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        ticket: "register 2775, ruled 2026-12-02: the issuing CA, a different meaning (design reopen)",
     },
     Exception {
         long: "--ca-cert",
         leaf: "tls issue-client",
         meaning: "Path to the CA certificate file",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        ticket: "register 2775, ruled 2026-12-02: the issuing CA, a different meaning (design reopen)",
     },
     Exception {
         long: "--cn",
         leaf: "tls init-ca",
         meaning: "Common Name of the certificate",
-        ticket: "ruled 2026-11-19: optional here (it has a default), kept",
+        ticket: "register 2775, ruled 2026-12-02: same meaning, optional with a default here",
     },
     Exception {
         long: "--config",
         leaf: "setup export",
-        meaning: "Gateway config file to read",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        meaning: "Path to the gateway configuration file (YAML)",
+        ticket: "register 2775, ruled 2026-12-02: same meaning, a local flag with its own default",
     },
     Exception {
         long: "--config",
         leaf: "doctor",
-        meaning: "Gateway config file to inspect (auto-detected when omitted)",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        meaning: "Path to the gateway configuration file (YAML)",
+        ticket: "register 2775, ruled 2026-12-02: same meaning, a local optional flag (auto-detected)",
     },
     Exception {
         long: "--format",
         leaf: "cap discover",
-        meaning: "Output format: \"table\" (human-readable), \"json\", or \"yaml\"",
-        ticket: "ruled 2026-11-19: same meaning, value set differs, kept",
+        meaning: "Output format",
+        ticket: "register 2775, ruled 2026-12-02: same meaning, a free-text value set",
     },
     Exception {
         long: "--format",
         leaf: "validate",
         meaning: "Output format",
-        ticket: "ruled 2026-11-19: same meaning, value set differs, kept",
+        ticket: "register 2775, ruled 2026-12-02: same meaning, its own value set",
     },
     Exception {
         long: "--json",
@@ -192,57 +197,15 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         long: "--output",
-        leaf: "cap import",
-        meaning: "Directory to write the generated capability files into",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "cap install",
-        meaning: "Local directory to save the downloaded capability into",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "cap import-url",
-        meaning: "Directory to write the generated capability files into",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "import apply",
-        meaning: "Directory to write generated draft files into",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "tls init-ca",
-        meaning: "Directory to write `ca.crt` and `ca.key` into",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "tls issue-server",
-        meaning: "Directory to write `server.crt` and `server.key`",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
-        leaf: "tls issue-client",
-        meaning: "Directory to write `<cn>.crt` and `<cn>.key`",
-        ticket: "ruled 2026-11-19: different meaning, kept",
-    },
-    Exception {
-        long: "--output",
         leaf: "init",
         meaning: "File path to write the generated configuration to",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        ticket: "register 2775, ruled 2026-12-02: a file, not a directory (design reopen)",
     },
     Exception {
         long: "--output",
         leaf: "setup wizard",
         meaning: "Path to write (or update) the gateway configuration file",
-        ticket: "ruled 2026-11-19: different meaning, kept",
+        ticket: "register 2775, ruled 2026-12-02: a file, not a directory (design reopen)",
     },
     Exception {
         long: "--shadow",
@@ -368,6 +331,35 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--validity-days", "tls init-ca", Some("3650")),
     ("--validity-days", "tls issue-server", Some("365")),
     ("--validity-days", "tls issue-client", Some("1")),
+    ("--output", "cap import", Some("capabilities")),
+    ("--output", "cap install", Some("capabilities")),
+    ("--output", "cap import-url", Some("capabilities")),
+    ("--output", "import apply", Some("capability-drafts")),
+    ("--output", "tls init-ca", Some("/etc/mcp-gateway/tls")),
+    ("--output", "tls issue-server", Some("/etc/mcp-gateway/tls")),
+    ("--output", "tls issue-client", Some(".")),
+    // Exception leaves: N1 compares each one's default too (only the help line and signature are excepted).
+    ("--output", "init", Some("gateway.yaml")),
+    ("--output", "setup wizard", Some("gateway.yaml")),
+    (
+        "--ca-cert",
+        "tls issue-server",
+        Some("/etc/mcp-gateway/tls/ca.crt"),
+    ),
+    (
+        "--ca-cert",
+        "tls issue-client",
+        Some("/etc/mcp-gateway/tls/ca.crt"),
+    ),
+    ("--cn", "tls init-ca", Some("MCP Gateway Root CA")),
+    ("--config", "setup export", Some("gateway.yaml")),
+    ("--config", "doctor", None),
+    ("--format", "cap discover", Some("table")),
+    ("--format", "validate", Some("text")),
+    ("--json", "api", Some("false")),
+    ("--json", "list", Some("false")),
+    ("--shadow", "cap discover", Some("false")),
+    ("--shadow", "doctor", Some("false")),
 ];
 
 fn sig_ca_cert() -> Signature {
@@ -426,6 +418,18 @@ fn sig_client_key() -> Signature {
         repeated: false,
         required: false,
         env: Some("MCP_GATEWAY_CLIENT_KEY".into()),
+        possible: vec![],
+    }
+}
+
+fn sig_output() -> Signature {
+    Signature {
+        short: Some('o'),
+        takes_value: true,
+        value_name: Some("OUTPUT".into()),
+        repeated: false,
+        required: false,
+        env: None,
         possible: vec![],
     }
 }

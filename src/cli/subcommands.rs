@@ -36,7 +36,7 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Pin a capability YAML by computing and writing its SHA-256 hash.
+    /// Pin a capability YAML with its SHA-256 hash
     ///
     /// Rewrites the file in place, adding (or replacing) a top-level
     /// `sha256:` line. The loader will reject any future modification to
@@ -66,7 +66,7 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Generate capability YAML files from an `OpenAPI` 3.x or Swagger 2.0 spec
+    /// Convert an OpenAPI spec into capability definitions
     ///
     /// Reads the spec, creates one capability file per operation, and writes
     /// them to the output directory. Supports both YAML and JSON input.
@@ -79,7 +79,9 @@ pub enum CapCommand {
         #[arg(required = true)]
         spec: PathBuf,
 
-        /// Directory to write the generated capability files into
+        /// Directory to write the generated files into
+        ///
+        /// The generated capability files go here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
 
@@ -112,7 +114,7 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Scan local configs and running processes for MCP servers
+    /// Auto-discover existing MCP servers on this machine
     ///
     /// Checks Claude Desktop, VS Code, Cursor, Windsurf, ~/.config/mcp/,
     /// running MCP processes, and `MCP_SERVER_*` environment variables.
@@ -127,7 +129,9 @@ pub enum CapCommand {
         after_help = "Examples:\n  mcp-gateway cap discover\n"
     )]
     Discover {
-        /// Output format: "table" (human-readable), "json", or "yaml"
+        /// Output format
+        ///
+        /// "table" (human-readable), "json", or "yaml".
         #[arg(short, long, default_value = "table")]
         format: String,
 
@@ -179,7 +183,9 @@ pub enum CapCommand {
         #[arg(long, default_value = "main")]
         branch: String,
 
-        /// Local directory to save the downloaded capability into
+        /// Directory to write the generated files into
+        ///
+        /// The downloaded capability is saved here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
     },
@@ -216,11 +222,11 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Probe a URL for an `OpenAPI` or GraphQL spec and generate capability files
+    /// Import API capabilities from a URL
     ///
-    /// Runs SSRF validation, discovers the spec via parallel probing, converts
-    /// it to capability YAML files, deduplicates against the output directory,
-    /// and writes the results.
+    /// Probes the URL for an `OpenAPI` or GraphQL spec, runs SSRF validation, discovers the spec via parallel
+    /// probing, converts it to capability YAML files, deduplicates against the output directory, and writes the
+    /// results.
     #[cfg(feature = "discovery")]
     #[command(
         name = "import-url",
@@ -236,7 +242,9 @@ pub enum CapCommand {
         #[arg(long, short_alias = 'p')]
         prefix: Option<String>,
 
-        /// Directory to write the generated capability files into
+        /// Directory to write the generated files into
+        ///
+        /// The generated capability files go here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
 
@@ -302,7 +310,9 @@ pub enum ProtocolImportCommand {
         #[arg(required = true)]
         file: PathBuf,
 
-        /// Directory to write generated draft files into.
+        /// Directory to write the generated files into
+        ///
+        /// The generated draft files go here.
         #[arg(short, long, default_value = "capability-drafts")]
         output: PathBuf,
 

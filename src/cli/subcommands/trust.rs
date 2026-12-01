@@ -203,7 +203,7 @@ pub enum RuntimeProviderArg {
 /// TLS certificate lifecycle subcommands (RFC-0051)
 #[derive(Subcommand, Debug)]
 pub enum TlsCommand {
-    /// Generate a self-signed Root CA certificate and private key.
+    /// Generate a Root CA certificate and key
     ///
     /// Store the CA key offline (or in a vault). Use the CA cert as the
     /// `ca_cert` path in `gateway.yaml`.
@@ -222,7 +222,9 @@ pub enum TlsCommand {
         #[arg(long, default_value_t = 3650)]
         validity_days: u32,
 
-        /// Directory to write `ca.crt` and `ca.key` into
+        /// Directory to write the generated files into
+        ///
+        /// `ca.crt` and `ca.key` are written here.
         #[arg(short, long, alias = "out", default_value = "/etc/mcp-gateway/tls")]
         output: PathBuf,
     },
@@ -255,7 +257,9 @@ pub enum TlsCommand {
         #[arg(long, default_value_t = 365)]
         validity_days: u32,
 
-        /// Directory to write `server.crt` and `server.key`
+        /// Directory to write the generated files into
+        ///
+        /// `server.crt` and `server.key` are written here.
         #[arg(short, long, alias = "out", default_value = "/etc/mcp-gateway/tls")]
         output: PathBuf,
     },
@@ -292,7 +296,9 @@ pub enum TlsCommand {
         #[arg(long, default_value_t = 1)]
         validity_days: u32,
 
-        /// Directory to write `<cn>.crt` and `<cn>.key`
+        /// Directory to write the generated files into
+        ///
+        /// `<cn>.crt` and `<cn>.key` are written here.
         #[arg(short, long, alias = "out", default_value = ".")]
         output: PathBuf,
     },

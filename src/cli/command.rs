@@ -195,7 +195,7 @@ pub(crate) enum Command {
     #[command(after_help = "Examples:\n  mcp-gateway api GET status\n")]
     Api(api::ApiArgs),
 
-    /// Lint capability YAMLs against agent-UX best practices
+    /// Validate capability definitions against agent-UX rules
     ///
     /// Validates one or more capability files (or directories) against the
     /// full agent-UX rules engine (AX-001..AX-009) and reports issues with
@@ -229,7 +229,7 @@ pub(crate) enum Command {
         no_color: bool,
     },
 
-    /// Invoke gateway tools directly from the shell without a running server
+    /// Invoke gateway tools directly from the CLI
     ///
     /// Loads capabilities from the configured directory and exposes them as
     /// composable CLI commands.  Supports JSON args from stdin for piping:
@@ -265,7 +265,7 @@ pub(crate) enum Command {
     )]
     Setup(SetupCommand),
 
-    /// Add an MCP backend to the gateway configuration
+    /// Add an MCP backend to gateway.yaml (or the `--config` file)
     ///
     /// Compatible with `claude mcp add` and `codex mcp add` CLI conventions.
     /// If `name` matches a known server in the built-in registry,
@@ -392,7 +392,7 @@ pub(crate) enum Command {
         json: bool,
     },
 
-    /// Diagnose gateway and backend health
+    /// Check gateway configuration and backend health
     ///
     /// Checks configuration, port availability, required env vars, HTTP
     /// reachability for HTTP backends, and whether any AI client is already
@@ -426,7 +426,9 @@ pub(crate) enum Command {
         #[arg(long)]
         fix: bool,
 
-        /// Gateway config file to inspect (auto-detected when omitted)
+        /// Path to the gateway configuration file (YAML)
+        ///
+        /// The file to inspect; auto-detected when omitted.
         #[arg(short, long)]
         config: Option<PathBuf>,
 
@@ -467,7 +469,7 @@ pub(crate) enum Command {
         no_registry_check: bool,
     },
 
-    /// Apply pending post-upgrade migrations and update the version stamp
+    /// Apply post-upgrade migrations and update version stamp
     ///
     /// Reads `~/.mcp-gateway/version.stamp`, compares it to the current binary
     /// version, and runs any registered migrations. `gateway.yaml` is backed up
@@ -506,7 +508,7 @@ pub(crate) enum Command {
         data_dir: Option<PathBuf>,
     },
 
-    /// Transparency log audit — verify chain integrity and query by session
+    /// Transparency log audit commands
     ///
     /// # Examples
     ///

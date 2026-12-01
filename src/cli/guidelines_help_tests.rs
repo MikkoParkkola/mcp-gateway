@@ -187,8 +187,8 @@ fn the_example_checker_names_each_fault() {
             "`a`: no actionable example parses to it"
         ]
     );
-    // An example clap wrapped onto a second line is read whole: alone, the first line is the case above.
-    assert_eq!(check("mcp-gateway a 'open\nend'"), Vec::<String>::new());
+    // An example clap wrapped onto a second (indented) line is read whole: alone, the first line is the case above.
+    assert_eq!(check("mcp-gateway a 'open\n  end'"), Vec::<String>::new());
 }
 
 // H3 (a typo suggests only visible commands) runs against the real binary: tests/cli_output_rows.rs.

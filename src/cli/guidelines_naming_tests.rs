@@ -145,6 +145,17 @@ fn flag_problems(
         let rule = ruled.iter().find(|r| r.long == *flag);
         let leaves: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
         for (_, leaf, sig, first, default) in rows.iter().map(|r| (&r.0, &r.1, &r.2, &r.3, &r.4)) {
+            // Every leaf's default is pinned, an exception leaf's too: an exception excuses only its help line and
+            // signature.
+            let want = defaults
+                .iter()
+                .find(|(f, l, _)| f == flag && l == leaf)
+                .map(|(_, _, d)| *d);
+            if want != Some(default.as_deref()) {
+                problems.push(format!(
+                    "{flag} on `{leaf}`: default {default:?}, ruled {want:?}"
+                ));
+            }
             if let Some(e) = exception_leaves.iter().find(|e| e.leaf == leaf) {
                 if first != e.meaning {
                     problems.push(format!(
@@ -168,15 +179,6 @@ fn flag_problems(
                 problems.push(format!(
                     "{flag} on `{leaf}`: help `{first}`, ruled `{}`",
                     rule.meaning
-                ));
-            }
-            let want = defaults
-                .iter()
-                .find(|(f, l, _)| f == flag && l == leaf)
-                .map(|(_, _, d)| *d);
-            if want != Some(default.as_deref()) {
-                problems.push(format!(
-                    "{flag} on `{leaf}`: default {default:?}, ruled {want:?}"
                 ));
             }
         }

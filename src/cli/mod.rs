@@ -209,7 +209,7 @@ pub struct Cli {
 /// duplicate flag could name one file here and another there.
 #[derive(Subcommand, Debug)]
 pub enum AccountsCommand {
-    /// Create a fresh empty account authority for the configured roots.
+    /// Create an empty personal-account store from --config (offline)
     ///
     /// Requires `accounts` in the selected config, requires both configured
     /// roots to be empty, and refuses rather than replacing, merging or
@@ -221,7 +221,7 @@ pub enum AccountsCommand {
         after_help = "Examples:\n  mcp-gateway accounts init-store --config ./gateway.yaml\n"
     )]
     InitStore,
-    /// Migrate one 3.x OAuth credential into the per-principal store.
+    /// Migrate one 3.x OAuth credential into the account store (offline)
     ///
     /// Offline and explicit. It opens an EXISTING store and never creates one,
     /// reads one 3.x credential file, and performs one guarded write. The 3.x

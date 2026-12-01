@@ -28,7 +28,7 @@ use clap::Subcommand;
 /// Skills management subcommands
 #[derive(Subcommand, Debug, Clone)]
 pub enum SkillsCommand {
-    /// Generate agent skill bundles from loaded capability definitions
+    /// Generate agent skill bundles from capability definitions
     ///
     /// Reads all YAML capabilities from the capabilities directory (or the path
     /// configured in `gateway.yaml`) and renders them as Markdown skill bundles
@@ -75,7 +75,7 @@ pub enum SkillsCommand {
         dry_run: bool,
     },
 
-    /// Import a SKILL.md file or directory into the local skill registry
+    /// Import a SKILL.md file into the registry
     ///
     /// Accepts a path to a `SKILL.md` file, a skill directory (containing
     /// `SKILL.md`), or an `http(s)://` URL.  The parsed skill is added to

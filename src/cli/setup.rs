@@ -12,7 +12,7 @@ use super::{ConnectionMode, ExportTarget};
 /// Setup subcommands: interactive import wizard or config export.
 #[derive(Subcommand, Debug)]
 pub enum SetupCommand {
-    /// Interactive setup wizard — scan AI clients and import MCP servers
+    /// Interactive setup wizard — import existing MCP servers
     ///
     /// Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex and
     /// running processes for existing MCP servers, lets you pick which ones to
@@ -43,7 +43,7 @@ pub enum SetupCommand {
         force: bool,
     },
 
-    /// Export gateway.yaml as client-native MCP config files
+    /// Generate client-specific MCP config files from gateway.yaml
     ///
     /// Generates JSON config entries for AI clients (Claude Code, Cursor, VS Code
     /// Copilot, Windsurf, Cline, Zed, Claude Desktop) from the single gateway.yaml.
@@ -91,7 +91,9 @@ pub enum SetupCommand {
         #[arg(long, value_name = "BACKUP")]
         rollback: Option<PathBuf>,
 
-        /// Gateway config file to read
+        /// Path to the gateway configuration file (YAML)
+        ///
+        /// The file to read.
         #[arg(short, long, default_value = "gateway.yaml")]
         config: PathBuf,
     },

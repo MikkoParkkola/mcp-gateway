@@ -13,7 +13,7 @@ use crate::cli::output::OutputFormat;
 /// All subcommands support `--format json|table|plain` for pipe-friendly output.
 #[derive(Subcommand, Debug)]
 pub enum ToolCommand {
-    /// Call a registered tool with JSON arguments
+    /// Call a tool with JSON arguments
     ///
     /// Arguments can be supplied as:
     /// - Individual `key=value` pairs: `invoke weather_current location=London`
@@ -70,7 +70,7 @@ pub enum ToolCommand {
         format: OutputFormat,
     },
 
-    /// Show the input schema for a specific tool
+    /// Show a tool's input schema
     ///
     /// Prints the tool's description and its JSON Schema input definition,
     /// useful for discovering required/optional parameters before invoking.
@@ -92,7 +92,7 @@ pub enum ToolCommand {
         format: OutputFormat,
     },
 
-    /// Generate shell tab-completion scripts
+    /// Generate shell completions
     ///
     /// Outputs a completion script for the requested shell.  Tool names from
     /// the local capabilities directory are injected as completions for the
