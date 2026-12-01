@@ -357,6 +357,10 @@ pub(crate) enum Command {
         /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
+
+        /// Remove without asking; needed when stdin is not a terminal (`--force` counts too)
+        #[arg(long)]
+        yes: bool,
     },
 
     /// List configured MCP backends

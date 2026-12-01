@@ -22,6 +22,7 @@ mod json;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::confirm::{Consent, confirm};
 use super::{CliExit, fail};
 
 use mcp_gateway::skills::{
@@ -292,16 +293,28 @@ pub fn run_skills_show(
     ExitCode::SUCCESS
 }
 
-/// Run `mcp-gateway skills remove <name>`.
-pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>) -> ExitCode {
+/// Run `mcp-gateway skills remove <name>`, asking first unless consent was given (after the not-found check, so a
+/// missing skill fails as before and asks nothing).
+pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>, consent: Consent) -> ExitCode {
     let path = resolve_registry_path(registry_path);
-    let mut registry = match SkillRegistry::load(&path) {
+    let load = || SkillRegistry::load(&path).map_err(|e| registry_unreadable(&path, &e));
+    let registry = match load() {
         Ok(r) => r,
-        Err(e) => {
-            return registry_unreadable(&path, &e);
-        }
+        Err(code) => return code,
     };
 
+    if !registry.skills.contains_key(name) {
+        return skill_not_found(name);
+    }
+    if let Some(stop) = confirm(&format!("Remove skill '{name}'?"), consent) {
+        return stop;
+    }
+    // The answer can take a person's time: remove from the registry as it is now, not the copy read before the
+    // question, so a skill another writer added meanwhile is kept.
+    let mut registry = match load() {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
     if registry.remove(name).is_none() {
         return skill_not_found(name);
     }

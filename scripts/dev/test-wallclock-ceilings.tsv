@@ -121,7 +121,7 @@ src/gateway/server/tests/stdio_telemetry_save.rs	1
 src/gateway/server/tests/task_shutdown_tail.rs	3
 src/gateway/server/tools_changed.rs	1
 src/gateway/server/tools_changed/stdio_tests.rs	1
-src/gateway/server/warmstart/login_tests.rs	4
+src/gateway/server/warmstart/login_tests.rs	3
 src/gateway/server/warmstart/tests.rs	1
 src/gateway/server/window_saver_lifetime_tests.rs	2
 src/gateway/server/window_saver_stall_tests.rs	4
