@@ -54,6 +54,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_write;
 mod overview;
 mod policies;
 #[cfg(feature = "firewall")]
@@ -909,3 +910,13 @@ mod keys_first_key_tests;
 #[cfg(test)]
 #[path = "keys_revoke_request_tests.rs"]
 mod keys_revoke_request_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "keys_rotate_tests.rs"]
+mod keys_rotate_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "keys_rotate_grace_tests.rs"]
+mod keys_rotate_grace_tests;

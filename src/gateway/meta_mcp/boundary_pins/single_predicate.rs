@@ -52,6 +52,12 @@ const ALLOWLIST: &[(&str, &str, &str, &str)] = &[
         "ApiKey",
         "subscription admission",
     ),
+    (
+        "src/security/audit.rs",
+        "shows_previous_secret",
+        "ApiKey",
+        "the previous-secret flag: only an API key has a previous secret",
+    ),
 ];
 
 fn allowlist_index(at: &Place, kind: &str) -> Option<usize> {

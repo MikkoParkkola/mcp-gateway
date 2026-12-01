@@ -130,6 +130,7 @@ fn callback_urls_must_be_absolute_https_with_a_host() {
 /// A non-admin principal `p` holding no credential.
 fn plain_caller() -> Caller {
     Caller {
+        previous_secret: false,
         principal: Some("p".to_owned()),
         identity: None,
         read_key: None,
@@ -239,6 +240,7 @@ fn operator_types_are_seen_by_admins_only() {
         kind: crate::events::types::SourceKind::GatewayOperational,
     };
     let caller = |admin| Caller {
+        previous_secret: false,
         principal: Some("p".to_owned()),
         identity: None,
         read_key: None,

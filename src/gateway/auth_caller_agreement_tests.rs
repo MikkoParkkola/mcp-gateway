@@ -60,6 +60,7 @@ pub(crate) fn mints() -> Vec<(&'static str, AuthenticatedClient)> {
         (
             "bad_unauthenticated_api_key_T1b",
             AuthenticatedClient {
+                previous_secret: false,
                 name: "k".to_owned(),
                 rate_limit: 0,
                 backends: vec!["*".to_owned()],
@@ -76,6 +77,7 @@ pub(crate) fn mints() -> Vec<(&'static str, AuthenticatedClient)> {
         (
             "bad_empty_principal_T1e",
             AuthenticatedClient {
+                previous_secret: false,
                 name: "k".to_owned(),
                 rate_limit: 0,
                 backends: vec!["*".to_owned()],

@@ -57,6 +57,7 @@ pub(in crate::gateway) fn anonymous_caller() -> MetaMcpCallerContext<'static> {
         std::sync::OnceLock::new();
     let retry = RETRY.get_or_init(crate::protocol::mrtr::RetryFields::default);
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         execution: None,
         signing: None,

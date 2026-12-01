@@ -48,6 +48,8 @@ pub(crate) struct OwnedCallerContext {
     authentication: Authentication,
     /// How the creating request presented its credential (D1-c audit `who`).
     credential_kind: crate::security::audit::CredentialKind,
+    /// Whether the creating request matched its key's previous secret.
+    previous_secret: bool,
     admin: crate::gateway::authz::AdminStanding,
     input_capabilities: Declared,
     session_id: Option<String>,
@@ -91,6 +93,7 @@ impl OwnedCallerContext {
         record_principal: crate::gateway::record_principal::RecordPrincipal,
         authentication: Authentication,
         credential_kind: crate::security::audit::CredentialKind,
+        previous_secret: bool,
         admin: crate::gateway::authz::AdminStanding,
         input_capabilities: Declared,
         session_id: Option<String>,
@@ -113,6 +116,7 @@ impl OwnedCallerContext {
             record_principal,
             authentication,
             credential_kind,
+            previous_secret,
             admin,
             input_capabilities,
             session_id,
@@ -260,6 +264,8 @@ impl OwnedCallerContext {
             record_principal: self.record_principal.clone(),
             authentication: self.authentication,
             credential_kind: self.credential_kind,
+            // The creating request's own previous-secret match (ROTATE.2w).
+            previous_secret: self.previous_secret,
             // No second lease. The worker's execution is admitted durably in
             // `Mode::Task`, and a `Mode::Sync` lease on the same principal and
             // key would refuse the very task it was taken for; there is also no

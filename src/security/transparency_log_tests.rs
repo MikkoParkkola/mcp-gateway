@@ -618,3 +618,64 @@ fn a_recomputed_entry_hash_is_sha256_tagged_hex_of_the_core() {
         "sha256:015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
     );
 }
+
+/// A signed log holding one record made with a key's old secret (the flag
+/// set in its `who`); gives the log and its config.
+fn flagged_log() -> (TempLog, Arc<TransparencyLogConfig>) {
+    let tmp = TempLog::new();
+    let cfg = cfg_with_sig(tmp.path());
+    let logger = TransparencyLogger::open(cfg.clone()).unwrap();
+    let mut who = crate::security::audit::AuditWho::gateway();
+    who.previous_secret = true;
+    let mut fields = serde_json::Map::new();
+    fields.insert("event".into(), serde_json::json!("w4"));
+    logger
+        .append_event(fields, &crate::security::audit::AuditEnvelope::ok(who))
+        .unwrap();
+    drop(logger);
+    (tmp, cfg)
+}
+
+/// One way to edit a flagged record's `who`, as a tamper row applies it.
+type Tamper = fn(&mut serde_json::Value);
+
+/// W4 (ROTATE.2), a guard row: the old-secret flag is covered by the record's
+/// hash and signature. Turning it off, dropping it, or dropping it and
+/// recomputing the hash without the signing key each fails the signed
+/// verify; the untouched log passes. Its red is the mutant M17 (the entry
+/// hash not covering the flag), which the third tamper kills.
+#[test]
+fn w4_the_old_secret_flag_cannot_be_edited_out() {
+    let (tmp, cfg) = flagged_log();
+    assert!(
+        verify_log_signed(tmp.path(), &cfg).unwrap().ok,
+        "control: the intact log verifies"
+    );
+    let tampers: [(&str, Tamper); 3] = [
+        ("turned off", |who| who["previous_secret"] = false.into()),
+        ("dropped", |who| {
+            who.as_object_mut().unwrap().remove("previous_secret");
+        }),
+        ("dropped, hash recomputed", |who| {
+            who.as_object_mut().unwrap().remove("previous_secret");
+        }),
+    ];
+    for (label, tamper) in tampers {
+        let (tmp, cfg) = flagged_log();
+        let mut entries = read_entries(tmp.path());
+        let last = entries.last_mut().unwrap();
+        assert_eq!(
+            last["who"]["previous_secret"], true,
+            "premise: the record is flagged"
+        );
+        tamper(&mut last["who"]);
+        if label.ends_with("recomputed") {
+            last["entry_hash"] = recompute_entry_hash(last).unwrap().into();
+        }
+        write_entries(tmp.path(), &entries);
+        assert!(
+            !verify_log_signed(tmp.path(), &cfg).unwrap().ok,
+            "{label}: the tamper verified"
+        );
+    }
+}

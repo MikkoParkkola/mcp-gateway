@@ -149,6 +149,7 @@ async fn auth_off_builds_a_task_for_a_keyed_call() {
 
 fn key_holder(principal: &str) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: principal.to_string(),
         rate_limit: 0,

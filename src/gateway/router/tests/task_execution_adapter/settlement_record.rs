@@ -25,6 +25,7 @@ use crate::security::transparency_log::TransparencyLogConfig;
 
 mod ci_rewrite_record;
 mod drain_bound;
+mod previous_secret;
 mod races;
 
 const UPSTREAM_HANDLE: &str = "upstream-job-settlement-record";
@@ -235,6 +236,8 @@ struct Setup {
     envelope_extra: Value,
     /// The record key the gateway keys principals with (MIK-8697 T-eq).
     record_key: &'static str,
+    /// The keys the gateway starts with.
+    auth: crate::config::AuthConfig,
 }
 
 impl Setup {
@@ -245,6 +248,7 @@ impl Setup {
             refusing: false,
             envelope_extra: json!({}),
             record_key: crate::gateway::record_principal::TEST_RECORD_KEY,
+            auth: two_principal_auth(),
         }
     }
 }
@@ -260,7 +264,7 @@ struct Fixture {
 /// The suite's real state with an attributing firewall, a transparency log,
 /// the peer under [`BACKEND`] and the recovery adapter installed.
 async fn fixture(setup: Setup, path: Path) -> Fixture {
-    let (state, store) = fixture_state(&two_principal_auth()).await;
+    let (state, store) = fixture_state(&setup.auth).await;
     let backend = Arc::new(Backend::new(
         BACKEND,
         BackendConfig {
@@ -333,7 +337,7 @@ async fn fixture(setup: Setup, path: Path) -> Fixture {
         app.live_config = std::sync::Arc::new(crate::config_reload::LiveConfig::with_auth(
             (*app.live_config.get()).clone(),
             Arc::new(crate::gateway::auth::ResolvedAuthConfig::from_config(
-                &two_principal_auth(),
+                &setup.auth,
                 setup.record_key,
             )),
         ));

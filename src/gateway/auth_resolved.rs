@@ -405,6 +405,7 @@ impl ResolvedAuthConfig {
         {
             return Some((
                 AuthenticatedClient {
+                    previous_secret: false,
                     quota_principal: self.bearer_quota_principal.clone(),
                     name: "bearer".to_string(),
                     principal: principal_of(token),
@@ -474,7 +475,7 @@ impl ResolvedAuthConfig {
         }
         let (current, previous) = key.accepted_digests();
         Some((
-            Self::client_of(key),
+            Self::client_of(key, via_previous),
             Some(NamedApiKey {
                 name: key.name.clone(),
                 personal: key.personal,
@@ -486,8 +487,11 @@ impl ResolvedAuthConfig {
 
     /// The caller a validated API key authenticates as: the one construction
     /// the token path and [`Self::client_for_key`] share.
-    fn client_of(key: &ResolvedApiKey) -> AuthenticatedClient {
+    /// `previous_secret`: this request's own match on the key's previous
+    /// digest; false for work done with no request.
+    fn client_of(key: &ResolvedApiKey, previous_secret: bool) -> AuthenticatedClient {
         AuthenticatedClient {
+            previous_secret,
             quota_principal: Some(key.quota_principal.clone()),
             name: key.name.clone(),
             // MIK-6704.IDENT.1a: the key's principal, stable across rotations
@@ -525,7 +529,7 @@ impl ResolvedAuthConfig {
         if key.approved_by.is_none() {
             return (!crate::config::api_key_expired_now(key.expires_at)
                 && binding.holds(key, |end| !crate::config::api_key_expired_now(Some(end))))
-            .then(|| Self::client_of(key));
+            .then(|| Self::client_of(key, false));
         }
         // Expiry, grace and approval must agree on one clock reading.
         let now = crate::clock::utc_now().ok()?;
@@ -548,7 +552,7 @@ impl ResolvedAuthConfig {
         (!crate::config::api_key_expired(key.expires_at, now)
             && binding.holds(key, |end| !crate::config::api_key_expired(Some(end), now))
             && self.binding_live(key, Some(now)))
-        .then(|| Self::client_of(key))
+        .then(|| Self::client_of(key, false))
     }
 
     /// Check rate limiting for a fully resolved authenticated client.
