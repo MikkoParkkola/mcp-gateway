@@ -114,6 +114,10 @@ fn a_qualified_self_path_and_a_self_literal_need_rows() {
         "{W}trait K {{ const code: i32; }} fn f<T: K>(code: i32) -> W {{ W {{ code: <T>::code }} }}"
     );
     assert!(
+        !forms(&qself, "literal W").is_empty(),
+        "the literal is a site"
+    );
+    assert!(
         forms(&qself, "literal W")
             .iter()
             .all(|f| f.starts_with("OTHER")),
@@ -198,4 +202,167 @@ fn numbers_rows_are_checked_against_the_table() {
     assert_eq!(wrong_count(&source, &row("OK"), Some(&table)), 0);
     assert_eq!(wrong_count(&source, &row("MISSING"), Some(&table)), 1);
     assert_eq!(wrong_count(&source, &row("-32099"), Some(&table)), 1);
+}
+
+/// Third review (I): the first of two same-named tuple functions has every member read, not only
+/// the member its own return type names: the name is ambiguous before its body is walked.
+#[test]
+fn the_first_same_named_tuple_function_reads_every_member() {
+    let source = "struct A; struct B;
+        impl A { fn make() -> (i32, i32) { (-32001, -32005) } }
+        impl B { fn make() -> (String, i32) { (String::new(), -32002) } }";
+    let seen = judged(source, "");
+    assert!(has(&seen, "tuple member 1", "literal -32005"), "{seen:#?}");
+}
+
+/// Third review (B): `-X` sends the negation of X, so it is a number whose value is not read
+/// here and a table fails it, never X's own value.
+#[test]
+fn a_negated_constant_is_not_read_as_the_constant() {
+    let table = BTreeSet::from([-32600]);
+    let source = format!(
+        "{W}const X: i32 = -32600; fn neg(v: Option<i32>) -> W {{ W {{ code: v.unwrap_or(-X) }} }}"
+    );
+    assert_eq!(wrong_count(&source, &replay("neg"), Some(&table)), 1);
+}
+
+/// Third review (B): a negated expression is not read as the numbers inside it.
+#[test]
+fn a_negated_expression_is_not_read_as_its_numbers() {
+    let table = BTreeSet::from([32600]);
+    let source = format!(
+        "{W}fn neg(v: Option<i32>) -> W {{ W {{ code: v.unwrap_or(-(if v.is_none() {{ 32600 }} else {{ 32600 }})) }} }}"
+    );
+    assert_eq!(wrong_count(&source, &replay("neg"), Some(&table)), 1);
+}
+
+/// Third review (D): a `mut code` parameter may be reassigned, so a write of it is no forward.
+#[test]
+fn a_mut_code_parameter_is_no_forward() {
+    let source = format!("{W}fn f(mut code: i32) -> W {{ code = code.abs(); W {{ code }} }}");
+    let found = forms(&source, "literal W");
+    assert!(
+        !found.is_empty() && found.iter().all(|f| f.starts_with("OTHER")),
+        "{found:?}"
+    );
+}
+
+/// Third review (E): after `..` a pattern's position is not the tuple member, so a `code`
+/// bound in a tuple pattern with `..` carries no tuple provenance.
+#[test]
+fn a_tuple_pattern_with_rest_gives_no_member_provenance() {
+    let source = "fn r() -> (i32, i32) { (-32600, -32601) }
+        fn build(code: i32) -> i32 { code }
+        fn f() { let (.., code) = r(); build(code); }";
+    let row = "definition\tsrc/lib.rs\t-\tr\ttuple 0\tSOURCE\tr\n";
+    let inv = inventory_of(source);
+    let (classes, _, _) = reviewed(row);
+    let form = all_sites(&inv)
+        .into_iter()
+        .find(|(_, s)| s.func == "f" && s.what == "call -::build")
+        .map(|(_, s)| judged_text(&judge(&inv, &classes, &s)))
+        .unwrap_or_default();
+    assert!(form.starts_with("OTHER"), "{form}");
+}
+
+/// Third review (F): `*(code) = v` assigns through the parentheses.
+#[test]
+fn a_parenthesised_dereference_is_an_assignment() {
+    let source = "fn set(code: &mut i32, n: i32) { *(code) = n.abs(); }";
+    assert_eq!(
+        forms(source, "assign").len(),
+        1,
+        "{:?}",
+        forms(source, "assign")
+    );
+}
+
+/// Third review (A): a literal whose type name several integer `code` fields share has no single
+/// owner, so one of them classed NOT WIRE does not hide it.
+#[test]
+fn a_same_named_type_classed_not_wire_hides_no_other_literal() {
+    let table = BTreeSet::from([-32600]);
+    let source = "enum X { E { code: i32 } } struct E { code: i32 }
+        fn f() -> E { E { code: -32001 } }";
+    let not_wire = "definition\tsrc/lib.rs\tX::E\tcode\tfield\tNOT WIRE\tr\n";
+    assert_eq!(wrong_count(source, not_wire, Some(&table)), 1);
+}
+
+/// Third review (C): a same-named method in the caller's file does not hide a free function
+/// elsewhere whose parameter is `code`: the bare call is a site (fail closed).
+#[test]
+fn a_same_named_method_hides_no_bare_call() {
+    let mut inv =
+        inventory_of("struct S; impl S { fn emit(&self) {} } fn send() { emit(-32099); }");
+    inv.definitions.push(Definition {
+        file: "src/remote.rs".to_owned(),
+        line: 1,
+        owner: "-".to_owned(),
+        name: "emit".to_owned(),
+        member: "code".to_owned(),
+        kind: DefKind::Param {
+            index: 0,
+            receiver: false,
+        },
+    });
+    let found = all_sites(&inv)
+        .into_iter()
+        .filter(|(_, s)| s.what == "call -::emit")
+        .count();
+    assert_eq!(found, 1, "the bare call's code is a site");
+}
+
+/// Third review (J): a module-path call names a free function, so a SOURCE method of that name
+/// does not vouch for it.
+#[test]
+fn a_source_method_does_not_vouch_for_a_module_path_call() {
+    let source = "struct A; impl A { fn r() -> (i32, String) { (-32001, String::new()) } }
+        fn build(code: i32) -> i32 { code }
+        fn f() { let (code, _) = remote::r(); build(code); }";
+    let row = "definition\tsrc/lib.rs\tA\tr\ttuple 0\tSOURCE\tr\n";
+    let inv = inventory_of(source);
+    let (classes, _, _) = reviewed(row);
+    let form = all_sites(&inv)
+        .into_iter()
+        .find(|(_, s)| s.func == "f" && s.what == "call -::build")
+        .map(|(_, s)| judged_text(&judge(&inv, &classes, &s)))
+        .unwrap_or_default();
+    assert!(form.starts_with("OTHER"), "{form}");
+}
+
+/// Third review (L): a `Result` whose two sides hold integers at different tuple members has
+/// every member read.
+#[test]
+fn a_result_with_tuples_on_both_sides_reads_every_member() {
+    let source = "fn r(x: bool) -> Result<(i32, String), (String, i32)> {
+        if x { Ok((-32001, String::new())) } else { Err((String::new(), -32002)) } }";
+    let seen = judged(source, "");
+    assert!(has(&seen, "tuple member 1", "literal -32002"), "{seen:#?}");
+}
+
+/// Third review (row checks): a REPLAY detail of only a dash is no store, whatever spaces pad it.
+#[test]
+fn a_padded_dash_names_no_store() {
+    assert_eq!(wrong_count(&other_w(), &row_w("REPLAY", " - "), None), 1);
+}
+
+/// Third review (row checks): a forward row's detail is `-`.
+#[test]
+fn a_forward_detail_is_a_dash() {
+    assert_eq!(
+        wrong_count(&other_w(), &row_w("forward", "the cache"), None),
+        1
+    );
+}
+
+/// A function whose `literal W` site is OTHER.
+fn other_w() -> String {
+    format!("{W}fn f(n: i32) -> W {{ W {{ code: n.abs() }} }}")
+}
+
+/// W classed SENDS and one row of `kind` with `detail` for f's `literal W` site.
+fn row_w(kind: &str, detail: &str) -> String {
+    format!(
+        "definition\tsrc/lib.rs\tW\tcode\tfield\tSENDS\tr\nsite\tsrc/lib.rs\tf\tliteral W\t{kind}\t{detail}\tr\n"
+    )
 }
