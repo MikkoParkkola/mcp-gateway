@@ -33,6 +33,9 @@ pub struct MetaMcpCallerContext<'a> {
     /// How the credential was presented, for the audit record's `who`
     /// (D1-c). No `Default`: every construction site names it.
     pub(crate) credential_kind: crate::security::audit::CredentialKind,
+    /// The request matched its API key's previous secret (the client's own
+    /// flag, or the owned context's in a worker). No `Default`.
+    pub(crate) previous_secret: bool,
     /// Outer execution owner; an inner step can mark dispatch but cannot settle it.
     pub(crate) execution: Option<&'a admission::SyncLease>,
     /// Private external origin and completed signing admission, never backend metadata.
@@ -233,6 +236,8 @@ impl<'a> MetaMcpCallerContext<'a> {
             record_principal: self.record_principal.clone(),
             authentication: self.authentication,
             credential_kind: self.credential_kind,
+            // A chain step is the same request.
+            previous_secret: self.previous_secret,
             execution: self.execution,
             signing: self.signing,
             authorizer: self.authorizer,

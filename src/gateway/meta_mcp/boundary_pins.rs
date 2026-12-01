@@ -98,6 +98,8 @@ mod scan_tests;
 #[cfg(tp2)]
 mod secret_writers;
 #[cfg(tp2)]
+mod session_client;
+#[cfg(tp2)]
 mod shipped_reads;
 #[cfg(tp2)]
 mod single_predicate;

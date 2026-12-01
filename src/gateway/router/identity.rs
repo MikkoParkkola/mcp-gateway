@@ -509,6 +509,7 @@ mod mik_8659_caller_tests {
     #[test]
     fn t3_caller_key_golden() {
         let client = crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             name: "k".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],
@@ -529,6 +530,7 @@ mod mik_8659_caller_tests {
     #[test]
     fn t2_caller_key_refuses_bad_principals() {
         let unauthenticated = crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             name: "k".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],
@@ -580,6 +582,7 @@ mod mik_8659_caller_tests {
             reply.into_response().status()
         };
         let base = crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             name: "k".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],
