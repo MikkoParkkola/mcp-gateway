@@ -426,10 +426,15 @@ fn w3u_every_session_path_takes_the_one_session_client() {
     );
     let found = sorted(session.mentions);
     // Paste-ready, so a reviewed change is listed as the walk sees it.
-    let listing: String = found
-        .iter()
-        .map(|m| format!("({:?}, {:?}, {:?}, {:?}),\n", m.file, m.func, m.arm, m.line))
-        .collect();
+    let listing = found.iter().fold(String::new(), |mut out, m| {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            out,
+            "({:?}, {:?}, {:?}, {:?}),",
+            m.file, m.func, m.arm, m.line
+        );
+        out
+    });
     assert_eq!(
         found, want,
         "a production line naming the session variant, its builder or its text changed, \

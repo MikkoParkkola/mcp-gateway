@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 use super::e5_dashboard_session_tests::link::session_handle;
-use super::e5_dashboard_session_tests::{send, with_audit};
+use super::e5_dashboard_session_tests::{Reply, send, with_audit};
 
 /// An admin UI route the E1-f layer records; a grant write there is refused
 /// (503 without a control-plane store, 409 with one), so a replay changes nothing.
@@ -109,73 +109,80 @@ async fn w3u_the_sign_in_is_flagged_and_its_session_is_not() {
         // The session that sign-in opened, replayed on an admin route the
         // E1-f layer records: its record names the client the cookie attach
         // gave the request, never flagged, whichever secret opened it.
-        let handle = session_handle(&minted);
-        let at_replay = logged(&audit).len();
-        let replay = axum::http::Request::builder()
-            .method("POST")
-            .uri(GRANTS)
-            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
-                [127, 0, 0, 1],
-                52_344,
-            ))))
-            .header(axum::http::header::ORIGIN, &origin)
-            .header(
-                axum::http::header::COOKIE,
-                format!("{}={handle}", crate::gateway::auth::SESSION_COOKIE),
-            )
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
-            .body(axum::body::Body::from(
-                serde_json::json!({
-                    "grant": {"grant_id": "w3u", "subject_id": "w3u", "server_id": "w3u", "status": "approved"},
-                    "reason": "w3u",
-                    "rollback": {"summary": "revoke w3u", "step": "revoke"},
-                })
-                .to_string(),
-            ))
-            .expect("the replay builds");
-        let replayed = send(&state, replay).await;
-        // This fixture has no control-plane store, so a grant write is refused
-        // before anything is written (503); with a store it would be the
-        // always-409 refusal, since grants live in config. Either way the
-        // replay changes nothing and writes only the layer's record.
+        let record = replayed_session_record(&state, &audit, &origin, &minted).await;
         assert_eq!(
-            replayed.status,
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "premise: the replay is refused and changes nothing: {}",
-            replayed.body
-        );
-        assert_eq!(
-            replayed.json()["reason_code"],
-            "CONTROL_STORE_UNAVAILABLE",
-            "premise: refused for want of a store: {}",
-            replayed.body
-        );
-        let session: Vec<_> = logged(&audit)
-            .into_iter()
-            .skip(at_replay)
-            .filter(|record| record["event"] == "admin_action" && record["route"] == GRANTS)
-            .collect();
-        assert_eq!(
-            session.len(),
-            1,
-            "premise ({flagged}): the replay wrote one record (status {}): {session:?}",
-            replayed.status
-        );
-        assert_eq!(
-            session[0]["http_status"], 503,
-            "premise: the record is the refused replay's: {}",
-            session[0]
-        );
-        assert_eq!(
-            session[0]["who"]["credential_kind"], "dashboard_session",
-            "the replay is not judged by the dashboard-session client: {}",
-            session[0]
+            record["who"]["credential_kind"], "dashboard_session",
+            "the replay is not judged by the dashboard-session client: {record}"
         );
         assert!(
-            session[0]["who"].get("previous_secret").is_none(),
-            "a session opened with the {} secret is flagged: {}",
-            if flagged { "old" } else { "current" },
-            session[0]
+            record["who"].get("previous_secret").is_none(),
+            "a session opened with the {} secret is flagged: {record}",
+            if flagged { "old" } else { "current" }
         );
     }
+}
+
+/// Replays the session `minted` opened on [`GRANTS`] with its cookie and
+/// returns the one `admin_action` record the E1-f layer wrote for it. This
+/// fixture has no control-plane store, so the grant write is refused before
+/// anything is written (503); with a store it would be the always-409
+/// refusal, since grants live in config. Either way nothing changes.
+async fn replayed_session_record(
+    state: &std::sync::Arc<super::AppState>,
+    audit: &tempfile::TempDir,
+    origin: &str,
+    minted: &Reply,
+) -> serde_json::Value {
+    let at_replay = logged(audit).len();
+    let cookie = format!(
+        "{}={}",
+        crate::gateway::auth::SESSION_COOKIE,
+        session_handle(minted)
+    );
+    let grant = serde_json::json!({
+        "grant": {"grant_id": "w3u", "subject_id": "w3u", "server_id": "w3u", "status": "approved"},
+        "reason": "w3u",
+        "rollback": {"summary": "revoke w3u", "step": "revoke"},
+    });
+    let replay = axum::http::Request::builder()
+        .method("POST")
+        .uri(GRANTS)
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            52_344,
+        ))))
+        .header(axum::http::header::ORIGIN, origin)
+        .header(axum::http::header::COOKIE, cookie)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(grant.to_string()))
+        .expect("the replay builds");
+    let replayed = send(state, replay).await;
+    assert_eq!(
+        replayed.status,
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "premise: the replay is refused and changes nothing: {}",
+        replayed.body
+    );
+    assert_eq!(
+        replayed.json()["reason_code"],
+        "CONTROL_STORE_UNAVAILABLE",
+        "premise: refused for want of a store: {}",
+        replayed.body
+    );
+    let mut session: Vec<_> = logged(audit)
+        .into_iter()
+        .skip(at_replay)
+        .filter(|record| record["event"] == "admin_action" && record["route"] == GRANTS)
+        .collect();
+    assert_eq!(
+        session.len(),
+        1,
+        "premise: the replay wrote one record: {session:?}"
+    );
+    let record = session.remove(0);
+    assert_eq!(
+        record["http_status"], 503,
+        "premise: the record is the refused replay's: {record}"
+    );
+    record
 }
