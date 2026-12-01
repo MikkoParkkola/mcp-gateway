@@ -349,6 +349,7 @@ mod tests {
     #[test]
     fn w3f_the_events_caller_copies_the_clients_flag() {
         let identity = crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::for_test(),
             "https://idp.w3f.test".to_owned(),
             "w3f-subject".to_owned(),
             String::new(),
