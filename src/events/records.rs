@@ -280,7 +280,7 @@ impl Credential {
     /// Whether delivery may outlive this credential only up to a bound: every
     /// kind but an API key, whose expiry and grant every attempt re-reads.
     pub(crate) const fn bounded(&self) -> bool {
-        !matches!(
+        !core::matches!(
             self.kind,
             crate::security::audit::CredentialKind::ApiKey
                 | crate::security::audit::CredentialKind::None
@@ -414,7 +414,7 @@ impl std::fmt::Debug for Verified {
 pub(crate) fn verified_file(principal: &str, url: &str) -> String {
     let digest =
         crate::hashing::sha256_hex(&serde_json::to_vec(&[principal, url]).unwrap_or_default());
-    format!("{digest}.json")
+    std::format!("{digest}.json")
 }
 
 /// Create `dir` (and parents) owner-only.
@@ -475,7 +475,7 @@ pub(crate) fn write_record<T: Serialize>(
         reason = "temp name: a record's temporary write name"
     )]
     let suffix = rand::random::<u64>();
-    let temp = dir.join(format!(".{name}.{suffix}.tmp"));
+    let temp = dir.join(std::format!(".{name}.{suffix}.tmp"));
     // The handle is closed before the rename: Windows refuses to move a file
     // that is still open under an exclusive share mode.
     let written = {

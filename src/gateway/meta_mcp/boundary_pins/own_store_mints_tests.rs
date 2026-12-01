@@ -243,12 +243,15 @@ fn refused_across(files: &[(&str, String)]) -> Vec<String> {
 }
 
 /// A3.1, the one resolution rule swept as a cross product: every trusted std
-/// name, brought within records' reach by each import form, fails N1, and
-/// the real std macro with no such import passes.
+/// name, brought within reach by each import form, fails N1 even beside a
+/// path-qualified call, so the import itself is what is refused. The
+/// qualified call alone passes; the bare name alone fails, since records
+/// trusts a std macro only by its path (lead, confirm 3).
 #[test]
 fn a_trusted_std_name_resolves_only_to_std_by_any_import_form() {
     for word in STD_TRUSTED {
-        let call = format!("fn f() {{ let _ = {word}!(); }}");
+        let root = if word == "matches" { "core" } else { "std" };
+        let call = format!("fn f() {{ let _ = {root}::{word}!(); }}");
         let forms = [
             (
                 "plain use",
@@ -300,7 +303,15 @@ fn a_trusted_std_name_resolves_only_to_std_by_any_import_form() {
         assert_eq!(
             refused_across(&[(HOME, call)]),
             Vec::<String>::new(),
-            "`{word}` from std"
+            "`{root}::{word}` from std"
+        );
+        let bare = format!("fn f() {{ let _ = {word}!(); }}");
+        let refused = refused_across(&[(HOME, bare)]);
+        assert!(
+            refused
+                .iter()
+                .any(|r| r.contains(&format!("macro `{word}!` is not on records' trusted list"))),
+            "bare `{word}!` passed: {refused:?}"
         );
     }
 }
@@ -489,29 +500,37 @@ fn an_unreadable_cfg_attr_fails_closed() {
     );
 }
 
-/// Every way to bind the root `tracing` inside records fails N1, since a
-/// local one would turn the trusted `tracing::warn!` into any macro; outside
-/// records a local `tracing` does not reach records' scope.
+/// Every way to bind a trusted root inside records fails N1, for every root a
+/// trusted path starts with (`tracing`, `std`, `core`, `alloc`): a local one
+/// would turn `tracing::warn!` or `std::format!` into any macro (lead,
+/// confirm 3: `mod std` would reopen the bare-name class). Outside records a
+/// local one does not reach records' scope.
 #[test]
-fn every_way_to_bind_tracing_in_records_is_refused() {
-    for binding in [
-        "mod tracing {}",
-        "use other::tracing;",
-        "use other::shim as tracing;",
-        "extern crate minting as tracing;",
-        "use crate::helper::tracing::{self};",
-        "use other::{tracing, shim};",
-        "use other::{shim as tracing};",
-        "fn other() { use other::tracing; }",
-        "fn other() { mod tracing {} }",
-    ] {
-        assert!(
-            !refused_across(&[(HOME, with(binding))]).is_empty(),
-            "{binding} passed"
+fn every_way_to_bind_a_trusted_root_in_records_is_refused() {
+    for root in ["tracing", "std", "core", "alloc"] {
+        for binding in [
+            format!("mod {root} {{}}"),
+            format!("use other::{root};"),
+            format!("use other::shim as {root};"),
+            format!("extern crate minting as {root};"),
+            format!("use crate::helper::{root}::{{self}};"),
+            format!("use other::{{{root}, shim}};"),
+            format!("use other::{{shim as {root}}};"),
+            format!("fn other() {{ use other::{root}; }}"),
+            format!("fn other() {{ mod {root} {{}} }}"),
+        ] {
+            assert!(
+                !refused_across(&[(HOME, with(&binding))]).is_empty(),
+                "{binding} passed"
+            );
+        }
+        let outside = refused_across(&[("src/other.rs", format!("mod {root} {{}}"))]);
+        assert_eq!(
+            outside,
+            Vec::<String>::new(),
+            "`mod {root}` outside records"
         );
     }
-    let outside = refused_across(&[("src/other.rs", "mod tracing {}".to_owned())]);
-    assert_eq!(outside, Vec::<String>::new());
 }
 
 /// A macro called inside a trusted call's tokens is judged by the same list,
@@ -528,7 +547,7 @@ fn a_macro_inside_a_trusted_call_is_judged_too() {
         &with("fn other() { tracing::warn!(\"{}\", a::b::mint!()); }"),
         "macro `a::b::mint!` inside `tracing::warn!`",
     );
-    let fine = with("fn other() { let _ = format!(\"{}\", matches!(a, b) && a != b); }");
+    let fine = with("fn other() { let _ = std::format!(\"{}\", core::matches!(a, b) && a != b); }");
     assert_eq!(verdict(HOME, &fine), Vec::<String>::new());
 }
 
@@ -550,6 +569,6 @@ fn a_binding_item_hidden_in_a_macro_is_refused() {
             "inside `format!`, where N1 cannot judge it",
         );
     }
-    let words = with("fn other() { let _ = format!(\"use mod extern\"); }");
+    let words = with("fn other() { let _ = std::format!(\"use mod extern\"); }");
     assert_eq!(verdict(HOME, &words), Vec::<String>::new());
 }

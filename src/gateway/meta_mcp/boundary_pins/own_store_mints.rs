@@ -35,9 +35,12 @@ const OWNERS: [&str; 2] = ["StoredIdentity::verified", "LiveBinding::oidc_identi
 /// Clone, Default and Deserialize, and r4 R2 adds Copy and Debug.
 const ALLOWED_DERIVES: [&str; 0] = [];
 
-/// Erratum A3.1: the macros records may invoke, the ones it uses today. The
-/// std names resolve only to std: anywhere in the crate, bringing a macro in
-/// under one of them from elsewhere is refused, whatever the import form.
+/// Erratum A3.1, narrowed by the lead (confirm 3): records may invoke these
+/// std macros only by a std, core or alloc path (`std::format!`,
+/// `core::matches!`), never bare, so a `macro_rules!` inherited or emitted
+/// under the bare name cannot stand in for one. Anywhere in the crate,
+/// importing a macro under one of these names from elsewhere is still
+/// refused, whatever the import form.
 const STD_TRUSTED: [&str; 2] = ["format", "matches"];
 const STD_ROOTS: [&str; 3] = ["std", "core", "alloc"];
 /// Trusted only when invoked by exactly this path.
@@ -413,10 +416,9 @@ fn trusted_invocation(path: &syn::Path) -> bool {
 /// The trusted-list rule on a macro path given as its segments.
 fn trusted_words(words: &[String]) -> bool {
     let listed = match words {
-        [one] => {
-            STD_TRUSTED.contains(&one.as_str())
-                || CRATE_TRUSTED.iter().any(|(c, _)| *c == one.as_str())
-        }
+        // A bare name is trusted only for a hash-pinned crate macro; a std
+        // macro must carry its std, core or alloc path.
+        [one] => CRATE_TRUSTED.iter().any(|(c, _)| *c == one.as_str()),
         [root, one] => STD_ROOTS.contains(&root.as_str()) && STD_TRUSTED.contains(&one.as_str()),
         _ => false,
     };
