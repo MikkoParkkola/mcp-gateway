@@ -563,6 +563,7 @@ fn caller_identity_constructors_refuse_an_identity_that_names_no_one() {
 
     let id = |issuer: &str, subject: &str| {
         VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::for_test(),
             issuer.to_owned(),
             subject.to_owned(),
             "a@corp.invalid".to_owned(),
