@@ -142,10 +142,9 @@ fn a_parenthesised_assignment_target_is_a_site() {
     );
 }
 
-/// M3 (d), (e) and (g): `-(32600)` is read as -32600; an integer too large for i64 and an
-/// unread constant in `let code = X` are numbers whose value is not read, so a table fails them.
+/// M3 (d): `-(32600)` is read as -32600.
 #[test]
-fn numbers_keep_their_sign_and_unread_ones_fail_the_table() {
+fn a_negated_number_keeps_its_sign() {
     let table = BTreeSet::from([-32600]);
     let negated =
         format!("{W}fn neg(v: Option<i32>) -> W {{ W {{ code: v.unwrap_or(-(32600)) }} }}");
@@ -154,6 +153,12 @@ fn numbers_keep_their_sign_and_unread_ones_fail_the_table() {
         0,
         "-(32600) is in the table"
     );
+}
+
+/// M3 (e): an integer too large for i64 is a number whose value is not read, so a table fails it.
+#[test]
+fn an_integer_past_i64_fails_the_table() {
+    let table = BTreeSet::from([-32600]);
     let big = format!(
         "{W}fn big(v: Option<i128>) -> W {{ W {{ code: v.unwrap_or(9223372036854775808) as i32 }} }}"
     );
@@ -162,6 +167,13 @@ fn numbers_keep_their_sign_and_unread_ones_fail_the_table() {
         1,
         "too large to read"
     );
+}
+
+/// M3 (g): an unread constant in `let code = X` is a number whose value is not read, so a table
+/// fails it.
+#[test]
+fn an_unread_constant_fails_the_table() {
+    let table = BTreeSet::from([-32600]);
     let unread =
         format!("{W}const X: i32 = compute(); fn f() -> W {{ let code = X; W {{ code }} }}");
     assert_eq!(
@@ -171,7 +183,7 @@ fn numbers_keep_their_sign_and_unread_ones_fail_the_table() {
     );
 }
 
-/// IMP: numbers rows under a table: a readable constant in the table passes; an unknown name
+/// Control (passes before the review's fixes too): numbers rows under a table: a readable constant in the table passes; an unknown name
 /// and a number outside the table fail.
 #[test]
 fn numbers_rows_are_checked_against_the_table() {
