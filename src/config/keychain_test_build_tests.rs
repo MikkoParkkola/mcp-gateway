@@ -160,6 +160,12 @@ fn stmt_attrs(stmt: &syn::Stmt) -> &[syn::Attribute] {
         syn::Stmt::Expr(syn::Expr::Call(expr), _) => &expr.attrs,
         syn::Stmt::Expr(syn::Expr::MethodCall(expr), _) => &expr.attrs,
         syn::Stmt::Expr(syn::Expr::Path(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::If(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Match(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Unsafe(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Assign(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Macro(expr), _) => &expr.attrs,
+        syn::Stmt::Expr(syn::Expr::Return(expr), _) => &expr.attrs,
         _ => &[],
     }
 }
@@ -180,13 +186,34 @@ impl<'ast> syn::visit::Visit<'ast> for ClientWalk<'_> {
         self.depth_off -= usize::from(off);
     }
 
-    fn visit_path(&mut self, path: &'ast syn::Path) {
-        for segment in &path.segments {
-            if let Some(name) = self.names.iter().find(|name| segment.ident == **name) {
-                self.found.push(((*name).to_owned(), self.depth_off > 0));
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        self.note(ident);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.scan_tokens(mac.tokens.clone());
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+impl ClientWalk<'_> {
+    fn note(&mut self, ident: &proc_macro2::Ident) {
+        if let Some(name) = self.names.iter().find(|name| *ident == **name) {
+            self.found.push(((*name).to_owned(), self.depth_off > 0));
+        }
+    }
+
+    /// A macro's arguments are unparsed tokens: each client name among them
+    /// counts under the guard of the statement the call sits in. Code a macro
+    /// makes on its own, from no name in its arguments, is not seen here.
+    fn scan_tokens(&mut self, tokens: proc_macro2::TokenStream) {
+        for tree in tokens {
+            match tree {
+                proc_macro2::TokenTree::Ident(ident) => self.note(&ident),
+                proc_macro2::TokenTree::Group(group) => self.scan_tokens(group.stream()),
+                _ => {}
             }
         }
-        syn::visit::visit_path(self, path);
     }
 }
 
@@ -288,7 +315,8 @@ fn no_other_code_names_a_platform_client() {
 
 /// The scope rule PRESENT uses, on small blocks: a cfg covers the statement it
 /// is attached to and what that statement contains, nothing after it.
-/// Separators inside strings, and blocks that end early, change nothing.
+/// Separators inside strings, and blocks that end early, change nothing; a
+/// name in a `use` line or in a macro's arguments counts like any other.
 #[test]
 fn the_cfg_scope_rule_reads_the_governed_statement() {
     const ROW: &str = "the_cfg_scope_rule_reads_the_governed_statement";
@@ -307,6 +335,15 @@ fn the_cfg_scope_rule_reads_the_governed_statement() {
         (r#"#[cfg(not(test))] let os = ("; {", X::new());"#, true),
         ("#[cfg(any(not(test), test))] let os = X::new();", false),
         ("#[cfg(test)] let os = X::new();", false),
+        ("use a::X as Client; let _ = Client::new();", false),
+        ("let v = vec![a::X::new()];", false),
+        ("#[cfg(not(test))] let v = vec![a::X::new()];", true),
+        ("#[cfg(not(test))] if true { X::new(); }", true),
+        (
+            r#"#[cfg(any(not(test), target_os = "linux"))] let os = X::new();"#,
+            false,
+        ),
+        ("let f = || { #[cfg(not(test))] let os = X::new(); };", true),
     ];
     for (body, off) in cases {
         let block: syn::Block = syn::parse_str(&format!("{{ {body} }}")).expect("a block");
