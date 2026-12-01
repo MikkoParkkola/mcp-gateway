@@ -12,6 +12,9 @@ enum ConstValue {
     Unread,
 }
 
+/// A tuple literal held until the walk ends: (file, function, each member's line and forms).
+type TupleLiteral = (String, Option<String>, Vec<(usize, Vec<Form>)>);
+
 /// What the walk collects; matched and reported after it ends.
 #[derive(Default)]
 struct Inventory {
@@ -25,7 +28,7 @@ struct Inventory {
     /// Each tuple literal a function writes, as (file, function, each member's line and forms),
     /// kept until the walk ends: only then is it known whether two tuple functions share the
     /// name (`settle`).
-    tuple_literals: Vec<(String, Option<String>, Vec<(usize, Vec<Form>)>)>,
+    tuple_literals: Vec<TupleLiteral>,
     /// (file, function) -> the integer member of the tuple it returns.
     tuple_fns: BTreeMap<(String, String), usize>,
     /// (file, function) names that two tuple functions share (two impls' `make`): the walk
@@ -731,13 +734,10 @@ fn reaches(call: &Call, def: &Definition) -> Option<usize> {
     let owner_fits = match call.owner.as_deref() {
         Some("Self") => def.file == call.file && def.owner != "-",
         Some(o) if o.starts_with(|c: char| c.is_ascii_uppercase()) => def.owner == o,
-        // A module-path call (`remote::emit`) may name a free function in any file; a local one
-        // of that name never hides it (the inventory may over-report, never under-report).
-        Some(_) => def.owner == "-",
-        // A bare call names a free function; one of that name in the caller's own file (or a
-        // method there) never hides another with a `code` parameter (may over-report, never
-        // under-reports).
-        None => def.owner == "-",
+        // A module-path call (`remote::emit`) or a bare call names a free function in any file;
+        // a local function or method of that name never hides one with a `code` parameter (the
+        // inventory may over-report, never under-report).
+        Some(_) | None => def.owner == "-",
     };
     // `Type::method(&value, ..)` writes the receiver as the first argument.
     owner_fits.then_some(if receiver { index + 1 } else { index })
