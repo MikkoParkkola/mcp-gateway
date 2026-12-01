@@ -171,7 +171,7 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
         TEST_READER.with(|slot| slot.set(None));
         !finished
     });
-    assert!(cancelled, "the timeout fired while the read was held");
+    assert!(cancelled, "the load was still pending when it was dropped");
     W4C_III_GATE.store(true, Ordering::SeqCst);
 
     // Another test's cancelled read may report too, so look for this one's.
