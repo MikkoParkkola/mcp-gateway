@@ -294,6 +294,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) identity-source pin: hashes the bytes of the three identity-type source files; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/own_store_mints.rs",
+        "cfg(test) own-store token pin: reads each production source file the shared walk reaches, to count where the token is built; no secret",
+    ),
+    (
         "src/gateway/meta_mcp/boundary_pins/invoke_stages.rs",
         "cfg(test) source scanner reading the invoke stage files for the MIK-8488 stage pin; no secret",
     ),

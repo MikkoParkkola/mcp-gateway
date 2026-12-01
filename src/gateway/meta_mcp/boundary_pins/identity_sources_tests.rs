@@ -74,10 +74,24 @@ fn a_test_only_call_is_not_counted() {
 
 #[test]
 fn each_constructor_of_each_type_is_counted() {
-    let source = "fn f() { VerifiedIdentity::checked(a, b, c, None, v); CertIdentity::from_der(d); CertIdentity::parse(d); }";
+    let source = "fn f() { VerifiedIdentity::checked(p, a, b, c, None, v); CertIdentity::from_der(d); CertIdentity::parse(d); }";
     for kind in ["checked", "from_der", "parse"] {
         assert_eq!(count(source, "f", kind).as_deref(), Some("1"), "{kind}");
     }
+}
+
+/// The shared walker restores what it changed on the way out: the owner after
+/// a module, and the impl's `Self` after an impl block.
+#[test]
+fn the_walker_restores_the_owner_and_self_after_a_nested_scope() {
+    let source = "mod outer { impl CertIdentity { fn h(d: &[u8]) { Self::parse(d); } } \
+                  fn g() { Self::parse(d); } } fn f() { CertIdentity::parse(d); }";
+    assert_eq!(
+        count(source, "outer::CertIdentity::h", "parse").as_deref(),
+        Some("1")
+    );
+    assert_eq!(count(source, "outer::g", "parse"), None);
+    assert_eq!(count(source, "f", "parse").as_deref(), Some("1"));
 }
 
 #[test]
