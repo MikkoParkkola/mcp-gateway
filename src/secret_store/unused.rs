@@ -373,6 +373,12 @@ fn delete_settled(
     match store.exists(name) {
         Ok(true) => {}
         Ok(false) => {
+            // The absence is made durable before the index records it.
+            match store.settle_absent(name) {
+                Ok(()) => {}
+                Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+                Err(_) => return Err(refuse("the secret store could not be read")),
+            }
             index.append_removed_in(name, kind).map_err(unrecorded)?;
             return Ok(Deleted::AlreadyGone);
         }
