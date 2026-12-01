@@ -174,7 +174,7 @@ fn both(s: &Shells, line: &str, want: &[&str]) {
 fn completions_bind_values_to_their_argument() {
     let Some(s) = shells() else { return };
     let both = |line: &str, want: &[&str]| both(&s, line, want);
-    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
+    let (work, fish_script, pwsh_script) = (&s.work, s.fish_script.clone(), s.pwsh_script.clone());
     both("mcp-gateway tool invoke ", &TOOLS);
     both("mcp-gateway tool invoke g", &["good_cap"]);
     assert!(
@@ -230,7 +230,7 @@ fn completions_bind_values_to_their_argument() {
 
 /// C5: a `--config` value completes from the working folder in both shells, PowerShell by its own path completion.
 fn config_paths_complete_from_the_working_folder(s: &Shells) {
-    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
+    let (work, fish_script, pwsh_script) = (&s.work, s.fish_script.clone(), s.pwsh_script.clone());
     for line in [
         "mcp-gateway tool invoke --config ",
         "mcp-gateway tool invoke -c ",
@@ -272,7 +272,7 @@ fn config_paths_complete_from_the_working_folder(s: &Shells) {
 
 /// C5: after `--` only flags are offered, and PowerShell matches a finished word exactly and refuses wildcards.
 fn flags_and_powershell_case_rules(s: &Shells) {
-    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
+    let (work, fish_script, pwsh_script) = (&s.work, s.fish_script.clone(), s.pwsh_script.clone());
     for (line, member) in [
         ("mcp-gateway tool invoke good_cap --", "--format"),
         ("mcp-gateway tool completions bash --", "--help"),
@@ -319,7 +319,7 @@ fn flags_and_powershell_case_rules(s: &Shells) {
     );
 }
 
-/// C5's red proof against clap_complete: its own fish and PowerShell scripts for the same tree get these cases wrong,
+/// C5's red proof against `clap_complete`: its own fish and PowerShell scripts for the same tree get these cases wrong,
 /// each in the named way (cases it gets right are not claimed).
 #[test]
 fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {

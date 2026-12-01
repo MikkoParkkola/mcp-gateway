@@ -289,7 +289,8 @@ fn a_typo_suggests_only_the_visible_command() {
     let tree = <mcp_gateway::cli::Cli as clap::CommandFactory>::command();
     for name in HIDDEN {
         assert!(
-            tree.find_subcommand(name).is_some_and(|c| c.is_hide_set()),
+            tree.find_subcommand(name)
+                .is_some_and(clap::Command::is_hide_set),
             "{name} is a hidden top-level command"
         );
     }
