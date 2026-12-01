@@ -280,11 +280,23 @@ fn code_fields<'a>(inv: &'a Inventory, ty: &str) -> Vec<&'a Definition> {
         .collect()
 }
 
-/// A reviewed site row: its kind (`numbers`, `forward`, `REPLAY`, `COPY-OF`) and its detail
-/// (the numbers, where a replayed code was stored, or the type a copy is read from).
+/// A reviewed site row: its kind (`numbers`, `forward`, `REPLAY`, `COPY-OF`), its detail
+/// (the numbers, where a replayed code was stored, or the type a copy is read from), and how many
+/// OTHER sites it covers: one, or the `sites: N` its reason states when several share its file,
+/// function and what (each reviewed; a new one fails the count until it is).
 struct SiteRow {
     kind: String,
     detail: String,
+    sites: usize,
+}
+
+/// The `sites: N` a row's reason states, else one.
+fn stated_sites(reason: &str) -> usize {
+    reason
+        .split_once("sites: ")
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or(1)
 }
 
 /// The reviewed rows: definition classes by `def_key`, site rows by (file, function, what),
@@ -314,11 +326,12 @@ fn reviewed(
                     malformed.push(format!("duplicate definition row: {key}"));
                 }
             }
-            ["site", file, func, what, kind, detail, _reason] => {
+            ["site", file, func, what, kind, detail, reason] => {
                 let key = format!("{file}\t{func}\t{what}");
                 let row = SiteRow {
                     kind: (*kind).to_owned(),
                     detail: (*detail).to_owned(),
+                    sites: stated_sites(reason),
                 };
                 if sites.insert(key.clone(), row).is_some() {
                     malformed.push(format!("duplicate site row: {key}"));
@@ -451,7 +464,7 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
     let mut out = String::new();
     let mut unclassed = 0;
     let mut seen_defs = BTreeSet::new();
-    let mut seen_sites = BTreeSet::new();
+    let mut seen_sites: BTreeMap<String, usize> = BTreeMap::new();
     let _ = writeln!(out, "== definitions ({})", inv.definitions.len());
     for def in &inv.definitions {
         let key = def_key(def);
@@ -486,7 +499,7 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
                 }
             }
             Judged::Other { rest, copy_of } => {
-                seen_sites.insert(key.clone());
+                *seen_sites.entry(key.clone()).or_default() += 1;
                 let row = site_rows.get(&key);
                 if row.is_none() {
                     needs_row += 1;
@@ -517,8 +530,20 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
     for key in classes.keys().filter(|k| !seen_defs.contains(*k)) {
         wrong.push(format!("a definition row matches no definition: {key}"));
     }
-    for key in site_rows.keys().filter(|k| !seen_sites.contains(*k)) {
+    for key in site_rows.keys().filter(|k| !seen_sites.contains_key(*k)) {
         wrong.push(format!("a site row matches no OTHER site: {key}"));
+    }
+    // A row clears the sites it counts, never more: several OTHER sites sharing file, function and
+    // what need `sites: N` to match, so a new one fails until it is reviewed.
+    for (key, count) in &seen_sites {
+        if let Some(row) = site_rows.get(key)
+            && row.sites != *count
+        {
+            wrong.push(format!(
+                "{key}: the row covers {} site(s) but {count} share it (state `sites: {count}` once each is reviewed)",
+                row.sites
+            ));
+        }
     }
     let _ = writeln!(out, "== OTHER sites with no row, by definition or kind");
     for (key, n) in &per_def {
