@@ -139,10 +139,12 @@ impl EnvSource {
         self.text.as_ref()
     }
 
-    /// [`Self::owner`]'s text, borrowed.
+    /// [`Self::owner`]'s text, borrowed. A written call, as row W6 counts.
     fn text(&self) -> &str {
-        self.owner()
-            .map_or("", crate::wiped_bytes::WipedText::expose_str)
+        match self.owner() {
+            Some(text) => text.expose_str(),
+            None => "",
+        }
     }
 }
 
@@ -436,9 +438,12 @@ impl EnvOverlay {
     /// Every value this overlay's own env files assign: a scan for a name that
     /// a `${VAR}` could carry into the config must see each one as parsed.
     pub(crate) fn assigned_values(&self) -> impl Iterator<Item = &str> {
-        self.vars
-            .values()
-            .map(crate::wiped_bytes::WipedText::expose_str)
+        // The borrow is a written call inside a named fn, as row W6 counts;
+        // the method itself is never passed as a value.
+        fn value_text(value: &crate::wiped_bytes::WipedText) -> &str {
+            value.expose_str()
+        }
+        self.vars.values().map(value_text)
     }
 
     /// The reader `keychain:` references resolve through.

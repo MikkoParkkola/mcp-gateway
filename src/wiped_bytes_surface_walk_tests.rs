@@ -446,25 +446,7 @@ fn test_declared(root: &Path) -> BTreeSet<PathBuf> {
 /// owner names of all of them (M2). Test code is a `*_tests.rs` file, or a
 /// file the module tree declares only under `#[cfg(test)]`.
 pub(super) fn walk_tree(root: &Path) -> Vec<Source> {
-    let tests = test_declared(root);
-    let mut paths = Vec::new();
-    crate::test_source_files::rust_files(&root.join("src"), &mut paths);
-    paths.sort();
-    let (keys, files): (Vec<String>, Vec<syn::File>) = paths
-        .into_iter()
-        .filter(|path| !path.to_string_lossy().ends_with("_tests.rs"))
-        .filter(|path| !path.canonicalize().is_ok_and(|real| tests.contains(&real)))
-        .map(|path| {
-            let key = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let text = super::read(&path);
-            let file = syn::parse_file(&text).unwrap_or_else(|e| panic!("{key} parses: {e}"));
-            (key, file)
-        })
-        .unzip();
+    let (keys, files): (Vec<String>, Vec<syn::File>) = production_files(root).into_iter().unzip();
     let names = owner_names(&files);
     keys.into_iter()
         .zip(&files)
@@ -479,6 +461,30 @@ pub(super) fn walk_tree(root: &Path) -> Vec<Source> {
 pub(super) fn crate_walk() -> &'static [Source] {
     static WALK: std::sync::OnceLock<Vec<Source>> = std::sync::OnceLock::new();
     WALK.get_or_init(|| walk_tree(&super::crate_root()))
+}
+
+/// The parsed files [`walk_tree`] walks, by the rule its doc states, each
+/// keyed by its path from `root`; row W6 counts its borrows over this list.
+pub(super) fn production_files(root: &Path) -> Vec<(String, syn::File)> {
+    let tests = test_declared(root);
+    let mut paths = Vec::new();
+    crate::test_source_files::rust_files(&root.join("src"), &mut paths);
+    paths.sort();
+    paths
+        .into_iter()
+        .filter(|path| !path.to_string_lossy().ends_with("_tests.rs"))
+        .filter(|path| !path.canonicalize().is_ok_and(|real| tests.contains(&real)))
+        .map(|path| {
+            let key = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = super::read(&path);
+            let file = syn::parse_file(&text).unwrap_or_else(|e| panic!("{key} parses: {e}"));
+            (key, file)
+        })
+        .collect()
 }
 
 /// The reviewed `macro_rules!` definitions that can emit a W13 form (M3):

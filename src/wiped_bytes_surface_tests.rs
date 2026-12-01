@@ -540,6 +540,10 @@ mod walk;
 #[path = "wiped_bytes_surface_sweep_tests.rs"]
 mod sweep;
 
+/// Row W6: every borrow of an owner's bytes is on the reviewed site list.
+#[path = "wiped_bytes_borrow_tests.rs"]
+mod borrow;
+
 /// Asks, for a concrete type, whether it implements a trait: the inherent
 /// method exists only under the bound, and the trait's default answers
 /// otherwise. Resolved at compile time on the named type, so a check is
