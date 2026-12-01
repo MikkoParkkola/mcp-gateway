@@ -148,10 +148,12 @@ impl EnvSource {
     }
 }
 
-/// HMAC-SHA-256 of `bytes` under a key this process draws at random and
-/// never stores. An env file is often short and guessable, so a plain hash
-/// would let whoever reads one out of memory check candidate contents
-/// against it; without the key the value confirms nothing.
+/// HMAC-SHA-256 of `bytes` under a key drawn at random once per process and
+/// held only in its memory, never written out. An env file is often short
+/// and guessable: a digest that leaves the process (a dump excerpt, a copied
+/// record) cannot be checked offline against candidate contents without the
+/// key. Someone who can read the whole process memory has the key as well,
+/// so this does not defend against that reader.
 fn keyed_digest(bytes: &[u8]) -> [u8; 32] {
     static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     let key = KEY.get_or_init(|| {
@@ -280,12 +282,16 @@ pub(crate) fn substitution_naming_defined_key(
     // key all the files own refused `A=1` followed by `B=${A}` -- a
     // configuration that resolves exactly as written.
     let mut unresolved_here = defined.clone();
-    let mut pending: Option<(Option<String>, String)> = None;
+    // A value is never copied: it is a slice of `text`, from where it starts
+    // to the end of the line being read, so a value that continues onto later
+    // lines is the same slice grown. Only key names (identifiers) are owned.
+    let mut pending: Option<(Option<String>, usize)> = None;
     for line in text.lines() {
-        let (key, value) = if let Some((key, mut open)) = pending.take() {
-            open.push('\n');
-            open.push_str(line);
-            (key, open)
+        // `line` is a slice of `text`, so its offset is its distance from it.
+        let line_start = line.as_ptr() as usize - text.as_ptr() as usize;
+        let line_end = line_start + line.len();
+        let (key, value_start) = if let Some(open) = pending.take() {
+            open
         } else {
             let line = line.trim_start();
             if line.starts_with('#') {
@@ -309,17 +315,19 @@ pub(crate) fn substitution_naming_defined_key(
                 .unwrap_or(key)
                 .trim()
                 .to_string();
-            (Some(key), value.trim_start().to_string())
+            let value = value.trim_start();
+            (Some(key), value.as_ptr() as usize - text.as_ptr() as usize)
         };
+        let value = &text[value_start..line_end];
         // Rescanning the whole value on each continuation keeps the quote
         // state in one place; env-file values are short enough for that to
         // cost nothing.
-        let (found, unbalanced) = first_expanded_substitution(&value, &unresolved_here);
+        let (found, unbalanced) = first_expanded_substitution(value, &unresolved_here);
         if found.is_some() {
             return found;
         }
         if unbalanced {
-            pending = Some((key, value));
+            pending = Some((key, value_start));
             continue;
         }
         if let Some(key) = key {
@@ -341,47 +349,49 @@ pub(crate) fn substitution_naming_defined_key(
 /// misses `K='literal'$OTHER`, which the parser expands — measured against
 /// `dotenvy` rather than assumed.
 fn first_expanded_substitution(value: &str, defined: &BTreeSet<String>) -> (Option<String>, bool) {
-    let chars: Vec<char> = value.chars().collect();
+    // Walked by byte offset over `value` itself: the value is a secret, so it
+    // is never copied into a buffer of its own (a `Vec<char>` would be one).
+    let at = |i: usize| value.get(i..).and_then(|rest| rest.chars().next());
     let mut i = 0;
     let mut single = false;
     let mut double = false;
-    while i < chars.len() {
-        let c = chars[i];
+    while let Some(c) = at(i) {
+        let next = i + c.len_utf8();
         if single {
             if c == '\'' {
                 single = false;
             }
-            i += 1;
+            i = next;
             continue;
         }
         match c {
             '\\' => {
-                i += 2;
+                i = next + at(next).map_or(0, char::len_utf8);
                 continue;
             }
             '\'' => {
                 single = true;
-                i += 1;
+                i = next;
                 continue;
             }
             '"' => {
                 double = !double;
-                i += 1;
+                i = next;
                 continue;
             }
-            ' ' | '\t' if !double && chars.get(i + 1) == Some(&'#') => return (None, false),
+            ' ' | '\t' if !double && at(next) == Some('#') => return (None, false),
             '$' => {}
             _ => {
-                i += 1;
+                i = next;
                 continue;
             }
         }
-        let mut j = i + 1;
+        let mut j = next;
         // A braced name runs to the closing brace, whatever it contains:
         // `dotenvy` accepts a `.` in a key and expands `${BASE.URL}` as the
         // whole dotted name. Stopping at the first non-word character would
         // look for `BASE` and find nothing.
-        let braced = chars.get(j) == Some(&'{');
+        let braced = at(j) == Some('{');
         if braced {
             j += 1;
         }
@@ -391,20 +401,21 @@ fn first_expanded_substitution(value: &str, defined: &BTreeSet<String>) -> (Opti
         // literal. Accepting `_` here would both miss that expansion and
         // refuse a reload over `$A_B` when `A_B` is the key that happens to be
         // defined — measured against `dotenvy`, not assumed.
-        while chars.get(j).is_some_and(|c| {
+        while let Some(c) = at(j).filter(|c| {
             if braced {
                 *c != '}'
             } else {
                 c.is_alphanumeric()
             }
         }) {
-            j += 1;
+            j += c.len_utf8();
         }
-        let name: String = chars[start..j].iter().collect();
-        if !name.is_empty() && defined.contains(&name) {
-            return (Some(name), single || double);
+        // A name, not a value: the identifier the reference spells.
+        let name = &value[start..j];
+        if !name.is_empty() && defined.contains(name) {
+            return (Some(name.to_owned()), single || double);
         }
-        i = j.max(i + 1);
+        i = j.max(next);
     }
     (None, single || double)
 }
@@ -565,6 +576,20 @@ impl EnvOverlay {
     pub(crate) fn drop_source_texts(&mut self) {
         for source in &mut self.sources {
             source.text = None;
+        }
+    }
+
+    /// Refuses, before the in-load readers run, an overlay whose env text is
+    /// already gone: a reader would otherwise see an empty file and pass its
+    /// check (fail open) in a release build, where the accessor cannot panic.
+    pub(crate) fn require_source_texts(&self) -> Result<()> {
+        match self.sources.iter().find(|source| source.text.is_none()) {
+            None => Ok(()),
+            Some(source) => Err(Error::Config(format!(
+                "Refusing to load config: env file {} was released before the load read it; \
+                 this is a gateway bug, so the load stops rather than skip its checks",
+                source.path.display()
+            ))),
         }
     }
 

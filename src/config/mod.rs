@@ -399,6 +399,8 @@ impl Config {
                 Tolerance::Warn => overlay.apply_file_tolerant(&resolved),
             }
         }
+        // No load follows to read the bytes, so none are kept.
+        overlay.drop_source_texts();
         Ok(overlay)
     }
 
@@ -514,6 +516,8 @@ impl Config {
         env_paths: ResolvedEnvFiles,
         expansion: Expansion,
     ) -> Result<Evaluated> {
+        // The three in-load readers of the env text below need it present.
+        overlay.require_source_texts()?;
         // Both entry points funnel through here, so the refusal lives here
         // rather than at each of them: startup accepted a cross-file
         // substitution silently for as long as only the reload path checked.
