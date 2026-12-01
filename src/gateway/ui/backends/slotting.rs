@@ -173,7 +173,7 @@ pub(super) async fn prepare(
     let limit = store.limit();
     let over: Vec<(&'static str, String)> = literals
         .iter()
-        .filter(|literal| literal.value.as_bytes().len() > limit)
+        .filter(|literal| literal.value.expose_bytes().len() > limit)
         .map(|literal| ("value_too_large", literal.field()))
         .collect();
     if !over.is_empty() {
