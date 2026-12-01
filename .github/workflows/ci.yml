@@ -1446,6 +1446,17 @@ jobs:
       # refused sandbox into a failure instead of a skip.
       - name: Allow unprivileged user namespaces (preview sandbox tests)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Shell completion rows: tests/completion_shells.rs (in int-a) runs the generated scripts under fish and pwsh.
+      # Ubuntu packages fish; the runner image already carries pwsh. Shards run in required mode
+      # (TESTS_REQUIRE_ALL=1), so a missing shell fails those rows; it sits before the four affected-tests steps,
+      # which must stay directly in front of the shard step.
+      - name: Install fish (completion rows)
+        if: matrix.shard == 'int-a'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish
+          fish --version
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       # Affected tests, shadow only (scripts/ci/affected_select.py): on a lane PR this leg records which of its
       # tests the change can reach, then runs all of them anyway. The four steps may fail without failing the
       # leg, and no other step reads what they produce.
@@ -1499,17 +1510,6 @@ jobs:
           path: ${{ runner.temp }}/affected-select/${{ matrix.shard }}.json
           retention-days: 30
           if-no-files-found: warn
-      # The executed completion rows (tests/completion_shells.rs, an int-a target) load the generated scripts in fish
-      # and PowerShell. fish is Ubuntu's own package; pwsh is on the runner image. A host without them skips the rows,
-      # but every shard runs in required mode (TESTS_REQUIRE_ALL=1, scripts/ci/shard_tests.py), where the same miss
-      # fails them: dropping this step, or moving the target to int-b, fails the shard.
-      - name: Install fish (completion rows)
-        if: matrix.shard == 'int-a'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - name: Shard suite
         env:
           PREVIEW_SANDBOX_REQUIRED: "1"
