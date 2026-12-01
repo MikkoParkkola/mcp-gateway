@@ -117,8 +117,25 @@ const RULED: &[Ruled] = &[
         meaning: "Validity period in days",
         signature: sig_validity_days,
     },
+    Ruled {
+        long: "--yes",
+        meaning: "Remove without asking; needed when stdin is not a terminal",
+        signature: sig_yes,
+    },
 ];
 const EXCEPTIONS: &[Exception] = &[
+    Exception {
+        long: "--yes",
+        leaf: "remove",
+        meaning: "Remove without asking; needed when stdin is not a terminal (`--force` counts too)",
+        ticket: "ruled 2026-12-01: same meaning, help adds the --force note, kept",
+    },
+    Exception {
+        long: "--yes",
+        leaf: "setup wizard",
+        meaning: "Skip all interactive prompts and import every discovered server",
+        ticket: "ruled 2026-12-01: different meaning, kept",
+    },
     Exception {
         long: "--ca-cert",
         leaf: "tls issue-server",
@@ -304,6 +321,9 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--force", "setup wizard", Some("false")),
     ("--force", "add", Some("false")),
     ("--force", "remove", Some("false")),
+    ("--yes", "skills remove", Some("false")),
+    ("--yes", "setup wizard", Some("false")),
+    ("--yes", "remove", Some("false")),
     ("--format", "import preview", Some("table")),
     ("--format", "import apply", Some("table")),
     ("--format", "identity grants list", Some("table")),
@@ -487,6 +507,18 @@ fn sig_force() -> Signature {
         short: None,
         takes_value: false,
         value_name: Some("FORCE".into()),
+        repeated: false,
+        required: false,
+        env: None,
+        possible: vec![],
+    }
+}
+
+fn sig_yes() -> Signature {
+    Signature {
+        short: None,
+        takes_value: false,
+        value_name: Some("YES".into()),
         repeated: false,
         required: false,
         env: None,
