@@ -306,6 +306,10 @@ fn ascii_lower(bytes: &[u8]) -> String {
 fn refuse(sentence: &str) -> DeleteRefused {
     DeleteRefused::Failed(sentence.to_owned())
 }
+/// A refusal before the store's delete was called: nothing was tried.
+fn not_attempted(sentence: &str) -> DeleteRefused {
+    DeleteRefused::NotAttempted(sentence.to_owned())
+}
 fn unrecorded(_: StoreError) -> DeleteRefused {
     refuse("the removal could not be recorded")
 }
@@ -321,7 +325,7 @@ pub(crate) fn delete_unused(
         return Err(DeleteRefused::BadName);
     }
     if cfg!(not(unix)) && store.kind() == StoreKind::Files {
-        return Err(refuse(LINKS_UNVERIFIED));
+        return Err(not_attempted(LINKS_UNVERIFIED));
     }
     if store.kind() == StoreKind::Keychain && keychain_delete_guarded() {
         return Err(DeleteRefused::KeychainUnavailable);
@@ -331,7 +335,7 @@ pub(crate) fn delete_unused(
             if matches!(error, NotLocked::Busy) {
                 DeleteRefused::Busy
             } else {
-                refuse("the vault lock could not be taken")
+                not_attempted("the vault lock could not be taken")
             }
         })?;
     let kind = store.kind();
@@ -340,19 +344,19 @@ pub(crate) fn delete_unused(
     let in_flight = take(index, name).map_err(|error| match error {
         NotTaken::Busy => DeleteRefused::Busy,
         NotTaken::Failed(why) => {
-            DeleteRefused::Failed(format!("the in-flight lock could not be taken: {why}"))
+            DeleteRefused::NotAttempted(format!("the in-flight lock could not be taken: {why}"))
         }
     })?;
     // An earlier delete's mark is settled under the lock just taken; one the
     // store cannot settle stays, and so does the entry.
     let marked = index
         .pending()
-        .map_err(|_| refuse(INDEX_UNREAD))?
+        .map_err(|_| not_attempted(INDEX_UNREAD))?
         .iter()
         .any(|mark| mark.name == name && mark.store == kind.as_str());
     if marked && let Probed::Kept { class } = resolve(index, store, name) {
         let why = class.unwrap_or_default();
-        return Err(DeleteRefused::Failed(format!(
+        return Err(DeleteRefused::NotAttempted(format!(
             "an earlier delete of this entry could not be settled: {why}"
         )));
     }
@@ -368,7 +372,7 @@ fn delete_settled(
     kind: StoreKind,
     in_flight: super::InFlight,
 ) -> Result<Deleted, DeleteRefused> {
-    let live = index.live().map_err(|_| refuse(INDEX_UNREAD))?;
+    let live = index.live().map_err(|_| not_attempted(INDEX_UNREAD))?;
     let in_this = live
         .iter()
         .any(|row| row.name == name && row.store == kind.as_str());
@@ -379,7 +383,7 @@ fn delete_settled(
         // Retired by an earlier line: already gone only when the store agrees.
         let recorded = index
             .recorded_in(name, kind)
-            .map_err(|_| refuse(INDEX_UNREAD))?;
+            .map_err(|_| not_attempted(INDEX_UNREAD))?;
         if !recorded {
             return Err(DeleteRefused::NotListed);
         }
@@ -387,10 +391,10 @@ fn delete_settled(
             Ok(false) => Ok(Deleted::AlreadyGone),
             Ok(true) => Err(DeleteRefused::NotListed),
             Err(StoreError::TimedOut) => Err(DeleteRefused::TimedOut),
-            Err(_) => Err(refuse("the secret store could not be read")),
+            Err(_) => Err(not_attempted("the secret store could not be read")),
         };
     }
-    let previous = match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    let previous = match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } => digest,
     };
@@ -401,13 +405,17 @@ fn delete_settled(
             match store.settle_absent(name) {
                 Ok(()) => {}
                 Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
-                Err(_) => return Err(refuse("the secret store could not be read")),
+                Err(_) => return Err(not_attempted("the secret store could not be read")),
             }
-            index.append_removed_in(name, kind).map_err(unrecorded)?;
+            // Nothing was deleted here: a removal that cannot be recorded
+            // leaves the entry as it was.
+            index
+                .append_removed_in(name, kind)
+                .map_err(|_| not_attempted("the removal could not be recorded"))?;
             return Ok(Deleted::AlreadyGone);
         }
         Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
-        Err(_) => return Err(refuse("the secret store could not be read")),
+        Err(_) => return Err(not_attempted("the secret store could not be read")),
     }
     #[cfg(test)]
     seam::BEFORE_RECHECK.with(|slot| {
@@ -415,7 +423,7 @@ fn delete_settled(
             run();
         }
     });
-    match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } if digest != previous => return Err(DeleteRefused::Named),
         Naming::NotNamed { .. } => {}
@@ -424,7 +432,7 @@ fn delete_settled(
     // that outlives this delete is still known about.
     index
         .append_deleting(name, kind)
-        .map_err(|_| refuse("the delete could not be recorded before it started"))?;
+        .map_err(|_| not_attempted("the delete could not be recorded before it started"))?;
     let answer = store.delete_holding(name, in_flight);
     #[cfg(test)]
     seam::BEFORE_OUTCOME.with(|slot| {

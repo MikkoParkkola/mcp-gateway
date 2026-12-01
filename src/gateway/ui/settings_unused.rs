@@ -221,7 +221,7 @@ pub(super) async fn delete_unused_entry(
             return audited(
                 &name,
                 &store,
-                &DeleteRefused::Failed(LOCK_FAILED.to_owned()),
+                &DeleteRefused::NotAttempted(LOCK_FAILED.to_owned()),
             );
         }
     };
@@ -248,9 +248,9 @@ pub(super) async fn delete_unused_entry(
     let worker = Arc::clone(&ctx);
     let entry = name.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::Failed)?;
+        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::NotAttempted)?;
         let vault = Vault::for_config_dir(config_dir(&worker.config_path))
-            .map_err(|_| DeleteRefused::Failed(VAULT_FAILED.to_owned()))?;
+            .map_err(|_| DeleteRefused::NotAttempted(VAULT_FAILED.to_owned()))?;
         delete_unused(
             &vault,
             opened.as_ref(),

@@ -4,7 +4,9 @@
 //! the call, the per-name in-flight lock, the outcome lines, and the probe
 //! that settles a mark once no call can be running (ADR-028 rule 6).
 
-use super::delete_tests::{LockHold, Rig, delete_now, fault_rig, hold_vault, refused_as_failed};
+use super::delete_tests::{
+    LockHold, Rig, delete_now, fault_rig, hold_vault, refused_as_failed, refused_as_not_attempted,
+};
 use super::tests::{index_bytes, rig as bare_dir};
 use super::{DeleteRefused, Deleted};
 use crate::secret_store::index::{Index, sync_seam};
@@ -162,7 +164,7 @@ fn l2_intent_append_failure_starts_no_delete() {
     sync_seam::FAIL.with(|fail| fail.set(true));
     let got = rig.delete();
     sync_seam::FAIL.with(|fail| fail.set(false));
-    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    assert!(refused_as_not_attempted(&got), "{ROW}: {got:?}");
     assert!(
         !rig.store.saw("delete "),
         "{ROW}: the store was still asked: {:?}",
@@ -453,7 +455,7 @@ fn l10b_a_non_busy_lock_error_fails_the_delete_with_its_class() {
     block_lock(rig.dir.path(), &rig.name);
     let got = rig.delete();
     let why = match &got {
-        Err(DeleteRefused::Failed(why)) => why.clone(),
+        Err(DeleteRefused::NotAttempted(why)) => why.clone(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(
@@ -522,7 +524,7 @@ fn l13_a_delete_of_a_pending_name_probes_first() {
         Err(StoreError::Failed("injected".to_owned())),
     ]);
     let got = rig.delete();
-    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    assert!(refused_as_not_attempted(&got), "{ROW}: {got:?}");
     assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
     let asked = rig
         .store
@@ -559,7 +561,7 @@ fn l17_a_delete_refuses_when_its_earlier_mark_cannot_be_settled() {
         Ok(true),
     ]);
     let got = rig.delete();
-    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    assert!(refused_as_not_attempted(&got), "{ROW}: {got:?}");
     assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
     assert_eq!(
         index_bytes(rig.dir.path()),
@@ -580,7 +582,7 @@ fn l14b_a_lock_dir_that_is_not_owner_only_is_refused() {
     std::fs::set_permissions(&lock_dir, std::fs::Permissions::from_mode(0o755))
         .expect("fixture: 0755");
     let got = rig.delete();
-    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    assert!(refused_as_not_attempted(&got), "{ROW}: {got:?}");
     assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
     assert!(added(&rig).is_empty(), "{ROW}: {:?}", added(&rig));
 }

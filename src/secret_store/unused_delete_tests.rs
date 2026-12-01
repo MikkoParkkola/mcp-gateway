@@ -228,6 +228,11 @@ pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
     matches!(got, Err(DeleteRefused::Failed(_)))
 }
 
+/// Whether a delete was refused before the store's delete was called.
+pub(super) fn refused_as_not_attempted(got: &Result<Deleted, DeleteRefused>) -> bool {
+    matches!(got, Err(DeleteRefused::NotAttempted(_)))
+}
+
 /// What each line written after `before` is: its `op`, or "other" for a
 /// created or removal line.
 fn ops_written(dir: &std::path::Path, before: &[u8]) -> Vec<String> {
@@ -522,7 +527,7 @@ fn exists_error_writes_no_line() {
         store.calls()
     );
     assert!(
-        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::TimedOut)),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
@@ -625,7 +630,7 @@ fn files_delete_refused_off_unix() {
         soon(),
     );
     let text = match &got {
-        Err(DeleteRefused::Failed(text)) => text.as_str(),
+        Err(DeleteRefused::NotAttempted(text)) => text.as_str(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(text.contains("links"), "{ROW}: {text}");
