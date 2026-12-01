@@ -163,10 +163,13 @@ async fn read_off_runtime(
             if let Err(unsent) = done.send(read()) {
                 drop(unsent);
                 #[cfg(test)]
-                CANCELLED_READ_WIPES
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(crate::wiped_bytes::probe_wipes());
+                {
+                    CANCELLED_READ_WIPES
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(crate::wiped_bytes::probe_wipes());
+                    CANCELLED_READ_REPORTED.notify_all();
+                }
             }
         })?;
     result
@@ -179,6 +182,11 @@ async fn read_off_runtime(
 #[cfg(test)]
 static CANCELLED_READ_WIPES: std::sync::Mutex<Vec<Vec<crate::wiped_bytes::ProbeWipe>>> =
     std::sync::Mutex::new(Vec::new());
+
+/// Test-only: signalled each time a read thread adds to [`CANCELLED_READ_WIPES`],
+/// so a test waits on the report itself, never on a clock.
+#[cfg(test)]
+static CANCELLED_READ_REPORTED: std::sync::Condvar = std::sync::Condvar::new();
 
 /// The read `read_identity_grants_file` performs.
 type GrantsReader =

@@ -206,19 +206,24 @@ fn w4c_ii_a_wrong_schema_version_is_wiped() {
 const W4C_III: &str =
     r#"{"schema_version": "identity_grants.v1", "grants": [], "W4c-III-MARKER": 1}"#;
 
-/// Holds the cancelled row's read back until its load is gone.
-static W4C_III_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Holds the cancelled row's read back until its load is gone: the flag and
+/// the signal that wakes the read once the test sets it.
+static W4C_III_OPEN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+static W4C_III_GATE: std::sync::Condvar = std::sync::Condvar::new();
 
 /// W4c (iii): the load times out mid-read, so nobody receives the text. The
 /// read thread, where it ends up dropping, must zero it there.
 #[test]
 fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
-    use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
+    use std::sync::PoisonError;
+    use std::time::Instant;
 
     fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
-        while !W4C_III_GATE.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(1));
+        let mut open = W4C_III_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*open {
+            open = W4C_III_GATE
+                .wait(open)
+                .unwrap_or_else(PoisonError::into_inner);
         }
         Ok(text(W4C_III))
     }
@@ -241,17 +246,17 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
         !finished
     });
     assert!(cancelled, "the load was still pending when it was dropped");
-    W4C_III_GATE.store(true, Ordering::SeqCst);
+    *W4C_III_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    W4C_III_GATE.notify_all();
 
     // Another test's cancelled read may report too, so look for this one's.
-    // Polled on the record itself up to the shared hang bound: a slow host
-    // still passes, and a missing wipe fails once the bound runs out.
+    // Woken by each report, up to the shared hang bound: a slow host still
+    // passes, and a missing wipe fails once the bound runs out.
     let deadline = Instant::now() + crate::test_wait::HANG_BOUND;
+    let mut reports = super::CANCELLED_READ_WIPES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     loop {
-        let reports = super::CANCELLED_READ_WIPES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
         assert!(
             !reports.iter().any(|wipes| holds(wipes, "W4c-III-MARKER")),
             "no wipe showed the text"
@@ -262,11 +267,14 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
         {
             break;
         }
+        let left = deadline.saturating_duration_since(Instant::now());
         assert!(
-            Instant::now() < deadline,
+            !left.is_zero(),
             "the read thread zeroed the text nobody took"
         );
-        std::thread::sleep(Duration::from_millis(5));
+        reports = super::CANCELLED_READ_REPORTED
+            .wait_timeout(reports, left)
+            .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
     }
 }
 

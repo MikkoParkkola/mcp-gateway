@@ -243,7 +243,6 @@ READ_BACKS = {
     ("src/capability/file_writer_headers.rs", "check"): "rule: the editor judges a submitted definition's credential headers; its identity_owner is rule data, never a request's identity",
     ("src/identity_grants.rs", "read_identity_grants_file_with_bytes"): "rule: the grant file, with the bytes its config revision digests",
     ("src/identity_grants/journal.rs", "parse_journal"): "reads JournalEntry (ids and digests, no identity); flagged by statement slicing past the fn end, see the module docstring",
-    ("src/identity_grants_matching.rs", "parse_refusal"): "rule: grant-file error report",
     ("src/identity_grants_matching.rs", "remainder_error"): "rule: grant-file error report",
 }
 
