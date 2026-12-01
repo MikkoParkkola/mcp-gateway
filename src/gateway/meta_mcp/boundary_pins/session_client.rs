@@ -103,7 +103,8 @@ impl Sink for Session {
 
 /// Every production struct literal that sets `credential_kind` to anything
 /// but a named non-session variant: (file, fn, value shape, why it is not a
-/// second dashboard-session builder). The first row IS the builder.
+/// second dashboard-session builder). The `dashboard_client` row IS the
+/// builder; every other row copies a kind made elsewhere.
 const KINDS: &[(&str, &str, &str, &str)] = &[
     (
         "src/events/rpc/subscribe.rs",
