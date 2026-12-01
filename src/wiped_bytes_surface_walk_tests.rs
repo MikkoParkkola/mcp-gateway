@@ -21,10 +21,15 @@ pub(super) const OWNERS: [&str; 3] = ["WipedBytes", "WipedText", "RawBytes"];
 /// path matches by any segment, its last one included (M2).
 pub(super) fn names_in(tokens: TokenStream, names: &BTreeSet<String>) -> bool {
     tokens.into_iter().any(|tree| match tree {
-        TokenTree::Ident(ident) => names.contains(&ident.to_string()),
+        TokenTree::Ident(ident) => names.contains(&plain(&ident)),
         TokenTree::Group(group) => names_in(group.stream(), names),
         _ => false,
     })
+}
+
+/// An identifier as a name: `r#WipedBytes` is `WipedBytes`.
+fn plain(ident: &proc_macro2::Ident) -> String {
+    syn::ext::IdentExt::unraw(ident).to_string()
 }
 
 /// Whether `tokens`, at any depth, hold an identifier in `words`.
@@ -36,25 +41,40 @@ fn holds_word(tokens: TokenStream, words: &[&str]) -> bool {
     })
 }
 
-/// The owner names (M2): the owners, plus every name a `use .. as` or a
-/// `type` alias binds to one of them anywhere in `files`, followed to a
-/// fixed point so an alias of an alias counts.
+/// The owner names (M2): the owners, plus every name a `use .. as`, a
+/// `type` alias or an associated `type` binds to one of them anywhere in
+/// `files`, followed to a fixed point so an alias of an alias counts.
 pub(super) fn owner_names(files: &[syn::File]) -> BTreeSet<String> {
     struct Aliases<'n> {
         names: &'n BTreeSet<String>,
         found: Vec<String>,
     }
+    impl Aliases<'_> {
+        fn bind(&mut self, name: &proc_macro2::Ident, ty: &syn::Type) {
+            if names_in(ty.to_token_stream(), self.names) {
+                self.found.push(plain(name));
+            }
+        }
+    }
     impl<'ast> Visit<'ast> for Aliases<'_> {
         fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
-            if self.names.contains(&node.ident.to_string()) {
-                self.found.push(node.rename.to_string());
+            if self.names.contains(&plain(&node.ident)) {
+                self.found.push(plain(&node.rename));
             }
         }
         fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-            if names_in(node.ty.to_token_stream(), self.names) {
-                self.found.push(node.ident.to_string());
-            }
+            self.bind(&node.ident, &node.ty);
             syn::visit::visit_item_type(self, node);
+        }
+        fn visit_impl_item_type(&mut self, node: &'ast syn::ImplItemType) {
+            self.bind(&node.ident, &node.ty);
+            syn::visit::visit_impl_item_type(self, node);
+        }
+        fn visit_trait_item_type(&mut self, node: &'ast syn::TraitItemType) {
+            if let Some((_, ty)) = &node.default {
+                self.bind(&node.ident, ty);
+            }
+            syn::visit::visit_trait_item_type(self, node);
         }
     }
     let mut names: BTreeSet<String> = OWNERS.iter().map(|n| (*n).to_owned()).collect();
@@ -103,9 +123,20 @@ pub(super) struct Found {
     /// M3: the name of every `macro_rules!` definition, so a call can be
     /// told local or from another crate.
     pub(super) macro_names: Vec<String>,
-    /// M3: macro calls with an owner name among their tokens: (the macro's
-    /// last path segment, whether the tokens also hold `impl` or `unsafe`).
-    pub(super) owner_calls: Vec<(String, bool)>,
+    /// M3: macro calls with an owner name among their tokens.
+    pub(super) owner_calls: Vec<OwnerCall>,
+}
+
+/// One macro call with an owner name among its tokens (M3).
+#[derive(Debug)]
+pub(super) struct OwnerCall {
+    /// The macro's last path segment.
+    pub(super) name: String,
+    /// Whether its tokens also hold `impl` or `unsafe`.
+    pub(super) emits: bool,
+    /// Whether it is called by a path into another crate (`other::m!`); a
+    /// `crate::`, `self::` or `super::` path stays local.
+    pub(super) foreign_path: bool,
 }
 
 /// The tokens that make a `macro_rules!` body able to emit a W13 form (M3);
@@ -184,6 +215,10 @@ impl<'ast> Visit<'ast> for Walker<'_> {
             .map(|(_, path, _)| path.to_token_stream());
         let mut header = node.self_ty.to_token_stream();
         header.extend(of.clone().unwrap_or_default());
+        // The generics and their bounds are part of the header: an impl for
+        // every `T: Borrow<WipedBytes>` reaches the owner as surely.
+        header.extend(node.generics.to_token_stream());
+        header.extend(node.generics.where_clause.to_token_stream());
         if self.names(header) {
             let text = format!(
                 "impl {} for {}",
@@ -275,7 +310,14 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         }
         if name != "macro_rules" && self.names(node.tokens.clone()) {
             let emits = holds_word(node.tokens.clone(), &["impl", "unsafe"]);
-            self.found.owner_calls.push((name, emits));
+            let first = node.path.segments.first().map(|s| s.ident.to_string());
+            let foreign_path = node.path.segments.len() > 1
+                && !matches!(first.as_deref(), Some("crate" | "self" | "super"));
+            self.found.owner_calls.push(OwnerCall {
+                name,
+                emits,
+                foreign_path,
+            });
         }
     }
 
@@ -481,8 +523,9 @@ const PERMITTED_CALLS: &[(&str, &str, &str)] = &[];
 
 /// M3's call rule over one file's walk: the calls with an owner name among
 /// their tokens that fail. One that also holds `impl` or `unsafe` always
-/// fails; one of a listed macro, or of a macro no file defines (another
-/// crate's), fails unless it is permitted.
+/// fails, the owner file included; one of another crate's macro (by a path
+/// into it, or a name no file defines) fails unless it is permitted; one of
+/// a listed macro fails outside the owner file unless it is permitted.
 pub(super) fn refused_calls(
     key: &str,
     found: &Found,
@@ -494,13 +537,17 @@ pub(super) fn refused_calls(
             .iter()
             .any(|(f, m, _)| *f == key && *m == name)
     };
+    // The erratum exempts the owner file only from the listed-macro rule.
+    let owner_file = key == super::OWNER_FILE;
     found
         .owner_calls
         .iter()
-        .filter(|(name, emits)| {
-            *emits || (!permitted(name) && (listed.contains(name) || !local.contains(name)))
+        .filter(|call| {
+            let of_listed = !owner_file && listed.contains(&call.name);
+            let foreign = call.foreign_path || !local.contains(&call.name);
+            call.emits || (!permitted(&call.name) && (of_listed || foreign))
         })
-        .map(|(name, emits)| format!("{key}: {name}! (impl or unsafe: {emits})"))
+        .map(|call| format!("{key}: {}! (impl or unsafe: {})", call.name, call.emits))
         .collect()
 }
 
@@ -583,9 +630,9 @@ fn w13_m3_listed_macros_are_the_reviewed_ones() {
     );
 }
 
-/// M3, the calls: outside the owner file, no call of a listed macro or of
-/// another crate's macro carries an owner name unless permitted, and no
-/// call carries an owner name beside `impl` or `unsafe`.
+/// M3, the calls: in every walked file, no call carries an owner name beside
+/// `impl` or `unsafe`, and no call of another crate's macro carries one
+/// unless permitted; outside the owner file, neither does a listed macro's.
 #[test]
 fn w13_m3_no_owner_call_of_a_listed_or_foreign_macro() {
     let local: BTreeSet<String> = crate_walk()
@@ -596,7 +643,8 @@ fn w13_m3_no_owner_call_of_a_listed_or_foreign_macro() {
         .iter()
         .map(|(_, name, _)| (*name).to_owned())
         .collect();
-    let refused: Vec<String> = other_sources()
+    let refused: Vec<String> = crate_walk()
+        .iter()
         .flat_map(|source| refused_calls(&source.key, &source.found, &local, &listed))
         .collect();
     assert!(
