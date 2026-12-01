@@ -122,3 +122,26 @@ fn w9_a_clean_load_keeps_no_env_text_and_still_sees_changes() {
         "(iv) the original bytes are back"
     );
 }
+
+/// W9, fail closed: an overlay whose env text is already gone when the load
+/// reaches its readers is refused, never loaded. In a release build the text
+/// accessor cannot panic, so without this refusal the substitution scan would
+/// read an empty file and pass. Proven red/green with `--release`.
+#[test]
+fn w9_a_load_refuses_an_overlay_whose_text_is_already_gone() {
+    // A file whose substitution the scan must refuse, if it could read it.
+    let (_a_dir, a) = file("a.env", "W9_A=1\n");
+    let (_b_dir, b) = file("b.env", "W9_B=${W9_A}\n");
+    let mut overlay = crate::config::EnvOverlay::default();
+    overlay.apply_file(&a).expect("a loads");
+    overlay.apply_file(&b).expect("b loads");
+    overlay.drop_source_texts();
+    let paths = crate::config::ResolvedEnvFiles::new(vec![a, b], false);
+    match Config::finish(None, overlay, paths, super::super::Expansion::Resolve) {
+        Err(e) => assert!(
+            e.to_string().contains("released before the load read it"),
+            "the refusal says why: {e}"
+        ),
+        Ok(_) => panic!("an overlay with no env text left was loaded"),
+    }
+}
