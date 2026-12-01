@@ -455,8 +455,8 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
     let Ok((before, text)) = Config::load_literal_with_text(path) else {
         return Vec::new();
     };
-    splice::with_backends_edited(&text, &before, config, Splice::One)
-        .map(|after| comments::dropped_comment_lines(&text, &after))
+    splice::with_backends_edited(text.expose_str(), &before, config, Splice::One)
+        .map(|after| comments::dropped_comment_lines(text.expose_str(), &after))
         .unwrap_or_default()
 }
 
@@ -517,7 +517,7 @@ where
                     .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
             };
             edit(&mut config)?;
-            let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
+            let (before, text) = current.as_ref().map(|(c, t)| (c, t.expose_str())).unzip();
             let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(
                 |e| match e {
                     Unwritten::CommentLoss(message) => message,
@@ -614,7 +614,10 @@ fn edit_locked<T>(
 
 /// The config at the target `path`'s lock resolved, and the text it loaded
 /// from, or `None` when there is no file ([`lock::Locked::absent`]).
-fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, String)>, String> {
+fn read_config(
+    path: &Path,
+    locked: &lock::Locked,
+) -> Result<Option<(Config, crate::wiped_bytes::WipedText)>, String> {
     if locked.absent(path)? {
         return Ok(None);
     }
@@ -658,7 +661,7 @@ fn write_spliced(
     scope: Splice,
 ) -> Result<(), Unwritten> {
     let current = Config::load_literal_with_text(path).ok();
-    let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
+    let (before, text) = current.as_ref().map(|(c, t)| (c, t.expose_str())).unzip();
     // A file that does not load is still read, so its comments are refused,
     // through the same guard: one the guard refuses is never written over.
     let unloaded = match text {

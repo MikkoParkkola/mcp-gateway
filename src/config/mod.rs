@@ -323,10 +323,8 @@ impl Config {
     /// # Errors
     ///
     /// As the guarded read: a missing, unreadable or non-regular file.
-    pub(crate) fn guarded_text(path: &Path) -> Result<String> {
-        Ok(config_file::ConfigFile::read(path.to_path_buf())?
-            .text()
-            .to_owned())
+    pub(crate) fn guarded_text(path: &Path) -> Result<crate::wiped_bytes::WipedText> {
+        Ok(config_file::ConfigFile::read(path.to_path_buf())?.into_text())
     }
 
     /// Load the config, warning on (rather than refusing) a malformed env file.
