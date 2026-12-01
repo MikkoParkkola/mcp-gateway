@@ -105,8 +105,8 @@ fn flag_problems(
     defaults: &[(&str, &str, Option<&str>)],
 ) -> Vec<String> {
     use std::collections::BTreeMap;
-    let mut by_flag: BTreeMap<&str, Vec<&(String, String, Signature, String, Option<String>)>> =
-        BTreeMap::new();
+    type Row = (String, String, Signature, String, Option<String>);
+    let mut by_flag: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
     for row in observed {
         by_flag.entry(row.0.as_str()).or_default().push(row);
     }

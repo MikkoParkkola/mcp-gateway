@@ -78,10 +78,10 @@ fn example_problems(root: &clap::Command, path: &str, long: &str) -> Vec<String>
         let Ok(matches) = root.clone().try_get_matches_from(&words) else {
             continue;
         };
-        let mut matched = Vec::new();
+        let mut walked = Vec::new();
         let mut at = &matches;
         while let Some((name, sub)) = at.subcommand() {
-            matched.push(name.to_owned());
+            walked.push(name.to_owned());
             at = sub;
         }
         let visited: Vec<&str> = if path.is_empty() {
@@ -89,7 +89,7 @@ fn example_problems(root: &clap::Command, path: &str, long: &str) -> Vec<String>
         } else {
             path.split(' ').collect()
         };
-        if matched.len() >= visited.len() && matched.iter().zip(&visited).all(|(m, v)| m == v) {
+        if walked.len() >= visited.len() && walked.iter().zip(&visited).all(|(m, v)| m == v) {
             actionable = true;
         }
     }

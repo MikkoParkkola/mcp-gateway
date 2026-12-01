@@ -458,7 +458,7 @@ fn powershell_argument(arg: &Arg, path: &str, table: &mut String, left_out: &mut
     }
 }
 
-const POWERSHELL_HELPERS: &str = r#"    function Equal-Ordinal($left, $right) {
+const POWERSHELL_HELPERS: &str = r"    function Equal-Ordinal($left, $right) {
         [string]::Equals($left, $right, [StringComparison]::Ordinal)
     }
     function Flag-At($path, $word) {
@@ -486,9 +486,9 @@ const POWERSHELL_HELPERS: &str = r#"    function Equal-Ordinal($left, $right) {
             [CompletionResult]::new($text, $list, $type, $tip)
         }
     }
-"#;
+";
 
-const POWERSHELL_WALKER: &str = r#"    $path = 'mcp-gateway'
+const POWERSHELL_WALKER: &str = r"    $path = 'mcp-gateway'
     $waiting = ''
     $index = 0
     $start = $cursorPosition - $wordToComplete.Length
@@ -518,9 +518,9 @@ const POWERSHELL_WALKER: &str = r#"    $path = 'mcp-gateway'
         }
         $index++
     }
-"#;
+";
 
-const POWERSHELL_RESULTS: &str = r#"    $attached = ''
+const POWERSHELL_RESULTS: &str = r"    $attached = ''
     $option = $waiting
     if ($option.Length -eq 0 -and $wordToComplete.StartsWith('--', [StringComparison]::Ordinal)) {
         $equals = $wordToComplete.IndexOf('=')
@@ -553,7 +553,7 @@ const POWERSHELL_RESULTS: &str = r#"    $attached = ''
             Offer $row[4] $row[3] 'ParameterValue' $row[3]
         }
     }
-"#;
+";
 
 /// Write the script, then name each refused value using Rust's escaped debug form.
 ///

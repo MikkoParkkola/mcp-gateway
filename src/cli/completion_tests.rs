@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Completion rows (MIK-9681.CLIUX.20; completions r2-final): bash and zsh are clap_complete's own output, fish and
+//! Completion rows (MIK-9681.CLIUX.20; completions r2-final): bash and zsh are `clap_complete`'s own output, fish and
 //! PowerShell come from this module's generator, and only values `completion_safe` accepts are offered there.
 
 use super::{CompletionShell, completion_safe, completion_tree, generate};
