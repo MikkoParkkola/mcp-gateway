@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Every leaf command's output class (design D7), and the four remote leaves on the shared error shape.
 //!
-//! One family of named lists partitions the leaf commands, keyed by the full command path as
-//! typed. The classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
+//! Two families of named lists each partition the leaf commands, keyed by the full command path as
+//! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
 //! (tests/cli_local_errors.rs) checks every other leaf. A row walks the real clap
 //! tree and fails on a leaf missing from a family, a leaf in two lists of one family, a list naming no command, or a
 //! class its arguments contradict, so a new command cannot ship off the output contract unnoticed.
@@ -92,24 +92,109 @@ pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
 /// a row runs it with `--format json` and parses its stdout (the lead, 2026-11-17: no inference).
 pub(crate) const FORMAT_RUN_PROVEN: &[&str] = &["cap discover"];
 
+/// The safety family: which leaves ask before they change something (`yes`), which can show the change without
+/// making it (`dry_run`), which do both, and which do neither. A leaf in a confirming list must have a `yes`
+/// argument and no other leaf may; a leaf in a previewing list must have a `dry_run` argument and no other leaf may.
+pub(crate) const CONFIRMS: &[&str] = &["remove", "setup wizard", "skills remove"];
+
+/// Leaves with a `dry_run` argument and no question.
+pub(crate) const PREVIEWS: &[&str] = &[
+    "cap import-url",
+    "setup export",
+    "skills generate",
+    "upgrade",
+];
+
+/// Leaves that both ask and preview: none until the config writers gain `--dry-run`.
+pub(crate) const CONFIRMS_AND_PREVIEWS: &[&str] = &[];
+
+/// Every other leaf: it neither asks nor previews.
+pub(crate) const NEITHER: &[&str] = &[
+    "accounts init-store",
+    "accounts migrate-credentials",
+    "add",
+    "api",
+    "audit lookup-email",
+    "audit show",
+    "audit verify",
+    "cap discover",
+    "cap import",
+    "cap install",
+    "cap list",
+    "cap pin",
+    "cap registry-list",
+    "cap search",
+    "cap test",
+    "cap validate",
+    "dashboard-link",
+    "doctor",
+    "events dead-letters",
+    "get",
+    "hash-key",
+    "identity grants grant",
+    "identity grants list",
+    "identity grants revoke",
+    "import apply",
+    "import preview",
+    "init",
+    "kubernetes apply-plan",
+    "kubernetes controller",
+    "kubernetes plan",
+    "list",
+    "provenance public-key",
+    "provenance verify",
+    "ranking eval",
+    #[cfg(feature = "runtime-substrate")]
+    "runtime compile",
+    "serve",
+    "skills import",
+    "skills list",
+    "skills search",
+    "skills show",
+    "stats",
+    "tls init-ca",
+    "tls issue-client",
+    "tls issue-server",
+    "tool completions",
+    "tool inspect",
+    "tool invoke",
+    "tool list",
+    "trust generate",
+    "trust inspect",
+    "trust lab evaluate",
+    "trust validate",
+    "validate",
+];
+
 /// One family: named lists that must partition the leaves.
 pub(crate) struct Family<'a> {
     pub(crate) name: &'a str,
     pub(crate) lists: &'a [(&'a str, &'a [&'a str])],
 }
 
-/// The family checked against the real tree.
-pub(crate) fn families() -> [Family<'static>; 1] {
-    [Family {
-        name: "classes",
-        lists: &[
-            ("JSON_CAPABLE", JSON_CAPABLE),
-            ("JSON_DEFAULT", JSON_DEFAULT),
-            ("PENDING_JSON", PENDING_JSON),
-            ("ACTION", ACTION),
-            ("SCRIPT", SCRIPT),
-        ],
-    }]
+/// The families checked against the real tree: the output classes, and the safety lists.
+pub(crate) fn families() -> [Family<'static>; 2] {
+    [
+        Family {
+            name: "classes",
+            lists: &[
+                ("JSON_CAPABLE", JSON_CAPABLE),
+                ("JSON_DEFAULT", JSON_DEFAULT),
+                ("PENDING_JSON", PENDING_JSON),
+                ("ACTION", ACTION),
+                ("SCRIPT", SCRIPT),
+            ],
+        },
+        Family {
+            name: "safety",
+            lists: &[
+                ("CONFIRMS", CONFIRMS),
+                ("PREVIEWS", PREVIEWS),
+                ("CONFIRMS_AND_PREVIEWS", CONFIRMS_AND_PREVIEWS),
+                ("NEITHER", NEITHER),
+            ],
+        },
+    ]
 }
 
 /// Every leaf of `root` by its full path ("events dead-letters"), skipping clap's generated `help` nodes. `root`
@@ -144,7 +229,8 @@ pub(crate) fn leaf_paths(root: &clap::Command) -> Vec<(String, clap::Command)> {
 /// Every defect of `families` against `root`'s leaves, sorted; `Ok` when there is none. A family's lists must
 /// partition the leaves; a class must match its leaf's arguments: `JSON_CAPABLE` needs a `json` flag or a `format`
 /// accepting `json` (a free-text `format` only when `format_run_proven` names the leaf), and `PENDING_JSON` and
-/// `JSON_DEFAULT` must have neither.
+/// `JSON_DEFAULT` must have neither; and a safety list must match its leaf's `yes` and `dry_run` arguments (`CONFIRMS`
+/// has `yes` and no `dry_run`, `PREVIEWS` the reverse, `CONFIRMS_AND_PREVIEWS` both, `NEITHER` neither).
 pub(crate) fn check(
     root: &clap::Command,
     families: &[Family<'_>],
@@ -189,6 +275,26 @@ pub(crate) fn check(
                 let format = leaf
                     .get_arguments()
                     .find(|arg| arg.get_long() == Some("format"));
+                let has = |id: &str| leaf.get_arguments().any(|arg| arg.get_id() == id);
+                // The safety lists: whether a leaf asks (`yes`) and whether it previews (`dry_run`) must match its list.
+                let (asks, previews) = match *list {
+                    "CONFIRMS" => (Some(true), Some(false)),
+                    "PREVIEWS" => (Some(false), Some(true)),
+                    "CONFIRMS_AND_PREVIEWS" => (Some(true), Some(true)),
+                    "NEITHER" => (Some(false), Some(false)),
+                    _ => (None, None),
+                };
+                for (want, id) in [(asks, "yes"), (previews, "dry_run")] {
+                    match (want, has(id)) {
+                        (Some(true), false) => {
+                            defects.push(format!("{list}: {path} has no {id} argument"));
+                        }
+                        (Some(false), true) => {
+                            defects.push(format!("{list}: {path} has a {id} argument"));
+                        }
+                        _ => {}
+                    }
+                }
                 match *list {
                     "JSON_CAPABLE" if json => {}
                     "JSON_CAPABLE" => match format.map(clap::Arg::get_possible_values) {

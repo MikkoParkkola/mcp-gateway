@@ -10,7 +10,7 @@
 use crate::cli::stdout::{print, println};
 
 use std::collections::HashMap;
-use std::io::{self, IsTerminal};
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -66,7 +66,9 @@ pub async fn run_setup_command(
     print_discovery_summary(&servers);
 
     // ── 2. Selection ───────────────────────────────────────────────────────
-    let selected = if yes || !io::stdin().is_terminal() {
+    // Off a terminal without --yes the command was refused before it started (cli/entry.rs), so here `yes` alone
+    // means "import all".
+    let selected = if yes {
         println!(
             "Importing all {} discovered servers (--yes).",
             servers.len()

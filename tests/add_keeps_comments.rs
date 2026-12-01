@@ -62,7 +62,7 @@ fn add_keeps_the_comments_init_wrote() {
             "{init_args:?}: both backends must be added:\n{after}"
         );
 
-        gateway(home.path(), &["remove", "remote"]);
+        gateway(home.path(), &["remove", "--yes", "remote"]);
         let removed = std::fs::read_to_string(&path).expect("gateway.yaml");
         for comment in comments(&before) {
             assert!(
@@ -90,7 +90,7 @@ fn remove_keeps_hand_written_comments() {
                 drop:\n    command: \"echo drop\"\n";
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, yaml).expect("write");
 
-    gateway(home.path(), &["remove", "drop"]);
+    gateway(home.path(), &["remove", "--yes", "drop"]);
 
     let after = std::fs::read_to_string(&path).expect("gateway.yaml");
     for comment in comments(yaml) {
@@ -374,7 +374,12 @@ fn cli_add_with_force_rewrites() {
 fn cli_remove_that_would_drop_comments_is_refused() {
     let (home, path) = flow_home();
     let p = path.to_str().unwrap();
-    refused(home.path(), &path, FLOW, &["remove", "--config", p, "a"]);
+    refused(
+        home.path(),
+        &path,
+        FLOW,
+        &["remove", "--yes", "--config", p, "a"],
+    );
 }
 
 #[test]
@@ -554,7 +559,7 @@ fn remove_names_the_comments_that_went_with_the_entry() {
     let yaml = "# top\nbackends:\n  keep:\n    command: x\n  drop:\n    command: y  # why\n";
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, yaml).expect("write");
     let p = path.to_str().unwrap();
-    let output = run(home.path(), &["remove", "--config", p, "drop"]);
+    let output = run(home.path(), &["remove", "--yes", "--config", p, "drop"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(

@@ -321,16 +321,7 @@ fn exits_that_were_two_stay_two() {
 #[cfg(target_os = "linux")]
 #[test]
 fn hash_key_on_a_terminal_is_a_wrong_call() {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let leader = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open a pseudo-terminal");
-    grantpt(&leader).expect("grant");
-    unlockpt(&leader).expect("unlock");
-    let name = ptsname(&leader, Vec::new()).expect("follower name");
-    let follower = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(name.to_str().expect("utf-8"))
-        .expect("open the follower");
+    let (_leader, follower) = super::pty::open(); // the leader stays open while the child runs
     let hash_key = strings(&["hash-key"]);
     let out = super::run_env(&hash_key, &[], std::process::Stdio::from(follower));
     check(&[(
