@@ -12,9 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::super::{Expected, Replace, ReplaceError, Replaced, StatusChange, replace_detached};
+#[cfg(unix)]
+use super::super::{Intent, IntentId, IntentSink};
 use super::seam;
 use crate::config_persistence::keyedit::Template;
 use crate::config_reload::ReloadContext;
+#[cfg(unix)]
+use crate::config_reload::replace_audit_tests::audited_save;
 use crate::config_reload::replace_test_support::{NEXT, START, WAIT, read, setup};
 use crate::secret_store::{SecretStore, StoreError, StoreKind, Vault, fresh_name};
 
@@ -538,4 +542,37 @@ async fn w9_the_vault_guard_is_dropped_before_staging() {
         "{ROW}: the oracle does not see staging's lock"
     );
     assert!(got.is_ok(), "{ROW}: the save did not complete: {got:?}");
+}
+
+/// Counts the intents appended; takes every one.
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct Intents(Arc<Mutex<usize>>);
+
+#[cfg(unix)]
+impl IntentSink for Intents {
+    fn append(&mut self, _: &Intent) -> Result<IntentId, String> {
+        let mut count = self.0.lock().expect("count");
+        *count += 1;
+        Ok(IntentId(format!("intent-{count}")))
+    }
+}
+
+/// W2's refusal through the audited writer: the check refuses before the
+/// operation's intent, so the audit log gains none. The unaudited rows
+/// cannot hold the spec's "no intent" assertion; this row does.
+#[cfg(unix)]
+#[tokio::test]
+async fn w2a_an_audited_refusal_records_no_intent() {
+    const ROW: &str = "W2a an_audited_refusal_records_no_intent";
+    let f = Fixture::new();
+    let holder = Holder::hold(f.dir.path(), &f.name);
+    let intents = Intents::default();
+    let got = audited_save(&f.ctx, writes(naming(&f.name)), intents.clone())
+        .await
+        .map(|_| ());
+    holder.release();
+    f.refused(&got, ROW);
+    let recorded = *intents.0.lock().expect("count");
+    assert_eq!(recorded, 0, "{ROW}: an intent was recorded");
 }

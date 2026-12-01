@@ -8,11 +8,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::reload_context::replace::{
-    Audit, Expected, FileRevision, Intent, IntentId, IntentKind, IntentSink, ReplaceError,
-    Replaced, replace_audited,
+    Audit, Expected, FileRevision, Intent, IntentId, IntentKind, IntentSink, Replace, ReplaceError,
+    ReplaceOutcome, Replaced, replace_audited,
 };
 use super::replace_test_support::*;
 use crate::config_persistence::journal;
+use crate::config_reload::ReloadContext;
 use crate::gateway::test_helpers::write_owner_only;
 
 /// What the disk held when one intent was appended.
@@ -75,6 +76,27 @@ fn crashed_after_rename(path: &Path, bytes: &str) {
     write_owner_only(crate::identity_grants::journal::resolved(path), bytes).expect("rename");
 }
 
+/// A settings save through the audited writer, each intent appended to
+/// `sink`. Shared by the rows of this file and the writer's pending rows.
+pub(super) async fn audited_save(
+    ctx: &Arc<ReloadContext>,
+    replace: Replace,
+    sink: impl IntentSink + 'static,
+) -> Result<ReplaceOutcome, ReplaceError> {
+    replace_audited(
+        Arc::clone(ctx),
+        replace,
+        Audit::Required {
+            sink: Box::new(sink),
+            kind: IntentKind::Save { fields: Vec::new() },
+            writer: None,
+        },
+        crate::config_reload::history::Source::Ui { who: String::new() },
+        WAIT,
+    )
+    .await
+}
+
 /// W21: a crashed write is pending and the intent append fails: nothing is
 /// recovered, nothing reloaded, nothing written.
 #[cfg(tp3)]
@@ -84,16 +106,10 @@ async fn a_pending_journal_with_a_failing_intent_changes_nothing() {
     crashed_after_rename(&path, NEXT);
     let recorder = Recorder::new(&path, true);
 
-    let result = replace_audited(
-        Arc::clone(&ctx),
+    let result = audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await;
 
@@ -120,16 +136,10 @@ async fn an_owed_reload_runs_after_its_recovery_intent() {
     crashed_after_rename(&path, NEXT);
     let recorder = Recorder::new(&path, false);
 
-    replace_audited(
-        Arc::clone(&ctx),
+    audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await
     .expect("the write goes ahead");
@@ -162,16 +172,10 @@ async fn an_owed_reload_flag_alone_gets_a_recovery_intent() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let recorder = Recorder::new(&path, false);
 
-    replace_audited(
-        Arc::clone(&ctx),
+    audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await
     .expect("the write goes ahead");
@@ -193,16 +197,10 @@ async fn an_intent_failure_writes_nothing() {
     let (_dir, path, ctx) = setup();
     let recorder = Recorder::new(&path, true);
 
-    let result = replace_audited(
-        Arc::clone(&ctx),
+    let result = audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await;
 
@@ -584,16 +582,10 @@ async fn a_save_the_loader_refuses_records_no_intent() {
     let (_dir, path, ctx) = setup();
     let recorder = Recorder::new(&path, false);
 
-    let result = replace_audited(
-        Arc::clone(&ctx),
+    let result = audited_save(
+        &ctx,
         to(Expected::Any, EXPOSED, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await;
 
@@ -621,18 +613,7 @@ async fn an_unchanged_save_appends_its_intent_before_its_reload() {
 
     let files = crate::gateway::test_helpers::ConfigFiles::snapshot(&path);
     let refusing = Recorder::new(&path, true);
-    let refused = replace_audited(
-        Arc::clone(&ctx),
-        unchanged(),
-        Audit::Required {
-            sink: Box::new(refusing.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
-    )
-    .await;
+    let refused = audited_save(&ctx, unchanged(), refusing.clone()).await;
     assert!(
         matches!(refused, Err(ReplaceError::AuditRefused(_))),
         "{refused:?}"
@@ -649,19 +630,9 @@ async fn an_unchanged_save_appends_its_intent_before_its_reload() {
     files.assert_unchanged(&path, "a refused unchanged save");
 
     let recorder = Recorder::new(&path, false);
-    let outcome = replace_audited(
-        Arc::clone(&ctx),
-        unchanged(),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
-    )
-    .await
-    .expect("an unchanged save goes ahead");
+    let outcome = audited_save(&ctx, unchanged(), recorder.clone())
+        .await
+        .expect("an unchanged save goes ahead");
     assert_eq!(outcome.revision, None, "the unchanged save wrote");
     let seen = recorder.seen.lock().expect("lock");
     assert_eq!(
@@ -687,16 +658,10 @@ async fn a_config_others_can_write_is_refused_before_its_intent() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).expect("chmod");
     let recorder = Recorder::new(&path, false);
 
-    let result = replace_audited(
-        Arc::clone(&ctx),
+    let result = audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await;
 
@@ -724,16 +689,10 @@ async fn a_pending_recovery_on_a_config_others_can_write_is_refused_before_its_i
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).expect("chmod");
     let recorder = Recorder::new(&path, false);
 
-    let result = replace_audited(
-        Arc::clone(&ctx),
+    let result = audited_save(
+        &ctx,
         to(Expected::Any, NEXT, Replaced::Discard),
-        Audit::Required {
-            sink: Box::new(recorder.clone()),
-            kind: IntentKind::Save { fields: Vec::new() },
-            writer: None,
-        },
-        crate::config_reload::history::Source::Ui { who: String::new() },
-        WAIT,
+        recorder.clone(),
     )
     .await;
 
