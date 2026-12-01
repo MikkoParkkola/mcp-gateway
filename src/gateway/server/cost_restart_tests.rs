@@ -17,7 +17,7 @@ use crate::test_day::same_utc_day;
 /// second, counted with the first, reaches the default 100% `block` rule.
 fn governed() -> CostGovernanceConfig {
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         default_cost: 0.6,
         ..CostGovernanceConfig::default()
     };

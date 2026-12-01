@@ -704,19 +704,29 @@ fn a_file_changed_since_it_was_loaded_is_not_spliced() {
 /// here. One backend only: `backends` is a hash map, and a map with one entry
 /// has no order to vary. The fixture was recorded with the default features,
 /// and two of them add config sections to the output (`cost_governance`,
-/// `security.firewall`), so the comparison runs only when both are on.
+/// `security.firewall`), so the comparison runs only when both are on. Each
+/// render goes through `render`, the full-rewrite path, which pins each
+/// unswitched feature off before it serialises, so the bytes are the ones a
+/// rewrite puts on disk.
 #[cfg(all(feature = "cost-governance", feature = "firewall"))]
 fn url_render_report() -> String {
     let mut config = Config::default();
     let backend =
         crate::yaml::from_str("http_url: https://api.example.test/mcp\n").expect("backend");
     config.backends.insert("svc".to_owned(), backend);
-    let fresh = url_spelling::render(&config, None).expect("render a new file");
-    let aliased = url_spelling::render(
-        &config,
-        Some("backends:\n  svc:\n    http_url: https://api.example.test/mcp\n"),
-    )
-    .expect("render over a file that spells http_url");
+    // Through the writer's own entry point: no file before, so no splice, and
+    // Rewrite, so the whole config is serialised as a rewrite does.
+    let written = |text: Option<&str>| {
+        let path = std::path::Path::new("gateway.yaml");
+        render(path, None, text, &config, CommentLoss::Rewrite, Splice::One)
+            .expect("the writer renders")
+            .expect("a full rewrite writes")
+            .0
+    };
+    let fresh = written(None);
+    let aliased = written(Some(
+        "backends:\n  svc:\n    http_url: https://api.example.test/mcp\n",
+    ));
     format!("== fresh\n{fresh}== keeps-http_url\n{aliased}")
 }
 

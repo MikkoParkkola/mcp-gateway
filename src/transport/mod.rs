@@ -5,6 +5,8 @@
 mod command_split;
 mod handshake;
 mod http;
+#[cfg(test)]
+pub(crate) use http::start_hook;
 mod lender;
 pub(crate) mod notification_sink;
 pub(crate) mod notify_ingress;

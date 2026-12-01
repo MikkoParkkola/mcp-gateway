@@ -283,6 +283,9 @@ impl Fx {
                 inv: None,
                 gov: None,
                 gov_bound: None,
+                open: Vec::new(),
+                as_of: None,
+                open_withheld: false,
             },
             born,
         }

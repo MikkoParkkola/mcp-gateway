@@ -343,7 +343,7 @@ pub(super) fn budgeted(
         config::CostGovernanceConfig, enforcer::BudgetEnforcer, registry::CostRegistry,
     };
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     let registry = Arc::new(CostRegistry::new(&cfg));

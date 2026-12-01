@@ -288,7 +288,8 @@ fn run(
 /// its reference, and leaves every other byte as it was.
 #[test]
 fn the_compute_splices_a_disabled_backend_with_references() {
-    let text = "# kept\nbackends:\n  other:\n    command: other # kept too\n";
+    let text =
+        "# kept\nsecrets:\n  store: files\nbackends:\n  other:\n    command: other # kept too\n";
     let reference = "file:/secrets/tool-key".to_owned();
     let out = run(
         text,
@@ -310,10 +311,19 @@ fn the_compute_splices_a_disabled_backend_with_references() {
 /// spliced and is refused, never re-serialised.
 #[test]
 fn a_populated_flow_mapping_is_refused_and_an_empty_one_spliced() {
-    assert!(run("backends: {}\n", &[], &[], stdio_backend(), &[]).is_ok());
+    assert!(
+        run(
+            "secrets:\n  store: files\nbackends: {}\n",
+            &[],
+            &[],
+            stdio_backend(),
+            &[]
+        )
+        .is_ok()
+    );
     for text in [
-        "backends: {other: {command: other}}\n",
-        "# note\nbackends: {other: {command: other}}\n",
+        "secrets:\n  store: files\nbackends: {other: {command: other}}\n",
+        "# note\nsecrets:\n  store: files\nbackends: {other: {command: other}}\n",
     ] {
         assert_eq!(
             run(text, &[], &[], stdio_backend(), &[]),
@@ -329,7 +339,7 @@ fn a_populated_flow_mapping_is_refused_and_an_empty_one_spliced() {
 fn the_compute_refuses_a_managed_name_and_a_short_reference_list() {
     assert_eq!(
         run(
-            "backends:\n  tool:\n    command: x\n",
+            "secrets:\n  store: files\nbackends:\n  tool:\n    command: x\n",
             &[],
             &[],
             stdio_backend(),
@@ -339,7 +349,7 @@ fn the_compute_refuses_a_managed_name_and_a_short_reference_list() {
     );
     assert_eq!(
         run(
-            "backends: {}\n",
+            "secrets:\n  store: files\nbackends: {}\n",
             &[(false, "API_KEY".to_owned())],
             &[],
             stdio_backend(),
@@ -539,7 +549,7 @@ fn a_store_that_cannot_be_chosen_has_a_fixed_answer() {
 fn a_key_the_serializer_quotes_is_adopted() {
     let reference = "file:/secrets/tool-key".to_owned();
     let out = run(
-        "backends: {}\n",
+        "secrets:\n  store: files\nbackends: {}\n",
         &[(false, "X: Y".to_owned())],
         std::slice::from_ref(&reference),
         stdio_backend(),
@@ -560,7 +570,14 @@ fn escaped_keys_each_take_their_own_reference() {
     let references: Vec<String> = (0..keys.len())
         .map(|n| format!("file:/secrets/k{n}"))
         .collect();
-    let out = run("backends: {}\n", &slots, &references, stdio_backend(), &[]).expect("spliced");
+    let out = run(
+        "secrets:\n  store: files\nbackends: {}\n",
+        &slots,
+        &references,
+        stdio_backend(),
+        &[],
+    )
+    .expect("spliced");
     let config = crate::config::Config::from_file_text(&out).expect("loads");
     for (key, reference) in keys.iter().zip(&references) {
         assert_eq!(&config.backends["tool"].env[*key], reference, "{key}");

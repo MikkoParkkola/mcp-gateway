@@ -12,7 +12,8 @@ use crate::fs_lock::ExclusiveFileLock;
 mod data_dir;
 pub use data_dir::gateway_data_dir;
 
-/// Load config from `path`, returning `Config::default()` when the file is absent.
+/// Load config from `path`, returning the default config, each switch decided
+/// by the environment alone, when the file is absent.
 ///
 /// Literal, per [`Config::load_literal`].
 ///
@@ -22,8 +23,10 @@ pub use data_dir::gateway_data_dir;
 /// cannot be inspected. A dangling symlink is an existing entry, not absence.
 pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Config::load_literal(Some(path)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Ok(_) => Config::load_literal_checked(Some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::config::presence::unwritten()
+        }
         Err(error) => Err(crate::Error::Config(format!(
             "Cannot inspect config file {}: {error}",
             path.display()
@@ -328,9 +331,9 @@ fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
 /// As [`load_existing_or_default`].
 pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<Config> {
     if locked.absent(path).map_err(crate::Error::Config)? {
-        return Ok(Config::default());
+        return crate::config::presence::unwritten();
     }
-    Config::load_literal(Some(&locked.target))
+    Config::load_literal_checked(Some(&locked.target))
 }
 
 /// Tell a CLI user, once, why their command is not finishing yet.
@@ -506,9 +509,13 @@ where
         Target::Config,
         |locked| read_config(path, locked),
         |current| {
-            let mut config = current
-                .as_ref()
-                .map_or_else(Config::default, |(c, _)| c.clone());
+            // No file: the default config, each switch decided by the
+            // environment alone, as a load of no file would decide it.
+            let mut config = match current.as_ref() {
+                Some((config, _)) => config.clone(),
+                None => crate::config::presence::unwritten()
+                    .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
+            };
             edit(&mut config)?;
             let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
             let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(
@@ -611,7 +618,7 @@ fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, Str
     if locked.absent(path)? {
         return Ok(None);
     }
-    Config::load_literal_with_text(&locked.target)
+    Config::load_literal_with_text_checked(&locked.target)
         .map(Some)
         .map_err(|e| format!("Failed to load {}: {e}", path.display()))
 }

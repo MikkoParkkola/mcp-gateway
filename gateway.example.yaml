@@ -80,10 +80,6 @@ capabilities:
   # Capability calls ignore HTTP(S)_PROXY. To send them through a proxy, name
   # it here; the proxy then resolves (and must police) destination names.
   # egress_proxy: http://proxy.internal:3128
-playbooks:
-  enabled: false
-  directories:
-  - playbooks
 security:
   sanitize_input: true
   ssrf_protection: true
@@ -126,19 +122,3 @@ key_server:
 agent_auth:
   enabled: false
   agents: []
-cost_governance:
-  enabled: false
-  budgets:
-    daily: null
-    per_tool: {}
-    per_key: {}
-  alerts:
-  - at_percent: 50
-    action: log
-  - at_percent: 80
-    action: notify
-  - at_percent: 100
-    action: block
-  tool_costs: {}
-  default_cost: 0.0
-  alternatives: null

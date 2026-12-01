@@ -76,7 +76,7 @@ pub(super) fn boot_cost_governance(
 ) -> (Option<Arc<CostRegistry>>, Option<Arc<BudgetEnforcer>>) {
     use crate::cost_accounting::persistence;
 
-    if !cfg.enabled {
+    if !cfg.is_enabled() {
         return (None, None);
     }
     let registry = Arc::new(CostRegistry::new(cfg));

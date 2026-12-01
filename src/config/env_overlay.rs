@@ -500,11 +500,13 @@ impl EnvOverlay {
         order
             .iter()
             .map(|path| {
-                let parsed = self
-                    .sources
-                    .iter()
-                    .find(|(source, _)| source == path)
-                    .map(|(_, text)| text.as_bytes().to_vec());
+                let parsed =
+                    self.sources
+                        .iter()
+                        .find(|(source, _)| source == path)
+                        .map(|(_, text)| {
+                            crate::config_reload::revision::RawBytes::from(text.as_bytes().to_vec())
+                        });
                 (path.to_string_lossy().into_owned(), parsed)
             })
             .collect()

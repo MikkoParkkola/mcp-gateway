@@ -191,15 +191,13 @@ re-authorization.
 
 The first call from the client that triggered the handshake will still see
 its `tools/list` / `tools/call` time out — only the second call sees the
-fully authenticated backend. For operators who want first-call success on
-OAuth backends, add the backend name to `meta_mcp.warm_start` so the
-handshake runs at gateway boot before any client request is in flight:
-
-```yaml
-meta_mcp:
-  warm_start:
-    - my_oauth_backend   # triggers OAuth handshake at startup
-```
+fully authenticated backend. To have the backend signed in before any
+client calls it, open it on the dashboard's Servers screen and sign in from
+its Actions tab. Listing
+the backend in `meta_mcp.warm_start` does not sign it in: a warm start has
+nobody at the browser, so it begins no login. It refreshes a refreshable
+grant when it can; otherwise it logs one line naming the backend and the two
+ways to sign in (the dashboard, or a tool call from an MCP client).
 
 Listing names in `warm_start` narrows warm start to those backends: every other
 backend's tools are not listed at boot. Until such a backend has been listed, a

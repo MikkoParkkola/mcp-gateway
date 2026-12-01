@@ -214,7 +214,7 @@ pub(super) fn add_evidence(body: &mut Map<String, Value>, kind: Kind, e: &Value)
         Kind::Refusal => {
             body.insert("reach".into(), NOT_RECORDED.into());
         }
-        Kind::AdminAction => {}
+        Kind::AdminAction | Kind::ConfigSave => {}
     }
 }
 
