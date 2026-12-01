@@ -378,10 +378,18 @@ fn a_fifo_registry_is_refused_unread() {
     });
     let result = match rx.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(result) => result,
-        // Only a reader blocked on the pipe is freed: a writer opens it and closes it.
+        // A reader blocked on the pipe is freed by a writer opening it and closing it. The open does
+        // not block: with no reader yet (the worker is stuck before its open) it fails at once.
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            drop(std::fs::OpenOptions::new().write(true).open(&path));
-            panic!("the fifo was read inside the lock's hold");
+            use std::os::unix::fs::OpenOptionsExt;
+            let nonblock = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).expect("a flag");
+            drop(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(nonblock)
+                    .open(&path),
+            );
+            panic!("edit_locked did not return within 10 s on a fifo registry");
         }
         // A writer thread that died opened no pipe: opening the write end would wait forever.
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the writer thread died"),
