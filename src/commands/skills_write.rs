@@ -64,7 +64,10 @@ pub(crate) fn locked_refusal(path: &Path, e: NotLocked) -> (CliExit, String, Str
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        format!("Check that you can write {}.", folder.display())
+        format!(
+            "Check that {} exists and that you can write to it.",
+            folder.display()
+        )
     };
     let message = mcp_gateway::config_persistence::not_locked(path, e);
     (CliExit::LocalFailure, message, remedy)

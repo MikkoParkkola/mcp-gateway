@@ -201,6 +201,10 @@ impl SkillRegistry {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(unreadable(format!("cannot be read: {e}")));
             }
+            // A fifo, a device or a folder: a read could wait without end while the lock is held.
+            Ok(_) if std::fs::metadata(&locked).is_ok_and(|m| !m.is_file()) => {
+                return Err(unreadable("is not a regular file".to_owned()));
+            }
             _ => {}
         }
         let mut registry = Self::load(&locked).map_err(NotEdited::Unreadable)?;
