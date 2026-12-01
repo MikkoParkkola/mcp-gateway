@@ -129,32 +129,52 @@ fn sorted(items: &[&str]) -> Vec<String> {
     v
 }
 
+/// C5's two generated scripts, and the folder (holding planted.yaml) the shells complete in.
+struct Shells {
+    _home: tempfile::TempDir,
+    work: tempfile::TempDir,
+    fish_script: std::path::PathBuf,
+    pwsh_script: std::path::PathBuf,
+}
+
+/// Writes both scripts; `None` when a shell is missing, after `required` has skipped or failed the row.
+fn shells() -> Option<Shells> {
+    if let Some(missing) = missing_shell() {
+        required::skip_or_fail(&missing);
+        return None;
+    }
+    let (home, work) = (
+        tempfile::tempdir().expect("home"),
+        tempfile::tempdir().expect("work"),
+    );
+    std::fs::write(work.path().join("planted.yaml"), "x").expect("planted file");
+    let fish_script = home.path().join("mcp-gateway.fish");
+    let pwsh_script = home.path().join("mcp-gateway.ps1");
+    for (script, shell) in [(&fish_script, "fish"), (&pwsh_script, "powershell")] {
+        std::fs::write(script, generated(home.path(), shell)).expect("completion script");
+    }
+    Some(Shells {
+        _home: home,
+        work,
+        fish_script,
+        pwsh_script,
+    })
+}
+
+/// Fish and PowerShell each offer exactly `want` for `line`.
+fn both(s: &Shells, line: &str, want: &[&str]) {
+    let fish_got = fish(s.work.path(), &s.fish_script, line);
+    assert_eq!(fish_got, sorted(want), "fish: {line:?}");
+    let pwsh_got = pwsh(s.work.path(), &s.pwsh_script, line, true);
+    assert_eq!(pwsh_got, sorted(want), "pwsh: {line:?}");
+}
+
 /// C5: each command line gets exactly its expected candidates in fish and PowerShell.
 #[test]
 fn completions_bind_values_to_their_argument() {
-    if let Some(requirement) = missing_shell() {
-        required::skip_or_fail(&requirement);
-        return;
-    }
-    let home = tempfile::tempdir().expect("home");
-    let work = tempfile::tempdir().expect("work");
-    std::fs::write(work.path().join("planted.yaml"), "x").expect("planted");
-    let fish_script = home.path().join("mcp-gateway.fish");
-    std::fs::write(&fish_script, generated(home.path(), "fish")).expect("fish script");
-    let pwsh_script = home.path().join("mcp-gateway.ps1");
-    std::fs::write(&pwsh_script, generated(home.path(), "powershell")).expect("pwsh script");
-    let both = |line: &str, want: &[&str]| {
-        assert_eq!(
-            fish(work.path(), &fish_script, line),
-            sorted(want),
-            "fish: {line:?}"
-        );
-        assert_eq!(
-            pwsh(work.path(), &pwsh_script, line, true),
-            sorted(want),
-            "pwsh: {line:?}"
-        );
-    };
+    let Some(s) = shells() else { return };
+    let both = |line: &str, want: &[&str]| both(&s, line, want);
+    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
     both("mcp-gateway tool invoke ", &TOOLS);
     both("mcp-gateway tool invoke g", &["good_cap"]);
     assert!(
@@ -204,6 +224,13 @@ fn completions_bind_values_to_their_argument() {
         "mcp-gateway tool ",
         &["invoke", "list", "inspect", "completions", "help"],
     );
+    config_paths_complete_from_the_working_folder(&s);
+    flags_and_powershell_case_rules(&s);
+}
+
+/// C5: a `--config` value completes from the working folder in both shells, PowerShell by its own path completion.
+fn config_paths_complete_from_the_working_folder(s: &Shells) {
+    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
     for line in [
         "mcp-gateway tool invoke --config ",
         "mcp-gateway tool invoke -c ",
@@ -241,6 +268,11 @@ fn completions_bind_values_to_their_argument() {
         ),
         ["--log-level=debug"]
     );
+}
+
+/// C5: after `--` only flags are offered, and PowerShell matches a finished word exactly and refuses wildcards.
+fn flags_and_powershell_case_rules(s: &Shells) {
+    let (work, fish_script, pwsh_script) = (&s.work, &s.fish_script, &s.pwsh_script);
     for (line, member) in [
         ("mcp-gateway tool invoke good_cap --", "--format"),
         ("mcp-gateway tool completions bash --", "--help"),
@@ -351,13 +383,14 @@ fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {
     );
 }
 
+/// C6's hostile help text: quotes, a command substitution, a tilde, a glob and curly quotes.
+const HELP: &str = "say 'hi' $(touch canary) a\\'b ~x *y \u{2018}a\u{2019} \u{201a}b\u{201b} \\`";
+
 /// C6: hostile values never reach the shells, hostile help text shows as written, every inserted value is one literal
 /// argument, and nothing runs.
 #[test]
 fn hostile_input_stays_inert() {
     use mcp_gateway::cli::completion::{CompletionShell, generate};
-    const HELP: &str =
-        "say 'hi' $(touch canary) a\\'b ~x *y \u{2018}a\u{2019} \u{201a}b\u{201b} \\`";
     if let Some(requirement) = missing_shell() {
         required::skip_or_fail(&requirement);
         return;
@@ -423,6 +456,20 @@ fn hostile_input_stays_inert() {
         fish(work.path(), &fish_script, "mcp-gateway tool invoke "),
         want
     );
+    listed_and_described(&work, &fish_script, &pwsh_script, &want);
+    for value in safe {
+        one_word_in_both(&work, &fish_script, value);
+    }
+    nothing_ran(&work, &home);
+}
+
+/// C6: both shells list exactly the safe values, and show the hostile help text as written.
+fn listed_and_described(
+    work: &tempfile::TempDir,
+    fish_script: &Path,
+    pwsh_script: &Path,
+    want: &[String],
+) {
     let pwsh_list = Command::new("pwsh")
         .current_dir(work.path())
         .args(["-NoProfile", "-NonInteractive", "-Command"])
@@ -461,52 +508,61 @@ fn hostile_input_stays_inert() {
         .output()
         .expect("pwsh");
     assert_eq!(String::from_utf8_lossy(&pwsh_tip.stdout).trim_end(), HELP);
-    for value in safe {
-        let prefix = &value[..1];
-        let line = format!("mcp-gateway tool invoke {prefix}");
-        let escaped = Command::new("fish")
-            .current_dir(work.path())
-            .args(["--no-config", "-c"])
-            .arg(format!(
-                "source {}; and complete --escape -C {}",
-                fish_script.display(),
-                shell_words(&line)
-            ))
-            .output()
-            .expect("fish");
-        let inserted = String::from_utf8_lossy(&escaped.stdout)
-            .lines()
-            .map(|l| l.split('\t').next().unwrap_or_default().to_owned())
-            .find(|c| c.trim_matches('\'') == value || c == value)
-            .unwrap_or_else(|| panic!("fish offers {value}"));
-        let printed = Command::new("fish")
-            .args(["--no-config", "-c"])
-            .arg(format!("printf '%s\\n' {inserted}"))
-            .output()
-            .expect("fish");
-        assert_eq!(
-            String::from_utf8_lossy(&printed.stdout),
-            format!("{value}\n"),
-            "fish inserts {value} as one word"
-        );
-        let text = if value.starts_with(|c: char| c.is_ascii_digit()) {
-            format!("'{value}'")
-        } else {
-            value.to_owned()
-        };
-        let printed = Command::new("pwsh")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(format!("& {{ $args.Count; $args }} {text}"))
-            .output()
-            .expect("pwsh");
-        assert_eq!(
-            String::from_utf8_lossy(&printed.stdout),
-            format!("1\n{value}\n"),
-            "pwsh inserts {value} as one argument"
+}
+
+/// C6: fish inserts a safe value as one literal word, PowerShell as one argument.
+fn one_word_in_both(work: &tempfile::TempDir, fish_script: &Path, value: &str) {
+    let prefix = &value[..1];
+    let line = format!("mcp-gateway tool invoke {prefix}");
+    let escaped = Command::new("fish")
+        .current_dir(work.path())
+        .args(["--no-config", "-c"])
+        .arg(format!(
+            "source {}; and complete --escape -C {}",
+            fish_script.display(),
+            shell_words(&line)
+        ))
+        .output()
+        .expect("fish");
+    let inserted = String::from_utf8_lossy(&escaped.stdout)
+        .lines()
+        .map(|l| l.split('\t').next().unwrap_or_default().to_owned())
+        .find(|c| c.trim_matches('\'') == value || c == value)
+        .unwrap_or_else(|| panic!("fish offers {value}"));
+    let printed = Command::new("fish")
+        .args(["--no-config", "-c"])
+        .arg(format!("printf '%s\\n' {inserted}"))
+        .output()
+        .expect("fish");
+    assert_eq!(
+        String::from_utf8_lossy(&printed.stdout),
+        format!("{value}\n"),
+        "fish inserts {value} as one word"
+    );
+    let text = if value.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("'{value}'")
+    } else {
+        value.to_owned()
+    };
+    let printed = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!("& {{ $args.Count; $args }} {text}"))
+        .output()
+        .expect("pwsh");
+    assert_eq!(
+        String::from_utf8_lossy(&printed.stdout),
+        format!("1\n{value}\n"),
+        "pwsh inserts {value} as one argument"
+    );
+}
+
+/// C6's last check: no hostile value ran anything in either folder.
+fn nothing_ran(work: &tempfile::TempDir, home: &tempfile::TempDir) {
+    for dir in [work.path(), home.path()] {
+        assert!(
+            !dir.join("canary").exists(),
+            "nothing ran in {}",
+            dir.display()
         );
     }
-    assert!(
-        !work.path().join("canary").exists() && !home.path().join("canary").exists(),
-        "nothing ran"
-    );
 }

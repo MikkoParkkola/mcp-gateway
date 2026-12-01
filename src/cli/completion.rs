@@ -18,6 +18,8 @@
 //! mcp-gateway tool completions powershell | Out-String | Invoke-Expression
 //! ```
 
+use std::fmt::Write as _;
+
 use clap::{Arg, Command, builder::PossibleValuesParser};
 
 /// The four supported shells, in the order offered by `tool completions`.
@@ -224,11 +226,12 @@ fn generate_fish(tree: &Command) -> Generated {
             fish_argument(arg, path, &values, &mut table, &mut lines);
             if let Some(key) = value_key(arg).filter(|_| !values.is_empty()) {
                 let at = child_path(path, &key);
-                printer.push_str(&format!(
+                let _ = write!(
+                    printer,
                     "            case '{at}'\n                printf '%s\\n'"
-                ));
+                );
                 for value in values {
-                    printer.push_str(&format!(" '{value}'"));
+                    let _ = write!(printer, " '{value}'");
                 }
                 printer.push('\n');
             }
@@ -243,13 +246,16 @@ fn generate_fish(tree: &Command) -> Generated {
 fn fish_commands(command: &Command, path: &str, table: &mut String, lines: &mut String) {
     for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let name = sub.get_name();
-        table.push_str(&format!(" \\\n        '{path}|sub|{name}|'"));
+        let _ = write!(table, " \\\n        '{path}|sub|{name}|'");
         let at = child_path(path, "0");
         let about = fish_display(
             &sub.get_about()
                 .map_or_else(String::new, ToString::to_string),
         );
-        lines.push_str(&format!("complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '{name}' -d '{about}'\n"));
+        let _ = writeln!(
+            lines,
+            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '{name}' -d '{about}'"
+        );
     }
 }
 
@@ -260,27 +266,31 @@ fn fish_argument(arg: &Arg, path: &str, values: &[String], table: &mut String, l
     let at = child_path(path, &key);
     if let Some(long) = arg.get_long() {
         let kind = value_kind(arg);
-        table.push_str(&format!(" \\\n        '{path}|flag|--{long}|{kind}'"));
+        let _ = write!(table, " \\\n        '{path}|flag|--{long}|{kind}'");
         let short = arg.get_short().map_or_else(String::new, |short| {
-            table.push_str(&format!(" \\\n        '{path}|short|-{short}|--{long}'"));
+            let _ = write!(table, " \\\n        '{path}|short|-{short}|--{long}'");
             format!(" -s {short}")
         });
         let help = fish_display(&arg.get_help().map_or_else(String::new, ToString::to_string));
         let condition = child_path("__fish_mcp_gateway_at", path);
-        lines.push_str(&format!(
+        let _ = write!(
+            lines,
             "complete -c mcp-gateway -n \"{condition}\"{short} -l {long} -d '{help}'"
-        ));
+        );
         if kind == "required" {
             lines.push_str(" -r");
         }
         if !values.is_empty() {
-            lines.push_str(&format!(" -f -a '(__fish_mcp_gateway_values {at})'"));
+            let _ = write!(lines, " -f -a '(__fish_mcp_gateway_values {at})'");
         } else if arg.get_value_hint() == clap::ValueHint::FilePath && long == "config" {
             lines.push_str(" -F");
         }
         lines.push('\n');
     } else if !values.is_empty() {
-        lines.push_str(&format!("complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '(__fish_mcp_gateway_values {at})'\n"));
+        let _ = writeln!(
+            lines,
+            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '(__fish_mcp_gateway_values {at})'"
+        );
     }
 }
 
@@ -382,9 +392,7 @@ fn powershell_row(table: &mut String, fields: [&str; 5]) {
     let fields = fields.map(powershell_literal).join(", ");
     // Unary comma preserves the row as an array instead of pipeline-unrolling
     // its fields. The inner literal stays on its own line for table readers.
-    table.push_str(&format!(
-        "        ,@(\n            @({fields})\n        )\n"
-    ));
+    let _ = write!(table, "        ,@(\n            @({fields})\n        )\n");
 }
 
 fn generate_powershell(tree: &Command) -> Generated {
