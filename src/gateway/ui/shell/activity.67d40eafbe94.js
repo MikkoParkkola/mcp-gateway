@@ -460,6 +460,10 @@ async function statusTab(body, ctx) {
   // when a newer refresh has started meanwhile, so a busy gateway cannot starve paging.
   // The operator scrolling the end into view reads on at once. The observer also fires when
   // a draw moves the end into view; that is no scroll, so a wait already set stands.
+  // A wait ends when the end leaves view while it stands (register 2478): the end's next
+  // coming into view is new. A new wait drains the observer's queued reports, so an exit from
+  // before it cannot end it; re-arming the same wait drains nothing. Ceiling: a scroll and a
+  // draw inside one observer delivery cannot be told apart, and either outcome is accepted.
   let waitedOn = null;
   function readOn(scrolled = false) {
     const prior = waitedOn;
@@ -472,6 +476,7 @@ async function statusTab(body, ctx) {
     if (box.bottom < 0 || box.top > innerHeight) return;
     const live = out?.kind === 'live' ? out.handle : null;
     if (live && (prior ? prior === live : !scrolled)) {
+      if (prior !== live) endSeen.takeRecords();
       waitedOn = live;
       return;
     }
@@ -569,8 +574,9 @@ async function statusTab(body, ctx) {
     }, 300);
   });
 
-  // Scrolling the list end into view reads on.
+  // Scrolling the list end into view reads on; the end leaving view ends a standing wait.
   const endSeen = new IntersectionObserver((changes) => {
+    if (changes.some((c) => !c.isIntersecting)) waitedOn = null;
     if (changes.some((c) => c.isIntersecting)) readOn(true);
   });
   endSeen.observe(sentinel);

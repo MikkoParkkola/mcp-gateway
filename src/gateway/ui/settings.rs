@@ -695,6 +695,7 @@ pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
             match reason {
                 BusyReason::Locked => "the config is being written; retry",
                 BusyReason::Restart => RESTART_BUSY,
+                BusyReason::Vault => "the secret store is busy; retry",
             },
         )
         .into_response(),
@@ -740,6 +741,11 @@ fn secret_target(
     match opened {
         Ok((store, Ok(vault))) => Ok(SecretTarget { vault, store }),
         Ok((_, Err(_))) | Err(Unopened::Failed) => {
+            // Its own cause word beside the shared 500, never the opener's text.
+            tracing::warn!(
+                variant = "vault_open",
+                "settings save: the secret vault could not be opened"
+            );
             Err(
                 structured_error(StatusCode::INTERNAL_SERVER_ERROR, "failed", FAILED)
                     .into_response(),
@@ -804,3 +810,7 @@ mod test_support;
 #[cfg(test)]
 #[path = "settings_unused_tests.rs"]
 mod unused_route_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "settings_vault_lock_tests.rs"]
+mod vault_lock_tests;

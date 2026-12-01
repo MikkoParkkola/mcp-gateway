@@ -144,5 +144,9 @@ pub enum SkillsCommand {
         /// Registry file path (defaults to ~/.mcp-gateway/skills.json)
         #[arg(long, env = "MCP_GATEWAY_SKILLS_REGISTRY")]
         registry: Option<PathBuf>,
+
+        /// Remove without asking; needed when stdin is not a terminal
+        #[arg(long)]
+        yes: bool,
     },
 }
