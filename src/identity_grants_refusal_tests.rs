@@ -175,7 +175,9 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
     W4C_III_GATE.store(true, Ordering::SeqCst);
 
     // Another test's cancelled read may report too, so look for this one's.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Polled on the record itself up to the shared hang bound: a slow host
+    // still passes, and a missing wipe fails once the bound runs out.
+    let deadline = Instant::now() + crate::test_wait::HANG_BOUND;
     loop {
         let reports = super::CANCELLED_READ_WIPES
             .lock()
