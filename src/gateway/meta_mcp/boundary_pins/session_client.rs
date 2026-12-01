@@ -158,7 +158,7 @@ struct Session {
     callers: Vec<(String, String)>,
     /// The non-doc attributes of `CredentialKind`, of every enum with a
     /// `DashboardSession` variant, and of their variants, as (file, enum or
-    /// enum::variant, attribute text).
+    /// `enum::variant`, attribute text).
     kind_attrs: Vec<(String, String, String)>,
 }
 
