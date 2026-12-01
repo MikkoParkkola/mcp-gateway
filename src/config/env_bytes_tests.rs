@@ -52,7 +52,10 @@ fn w9_i_the_in_load_readers_see_live_text() {
 /// Zeroed records of exactly `len` bytes on this thread; panics on a record
 /// of that length that still holds data.
 fn zeroed_records_of(len: usize) -> usize {
-    let records: Vec<_> = probe_wipes().into_iter().filter(|w| w.bytes.len() == len).collect();
+    let records: Vec<_> = probe_wipes()
+        .into_iter()
+        .filter(|w| w.bytes.len() == len)
+        .collect();
     assert!(
         records.iter().all(|w| w.bytes.iter().all(|b| *b == 0)),
         "a record of length {len} kept data"
@@ -79,23 +82,40 @@ fn w9_a_clean_load_keeps_no_env_text_and_still_sees_changes() {
 
     probe_reset();
     let evaluated = Config::load_evaluated(Some(&config)).expect("the config loads");
-    assert!(!evaluated.overlay.holds_source_text(), "(ii) no env text is held");
+    assert!(
+        !evaluated.overlay.holds_source_text(),
+        "(ii) no env text is held"
+    );
     assert_eq!(evaluated.overlay.resolve("W9_KEY").as_deref(), Some(value));
-    assert_eq!(zeroed_records_of(first.len()), 1, "(ii) one record: the overlay's own text");
+    assert_eq!(
+        zeroed_records_of(first.len()),
+        1,
+        "(ii) one record: the overlay's own text"
+    );
 
     let crate::config::Evaluated {
         overlay, inputs, ..
     } = evaluated;
     drop(inputs);
-    assert_eq!(zeroed_records_of(first.len()), 2, "(iii) the revision's copy is zeroed too");
+    assert_eq!(
+        zeroed_records_of(first.len()),
+        2,
+        "(iii) the revision's copy is zeroed too"
+    );
 
     assert!(!overlay.differs_on_disk(&a), "(iv) unchanged");
     let edited = first.replacen("W9-CLEAN", "W9-CLEAX", 1);
     std::fs::write(&a, &edited).expect("edit in place");
-    assert!(overlay.differs_on_disk(&a), "(iv) one byte changed, same length");
+    assert!(
+        overlay.differs_on_disk(&a),
+        "(iv) one byte changed, same length"
+    );
     std::fs::remove_file(&a).expect("delete");
     assert!(overlay.differs_on_disk(&a), "(iv) deleted");
     let (_restored_dir, restored) = file("a.env", &first);
     std::fs::rename(&restored, &a).expect("restore");
-    assert!(!overlay.differs_on_disk(&a), "(iv) the original bytes are back");
+    assert!(
+        !overlay.differs_on_disk(&a),
+        "(iv) the original bytes are back"
+    );
 }

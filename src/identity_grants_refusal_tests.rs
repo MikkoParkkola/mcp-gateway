@@ -11,7 +11,13 @@ use std::path::Path;
 use super::{TEST_READER, read_identity_grants_file_with_bytes};
 use crate::wiped_bytes::{ProbeWipe, probe_any_holds, probe_reset, probe_wipe_at, probe_wipes};
 
-type Loaded = Result<(super::IdentityGrantFile, crate::config_reload::revision::RawBytes), String>;
+type Loaded = Result<
+    (
+        super::IdentityGrantFile,
+        crate::config_reload::revision::RawBytes,
+    ),
+    String,
+>;
 
 /// What the real reader gives when its read returns what `read` returns, the
 /// stand-in installed on this thread.
@@ -104,7 +110,10 @@ fn w4c_i_grants_that_do_not_parse_are_wiped() {
     }
     probe_reset();
     let _ = refusal(read);
-    assert!(zero_wipe_in(&probe_wipes(), W4C_I.len()), "the text was wiped");
+    assert!(
+        zero_wipe_in(&probe_wipes(), W4C_I.len()),
+        "the text was wiped"
+    );
     assert!(!probe_any_holds(b"W4c-I-MARKER"));
 }
 
@@ -118,11 +127,15 @@ fn w4c_ii_a_wrong_schema_version_is_wiped() {
     }
     probe_reset();
     let _ = refusal(read);
-    assert!(zero_wipe_in(&probe_wipes(), W4C_II.len()), "the text was wiped");
+    assert!(
+        zero_wipe_in(&probe_wipes(), W4C_II.len()),
+        "the text was wiped"
+    );
     assert!(!probe_any_holds(b"W4c-II-MARKER"));
 }
 
-const W4C_III: &str = r#"{"schema_version": "identity_grants.v1", "grants": [], "W4c-III-MARKER": 1}"#;
+const W4C_III: &str =
+    r#"{"schema_version": "identity_grants.v1", "grants": [], "W4c-III-MARKER": 1}"#;
 
 /// Holds the cancelled row's read back until its load is gone.
 static W4C_III_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -172,7 +185,10 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
             !reports.iter().any(|wipes| holds(wipes, "W4c-III-MARKER")),
             "no wipe showed the text"
         );
-        if reports.iter().any(|wipes| zero_wipe_in(wipes, W4C_III.len())) {
+        if reports
+            .iter()
+            .any(|wipes| zero_wipe_in(wipes, W4C_III.len()))
+        {
             break;
         }
         assert!(

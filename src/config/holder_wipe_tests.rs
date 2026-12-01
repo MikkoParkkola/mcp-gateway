@@ -38,7 +38,10 @@ fn w4a_a_refused_config_file_is_wiped_and_a_loaded_one_on_drop() {
     let text = format!("server:\n  name: \"{marker} ${{{PENDING_SLOT_PREFIX}1}}\"\n");
     let (_refused_dir, path) = file("gateway.yaml", &text);
     probe_reset();
-    assert!(super::ConfigFile::read(path).is_err(), "a reserved name is refused");
+    assert!(
+        super::ConfigFile::read(path).is_err(),
+        "a reserved name is refused"
+    );
     assert!(zero_wipe_of(text.len()), "the refused text was wiped");
     assert!(!probe_any_holds(marker.as_bytes()));
 
@@ -49,7 +52,10 @@ fn w4a_a_refused_config_file_is_wiped_and_a_loaded_one_on_drop() {
     assert!(loaded.text().contains(marker), "readable until the drop");
     probe_reset();
     drop(loaded);
-    assert!(zero_wipe_of(text.len()), "dropping the ConfigFile wipes its text");
+    assert!(
+        zero_wipe_of(text.len()),
+        "dropping the ConfigFile wipes its text"
+    );
 }
 
 /// W4b, refused: a file with a value and then a malformed line. Once the
@@ -62,10 +68,16 @@ fn w4b_a_refused_env_file_and_its_parsed_value_are_wiped() {
     let (_dir, path) = file(".env", &text);
     probe_reset();
     let mut overlay = EnvOverlay::default();
-    assert!(overlay.apply_file(&path).is_err(), "a malformed line is refused");
+    assert!(
+        overlay.apply_file(&path).is_err(),
+        "a malformed line is refused"
+    );
     drop(overlay);
     assert!(zero_wipe_of(text.len()), "the file's bytes were wiped");
-    assert!(zero_wipe_of(value.len()), "the value already inserted was wiped");
+    assert!(
+        zero_wipe_of(value.len()),
+        "the value already inserted was wiped"
+    );
     assert!(!probe_any_holds(value.as_bytes()));
 }
 
@@ -82,8 +94,17 @@ fn w4b_a_loaded_env_file_is_wiped_when_its_last_overlay_goes() {
     let shared = std::sync::Arc::new(overlay);
     let held = std::sync::Arc::clone(&shared);
     drop(shared);
-    assert!(!zero_wipe_of(value.len()), "no value is wiped while an Arc lives");
+    assert!(
+        !zero_wipe_of(value.len()),
+        "no value is wiped while an Arc lives"
+    );
     drop(held);
-    assert!(zero_wipe_of(text.len()), "the text was wiped at the last drop");
-    assert!(zero_wipe_of(value.len()), "the value was wiped at the last drop");
+    assert!(
+        zero_wipe_of(text.len()),
+        "the text was wiped at the last drop"
+    );
+    assert!(
+        zero_wipe_of(value.len()),
+        "the value was wiped at the last drop"
+    );
 }

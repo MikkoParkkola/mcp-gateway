@@ -40,7 +40,10 @@ fn zeroed_owners_of(len: usize) -> usize {
     let mut count = 0;
     for (addr, _) in probe_allocations() {
         let wipe = probe_wipe_at(addr).unwrap_or_else(|| panic!("owner {addr:#x} not zeroed"));
-        assert!(wipe.bytes.iter().all(|b| *b == 0), "owner {addr:#x} kept data");
+        assert!(
+            wipe.bytes.iter().all(|b| *b == 0),
+            "owner {addr:#x} kept data"
+        );
         count += usize::from(wipe.bytes.len() == len);
     }
     count
@@ -55,17 +58,40 @@ fn w11_i_a_scan_zeroes_both_files_and_their_lowered_copies() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config_text = "server:\n  name: W11-CONFIG-MARKER\n";
     let env_text = format!("W11_ENV=W11-ENV-MARKER mcp-gateway.w11.1.{SUFFIX} padding\n");
-    assert_ne!(config_text.len(), env_text.len(), "the lengths tell the files apart");
+    assert_ne!(
+        config_text.len(),
+        env_text.len(),
+        "the lengths tell the files apart"
+    );
     let config = private(dir.path(), "gateway.yaml", config_text);
     let env = private(dir.path(), "a.env", &env_text);
 
     probe_reset();
-    let answer = naming(&sources(dir.path(), config, env), &format!("mcp-gateway.w11.2.{SUFFIX}"));
+    let answer = naming(
+        &sources(dir.path(), config, env),
+        &format!("mcp-gateway.w11.2.{SUFFIX}"),
+    );
     assert_eq!(answer, Ok(Naming::Named), "the scan's answer is unchanged");
-    assert_eq!(zeroed_owners_of(config_text.len()), 2, "the config: read and lowered");
-    assert_eq!(zeroed_owners_of(env_text.len()), 2, "the env file: read and lowered");
-    for marker in ["W11-CONFIG-MARKER", "w11-config-marker", "W11-ENV-MARKER", "w11-env-marker"] {
-        assert!(!probe_any_holds(marker.as_bytes()), "no record shows {marker}");
+    assert_eq!(
+        zeroed_owners_of(config_text.len()),
+        2,
+        "the config: read and lowered"
+    );
+    assert_eq!(
+        zeroed_owners_of(env_text.len()),
+        2,
+        "the env file: read and lowered"
+    );
+    for marker in [
+        "W11-CONFIG-MARKER",
+        "w11-config-marker",
+        "W11-ENV-MARKER",
+        "w11-env-marker",
+    ] {
+        assert!(
+            !probe_any_holds(marker.as_bytes()),
+            "no record shows {marker}"
+        );
     }
 }
 
@@ -79,9 +105,16 @@ fn w11_ii_an_early_return_zeroes_what_was_read() {
     let env = private(dir.path(), "a.env", "W11_UNREAD=1\n");
 
     probe_reset();
-    let answer = naming(&sources(dir.path(), config, env), &format!("mcp-gateway.w11.2.{SUFFIX}"));
+    let answer = naming(
+        &sources(dir.path(), config, env),
+        &format!("mcp-gateway.w11.2.{SUFFIX}"),
+    );
     assert!(answer.is_err(), "a config that does not parse refuses");
-    assert_eq!(zeroed_owners_of(config_text.len()), 2, "the config: read and lowered");
+    assert_eq!(
+        zeroed_owners_of(config_text.len()),
+        2,
+        "the config: read and lowered"
+    );
     assert!(!probe_any_holds(b"W11-EARLY-MARKER"));
     assert!(!probe_any_holds(b"w11-early-marker"));
 }
@@ -90,7 +123,9 @@ fn w11_ii_an_early_return_zeroes_what_was_read() {
 fn string_addresses(value: &serde_json::Value, out: &mut Vec<usize>) {
     match value {
         serde_json::Value::String(text) => out.push(text.as_ptr() as usize),
-        serde_json::Value::Array(items) => items.iter().for_each(|item| string_addresses(item, out)),
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| string_addresses(item, out))
+        }
         serde_json::Value::Object(map) => {
             for (key, item) in map {
                 out.push(key.as_ptr() as usize);
@@ -122,6 +157,9 @@ fn w11_iii_take_strings_zeroes_the_trees_own_strings() {
     drop(scalars);
     for addr in addresses {
         let wipe = probe_wipe_at(addr).unwrap_or_else(|| panic!("string at {addr:#x} not zeroed"));
-        assert!(wipe.bytes.iter().all(|b| *b == 0), "string at {addr:#x} kept data");
+        assert!(
+            wipe.bytes.iter().all(|b| *b == 0),
+            "string at {addr:#x} kept data"
+        );
     }
 }
