@@ -9,11 +9,18 @@ use std::path::PathBuf;
 
 use crate::config::{Config, EnvOverlay, PENDING_SLOT_PREFIX};
 
-/// A temp directory holding `name` with `text`, kept alive with its path.
+/// A temp directory holding `name` with `text`, private to its owner (0600)
+/// so the guarded read's mode check passes and the refusal under test is
+/// the one the row means, kept alive with its path.
 fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(name);
     std::fs::write(&path, text).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
     (dir, path)
 }
 
@@ -22,7 +29,14 @@ fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
 fn config_refusal(text: &str) -> String {
     let (_dir, path) = file("gateway.yaml", text);
     match Config::load(Some(&path)) {
-        Err(e) => format!("{e:#}"),
+        Err(e) => {
+            let refusal = format!("{e:#}");
+            assert!(
+                !refusal.contains("lets other users"),
+                "the mode check, not the row's refusal: {refusal}"
+            );
+            refusal
+        }
         Ok(_) => panic!("expected a refusal for:\n{text}"),
     }
 }
@@ -58,5 +72,9 @@ fn w5_a_malformed_env_line_refusal_holds_no_value() {
         Err(e) => format!("{e:#}"),
         Ok(()) => panic!("a malformed line must be refused"),
     };
+    assert!(
+        !refusal.contains("lets other users"),
+        "the mode check, not the row's refusal: {refusal}"
+    );
     assert!(!refusal.contains("W5-C4-VALUE"), "{refusal}");
 }
