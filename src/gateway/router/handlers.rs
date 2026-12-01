@@ -267,21 +267,21 @@ async fn meta_mcp_dispatch(
                 Ok(credential) => credential,
                 Err(why) => break 'events JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
             };
-            let caller = crate::events::Caller {
-                principal: events::principal(
-                    events_owner,
-                    state.live_config.generation().auth().enabled,
-                ),
-                identity: verified_identity.clone(),
-                read_key: read_key.clone(),
+            let auth_on = state.live_config.generation().auth().enabled;
+            let principal = events::principal(events_owner, auth_on);
+            let visible = hub
+                .scope_backends()
+                .into_iter()
+                .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
+                .collect();
+            let caller = events::caller(
+                client.as_ref(),
+                principal,
+                verified_identity.clone(),
+                read_key.clone(),
                 credential,
-                visible_backends: hub
-                    .scope_backends()
-                    .into_iter()
-                    .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
-                    .collect(),
-                admin: crate::gateway::auth::is_gateway_admin(client.as_ref()),
-            };
+                visible,
+            );
             events::answer(&hub, id, method, params, &caller).await
         }
         // 2026-07-28 MUST. Deliberately ahead of `initialize`: discovery is what

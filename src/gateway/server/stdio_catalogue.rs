@@ -37,6 +37,7 @@ pub(super) const METHODS: [&str; 5] = [
 /// predicate accepts. Never exposed beyond the crate, never built from input.
 fn stdio_client() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "stdio".to_string(),
         rate_limit: 0,
         backends: vec!["*".to_string()],

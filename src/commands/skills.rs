@@ -18,12 +18,21 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_write.rs"]
+mod write;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "skills_write_tests.rs"]
+mod write_tests;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::confirm::{Consent, confirm};
 use super::{CliExit, fail};
+
+use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
     ImportedSkill, SkillRegistry, default_agent_paths, install_bundles, parse_skill_dir,
@@ -134,17 +143,10 @@ pub async fn run_skills_import(source: String, registry_path: Option<PathBuf>) -
         }
     };
 
-    let mut registry = match SkillRegistry::load(&path) {
-        Ok(r) => r,
-        Err(e) => {
-            return registry_unreadable(&path, &e);
-        }
+    let replaced = match write::import_into(&path, skill.clone(), CLI_LOCK_WAIT) {
+        Ok(replaced) => replaced,
+        Err(e) => return write::not_edited(&path, e),
     };
-
-    let replaced = registry.insert(skill.clone());
-    if let Err(e) = registry.save(&path) {
-        return registry_unsaved(&path, &e);
-    }
 
     if replaced {
         println!("Updated skill '{}' in {}", skill.name, path.display());
@@ -297,30 +299,18 @@ pub fn run_skills_show(
 /// missing skill fails as before and asks nothing).
 pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>, consent: Consent) -> ExitCode {
     let path = resolve_registry_path(registry_path);
-    let load = || SkillRegistry::load(&path).map_err(|e| registry_unreadable(&path, &e));
-    let registry = match load() {
-        Ok(r) => r,
-        Err(code) => return code,
-    };
-
-    if !registry.skills.contains_key(name) {
-        return skill_not_found(name);
+    if let Err(code) = write::look(&path, name) {
+        return code;
     }
     if let Some(stop) = confirm(&format!("Remove skill '{name}'?"), consent) {
         return stop;
     }
-    // The answer can take a person's time: remove from the registry as it is now, not the copy read before the
-    // question, so a skill another writer added meanwhile is kept.
-    let mut registry = match load() {
-        Ok(r) => r,
-        Err(code) => return code,
-    };
-    if registry.remove(name).is_none() {
-        return skill_not_found(name);
-    }
-
-    if let Err(e) = registry.save(&path) {
-        return registry_unsaved(&path, &e);
+    // The answer can take a person's time, so the lock is taken only now, and the removal is by name on the
+    // registry as loaded under it: a skill another writer added meanwhile is kept.
+    match write::apply_remove(&path, name, CLI_LOCK_WAIT) {
+        Ok(true) => {}
+        Ok(false) => return skill_not_found(name),
+        Err(e) => return write::not_edited(&path, e),
     }
     println!("Removed '{name}' from {}", path.display());
     ExitCode::SUCCESS

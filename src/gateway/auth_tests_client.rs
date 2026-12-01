@@ -22,6 +22,7 @@ fn test_resolved_client_rate_limit_creates_identity_bucket() {
         crate::gateway::record_principal::TEST_RECORD_KEY,
     );
     let temporary_client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "temporary@example.com".to_string(),
@@ -44,6 +45,7 @@ fn test_resolved_client_rate_limit_creates_identity_bucket() {
 fn test_client_backend_access_patterns() {
     // Wildcard access
     let wildcard_client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "wildcard".to_string(),
@@ -60,6 +62,7 @@ fn test_client_backend_access_patterns() {
 
     // Empty backends = no backend (BACKENDGRANT.1)
     let no_backends_client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "none".to_string(),
@@ -75,6 +78,7 @@ fn test_client_backend_access_patterns() {
 
     // Specific backends only
     let restricted_client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "restricted".to_string(),

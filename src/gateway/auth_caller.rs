@@ -103,6 +103,10 @@ pub struct AuthenticatedClient {
     /// (4.0.0 item D1-c). Set at each mint site; it has no `Default`.
     // ci-allow-secret-debug: an enum naming how a credential was presented; it holds no secret bytes.
     pub credential_kind: CredentialKind,
+    /// The request matched its API key's previous secret, inside a
+    /// rotation's grace: its own match, taken where the client is built
+    /// beside it, so every record it writes says so. No `Default`.
+    pub(crate) previous_secret: bool,
 }
 
 impl AuthenticatedClient {

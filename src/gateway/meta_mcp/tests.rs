@@ -80,6 +80,7 @@ fn allow_all_ctx_named<'a>(
     agent_id: Option<crate::security::ProvenAgentId<'a>>,
 ) -> crate::gateway::meta_mcp::MetaMcpCallerContext<'a> {
     crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,
@@ -118,6 +119,7 @@ fn allow_all_ctx_named<'a>(
 /// `#[cfg(test)]`, so no release build can reach this path.
 fn allow_all_ctx() -> crate::gateway::meta_mcp::MetaMcpCallerContext<'static> {
     crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

@@ -337,7 +337,7 @@ pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<C
 }
 
 /// Tell a CLI user, once, why their command is not finishing yet.
-fn say_waiting(config: &Path, lock: &Path) {
+pub(crate) fn say_waiting(config: &Path, lock: &Path) {
     eprintln!(
         "Waiting for {} (another writer holds {})...",
         config.display(),
@@ -374,7 +374,7 @@ pub(crate) fn when_waiting_for_lock(config: &Path) -> std::sync::mpsc::Receiver<
 }
 
 /// A lock that was not taken, as a message ready to print.
-fn not_locked(path: &Path, e: lock::NotLocked) -> String {
+pub(crate) fn not_locked(path: &Path, e: lock::NotLocked) -> String {
     match e {
         lock::NotLocked::Busy => format!(
             "Not saved: {} is locked by another writer; retry.",

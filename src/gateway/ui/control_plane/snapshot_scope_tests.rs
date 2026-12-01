@@ -10,6 +10,7 @@ use crate::gateway::authz::BackendGrant;
 
 fn client(admin: bool, authenticated: bool, backends: &[&str]) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         quota_principal: None,
         name: "c".to_string(),

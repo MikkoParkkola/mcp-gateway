@@ -231,6 +231,9 @@ mod mrtr_component_tests;
 #[cfg(all(test, feature = "webui"))]
 mod signin_form_tests;
 #[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod signin_rotate_tests;
+#[cfg(tp1)]
 #[cfg(test)]
 mod task_lifecycle_tests;
 

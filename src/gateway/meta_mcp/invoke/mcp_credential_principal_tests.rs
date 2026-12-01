@@ -79,6 +79,7 @@ fn caller(
     authentication: Authentication,
 ) -> MetaMcpCallerContext<'_> {
     MetaMcpCallerContext {
+        previous_secret: false,
         era: crate::protocol::meta::Era::Legacy,
         channel: &crate::gateway::input_bridge::NoClientChannel,
         task: None,

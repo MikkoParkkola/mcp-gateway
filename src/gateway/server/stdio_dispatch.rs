@@ -466,12 +466,12 @@ impl Gateway {
             record_principal: super::stdio_record_principal(record_key),
             authentication: crate::gateway::meta_mcp::Authentication::Authenticated,
             credential_kind: crate::security::audit::CredentialKind::LocalTransport,
+            previous_secret: false,
             authorizer: stdio_authorizer,
             // Stdio has no network surface: the client SPAWNED
             // this process and holds what the operator holds.
             // Withholding admin would disarm the single-user setup
             // the origin gate protects, and protect nothing.
-            //
             // Explicit since the admin gate moved to the
             // dispatcher: it previously lived on the HTTP path
             // alone, so stdio was never checked and the default
