@@ -657,26 +657,9 @@ async fn p1b_an_entry_with_no_mark_has_no_pending_keys() {
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn p2_the_pending_row_carries_the_probes_error_class() {
-    const ROW: &str = "P2 the_pending_row_carries_the_probes_error_class";
-    let (route, name) = unnamed_entry(ROW, "p2-pending-value").await;
-    plant_files_mark(&route, &name);
-    // The secrets folder becomes a file: the probe's exists errors (not "gone").
-    let secrets = route.dir.path().join("secrets");
-    std::fs::rename(&secrets, route.dir.path().join("secrets-moved")).expect("move");
-    std::fs::write(&secrets, b"").expect("a file in its place");
-    let body = listed(ROW, &route).await;
-    let pending = entry(ROW, &body, &name);
-    assert_eq!(pending["pending"], true, "{ROW}: {pending}");
-    assert!(
-        pending["pending_error"]
-            .as_str()
-            .is_some_and(|class| !class.is_empty()),
-        "{ROW}: no pending_error: {pending}"
-    );
-}
+// P2 (the probe's exists error carried as pending_error) is a library row in
+// secret_store's settle tests: a files store whose stat fails also fails the
+// route's naming check before the listing, so the route cannot stage it.
 
 #[cfg(unix)]
 #[tokio::test]

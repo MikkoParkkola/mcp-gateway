@@ -183,6 +183,29 @@ fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
 }
 
 #[test]
+fn p2_the_pending_row_carries_the_probes_error_class() {
+    const ROW: &str = "P2 (library) the_pending_row_carries_the_probes_error_class";
+    let (rig, _) = marked_rig();
+    rig.store
+        .set_exists(StoreError::Failed("injected exists failure".to_owned()));
+    let listed = crate::secret_store::unused_entries(
+        &rig.vault,
+        &[&rig.store as &dyn SecretStore],
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("an exists error on a pending entry does not fail the listing");
+    let entry = listed
+        .iter()
+        .find(|entry| entry.name == rig.name)
+        .unwrap_or_else(|| panic!("{ROW}: the pending entry is not listed: {listed:?}"));
+    assert_eq!(
+        entry.pending.as_ref().and_then(|p| p.error.as_deref()),
+        Some("injected exists failure"),
+        "{ROW}: the probe's class"
+    );
+}
+
+#[test]
 fn p3_a_pending_entry_whose_file_is_gone_is_listed_without_asking_exists() {
     const ROW: &str = "P3 (library) a_pending_entry_whose_file_is_gone_is_listed";
     let (rig, _) = marked_rig();
