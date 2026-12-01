@@ -22,8 +22,10 @@ struct Inventory {
     sites: Vec<Site>,
     /// (file, function) pairs whose function has a `code` parameter.
     forwarders: BTreeSet<(String, String)>,
-    /// Every (file, function name) the walk saw, `code` parameter or not.
-    functions: BTreeSet<(String, String)>,
+    /// Each tuple literal a function writes, as (file, function, each member's line and forms),
+    /// kept until the walk ends: only then is it known whether two tuple functions share the
+    /// name (`settle`).
+    tuple_literals: Vec<(String, Option<String>, Vec<(usize, Vec<Form>)>)>,
     /// (file, function) -> the integer member of the tuple it returns.
     tuple_fns: BTreeMap<(String, String), usize>,
     /// (file, function) names that two tuple functions share (two impls' `make`): the walk
@@ -44,7 +46,6 @@ impl Inventory {
         body: Option<&syn::Block>,
     ) {
         let name = sig.ident.to_string();
-        self.functions.insert((file.to_owned(), name.clone()));
         let mut receiver = false;
         let mut index = 0;
         for input in &sig.inputs {
@@ -83,7 +84,9 @@ impl Inventory {
                 kind: DefKind::Tuple { member },
             });
             let key = (file.to_owned(), name.clone());
-            if self.tuple_fns.insert(key.clone(), member).is_some() {
+            // Two functions of one name, or a Result whose sides hold the integer at different
+            // members: the walk cannot tell which member is the code.
+            if self.tuple_fns.insert(key.clone(), member).is_some() || sides_differ(ty) {
                 self.ambiguous_tuple_fns.insert(key);
             }
         }
@@ -304,6 +307,13 @@ fn binding_in(pat: &syn::Pat, reach: Reach<'_>) -> Option<Origin> {
                 },
             )
         }),
+        // After `..` a position is not the tuple member: a `code` bound in a tuple pattern with
+        // `..` carries no member provenance (fail closed).
+        syn::Pat::Tuple(t) if t.elems.iter().any(|e| matches!(e, syn::Pat::Rest(_))) => t
+            .elems
+            .iter()
+            .find_map(|elem| binding_in(elem, Reach::Nested))
+            .map(|_| Origin::Elsewhere("bound in a tuple pattern with `..`".to_owned())),
         syn::Pat::Tuple(t) => t.elems.iter().enumerate().find_map(|(i, elem)| {
             let next = match reach {
                 Reach::Top(init) => Reach::Member(init, i),
@@ -354,7 +364,10 @@ impl Bindings {
     fn new(file: &str, sig: &syn::Signature) -> Self {
         let param = sig.inputs.iter().find_map(|input| match input {
             syn::FnArg::Typed(t) => match t.pat.as_ref() {
-                syn::Pat::Ident(p) if p.ident == "code" => Some(if is_integer(&t.ty) {
+                syn::Pat::Ident(p) if p.ident == "code" => Some(if p.mutability.is_some() {
+                    // A `mut code` parameter may be reassigned before it is written onward.
+                    Origin::Elsewhere("a mut parameter".to_owned())
+                } else if is_integer(&t.ty) {
                     Origin::Param
                 } else {
                     Origin::Elsewhere("a parameter that is not an integer".to_owned())
@@ -651,25 +664,16 @@ impl Sink for Inventory {
                 }
             }
             // A tuple written in a function that returns one with an integer member: its
-            // member at that place is a site (whether the function is SOURCE is its row's).
+            // member at that place is a site (whether the function is SOURCE is its row's). Kept
+            // until the walk ends (`settle`), when every same-named function is known.
             syn::Expr::Tuple(t) => {
-                let key = (at.file.clone(), at.func.clone().unwrap_or_default());
-                if self.ambiguous_tuple_fns.contains(&key) {
-                    // Two tuple functions share this name: every member may be the code.
-                    for (member, value) in t.elems.iter().enumerate() {
-                        for form in forms_of(value) {
-                            let what = format!("tuple member {member}");
-                            self.site(at, line(value.span()), what, form);
-                        }
-                    }
-                } else if let Some(&member) = self.tuple_fns.get(&key)
-                    && let Some(value) = t.elems.iter().nth(member)
-                {
-                    for form in forms_of(value) {
-                        let what = format!("tuple member {member}");
-                        self.site(at, line(value.span()), what, form);
-                    }
-                }
+                let members = t
+                    .elems
+                    .iter()
+                    .map(|value| (line(value.span()), forms_of(value)))
+                    .collect();
+                self.tuple_literals
+                    .push((at.file.clone(), at.func.clone(), members));
             }
             syn::Expr::Assign(assign) => {
                 if assigns_code(&assign.left) {
@@ -713,7 +717,7 @@ impl Sink for Inventory {
 }
 
 /// Whether `call` can reach the function `def` (a `code` parameter), and the argument index it fills.
-fn reaches(inv: &Inventory, call: &Call, def: &Definition) -> Option<usize> {
+fn reaches(call: &Call, def: &Definition) -> Option<usize> {
     let DefKind::Param { index, receiver } = def.kind else {
         return None;
     };
@@ -730,15 +734,10 @@ fn reaches(inv: &Inventory, call: &Call, def: &Definition) -> Option<usize> {
         // A module-path call (`remote::emit`) may name a free function in any file; a local one
         // of that name never hides it (the inventory may over-report, never under-report).
         Some(_) => def.owner == "-",
-        // A bare call names a free function. One of that name in the caller's own file without
-        // a `code` parameter is the one it calls.
-        None => {
-            def.owner == "-"
-                && (def.file == call.file
-                    || !inv
-                        .functions
-                        .contains(&(call.file.clone(), call.name.clone())))
-        }
+        // A bare call names a free function; one of that name in the caller's own file (or a
+        // method there) never hides another with a `code` parameter (may over-report, never
+        // under-reports).
+        None => def.owner == "-",
     };
     // `Type::method(&value, ..)` writes the receiver as the first argument.
     owner_fits.then_some(if receiver { index + 1 } else { index })

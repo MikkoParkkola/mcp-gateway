@@ -179,6 +179,28 @@ fn tuple_integer(ty: &syn::Type) -> Option<usize> {
     }
 }
 
+/// Whether `ty` is a `Result` whose two sides both hold an integer tuple, at different members.
+fn sides_differ(ty: &syn::Type) -> bool {
+    let syn::Type::Path(p) = ty else {
+        return false;
+    };
+    let Some(last) = p.path.segments.last() else {
+        return false;
+    };
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return false;
+    };
+    let members: Vec<usize> = args
+        .args
+        .iter()
+        .filter_map(|arg| match arg {
+            syn::GenericArgument::Type(t) => tuple_integer(t),
+            _ => None,
+        })
+        .collect();
+    last.ident == "Result" && members.windows(2).any(|pair| pair[0] != pair[1])
+}
+
 /// Whether `ty` is an integer, a reference to one, or an `Option` of one.
 fn is_integer(ty: &syn::Type) -> bool {
     match ty {
@@ -344,9 +366,12 @@ fn form_of_leaf(expr: &syn::Expr) -> Option<Inner> {
             Inner::Literal,
         )),
         syn::Expr::Paren(p) => form_of_leaf(&p.expr),
-        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => match form_of_leaf(&u.expr)? {
-            Inner::Literal(n) => Some(Inner::Literal(-n)),
-            Inner::Constant(_) => None,
+        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => match form_of_leaf(&u.expr) {
+            Some(Inner::Literal(n)) => Some(Inner::Literal(-n)),
+            // A negated constant or expression sends the opposite of what is inside it: a number
+            // whose value is not read here, so a table fails it (never read with the wrong sign).
+            Some(Inner::Constant(name)) => Some(Inner::Constant(format!("-{name}"))),
+            None => Some(Inner::Constant("-(expression)".to_owned())),
         },
         syn::Expr::Path(p) if is_constant_name(&last_ident(&p.path)) => {
             Some(Inner::Constant(last_ident(&p.path)))
@@ -490,8 +515,13 @@ fn assigns_code(left: &syn::Expr) -> bool {
         syn::Expr::Paren(p) => assigns_code(&p.expr),
         syn::Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "code"),
         syn::Expr::Unary(u) => {
+            // `*(code)` dereferences `code` too.
+            let mut target = u.expr.as_ref();
+            while let syn::Expr::Paren(p) = target {
+                target = &p.expr;
+            }
             matches!(u.op, syn::UnOp::Deref(_))
-                && matches!(u.expr.as_ref(), syn::Expr::Path(p) if p.path.is_ident("code"))
+                && matches!(target, syn::Expr::Path(p) if p.path.is_ident("code"))
         }
         _ => false,
     }

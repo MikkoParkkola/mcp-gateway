@@ -127,7 +127,12 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
                     let rest = match init {
                         Form::Other(rest) => rest.clone(),
                         allowed => Rest {
-                            desc: "a let of a number".to_owned(),
+                            desc: match allowed {
+                                Form::Literal(_) | Form::Constant(_) => "a let of a number",
+                                Form::Mapped => "a let of a to_rpc_code result",
+                                _ => "a let of another binding",
+                            }
+                            .to_owned(),
                             inner: inner_of(allowed),
                             field_read: false,
                         },
@@ -164,9 +169,11 @@ fn tuple_is_source(
         .filter(|d| {
             matches!(d.kind, DefKind::Tuple { .. })
                 && d.name == *callee
-                && owner.is_none_or(|o| {
-                    !o.starts_with(|c: char| c.is_ascii_uppercase()) || o == d.owner
-                })
+                && match owner {
+                    Some(o) if o.starts_with(|c: char| c.is_ascii_uppercase()) => o == d.owner,
+                    // A bare or module-path call names a free function, as `reaches` reads it.
+                    _ => d.owner == "-",
+                }
         })
         .peekable();
     candidates.peek().is_some()
@@ -198,13 +205,18 @@ fn all_sites(inv: &Inventory) -> Vec<(Option<String>, Site)> {
         .iter()
         .filter_map(|s| {
             let def = owning_def(inv, s);
-            let literal = s.what.starts_with("literal ");
-            (def.is_some() || !literal || s.what == "literal Self").then(|| (def, s.clone()))
+            // A literal is a site when its type has an integer `code` field (one or several);
+            // `Self` always is.
+            let kept = match s.what.strip_prefix("literal ") {
+                None | Some("Self") => true,
+                Some(ty) => !code_fields(inv, ty).is_empty(),
+            };
+            kept.then(|| (def, s.clone()))
         })
         .collect();
     for call in &inv.calls {
         for def in &inv.definitions {
-            let Some(at) = reaches(inv, call, def) else {
+            let Some(at) = reaches(call, def) else {
                 continue;
             };
             let Some(forms) = call.args.get(at) else {
@@ -235,7 +247,7 @@ fn all_sites(inv: &Inventory) -> Vec<(Option<String>, Site)> {
 }
 
 /// The definition a non-call site belongs to: the tuple function for a tuple member, the
-/// struct or variant's `code` field for a literal (the first of that name). A tuple site whose
+/// struct or variant's `code` field for a literal (`None` when several share its last name). A tuple site whose
 /// function name two tuple functions in its file share has no single owner: `None`, so neither
 /// one's NOT WIRE class can hide it.
 fn owning_def(inv: &Inventory, site: &Site) -> Option<String> {
@@ -247,7 +259,12 @@ fn owning_def(inv: &Inventory, site: &Site) -> Option<String> {
         return owners.next().is_none().then(|| def_key(first));
     }
     let ty = site.what.strip_prefix("literal ")?;
-    code_fields(inv, ty).first().map(|d| def_key(d))
+    // Several `code` fields share the type's last name: no single owner, so no one class hides
+    // the literal (fail closed, as for same-named tuple functions above).
+    match code_fields(inv, ty).as_slice() {
+        [only] => Some(def_key(only)),
+        _ => None,
+    }
 }
 
 /// The `code` field definitions of a struct or variant whose last name is `ty`.
@@ -361,8 +378,11 @@ fn other_fails(
         return wrong;
     };
     match row.kind.as_str() {
-        "REPLAY" if row.detail.trim().is_empty() || row.detail == "-" => {
+        "REPLAY" if matches!(row.detail.trim(), "" | "-") => {
             wrong.push("a REPLAY row must name where the stored code was written".to_owned());
+        }
+        "forward" if row.detail.trim() != "-" => {
+            wrong.push("a forward row's detail is -".to_owned());
         }
         "forward" | "REPLAY" => {}
         "COPY-OF" if !copy_of => wrong.push(format!(
@@ -519,7 +539,38 @@ fn report(inv: &Inventory, rows: &str, table: Option<&BTreeSet<i64>>) -> Report 
 fn scan(root: &Path, roots: &[&str]) -> Inventory {
     let mut inv = Inventory::default();
     walk(root, roots, &mut inv).expect("the walk reads every module");
+    inv.settle();
     inv
+}
+
+impl Inventory {
+    /// The tuple sites, once the walk has seen every function: a tuple in a function whose name
+    /// is ambiguous has every member as a site (fail closed); otherwise the member its function's
+    /// return type names.
+    fn settle(&mut self) {
+        for (file, func, members) in std::mem::take(&mut self.tuple_literals) {
+            let key = (file.clone(), func.clone().unwrap_or_default());
+            let chosen: Vec<usize> = if self.ambiguous_tuple_fns.contains(&key) {
+                (0..members.len()).collect()
+            } else {
+                self.tuple_fns.get(&key).copied().into_iter().collect()
+            };
+            for member in chosen {
+                let Some((at_line, forms)) = members.get(member) else {
+                    continue;
+                };
+                for form in forms {
+                    self.sites.push(Site {
+                        file: file.clone(),
+                        line: *at_line,
+                        func: func.clone().unwrap_or_else(|| "-".to_owned()),
+                        what: format!("tuple member {member}"),
+                        form: form.clone(),
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[path = "wire_error_inventory_rows.rs"]
