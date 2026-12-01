@@ -112,25 +112,7 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
                     member,
                     ..
                 } => {
-                    // Every tuple function the call could name must be SOURCE at that member: one
-                    // same-named function classed otherwise makes it OTHER (fail closed).
-                    let mut candidates = inv
-                        .definitions
-                        .iter()
-                        .filter(|d| {
-                            matches!(d.kind, DefKind::Tuple { .. })
-                                && d.name == *callee
-                                && owner.as_ref().is_none_or(|o| {
-                                    !o.starts_with(|c: char| c.is_ascii_uppercase())
-                                        || *o == d.owner
-                                })
-                        })
-                        .peekable();
-                    let source = candidates.peek().is_some()
-                        && candidates.all(|d| {
-                            d.kind == DefKind::Tuple { member: *member }
-                                && classes.get(&def_key(d)).map(String::as_str) == Some("SOURCE")
-                        });
+                    let source = tuple_is_source(inv, classes, owner.as_deref(), callee, *member);
                     if source {
                         Judged::Copied(format!("tuple from {callee}"))
                     } else {
@@ -165,6 +147,33 @@ fn judge(inv: &Inventory, classes: &BTreeMap<String, String>, site: &Site) -> Ju
             }
         }
     }
+}
+
+fn tuple_is_source(
+    inv: &Inventory,
+    classes: &BTreeMap<String, String>,
+    owner: Option<&str>,
+    callee: &str,
+    member: usize,
+) -> bool {
+    // Every tuple function the call could name must be SOURCE at that member: one
+    // same-named function classed otherwise makes it OTHER (fail closed).
+    let mut candidates = inv
+        .definitions
+        .iter()
+        .filter(|d| {
+            matches!(d.kind, DefKind::Tuple { .. })
+                && d.name == *callee
+                && owner.is_none_or(|o| {
+                    !o.starts_with(|c: char| c.is_ascii_uppercase()) || o == d.owner
+                })
+        })
+        .peekable();
+    candidates.peek().is_some()
+        && candidates.all(|d| {
+            d.kind == DefKind::Tuple { member }
+                && classes.get(&def_key(d)).map(String::as_str) == Some("SOURCE")
+        })
 }
 
 fn judged_text(judged: &Judged) -> String {
