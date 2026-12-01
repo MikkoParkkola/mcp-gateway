@@ -43,6 +43,12 @@ pub(super) fn lock_path(config_dir: &Path, name: &str) -> Option<PathBuf> {
     Some(config_dir.join(DIR).join(format!("{suffix}.lock")))
 }
 
+/// [`lock_path`], for the config writer's rows (a test seam only).
+#[cfg(test)]
+pub(crate) fn inflight_lock_path(config_dir: &Path, name: &str) -> Option<PathBuf> {
+    lock_path(config_dir, name)
+}
+
 /// Takes `name`'s in-flight lock without waiting, making the lock directory
 /// first if there is none.
 pub(super) fn take(index: &Index, name: &str) -> Result<InFlight, NotTaken> {
