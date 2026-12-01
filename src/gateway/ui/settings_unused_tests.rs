@@ -685,3 +685,18 @@ async fn p3_a_pending_entry_whose_file_is_gone_is_listed() {
     std::fs::remove_file(secret_file(&gone_route, &gone)).expect("the file goes");
     not_listed(ROW, &listed(ROW, &gone_route).await, &gone);
 }
+
+#[tokio::test]
+async fn f1_the_routes_naming_sources_failing_is_not_attempted() {
+    const ROW: &str = "F1 the_routes_naming_sources_failing_is_not_attempted";
+    let (route, name) = unnamed_entry(ROW, "f1-route-value").await;
+    // gateway.yaml no longer loads, so the route cannot build its naming sources.
+    route.write("backends: [unclosed\n");
+    let (status, body) = decode(delete(&route, &name, "files", true).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+    assert_eq!(body["error"], "not_attempted", "{ROW}: {body}");
+    assert!(
+        secret_file(&route, &name).is_file(),
+        "{ROW}: the entry was touched"
+    );
+}

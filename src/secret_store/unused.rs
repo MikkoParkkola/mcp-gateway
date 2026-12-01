@@ -61,6 +61,12 @@ pub(crate) enum DeleteRefused {
     /// bound and after the locks are released, so it is refused for now.
     KeychainUnavailable,
     TimedOut,
+    /// Nothing was tried: the delete stopped before the store's delete was
+    /// called (a lock, a read, a check or a record failed). Its sentence names
+    /// which; the entry is exactly as it was.
+    NotAttempted(String),
+    /// The store's delete was called, or may have been, and did not finish
+    /// cleanly.
     Failed(String),
 }
 /// What a delete did.

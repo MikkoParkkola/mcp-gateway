@@ -242,3 +242,83 @@ fn p3_a_pending_entry_whose_file_is_gone_is_listed_without_asking_exists() {
         "{ROW}: exists asked other than once (the probe's)"
     );
 }
+
+/// Every index sync on this thread fails until the guard drops.
+struct IndexSyncFails;
+impl IndexSyncFails {
+    fn now() -> Self {
+        crate::secret_store::index::sync_seam::FAIL.with(|fail| fail.set(true));
+        Self
+    }
+}
+impl Drop for IndexSyncFails {
+    fn drop(&mut self) {
+        crate::secret_store::index::sync_seam::FAIL.with(|fail| fail.set(false));
+    }
+}
+
+#[test]
+fn f1_a_delete_that_never_called_the_store_is_not_attempted() {
+    const ROW: &str = "F1 a_delete_that_never_called_the_store_is_not_attempted";
+    let not_attempted = |case: &str, rig: &Rig, got: &Result<Deleted, DeleteRefused>| {
+        assert!(
+            matches!(got, Err(DeleteRefused::NotAttempted(_))),
+            "{ROW} {case}: {got:?}"
+        );
+        assert!(
+            !rig.store.saw("delete "),
+            "{ROW} {case}: the store saw a delete"
+        );
+    };
+    // The precheck's exists unreadable.
+    let rig = fault_rig();
+    rig.store
+        .set_exists(StoreError::Failed("injected exists failure".to_owned()));
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    not_attempted("exists unreadable", &rig, &got);
+    // Already gone at the precheck, and its removal line cannot be recorded.
+    let rig = gone_but_listed();
+    rig.store.clear();
+    let got = {
+        let _fails = IndexSyncFails::now();
+        delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources)
+    };
+    not_attempted("already gone, removal unrecorded", &rig, &got);
+    // Already gone, and its settle fails (erratum 1: the seventh row's case).
+    let rig = gone_but_listed();
+    rig.store.clear();
+    rig.store
+        .set_settle(StoreError::Failed("injected settle failure".to_owned()));
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    not_attempted("already gone, settle failed", &rig, &got);
+    assert!(rig.store.saw("settle "), "{ROW}: the settle was not asked");
+}
+
+#[test]
+fn f2_a_delete_that_called_the_store_stays_failed() {
+    const ROW: &str = "F2 a_delete_that_called_the_store_stays_failed";
+    // The store's delete answered a definite error.
+    let rig = fault_rig();
+    rig.store
+        .set_delete(StoreError::Failed("injected delete failure".to_owned()));
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    assert!(
+        matches!(got, Err(DeleteRefused::Failed(_))),
+        "{ROW} store error: {got:?}"
+    );
+    // The delete landed and its removal line could not be recorded.
+    let rig = fault_rig();
+    rig.store.on_delete(|| {
+        crate::secret_store::index::sync_seam::FAIL.with(|fail| fail.set(true));
+    });
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    crate::secret_store::index::sync_seam::FAIL.with(|fail| fail.set(false));
+    assert!(
+        rig.store.saw("delete "),
+        "{ROW}: the store's delete was not called"
+    );
+    assert!(
+        matches!(got, Err(DeleteRefused::Failed(_))),
+        "{ROW} unrecorded: {got:?}"
+    );
+}
