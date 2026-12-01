@@ -316,20 +316,12 @@ impl Services {
             },
             LiveBinding::OidcBearer {
                 issuer,
-                subject,
-                email,
-                groups,
                 issued_at,
                 provider_sha256,
+                ..
             } => credentials.key_server.as_ref().is_some_and(|ks| {
                 // A binding that names no one never stays live (MIK-8286).
-                let Some(identity) = crate::key_server::oidc::VerifiedIdentity::checked(
-                    issuer.clone(),
-                    subject.clone(),
-                    email.clone(),
-                    None,
-                    groups.clone(),
-                ) else {
+                let Some(identity) = binding.oidc_identity() else {
                     return false;
                 };
                 // The provider must still accept what it accepted, and the

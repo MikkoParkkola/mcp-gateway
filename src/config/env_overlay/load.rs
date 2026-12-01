@@ -68,12 +68,15 @@ impl EnvOverlay {
             path,
             super::super::secret_file::SecretFile::EnvFile,
         )?;
-        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.as_bytes()));
+        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.expose_str().as_bytes()));
         for entry in iter {
-            let (key, value) = entry.map_err(|e| Self::describe(path, &e, Some(&text)))?;
+            let (key, value) =
+                entry.map_err(|e| Self::describe(path, &e, Some(text.expose_str())))?;
             self.insert(key, value);
         }
-        self.sources.push((path.to_path_buf(), text));
+        // A holder keeps its own plain copy until it holds the owner itself.
+        self.sources
+            .push((path.to_path_buf(), text.expose_str().to_owned()));
         // Debug: a failed reload is retried every poll and would repeat this
         // line; startup logs the resolved list once at INFO instead.
         tracing::debug!("Loaded env file: {}", path.display());

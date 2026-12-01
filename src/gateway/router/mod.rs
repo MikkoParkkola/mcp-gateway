@@ -29,6 +29,7 @@ use crate::mtls::MtlsPolicy;
 use crate::security::firewall::Firewall;
 
 mod accounts;
+pub(crate) use accounts::SessionConfirmed;
 mod app_state_announce;
 use crate::personal_accounts::AccountHandles;
 pub(crate) use accounts::{ConnectOffers, account_handles_of};

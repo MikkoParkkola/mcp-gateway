@@ -91,7 +91,23 @@ fn is_api_key_path(expr: &syn::Expr) -> bool {
 }
 
 fn macro_mentions_api_key(mac: &syn::ExprMacro) -> bool {
-    if !mac.mac.path.is_ident("matches") {
+    use syn::ext::IdentExt;
+    // `matches!` bare or by its std path (`core::matches!`, `std::matches!`,
+    // the form the records module must use under the own-store pin), each
+    // segment compared without a raw prefix (`core::r#matches!` too).
+    let words: Vec<String> = mac
+        .mac
+        .path
+        .segments
+        .iter()
+        .map(|s| s.ident.unraw().to_string())
+        .collect();
+    let is_matches = match words.as_slice() {
+        [one] => one == "matches",
+        [root, one] => (root == "core" || root == "std") && one == "matches",
+        _ => false,
+    };
+    if !is_matches {
         return false;
     }
     mac.mac
@@ -735,6 +751,33 @@ fn single_principal_predicate() {
         "allowlist entries no detector hit (remove them): {}",
         unused.join(", ")
     );
+}
+
+/// The `ApiKey` detector takes `matches!` bare, by its core or std path, and in
+/// raw-identifier spellings, and nothing else: another root's `matches!`,
+/// or a `matches!` that never names `ApiKey`, is not a check.
+#[test]
+fn the_matches_detector_reads_each_spelling() {
+    let seen = |code: &str| {
+        let expr: syn::ExprMacro = syn::parse_str(code).expect("a macro expression");
+        macro_mentions_api_key(&expr)
+    };
+    for counted in [
+        "matches!(k, CredentialKind::ApiKey)",
+        "core::matches!(k, CredentialKind::ApiKey)",
+        "std::matches!(k, CredentialKind::ApiKey)",
+        "r#matches!(k, CredentialKind::ApiKey)",
+        "core::r#matches!(k, CredentialKind::ApiKey)",
+    ] {
+        assert!(seen(counted), "{counted}");
+    }
+    for ignored in [
+        "alloc::matches!(k, CredentialKind::ApiKey)",
+        "other::matches!(k, CredentialKind::ApiKey)",
+        "core::matches!(k, CredentialKind::None)",
+    ] {
+        assert!(!seen(ignored), "{ignored}");
+    }
 }
 
 #[path = "single_predicate_fixtures.rs"]
