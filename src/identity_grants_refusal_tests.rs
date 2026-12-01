@@ -5,6 +5,10 @@
 //! appear; a grant id and a binding id are identifiers and may (lead ruling
 //! 12: names may appear, values never). Row W4c: the text of every
 //! unsuccessful load is wiped, and a good file's bytes only when they drop.
+#![expect(
+    clippy::unnecessary_wraps,
+    reason = "each stand-in has the grants reader's fn type, which returns io::Result"
+)]
 
 use std::path::Path;
 

@@ -124,7 +124,9 @@ fn string_addresses(value: &serde_json::Value, out: &mut Vec<usize>) {
     match value {
         serde_json::Value::String(text) => out.push(text.as_ptr() as usize),
         serde_json::Value::Array(items) => {
-            items.iter().for_each(|item| string_addresses(item, out))
+            for item in items {
+                string_addresses(item, out);
+            }
         }
         serde_json::Value::Object(map) => {
             for (key, item) in map {

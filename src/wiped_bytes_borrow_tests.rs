@@ -109,7 +109,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         if !test_only(&node.attrs) {
             self.in_fn(node.sig.ident.to_string(), |s| {
-                syn::visit::visit_item_fn(s, node)
+                syn::visit::visit_item_fn(s, node);
             });
         }
     }
@@ -257,7 +257,11 @@ fn listed() -> BTreeMap<String, usize> {
 fn w6_every_borrow_site_is_listed() {
     let (live, refused) = crate_sites();
     assert!(refused.is_empty(), "borrows the scan refuses: {refused:#?}");
-    let table: String = live.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect();
+    let table = live.iter().fold(String::new(), |mut table, (k, n)| {
+        use std::fmt::Write as _;
+        let _ = writeln!(table, "{k}\t{n}");
+        table
+    });
     assert!(
         live == listed(),
         "borrow sites differ from the listed set; live:\n{table}"
@@ -269,8 +273,6 @@ fn w6_every_borrow_site_is_listed() {
 /// or a borrow, so no copy of the parsed tree outlives the call unwiped.
 #[test]
 fn w6_the_scanner_hands_each_tree_over_by_move() {
-    let path = super::crate_root().join("src/secret_store/unused.rs");
-    let file = syn::parse_file(&super::read(&path)).expect("the scanner parses");
     struct Calls(Vec<String>);
     impl<'ast> Visit<'ast> for Calls {
         fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
@@ -284,6 +286,8 @@ fn w6_the_scanner_hands_each_tree_over_by_move() {
             syn::visit::visit_expr_call(self, node);
         }
     }
+    let path = super::crate_root().join("src/secret_store/unused.rs");
+    let file = syn::parse_file(&super::read(&path)).expect("the scanner parses");
     let mut calls = Calls(Vec::new());
     for item in file.items.iter().filter(|item| match item {
         syn::Item::Fn(f) => !test_only(&f.attrs),
