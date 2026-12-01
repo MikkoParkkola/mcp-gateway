@@ -258,6 +258,17 @@ fn a_trusted_std_name_resolves_only_to_std_by_any_import_form() {
                 "use as",
                 vec![(HOME, format!("use other::mint as {word};\n{call}"))],
             ),
+            (
+                "self leaf",
+                vec![(HOME, format!("use other::{word}::{{self}};\n{call}"))],
+            ),
+            (
+                "renamed self leaf",
+                vec![(
+                    HOME,
+                    format!("use other::mint::{{self as {word}}};\n{call}"),
+                )],
+            ),
             ("glob use", vec![(HOME, format!("use other::*;\n{call}"))]),
             (
                 "macro_use extern crate",
@@ -458,6 +469,24 @@ fn every_checked_attribute_is_seen_in_every_wrapping() {
             Vec::<String>::new()
         );
     }
+}
+
+/// A `cfg_attr` whose arguments N1 cannot read as attributes counts as
+/// applying them (fail closed): on a module in records it is refused as a
+/// `#[path]`, and on an item in a file naming the token as an unsafe lift.
+#[test]
+fn an_unreadable_cfg_attr_fails_closed() {
+    let unreadable = "#[cfg_attr(all(), = =)]";
+    fails_with(
+        HOME,
+        &with(&format!("{unreadable}\nmod side;")),
+        "child module `side` of records loaded from a #[path]",
+    );
+    fails_with(
+        HOME,
+        &with(&format!("{unreadable}\nfn other() {{}}")),
+        "`cfg_attr(unsafe_code)` in a file that names the token",
+    );
 }
 
 /// Every way to bind the root `tracing` inside records fails N1, since a
