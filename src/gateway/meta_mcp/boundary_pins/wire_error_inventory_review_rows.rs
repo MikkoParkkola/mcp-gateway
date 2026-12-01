@@ -248,13 +248,14 @@ fn a_mut_code_parameter_is_no_forward() {
 }
 
 /// Third review (E): after `..` a pattern's position is not the tuple member, so a `code`
-/// bound in a tuple pattern with `..` carries no tuple provenance.
+/// bound in a tuple pattern with `..` carries no tuple provenance. Here `code` sits at position 1
+/// of the pattern, the member r's row classes, but reads member 2.
 #[test]
 fn a_tuple_pattern_with_rest_gives_no_member_provenance() {
-    let source = "fn r() -> (i32, i32) { (-32600, -32601) }
+    let source = "fn r() -> (String, i32, i32) { (String::new(), -32600, -32601) }
         fn build(code: i32) -> i32 { code }
         fn f() { let (.., code) = r(); build(code); }";
-    let row = "definition\tsrc/lib.rs\t-\tr\ttuple 0\tSOURCE\tr\n";
+    let row = "definition\tsrc/lib.rs\t-\tr\ttuple 1\tSOURCE\tr\n";
     let inv = inventory_of(source);
     let (classes, _, _) = reviewed(row);
     let form = all_sites(&inv)
