@@ -469,7 +469,7 @@ fn adoption_takes_out_literals_in_a_fixed_order() {
         ["env.A_KEY", "env.Z_API_KEY", "headers.Authorization"]
     );
     assert_eq!(
-        adopted.literals[0].value.as_bytes(),
+        adopted.literals[0].value.expose_bytes(),
         b"file:/looks/like/a/reference"
     );
     let backend = &adopted.backend;

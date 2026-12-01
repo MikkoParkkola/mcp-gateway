@@ -49,15 +49,11 @@ pub(crate) const TAG: &[u8] = b"mcp-gateway/config-revision/v1";
 const PART_TAG: &[u8] = b"mcp-gateway/config-revision/v1/part";
 
 /// Input bytes between the load and the publish: moved into the publish and
-/// dropped there. The buffer wipes its bytes when it drops, so no raw config
-/// input outlives its use in memory; the history's stored version files are
-/// the one copy taken out of it.
+/// dropped there. This buffer wipes its bytes when it drops, and the history's
+/// stored version files are the one copy taken out of it. It is not the only
+/// holder of the input: the loaded config file's text and the env overlay's
+/// sources and values are still plain strings, wiped by none of this.
 pub(crate) type RawBytes = crate::wiped_bytes::WipedBytes;
-
-/// A raw input's bytes, borrowed as a slice.
-pub(crate) fn raw_slice(bytes: &RawBytes) -> &[u8] {
-    bytes.as_ref()
-}
 
 /// A keyed digest of one input part.
 pub(crate) type PartDigest = [u8; 32];
@@ -172,17 +168,17 @@ impl AppliedInputs {
         let digest_entries = |entries: Vec<(String, RawBytes)>| {
             entries
                 .into_iter()
-                .map(|(path, bytes)| (path, part_digest(key, bytes.as_ref())))
+                .map(|(path, bytes)| (path, part_digest(key, bytes.expose_bytes())))
                 .collect()
         };
         // Consumed field by field: each buffer drops as soon as it is digested.
         Self {
-            gateway_yaml: d(raw.gateway_yaml.as_ref()),
-            grants: raw.grants.map(|grants| d(grants.as_ref())),
+            gateway_yaml: d(raw.gateway_yaml.expose_bytes()),
+            grants: raw.grants.map(|grants| d(grants.expose_bytes())),
             env_files: raw
                 .env_files
                 .into_iter()
-                .map(|(path, bytes)| (path, bytes.map(|b| d(b.as_ref()))))
+                .map(|(path, bytes)| (path, bytes.map(|b| d(b.expose_bytes()))))
                 .collect(),
             capabilities: match raw.capabilities {
                 CapabilityPart::NotLoaded => CapabilityPart::NotLoaded,
@@ -199,30 +195,30 @@ impl AppliedInputs {
                 .map(|c| ConsumedInput {
                     source: c.source,
                     name: c.name,
-                    value: d(c.value.as_ref()),
+                    value: d(c.value.expose_bytes()),
                 })
                 .collect(),
         }
     }
 }
 
-impl<V: AsRef<[u8]>> fmt::Debug for ConsumedInput<V> {
+impl<V> fmt::Debug for ConsumedInput<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConsumedInput")
             .field("source", &self.source)
             .field("name", &self.name)
-            .field("value_len", &self.value.as_ref().len())
-            .finish()
+            // The value is never shown, its length neither.
+            .finish_non_exhaustive()
     }
 }
 
 impl fmt::Debug for RawInputs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RawInputs")
-            .field("gateway_yaml_len", &raw_slice(&self.gateway_yaml).len())
+            .field("gateway_yaml_len", &self.gateway_yaml.expose_bytes().len())
             .field(
                 "grants_len",
-                &self.grants.as_ref().map(|g| raw_slice(g).len()),
+                &self.grants.as_ref().map(|g| g.expose_bytes().len()),
             )
             .field("env_files", &self.env_files.len())
             .field("capabilities", &self.capabilities.entries().len())
