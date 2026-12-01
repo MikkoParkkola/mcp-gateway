@@ -519,11 +519,19 @@ fn every_way_to_bind_a_trusted_root_in_records_is_refused() {
             format!("fn other() {{ use other::{root}; }}"),
             format!("fn other() {{ mod {root} {{}} }}"),
         ] {
+            let refused = refused_across(&[(HOME, with(&binding))]);
             assert!(
-                !refused_across(&[(HOME, with(&binding))]).is_empty(),
-                "{binding} passed"
+                refused.iter().any(|r| r.contains("root")),
+                "{binding} passed the root check: {refused:?}"
             );
         }
+        // At the crate root an extern crate renamed onto a root enters the
+        // extern prelude, so it is refused there too, not only in records.
+        let prelude = refused_across(&[("src/lib.rs", format!("extern crate minting as {root};"))]);
+        assert!(
+            prelude.iter().any(|r| r.contains("renamed to the root")),
+            "{prelude:?}"
+        );
         let outside = refused_across(&[("src/other.rs", format!("mod {root} {{}}"))]);
         assert_eq!(
             outside,
