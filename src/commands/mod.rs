@@ -30,6 +30,7 @@ pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;
 pub mod config_write;
+pub(crate) mod confirm;
 #[cfg(feature = "webui")]
 mod dashboard_link;
 #[cfg(feature = "discovery")]

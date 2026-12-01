@@ -150,11 +150,11 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `list` | 5 |  |  |  | `mcp-gateway list --config`; `mcp-gateway list -c` |
 | `provenance` | 17 |  |  |  |  |
 | `ranking` |  |  |  | `mcp-gateway ranking`; `mcp-gateway ranking --help`; `mcp-gateway ranking -h`; `mcp-gateway ranking eval`; `mcp-gateway ranking eval --format`; `mcp-gateway ranking eval --help`; `mcp-gateway ranking eval -f`; `mcp-gateway ranking eval -h`; `mcp-gateway ranking eval <FILE>`; `mcp-gateway ranking help` |  |
-| `remove` | 5 |  |  |  | `mcp-gateway remove --config`; `mcp-gateway remove -c` |
+| `remove` | 6 |  |  |  | `mcp-gateway remove --config`; `mcp-gateway remove -c` |
 | `runtime` |  |  |  | `mcp-gateway runtime`; `mcp-gateway runtime --help`; `mcp-gateway runtime -h`; `mcp-gateway runtime compile`; `mcp-gateway runtime compile --both`; `mcp-gateway runtime compile --help`; `mcp-gateway runtime compile -h`; `mcp-gateway runtime compile <DESCRIPTOR>`; `mcp-gateway runtime help` |  |
 | `serve` | 4 |  |  |  |  |
 | `setup` | 27 |  |  |  |  |
-| `skills` | 36 | `mcp-gateway skills generate --capabilities`; `mcp-gateway skills generate -C` |  |  |  |
+| `skills` | 37 | `mcp-gateway skills generate --capabilities`; `mcp-gateway skills generate -C` |  |  |  |
 | `stats` | 5 |  |  |  |  |
 | `tls` | 32 |  |  |  |  |
 | `tool` | 28 | `mcp-gateway tool completions --capabilities`; `mcp-gateway tool completions -C`; `mcp-gateway tool inspect --capabilities`; `mcp-gateway tool inspect -C`; `mcp-gateway tool invoke --capabilities`; `mcp-gateway tool invoke -C`; `mcp-gateway tool list --capabilities`; `mcp-gateway tool list -C` |  |  |  |
@@ -1185,6 +1185,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway remove --config` | REMOVE | a second `--config` with its own `gateway.yaml` default beside the global one (and its `MCP_GATEWAY_CONFIG` form) | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:287 |
 | `mcp-gateway remove -c` | REMOVE | short alias of `--config` | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:287 |
 | `mcp-gateway remove --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:287 |
+| `mcp-gateway remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:287 |
 | `mcp-gateway remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:287 |
 | `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:447 |
 | `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:447 |
@@ -1253,6 +1254,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway skills remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:135 |
 | `mcp-gateway skills remove -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:135 |
 | `mcp-gateway skills remove --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:135 |
+| `mcp-gateway skills remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:135 |
 | `mcp-gateway skills remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:135 |
 | `mcp-gateway skills search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:111 |
 | `mcp-gateway skills search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:111 |
