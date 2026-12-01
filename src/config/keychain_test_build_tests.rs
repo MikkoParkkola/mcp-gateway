@@ -166,13 +166,13 @@ fn stmt_attrs(stmt: &syn::Stmt) -> &[syn::Attribute] {
 
 /// Every platform type named in a block, each with whether a statement around
 /// the name, the one it is in or one enclosing it, is compiled out of tests.
-struct Names<'a> {
+struct ClientWalk<'a> {
     names: &'a [&'a str],
     depth_off: usize,
     found: Vec<(String, bool)>,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Names<'_> {
+impl<'ast> syn::visit::Visit<'ast> for ClientWalk<'_> {
     fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
         let off = off_in_tests(stmt_attrs(stmt));
         self.depth_off += usize::from(off);
@@ -191,7 +191,7 @@ impl<'ast> syn::visit::Visit<'ast> for Names<'_> {
 }
 
 fn platform_names(block: &syn::Block, names: &[&str]) -> Vec<(String, bool)> {
-    let mut walk = Names {
+    let mut walk = ClientWalk {
         names,
         depth_off: 0,
         found: Vec::new(),
