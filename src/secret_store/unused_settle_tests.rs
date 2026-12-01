@@ -6,7 +6,12 @@
 use super::super::tests::index_bytes;
 #[cfg(unix)]
 use super::super::tests::rig as bare_dir;
-use super::{Rig, index_text, mark_of, marked_rig, pending, removed_after_mark};
+use super::{
+    DeleteRefused, Deleted, Rig, delete_now, fault_rig, index_text, live_names, mark_of,
+    marked_rig, pending, removed_after_mark,
+};
+#[cfg(unix)]
+use crate::events::sync_fault;
 #[cfg(unix)]
 use crate::secret_store::fresh_name;
 use crate::secret_store::index::Index;
@@ -78,10 +83,101 @@ fn l18c_files_settle_absent_syncs_its_folder() {
     const ROW: &str = "L18c files_settle_absent_syncs_its_folder";
     let (dir, _vault) = bare_dir();
     let store = crate::secret_store::FilesStore::new(dir.path());
-    let _ = std::fs::remove_dir_all(store.entries_dir());
-    let got = store.settle_absent(&fresh_name("settle", 18, 0xc));
+    let name = fresh_name("settle", 18, 0xc);
+    let folder = store.entries_dir().to_path_buf();
+    let _ = std::fs::remove_dir_all(&folder);
+    let got = store.settle_absent(&name);
     assert!(
         got.is_err(),
-        "{ROW}: settling with no secrets folder answered {got:?}, so the folder was never synced"
+        "{ROW}: settling with no secrets folder answered {got:?}"
     );
+    // A good settle syncs the folder exactly once; opening it is not enough.
+    std::fs::create_dir_all(&folder).expect("the secrets folder");
+    let before = sync_fault::synced(&folder);
+    let got = store.settle_absent(&name);
+    assert_eq!(got, Ok(()), "{ROW}: a settle with the folder present");
+    assert_eq!(
+        sync_fault::synced(&folder),
+        before + 1,
+        "{ROW}: the settle did not sync the secrets folder"
+    );
+    // A folder sync that fails fails the settle.
+    sync_fault::arm(&folder, 1);
+    let got = store.settle_absent(&name);
+    assert!(got.is_err(), "{ROW}: a failed folder sync answered {got:?}");
+}
+
+/// Whether the index holds a removal line for `name`.
+fn has_removal(dir: &std::path::Path, name: &str) -> bool {
+    index_text(dir)
+        .lines()
+        .any(|line| line.contains(name) && line.contains("removed_at"))
+}
+
+/// [`fault_rig`] with its entry gone from the store but still listed.
+fn gone_but_listed() -> Rig {
+    let rig = fault_rig();
+    rig.store
+        .delete(&rig.name)
+        .expect("the entry leaves the store");
+    rig
+}
+
+#[test]
+fn l18d_already_gone_settles_before_the_removal() {
+    const ROW: &str = "L18d already_gone_settles_before_the_removal";
+    let rig = gone_but_listed();
+    let (dir, name) = (rig.dir.path().to_path_buf(), rig.name.clone());
+    let removed_at_settle = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&removed_at_settle);
+    rig.store.on_settle(move || {
+        *seen.lock().expect("seen") = Some(has_removal(&dir, &name));
+    });
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
+    assert_eq!(
+        *removed_at_settle.lock().expect("seen"),
+        Some(false),
+        "{ROW}: the store was not asked to settle the absence before the removal line"
+    );
+    assert!(
+        has_removal(rig.dir.path(), &rig.name),
+        "{ROW}: no removal line"
+    );
+}
+
+#[test]
+fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
+    const ROW: &str = "L18e a_failed_settle_on_the_already_gone_arm_writes_nothing";
+    // The arm's store errors map as they always did: a timeout stays a
+    // timeout, anything else is the arm's read refusal.
+    let cases = [
+        (StoreError::TimedOut, Err(DeleteRefused::TimedOut)),
+        (
+            StoreError::Failed("injected settle failure".to_owned()),
+            Err(DeleteRefused::Failed(
+                "the secret store could not be read".to_owned(),
+            )),
+        ),
+    ];
+    for (error, want) in cases {
+        let rig = gone_but_listed();
+        let before = index_bytes(rig.dir.path());
+        rig.store.set_settle(error.clone());
+        let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+        assert!(
+            rig.store.saw("settle "),
+            "{ROW} {error:?}: settle was not asked"
+        );
+        assert_eq!(got, want, "{ROW} {error:?}");
+        assert_eq!(
+            index_bytes(rig.dir.path()),
+            before,
+            "{ROW} {error:?}: a line was written"
+        );
+        assert!(
+            live_names(rig.dir.path()).contains(&rig.name),
+            "{ROW} {error:?}: no longer listed"
+        );
+    }
 }
