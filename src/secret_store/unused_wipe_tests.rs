@@ -29,16 +29,28 @@ fn sources(dir: &Path, config: PathBuf, env: PathBuf) -> NamingSources {
 }
 
 /// How many owners made since the reset were zeroed at `len` bytes; panics
-/// when an owner was never zeroed, or kept data.
+/// when an owner was never zeroed, or kept data. Counted per address, so an
+/// address the allocator reused needs one zeroed wipe for each owner it held:
+/// one wipe never stands in for two owners.
 fn zeroed_owners_of(len: usize) -> usize {
-    let mut count = 0;
+    let wipes = crate::wiped_bytes::probe_wipes();
+    let mut owners = std::collections::BTreeMap::<usize, usize>::new();
     for (addr, _) in probe_allocations() {
-        let wipe = probe_wipe_at(addr).unwrap_or_else(|| panic!("owner {addr:#x} not zeroed"));
+        *owners.entry(addr).or_default() += 1;
+    }
+    let mut count = 0;
+    for (addr, held) in owners {
+        let here: Vec<_> = wipes.iter().filter(|w| w.addr == addr).collect();
         assert!(
-            wipe.bytes.iter().all(|b| *b == 0),
-            "owner {addr:#x} kept data"
+            here.len() >= held,
+            "{held} owner(s) at {addr:#x}, {} zeroed",
+            here.len()
         );
-        count += usize::from(wipe.bytes.len() == len);
+        assert!(
+            here.iter().all(|w| w.bytes.iter().all(|b| *b == 0)),
+            "an owner at {addr:#x} kept data"
+        );
+        count += here.iter().filter(|w| w.bytes.len() == len).count();
     }
     count
 }

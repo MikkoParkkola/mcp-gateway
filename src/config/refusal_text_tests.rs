@@ -52,17 +52,28 @@ fn w5_an_unread_key_refusal_holds_no_value() {
 
 #[test]
 fn w5_a_malformed_env_line_refusal_holds_no_value() {
-    let (_dir, path) = file(".env", "GOOD=1\nW5 BAD LINE W5-C4-VALUE\n");
-    let mut overlay = EnvOverlay::default();
-    let refusal = match overlay.apply_file(&path) {
-        Err(e) => format!("{e:#}"),
-        Ok(()) => panic!("a malformed line must be refused"),
-    };
-    assert!(
-        !refusal.contains("lets other users"),
-        "the mode check, not the row's refusal: {refusal}"
-    );
-    assert!(!refusal.contains("W5-C4-VALUE"), "{refusal}");
+    // The marker in a VALUE position too: an assignment whose quoted value
+    // never closes, so the parser fails inside the value itself.
+    for (body, marker) in [
+        ("GOOD=1\nW5 BAD LINE W5-C4-VALUE\n", "W5-C4-VALUE"),
+        (
+            "GOOD=1\nW5_KEY=\"W5-C4-QUOTED-VALUE\n",
+            "W5-C4-QUOTED-VALUE",
+        ),
+    ] {
+        let (_dir, path) = file(".env", body);
+        let mut overlay = EnvOverlay::default();
+        let refusal = match overlay.apply_file(&path) {
+            Err(e) => format!("{e:#}"),
+            Ok(()) => panic!("a malformed line must be refused: {body}"),
+        };
+        assert!(
+            !refusal.contains("lets other users"),
+            "the mode check, not the row's refusal: {refusal}"
+        );
+        assert!(refusal.contains("env file"), "the parse refusal: {refusal}");
+        assert!(!refusal.contains(marker), "{refusal}");
+    }
 }
 
 /// W7, the holder cases (erratum E2, PR 2): `Debug`, both forms, of a

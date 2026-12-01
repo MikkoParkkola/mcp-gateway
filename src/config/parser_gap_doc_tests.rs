@@ -10,6 +10,9 @@ fn anchored(id: &str) -> String {
     let path =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/SECURITY_POSTURE.md");
     let doc = std::fs::read_to_string(&path).expect("the posture doc reads");
+    // A CRLF checkout would otherwise have no LF-only blank line, and the
+    // "paragraph" would run to the end of the doc.
+    let doc = doc.replace("\r\n", "\n");
     let marker = format!("<a id=\"{id}\"></a>");
     let at = doc
         .find(&marker)

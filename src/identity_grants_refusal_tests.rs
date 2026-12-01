@@ -26,9 +26,45 @@ type Loaded = Result<
 /// What a stand-in read returns: the reader's own type.
 type Read = std::io::Result<crate::wiped_bytes::WipedText>;
 
-/// `content` in its own owner, as a stand-in read hands it over.
-fn text(content: &str) -> crate::wiped_bytes::WipedText {
-    crate::wiped_bytes::WipedText::from(content.to_owned())
+/// Each stand-in owner's buffer address, by the content it was made from.
+/// The stand-in runs on the read thread, whose allocations this thread's
+/// probe never sees, so rows find "its" wipe by this address, never by
+/// length alone (another owner of the same length could stand in).
+static OWNERS: std::sync::Mutex<Vec<(&'static str, usize)>> = std::sync::Mutex::new(Vec::new());
+
+/// `content` in its own owner, as a stand-in read hands it over; its buffer
+/// address is recorded for [`owner_of`].
+fn text(content: &'static str) -> crate::wiped_bytes::WipedText {
+    let owner = crate::wiped_bytes::WipedText::from(content.to_owned());
+    let at = owner.expose_str().as_ptr() as usize;
+    OWNERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((content, at));
+    owner
+}
+
+/// The buffer address of the last owner a stand-in made from `content`.
+fn owner_of(content: &'static str) -> usize {
+    try_owner_of(content).expect("a stand-in made an owner from this content")
+}
+
+/// [`owner_of`], or `None` while no stand-in has made one yet.
+fn try_owner_of(content: &'static str) -> Option<usize> {
+    OWNERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .rev()
+        .find(|(from, _)| *from == content)
+        .map(|(_, at)| *at)
+}
+
+/// The wipe in `wipes` at `addr`, required all zero and `len` long.
+fn zeroed_at(wipes: &[ProbeWipe], addr: usize, len: usize) -> bool {
+    wipes
+        .iter()
+        .any(|w| w.addr == addr && w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
 }
 
 /// What the real reader gives when its read returns what `read` returns, the
@@ -56,12 +92,23 @@ fn refusal(read: super::GrantsReader) -> String {
 
 #[test]
 fn w5_grants_that_fail_their_json_types_hold_no_value() {
+    const BODY: &str = r#"{"schema_version": "identity_grants.v1", "grants": "W5-G1-VALUE"}"#;
     fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
-        Ok(text(
-            r#"{"schema_version": "identity_grants.v1", "grants": "W5-G1-VALUE"}"#,
-        ))
+        Ok(text(BODY))
     }
+    // The control: serde_json's own message does quote the marker, so the
+    // absence below is the redaction's work, not a message that never had it.
+    let raw = serde_json::from_str::<super::IdentityGrantFile>(BODY).expect_err("a type error");
+    assert!(
+        raw.to_string().contains("W5-G1-VALUE"),
+        "serde quotes it: {raw}"
+    );
     let refusal = refusal(read);
+    assert!(
+        refusal.contains("failed to parse identity grants file")
+            && refusal.contains("invalid type"),
+        "the type refusal: {refusal}"
+    );
     assert!(!refusal.contains("W5-G1-VALUE"), "{refusal}");
 }
 
@@ -73,6 +120,10 @@ fn w5_grants_that_do_not_parse_as_yaml_hold_no_value() {
         ))
     }
     let refusal = refusal(read);
+    assert!(
+        refusal.contains("failed to parse identity grants file"),
+        "the parse refusal: {refusal}"
+    );
     assert!(!refusal.contains("W5-G2-VALUE"), "{refusal}");
 }
 
@@ -124,8 +175,8 @@ fn w5_a_row_naming_no_one_names_its_id_and_no_value() {
         assert!(!refusal.contains(value), "{value} in: {refusal}");
     }
     assert!(
-        zero_wipe_in(&probe_wipes(), W5_EMPTY.len()),
-        "the text was zeroed"
+        zeroed_at(&probe_wipes(), owner_of(W5_EMPTY), W5_EMPTY.len()),
+        "the stand-in's own owner was zeroed, at its address"
     );
     assert!(!probe_any_holds(b"W5-G5-VALUE"));
 }
@@ -155,6 +206,10 @@ fn w5_a_custom_json_error_holds_no_value() {
         Ok(text(W5_CUSTOM))
     }
     let refusal = refusal(read);
+    assert!(
+        refusal.contains("failed to parse identity grants file"),
+        "the parse refusal: {refusal}"
+    );
     assert!(!refusal.contains("W5-CU-VALUE"), "{refusal}");
 }
 
@@ -184,8 +239,8 @@ fn w4c_i_grants_that_do_not_parse_are_wiped() {
     probe_reset();
     let _ = refusal(read);
     assert!(
-        zero_wipe_in(&probe_wipes(), W4C_I.len()),
-        "the text was wiped"
+        zeroed_at(&probe_wipes(), owner_of(W4C_I), W4C_I.len()),
+        "the stand-in's own owner was zeroed, at its address"
     );
     assert!(!probe_any_holds(b"W4c-I-MARKER"));
 }
@@ -201,8 +256,8 @@ fn w4c_ii_a_wrong_schema_version_is_wiped() {
     probe_reset();
     let _ = refusal(read);
     assert!(
-        zero_wipe_in(&probe_wipes(), W4C_II.len()),
-        "the text was wiped"
+        zeroed_at(&probe_wipes(), owner_of(W4C_II), W4C_II.len()),
+        "the stand-in's own owner was zeroed, at its address"
     );
     assert!(!probe_any_holds(b"W4c-II-MARKER"));
 }
@@ -215,8 +270,8 @@ const W4C_III: &str =
 static W4C_III_OPEN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 static W4C_III_GATE: std::sync::Condvar = std::sync::Condvar::new();
 
-/// W4c (iii): the load times out mid-read, so nobody receives the text. The
-/// read thread, where it ends up dropping, must zero it there.
+/// W4c (iii): the load's future is dropped mid-read, so nobody receives the
+/// text. The read thread, where it ends up dropping, must zero it there.
 #[test]
 fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
     use std::sync::PoisonError;
@@ -265,9 +320,12 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
             !reports.iter().any(|wipes| holds(wipes, "W4c-III-MARKER")),
             "no wipe showed the text"
         );
-        if reports
-            .iter()
-            .any(|wipes| zero_wipe_in(wipes, W4C_III.len()))
+        // This read's own owner, by address: another test's cancelled read
+        // reporting a same-length wipe cannot satisfy it.
+        if let Some(mine) = try_owner_of(W4C_III)
+            && reports
+                .iter()
+                .any(|wipes| zeroed_at(wipes, mine, W4C_III.len()))
         {
             break;
         }
@@ -299,6 +357,11 @@ fn w4c_a_good_files_bytes_are_handed_back_and_wiped_on_their_drop() {
         "nothing of the file's length was zeroed before the caller had it"
     );
     let addr = bytes.expose_bytes().as_ptr() as usize;
+    assert_eq!(
+        addr,
+        owner_of(W4C_GOOD),
+        "the very buffer the read made, not a clone of it"
+    );
     drop(bytes);
     let wipe = probe_wipe_at(addr).expect("the caller's copy was zeroed when dropped");
     assert_eq!(wipe.bytes, vec![0; W4C_GOOD.len()]);

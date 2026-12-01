@@ -27,6 +27,21 @@ fn zero_wipe_of(len: usize) -> bool {
         .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
 }
 
+/// Every owner allocated since the reset has an all-zero wipe at its own
+/// address: one owner's wipe can never stand in for another's. (A plain
+/// `String` copy is no owner and is not seen here; the types and row W6, which
+/// would see the borrow such a copy needs, rule it out.)
+fn every_owner_zeroed() {
+    for (addr, _) in crate::wiped_bytes::probe_allocations() {
+        let wipe = crate::wiped_bytes::probe_wipe_at(addr)
+            .unwrap_or_else(|| panic!("the owner at {addr:#x} was not zeroed"));
+        assert!(
+            wipe.bytes.iter().all(|b| *b == 0),
+            "the owner at {addr:#x} kept data"
+        );
+    }
+}
+
 /// W4a: a refused config file's text is wiped, and a loaded one's text is
 /// readable until its `ConfigFile` drops and wiped at that drop.
 #[test]
@@ -40,6 +55,7 @@ fn w4a_a_refused_config_file_is_wiped_and_a_loaded_one_on_drop() {
         "a reserved name is refused"
     );
     assert!(zero_wipe_of(text.len()), "the refused text was wiped");
+    every_owner_zeroed();
     assert!(!probe_any_holds(marker.as_bytes()));
 
     let marker = "W4a-LOADED-MARKER";
@@ -75,6 +91,7 @@ fn w4b_a_refused_env_file_and_its_parsed_value_are_wiped() {
         zero_wipe_of(value.len()),
         "the value already inserted was wiped"
     );
+    every_owner_zeroed();
     assert!(!probe_any_holds(value.as_bytes()));
 }
 
@@ -104,4 +121,5 @@ fn w4b_a_loaded_env_file_is_wiped_when_its_last_overlay_goes() {
         zero_wipe_of(value.len()),
         "the value was wiped at the last drop"
     );
+    every_owner_zeroed();
 }
