@@ -68,8 +68,6 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::cli::output::OutputFormat;
-
 pub(crate) use command::Command;
 pub use entry::run;
 pub use identity::{IdentityCommand, IdentityGrantScopeArg, IdentityGrantsCommand};

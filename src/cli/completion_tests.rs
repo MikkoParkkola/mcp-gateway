@@ -3,7 +3,7 @@
 //! Completion rows (MIK-9681.CLIUX.20; completions r2-final): bash and zsh are clap_complete's own output, fish and
 //! PowerShell come from this module's generator, and only values `completion_safe` accepts are offered there.
 
-use super::{CompletionShell, Generated, completion_safe, completion_tree, generate};
+use super::{CompletionShell, completion_safe, completion_tree, generate};
 // The C4 rows name the writer as `super::write_completions`, from one level down.
 use super::write_completions;
 
@@ -17,7 +17,7 @@ fn script(shell: CompletionShell) -> String {
     generate(shell, completion_tree(&tools())).script
 }
 
-/// C0: bash and zsh are clap_complete's own output for the completion copy, byte for byte.
+/// C0: bash and zsh are `clap_complete`'s own output for the completion copy, byte for byte.
 #[test]
 fn bash_and_zsh_are_clap_completes_own() {
     for (shell, clap_shell) in [
@@ -36,7 +36,7 @@ fn bash_and_zsh_are_clap_completes_own() {
     }
 }
 
-/// C1a: the values bash and zsh carry, each in its own context (fragments copied from clap_complete's output).
+/// C1a: the values bash and zsh carry, each in its own context (fragments copied from `clap_complete`'s output).
 #[test]
 fn bash_and_zsh_carry_the_closed_lists() {
     let bash = script(CompletionShell::Bash);
