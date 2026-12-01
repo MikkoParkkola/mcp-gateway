@@ -424,6 +424,35 @@ pub(crate) fn writer_check(
     candidate: &[u8],
     deadline: Instant,
 ) -> Result<WriterCheck, StoreError> {
-    let _ = (config_dir, open, candidate, deadline);
-    Ok(WriterCheck::Clear)
+    use super::inflight::{Probed, probe_one};
+    use super::unused::{config_names, config_texts};
+    let texts = config_texts(candidate).map_err(StoreError::Failed)?;
+    let names_one =
+        |marks: &[super::index::Pending]| marks.iter().any(|mark| config_names(&texts, &mark.name));
+    if !names_one(&Index::at(config_dir).pending()?) {
+        return Ok(WriterCheck::Clear);
+    }
+    let (vault, stores) = open()?;
+    // One guard over both reads and every probe: no delete or listing slips
+    // between them, and it is dropped before the writer stages anything.
+    let _held = take_lock(&vault.lock_path, deadline)?;
+    let mut class = None;
+    for mark in vault.index.pending()? {
+        if !config_names(&texts, &mark.name) {
+            continue;
+        }
+        let outcome = match stores.iter().find(|s| s.kind().as_str() == mark.store) {
+            Some(store) => probe_one(&vault.index, store.as_ref(), &mark.name),
+            // No store of the mark's kind here: nothing can settle it.
+            None => Probed::Kept { class: None },
+        };
+        if let Probed::Kept { class: Some(why) } = outcome {
+            class = Some(why);
+        }
+    }
+    if names_one(&vault.index.pending()?) {
+        Ok(WriterCheck::StillPending(class))
+    } else {
+        Ok(WriterCheck::Clear)
+    }
 }
