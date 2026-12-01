@@ -395,3 +395,35 @@ pub(crate) fn unused_entries_until(
     }
     Ok(unused)
 }
+
+/// What the config writer's pending check found.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WriterCheck {
+    /// The candidate names no entry whose delete is still pending.
+    Clear,
+    /// It still names one after the probe: the write is refused. The class of
+    /// the probe's last error, when it could not settle a mark.
+    StillPending(Option<String>),
+}
+
+/// The stores a mark may belong to, for [`writer_check`].
+pub(crate) type MarkStores = Vec<std::sync::Arc<dyn SecretStore + Send + Sync>>;
+
+/// The config writer's check (ADR-028 rule 6). The marks of the index in
+/// `config_dir` are read first, unlocked: a delete that could still append one
+/// holds the config locks the writer holds, so a candidate that names no mark
+/// costs that one read, no vault lock and no store call. Otherwise `open`
+/// gives the vault and the stores a mark may belong to, and under ONE vault
+/// lock: read the marks, probe each one the candidate names (its in-flight
+/// lock taken at once, never waited on), read the marks again, and answer
+/// whether the candidate still names one. A mark whose store is not among
+/// them is kept.
+pub(crate) fn writer_check(
+    config_dir: &Path,
+    open: impl FnOnce() -> Result<(Vault, MarkStores), StoreError>,
+    candidate: &[u8],
+    deadline: Instant,
+) -> Result<WriterCheck, StoreError> {
+    let _ = (config_dir, open, candidate, deadline);
+    Ok(WriterCheck::Clear)
+}

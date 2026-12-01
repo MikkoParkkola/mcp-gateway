@@ -126,6 +126,25 @@ impl Corpus {
         })
     }
 }
+/// One config's bytes as the naming rule reads them: the bytes with ASCII
+/// letters lower-cased, and every parsed string and map key. The unused-entry
+/// check and the config writer's pending check both go through here, so the
+/// two cannot read a config differently.
+pub(crate) fn config_texts(config: &[u8]) -> Result<(String, Vec<String>), String> {
+    let text = std::str::from_utf8(config).map_err(|_| CONFIG_UNREAD.to_owned())?;
+    let parsed = crate::yaml::from_str::<Value>(text).map_err(|_| CONFIG_PARSE.to_owned())?;
+    let mut scalars = Vec::new();
+    take_strings(&parsed, &mut scalars);
+    Ok((ascii_lower(config), scalars))
+}
+/// Whether a config read by [`config_texts`] names `name` by its generated
+/// suffix, as [`Corpus::naming`] decides for a config file.
+pub(crate) fn config_names(texts: &(String, Vec<String>), name: &str) -> bool {
+    let (lower, scalars) = texts;
+    suffix_of(name).is_some_and(|suffix| {
+        lower.contains(suffix) || scalars.iter().any(|s| s.to_lowercase().contains(suffix))
+    })
+}
 fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     let mut hasher = Sha256::new();
     let mut texts = Vec::new();
@@ -139,10 +158,9 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     let root = sources.config.as_os_str().as_encoded_bytes();
     absorb(&mut hasher, 1, root);
     absorb(&mut hasher, 2, &config);
-    texts.push(ascii_lower(&config));
-    let text = std::str::from_utf8(&config).map_err(|_| CONFIG_UNREAD.to_owned())?;
-    let parsed = crate::yaml::from_str::<Value>(text).map_err(|_| CONFIG_PARSE.to_owned())?;
-    take_strings(&parsed, &mut scalars);
+    let (lower, config_scalars) = config_texts(&config)?;
+    texts.push(lower);
+    scalars.extend(config_scalars);
     for path in &sources.env_files {
         let bytes = read_regular(path, "an env file could not be read")?;
         absorb(&mut hasher, 3, path.as_os_str().as_encoded_bytes());

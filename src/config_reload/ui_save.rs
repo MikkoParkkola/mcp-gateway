@@ -120,6 +120,7 @@ pub(crate) fn save_outcome(
         | ReplaceError::Gated(_)
         | ReplaceError::Refused(_)
         | ReplaceError::NoAuditLog
+        | ReplaceError::SecretBeingDeleted { .. }
         | ReplaceError::AuditRefused(_)
         | ReplaceError::Unsupported(_)
         | ReplaceError::Stage(_)
@@ -380,6 +381,7 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
         // way the audit the save requires is not there, and nothing was
         // written (the adopt route answers both alike).
         ReplaceError::NoAuditLog => UiRefused::NoAuditLog,
+        ReplaceError::SecretBeingDeleted { class } => UiRefused::SecretBeingDeleted { class },
         ReplaceError::AuditRefused(_) => UiRefused::AuditRefused,
         ReplaceError::Busy => UiRefused::Busy(BusyReason::Locked),
         ReplaceError::Gated(Refusal::Busy | Refusal::ReplayOwed) => {

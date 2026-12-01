@@ -68,6 +68,8 @@ pub(super) fn nothing_attempted(error: &ReplaceError) -> Option<Retry> {
         ReplaceError::Gated(Refusal::Restarting | Refusal::Stopping)
         | ReplaceError::Stale { .. }
         | ReplaceError::NoAuditLog
+        // Clears when the entry's delete ends, not on a timer: no retry.
+        | ReplaceError::SecretBeingDeleted { .. }
         | ReplaceError::NoConfigFile
         | ReplaceError::ConfigRefused(_)
         // The target and its metadata are unchanged and no scratch is left
@@ -274,6 +276,12 @@ pub(super) fn refused_write(route: WriteRoute, e: &ReplaceError) -> axum::respon
             StatusCode::CONFLICT,
             "audit_log_required",
             NO_AUDIT_LOG,
+        )
+        .into_response(),
+        ReplaceError::SecretBeingDeleted { .. } => structured_error(
+            StatusCode::CONFLICT,
+            crate::config_reload::SECRET_BEING_DELETED_CODE,
+            crate::config_reload::SECRET_BEING_DELETED_TEXT,
         )
         .into_response(),
         ReplaceError::Unconfirmed { .. } => {

@@ -183,6 +183,11 @@ pub(crate) enum UiRefused {
     /// Save: auth is on and no audit log is configured; nothing was
     /// attempted.
     NoAuditLog,
+    /// Save: the result names a secret entry whose delete has not ended;
+    /// nothing was written, and a retry waits on the delete, not a timer.
+    SecretBeingDeleted {
+        class: Option<String>,
+    },
     /// Save: the audit log refused this save's intent: an append was
     /// started, so the outcome is not confirmed (nothing was written).
     AuditRefused,
@@ -462,6 +467,9 @@ pub(super) fn validate_refusal(e: &ReplaceError) -> UiRefused {
         ReplaceError::Unsupported(_) => {
             UiRefused::Unsupported("this change is not supported here".to_owned())
         }
+        ReplaceError::SecretBeingDeleted { class } => UiRefused::SecretBeingDeleted {
+            class: class.clone(),
+        },
         ReplaceError::Failed(_)
         | ReplaceError::Busy
         | ReplaceError::Gated(_)

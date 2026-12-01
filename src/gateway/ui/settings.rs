@@ -495,6 +495,7 @@ fn answer_for(refusal: UiRefused, fields: &[&str], asked: Asked) -> Response {
         UiRefused::ReloadRefused { .. } => "reload_refused",
         UiRefused::Unsupported(_) => "unsupported",
         UiRefused::NoAuditLog => "no_audit_log",
+        UiRefused::SecretBeingDeleted { .. } => "secret_being_deleted",
         UiRefused::AuditRefused => "audit_refused",
         UiRefused::Unprovable(_) => "unprovable",
         UiRefused::Stale(_) => "stale",
@@ -575,7 +576,10 @@ fn save_class(refusal: &UiRefused, asked: Asked) -> Option<Retry> {
     match (refusal, asked) {
         (UiRefused::Busy(_) | UiRefused::StaleUnpreviewable(_), _)
         | (UiRefused::Preview(PreviewRefused::Recovering), Asked::Save) => Some(Retry::Now),
-        (UiRefused::NoAuditLog | UiRefused::WriterRefused, _)
+        (
+            UiRefused::NoAuditLog | UiRefused::WriterRefused | UiRefused::SecretBeingDeleted { .. },
+            _,
+        )
         | (
             UiRefused::Preview(PreviewRefused::Untrusted(_) | PreviewRefused::Unread(_)),
             Asked::Save,
@@ -649,6 +653,11 @@ pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
         // No log is the posture (nothing started, 409); a refused append was
         // started (503). One body for both.
         UiRefused::NoAuditLog => error(StatusCode::CONFLICT, "audit_log_required", NO_AUDIT_LOG),
+        UiRefused::SecretBeingDeleted { .. } => error(
+            StatusCode::CONFLICT,
+            crate::config_reload::SECRET_BEING_DELETED_CODE,
+            crate::config_reload::SECRET_BEING_DELETED_TEXT,
+        ),
         UiRefused::AuditRefused => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "audit_log_required",

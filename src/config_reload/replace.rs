@@ -42,9 +42,15 @@ use crate::gateway::restart_config_floor::{AdmissionGuard, AdmitKind};
 // build compiles; the replace path names it from there.
 pub(crate) use crate::config_persistence::commit::FileRevision;
 
+#[path = "replace_pending.rs"]
+pub(crate) mod pending;
 #[path = "replace_request.rs"]
 mod request;
+use pending::refuse_pending_named;
 pub(crate) use request::{Expected, Replace, ReplaceError, ReplaceOutcome, Replaced, SecretStep};
+// The answer's code and sentence, for the web UI routes.
+#[cfg(feature = "webui")]
+pub(crate) use request::{SECRET_BEING_DELETED_CODE, SECRET_BEING_DELETED_TEXT};
 // Named only by the settings save, which builds where it does.
 #[cfg(any(test, feature = "webui"))]
 pub(crate) use request::Compute;
@@ -186,6 +192,7 @@ pub(crate) fn settle_for(result: &Result<ReplaceOutcome, ReplaceError>) -> Settl
         | ReplaceError::Stale { .. }
         | ReplaceError::Refused(_)
         | ReplaceError::NoAuditLog
+        | ReplaceError::SecretBeingDeleted { .. }
         | ReplaceError::AuditRefused(_)
         | ReplaceError::Stage(_)
         | ReplaceError::Secrets(_)
@@ -346,6 +353,9 @@ impl ReloadContext {
         // gateway.yaml deleted while the bytes were computed or checked: the
         // missing file, before any intent or entry exists.
         Self::still_there(&locked, &self.config_path)?;
+        // A config naming an entry whose delete has not ended is refused:
+        // after the config's own checks, before any intent or entry.
+        refuse_pending_named(&target, template.bytes(), step.as_ref(), deadline)?;
         // The operation's own intent, once its checks pass and before any
         // entry or byte changes. Unchanged bytes write nothing but still
         // reload, which applies whatever the disk holds that the running

@@ -25,9 +25,15 @@ pub(crate) use files::FilesStore;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{
-    LOCK_WAIT, NewSecret, SaveError, UnusedEntry, Vault, save_secrets, unused_entries,
-    unused_entries_until,
+    LOCK_WAIT, MarkStores, NewSecret, SaveError, UnusedEntry, Vault, WriterCheck, save_secrets,
+    unused_entries, unused_entries_until, writer_check,
 };
+// Test seam only: the config writer's rows hold or break a name's in-flight lock.
+#[cfg(test)]
+pub(crate) use inflight::lock_path as inflight_lock_path;
+// Test seam only: the writer's naming row cross-checks the listing's rule.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use unused::{Naming, naming};
 // The unused-entry delete and listing are reached through the admin UI routes;
 // doctor's count calls `unused::listing_within` from `report`.
 #[cfg(feature = "webui")]

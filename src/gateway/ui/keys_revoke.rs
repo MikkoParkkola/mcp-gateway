@@ -336,6 +336,10 @@ fn refused_answer(name: &str, error: ReplaceError) -> Response {
         ReplaceError::Busy => (StatusCode::CONFLICT, "the config is being written; retry"),
         // No log is the posture (409); a refused append was started (503).
         ReplaceError::NoAuditLog => (StatusCode::CONFLICT, "audit_unavailable"),
+        ReplaceError::SecretBeingDeleted { .. } => (
+            StatusCode::CONFLICT,
+            crate::config_reload::SECRET_BEING_DELETED_CODE,
+        ),
         ReplaceError::AuditRefused(_) => (StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable"),
         ReplaceError::NoConfigFile => (StatusCode::CONFLICT, "no_config_file"),
         ReplaceError::ConfigRefused(_) => return super::errors::config_refusal().into_response(),

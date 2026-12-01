@@ -119,6 +119,14 @@ pub(crate) struct ReplaceOutcome {
     pub(crate) reload_applied: bool,
 }
 
+/// The code every route answers [`ReplaceError::SecretBeingDeleted`] with,
+/// beside its status 409 and [`SECRET_BEING_DELETED_TEXT`].
+#[cfg(feature = "webui")]
+pub(crate) const SECRET_BEING_DELETED_CODE: &str = "secret_entry_being_deleted";
+/// The fixed sentence of [`ReplaceError::SecretBeingDeleted`].
+#[cfg(feature = "webui")]
+pub(crate) const SECRET_BEING_DELETED_TEXT: &str = "a secret entry it names is still being deleted";
+
 /// Why nothing was applied. Every kind but `RollbackFailed` and
 /// `Unconfirmed` leaves the old file on disk and running; those two leave a
 /// journal that the next holder of the config lock recovers.
@@ -142,6 +150,11 @@ pub(crate) enum ReplaceError {
     /// refuses every config write (`NO_AUDIT_LOG` is its text). A type, so
     /// a route answers it by what it is, never by matching words.
     NoAuditLog,
+    /// The new config names a secret entry whose delete has not ended: its
+    /// store call may still land. Checked after the config's own checks and
+    /// before any intent, so nothing was written. Carries the class of the
+    /// probe's last error, when the probe could not settle the mark.
+    SecretBeingDeleted { class: Option<String> },
     /// The audit log refused an intent (the operation's or its recovery's); nothing written.
     AuditRefused(String),
     /// gateway.yaml no longer resolves to the file this gateway started on.

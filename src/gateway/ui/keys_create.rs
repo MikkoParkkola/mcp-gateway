@@ -531,6 +531,7 @@ fn variant_of(error: &ReplaceError) -> &'static str {
         ReplaceError::Refused(_) => "refused",
         ReplaceError::AuditRefused(_) => "audit_refused",
         ReplaceError::NoAuditLog => "no_audit_log",
+        ReplaceError::SecretBeingDeleted { .. } => "secret_being_deleted",
         ReplaceError::Unsupported(_) => "unsupported",
         ReplaceError::Stage(_) => "stage",
         ReplaceError::Write(_) => "write",
@@ -580,6 +581,11 @@ fn refused_by_writer(error: ReplaceError) -> Response {
         // No log is the posture (nothing started, 409); a refused append was
         // started (503). One body for both.
         ReplaceError::NoAuditLog => fixed(StatusCode::CONFLICT, "audit_unavailable"),
+        // Nothing was written; it clears when the entry's delete ends.
+        ReplaceError::SecretBeingDeleted { .. } => fixed(
+            StatusCode::CONFLICT,
+            crate::config_reload::SECRET_BEING_DELETED_CODE,
+        ),
         ReplaceError::AuditRefused(_) => audit_unavailable(),
         // The writer's own read check: nothing was written, so these are the
         // preconditions' answers, never the guard's text.

@@ -1,0 +1,423 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The writer's pending check, through the real writer and the real probe:
+//! a candidate naming an entry whose delete has not ended is refused, after
+//! the probe has had its chance to end the mark (rows W1 to W10).
+
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
+use super::super::{Expected, Replace, ReplaceError, Replaced, StatusChange, replace_detached};
+use super::seam;
+use crate::config_persistence::keyedit::Template;
+use crate::config_reload::ReloadContext;
+use crate::config_reload::replace_test_support::{NEXT, START, WAIT, read, setup};
+use crate::secret_store::{SecretStore, StoreError, StoreKind, Vault, fresh_name};
+
+/// How long a row waits on another thread before calling it hung.
+#[cfg(unix)]
+const HUNG: Duration = Duration::from_secs(10);
+
+/// A keychain-kind store whose `exists` answer is set by the row; it records
+/// every call and can run a hook inside the next `exists`.
+#[derive(Default)]
+struct Keyed {
+    calls: Mutex<Vec<String>>,
+    exists: Mutex<Option<StoreError>>,
+    gone: Mutex<bool>,
+    on_exists: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Keyed {
+    fn saw(&self, what: &str) -> bool {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .any(|c| c.starts_with(what))
+    }
+}
+
+impl SecretStore for Keyed {
+    crate::secret_store::sync_delete_holding!();
+    fn kind(&self) -> StoreKind {
+        StoreKind::Keychain
+    }
+    fn limit(&self) -> usize {
+        4096
+    }
+    fn probe(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+    fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(format!("exists {name}"));
+        if let Some(hook) = self.on_exists.lock().expect("hook").take() {
+            hook();
+        }
+        match self.exists.lock().expect("exists").clone() {
+            Some(error) => Err(error),
+            None => Ok(!*self.gone.lock().expect("gone")),
+        }
+    }
+    fn create(&self, name: &str, _: &[u8]) -> Result<String, StoreError> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(format!("create {name}"));
+        Ok(format!("keychain:{name}"))
+    }
+    fn delete(&self, name: &str) -> Result<(), StoreError> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(format!("delete {name}"));
+        Ok(())
+    }
+}
+
+/// A config in a temp dir, a pending mark on `name` in its index, and the
+/// writer's check pointed at `store`.
+struct Fixture {
+    dir: tempfile::TempDir,
+    path: PathBuf,
+    ctx: Arc<ReloadContext>,
+    name: String,
+    store: Arc<Keyed>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (dir, path, ctx) = setup();
+        let name = fresh_name("k", 1_700_000_000_000, 0xabc);
+        let store = Arc::new(Keyed::default());
+        let vault = Vault::with_lock(dir.path(), dir.path().join("vault.lock"));
+        let as_store: Arc<dyn SecretStore + Send + Sync> = store.clone();
+        seam::set(dir.path(), vault, vec![as_store]);
+        let fixture = Self {
+            dir,
+            path,
+            ctx,
+            name,
+            store,
+        };
+        fixture.plant_mark(&fixture.name.clone());
+        fixture
+    }
+
+    fn index(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("secrets-index.jsonl")).unwrap_or_default()
+    }
+
+    /// A raw mark line, as a delete writes one, checked from the raw text.
+    fn plant_mark(&self, name: &str) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.path().join("secrets-index.jsonl"))
+            .expect("the index");
+        writeln!(
+            file,
+            r#"{{"name":"{name}","store":"keychain","op":"deleting","at":1}}"#
+        )
+        .expect("the mark");
+        assert!(
+            self.index().contains(name),
+            "fixture: the mark is not in the index"
+        );
+    }
+
+    /// Whether the index holds a `delete_ended` line for `name` in the keychain.
+    fn ended(&self, name: &str) -> bool {
+        self.index().lines().any(|line| {
+            line.contains(name)
+                && line.contains(r#""store":"keychain""#)
+                && line.contains(r#""op":"delete_ended""#)
+        })
+    }
+
+    async fn write(&self, bytes: String) -> Result<(), ReplaceError> {
+        replace_detached(Arc::clone(&self.ctx), writes(bytes), WAIT)
+            .await
+            .map(|_| ())
+    }
+
+    /// The four things every refusal row asserts: the new kind, nothing
+    /// written to the config, no store create (and no intent: an unaudited
+    /// write records none, so the route row W11 holds that one).
+    fn refused(&self, got: &Result<(), ReplaceError>, row: &str) -> Option<String> {
+        let Err(ReplaceError::SecretBeingDeleted { class }) = got else {
+            panic!("{row}: not the being-deleted refusal: {got:?}");
+        };
+        assert_eq!(read(&self.path), START, "{row}: the config changed");
+        assert!(!self.store.saw("create"), "{row}: the store saw a create");
+        class.clone()
+    }
+}
+
+/// Replace gateway.yaml with `bytes`.
+fn writes(bytes: String) -> Replace {
+    Replace {
+        expected: Expected::Any,
+        compute: Box::new(move |_| Ok(Template::plain(bytes.into_bytes()))),
+        replaced: Replaced::Discard,
+        secrets: None,
+        status_change: StatusChange::Refuse,
+    }
+}
+
+/// `NEXT` with backend `b` naming `name` in a plain env value: text the
+/// naming rule reads, with no keychain lookup in the loader.
+fn naming(name: &str) -> String {
+    format!("{NEXT}    env:\n      NOTE: \"{name}\"\n")
+}
+
+/// The in-flight lock of `name`, held on another thread until released.
+#[cfg(unix)]
+struct Holder {
+    release: mpsc::Sender<()>,
+    done: std::thread::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+impl Holder {
+    fn hold(dir: &Path, name: &str) -> Self {
+        let lock = owner_only_lock_dir(dir, name);
+        let (held, is_held) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let done = std::thread::spawn(move || {
+            let _guard = crate::config_persistence::lock::lock_file_blocking(
+                &lock,
+                "the in-flight lock",
+                Instant::now() + HUNG,
+            )
+            .expect("the row holds the lock");
+            held.send(()).expect("held");
+            let _ = released.recv_timeout(HUNG);
+        });
+        is_held.recv_timeout(HUNG).expect("the lock was not taken");
+        Self { release, done }
+    }
+
+    fn release(self) {
+        let _ = self.release.send(());
+        self.done.join().expect("the holder thread");
+    }
+}
+
+/// The lock path of `name`, its folder made owner-only as the probe expects.
+#[cfg(unix)]
+fn owner_only_lock_dir(dir: &Path, name: &str) -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let lock = crate::secret_store::inflight_lock_path(dir, name).expect("a lock path");
+    let folder = lock.parent().expect("a lock folder");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .expect("the lock folder");
+    lock
+}
+
+#[tokio::test]
+async fn w1_the_writer_probes_before_refusing() {
+    const ROW: &str = "W1 the_writer_probes_before_refusing";
+    let f = Fixture::new();
+    let path = f.path.clone();
+    let config_at_probe = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&config_at_probe);
+    *f.store.on_exists.lock().expect("hook") = Some(Box::new(move || {
+        *seen.lock().expect("seen") = Some(read(&path))
+    }));
+    let got = f.write(naming(&f.name)).await;
+    assert_eq!(
+        config_at_probe.lock().expect("seen").as_deref(),
+        Some(START),
+        "{ROW}: the probe did not run before the config changed"
+    );
+    assert!(
+        got.is_ok(),
+        "{ROW}: refused although the probe ended the mark: {got:?}"
+    );
+    assert!(
+        f.ended(&f.name),
+        "{ROW}: no delete_ended line:\n{}",
+        f.index()
+    );
+    assert_ne!(read(&f.path), START, "{ROW}: the config was not written");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn w2_the_writer_stays_refused_while_the_call_holds_its_lock() {
+    const ROW: &str = "W2 the_writer_stays_refused_while_the_call_holds_its_lock";
+    let f = Fixture::new();
+    let holder = Holder::hold(f.dir.path(), &f.name);
+    let before = f.index();
+    let got = f.write(naming(&f.name)).await;
+    holder.release();
+    assert_eq!(
+        f.refused(&got, ROW),
+        None,
+        "{ROW}: a held lock carries no class"
+    );
+    assert!(
+        !f.store.saw("exists"),
+        "{ROW}: the store was asked while the call held its lock"
+    );
+    assert_eq!(f.index(), before, "{ROW}: the index changed");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn w3_the_writer_accepts_once_the_probe_ends_the_mark() {
+    const ROW: &str = "W3 the_writer_accepts_once_the_probe_ends_the_mark (control)";
+    let f = Fixture::new();
+    let holder = Holder::hold(f.dir.path(), &f.name);
+    let first = f.write(naming(&f.name)).await;
+    f.refused(&first, ROW);
+    holder.release();
+    let second = f.write(naming(&f.name)).await;
+    assert!(
+        second.is_ok(),
+        "{ROW}: the same candidate, lock released: {second:?}"
+    );
+    assert!(
+        f.ended(&f.name),
+        "{ROW}: no delete_ended line:\n{}",
+        f.index()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn w4_a_lock_error_other_than_busy_keeps_the_writer_refused() {
+    const ROW: &str = "W4 a_lock_error_other_than_busy_keeps_the_writer_refused";
+    let f = Fixture::new();
+    // The lock path is a directory, so taking the lock fails, and not as busy.
+    std::fs::create_dir(owner_only_lock_dir(f.dir.path(), &f.name)).expect("a directory");
+    let got = f.write(naming(&f.name)).await;
+    let class = f.refused(&got, ROW);
+    assert!(
+        class.is_some(),
+        "{ROW}: the lock error's class was not carried"
+    );
+    assert!(!f.store.saw("exists"), "{ROW}: the store was asked");
+}
+
+#[tokio::test]
+async fn w5_the_landed_delete() {
+    const ROW: &str = "W5 the_landed_delete (guard)";
+    let f = Fixture::new();
+    *f.store.gone.lock().expect("gone") = true;
+    let before = f.index();
+    // A keychain reference to the gone entry: the loader refuses it first.
+    let candidate = format!("{NEXT}    env:\n      K: \"keychain:{}\"\n", f.name);
+    let got = f.write(candidate).await;
+    assert!(
+        matches!(got, Err(ReplaceError::ReloadRefused { .. })),
+        "{ROW}: not the loader's refusal: {got:?}"
+    );
+    assert_eq!(read(&f.path), START, "{ROW}: the config changed");
+    assert_eq!(
+        f.index(),
+        before,
+        "{ROW}: the pending check ran ahead of the loader"
+    );
+}
+
+#[tokio::test]
+async fn w6_an_exists_error_keeps_the_writer_refused() {
+    const ROW: &str = "W6 an_exists_error_keeps_the_writer_refused";
+    for error in [
+        StoreError::Failed("injected".to_owned()),
+        StoreError::TimedOut,
+    ] {
+        let f = Fixture::new();
+        *f.store.exists.lock().expect("exists") = Some(error.clone());
+        let before = f.index();
+        let got = f.write(naming(&f.name)).await;
+        let class = f.refused(&got, ROW);
+        assert_eq!(class, Some(error.reason()), "{ROW} {error:?}: the class");
+        assert_eq!(f.index(), before, "{ROW} {error:?}: the mark was not kept");
+    }
+}
+
+#[tokio::test]
+async fn w7_a_candidate_that_names_no_pending_entry_is_written() {
+    const ROW: &str = "W7 a_candidate_that_names_no_pending_entry_is_written (control)";
+    let f = Fixture::new();
+    let other = fresh_name("k", 1_700_000_000_000, 0xdef);
+    let got = f.write(naming(&other)).await;
+    assert!(got.is_ok(), "{ROW}: refused: {got:?}");
+    assert!(!f.store.saw("exists"), "{ROW}: an unnamed mark was probed");
+    assert!(!f.ended(&f.name), "{ROW}: the other mark was ended");
+}
+
+#[tokio::test]
+async fn w8_the_naming_rule_is_the_listings() {
+    const ROW: &str = "W8 the_naming_rule_is_the_listings";
+    let probe = Fixture::new();
+    let (head, last) = probe.name.split_at(probe.name.len() - 1);
+    let escaped = format!("{head}\\x{:02x}", last.as_bytes()[0]);
+    let cases = [
+        (
+            "escaped",
+            format!("{NEXT}    env:\n      NOTE: \"{escaped}\"\n"),
+        ),
+        ("upper-case", naming(&probe.name.to_uppercase())),
+        ("comment", format!("{NEXT}# {}\n", probe.name)),
+    ];
+    for (case, candidate) in cases {
+        let f = Fixture::new();
+        *f.store.exists.lock().expect("exists") = Some(StoreError::Failed("kept".to_owned()));
+        let got = f.write(candidate.clone()).await;
+        f.refused(&got, &format!("{ROW} {case}"));
+        assert_eq!(
+            listing_names(f.dir.path(), &candidate, &f.name),
+            Ok(crate::secret_store::Naming::Named),
+            "{ROW} {case}: the unused-entry check reads this config differently"
+        );
+    }
+}
+
+/// The unused-entry check's answer for `name`, with `config` as gateway.yaml.
+fn listing_names(
+    dir: &Path,
+    config: &str,
+    name: &str,
+) -> Result<crate::secret_store::Naming, String> {
+    let file = dir.join("listing-gateway.yaml");
+    crate::gateway::test_helpers::write_owner_only(&file, config).expect("the config");
+    let sources = crate::secret_store::NamingSources {
+        config: file,
+        env_files: Vec::new(),
+        env_values: Vec::new(),
+        process_env: Vec::new(),
+        capability_dirs: Vec::new(),
+        entries_dir: dir.to_path_buf(),
+    };
+    crate::secret_store::naming(&sources, name)
+}
+
+#[tokio::test]
+async fn w10_no_store_on_this_platform() {
+    const ROW: &str = "W10 no_store_on_this_platform";
+    let f = Fixture::new();
+    // Only a files store: the keychain mark has no store to probe it.
+    let files: Arc<dyn SecretStore + Send + Sync> =
+        Arc::new(crate::secret_store::FilesStore::new(f.dir.path()));
+    let vault = Vault::with_lock(f.dir.path(), f.dir.path().join("vault.lock"));
+    seam::set(f.dir.path(), vault, vec![files]);
+    let before = f.index();
+    let got = f.write(naming(&f.name)).await;
+    f.refused(&got, ROW);
+    assert_eq!(f.index(), before, "{ROW}: the mark was not kept");
+}

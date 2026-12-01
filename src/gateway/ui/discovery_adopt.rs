@@ -138,6 +138,14 @@ pub(super) fn answer(name: &str, written: Result<ReplaceOutcome, ReplaceError>) 
             Json(json!({"error": "audit_log_required", "message": NO_AUDIT_LOG})),
         )
             .into_response(),
+        Err(ReplaceError::SecretBeingDeleted { .. }) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": crate::config_reload::SECRET_BEING_DELETED_CODE,
+                "message": crate::config_reload::SECRET_BEING_DELETED_TEXT,
+            })),
+        )
+            .into_response(),
         Err(ReplaceError::AuditRefused(_)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"error": "audit_log_required", "message": NO_AUDIT_LOG})),
