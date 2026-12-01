@@ -85,7 +85,21 @@ fn is_api_key_path(expr: &syn::Expr) -> bool {
 }
 
 fn macro_mentions_api_key(mac: &syn::ExprMacro) -> bool {
-    if !mac.mac.path.is_ident("matches") {
+    // `matches!` bare or by its std path (`core::matches!`, `std::matches!`,
+    // the form the records module must use under the own-store pin).
+    let words: Vec<String> = mac
+        .mac
+        .path
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect();
+    let is_matches = match words.as_slice() {
+        [one] => one == "matches",
+        [root, one] => (root == "core" || root == "std") && one == "matches",
+        _ => false,
+    };
+    if !is_matches {
         return false;
     }
     mac.mac
