@@ -195,6 +195,19 @@ async fn a_task_frame_delivery_names_the_api_key_credential() {
     assert_eq!(record["who"]["principal"], keyed.as_str(), "{record}");
 }
 
+/// W3c-cap, the resume half (erratum 4), named on its own: a `tasks/update`
+/// resume builds its owned context from THIS request and copies its own
+/// previous-secret match, true and false. The assertion sits in
+/// [`delivered_frame_record`], where the request's fixture is built; the false
+/// half also rejects a copy stuck at true. Its red is the planted fault
+/// MW3c-d (the resume passes `false`), which the true half rejects.
+#[tokio::test]
+async fn w3c_cap_a_resume_copies_the_requests_match() {
+    for flag in [true, false] {
+        let _ = delivered_frame_record(flag).await;
+    }
+}
+
 /// W3t (ROTATE.2, erratum 3): a task frame's delivery record carries the
 /// match of the reader it was built for; the twin, the same reader with the
 /// flag false, has none. The record is the API-key reader's (premise).
