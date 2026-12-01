@@ -95,6 +95,24 @@ class ReadBacks(unittest.TestCase):
                     "mod a;\n")
         self.assertEqual(cis.violations(root), [])
 
+    # D5b PR 2: a raw type that converts into a carrier is identity data before
+    # its check, so a read into it (or into a struct holding it) is a read-back.
+    RAW = ("pub struct RawSubject { subject: String }\n"
+           "impl TryFrom<RawSubject> for GrantSubject { type Error = (); fn try_from(r: RawSubject) -> Result<Self, ()> { Err(()) } }\n"
+           "#[derive(Deserialize)]\npub struct RawFile { subjects: Vec<RawSubject> }\n")
+
+    def test_a_read_into_a_raw_type_that_converts_to_a_carrier_fails(self):
+        root = tree({"src/a.rs": self.RAW + "fn load(s: &str) -> RawFile { serde_json::from_str::<RawFile>(s).unwrap() }\n"},
+                    "mod a;\n")
+        self.assertTrue(any("deserializes" in v for v in cis.violations(root)), cis.violations(root))
+
+    def test_a_conversion_from_a_std_type_makes_no_carrier(self):
+        root = tree({"src/a.rs": "impl From<String> for GrantSubject { fn from(s: String) -> Self { todo!() } }\n"
+                     "#[derive(Deserialize)]\npub struct Plain { name: String }\n"
+                     "fn load(s: &str) -> Plain { serde_json::from_str::<Plain>(s).unwrap() }\n"},
+                    "mod a;\n")
+        self.assertFalse(any("deserializes" in v for v in cis.violations(root)), cis.violations(root))
+
     # MIK-8425 MIG.1a: a read routed through the YAML adapter is still a read.
     ADAPTER_READS = ("from_str", "from_str_loose", "from_value", "documents")
 

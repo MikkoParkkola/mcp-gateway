@@ -243,6 +243,7 @@ READ_BACKS = {
     ("src/capability/file_writer_headers.rs", "check"): "rule: the editor judges a submitted definition's credential headers; its identity_owner is rule data, never a request's identity",
     ("src/identity_grants.rs", "read_identity_grants_file_with_bytes"): "rule: the grant file, with the bytes its config revision digests",
     ("src/identity_grants/journal.rs", "parse_journal"): "reads JournalEntry (ids and digests, no identity); flagged by statement slicing past the fn end, see the module docstring",
+    ("src/identity_grants_matching.rs", "parse_refusal"): "rule: grant-file error report; reads RawGrantFile, whose raw subjects become GrantSubject only through GrantSubject::new in TryFrom",
     ("src/identity_grants_matching.rs", "remainder_error"): "rule: grant-file error report",
 }
 
@@ -279,9 +280,38 @@ def carriers(texts: dict[str, str]) -> set[str]:
             for tm in re.finditer(r"\btype\s+(?:r#)?(\w+)", code):
                 if word.search(code[tm.end() : block_end(code, tm.end())]):
                     grown.add(tm.group(1))
+        # A raw type that converts into a carrier is identity data too.
+        grown |= raw_identities(texts, found)
         if grown == found:
             return found
         found = grown
+
+
+# `impl From<X> for Y` / `impl TryFrom<X> for Y`, X and Y by their last path
+# segment: the conversion that turns raw input X into Y.
+CONVERSION = re.compile(
+    r"\bimpl\b[^{;]*?\b(?:Try)?From\s*<\s*(?:[\w:]+::)?(?:r#)?(\w+)\s*>\s*for\s+(?:[\w:]+::)?(?:r#)?(\w+)"
+)
+
+
+def raw_identities(texts: dict[str, str], found: set[str]) -> set[str]:
+    """RAW_IDENTITY, derived: every type this crate defines that converts by
+    `From`/`TryFrom` into a carrier in `found`. Such a type is identity data
+    before its check (a grant file's raw subject is one), so reading bytes
+    into it, or into anything holding it, is a read-back like any other.
+    Crate-defined only: a conversion from `String` or `&str` would otherwise
+    make every string a carrier."""
+    defined = {
+        m.group(1)
+        for code in texts.values()
+        for m in re.finditer(r"\b(?:struct|enum|union)\s+(?:r#)?(\w+)", code)
+    }
+    return {
+        m.group(1)
+        for code in texts.values()
+        for m in CONVERSION.finditer(code)
+        if m.group(2) in found and m.group(1) in defined
+    }
 
 
 def unreached(root: Path, files: dict[Path, bool]) -> list[str]:
