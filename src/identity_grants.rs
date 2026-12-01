@@ -152,8 +152,8 @@ fn default_identity_grants_file_schema_version() -> String {
 /// tasks, so a read stalled on NFS or FUSE would hold shutdown for as long as
 /// the mount stalls (#1808, MIK-7693).
 async fn read_off_runtime(
-    read: impl FnOnce() -> std::io::Result<String> + Send + 'static,
-) -> std::io::Result<String> {
+    read: impl FnOnce() -> std::io::Result<crate::wiped_bytes::WipedText> + Send + 'static,
+) -> std::io::Result<crate::wiped_bytes::WipedText> {
     let (done, result) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("identity-grants-read".into())
@@ -181,7 +181,8 @@ static CANCELLED_READ_WIPES: std::sync::Mutex<Vec<Vec<crate::wiped_bytes::ProbeW
     std::sync::Mutex::new(Vec::new());
 
 /// The read `read_identity_grants_file` performs.
-type GrantsReader = fn(&Path, crate::config::CheckedFile) -> std::io::Result<String>;
+type GrantsReader =
+    fn(&Path, crate::config::CheckedFile) -> std::io::Result<crate::wiped_bytes::WipedText>;
 
 #[cfg(test)]
 thread_local! {
@@ -197,7 +198,7 @@ fn grants_reader() -> GrantsReader {
     if let Some(read) = TEST_READER.with(std::cell::Cell::get) {
         return read;
     }
-    crate::config::read_checked_file
+    crate::config::read_checked_text
 }
 
 /// Read a local identity-grants file as persisted rows.
@@ -235,23 +236,23 @@ pub(crate) async fn read_identity_grants_file_with_bytes(
                 path.display()
             )
         })?;
-    let file = serde_json::from_str::<IdentityGrantFile>(&content)
-        .or_else(|_| crate::yaml::from_str::<IdentityGrantFile>(&content))
-        .map_err(|e| matching::parse_refusal(path, &content, &e))?;
+    // The text stays in its owner: zeroed on every refusal below, handed
+    // back without a copy on success.
+    let text = content.expose_str();
+    let file = serde_json::from_str::<IdentityGrantFile>(text)
+        .or_else(|_| crate::yaml::from_str::<IdentityGrantFile>(text))
+        .map_err(|e| matching::parse_refusal(path, text, &e))?;
 
+    // The supplied version is not quoted: a refusal holds no value (row W5).
     if file.schema_version != IDENTITY_GRANTS_FILE_SCHEMA_VERSION {
         return Err(format!(
-            "unsupported identity grants schema version '{}' in {}; expected '{}'",
-            file.schema_version,
+            "unsupported identity grants schema version in {}; expected '{}'",
             path.display(),
             IDENTITY_GRANTS_FILE_SCHEMA_VERSION
         ));
     }
 
-    Ok((
-        file,
-        crate::config_reload::revision::RawBytes::from(content.into_bytes()),
-    ))
+    Ok((file, content.into_bytes()))
 }
 
 /// Replace the identity-grants file at `path` atomically.

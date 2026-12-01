@@ -19,6 +19,14 @@ type Loaded = Result<
     String,
 >;
 
+/// What a stand-in read returns: the reader's own type.
+type Read = std::io::Result<crate::wiped_bytes::WipedText>;
+
+/// `content` in its own owner, as a stand-in read hands it over.
+fn text(content: &str) -> crate::wiped_bytes::WipedText {
+    crate::wiped_bytes::WipedText::from(content.to_owned())
+}
+
 /// What the real reader gives when its read returns what `read` returns, the
 /// stand-in installed on this thread.
 fn load(read: super::GrantsReader) -> Loaded {
@@ -44,8 +52,10 @@ fn refusal(read: super::GrantsReader) -> String {
 
 #[test]
 fn w5_grants_that_fail_their_json_types_hold_no_value() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(r#"{"schema_version": "identity_grants.v1", "grants": "W5-G1-VALUE"}"#.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(
+            r#"{"schema_version": "identity_grants.v1", "grants": "W5-G1-VALUE"}"#,
+        ))
     }
     let refusal = refusal(read);
     assert!(!refusal.contains("W5-G1-VALUE"), "{refusal}");
@@ -53,8 +63,10 @@ fn w5_grants_that_fail_their_json_types_hold_no_value() {
 
 #[test]
 fn w5_grants_that_do_not_parse_as_yaml_hold_no_value() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok("schema_version: identity_grants.v1\ngrants: [W5-G2-VALUE, {unclosed\n".to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(
+            "schema_version: identity_grants.v1\ngrants: [W5-G2-VALUE, {unclosed\n",
+        ))
     }
     let refusal = refusal(read);
     assert!(!refusal.contains("W5-G2-VALUE"), "{refusal}");
@@ -62,8 +74,8 @@ fn w5_grants_that_do_not_parse_as_yaml_hold_no_value() {
 
 #[test]
 fn w5_a_wrong_schema_version_is_not_quoted() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(r#"{"schema_version": "W5-G3-VALUE", "grants": []}"#.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(r#"{"schema_version": "W5-G3-VALUE", "grants": []}"#))
     }
     let refusal = refusal(read);
     assert!(refusal.contains("schema version"), "{refusal}");
@@ -74,8 +86,10 @@ fn w5_a_wrong_schema_version_is_not_quoted() {
 /// a value elsewhere in the file, at a second fault, is not.
 #[test]
 fn w5_bare_rows_name_their_ids_and_no_value() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(r#"{"schema_version": "identity_grants.v1", "grants": [{"grant_id": "W5-ID", "agent": {"exact": "W5-BIND"}, "subject": "W5-G4-VALUE", "capability": "c"}]}"#.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(
+            r#"{"schema_version": "identity_grants.v1", "grants": [{"grant_id": "W5-ID", "agent": {"exact": "W5-BIND"}, "subject": "W5-G4-VALUE", "capability": "c"}]}"#,
+        ))
     }
     let refusal = refusal(read);
     assert!(
@@ -83,6 +97,33 @@ fn w5_bare_rows_name_their_ids_and_no_value() {
         "names the row: {refusal}"
     );
     assert!(!refusal.contains("W5-G4-VALUE"), "{refusal}");
+}
+
+const W5_EMPTY: &str = r#"{"schema_version": "identity_grants.v1", "grants": [{"grant_id": "W5-EMPTY-ID", "subject": {"authority": "api_key", "subject": ""}, "agent": "any", "capability": "calendar_read", "scope": "execute", "owner": {"authority": "api_key", "subject": "alice"}, "provenance": "W5-G5-VALUE", "reason": "W5-G5-REASON"}]}"#;
+
+/// The gateway's own check, a row naming no one (lead ruling on B5: its
+/// message is forwarded, since it names ids only). The refusal names the
+/// grant id, holds neither value set beside the empty subject, and the
+/// file's text was zeroed with no other copy of it left showing them.
+#[test]
+fn w5_a_row_naming_no_one_names_its_id_and_no_value() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W5_EMPTY))
+    }
+    probe_reset();
+    let refusal = refusal(read);
+    assert!(
+        refusal.contains("W5-EMPTY-ID") && refusal.contains("name no one"),
+        "the gateway's own message, naming the row: {refusal}"
+    );
+    for value in ["W5-G5-VALUE", "W5-G5-REASON", "alice"] {
+        assert!(!refusal.contains(value), "{value} in: {refusal}");
+    }
+    assert!(
+        zero_wipe_in(&probe_wipes(), W5_EMPTY.len()),
+        "the text was zeroed"
+    );
+    assert!(!probe_any_holds(b"W5-G5-VALUE"));
 }
 
 /// Whether some wipe in `wipes` covered `len` bytes, all zero.
@@ -105,8 +146,8 @@ const W4C_I: &str = "W4c-I-MARKER: [unclosed {";
 /// W4c (i): neither parser accepts it; the refused text is zeroed.
 #[test]
 fn w4c_i_grants_that_do_not_parse_are_wiped() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(W4C_I.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W4C_I))
     }
     probe_reset();
     let _ = refusal(read);
@@ -122,8 +163,8 @@ const W4C_II: &str = r#"{"schema_version": "W4c-II-MARKER", "grants": []}"#;
 /// W4c (ii): the schema check refuses it; the text is zeroed all the same.
 #[test]
 fn w4c_ii_a_wrong_schema_version_is_wiped() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(W4C_II.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W4C_II))
     }
     probe_reset();
     let _ = refusal(read);
@@ -147,11 +188,11 @@ fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
         while !W4C_III_GATE.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        Ok(W4C_III.to_owned())
+        Ok(text(W4C_III))
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -207,8 +248,8 @@ const W4C_GOOD: &str = r#"{"schema_version": "identity_grants.v1", "grants": []}
 /// zeroed on the way out; the zeroing comes when the caller lets them go.
 #[test]
 fn w4c_a_good_files_bytes_are_handed_back_and_wiped_on_their_drop() {
-    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
-        Ok(W4C_GOOD.to_owned())
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W4C_GOOD))
     }
     probe_reset();
     let (_, bytes) = load(read).expect("the file loads");

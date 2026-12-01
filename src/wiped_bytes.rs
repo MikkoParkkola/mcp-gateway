@@ -245,10 +245,6 @@ impl WipedText {
     }
 
     /// The bytes, moved into their own owner; nothing is copied.
-    #[expect(
-        dead_code,
-        reason = "the config file's owner takes it in the next change"
-    )]
     pub(crate) fn into_bytes(self) -> WipedBytes {
         self.0
     }
