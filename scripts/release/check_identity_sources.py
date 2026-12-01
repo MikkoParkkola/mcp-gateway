@@ -244,7 +244,7 @@ READ_BACKS = {
     ("src/identity_grants.rs", "read_identity_grants_file_with_bytes"): "rule: the grant file, with the bytes its config revision digests",
     ("src/identity_grants/journal.rs", "parse_journal"): "reads JournalEntry (ids and digests, no identity); flagged by statement slicing past the fn end, see the module docstring",
     ("src/identity_grants_matching.rs", "parse_refusal"): "rule: grant-file error report; reads RawGrantFile, whose raw subjects become GrantSubject only through GrantSubject::new in TryFrom",
-    ("src/identity_grants_matching.rs", "remainder_error"): "rule: grant-file error report",
+    ("src/identity_grants_matching.rs", "remainder_error"): "rule: grant-file error report; reads RawGrantFile after the bare rows are set to any, whose raw subjects become GrantSubject only through GrantSubject::new in TryFrom",
 }
 
 
@@ -288,9 +288,11 @@ def carriers(texts: dict[str, str]) -> set[str]:
 
 
 # `impl From<X> for Y` / `impl TryFrom<X> for Y`, X and Y by their last path
-# segment: the conversion that turns raw input X into Y.
+# segment: the conversion that turns raw input X into Y. X may be borrowed
+# (`&X`, `&'a X`, `&mut X`) and may carry a lifetime or type arguments
+# (`X<'a>`, `X<String>`); the crate type's own name is what is captured.
 CONVERSION = re.compile(
-    r"\bimpl\b[^{;]*?\b(?:Try)?From\s*<\s*(?:[\w:]+::)?(?:r#)?(\w+)\s*>\s*for\s+(?:[\w:]+::)?(?:r#)?(\w+)"
+    r"\bimpl\b[^{;]*?\b(?:Try)?From\s*<\s*(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?(?:[\w:]+::)?(?:r#)?(\w+)\s*(?:<[^>]*>)?\s*>\s*for\s+(?:[\w:]+::)?(?:r#)?(\w+)"
 )
 
 
@@ -300,18 +302,49 @@ def raw_identities(texts: dict[str, str], found: set[str]) -> set[str]:
     before its check (a grant file's raw subject is one), so reading bytes
     into it, or into anything holding it, is a read-back like any other.
     Crate-defined only: a conversion from `String` or `&str` would otherwise
-    make every string a carrier."""
+    make every string a carrier. A `type` alias or a `use .. as` rename of a
+    crate type counts as crate-defined, to a fixed point, so a conversion
+    written through either is still seen.
+
+    Limit, stated: only `From`/`TryFrom` impls are read. A free function that
+    turns a raw type into a carrier does not make that type identity data
+    here; such a function is a review question."""
     defined = {
         m.group(1)
         for code in texts.values()
         for m in re.finditer(r"\b(?:struct|enum|union)\s+(?:r#)?(\w+)", code)
     }
-    return {
+    # alias -> the crate type it names, so a raw alias marks its type too.
+    target: dict[str, str] = {}
+    while True:
+        grown = set(defined)
+        for code in texts.values():
+            for m in re.finditer(r"\btype\s+(?:r#)?(\w+)(?:<[^>]*>)?\s*=\s*(?:[\w:]+::)?(?:r#)?(\w+)", code):
+                if m.group(2) in defined:
+                    grown.add(m.group(1))
+                    target[m.group(1)] = m.group(2)
+            for um in re.finditer(r"\buse\b[^;]*;", code):
+                for am in re.finditer(r"\b(?:r#)?(\w+)\s+as\s+(?:r#)?(\w+)\b", um.group(0)):
+                    if am.group(1) in defined:
+                        grown.add(am.group(2))
+                        target[am.group(2)] = am.group(1)
+        if grown == defined:
+            break
+        defined = grown
+    raw = {
         m.group(1)
         for code in texts.values()
         for m in CONVERSION.finditer(code)
         if m.group(2) in found and m.group(1) in defined
     }
+    # A raw alias's own type holds the same data under its first name.
+    pending = list(raw)
+    while pending:
+        name = target.get(pending.pop())
+        if name is not None and name not in raw:
+            raw.add(name)
+            pending.append(name)
+    return raw
 
 
 def unreached(root: Path, files: dict[Path, bool]) -> list[str]:

@@ -406,9 +406,10 @@ fn declared(
 }
 
 /// The files the module tree under `root` declares ONLY through a chain
-/// holding a test-only declaration. A file no root reaches is not in it:
-/// such a file is walked as production, the strict side.
-fn test_declared(root: &Path) -> BTreeSet<PathBuf> {
+/// holding a test-only declaration, and the files some production chain
+/// reaches. A file no root reaches is in neither: such a file is walked as
+/// production, the strict side.
+fn test_declared(root: &Path) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
     let mut queue: Vec<(PathBuf, bool)> = vec![
         (root.join("src/lib.rs"), false),
         (root.join("src/main.rs"), false),
@@ -439,7 +440,7 @@ fn test_declared(root: &Path) -> BTreeSet<PathBuf> {
             &mut queue,
         );
     }
-    test.difference(&live).cloned().collect()
+    (test.difference(&live).cloned().collect(), live)
 }
 
 /// Every production source under `root`/src, parsed and walked with the
@@ -466,13 +467,18 @@ pub(super) fn crate_walk() -> &'static [Source] {
 /// The parsed files [`walk_tree`] walks, by the rule its doc states, each
 /// keyed by its path from `root`; row W6 counts its borrows over this list.
 pub(super) fn production_files(root: &Path) -> Vec<(String, syn::File)> {
-    let tests = test_declared(root);
+    let (tests, live) = test_declared(root);
     let mut paths = Vec::new();
     crate::test_source_files::rust_files(&root.join("src"), &mut paths);
     paths.sort();
     paths
         .into_iter()
-        .filter(|path| !path.to_string_lossy().ends_with("_tests.rs"))
+        // A `*_tests.rs` name is skipped only when no production chain loads
+        // the file: one a production `mod` declares is production code.
+        .filter(|path| {
+            !path.to_string_lossy().ends_with("_tests.rs")
+                || path.canonicalize().is_ok_and(|real| live.contains(&real))
+        })
         .filter(|path| !path.canonicalize().is_ok_and(|real| tests.contains(&real)))
         .map(|path| {
             let key = path

@@ -35,11 +35,16 @@ struct Sites {
 struct Scan<'a> {
     file: &'a Path,
     fns: Vec<String>,
+    /// The impl blocks around the current point, innermost last.
+    impls: Vec<String>,
     sites: Sites,
 }
 
+/// Whether `ident` names a borrow, a raw spelling (`r#expose_str`) included.
 fn is_borrow(ident: &proc_macro2::Ident) -> bool {
-    BORROWS.iter().any(|name| ident == name)
+    let name = ident.to_string();
+    let name = name.strip_prefix("r#").unwrap_or(&name);
+    BORROWS.contains(&name)
 }
 
 impl Scan<'_> {
@@ -55,7 +60,8 @@ impl Scan<'_> {
     }
 
     /// Macro tokens are not parsed, so they are read as tokens: a borrow
-    /// name directly followed by a parenthesised group is a written call.
+    /// name directly followed by a parenthesised group is a written call, and
+    /// an `include!` anywhere among them is refused like a bare one.
     fn tokens(&mut self, tokens: proc_macro2::TokenStream) {
         let mut iter = tokens.into_iter().peekable();
         while let Some(tree) = iter.next() {
@@ -68,6 +74,14 @@ impl Scan<'_> {
                     }
                     _ => self.refuse(&format!("{ident} is not a written call")),
                 },
+                proc_macro2::TokenTree::Ident(ident)
+                    if ident == "include"
+                        && matches!(iter.peek(), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '!') =>
+                {
+                    self.refuse(
+                        "include! inside a macro's tokens brings in code the scan cannot read",
+                    );
+                }
                 proc_macro2::TokenTree::Group(group) => self.tokens(group.stream()),
                 _ => {}
             }
@@ -102,7 +116,25 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         if !test_only(&node.attrs) {
+            // Methods are keyed by their impl, `Type::fn` or `Type as
+            // Trait::fn`, so same-named methods of two impls in one file are
+            // two rows, never one merged count.
+            let last = |path: &syn::Path| {
+                path.segments
+                    .last()
+                    .map_or_else(String::new, |s| s.ident.to_string())
+            };
+            let ty = match &*node.self_ty {
+                syn::Type::Path(p) => last(&p.path),
+                other => other.to_token_stream().to_string().replace(' ', ""),
+            };
+            let name = match &node.trait_ {
+                Some((_, path, _)) => format!("{ty} as {}", last(path)),
+                None => ty,
+            };
+            self.impls.push(name);
             syn::visit::visit_item_impl(self, node);
+            self.impls.pop();
         }
     }
 
@@ -116,7 +148,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
         if !test_only(&node.attrs) {
-            self.in_fn(node.sig.ident.to_string(), |s| {
+            let name = match self.impls.last() {
+                Some(owner) => format!("{owner}::{}", node.sig.ident),
+                None => node.sig.ident.to_string(),
+            };
+            self.in_fn(name, |s| {
                 syn::visit::visit_impl_item_fn(s, node);
             });
         }
@@ -186,35 +222,70 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
     }
 
+    /// A `#[path]` leaving src fails, whether written plainly or inside a
+    /// `cfg_attr` (where the value is read from the attribute's tokens).
+    /// Resolved against the file's directory, as rustc resolves a `#[path]`
+    /// on an outline module; one on an inline module is a stated limit.
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        if node.path().is_ident("path")
-            && let syn::Meta::NameValue(nv) = &node.meta
-            && let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(value),
-                ..
-            }) = &nv.value
-            && self.leaves_src(&value.value())
+        let plain = match &node.meta {
+            syn::Meta::NameValue(nv) if node.path().is_ident("path") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(value),
+                    ..
+                }) => Some(value.value()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let conditional = match &node.meta {
+            syn::Meta::List(list) if node.path().is_ident("cfg_attr") => {
+                path_in_tokens(list.tokens.clone())
+            }
+            _ => None,
+        };
+        if let Some(value) = plain.or(conditional)
+            && self.leaves_src(&value)
         {
             self.refuse("a #[path] module outside src");
         }
     }
 }
 
-/// Every production file's sites, keyed `file\tfn`, and every refusal.
+/// The string after `path =` among `tokens`, as a `cfg_attr` spells it.
+fn path_in_tokens(tokens: proc_macro2::TokenStream) -> Option<String> {
+    let trees: Vec<_> = tokens.into_iter().collect();
+    trees.windows(3).find_map(|w| match w {
+        [
+            proc_macro2::TokenTree::Ident(name),
+            proc_macro2::TokenTree::Punct(eq),
+            proc_macro2::TokenTree::Literal(lit),
+        ] if name == "path" && eq.as_char() == '=' => {
+            syn::parse_str::<syn::LitStr>(&lit.to_string())
+                .ok()
+                .map(|s| s.value())
+        }
+        _ => None,
+    })
+}
+
+/// Every production file's sites, keyed `file\tfn`, and every refusal. The
+/// owner file's own sites are not counted (it is the owner), but its
+/// refusals are: a `macro_rules!`, `include!` or `#[path]` there could carry
+/// borrows to production call sites.
 fn crate_sites() -> (BTreeMap<String, usize>, Vec<String>) {
     let (mut counts, mut refused) = (BTreeMap::new(), Vec::new());
     for (key, file) in super::walk::production_files(&super::crate_root()) {
-        if key == super::OWNER_FILE {
-            continue;
-        }
         let mut scan = Scan {
             file: Path::new(&key),
             fns: Vec::new(),
+            impls: Vec::new(),
             sites: Sites::default(),
         };
         scan.visit_file(&file);
-        for (at, count) in scan.sites.by_fn {
-            counts.insert(format!("{key}\t{at}"), count);
+        if key != super::OWNER_FILE {
+            for (at, count) in scan.sites.by_fn {
+                counts.insert(format!("{key}\t{at}"), count);
+            }
         }
         refused.extend(scan.sites.refused);
     }
@@ -248,23 +319,42 @@ fn listed() -> BTreeMap<String, usize> {
                 .sum();
             (format!("{}\t{}", fields[0], fields[1]), count)
         })
-        .collect()
+        .fold(BTreeMap::new(), |mut rows, (key, count)| {
+            // A repeated row would silently replace the first one's count.
+            assert!(
+                rows.insert(key.clone(), count).is_none(),
+                "a repeated row: {key}"
+            );
+            rows
+        })
 }
 
 /// W6: the crate's borrow sites are exactly the listed ones, each with a
-/// known class; on a miss the whole live table is printed.
+/// known class; on a miss each differing row is printed with both counts.
 #[test]
 fn w6_every_borrow_site_is_listed() {
     let (live, refused) = crate_sites();
     assert!(refused.is_empty(), "borrows the scan refuses: {refused:#?}");
-    let table = live.iter().fold(String::new(), |mut table, (k, n)| {
-        use std::fmt::Write as _;
-        let _ = writeln!(table, "{k}\t{n}");
-        table
-    });
+    let listed = listed();
+    let differ = live
+        .keys()
+        .chain(listed.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|key| live.get(*key) != listed.get(*key))
+        .fold(String::new(), |mut out, key| {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                out,
+                "{key}\tlive {:?}\tlisted {:?}",
+                live.get(key),
+                listed.get(key)
+            );
+            out
+        });
     assert!(
-        live == listed(),
-        "borrow sites differ from the listed set; live:\n{table}"
+        differ.is_empty(),
+        "borrow sites differ from the listed set:\n{differ}"
     );
 }
 
@@ -275,15 +365,29 @@ fn w6_every_borrow_site_is_listed() {
 fn w6_the_scanner_hands_each_tree_over_by_move() {
     struct Calls(Vec<String>);
     impl<'ast> Visit<'ast> for Calls {
+        // Any spelling of the call: bare, qualified (`super::take_strings`,
+        // `Self::take_strings`) or as a method. Only a bare binding passed
+        // by value counts as a hand-over by move.
         fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
             if let syn::Expr::Path(callee) = &*node.func
-                && callee.path.is_ident("take_strings")
+                && callee
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "take_strings")
             {
                 let arg = node.args.first().map(|a| a.to_token_stream().to_string());
                 let bare = matches!(node.args.first(), Some(syn::Expr::Path(p)) if p.path.get_ident().is_some());
                 self.0.push(format!("{bare} {}", arg.unwrap_or_default()));
             }
             syn::visit::visit_expr_call(self, node);
+        }
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            if node.method == "take_strings" {
+                self.0
+                    .push(format!("false (a method call) {}", node.to_token_stream()));
+            }
+            syn::visit::visit_expr_method_call(self, node);
         }
     }
     let path = super::crate_root().join("src/secret_store/unused.rs");
@@ -311,6 +415,7 @@ fn scan_snippet(code: &str) -> (usize, usize) {
     let mut scan = Scan {
         file: Path::new("src/lib.rs"),
         fns: Vec::new(),
+        impls: Vec::new(),
         sites: Sites::default(),
     };
     scan.visit_file(&file);
@@ -321,7 +426,7 @@ fn scan_snippet(code: &str) -> (usize, usize) {
 /// must make of it: (snippet, sites, refusals).
 #[test]
 fn w6_sweep_every_borrow_form_is_counted_or_refused() {
-    let cells: [(&str, &str, usize, usize); 10] = [
+    let cells: [(&str, &str, usize, usize); 13] = [
         ("method call", "fn f(x: &T) { x.expose_str(); }", 1, 0),
         (
             "path call",
@@ -372,11 +477,47 @@ fn w6_sweep_every_borrow_form_is_counted_or_refused() {
             0,
             0,
         ),
+        ("raw method call", "fn f(x: &T) { x.r#expose_str(); }", 1, 0),
+        (
+            "raw value form",
+            "fn f(v: Vec<T>) { v.iter().map(WipedText::r#expose_str); }",
+            0,
+            1,
+        ),
+        (
+            "include inside another macro",
+            "fn f() { m!(include!(\"extra.rs\")); }",
+            0,
+            1,
+        ),
     ];
     for (label, code, sites, refusals) in cells {
         assert_eq!(scan_snippet(code), (sites, refusals), "{label}: {code}");
     }
-    // A #[path] leaving src is refused; one inside it is not.
+    // A #[path] leaving src is refused, plainly or under cfg_attr; one
+    // inside it is not.
     assert_eq!(scan_snippet("#[path = \"../../outside.rs\"] mod m;").1, 1);
+    assert_eq!(
+        scan_snippet("#[cfg_attr(unix, path = \"../../outside.rs\")] mod m;").1,
+        1
+    );
     assert_eq!(scan_snippet("#[path = \"lib.rs\"] mod m;").1, 0);
+}
+
+/// W6's keys: two impls in one file with a same-named method are two rows.
+#[test]
+fn w6_same_named_methods_of_two_impls_are_two_rows() {
+    let code = "impl A { fn text(&self) { self.0.expose_str(); } }\n\
+                impl B { fn text(&self) { self.0.expose_str(); } }\n\
+                impl Debug for A { fn fmt(&self) { self.0.expose_str(); } }";
+    let file = syn::parse_file(code).expect("the snippet parses");
+    let mut scan = Scan {
+        file: Path::new("src/lib.rs"),
+        fns: Vec::new(),
+        impls: Vec::new(),
+        sites: Sites::default(),
+    };
+    scan.visit_file(&file);
+    let keys: Vec<_> = scan.sites.by_fn.keys().cloned().collect();
+    assert_eq!(keys, ["A as Debug::fmt", "A::text", "B::text"], "{keys:?}");
 }
