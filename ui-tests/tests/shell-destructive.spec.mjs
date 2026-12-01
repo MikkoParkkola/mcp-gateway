@@ -319,6 +319,15 @@ test.describe('placement', () => {
     await page.click('#remove-probe');
     for (const size of [{ width: 820, height: 600 }, { width: 390, height: 568 }]) {
       await page.setViewportSize(size);
+      // Let the layout settle after the resize before measuring it: the 200% text's fonts, then a bounded poll
+      // until the dialog and its button row sit inside the new width, centred. A placement that never settles
+      // still fails here, at the poll's limit; one measured mid-reflow no longer does (register 1753, 2314, 2475).
+      await page.evaluate(() => document.fonts.ready.then(() => null));
+      await expect.poll(async () => {
+        const [d, b] = [await dialog(page).boundingBox(), await dialog(page).locator('.acts').boundingBox()];
+        return Math.abs(d.x + d.width / 2 - size.width / 2) <= 1 && d.x >= 0 && d.x + d.width <= size.width
+          && b.x >= 0 && b.x + b.width <= size.width;
+      }, { message: `the dialog settles inside ${size.width}px across after the resize` }).toBe(true);
       await expect.poll(async () => intersects(await dialog(page).boundingBox(), await page.locator('#remove-probe').boundingBox())).toBe(false);
       const buttons = await dialog(page).locator('.acts').boundingBox();
       expect(buttons.y >= 0 && buttons.y + buttons.height <= size.height, 'the buttons stay in view').toBe(true);

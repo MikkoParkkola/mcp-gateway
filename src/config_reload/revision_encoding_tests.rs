@@ -90,7 +90,7 @@ fn e2_capabilities_disabled_keeps_the_base_id() {
         "disabled starts as the empty loaded list"
     );
     let inputs = RawInputs {
-        gateway_yaml: b"server:\n  port: 1\n".to_vec(),
+        gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
         capabilities: part,
         ..RawInputs::default()
     };

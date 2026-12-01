@@ -5,7 +5,7 @@
 // Filters live in the page URL. Every server-supplied string goes in with
 // textContent. The shell is imported by its exact hashed name, so this page
 // registers in the same module instance the document loaded.
-import { register, segmented } from '/ui/assets/shell.509e3442f83e.js';
+import { register, segmented } from '/ui/assets/shell.0b737b2f3188.js';
 import * as listCore from '/ui/assets/activity-list.3e4eec96100d.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
@@ -185,7 +185,7 @@ async function statusTab(body, ctx) {
   // every page's first paint. Not awaited: the controls are live from here, and a
   // slow or failing module must neither hold the list back nor open a window in
   // which a click reaches state not yet set up; it only leaves the labels without (i).
-  import('/ui/assets/tooltip.fb009a93019b.js').then(({ tip }) => {
+  import('/ui/assets/tooltip.f6afaacd800f.js').then(({ tip }) => {
     outcomeTip.append(tip('activity.status.outcome'));
     blockedTip.append(tip('activity.status.blocked'));
     memberTip.append(tip('activity.status.calls-made-with-your-key'));
@@ -456,6 +456,10 @@ async function statusTab(body, ctx) {
   // when a newer refresh has started meanwhile, so a busy gateway cannot starve paging.
   // The operator scrolling the end into view reads on at once. The observer also fires when
   // a draw moves the end into view; that is no scroll, so a wait already set stands.
+  // A wait ends when the end leaves view while it stands (register 2478): the end's next
+  // coming into view is new. A new wait drains the observer's queued reports, so an exit from
+  // before it cannot end it; re-arming the same wait drains nothing. Ceiling: a scroll and a
+  // draw inside one observer delivery cannot be told apart, and either outcome is accepted.
   let waitedOn = null;
   function readOn(scrolled = false) {
     const prior = waitedOn;
@@ -468,6 +472,7 @@ async function statusTab(body, ctx) {
     if (box.bottom < 0 || box.top > innerHeight) return;
     const live = out?.kind === 'live' ? out.handle : null;
     if (live && (prior ? prior === live : !scrolled)) {
+      if (prior !== live) endSeen.takeRecords();
       waitedOn = live;
       return;
     }
@@ -498,8 +503,9 @@ async function statusTab(body, ctx) {
     }, 300);
   });
 
-  // Scrolling the list end into view reads on.
+  // Scrolling the list end into view reads on; the end leaving view ends a standing wait.
   const endSeen = new IntersectionObserver((changes) => {
+    if (changes.some((c) => !c.isIntersecting)) waitedOn = null;
     if (changes.some((c) => c.isIntersecting)) readOn(true);
   });
   endSeen.observe(sentinel);

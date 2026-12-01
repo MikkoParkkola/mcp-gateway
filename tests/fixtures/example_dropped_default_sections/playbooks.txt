@@ -1,0 +1,4 @@
+playbooks:
+  enabled: false
+  directories:
+  - playbooks

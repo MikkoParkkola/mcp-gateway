@@ -23,9 +23,9 @@ const REGISTRY: &str =
 fn home() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("home");
     let config = dir.path().join("gateway.yaml");
-    std::fs::write(&config, CONFIG).expect("config");
+    mcp_gateway::gateway::test_helpers::write_owner_only(&config, CONFIG).expect("config");
     let registry = dir.path().join("skills.json");
-    std::fs::write(&registry, REGISTRY).expect("registry");
+    mcp_gateway::gateway::test_helpers::write_owner_only(&registry, REGISTRY).expect("registry");
     (dir, config, registry)
 }
 
@@ -46,7 +46,7 @@ fn within_limit(mut command: Command, stdin: Stdio) -> Output {
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn() // spawn-check: waits for exit: within_limit polls the child to its exit and kills it at the deadline
         .expect("spawn");
     let held = child.stdin.take();
     // Read both pipes while the child runs, so a full pipe cannot stall it until the deadline.
@@ -108,16 +108,18 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// T2a: off a terminal, without --yes, each deleting or picking command stops at once with exit 2 and the house
-/// two-line error (`error: <message>`, then the remedy) that says stdin is not a terminal and names --yes; nothing
-/// it would change has changed.
+/// T2a: off a terminal, without --yes, each deleting or picking command stops at once with exit 2 and exactly the
+/// house two-line error (`error: <message>`, then the remedy), byte for byte: its own question, "stdin is not a
+/// terminal" and the --yes remedy; nothing it would change has changed.
 #[test]
 fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
     let (dir, config, registry) = home();
     let out_file = dir.path().join("wizard.yaml");
-    let cases: [(&str, Vec<String>); 3] = [
+    // Each command's own question, as its handler asks it (add_remove.rs, skills.rs, entry.rs).
+    let cases: [(&str, &str, Vec<String>); 3] = [
         (
             "remove",
+            "Remove backend 'a'?",
             vec![
                 "--config".into(),
                 config.display().to_string(),
@@ -127,6 +129,7 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
         ),
         (
             "skills remove",
+            "Remove skill 's'?",
             vec![
                 "skills".into(),
                 "remove".into(),
@@ -137,6 +140,7 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
         ),
         (
             "setup wizard",
+            "Which discovered servers should be imported?",
             vec![
                 "setup".into(),
                 "wizard".into(),
@@ -145,7 +149,7 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
             ],
         ),
     ];
-    for (label, args) in cases {
+    for (label, question, args) in cases {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = piped_open(gateway(dir.path(), &args));
         let stderr = text(&out.stderr);
@@ -154,16 +158,16 @@ fn t2a_off_a_terminal_without_yes_exits_two_and_names_yes() {
             Some(2),
             "{label}: exit; stderr:\n{stderr}"
         );
-        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
-        assert_eq!(lines.len(), 2, "{label}: two lines; stderr:\n{stderr}");
-        assert!(
-            lines[0].starts_with("error: ") && lines[0].contains("not a terminal"),
-            "{label}: the error line; {stderr}"
+        // Byte for byte: `fail(CliExit::Usage, message, remedy)`'s two lines, each ending in a newline.
+        assert_eq!(
+            stderr,
+            format!(
+                "error: this command asks \"{question}\" and stdin is not a terminal\nPass --yes to proceed.\n"
+            ),
+            "{label}: stderr"
         );
-        assert!(
-            lines[1].contains("--yes"),
-            "{label}: the remedy names --yes; {stderr}"
-        );
+        // Nothing on stdout: the question is not printed when nobody can answer it.
+        assert_eq!(text(&out.stdout), "", "{label}: stdout");
         assert_eq!(
             std::fs::read_to_string(&config).expect("config"),
             CONFIG,
@@ -274,7 +278,7 @@ const CAPABILITY: &str = concat!(
     "/capabilities/automation/agent_search.yaml"
 );
 
-/// A one-operation OpenAPI document `import apply` turns into drafts.
+/// A one-operation `OpenAPI` document `import apply` turns into drafts.
 const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getX","responses":{"200":{"description":"ok"}}}}}}"#;
 
 /// T3g, the other legs: `validate --fix` and `import apply --force` already state consent, so piped they run as
@@ -461,7 +465,10 @@ mod stream_reader {
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
         assert!(
-            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256),
             "the kept bytes are the stream's first KEPT_BYTES, in order"
         );
     }
@@ -504,7 +511,10 @@ mod stream_reader {
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
         assert!(
-            bytes.iter().enumerate().all(|(i, &b)| b == i as u8),
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256),
             "the kept bytes are the writer's first KEPT_BYTES, in order"
         );
     }
@@ -540,7 +550,12 @@ mod stream_reader {
             .wait(Instant::now() + Duration::from_secs(60))
             .expect("exactly the cap is not over it");
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
-        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
+        assert!(
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256)
+        );
     }
 
     /// S8: a read that crosses the cap is cut inside the read: the wait reports the cap with exactly `KEPT_BYTES`.
@@ -560,7 +575,12 @@ mod stream_reader {
             format!("the stream carried more than {} bytes", stream::KEPT_BYTES)
         );
         assert_eq!(bytes.len(), stream::KEPT_BYTES);
-        assert!(bytes.iter().enumerate().all(|(i, &b)| b == i as u8));
+        assert!(
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| usize::from(b) == i % 256)
+        );
     }
 }
 

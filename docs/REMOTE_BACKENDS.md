@@ -168,7 +168,6 @@ backends:
   my_google:
     url: "https://mcp.googleapis.com/mcp"
     oauth:
-      enabled: true
       scopes:
         - "https://www.googleapis.com/auth/drive.readonly"
       client_id: "env:GOOGLE_CLIENT_ID"
@@ -276,14 +275,12 @@ task that survives MCP-client request cancellation — the token persists to
 times out. The second call from the client then proceeds with the cached
 token.
 
-For first-call success, add the backend to `meta_mcp.warm_start` so the
-OAuth handshake runs at gateway boot (not inside a request future):
-
-```yaml
-meta_mcp:
-  warm_start:
-    - my_oauth_backend
-```
+To sign in before any client needs the backend, open it on the dashboard's
+Servers screen and sign in from its Actions tab. A warm start never begins an OAuth login, since
+nobody is at the browser to finish it: for a backend that needs one, it
+refreshes a refreshable grant if it can, and otherwise logs one line naming
+the backend and how to sign in. The next tool call from an MCP client also
+starts the login.
 
 Listing names in `warm_start` narrows warm start to those backends: every other
 backend's tools are not listed at boot. Until such a backend has been listed, a
