@@ -8,7 +8,8 @@
 //! and, through `#[path]`, by the binary's tests and the integration tests, so
 //! nothing here names a `crate::` item.
 
-/// A cfg predicate's value with `test` false and every other atom unknown.
+/// A cfg predicate's value, three-valued: [`eval`] reads `test` as false and
+/// [`eval_with`] as given; every other atom is unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cfg {
     True,
@@ -21,15 +22,22 @@ pub(crate) enum Cfg {
 /// Operands that do not parse leave the predicate unknown: read as an empty
 /// `any()` they would make it false, and the item test-only.
 pub(crate) fn eval(meta: &syn::Meta) -> Cfg {
+    eval_with(meta, Cfg::False)
+}
+
+/// [`eval`] with the `test` atom read as `test`. `Cfg::True` is a partial
+/// reading of a test build: only `test` is known, every other atom (a target,
+/// a feature) stays unknown. `Cfg::False` is [`eval`] itself.
+pub(crate) fn eval_with(meta: &syn::Meta, test: Cfg) -> Cfg {
     match meta {
-        syn::Meta::Path(path) if path.is_ident("test") => Cfg::False,
+        syn::Meta::Path(path) if path.is_ident("test") => test,
         syn::Meta::List(list) => {
             let Ok(args) = list.parse_args_with(
                 syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
             ) else {
                 return Cfg::Unknown;
             };
-            let values: Vec<Cfg> = args.iter().map(eval).collect();
+            let values: Vec<Cfg> = args.iter().map(|arg| eval_with(arg, test)).collect();
             if list.path.is_ident("not") {
                 match values.as_slice() {
                     [Cfg::True] => Cfg::False,

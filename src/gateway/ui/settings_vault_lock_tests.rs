@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use axum::extract::{Path as Named, Query, State};
 use axum::http::{Method, StatusCode};
@@ -38,7 +38,7 @@ fn hold(lock: &Path) -> crate::fs_lock::ExclusiveFileLock {
     crate::config_persistence::lock::lock_file_blocking(
         lock,
         "a row holding a vault lock",
-        Instant::now() + Duration::from_secs(30),
+        Instant::now() + crate::test_wait::HANG_BOUND,
     )
     .unwrap_or_else(|_| panic!("could not take {}", lock.display()))
 }
@@ -175,14 +175,15 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
     assert_eq!(body["error"], RETRY_LATER, "{ROW} own lock held: {body}");
 }
 
-/// A keychain delete on a files config can reach the host's keychain, so it
-/// keeps the shared lock: no lock file appears in the row's directory, and the
-/// answer is the one only the vault can give (the entry is not in its index),
-/// so the delete did not return before the vault. Where the keychain delete is
-/// refused up front, it is refused before any vault lock.
+/// A keychain delete on a files config never takes the row's own lock. A test
+/// build has no keychain client on any target (`os_secret_store()` is `None`):
+/// macOS and Windows refuse the delete up front, and every other target
+/// answers that there is none, before the vault. Which
+/// lock a real keychain delete takes is pinned by the opener's own rows and by
+/// the delete site's source row.
 #[tokio::test]
-async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
-    const ROW: &str = "a_keychain_delete_on_a_files_config_keeps_the_shared_lock";
+async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
+    const ROW: &str = "a_keychain_delete_on_a_files_config_takes_no_own_lock";
     let route = Route::new(BASE).await;
     let (status, body) = delete(&route, NEVER_STORED, "keychain").await;
     let own = route.dir.path().join("vault.lock");
@@ -197,20 +198,8 @@ async fn a_keychain_delete_on_a_files_config_keeps_the_shared_lock() {
             "{ROW}: {body}"
         );
     } else {
-        // A file left by another row would pass the lock-file check alone.
-        assert_eq!(
-            status,
-            StatusCode::NOT_FOUND,
-            "{ROW} through the vault: {body}"
-        );
-        assert_eq!(
-            body["error"], "not_listed",
-            "{ROW} through the vault: {body}"
-        );
-        assert!(
-            home_lock().exists(),
-            "{ROW} the shared lock was taken: {body}"
-        );
+        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+        assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
     }
 }
 
@@ -296,6 +285,43 @@ fn ui_vaults_outside_tests_take_the_per_user_lock() {
     );
     assert_eq!(own_any, ["secret_slots.rs"], "{ROW}: own-lock opens");
     assert_eq!(calls, 3, "{ROW}: call sites of the opener");
+}
+
+/// The delete locks for the store its request names: inside the delete
+/// handler, the one opener call passes the request's store as its target. No
+/// route row can see that argument once a test build has no keychain client.
+#[test]
+fn the_delete_site_locks_for_the_requests_store() {
+    const ROW: &str = "the_delete_site_locks_for_the_requests_store";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/settings_unused.rs");
+    let text = std::fs::read_to_string(path).expect("settings_unused.rs");
+    let code = crate::test_source_text::sanitize(&text);
+    let body = block_after(&code, "fn delete_unused_entry(")
+        .unwrap_or_else(|| panic!("{ROW}: no delete handler"));
+    let calls: Vec<String> = body
+        .match_indices("ui_vault(")
+        .map(|(at, _)| {
+            let rest = &body[at..];
+            let mut depth = 0_i32;
+            let end = rest
+                .char_indices()
+                .find_map(|(i, c)| {
+                    depth += match c {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    (c == ')' && depth == 0).then_some(i + 1)
+                })
+                .unwrap_or(rest.len());
+            rest[..end].split_whitespace().collect()
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        ["ui_vault(config_dir(&worker.config_path),configured,target_store)"],
+        "{ROW}: the delete handler's opener call"
+    );
 }
 
 /// The value of each string literal in `src`, comments skipped: plain strings
