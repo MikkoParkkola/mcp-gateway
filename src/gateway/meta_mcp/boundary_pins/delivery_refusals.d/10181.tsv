@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/config_reload/replace.rs	replace_locked	refuse_pending_named	1	no-record	config write: a config naming a secret entry whose delete has not ended is refused before any intent or byte
