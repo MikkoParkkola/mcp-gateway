@@ -642,3 +642,27 @@ fn a_part_tag_neither_makes_nor_unmakes_test_only_code() {
         .collect();
     assert_eq!(tags, [true, true, false, false, false, false]);
 }
+
+/// `eval_with(.., Cfg::True)` answers for a test build: `not(test)` is off
+/// there, and `any(not(test), test)` stays on; with `Cfg::False` it agrees
+/// with `eval`.
+#[test]
+fn eval_with_reads_the_test_atom_as_given() {
+    use crate::test_source_text::{Cfg, eval, eval_with};
+    let meta = |text: &str| syn::parse_str::<syn::Meta>(text).expect("a cfg predicate");
+    for (text, in_tests) in [
+        ("not(test)", Cfg::False),
+        ("any(not(test), test)", Cfg::True),
+    ] {
+        assert_eq!(
+            eval_with(&meta(text), Cfg::True),
+            in_tests,
+            "{text} in a test build"
+        );
+        assert_eq!(
+            eval_with(&meta(text), Cfg::False),
+            eval(&meta(text)),
+            "{text} outside"
+        );
+    }
+}
