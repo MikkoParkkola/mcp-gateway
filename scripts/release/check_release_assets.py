@@ -10,10 +10,11 @@ verify-blob` (sign-release-assets.sh); this checks that nothing is missing and
 that each SBOM describes this crate, so a release cannot go out with a binary
 that has no signature or an SBOM of some other build.
 
-    python3 scripts/release/check_release_assets.py DIR --version V NAME...
+    python3 scripts/release/check_release_assets.py DIR --version V --doc DOC [--doc DOC ...] NAME...
     python3 scripts/release/check_release_assets.py DIR --version V --sbom-only NAME...
 
-NAME is each expected binary asset name (mcp-gateway-linux-x86_64, ...).
+NAME is each expected binary asset name (mcp-gateway-linux-x86_64, ...); DOC each
+document asset (the man page, mcp-gateway.1), required on every full check.
 Exit 0 when complete, 1 with one line per problem otherwise.
 """
 

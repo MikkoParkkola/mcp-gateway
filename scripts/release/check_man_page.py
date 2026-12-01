@@ -19,6 +19,7 @@ from pathlib import Path
 
 
 def help_commands(text: str) -> list[str]:
+    """The names under `Commands:`: clap indents each name two spaces and a wrapped description deeper."""
     lines = text.splitlines()
     if "Commands:" not in lines:
         return []
@@ -26,14 +27,22 @@ def help_commands(text: str) -> list[str]:
     for line in lines[lines.index("Commands:") + 1 :]:
         if not line.strip():
             break
-        out.append(line.split()[0])
+        match = re.match(r"  (\S+)", line)
+        if match:
+            out.append(match.group(1))
     return out
 
 
 def page_commands(text: str) -> list[str]:
+    """The entries of the page's SUBCOMMANDS section, up to the next section heading."""
     lines = text.splitlines()
+    if ".SH SUBCOMMANDS" not in lines:
+        return []
+    start = lines.index(".SH SUBCOMMANDS") + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith(".SH ")), len(lines))
+    section = lines[start:end]
     out = []
-    for first, second in zip(lines, lines[1:]):
+    for first, second in zip(section, section[1:]):
         if first == ".TP":
             entry = second.replace("\\-", "-")
             match = re.fullmatch(r"mcp-gateway-(.+)\(1\)", entry)
@@ -78,9 +87,13 @@ def problems(page_path: Path, binary: str) -> list[str]:
     code, version_text, error = run(binary, "--version")
     if code is None:
         return found + [error]
+    if code != 0:
+        return found + [f"{binary}: --version exited {code}"]
     match = re.match(r"\S+ (\S+)", version_text.strip())
     binary_version = match.group(1) if match else None
-    if page_version(page) != binary_version:
+    if binary_version is None:
+        found.append(f"{binary}: --version printed no version")
+    elif page_version(page) != binary_version:
         found.append(f"the page names version {page_version(page)}, the binary {binary_version}")
     return found
 

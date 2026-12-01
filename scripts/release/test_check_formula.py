@@ -73,6 +73,35 @@ class FormulaCheck(unittest.TestCase):
     def test_the_right_sha256_in_another_resource(self):
         self.assert_refused(formula(man_sha=OTHER_SHA, other_sha=PAGE_SHA), 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
 
+    def test_a_commented_url_does_not_mask_the_live_one(self):
+        text = formula(man_url=OLD_URL).replace(f'    url "{OLD_URL}"', f'    # url "{URL}"\n    url "{OLD_URL}"')
+        self.assert_refused(text, f'resource "man-page": url is not {URL}')
+
+    def test_a_commented_sha256_does_not_mask_the_live_one(self):
+        text = formula(man_sha=OTHER_SHA).replace(f'    sha256 "{OTHER_SHA}"\n  end\n  resource "other"',
+                                                  f'    # sha256 "{PAGE_SHA}"\n    sha256 "{OTHER_SHA}"\n  end\n  resource "other"', 1)
+        self.assert_refused(text, 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
+
+    def test_a_commented_install_line_is_no_install(self):
+        text = formula().replace('    resource("man-page").stage', '    # resource("man-page").stage')
+        self.assert_refused(text, 'no resource("man-page").stage { man1.install "mcp-gateway.1" }')
+
+    def test_an_install_line_outside_def_install_is_no_install(self):
+        line = '    resource("man-page").stage { man1.install "mcp-gateway.1" }\n'
+        text = formula(with_install=False).replace("end\nend\n", f"end\n  def unused\n{line}  end\nend\n")
+        self.assert_refused(text, 'no resource("man-page").stage { man1.install "mcp-gateway.1" }')
+
+    def test_a_binary_mode_sums_line_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "mcp-gateway.rb").write_text(formula())
+            (root / "SHA256SUMS.txt").write_text(f"{PAGE_SHA} *mcp-gateway.1\n")
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), str(root / "mcp-gateway.rb"), VERSION, REPO, str(root / "SHA256SUMS.txt")],
+                capture_output=True, text=True,
+            )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

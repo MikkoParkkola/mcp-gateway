@@ -12,11 +12,22 @@ sha256 is exactly mcp-gateway.1's line in SHA256SUMS.txt, and must install it wi
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import sys
 from pathlib import Path
 
 INSTALL = 'resource("man-page").stage { man1.install "mcp-gateway.1" }'
+
+# SHA256SUMS.txt is read by the asset gate's own parser, so the two gates resolve one hash per name the same way.
+_spec = importlib.util.spec_from_file_location("check_release_assets", Path(__file__).with_name("check_release_assets.py"))
+_assets = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_assets)
+
+
+def live(text: str) -> str:
+    """The formula without its full-line Ruby comments: a quoted line in a comment declares nothing."""
+    return "".join(line + "\n" for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
 def resource_block(text: str, name: str) -> str | None:
@@ -24,21 +35,35 @@ def resource_block(text: str, name: str) -> str | None:
     return match.group(1) if match else None
 
 
-def problems(formula: str, version: str, repo: str, sums: str) -> list[str]:
+def install_body(text: str) -> list[str]:
+    """The lines of `def install`, up to the `end` at its own indentation."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() == "def install":
+            indent = line[: len(line) - len(line.lstrip())]
+            body = []
+            for inner in lines[i + 1 :]:
+                if inner == indent + "end":
+                    return body
+                body.append(inner.strip())
+    return []
+
+
+def problems(formula: str, version: str, repo: str, page_sha: str | None) -> list[str]:
     found = []
+    formula = live(formula)
     url = f"https://github.com/{repo}/releases/download/v{version}/mcp-gateway.1"
-    page_sha = next((p[0] for p in (l.split() for l in sums.splitlines()) if len(p) == 2 and p[1] == "mcp-gateway.1"), None)
     block = resource_block(formula, "man-page")
     if block is None:
         found.append('no resource "man-page"')
     else:
-        got_url = re.search(r'url "([^"]*)"', block)
-        got_sha = re.search(r'sha256 "([^"]*)"', block)
-        if not got_url or got_url.group(1) != url:
+        urls = re.findall(r'url "([^"]*)"', block)
+        shas = re.findall(r'sha256 "([^"]*)"', block)
+        if urls != [url]:
             found.append(f'resource "man-page": url is not {url}')
-        if not got_sha or page_sha is None or got_sha.group(1) != page_sha:
+        if page_sha is None or shas != [page_sha]:
             found.append("resource \"man-page\": sha256 is not mcp-gateway.1's line in SHA256SUMS.txt")
-    if INSTALL not in formula:
+    if INSTALL not in install_body(formula):
         found.append(f"no {INSTALL}")
     return found
 
@@ -48,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) != 4:
         print("usage: check_formula.py FORMULA VERSION REPO SHA256SUMS", file=sys.stderr)
         return 2
-    found = problems(Path(args[0]).read_text(encoding="utf-8"), args[1], args[2], Path(args[3]).read_text(encoding="utf-8"))
+    page_sha = _assets.sums_by_name(Path(args[3])).get("mcp-gateway.1")
+    found = problems(Path(args[0]).read_text(encoding="utf-8"), args[1], args[2], page_sha)
     for line in found:
         print(line)
     if not found:
