@@ -563,3 +563,142 @@ async fn delete_without_reload_answers_409() {
     );
     assert_eq!(route.text(), before, "{ROW}: gateway.yaml unchanged");
 }
+
+/// A raw files-store mark on `name`, as a delete writes one (`at` 1 ms).
+#[cfg(unix)]
+fn plant_files_mark(route: &Route, name: &str) {
+    use std::io::Write as _;
+    let mut index = std::fs::OpenOptions::new()
+        .append(true)
+        .open(route.dir.path().join("secrets-index.jsonl"))
+        .expect("the index");
+    writeln!(
+        index,
+        r#"{{"name":"{name}","store":"files","op":"deleting","at":1}}"#
+    )
+    .expect("the mark");
+}
+
+/// `name`'s in-flight lock, held on another thread until the sender drops.
+#[cfg(unix)]
+fn hold_inflight(route: &Route, name: &str) -> std::sync::mpsc::Sender<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let lock = crate::secret_store::inflight_lock_path(route.dir.path(), name).expect("a lock");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(lock.parent().expect("a lock folder"))
+        .expect("the lock folder");
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _guard = crate::config_persistence::lock::lock_file_blocking(
+            &lock,
+            "the in-flight lock",
+            std::time::Instant::now() + Duration::from_secs(10),
+        )
+        .expect("the row holds the lock");
+        held.send(()).expect("held");
+        let _ = released.recv_timeout(Duration::from_secs(10));
+    });
+    is_held
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the lock was not taken");
+    release
+}
+
+/// The listed entry named `name`, or a panic naming the row.
+#[cfg(unix)]
+fn entry<'a>(row: &str, body: &'a Value, name: &str) -> &'a Value {
+    body["entries"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["name"] == name))
+        .unwrap_or_else(|| panic!("{row}: {name} is not listed: {body}"))
+}
+
+/// The mark's `at` (1 ms) as the listing writes it.
+#[cfg(unix)]
+fn one_ms() -> String {
+    chrono::DateTime::from_timestamp_millis(1)
+        .expect("1 ms")
+        .to_rfc3339()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn p1_a_pending_entry_is_listed_with_its_age() {
+    const ROW: &str = "P1 a_pending_entry_is_listed_with_its_age";
+    let (route, name) = unnamed_entry(ROW, "p1-pending-value").await;
+    plant_files_mark(&route, &name);
+    let release = hold_inflight(&route, &name);
+    let body = listed(ROW, &route).await;
+    drop(release);
+    let pending = entry(ROW, &body, &name);
+    assert_eq!(pending["pending"], true, "{ROW}: {pending}");
+    assert_eq!(pending["pending_since"], one_ms(), "{ROW}: {pending}");
+    assert!(
+        pending.get("pending_error").is_none(),
+        "{ROW}: a held lock has no error: {pending}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn p1b_an_entry_with_no_mark_has_no_pending_keys() {
+    const ROW: &str = "P1 an_entry_with_no_mark_has_no_pending_keys";
+    let (route, name) = unnamed_entry(ROW, "p1b-value").await;
+    let body = listed(ROW, &route).await;
+    let plain = entry(ROW, &body, &name);
+    for key in ["pending", "pending_since", "pending_error"] {
+        assert!(
+            plain.get(key).is_none(),
+            "{ROW}: {key} on an unmarked entry: {plain}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn p2_the_pending_row_carries_the_probes_error_class() {
+    const ROW: &str = "P2 the_pending_row_carries_the_probes_error_class";
+    let (route, name) = unnamed_entry(ROW, "p2-pending-value").await;
+    plant_files_mark(&route, &name);
+    // The secrets folder becomes a file: the probe's exists errors (not "gone").
+    let secrets = route.dir.path().join("secrets");
+    std::fs::rename(&secrets, route.dir.path().join("secrets-moved")).expect("move");
+    std::fs::write(&secrets, b"").expect("a file in its place");
+    let body = listed(ROW, &route).await;
+    let pending = entry(ROW, &body, &name);
+    assert_eq!(pending["pending"], true, "{ROW}: {pending}");
+    assert!(
+        pending["pending_error"]
+            .as_str()
+            .is_some_and(|class| !class.is_empty()),
+        "{ROW}: no pending_error: {pending}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn p3_a_pending_entry_whose_file_is_gone_is_listed() {
+    const ROW: &str = "P3 a_pending_entry_whose_file_is_gone_is_listed";
+    let (route, name) = unnamed_entry(ROW, "p3-pending-value").await;
+    plant_files_mark(&route, &name);
+    std::fs::remove_file(secret_file(&route, &name)).expect("the file goes");
+    // The settle's folder sync fails, so the probe keeps the mark.
+    crate::events::sync_fault::arm(&route.dir.path().join("secrets"), 1);
+    let body = listed(ROW, &route).await;
+    let pending = entry(ROW, &body, &name);
+    assert_eq!(pending["pending"], true, "{ROW}: {pending}");
+    assert_eq!(pending["pending_since"], one_ms(), "{ROW}: {pending}");
+    assert!(
+        pending["pending_error"]
+            .as_str()
+            .is_some_and(|class| class.contains("sync")),
+        "{ROW}: the settle's class: {pending}"
+    );
+    // An entry with no mark whose file is gone is not listed.
+    let (gone_route, gone) = unnamed_entry(ROW, "p3-gone-value").await;
+    std::fs::remove_file(secret_file(&gone_route, &gone)).expect("the file goes");
+    not_listed(ROW, &listed(ROW, &gone_route).await, &gone);
+}

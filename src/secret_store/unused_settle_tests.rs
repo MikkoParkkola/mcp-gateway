@@ -181,3 +181,41 @@ fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
         );
     }
 }
+
+#[test]
+fn p3_a_pending_entry_whose_file_is_gone_is_listed_without_asking_exists() {
+    const ROW: &str = "P3 (library) a_pending_entry_whose_file_is_gone_is_listed";
+    let (rig, _) = marked_rig();
+    rig.store.delete(&rig.name).expect("the late delete lands");
+    rig.store
+        .set_settle(StoreError::Failed("injected settle failure".to_owned()));
+    rig.store.clear();
+    let listed = crate::secret_store::unused_entries(
+        &rig.vault,
+        &[&rig.store as &dyn SecretStore],
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("the listing");
+    let entry = listed
+        .iter()
+        .find(|entry| entry.name == rig.name)
+        .unwrap_or_else(|| panic!("{ROW}: the pending entry is not listed: {listed:?}"));
+    assert_eq!(
+        entry.pending,
+        Some(crate::secret_store::PendingState {
+            since_ms: 1,
+            error: Some("injected settle failure".to_owned()),
+        }),
+        "{ROW}: its pending state"
+    );
+    let asked = rig
+        .store
+        .calls()
+        .iter()
+        .filter(|call| **call == format!("exists {}", rig.name))
+        .count();
+    assert_eq!(
+        asked, 1,
+        "{ROW}: exists asked other than once (the probe's)"
+    );
+}

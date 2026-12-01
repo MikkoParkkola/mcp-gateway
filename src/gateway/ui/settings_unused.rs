@@ -145,20 +145,33 @@ fn read_unused(ctx: &ReloadContext) -> Result<Listing, &'static str> {
     Ok(listing(&vault, &stores, &sources))
 }
 
-/// `entries` of name, store kind, and RFC 3339 `written_at` (`null` at 0 ms).
-/// `errors` of store kind and why. No secret value.
+/// `entries` of name, store kind, and RFC 3339 `written_at` (`null` at 0 ms);
+/// a pending entry adds `pending`, `pending_since` and, when the probe had an
+/// error, `pending_error`. `errors` of store kind and why. No secret value.
 fn list_body(listed: &Listing) -> Value {
     json!({
-        "entries": listed.entries.iter().map(|entry| json!({
-            "name": entry.name,
-            "store": entry.store.as_str(),
-            "written_at": written_at(entry.created_at_ms),
-        })).collect::<Vec<_>>(),
+        "entries": listed.entries.iter().map(entry_body).collect::<Vec<_>>(),
         "errors": listed.errors.iter().map(|(kind, why)| json!({
             "store": kind.as_str(),
             "why": why,
         })).collect::<Vec<_>>(),
     })
+}
+
+fn entry_body(entry: &crate::secret_store::UnusedEntry) -> Value {
+    let mut body = json!({
+        "name": entry.name,
+        "store": entry.store.as_str(),
+        "written_at": written_at(entry.created_at_ms),
+    });
+    if let Some(pending) = &entry.pending {
+        body["pending"] = json!(true);
+        body["pending_since"] = json!(written_at(pending.since_ms));
+        if let Some(error) = &pending.error {
+            body["pending_error"] = json!(error);
+        }
+    }
+    body
 }
 
 /// RFC 3339 from `created_at_ms`, or `None` (JSON null) when the index stored 0.

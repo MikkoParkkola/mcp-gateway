@@ -25,8 +25,8 @@ pub(crate) use files::FilesStore;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{
-    LOCK_WAIT, MarkStores, NewSecret, SaveError, UnusedEntry, Vault, WriterCheck, save_secrets,
-    unused_entries, unused_entries_until, writer_check,
+    LOCK_WAIT, MarkStores, NewSecret, PendingState, SaveError, UnusedEntry, Vault, WriterCheck,
+    save_secrets, unused_entries, unused_entries_until, writer_check,
 };
 // Test seam only: the config writer's rows hold or break a name's in-flight lock.
 #[cfg(test)]

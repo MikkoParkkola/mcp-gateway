@@ -338,6 +338,18 @@ pub(crate) struct UnusedEntry {
     /// When the save that created it indexed it; 0 for a clock set before
     /// the epoch. Never a sort key: the listing keeps index order.
     pub(crate) created_at_ms: u64,
+    /// Set when a delete's mark on this entry is still pending: listed then
+    /// whether or not the store still answers for it.
+    pub(crate) pending: Option<PendingState>,
+}
+
+/// A pending entry's mark, as the listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingState {
+    /// The mark's `at`; 0 for a clock set before the epoch.
+    pub(crate) since_ms: u64,
+    /// The class of the probe's error, when it could not settle the mark.
+    pub(crate) error: Option<String>,
 }
 
 /// Entries in the index that still exist in their store and that no config
@@ -390,6 +402,7 @@ pub(crate) fn unused_entries_until(
                 name: live.name,
                 store: store.kind(),
                 created_at_ms: live.created_at_ms,
+                pending: None,
             });
         }
     }
