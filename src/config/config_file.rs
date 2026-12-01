@@ -91,6 +91,12 @@ impl ConfigFile {
     pub(crate) fn into_text(self) -> WipedText {
         self.text
     }
+
+    /// A second owner of the text, for the config revision: a clone wiped on
+    /// its own drop, never a plain copy.
+    pub(super) fn text_bytes(&self) -> crate::wiped_bytes::WipedBytes {
+        self.text.clone().into_bytes()
+    }
 }
 
 impl super::Config {

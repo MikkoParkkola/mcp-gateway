@@ -113,7 +113,11 @@ impl Corpus {
         let Some(suffix) = suffix_of(name) else {
             return Err("the entry name has no generated suffix".to_owned());
         };
-        if self.texts.iter().any(|text| text.expose_str().contains(suffix)) {
+        if self
+            .texts
+            .iter()
+            .any(|text| text.expose_str().contains(suffix))
+        {
             return Ok(Naming::Named);
         }
         let path = self.entries_dir.join(name);
@@ -140,8 +144,8 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     absorb(&mut hasher, 1, root);
     absorb(&mut hasher, 2, config.expose_str().as_bytes());
     texts.push(ascii_lower(config.expose_str().as_bytes()));
-    let parsed = crate::yaml::from_str::<Value>(config.expose_str())
-        .map_err(|_| CONFIG_PARSE.to_owned())?;
+    let parsed =
+        crate::yaml::from_str::<Value>(config.expose_str()).map_err(|_| CONFIG_PARSE.to_owned())?;
     take_strings(parsed, &mut scalars);
     for path in &sources.env_files {
         let bytes = read_regular(path, "an env file could not be read")?;
@@ -283,7 +287,11 @@ fn absorb(hasher: &mut Sha256, tag: u8, bytes: &[u8]) {
 }
 /// `bytes` with ASCII letters lower-cased, so a suffix matches in any case.
 fn ascii_lower(bytes: &[u8]) -> WipedText {
-    owned_exactly(bytes.iter().map(|byte| char::from(byte.to_ascii_lowercase())))
+    owned_exactly(
+        bytes
+            .iter()
+            .map(|byte| char::from(byte.to_ascii_lowercase())),
+    )
 }
 /// `text` lower-cased, char by char (a suffix is ASCII, so the final-sigma
 /// rule `str::to_lowercase` adds cannot change a match).

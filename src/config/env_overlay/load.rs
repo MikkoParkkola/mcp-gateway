@@ -18,6 +18,8 @@ impl EnvOverlay {
         for path in paths {
             overlay.apply_file_tolerant(path);
         }
+        // No load follows to read the bytes, so none are kept.
+        overlay.drop_source_texts();
         overlay
     }
 
@@ -74,9 +76,12 @@ impl EnvOverlay {
                 entry.map_err(|e| Self::describe(path, &e, Some(text.expose_str())))?;
             self.insert(key, value);
         }
-        // A holder keeps its own plain copy until it holds the owner itself.
-        self.sources
-            .push((path.to_path_buf(), text.expose_str().to_owned()));
+        // The owner itself moves in, with its keyed digest; nothing is copied.
+        self.sources.push(super::EnvSource {
+            path: path.to_path_buf(),
+            digest: super::keyed_digest(text.expose_str().as_bytes()),
+            text: Some(text),
+        });
         // Debug: a failed reload is retried every poll and would repeat this
         // line; startup logs the resolved list once at INFO instead.
         tracing::debug!("Loaded env file: {}", path.display());
@@ -86,14 +91,14 @@ impl EnvOverlay {
     /// Where `key` is first assigned, in application order: the env file and
     /// the 1-based line, read from the bytes the overlay was parsed from.
     pub(crate) fn assignment_of(&self, key: &str) -> Option<(PathBuf, usize)> {
-        self.sources.iter().find_map(|(path, text)| {
+        self.sources.iter().find_map(|source| {
             // ponytail: one assignment per line; a quoted value spanning lines
             // that itself starts `KEY=` would be named instead of its owner.
-            text.lines().enumerate().find_map(|(n, line)| {
+            source.text().lines().enumerate().find_map(|(n, line)| {
                 let line = line.trim_start();
                 let line = line.strip_prefix("export ").map_or(line, str::trim_start);
                 let (name, _) = line.split_once('=')?;
-                (name.trim() == key).then(|| (path.clone(), n + 1))
+                (name.trim() == key).then(|| (source.path.clone(), n + 1))
             })
         })
     }
@@ -104,14 +109,17 @@ impl EnvOverlay {
     /// Scans the buffers the parser consumed, never the paths again.
     #[must_use]
     pub(crate) fn substitution_naming_owned_key(&self) -> Option<(PathBuf, String)> {
-        self.sources.iter().find_map(|(path, text)| {
-            substitution_naming_defined_key(text, &self.owned).map(|key| (path.clone(), key))
+        self.sources.iter().find_map(|source| {
+            substitution_naming_defined_key(source.text(), &self.owned)
+                .map(|key| (source.path.clone(), key))
         })
     }
 
     fn insert(&mut self, key: String, value: String) {
         self.owned.insert(key.clone());
-        self.vars.insert(key, value);
+        // Wrapped at once: the parsed value's own buffer becomes the owner.
+        self.vars
+            .insert(key, crate::wiped_bytes::WipedText::from(value));
     }
 
     /// File, line and category — never the line's content.
@@ -143,3 +151,8 @@ impl EnvOverlay {
         }
     }
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "digest_tests.rs"]
+mod digest_tests;

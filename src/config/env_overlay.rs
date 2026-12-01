@@ -79,18 +79,21 @@ impl HomeResolver for SystemHome {
 /// process environment, without touching the process environment.
 #[derive(Clone, Default)]
 pub struct EnvOverlay {
-    /// Assignments made by this overlay's own env files.
-    vars: HashMap<String, String>,
+    /// Assignments made by this overlay's own env files, each value an owner
+    /// zeroed when the overlay drops.
+    vars: HashMap<String, crate::wiped_bytes::WipedText>,
     /// Keys this overlay's files assign. Distinct from `vars`' key set only in
     /// intent, but the intent is what the restart notice is decided from.
     owned: BTreeSet<String>,
-    /// The exact bytes each file was parsed from, in application order.
+    /// Each file the overlay parsed, in application order: a keyed digest of
+    /// its bytes, and the bytes themselves only until the load that built the
+    /// overlay is done with them ([`Self::drop_source_texts`]).
     ///
-    /// Kept so the substitution scan and the parser cannot disagree. Reopening
-    /// a path re-reads whatever is there at that moment, and a reload is
-    /// triggered by a poll of exactly these paths, so a rewrite between the
-    /// two reads is the expected interleaving rather than an exotic one.
-    sources: Vec<(PathBuf, String)>,
+    /// The in-load readers (the substitution scan, the line lookup, the
+    /// revision's copy) read these bytes, never the paths again: a reload is
+    /// triggered by a poll of exactly these paths, so a rewrite between two
+    /// reads is the expected interleaving rather than an exotic one.
+    sources: Vec<EnvSource>,
     /// Listed env files that did not exist. Still legal; named in any
     /// unresolved-reference error so the operator sees why a variable is unset.
     absent: Vec<PathBuf>,
@@ -113,6 +116,62 @@ pub(crate) type SecretRefsRead = (BTreeSet<String>, SecretFileDigests);
 pub(crate) fn digest(value: &str) -> [u8; 32] {
     use sha2::Digest as _;
     sha2::Sha256::digest(value.as_bytes()).into()
+}
+
+/// One env file as the overlay holds it.
+#[derive(Clone)]
+struct EnvSource {
+    path: PathBuf,
+    /// [`keyed_digest`] of the bytes parsed: all the reload poll needs.
+    digest: [u8; 32],
+    /// The bytes parsed, until the building load drops them.
+    text: Option<crate::wiped_bytes::WipedText>,
+}
+
+impl EnvSource {
+    /// The bytes' owner, for an in-load reader. Debug and test builds panic
+    /// when they are gone, so a reader moved past the drop fails loudly.
+    fn owner(&self) -> Option<&crate::wiped_bytes::WipedText> {
+        assert!(
+            self.text.is_some() || !cfg!(debug_assertions),
+            "an env file's text was read after the load dropped it"
+        );
+        self.text.as_ref()
+    }
+
+    /// [`Self::owner`]'s text, borrowed.
+    fn text(&self) -> &str {
+        self.owner()
+            .map_or("", crate::wiped_bytes::WipedText::expose_str)
+    }
+}
+
+/// HMAC-SHA-256 of `bytes` under a key this process draws at random and
+/// never stores. An env file is often short and guessable, so a plain hash
+/// would let whoever reads one out of memory check candidate contents
+/// against it; without the key the value confirms nothing.
+fn keyed_digest(bytes: &[u8]) -> [u8; 32] {
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        use rand::RngExt as _;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "HMAC key: per-process key for env-file change digests"
+        )]
+        let key: [u8; 32] = rand::rng().random();
+        key
+    });
+    keyed_digest_with(key, bytes)
+}
+
+/// [`keyed_digest`] under `key`.
+fn keyed_digest_with(key: &[u8; 32], bytes: &[u8]) -> [u8; 32] {
+    use hmac::{KeyInit as _, Mac as _};
+    // invariant: HMAC accepts any key length, so this cannot panic.
+    let mut mac =
+        crate::hashing::HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(bytes);
+    mac.finalize().into_bytes().into()
 }
 
 impl std::fmt::Debug for EnvOverlay {
@@ -370,14 +429,16 @@ impl EnvOverlay {
     pub fn resolve(&self, name: &str) -> Option<String> {
         self.vars
             .get(name)
-            .cloned()
+            .map(|value| value.expose_str().to_owned())
             .or_else(|| std::env::var(name).ok())
     }
 
     /// Every value this overlay's own env files assign: a scan for a name that
     /// a `${VAR}` could carry into the config must see each one as parsed.
     pub(crate) fn assigned_values(&self) -> impl Iterator<Item = &str> {
-        self.vars.values().map(String::as_str)
+        self.vars
+            .values()
+            .map(crate::wiped_bytes::WipedText::expose_str)
     }
 
     /// The reader `keychain:` references resolve through.
@@ -448,24 +509,29 @@ impl EnvOverlay {
     /// restart notice and no reserved-name refusal sees them.
     #[must_use]
     pub(crate) fn with_pending(mut self, pending: BTreeMap<String, String>) -> Self {
-        self.vars.extend(pending);
+        self.vars.extend(
+            pending
+                .into_iter()
+                .map(|(name, value)| (name, crate::wiped_bytes::WipedText::from(value))),
+        );
         self
     }
 
     /// Whether `path` on disk now differs from what this overlay loaded from
     /// it (#1286).
     ///
-    /// Read through the loader's own read, whole: content is compared, never
-    /// size or mtime. Missing matches only a path this overlay found missing;
-    /// a lookup error (a link loop, a denied directory), an unreadable or
-    /// refused file, or a path this overlay neither loaded nor found missing
-    /// (a failed load) always differs.
+    /// Read through the loader's own read, whole, and compared by keyed
+    /// digest, never by size or mtime: the overlay keeps no file bytes once
+    /// its load is done. Missing matches only a path this overlay found
+    /// missing; a lookup error (a link loop, a denied directory), an
+    /// unreadable or refused file, or a path this overlay neither loaded nor
+    /// found missing (a failed load) always differs.
     ///
     /// A path listed more than once is unchanged only when every recorded
     /// load of it agrees with the disk: one stale load still differs.
     pub(crate) fn differs_on_disk(&self, path: &Path) -> bool {
         let was_absent = self.absent.iter().any(|p| p == path);
-        let mut loaded = self.sources.iter().filter(|(p, _)| p == path);
+        let mut loaded = self.sources.iter().filter(|source| source.path == path);
         // The same absence test `apply_file` makes, so the two agree.
         match path.try_exists() {
             Ok(false) => return !was_absent || loaded.next().is_some(),
@@ -474,10 +540,9 @@ impl EnvOverlay {
         }
         match super::secret_file::read_secret_file(path, super::secret_file::SecretFile::EnvFile) {
             Ok(text) => {
+                let now = keyed_digest(text.expose_str().as_bytes());
                 let mut loaded = loaded.peekable();
-                was_absent
-                    || loaded.peek().is_none()
-                    || loaded.any(|(_, t)| t.as_str() != text.expose_str())
+                was_absent || loaded.peek().is_none() || loaded.any(|source| source.digest != now)
             }
             Err(_) => true,
         }
@@ -486,7 +551,16 @@ impl EnvOverlay {
     /// Test-only: whether any env file's text is still held here (row W9).
     #[cfg(test)]
     pub(crate) fn holds_source_text(&self) -> bool {
-        !self.sources.is_empty()
+        self.sources.iter().any(|source| source.text.is_some())
+    }
+
+    /// Drops every env file's bytes, zeroing them: called by the load that
+    /// built this overlay once its last in-load reader has run. What stays is
+    /// each file's keyed digest and the parsed values.
+    pub(crate) fn drop_source_texts(&mut self) {
+        for source in &mut self.sources {
+            source.text = None;
+        }
     }
 
     /// Everything the overlay contributes, for consumers that need a map rather
@@ -495,12 +569,12 @@ impl EnvOverlay {
     pub fn effective_vars(&self) -> BTreeMap<String, String> {
         self.vars
             .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.clone(), v.expose_str().to_owned()))
             .collect()
     }
 
-    /// Each env file of `order` with the bytes the parser consumed; `None`
-    /// for one that was skipped as absent.
+    /// Each env file of `order` with the bytes the parser consumed, as a
+    /// second zeroing owner; `None` for one that was skipped as absent.
     pub(super) fn env_file_inputs(
         &self,
         order: &[PathBuf],
@@ -508,13 +582,12 @@ impl EnvOverlay {
         order
             .iter()
             .map(|path| {
-                let parsed =
-                    self.sources
-                        .iter()
-                        .find(|(source, _)| source == path)
-                        .map(|(_, text)| {
-                            crate::config_reload::revision::RawBytes::from(text.as_bytes().to_vec())
-                        });
+                let parsed = self
+                    .sources
+                    .iter()
+                    .find(|source| &source.path == path)
+                    .and_then(|source| source.owner().cloned())
+                    .map(crate::wiped_bytes::WipedText::into_bytes);
                 (path.to_string_lossy().into_owned(), parsed)
             })
             .collect()

@@ -90,8 +90,7 @@ pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
     CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_checked_text,
-    read_config_text,
-    read_recovery_text,
+    read_config_text, read_recovery_text,
 };
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
@@ -633,6 +632,10 @@ impl Config {
             }
             Expansion::Literal => RawInputs::default(),
         };
+        // The drop point: every reader of the env files' bytes has run (the
+        // substitution scan and the line lookup above, `raw_inputs` just
+        // now), so the overlay keeps only digests and values from here on.
+        overlay.drop_source_texts();
         if expansion == Expansion::Resolve {
             overlay.record_secret_files(files);
         }

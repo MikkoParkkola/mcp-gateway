@@ -524,7 +524,11 @@ fn spliced(text: &str, edit: impl FnOnce(&mut Config)) -> String {
     let path = dir.path().join("gateway.yaml");
     crate::gateway::test_helpers::write_owner_only(&path, text).expect("write");
     let (before, read) = Config::load_literal_with_text(&path).expect("load");
-    assert_eq!(read.expose_str(), text, "the loader hands back the file's own bytes");
+    assert_eq!(
+        read.expose_str(),
+        text,
+        "the loader hands back the file's own bytes"
+    );
     let mut config = before.clone();
     edit(&mut config);
     splice::with_backends_edited(read.expose_str(), &before, &config, Splice::One).expect("spliced")
