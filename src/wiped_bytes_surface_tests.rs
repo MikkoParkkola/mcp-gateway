@@ -235,7 +235,7 @@ fn readable(surface: &str) -> String {
 
 /// The SHA-256 of the owner file's normalised surface. Set from the printed
 /// surface of a run on the finished tree, read against the owner file's diff.
-const SURFACE_SHA256: &str = "e40d894974cf396cda9594779fad3f405ac8a548ddfdfbac1a3dcd6b7763df5e";
+const SURFACE_SHA256: &str = "61d638f90b91d1cb2f7b4a689785d0ab1664e5379015bfd6ace04da2f82b6369";
 
 /// W13 (a): the owner surface hashes to the pinned constant. On failure the
 /// surface, its hash and the pinned hash are printed, so the CI log shows
