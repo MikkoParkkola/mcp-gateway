@@ -27,8 +27,8 @@ const START: &str = "secrets:\n  store: files\nbackends:\n  a:\n    http_url: \"
 /// any answer. Quote, backslash and newline-free so a raw search is exact.
 const TOKEN: &str = "sk-panel-canary-7f3a9c";
 
-struct Panel {
-    dir: Arc<tempfile::TempDir>,
+pub(in crate::gateway::ui) struct Panel {
+    pub(in crate::gateway::ui) dir: Arc<tempfile::TempDir>,
     _store: crate::gateway::router::tests::FixtureDir,
     state: Arc<AppState>,
 }
@@ -41,7 +41,7 @@ enum Reloads {
 }
 
 impl Panel {
-    async fn new() -> Self {
+    pub(in crate::gateway::ui) async fn new() -> Self {
         Self::with(START, Reloads::Accept).await
     }
 
@@ -105,7 +105,7 @@ impl Panel {
         Guard::for_route(route, method, Some(admin()))
     }
 
-    async fn add(&self, body: Value) -> (StatusCode, Value) {
+    pub(in crate::gateway::ui) async fn add(&self, body: Value) -> (StatusCode, Value) {
         self.add_seamed(body, None).await
     }
 
@@ -746,7 +746,7 @@ async fn s_ui_a_refused_config_write_answers_with_its_reason() {
 #[cfg(feature = "a2a")]
 #[tokio::test]
 async fn xport2_the_patch_route_refuses_an_own_card_path_on_another_origin() {
-    let text = "backends:\n  agent:\n    a2a_url: \"https://agent.example\"\n    a2a_agent_card_path: /cards/agent.json\n";
+    let text = "secrets:\n  store: files\nbackends:\n  agent:\n    a2a_url: \"https://agent.example\"\n    a2a_agent_card_path: /cards/agent.json\n";
     let panel = Panel::with(text, Reloads::Accept).await;
     let (status, body) = panel
         .update("agent", json!({"url": "https://other.example"}))

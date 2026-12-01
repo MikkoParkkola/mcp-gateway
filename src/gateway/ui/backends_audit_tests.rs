@@ -21,10 +21,9 @@ use crate::gateway::test_helpers::{ConfigFiles, write_owner_only};
 use crate::security::TransparencyLogger;
 
 /// Backend `a`, with a comment the splice keeps.
-const START: &str =
-    "# keep me\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n";
+const START: &str = "# keep me\nsecrets:\n  store: files\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n";
 /// `START` with backend `b` added: what a crashed write left renamed in.
-const CRASHED: &str = "# keep me\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n  b:\n    http_url: \"http://127.0.0.1:9/mcp\"\n";
+const CRASHED: &str = "# keep me\nsecrets:\n  store: files\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n  b:\n    http_url: \"http://127.0.0.1:9/mcp\"\n";
 
 /// A gateway over `START` in a temp dir, with an audit log beside it.
 struct Audited {
@@ -508,7 +507,8 @@ async fn with_auth_on_and_no_audit_log_a_backend_add_is_refused() {
 #[tokio::test]
 async fn a_comment_loss_refusal_names_lines_not_the_server_path() {
     let gateway = Audited::new().await;
-    let flow = "# top\nbackends: {a: {http_url: \"http://127.0.0.1:9/mcp\"}}\n";
+    let flow =
+        "# top\nsecrets:\n  store: files\nbackends: {a: {http_url: \"http://127.0.0.1:9/mcp\"}}\n";
     write_owner_only(gateway.config(), flow).expect("flow-style file");
     let files = ConfigFiles::snapshot(&gateway.config());
     let (status, body) = gateway.update("a", "edited").await;

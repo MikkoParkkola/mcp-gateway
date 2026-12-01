@@ -65,8 +65,9 @@ fn admin() -> AuditWho {
     }
 }
 
-/// Append `audit`'s own intent, as the writer does, against `base`.
-fn append(audit: Audit) {
+/// Append `audit`'s own intent, as the writer does, against `base`; the id
+/// the sink answers with.
+fn append(audit: Audit) -> super::reload_context::replace::IntentId {
     let Audit::Required {
         mut sink,
         kind,
@@ -82,7 +83,7 @@ fn append(audit: Audit) {
         recovery_intent_id: None,
         writer,
     };
-    sink.append(&intent).expect("the append succeeds");
+    sink.append(&intent).expect("the append succeeds")
 }
 
 #[test]
@@ -115,4 +116,119 @@ fn every_other_kind_keeps_naming_the_gateway() {
         assert_eq!(record["who"], gateway, "{kind:?}: {record}");
         assert!(record.get("subject").is_none(), "{kind:?}: {record}");
     }
+}
+
+/// On a clock that cannot be read, every kind's intent is still appended:
+/// undated, marked as such, and its id is still its line's own hash. The
+/// clock is this thread's, and the sink appends on the caller's thread, so
+/// the guard reaches the writer; were the stamp taken elsewhere it would be
+/// a real time, and the row fails.
+#[test]
+fn r3w_every_kind_on_an_unreadable_clock_is_kept_undated() {
+    let mut undated = Vec::new();
+    for kind in every_kind() {
+        let dir = crate::test_dir_keep::kept_tempdir();
+        let (log, posture) = posture(&dir);
+        let audit = audit_of(posture, &kind);
+        let id = {
+            let _clock = crate::clock::test_clock::before_epoch();
+            append(audit)
+        };
+        let record = only_record(&log);
+        let Some(at) = record.get("timestamp") else {
+            undated.push(format!("{kind:?}"));
+            continue;
+        };
+        assert!(at.is_null(), "{kind:?}: {record}");
+        assert_eq!(record["clock_invalid"], true, "{kind:?}: {record}");
+        assert_eq!(record["entry_hash"], id.0.as_str(), "{kind:?}: {record}");
+    }
+    assert!(
+        undated.is_empty(),
+        "the intent has no timestamp member, for: {undated:?}"
+    );
+}
+
+/// Every intent kind the writer appends.
+fn every_kind() -> [IntentKind; 7] {
+    [
+        IntentKind::Recovery,
+        IntentKind::Save {
+            fields: vec!["gateway.name".to_owned()],
+        },
+        IntentKind::Adopt,
+        IntentKind::Restore,
+        IntentKind::KeyCreate,
+        IntentKind::KeyRevoke,
+        IntentKind::Backend {
+            operation: super::reload_context::replace::BackendOp::Add,
+            backend: "b".to_owned(),
+        },
+    ]
+}
+
+/// `kind`'s audit as its own route builds it: a key write names its key, a
+/// settings save its caller, every other kind the gateway.
+fn audit_of(posture: AuditPosture, kind: &IntentKind) -> Audit {
+    match kind {
+        IntentKind::KeyCreate | IntentKind::KeyRevoke => {
+            posture.key_write(kind.clone(), admin(), "alpha")
+        }
+        IntentKind::Save { .. } => posture.save_write(kind.clone(), admin()),
+        _ => posture.audit(kind.clone()),
+    }
+    .expect("an audited posture")
+}
+
+/// Every kind's intent carries the writer's own time, read between the
+/// clock readings before and after its append (both included), with no
+/// clock marker; its hash covers that time (the line's hash recomputes as
+/// written, and no longer once the time is moved by a second); and its id
+/// is that hash.
+#[test]
+fn r3w_every_kind_carries_the_writers_time() {
+    let rehash = crate::security::transparency_log::recompute_entry_hash;
+    let mut undated = Vec::new();
+    for kind in every_kind() {
+        let dir = crate::test_dir_keep::kept_tempdir();
+        let (log, posture) = posture(&dir);
+        let audit = audit_of(posture, &kind);
+        let before = crate::clock::utc_now().expect("a readable clock");
+        let id = append(audit);
+        let after = crate::clock::utc_now().expect("a readable clock");
+        let record = only_record(&log);
+        let Some(at) = record.get("timestamp") else {
+            undated.push(format!("{kind:?}"));
+            continue;
+        };
+        let at = at
+            .as_str()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .unwrap_or_else(|| panic!("{kind:?}: not an RFC 3339 time: {record}"))
+            .with_timezone(&chrono::Utc);
+        assert!(
+            before <= at && at <= after,
+            "{kind:?}: {before} <= {at} <= {after}"
+        );
+        assert!(record.get("clock_invalid").is_none(), "{kind:?}: {record}");
+        assert_eq!(record["entry_hash"], id.0.as_str(), "{kind:?}: {record}");
+        assert_eq!(
+            record["entry_hash"],
+            rehash(&record).expect("a hash"),
+            "{kind:?}: the line's hash recomputes"
+        );
+        let mut moved = record.clone();
+        moved["timestamp"] = (at + crate::duration_bound::delta!(seconds, 1))
+            .to_rfc3339()
+            .into();
+        assert_ne!(
+            record["entry_hash"],
+            rehash(&moved).expect("a hash"),
+            "{kind:?}: the hash covers the time"
+        );
+    }
+    assert!(
+        undated.is_empty(),
+        "the intent has no timestamp member, for: {undated:?}"
+    );
 }

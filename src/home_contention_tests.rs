@@ -92,7 +92,9 @@ enum Variant {
     /// the child and P, as in a bare run.
     Fallback,
     /// The override pointed at P on purpose: the children must hit the held
-    /// lock. This proves the holder really contends.
+    /// lock. No row runs it any more: the unused-route rows lock in their own
+    /// directory now, so the held home lock no longer reaches them. The judge's
+    /// own rows still use it.
     Control,
 }
 
@@ -329,12 +331,6 @@ fn r3b_harness_children_pass_while_the_stand_in_lock_is_held() {
 #[ignore = "R3b: the Spark contention job"]
 fn r3b_fallback_children_pass_while_the_stand_in_lock_is_held() {
     r3b(Variant::Fallback);
-}
-
-#[test]
-#[ignore = "R3b: the Spark contention job"]
-fn r3b_control_children_pointed_at_the_held_lock_fail() {
-    r3b(Variant::Control);
 }
 
 /// R3a (HOME.3, m4): under spark-cargo the lib tests resolve the home the

@@ -133,6 +133,7 @@ python3 scripts/release/test_check_security_fragments.py	1	closed
 # gate is tests/cli_surface_inventory.rs (cargo, CI only), not this cargo-free step.
 python3 scripts/release/test_check_surface_inventory.py	99	closed
 python3 scripts/release/test_check_tag_manifest.py	9	closed
+python3 scripts/release/test_check_version_sites.py	0	closed
 python3 scripts/release/test_count_release_criteria.py	0	closed
 python3 scripts/release/test_critical_function_coverage.py	4	closed
 python3 scripts/release/test_critical_path_coverage.py	1	closed
