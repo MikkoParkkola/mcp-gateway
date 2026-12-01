@@ -120,25 +120,25 @@ fn bash_and_zsh_carry_the_closed_lists() {
     assert!(bash_words(&bash, "cap").contains("list"));
     // Every visible command's context (clap's generated help subtree carries no global options) has both branches.
     let contexts = visible_commands().len();
-    let log_branch = "            --log-level)\n                COMPREPLY=($(compgen -W \"trace debug info warn error\" -- \"${cur}\"))";
-    assert_eq!(
-        bash.matches(log_branch).count(),
-        contexts,
-        "bash --log-level branches"
-    );
-    let config_branches = bash
-        .split("            --config)\n")
-        .skip(1)
-        .filter(|rest| {
-            rest.split(";;")
-                .next()
-                .is_some_and(|b| b.contains("compopt -o filenames"))
-        })
-        .count();
-    assert_eq!(
-        config_branches, contexts,
-        "bash --config branches with the file hint"
-    );
+    let lines: Vec<&str> = bash.lines().map(str::trim).collect();
+    for (head, holds) in [
+        (
+            "--log-level)",
+            r#"COMPREPLY=($(compgen -W "trace debug info warn error" -- "${cur}"))"#,
+        ),
+        ("--config)", "compopt -o filenames"),
+    ] {
+        let found = (0..lines.len())
+            .filter(|&i| {
+                lines[i] == head
+                    && lines[i + 1..]
+                        .iter()
+                        .take_while(|l| **l != ";;")
+                        .any(|l| l.contains(holds))
+            })
+            .count();
+        assert_eq!(found, contexts, "bash {head} branches");
+    }
     let zsh = script(CompletionShell::Zsh);
     // clap_complete's zsh positional spec is `'<cardinality>:<id> -- <help>:<values>'`.
     for leaf in ["invoke", "inspect"] {
