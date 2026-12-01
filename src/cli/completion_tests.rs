@@ -20,10 +20,18 @@ fn script(shell: CompletionShell) -> String {
 /// What bash offers for the command at `path` (empty for the root): the words of that case's `opts` that are neither
 /// a flag nor a positional's `[NAME]`/`<NAME>` placeholder.
 fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
-    let label = std::iter::once("mcp__subcmd__gateway")
-        .chain(path.split_whitespace())
-        .collect::<Vec<_>>()
-        .join("__subcmd__");
+    // The root's label is the one the script assigns for the program's own word (`",$1")` sets `cmd="..."`); a
+    // subcommand's is the path joined with `__subcmd__`.
+    let label = if path.is_empty() {
+        let after = &bash[bash.find(",$1\")").expect("the bash root branch")..];
+        let start = after.find("cmd=\"").expect("the root cmd") + "cmd=\"".len();
+        after[start..start + after[start..].find('"').expect("closing quote")].to_owned()
+    } else {
+        std::iter::once("mcp__subcmd__gateway")
+            .chain(path.split_whitespace())
+            .collect::<Vec<_>>()
+            .join("__subcmd__")
+    };
     let head = format!("        {label})\n");
     let at = bash
         .find(&head)
@@ -67,6 +75,11 @@ fn bash_and_zsh_carry_the_closed_lists() {
         ("tool invoke", &TOOLS[..]),
         ("tool inspect", &TOOLS[..]),
         (
+            "tool",
+            &["completions", "help", "inspect", "invoke", "list"][..],
+        ),
+        ("identity grants", &["grant", "help", "list", "revoke"][..]),
+        (
             "tool completions",
             &["bash", "fish", "powershell", "zsh"][..],
         ),
@@ -76,7 +89,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         assert_eq!(bash_words(&bash, leaf), want, "{leaf}");
     }
     let grant = &bash[bash
-        .find("__subcmd__grants__subcmd__grant)\n")
+        .find("        mcp__subcmd__gateway__subcmd__identity__subcmd__grants__subcmd__grant)\n")
         .expect("the bash grant case")..];
     let grant = &grant[..grant.find("\n            ;;\n").unwrap_or(grant.len())];
     assert!(
@@ -87,9 +100,8 @@ fn bash_and_zsh_carry_the_closed_lists() {
         grant.contains(r#"compgen -W "read execute any""#),
         "{grant}"
     );
-    // Exact command sets. The root's oracle is the code's own tree (lead 2026-12-02: the frozen row's written-out
-    // list is not reproduced here): the visible top-level names of the built `Cli::command()`, clap's `help`
-    // included, equal the root case's command words in both directions, and there are 25.
+    // The root's oracle is the built tree, not the frozen row's written-out list (lead 2026-12-02): its 25 visible
+    // top-level names, clap's `help` included, equal the root case's command words in both directions.
     let mut built = <crate::cli::Cli as clap::CommandFactory>::command();
     built.build();
     let top: std::collections::BTreeSet<String> = built
@@ -106,17 +118,6 @@ fn bash_and_zsh_carry_the_closed_lists() {
     }
     assert_eq!(bash_words(&bash, ""), top, "bash root commands");
     assert!(bash_words(&bash, "cap").contains("list"));
-    let set = |names: &[&str]| -> std::collections::BTreeSet<String> {
-        names.iter().map(|n| (*n).to_owned()).collect()
-    };
-    assert_eq!(
-        bash_words(&bash, "tool"),
-        set(&["invoke", "list", "inspect", "completions", "help"])
-    );
-    assert_eq!(
-        bash_words(&bash, "identity grants"),
-        set(&["list", "grant", "revoke", "help"])
-    );
     // Every visible command's context (clap's generated help subtree carries no global options) has both branches.
     let contexts = visible_commands().len();
     let log_branch = "            --log-level)\n                COMPREPLY=($(compgen -W \"trace debug info warn error\" -- \"${cur}\"))";
