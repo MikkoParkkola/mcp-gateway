@@ -355,6 +355,35 @@ fn a_forward_detail_is_a_dash() {
     );
 }
 
+/// Third review (row key, lead ruling): one row covers one OTHER site; two sites sharing file,
+/// function and what fail a row that states no count.
+#[test]
+fn a_row_covers_one_site_unless_it_counts_them() {
+    assert_eq!(wrong_count(&two_w(), &two_w_row("r"), None), 1);
+}
+
+/// Third review (row key): a row stating `sites: 2` covers two such sites (passes before the
+/// count check too; the other way of the rule).
+#[test]
+fn a_row_stating_the_count_covers_each_site() {
+    assert_eq!(
+        wrong_count(&two_w(), &two_w_row("sites: 2; both reviewed"), None),
+        0
+    );
+}
+
+/// A function with two OTHER `literal W` sites.
+fn two_w() -> String {
+    format!("{W}fn f(a: i32, b: i32) -> (W, W) {{ (W {{ code: a.abs() }}, W {{ code: -b }}) }}")
+}
+
+/// W classed SENDS and one REPLAY row for f's `literal W` sites with `reason`.
+fn two_w_row(reason: &str) -> String {
+    format!(
+        "definition\tsrc/lib.rs\tW\tcode\tfield\tSENDS\tr\nsite\tsrc/lib.rs\tf\tliteral W\tREPLAY\tthe cache\t{reason}\n"
+    )
+}
+
 /// A function whose `literal W` site is OTHER.
 fn other_w() -> String {
     format!("{W}fn f(n: i32) -> W {{ W {{ code: n.abs() }} }}")
