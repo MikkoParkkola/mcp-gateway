@@ -215,10 +215,14 @@ async fn an_exit_after_the_kill_is_still_the_kill_of_a_gone_group() {
     }
     let dir = tempfile::tempdir().expect("workspace");
     let mut cmd = tokio::process::Command::new("sh");
+    // The shell puts itself into its TERM trap once the trap is installed: no
+    // test code signals a pid it does not own, and the trap holds the leader
+    // until the row opens the release gate.
     cmd.current_dir(dir.path()).args([
         "-c",
         "trap 'echo > in_trap.mark; while [ ! -e release.mark ]; do sleep 0.01; done; \
-         echo > trap_done.mark; exit 0' TERM\necho ready > ready.mark\nwhile :; do sleep 0.05; done",
+         echo > trap_done.mark; exit 0' TERM\necho ready > ready.mark\nkill -TERM $$\n\
+         while :; do sleep 0.05; done",
     ]);
     let mut tree =
         super::super::ChildTree::new(super::super::super::spawn_in_own_tree(cmd).expect("spawn"));
@@ -230,7 +234,6 @@ async fn an_exit_after_the_kill_is_still_the_kill_of_a_gone_group() {
     crate::test_wait::wait_real_time(bound, || mark("ready.mark"))
         .await
         .expect("the TERM trap is installed");
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("TERM the leader");
     crate::test_wait::wait_real_time(bound, || mark("in_trap.mark"))
         .await
         .expect("the leader is held in its TERM trap");
