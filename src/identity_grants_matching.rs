@@ -86,8 +86,9 @@ pub(super) fn parse_refusal(
     let bare = tree.as_ref().map(Tree::bare_rows).unwrap_or_default();
     if bare.is_empty() {
         // The file is read as written first. When that fails, the parser
-        // speaks, by kind and position only; when it succeeds, the failure is
-        // the gateway's own check, whose message names grant ids and no value.
+        // speaks through the crate's redactor (keys and positions, never a
+        // value); when it succeeds, the failure is the gateway's own check,
+        // whose message names grant ids and no value.
         let error = match tree {
             Some(Tree::Json(_)) => match serde_json::from_str::<RawGrantFile>(content) {
                 Ok(raw) => own_check(raw),
@@ -218,36 +219,18 @@ fn own_check(raw: RawGrantFile) -> Option<String> {
     super::IdentityGrantFile::try_from(raw).err()
 }
 
-/// A JSON parse failure as its kind and position. `serde_json`'s own message
-/// quotes the value at the fault, which may be a secret (row W5).
+/// A JSON parse failure through the crate's one redactor: `serde_json`'s own
+/// message can quote the value at the fault, which may be a secret (row W5),
+/// and the redactor cuts exactly serde's quoting shapes. Keys, the gateway's
+/// own messages and the position stay.
 fn json_fault(e: &serde_json::Error) -> String {
-    use serde_json::error::Category;
-    let kind = match e.classify() {
-        Category::Syntax => "invalid JSON syntax",
-        Category::Data => "a value of the wrong type or shape",
-        Category::Eof => "an unexpected end of input",
-        Category::Io => "a read failure",
-    };
-    at_position(kind, e.line(), e.column())
+    crate::yaml::redact_message(&e.to_string())
 }
 
-/// A YAML parse failure by position alone, for the same reason.
+/// A YAML parse failure as the crate's YAML reader prints it, which is
+/// through the same redactor already.
 fn yaml_fault(e: &crate::yaml::Error) -> String {
-    let kind = "text that does not parse as YAML or fails its types";
-    match e.location() {
-        Some(at) => at_position(kind, at.line(), at.column()),
-        None => kind.to_owned(),
-    }
-}
-
-/// `kind` with its position; line 0 means the parser had none (a typed check
-/// of an already-parsed tree).
-fn at_position(kind: &str, line: usize, column: usize) -> String {
-    if line == 0 {
-        kind.to_owned()
-    } else {
-        format!("{kind} at line {line} column {column}")
-    }
+    e.to_string()
 }
 
 fn json_rows(file: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
@@ -293,3 +276,8 @@ impl GrantScope {
             )
     }
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "identity_grants_matching_tests.rs"]
+mod tests;

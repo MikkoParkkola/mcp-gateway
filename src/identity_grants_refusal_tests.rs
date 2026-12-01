@@ -126,6 +126,34 @@ fn w5_a_row_naming_no_one_names_its_id_and_no_value() {
     assert!(!probe_any_holds(b"W5-G5-VALUE"));
 }
 
+const W5_VARIANT: &str = r#"{"schema_version": "identity_grants.v1", "grants": [{"grant_id": "g", "subject": {"authority": "api_key", "subject": "alice"}, "agent": "any", "capability": "c", "scope": "W5-UV-VALUE", "provenance": "p", "reason": "r"}]}"#;
+
+/// serde's `unknown variant` shape on JSON (lead ruling on B5, the
+/// redactor): `serde_json` quotes the variant written; the refusal keeps the
+/// kind and the expected list, never the marker.
+#[test]
+fn w5_an_unknown_json_variant_is_not_quoted() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W5_VARIANT))
+    }
+    let refusal = refusal(read);
+    assert!(refusal.contains("unknown variant"), "{refusal}");
+    assert!(!refusal.contains("W5-UV-VALUE"), "{refusal}");
+}
+
+const W5_CUSTOM: &str = r#"{"schema_version": "identity_grants.v1", "grants": [{"grant_id": "g", "subject": {"authority": "api_key", "subject": "alice"}, "agent": "any", "capability": "c", "scope": "execute", "expires_at": "W5-CU-VALUE", "provenance": "p", "reason": "r"}]}"#;
+
+/// A custom error (the timestamp type's own, raised through serde's
+/// `custom`): forwarded, and the marker in the bad timestamp is absent.
+#[test]
+fn w5_a_custom_json_error_holds_no_value() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> Read {
+        Ok(text(W5_CUSTOM))
+    }
+    let refusal = refusal(read);
+    assert!(!refusal.contains("W5-CU-VALUE"), "{refusal}");
+}
+
 /// Whether some wipe in `wipes` covered `len` bytes, all zero.
 fn zero_wipe_in(wipes: &[ProbeWipe], len: usize) -> bool {
     wipes

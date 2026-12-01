@@ -273,19 +273,12 @@ async fn a_bare_row_refusal_also_names_a_second_parse_error() {
         ),
     ] {
         let error = edited_refusal(name, &[(from, to)]).await;
-        if std::path::Path::new(name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml"))
-        {
-            for needle in ["g-runner", "g-bot", "unknown variant"] {
-                assert!(error.contains(needle), "{name}: missing {needle}: {error}");
-            }
-            assert!(!error.contains("sometimes"), "{name}: {error}");
-        } else {
-            for needle in ["g-runner", "g-bot", "sometimes"] {
-                assert!(error.contains(needle), "{name}: missing {needle}: {error}");
-            }
+        // Both encodings: the rows by id and the fault by kind, and never the
+        // value (row W5; the JSON branch quoted it before D5b's redactor).
+        for needle in ["g-runner", "g-bot", "unknown variant"] {
+            assert!(error.contains(needle), "{name}: missing {needle}: {error}");
         }
+        assert!(!error.contains("sometimes"), "{name}: {error}");
     }
 }
 
@@ -345,7 +338,10 @@ async fn a_type_error_keeps_its_line_and_column() {
             );
             assert!(!error.contains("sometimes"), "{name}: {error}");
         } else {
-            assert!(error.contains("sometimes"), "{name}: {error}");
+            // The fault by kind, never the value (row W5; this branch quoted
+            // it before D5b's redactor).
+            assert!(error.contains("unknown variant"), "{name}: {error}");
+            assert!(!error.contains("sometimes"), "{name}: {error}");
         }
         assert!(
             error.contains("line") && error.contains("column"),
