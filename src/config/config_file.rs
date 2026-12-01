@@ -258,3 +258,8 @@ fn resolve_backend_urls(dict: &mut Dict) -> std::result::Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "refusal_text_tests.rs"]
+mod refusal_text_tests;

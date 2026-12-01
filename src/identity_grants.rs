@@ -668,3 +668,8 @@ mod agent_key_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod rule_id_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "identity_grants_refusal_tests.rs"]
+mod refusal_tests;
