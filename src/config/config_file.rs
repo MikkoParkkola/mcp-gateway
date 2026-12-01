@@ -273,3 +273,8 @@ mod parser_gap_doc_tests;
 #[cfg(test)]
 #[path = "holder_wipe_tests.rs"]
 mod holder_wipe_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "env_bytes_tests.rs"]
+mod env_bytes_tests;

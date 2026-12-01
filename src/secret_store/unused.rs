@@ -452,3 +452,7 @@ mod seam_tests;
 #[cfg(test)]
 #[path = "unused_tests.rs"]
 mod tests;
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "unused_wipe_tests.rs"]
+mod wipe_tests;

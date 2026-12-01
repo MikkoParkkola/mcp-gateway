@@ -483,6 +483,12 @@ impl EnvOverlay {
         }
     }
 
+    /// Test-only: whether any env file's text is still held here (row W9).
+    #[cfg(test)]
+    pub(crate) fn holds_source_text(&self) -> bool {
+        !self.sources.is_empty()
+    }
+
     /// Everything the overlay contributes, for consumers that need a map rather
     /// than point lookups.
     #[must_use]

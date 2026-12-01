@@ -159,12 +159,26 @@ async fn read_off_runtime(
         .name("identity-grants-read".into())
         .spawn(move || {
             // The reader may be gone (reload cancelled); nothing to tell it.
-            let _ = done.send(read());
+            // What it read then drops here, on this thread.
+            if let Err(unsent) = done.send(read()) {
+                drop(unsent);
+                #[cfg(test)]
+                CANCELLED_READ_WIPES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(crate::wiped_bytes::probe_wipes());
+            }
         })?;
     result
         .await
         .map_err(|_| std::io::Error::other("identity grants read thread ended without a result"))?
 }
+
+/// Test-only: the probe's wipes on each read thread whose reader had gone.
+/// The probe logs per thread, so a test cannot see that thread's own.
+#[cfg(test)]
+static CANCELLED_READ_WIPES: std::sync::Mutex<Vec<Vec<crate::wiped_bytes::ProbeWipe>>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// The read `read_identity_grants_file` performs.
 type GrantsReader = fn(&Path, crate::config::CheckedFile) -> std::io::Result<String>;

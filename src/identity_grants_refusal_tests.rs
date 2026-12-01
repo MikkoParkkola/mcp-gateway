@@ -3,15 +3,19 @@
 //! Row W5, the grants file's half: no refusal the grants reader gives holds
 //! the file's text. A marker sits in a VALUE at the fault and must not
 //! appear; a grant id and a binding id are identifiers and may (lead ruling
-//! 12: names may appear, values never).
+//! 12: names may appear, values never). Row W4c: the text of every
+//! unsuccessful load is wiped, and a good file's bytes only when they drop.
 
 use std::path::Path;
 
 use super::{TEST_READER, read_identity_grants_file_with_bytes};
+use crate::wiped_bytes::{ProbeWipe, probe_any_holds, probe_reset, probe_wipe_at, probe_wipes};
 
-/// The refusal the real reader gives when its read returns what `read`
-/// returns, the stand-in installed on this thread.
-fn refusal(read: super::GrantsReader) -> String {
+type Loaded = Result<(super::IdentityGrantFile, crate::config_reload::revision::RawBytes), String>;
+
+/// What the real reader gives when its read returns what `read` returns, the
+/// stand-in installed on this thread.
+fn load(read: super::GrantsReader) -> Loaded {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -20,11 +24,16 @@ fn refusal(read: super::GrantsReader) -> String {
         TEST_READER.with(|slot| slot.set(Some(read)));
         let result = read_identity_grants_file_with_bytes(Path::new("grants.json")).await;
         TEST_READER.with(|slot| slot.set(None));
-        match result {
-            Err(refusal) => refusal,
-            Ok(_) => panic!("expected a refusal"),
-        }
+        result
     })
+}
+
+/// The refusal [`load`] gives.
+fn refusal(read: super::GrantsReader) -> String {
+    match load(read) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("expected a refusal"),
+    }
 }
 
 #[test]
@@ -68,4 +77,123 @@ fn w5_bare_rows_name_their_ids_and_no_value() {
         "names the row: {refusal}"
     );
     assert!(!refusal.contains("W5-G4-VALUE"), "{refusal}");
+}
+
+/// Whether some wipe in `wipes` covered `len` bytes, all zero.
+fn zero_wipe_in(wipes: &[ProbeWipe], len: usize) -> bool {
+    wipes
+        .iter()
+        .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
+}
+
+/// Whether some wipe in `wipes` showed `marker`.
+fn holds(wipes: &[ProbeWipe], marker: &str) -> bool {
+    let marker = marker.as_bytes();
+    wipes
+        .iter()
+        .any(|w| w.bytes.windows(marker.len()).any(|seen| seen == marker))
+}
+
+const W4C_I: &str = "W4c-I-MARKER: [unclosed {";
+
+/// W4c (i): neither parser accepts it; the refused text is zeroed.
+#[test]
+fn w4c_i_grants_that_do_not_parse_are_wiped() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+        Ok(W4C_I.to_owned())
+    }
+    probe_reset();
+    let _ = refusal(read);
+    assert!(zero_wipe_in(&probe_wipes(), W4C_I.len()), "the text was wiped");
+    assert!(!probe_any_holds(b"W4c-I-MARKER"));
+}
+
+const W4C_II: &str = r#"{"schema_version": "W4c-II-MARKER", "grants": []}"#;
+
+/// W4c (ii): the schema check refuses it; the text is zeroed all the same.
+#[test]
+fn w4c_ii_a_wrong_schema_version_is_wiped() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+        Ok(W4C_II.to_owned())
+    }
+    probe_reset();
+    let _ = refusal(read);
+    assert!(zero_wipe_in(&probe_wipes(), W4C_II.len()), "the text was wiped");
+    assert!(!probe_any_holds(b"W4c-II-MARKER"));
+}
+
+const W4C_III: &str = r#"{"schema_version": "identity_grants.v1", "grants": [], "W4c-III-MARKER": 1}"#;
+
+/// Holds the cancelled row's read back until its load is gone.
+static W4C_III_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// W4c (iii): the load times out mid-read, so nobody receives the text. The
+/// read thread, where it ends up dropping, must zero it there.
+#[test]
+fn w4c_iii_a_cancelled_load_is_wiped_on_the_read_thread() {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+        while !W4C_III_GATE.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(W4C_III.to_owned())
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let cancelled = runtime.block_on(async {
+        TEST_READER.with(|slot| slot.set(Some(read)));
+        let load = read_identity_grants_file_with_bytes(Path::new("grants.json"));
+        let result = tokio::time::timeout(Duration::from_millis(50), load).await;
+        TEST_READER.with(|slot| slot.set(None));
+        result.is_err()
+    });
+    assert!(cancelled, "the timeout fired while the read was held");
+    W4C_III_GATE.store(true, Ordering::SeqCst);
+
+    // Another test's cancelled read may report too, so look for this one's.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let reports = super::CANCELLED_READ_WIPES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(
+            !reports.iter().any(|wipes| holds(wipes, "W4c-III-MARKER")),
+            "no wipe showed the text"
+        );
+        if reports.iter().any(|wipes| zero_wipe_in(wipes, W4C_III.len())) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the read thread zeroed the text nobody took"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+const W4C_GOOD: &str = r#"{"schema_version": "identity_grants.v1", "grants": []}    "#;
+
+/// W4c twin: on success the caller gets the very bytes that were read, none
+/// zeroed on the way out; the zeroing comes when the caller lets them go.
+#[test]
+fn w4c_a_good_files_bytes_are_handed_back_and_wiped_on_their_drop() {
+    fn read(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+        Ok(W4C_GOOD.to_owned())
+    }
+    probe_reset();
+    let (_, bytes) = load(read).expect("the file loads");
+    assert_eq!(bytes.expose_bytes(), W4C_GOOD.as_bytes());
+    assert!(
+        !zero_wipe_in(&probe_wipes(), W4C_GOOD.len()),
+        "nothing of the file's length was zeroed before the caller had it"
+    );
+    let addr = bytes.expose_bytes().as_ptr() as usize;
+    drop(bytes);
+    let wipe = probe_wipe_at(addr).expect("the caller's copy was zeroed when dropped");
+    assert_eq!(wipe.bytes, vec![0; W4C_GOOD.len()]);
 }

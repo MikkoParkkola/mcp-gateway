@@ -11,7 +11,7 @@ use crate::config::{EnvOverlay, PENDING_SLOT_PREFIX};
 use crate::wiped_bytes::{probe_any_holds, probe_reset, probe_wipes};
 
 /// A private (0600) temp file holding `text`, kept alive with its path.
-fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(name);
     std::fs::write(&path, text).expect("write");
