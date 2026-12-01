@@ -93,6 +93,8 @@ fn k9_no_production_writer_but_the_one() {
         .expect("the registry module has test rows")];
     assert_eq!(production.matches(".save(").count(), 1, "one save call");
     let locked = &production[production.find("fn edit_locked").expect("edit_locked")..];
+    // The function ends at its closing brace, the first at method indent: the save must sit in it.
+    let locked = &locked[..locked.find("\n    }\n").expect("edit_locked's end")];
     assert!(locked.contains(".save("), "the one save is in edit_locked");
     assert_eq!(
         production.matches("write_atomic(").count(),

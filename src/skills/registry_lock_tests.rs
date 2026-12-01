@@ -376,10 +376,15 @@ fn a_fifo_registry_is_refused_unread() {
         });
         let _ = tx.send(format!("{result:?}"));
     });
-    let Ok(result) = rx.recv_timeout(std::time::Duration::from_secs(10)) else {
-        // Free the blocked reader before failing: a writer opens the pipe and closes it.
-        drop(std::fs::OpenOptions::new().write(true).open(&path));
-        panic!("the fifo was read inside the lock's hold");
+    let result = match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(result) => result,
+        // Only a reader blocked on the pipe is freed: a writer opens it and closes it.
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            drop(std::fs::OpenOptions::new().write(true).open(&path));
+            panic!("the fifo was read inside the lock's hold");
+        }
+        // A writer thread that died opened no pipe: opening the write end would wait forever.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the writer thread died"),
     };
     assert!(
         result.starts_with("Err(Unreadable(") && result.contains("is not a regular file"),
