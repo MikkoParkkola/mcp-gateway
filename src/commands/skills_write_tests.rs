@@ -216,13 +216,16 @@ fn k13_the_commands_words() {
     assert_eq!(exit, CliExit::LocalFailure);
     assert_eq!(
         remedy,
-        format!("Check that you can write {}.", folder.display()),
+        format!(
+            "Check that {} exists and that you can write to it.",
+            folder.display()
+        ),
         "the cannot-lock remedy names the registry's folder"
     );
     // A bare file name's folder is the current one, written as `.`, not left empty.
     let (_, _, bare) =
         write::locked_refusal(Path::new("skills.json"), NotLocked::Failed("x".to_owned()));
-    assert_eq!(bare, "Check that you can write ..");
+    assert_eq!(bare, "Check that . exists and that you can write to it.");
     assert!(
         message.starts_with(&format!(
             "Not saved: cannot lock the skill registry (lock file {}): ",

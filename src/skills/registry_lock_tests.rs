@@ -359,6 +359,59 @@ fn a_dangling_registry_link_is_refused() {
     );
 }
 
+/// A registry path that is a fifo is refused unread: a read would wait for a writer while the
+/// lock is held, so the hold would have no end.
+#[cfg(unix)]
+#[test]
+fn a_fifo_registry_is_refused_unread() {
+    use std::os::unix::fs::FileTypeExt;
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    crate::test_fifo::make_fifo(&path);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = path.clone();
+    std::thread::spawn(move || {
+        let result = SkillRegistry::edit_locked(&target, Instant::now(), |registry| {
+            Edit::Save(registry.insert(skill("b")))
+        });
+        let _ = tx.send(format!("{result:?}"));
+    });
+    let Ok(result) = rx.recv_timeout(std::time::Duration::from_secs(10)) else {
+        // Free the blocked reader before failing: a writer opens the pipe and closes it.
+        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        panic!("the fifo was read inside the lock's hold");
+    };
+    assert!(
+        result.starts_with("Err(Unreadable(") && result.contains("is not a regular file"),
+        "refused: {result}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .expect("still there")
+            .file_type()
+            .is_fifo(),
+        "the fifo is not replaced"
+    );
+}
+
+/// A registry path naming an existing folder, with no trailing separator, is refused as no
+/// regular file before it is read.
+#[test]
+fn a_registry_path_naming_a_folder_is_refused() {
+    let (_dir, folder) = folder();
+    let path = folder.join("skills.json");
+    std::fs::create_dir(&path).expect("a folder with the registry's name");
+    let result = SkillRegistry::edit_locked(&path, Instant::now(), |registry| {
+        Edit::Save(registry.insert(skill("b")))
+    });
+    let text = format!("{result:?}");
+    assert!(
+        matches!(result, Err(NotEdited::Unreadable(_))) && text.contains("is not a regular file"),
+        "refused: {text}"
+    );
+    assert!(path.is_dir(), "the folder is left as it was");
+}
+
 /// K7: a sidecar that cannot be taken (a folder has its name) refuses the write; the edit never runs.
 #[test]
 fn k7_a_sidecar_that_cannot_be_taken_refuses_the_write() {
