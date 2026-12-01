@@ -4,7 +4,7 @@
 
 use super::*;
 
-#[path = "guidelines_naming_table.rs"]
+#[path = "guidelines_naming_table_tests.rs"]
 mod table;
 
 // ── N rows: one meaning per flag name (CLIUX.19) ──────────────────────────────
