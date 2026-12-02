@@ -91,6 +91,9 @@ mod builder {
                     format!("String::{f}")
                 }
                 [_, .., f] if f == "to_string" => "fn to_string".to_owned(),
+                // A method named by its path (`Read::read_to_end(r, ..)`,
+                // `Clone::clone(&t)`) counts as its method form does.
+                [_, .., f] if METHODS.contains(&f.as_str()) => f.clone(),
                 _ => return,
             };
             self.record(&token, node.args.to_token_stream());
@@ -246,7 +249,8 @@ mod builder {
             "fn f(t: &T, r: &mut R) { let mut s = String::new(); s.push_str(\"x\"); \
              let w = String::with_capacity(4); let c = t.clone(); let d = r.cloned(); \
              let mut b = String::new(); r.read_to_string(&mut b); let v: Vec<u8> = r.bytes().collect(); \
-             let y = crate::yaml::to_string(&c); let m = format!(\"{}\", t.expose_str()); }",
+             let y = crate::yaml::to_string(&c); let m = format!(\"{}\", t.expose_str()); \
+             std::io::Read::read_to_end(r, &mut x); let o = Clone::clone(t); clone(t); }",
         );
         for token in [
             "String::new",
@@ -265,6 +269,8 @@ mod builder {
             );
         }
         assert_eq!(found["f\tString::new"], 2);
+        // The path form counts as the method form; a bare local `clone(t)` does not.
+        assert_eq!((found["f\tread_to_end"], found["f\tclone"]), (1, 2));
         assert_eq!(pasted, ["f\tformat!"], "only the format! pastes an owner");
     }
 }
