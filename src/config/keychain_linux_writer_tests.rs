@@ -168,6 +168,11 @@ fn b16_an_entry_gone_after_a_failing_clear_is_removed() {
     let keychain = keychain_after_clear(dir.path(), &gone, "exit 1");
     let got = keychain.delete(NAME);
     assert!(matches!(got, Ok(())), "{got:?}");
+    // Removed because a search after the failed clear saw it gone, not
+    // because the exit status was skipped.
+    let log = calls(dir.path());
+    let (_, after_clear) = log.split_once("secret-tool clear").expect("the clear ran");
+    assert!(after_clear.contains("SearchItems"), "{log}");
 }
 
 /// Once the clear has run, a search that cannot answer leaves the outcome
@@ -373,6 +378,17 @@ fn b11_a_store_killed_by_a_signal_is_a_timeout() {
         "{}",
         calls(dir.path())
     );
+}
+
+/// A store that exits non-zero on its own is a definite failure: its exit
+/// status cannot tell a refusal from a lost bus, and this pins the refusal
+/// reading (a known limit) so a change to it is deliberate.
+#[test]
+fn b11_a_store_that_exits_non_zero_is_a_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = keychain(dir.path(), UNLOCKED, NONE, "exit 1", two_seconds());
+    let got = keychain.create(NAME, b"v");
+    assert!(matches!(got, Err(StoreError::Failed(_))), "{got:?}");
 }
 
 #[test]
