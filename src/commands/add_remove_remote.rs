@@ -41,13 +41,31 @@ enum Refusal {
     NeedsGateway,
 }
 
-// GAP (register 2697): each refusal's sentence is written once the copy-guard
-// fix is installed; until then the refusal carries its kind only, and the rows
-// that assert its wording stay red.
-fn sentence(refusal: Refusal) -> String {
+/// The one sentence each refusal prints, naming what to do instead.
+fn sentence(refusal: Refusal) -> &'static str {
     match refusal {
-        Refusal::NeedsGateway => "backends and discovery act on a running gateway: give --gateway URL or set MCP_GATEWAY_URL".to_string(),
-        other => format!("refused before any request: {other:?}"),
+        Refusal::LocalWriterFlag => {
+            "A gateway writes its own config: --force and --keep-as-text only shape a local write, so drop them or add --local"
+        }
+        Refusal::CommandAndUrl => "A backend has one transport: use --command or --url, not both",
+        Refusal::ExplicitConfig => {
+            "A command sent to a gateway takes no local --config or MCP_GATEWAY_CONFIG; drop it, or add --local to change that file"
+        }
+        Refusal::ReadsLocalOnly => {
+            "list and get read the local config file only: to read it anyway, add --local, or run mcp-gateway api GET /ui/api/config for the gateway's"
+        }
+        Refusal::LocalAndGateway => {
+            "--local and --gateway cannot be used together: --local works on this machine's file, --gateway on a running gateway"
+        }
+        Refusal::StdinTwice => {
+            "Only one of --env-file and --allowed-tools-file can read standard input; give the other a file"
+        }
+        Refusal::NothingToChange => {
+            "backends update sends only the fields you name: give at least one field to update"
+        }
+        Refusal::NeedsGateway => {
+            "backends and discovery act on a running gateway: give --gateway URL or set MCP_GATEWAY_URL"
+        }
     }
 }
 
@@ -97,7 +115,7 @@ fn gateway_typed() -> bool {
 
 /// A usage refusal before any request: exit 2.
 fn refuse(refusal: Refusal) -> ExitCode {
-    usage_error(&sentence(refusal))
+    usage_error(sentence(refusal))
 }
 
 fn usage_error(message: &str) -> ExitCode {
@@ -442,7 +460,7 @@ fn stale_revision(body: &[u8]) -> Option<String> {
     answer["current"].as_str().map(str::to_owned)
 }
 
-// GAP (register 2697): the stale adopt's remedy is one of the parked sentences.
+/// What a stale adopt says to do: fetch a fresh listing, never a silent refresh.
 fn adopt_remedy() -> String {
-    "remedy wording pending: see the discovery listing".to_string()
+    "The listing has moved on: list the finds again (mcp-gateway api GET /ui/api/discovery) and adopt by its current revision.".to_string()
 }
