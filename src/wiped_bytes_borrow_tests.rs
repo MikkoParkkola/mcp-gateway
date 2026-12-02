@@ -223,6 +223,50 @@ mod builder {
             wrong.join("\n")
         );
     }
+
+    /// The builder sites the scan finds in `code`, and the pasted ones.
+    fn scan(code: &str) -> (BTreeMap<String, usize>, Vec<String>) {
+        let file = syn::parse_file(code).expect("snippet parses");
+        let mut scan = Scan {
+            file: std::path::Path::new("src/snippet.rs"),
+            fns: Vec::new(),
+            impls: Vec::new(),
+            sites: super::Sites::default(),
+        };
+        syn::visit::Visit::visit_file(&mut scan, &file);
+        (scan.sites.builders, scan.sites.pasted)
+    }
+
+    /// Each form is counted under its own kind, so changing one kind for
+    /// another with the count kept (M18's `with_capacity` in place of an
+    /// owner) still changes the key; a borrowed owner pasted is seen.
+    #[test]
+    fn w8_m18_the_scan_tells_each_form_apart() {
+        let (found, pasted) = scan(
+            "fn f(t: &T, r: &mut R) { let mut s = String::new(); s.push_str(\"x\"); \
+             let w = String::with_capacity(4); let c = t.clone(); let d = r.cloned(); \
+             let mut b = String::new(); r.read_to_string(&mut b); let v: Vec<u8> = r.bytes().collect(); \
+             let y = crate::yaml::to_string(&c); let m = format!(\"{}\", t.expose_str()); }",
+        );
+        for token in [
+            "String::new",
+            "push_str",
+            "String::with_capacity",
+            "clone",
+            "cloned",
+            "read_to_string",
+            "collect",
+            "fn to_string",
+            "format!",
+        ] {
+            assert!(
+                found.contains_key(&format!("f\t{token}")),
+                "{token} not counted: {found:?}"
+            );
+        }
+        assert_eq!(found["f\tString::new"], 2);
+        assert_eq!(pasted, ["f\tformat!"], "only the format! pastes an owner");
+    }
 }
 
 /// The two borrow names, the only ways an owner's bytes get out.
