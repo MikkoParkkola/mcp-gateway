@@ -732,7 +732,10 @@ fn no_hidden_item_reaches_a_script() {
         let name = hidden.rsplit(' ').next().unwrap_or(hidden);
         assert!(!zsh.contains(&format!("'{name}:")), "zsh offers {hidden}");
         assert!(
-            !zsh.contains(&format!("__{}_commands", hidden.replace(' ', "__"))),
+            !zsh.contains(&format!(
+                "__subcmd__{}_commands",
+                hidden.replace(' ', "__subcmd__")
+            )),
             "zsh context for {hidden}"
         );
     }
