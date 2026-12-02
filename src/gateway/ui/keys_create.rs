@@ -543,27 +543,14 @@ pub(super) async fn create_key(
     if let Some(axum::Extension(hook)) = &before_lock {
         (hook.0)();
     }
+    let target = (IntentKind::KeyCreate, name.as_str(), checked.context);
     #[cfg(test)]
     let written = match &inject {
         Some(axum::Extension(injected)) => (injected.0)(),
-        None => {
-            write_audited(
-                &state,
-                &guard,
-                (IntentKind::KeyCreate, &name, checked.context),
-                replace,
-            )
-            .await
-        }
+        None => write_audited(&state, &guard, target, replace).await,
     };
     #[cfg(not(test))]
-    let written = write_audited(
-        &state,
-        &guard,
-        (IntentKind::KeyCreate, &name, checked.context),
-        replace,
-    )
-    .await;
+    let written = write_audited(&state, &guard, target, replace).await;
     let Decided {
         refusal,
         held: holds,
