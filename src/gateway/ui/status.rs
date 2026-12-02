@@ -73,20 +73,7 @@ impl StatusView {
 /// `CountsOnly` counts only the backends `scope` admits. `Full` lists the
 /// registry's backends, then each server `config` holds with `enabled: false`
 /// that the registry does not hold, by name; `config` is read for `Full` only.
-/// Both views carry `ui_api_version`, set here once (D6).
 pub(super) fn status_body(
-    state: &AppState,
-    view: StatusView,
-    scope: BackendGrant<'_>,
-    config: Option<&crate::config::Config>,
-) -> Value {
-    let mut body = view_body(state, view, scope, config);
-    body["ui_api_version"] = crate::ui_api_version::UI_API_VERSION.into();
-    body
-}
-
-/// [`status_body`] for one view, before the UI API version is added.
-fn view_body(
     state: &AppState,
     view: StatusView,
     scope: BackendGrant<'_>,
@@ -113,6 +100,7 @@ fn view_body(
             "degraded_count": total - healthy,
             "uptime_secs": state.process.uptime_secs(),
             "version": env!("CARGO_PKG_VERSION"),
+            "ui_api_version": crate::ui_api_version::UI_API_VERSION,
         });
         add_restart(&mut body, view, state.meta_mcp.restart_board().status());
         return body;
@@ -188,6 +176,7 @@ fn view_body(
         "tool_count": tool_count,
         "uptime_secs": state.process.uptime_secs(),
         "version": env!("CARGO_PKG_VERSION"),
+        "ui_api_version": crate::ui_api_version::UI_API_VERSION,
         "circuit_breakers": {
             "closed": cb_closed,
             "open": cb_open,
