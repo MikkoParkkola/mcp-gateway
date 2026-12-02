@@ -249,9 +249,6 @@ fn fish_and_powershell_lines_carry_short_and_help() {
     assert_eq!(pwsh_subs, subs, "PowerShell subcommand rows");
 }
 
-/// C2 (shorts and descendants): no hidden argument's short letter is offered where it is hidden, in bash, fish and
-/// PowerShell per context; in zsh, a hidden letter no visible argument uses appears nowhere (a letter shared with a
-/// Nothing under a hidden command gets a bash branch or a zsh context.
 #[test]
 fn no_hidden_short_or_descendant_reaches_a_script() {
     let mut root = <crate::cli::Cli as clap::CommandFactory>::command();
