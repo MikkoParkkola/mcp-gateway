@@ -89,7 +89,17 @@ fn lock_of(dir: &Path, name: &str) -> PathBuf {
             "fixture: lock dir {made:?}"
         );
     }
-    #[cfg(not(unix))]
+    // Private from the start, as the delete makes it: a folder that inherits
+    // its access list is refused as not owner-only.
+    #[cfg(windows)]
+    {
+        let made = crate::private_fs::create_dir_private(parent);
+        assert!(
+            made.is_ok() || parent.is_dir(),
+            "fixture: lock dir {made:?}"
+        );
+    }
+    #[cfg(not(any(unix, windows)))]
     std::fs::create_dir_all(parent).expect("fixture: lock dir");
     path
 }
