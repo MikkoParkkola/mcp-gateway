@@ -35,6 +35,9 @@ pub(crate) struct Caller {
     /// Admin standing, set only by the transport from the authenticated
     /// caller; operator-scoped types are listed and subscribable with it.
     pub admin: bool,
+    /// The request matched its API key's previous secret. The request's
+    /// only: the stored `credential` never carries it.
+    pub(crate) previous_secret: bool,
 }
 
 impl Caller {

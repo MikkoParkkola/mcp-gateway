@@ -79,7 +79,7 @@ fn refuse_shared_credentials(
         return Ok(());
     };
     // Not text: the loader refuses it after the write, with its own message.
-    let Ok(bearer) = std::str::from_utf8(bearer.value.as_bytes()) else {
+    let Ok(bearer) = std::str::from_utf8(bearer.value.expose_bytes()) else {
         return Ok(());
     };
     // A key that cannot be compared refuses the bearer, never drops out of

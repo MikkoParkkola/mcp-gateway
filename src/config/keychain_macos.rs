@@ -185,7 +185,7 @@ impl SecretStore for MacKeychain {
             // `unsafe`, which ADR-028 rules out on macOS.
             let mut add = ItemAddOptions::new(ItemAddValue::Data {
                 class: ItemClass::generic_password(),
-                data: CFData::from_buffer(value.as_bytes()),
+                data: CFData::from_buffer(value.expose_bytes()),
             });
             add.set_service(&name)
                 .set_account_name(ACCOUNT)

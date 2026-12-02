@@ -227,6 +227,7 @@ fn exact_names_and_trailing_prefixes_still_load_and_decide_the_same() {
 
     let key = &config.auth.api_keys[0];
     let client = crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: key.name.clone(),
@@ -284,6 +285,7 @@ fn narrow_grants_decide_on_their_own() {
     let config = load(&yaml).expect("exact backends and a lone-star scope load");
     let key = &config.auth.api_keys[0];
     let client = crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         name: key.name.clone(),

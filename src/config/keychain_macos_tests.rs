@@ -43,7 +43,7 @@ fn an_entry_reads_back_byte_exact() {
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-exact")
         .expect("read");
-    assert_eq!(read.as_bytes(), b" a\n");
+    assert_eq!(read.expose_bytes(), b" a\n");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_read_value_does_not_show_in_debug() {
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-shown")
         .expect("read");
-    assert_eq!(read.as_bytes(), SENTINEL);
+    assert_eq!(read.expose_bytes(), SENTINEL);
     assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));
 }
 
@@ -146,9 +146,9 @@ fn b18_the_writer_round_trips_and_refuses_a_taken_name() {
     assert_eq!(store.exists(name), Ok(false));
     assert_eq!(store.create(name, b" a\n"), Ok(format!("keychain:{name}")));
     assert_eq!(store.exists(name), Ok(true));
-    assert_eq!(store.read(name).expect("read back").as_bytes(), b" a\n");
+    assert_eq!(store.read(name).expect("read back").expose_bytes(), b" a\n");
     assert_eq!(store.create(name, b"other"), Err(StoreError::Exists));
-    assert_eq!(store.read(name).expect("kept").as_bytes(), b" a\n");
+    assert_eq!(store.read(name).expect("kept").expose_bytes(), b" a\n");
     store.delete(name).expect("delete");
     assert_eq!(store.exists(name), Ok(false));
     assert_eq!(store.delete(name), Ok(()), "already gone is gone");
@@ -170,7 +170,7 @@ fn b18_the_largest_value_round_trips_byte_exact() {
     let name = "mcp-gateway.b18-large.1.00ff";
     store.create(name, &value).expect("create");
     assert_eq!(
-        store.read(name).expect("read back").as_bytes(),
+        store.read(name).expect("read back").expose_bytes(),
         value.as_slice()
     );
     store.delete(name).expect("delete");

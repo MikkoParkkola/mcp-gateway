@@ -648,6 +648,7 @@ async fn a_refresh_inside_the_grace_period_answers_not_found_and_keeps_the_row()
     let before = std::fs::read(&row).ok();
     assert!(before.is_some(), "beta's row outlives the startup pass");
     let caller = crate::events::Caller {
+        previous_secret: false,
         principal: Some("p".to_owned()),
         identity: None,
         read_key: None,

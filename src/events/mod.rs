@@ -75,6 +75,7 @@ pub(crate) use admin::{ReplayRefusal, is_dead_reason};
 pub(crate) use fanout::CatalogueScan;
 #[cfg(feature = "webui")]
 pub(crate) use governance::Actor;
+pub(crate) use records::ReadFromOwnStore;
 pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).

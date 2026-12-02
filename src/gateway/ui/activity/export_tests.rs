@@ -574,6 +574,7 @@ fn the_whole_download_stays_within_the_byte_cap() {
         answer_integrity_unattributed: serde_json::Value::Null,
         delivery_beyond_window: 0,
         signing_anchor: ["no_secret"; 2],
+        as_of: None,
     })
     .len();
     assert!(header_and_end <= super::csv_framing());

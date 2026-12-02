@@ -154,6 +154,9 @@ pub(super) enum Kind {
     /// A call an identity grant refused that has no invocation record of its
     /// own: read from its grant decision record, listed as a blocked call.
     Refusal,
+    /// A settings save whose outcome no `admin_action` in the read carries:
+    /// its intent record is that save's one row.
+    ConfigSave,
 }
 
 impl Kind {
@@ -169,6 +172,7 @@ impl Kind {
             Self::Call | Self::Refusal => "call",
             Self::Config => "config",
             Self::AdminAction => "admin_action",
+            Self::ConfigSave => "config_save",
         }
     }
 }
@@ -214,6 +218,9 @@ pub(super) fn kind_of(line: &Line) -> Option<Kind> {
         }
         Which::Invocation => match str_field(e, "event") {
             Some("admin_action") => Some(Kind::AdminAction),
+            // A save's intent: a row only while no outcome in the read pairs
+            // it, which the read's `Joiner` decides before access and filters.
+            Some("config_save_intent") => Some(Kind::ConfigSave),
             Some(_) => None,
             // A call record is the one kind with a request hash and no
             // event, action or type marker.
@@ -363,7 +370,9 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
             );
             row.insert("outcome".into(), "change".into());
             row.insert("who".into(), named_who(e));
+            save_members(&mut row, line, kind);
         }
+        Kind::ConfigSave => save_members(&mut row, line, kind),
     }
     Some(row.into())
 }
@@ -377,6 +386,52 @@ fn named_who(e: &Value) -> Value {
         copy(&mut who, w, &["account", "authority", "subject"]);
     }
     who.into()
+}
+
+/// A settings save's members on its row. An admin action's record also says
+/// how the save ended and the intent it pairs with (every other admin action
+/// has neither); a `config_save` row is the intent's own named members, with
+/// `outcome` naming the row's class as for an admin action. How an unfinished
+/// save ended is the listing read's `save_outcome`, never the line's.
+fn save_members(row: &mut Map<String, Value>, line: &Line, kind: Kind) {
+    let e = &line.entry;
+    if kind == Kind::ConfigSave {
+        copy(row, e, &["fields", "outside_change"]);
+        if let Some(id) = save_intent_id(line, kind) {
+            row.insert("intent_id".into(), id.into());
+        }
+        row.insert("outcome".into(), "change".into());
+        if e.get("who").is_some() {
+            row.insert("who".into(), named_who(e));
+        }
+        return;
+    }
+    if let Some(word) = str_field(e, "save_outcome") {
+        row.insert("save_outcome".into(), served_outcome(word).into());
+    }
+    copy(row, e, &["intent_id"]);
+}
+
+/// A save's outcome word as a row serves it: the writer's `indeterminate`
+/// reads as `unknown`, so no row can show an undetermined save as done.
+fn served_outcome(word: &str) -> &str {
+    if word == "indeterminate" {
+        "unknown"
+    } else {
+        word
+    }
+}
+
+/// The one id that pairs a settings save's two records: the intent line's
+/// own entry hash, which the writer puts on the save's `admin_action` as
+/// `intent_id`. `None` for every other kind, and for a save refused before
+/// any intent existed.
+pub(super) fn save_intent_id(line: &Line, kind: Kind) -> Option<&str> {
+    match kind {
+        Kind::AdminAction => str_field(&line.entry, "intent_id"),
+        Kind::ConfigSave => str_field(&line.entry, "entry_hash"),
+        Kind::Call | Kind::Config | Kind::Refusal => None,
+    }
 }
 
 /// A call's request-side findings, from its decision record alone: the
@@ -431,7 +486,7 @@ impl Filter {
             let have = match kind {
                 Kind::Call | Kind::Refusal => str_field(e, "server"),
                 Kind::Config => str_field(e, "target_id"),
-                Kind::AdminAction => None,
+                Kind::AdminAction | Kind::ConfigSave => None,
             };
             if have != Some(server.as_str()) {
                 return false;
@@ -439,7 +494,7 @@ impl Filter {
         }
         if let Some(caller) = &self.caller {
             let have = match kind {
-                Kind::Call | Kind::Refusal | Kind::AdminAction => who_account(),
+                Kind::Call | Kind::Refusal | Kind::AdminAction | Kind::ConfigSave => who_account(),
                 Kind::Config => str_field(e, "actor_id"),
             };
             if have != Some(caller.as_str()) {

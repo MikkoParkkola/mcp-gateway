@@ -13,6 +13,7 @@ use figment::value::{Dict, Map};
 use figment::{Metadata, Profile, Provider};
 
 use crate::Result;
+use crate::wiped_bytes::WipedText;
 
 /// Env names the config writer resolves its template's secret slots through
 /// while it validates a save, before any store entry exists. Reserved: a
@@ -46,11 +47,12 @@ pub(crate) fn reserved_slot_reference(text: &str) -> Option<(String, usize)> {
     None
 }
 
-/// A selected config file and the text it held when it was read.
+/// A selected config file and the text it held when it was read. The text is
+/// an owner that zeroes it on drop; `Debug` shows its length only.
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigFile {
     path: PathBuf,
-    text: String,
+    text: WipedText,
 }
 
 impl ConfigFile {
@@ -65,8 +67,8 @@ impl ConfigFile {
     /// naming a reserved writer slot: the check a file read and startup's
     /// recovery preview share. [`super::Config::load_pending`] skips it on
     /// purpose, since its template names those slots.
-    fn of_text(path: PathBuf, text: String) -> Result<Self> {
-        if let Some((name, line)) = reserved_slot_reference(&text) {
+    fn of_text(path: PathBuf, text: WipedText) -> Result<Self> {
+        if let Some((name, line)) = reserved_slot_reference(text.expose_str()) {
             return Err(crate::Error::Config(format!(
                 "Refusing to load {}: line {line} references {name}; names starting \
                  {PENDING_SLOT_PREFIX} are reserved for the gateway's config writer, so \
@@ -82,7 +84,18 @@ impl ConfigFile {
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.text
+        self.text.expose_str()
+    }
+
+    /// The text's owner, moved out; nothing is copied.
+    pub(crate) fn into_text(self) -> WipedText {
+        self.text
+    }
+
+    /// A second owner of the text, for the config revision: a clone wiped on
+    /// its own drop, never a plain copy.
+    pub(super) fn text_bytes(&self) -> crate::wiped_bytes::WipedBytes {
+        self.text.clone().into_bytes()
     }
 }
 
@@ -90,17 +103,17 @@ impl super::Config {
     /// [`super::Config::load_literal`] of `path`, with the text it loaded: the
     /// bytes the strict checks ran on, from one read, for a caller that edits
     /// that text and must not edit any other.
-    pub(crate) fn load_literal_with_text(path: &Path) -> Result<(Self, String)> {
+    pub(crate) fn load_literal_with_text(path: &Path) -> Result<(Self, WipedText)> {
         Self::literal_with_text(path, super::Tolerance::Warn)
     }
 
     /// As [`Self::load_literal_with_text`], refusing a config whose env file
     /// does not read, for a write or the base a write starts from.
-    pub(crate) fn load_literal_with_text_checked(path: &Path) -> Result<(Self, String)> {
+    pub(crate) fn load_literal_with_text_checked(path: &Path) -> Result<(Self, WipedText)> {
         Self::literal_with_text(path, super::Tolerance::Fail)
     }
 
-    fn literal_with_text(path: &Path, tolerance: super::Tolerance) -> Result<(Self, String)> {
+    fn literal_with_text(path: &Path, tolerance: super::Tolerance) -> Result<(Self, WipedText)> {
         let file = ConfigFile::read(path.to_path_buf())?;
         let evaluated = Self::evaluate(
             Some(&file),
@@ -108,7 +121,7 @@ impl super::Config {
             tolerance,
             super::Expansion::Literal,
         )?;
-        Ok((evaluated.config, file.text))
+        Ok((evaluated.config, file.into_text()))
     }
 
     /// `text` evaluated as the file at `path` exactly as
@@ -117,7 +130,7 @@ impl super::Config {
     /// bytes supplied: startup's look at the config a pending journal's
     /// recovery would leave, before that recovery writes it.
     pub(crate) fn load_evaluated_text(path: &Path, text: &str) -> Result<super::Evaluated> {
-        let file = ConfigFile::of_text(path.to_path_buf(), text.to_owned())?;
+        let file = ConfigFile::of_text(path.to_path_buf(), WipedText::from(text.to_owned()))?;
         Self::evaluate(
             Some(&file),
             &super::SystemHome,
@@ -138,7 +151,7 @@ impl super::Config {
     ) -> Result<super::Evaluated> {
         let file = ConfigFile {
             path: path.to_path_buf(),
-            text: text.to_owned(),
+            text: WipedText::from(text.to_owned()),
         };
         let overlay =
             super::EnvOverlay::from_paths_checked(env_paths.as_paths())?.with_pending(pending);
@@ -157,7 +170,7 @@ impl super::Config {
     pub(crate) fn from_file_text(text: &str) -> Result<Self> {
         let file = ConfigFile {
             path: PathBuf::from("gateway.yaml"),
-            text: text.to_owned(),
+            text: WipedText::from(text.to_owned()),
         };
         let tree = figment::Figment::from(file);
         let mut config: Self = tree.extract().map_err(super::load_error::from_figment)?;
@@ -177,7 +190,7 @@ impl super::Config {
     pub(crate) fn merged_tree(text: Option<&str>) -> Result<figment::Figment> {
         let file = text.map(|text| ConfigFile {
             path: PathBuf::from("gateway.yaml"),
-            text: text.to_owned(),
+            text: WipedText::from(text.to_owned()),
         });
         // The env files the loader would choose, applied in order; one that
         // does not read is the error, so no write decides on half the tree.
@@ -201,7 +214,7 @@ impl Provider for ConfigFile {
     fn data(&self) -> figment::Result<Map<Profile, Dict>> {
         // `figment_data`, not `from_str_loose`: the provider's own read keeps
         // the document under its profile and returns figment's error type.
-        let mut data = crate::yaml::figment_data(&self.text)?;
+        let mut data = crate::yaml::figment_data(self.text.expose_str())?;
         for dict in data.values_mut() {
             resolve_backend_urls(dict).map_err(figment::Error::from)?;
         }
@@ -257,3 +270,23 @@ fn resolve_backend_urls(dict: &mut Dict) -> std::result::Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "refusal_text_tests.rs"]
+mod refusal_text_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "parser_gap_doc_tests.rs"]
+mod parser_gap_doc_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "holder_wipe_tests.rs"]
+mod holder_wipe_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "env_bytes_tests.rs"]
+mod env_bytes_tests;

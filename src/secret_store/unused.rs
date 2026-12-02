@@ -14,6 +14,7 @@ use walkdir::WalkDir;
 use super::inflight::{NotTaken, Probed, resolve, take};
 use super::{SecretStore, StoreError, StoreKind, UnusedEntry, Vault};
 use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
+use crate::wiped_bytes::{WipedBytes, WipedText};
 const CONFIG_UNREAD: &str = "the config could not be read";
 const CONFIG_PARSE: &str = "the config did not parse";
 const CAP_UNREAD: &str = "a capability file could not be read";
@@ -100,9 +101,10 @@ pub(crate) fn naming(sources: &NamingSources, name: &str) -> Result<Naming, Stri
     corpus(sources)?.naming(name)
 }
 /// Every source read once: the texts a suffix is searched in (lower-cased), the
-/// identities `file:` values resolve to, and one digest over all of it.
+/// identities `file:` values resolve to, and one digest over all of it. Each
+/// text is an owner, zeroed when the corpus drops.
 struct Corpus {
-    texts: Vec<String>,
+    texts: Vec<WipedText>,
     files: BTreeSet<FileId>,
     digest: String,
     entries_dir: PathBuf,
@@ -112,7 +114,11 @@ impl Corpus {
         let Some(suffix) = suffix_of(name) else {
             return Err("the entry name has no generated suffix".to_owned());
         };
-        if self.texts.iter().any(|text| text.contains(suffix)) {
+        if self
+            .texts
+            .iter()
+            .any(|text| text.expose_str().contains(suffix))
+        {
             return Ok(Naming::Named);
         }
         let path = self.entries_dir.join(name);
@@ -133,31 +139,30 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     // Through the config guard, as every gateway.yaml read is: a config the
     // gateway would refuse to load is refused here too.
     let config =
-        crate::config::read_checked_file(&sources.config, crate::config::CheckedFile::Config)
-            .map_err(|_| CONFIG_UNREAD.to_owned())?
-            .into_bytes();
+        crate::config::read_checked_text(&sources.config, crate::config::CheckedFile::Config)
+            .map_err(|_| CONFIG_UNREAD.to_owned())?;
     let root = sources.config.as_os_str().as_encoded_bytes();
     absorb(&mut hasher, 1, root);
-    absorb(&mut hasher, 2, &config);
-    texts.push(ascii_lower(&config));
-    let text = std::str::from_utf8(&config).map_err(|_| CONFIG_UNREAD.to_owned())?;
-    let parsed = crate::yaml::from_str::<Value>(text).map_err(|_| CONFIG_PARSE.to_owned())?;
-    take_strings(&parsed, &mut scalars);
+    absorb(&mut hasher, 2, config.expose_str().as_bytes());
+    texts.push(ascii_lower(config.expose_str().as_bytes()));
+    let parsed =
+        crate::yaml::from_str::<Value>(config.expose_str()).map_err(|_| CONFIG_PARSE.to_owned())?;
+    take_strings(parsed, &mut scalars);
     for path in &sources.env_files {
         let bytes = read_regular(path, "an env file could not be read")?;
         absorb(&mut hasher, 3, path.as_os_str().as_encoded_bytes());
-        absorb(&mut hasher, 4, &bytes);
-        texts.push(ascii_lower(&bytes));
+        absorb(&mut hasher, 4, bytes.expose_bytes());
+        texts.push(ascii_lower(bytes.expose_bytes()));
     }
     for value in &sources.env_values {
         absorb(&mut hasher, 5, value.as_bytes());
-        scalars.push(value.clone());
+        scalars.push(WipedText::from(value.clone()));
     }
     for value in &sources.process_env {
         let bytes = value.as_encoded_bytes();
         absorb(&mut hasher, 6, bytes);
         match value.to_str() {
-            Some(text) => scalars.push(text.to_owned()),
+            Some(text) => scalars.push(WipedText::from(text.to_owned())),
             None => texts.push(ascii_lower(bytes)),
         }
     }
@@ -166,7 +171,8 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     }
     let mut files = BTreeSet::new();
     for scalar in &scalars {
-        texts.push(scalar.to_lowercase());
+        let scalar = scalar.expose_str();
+        texts.push(lowered(scalar));
         if let Some(rest) = scalar.strip_prefix("file:").filter(|rest| !rest.is_empty()) {
             record_file(Path::new(rest), &mut files)?;
         }
@@ -178,17 +184,21 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
         entries_dir: sources.entries_dir.clone(),
     })
 }
-fn read_regular(path: &Path, sentence: &str) -> Result<Vec<u8>, String> {
+/// `path`'s bytes through the zeroing read, when it is a regular file.
+fn read_regular(path: &Path, sentence: &str) -> Result<WipedBytes, String> {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.is_file() => std::fs::read(path).map_err(|_| sentence.to_owned()),
+        Ok(meta) if meta.is_file() => std::fs::File::open(path)
+            .ok()
+            .and_then(|file| WipedBytes::read(file, Some(meta.len()), None).ok())
+            .ok_or_else(|| sentence.to_owned()),
         _ => Err(sentence.to_owned()),
     }
 }
 fn read_caps(
     dir: &Path,
     hasher: &mut Sha256,
-    texts: &mut Vec<String>,
-    scalars: &mut Vec<String>,
+    texts: &mut Vec<WipedText>,
+    scalars: &mut Vec<WipedText>,
 ) -> Result<(), String> {
     match std::fs::metadata(dir) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
@@ -212,28 +222,32 @@ fn read_caps(
     }
     paths.sort();
     for path in paths {
-        let bytes = std::fs::read(&path).map_err(|_| CAP_UNREAD.to_owned())?;
+        let bytes = read_regular(&path, CAP_UNREAD)?;
         absorb(hasher, 8, path.as_os_str().as_encoded_bytes());
-        absorb(hasher, 9, &bytes);
-        texts.push(ascii_lower(&bytes));
-        if let Ok(text) = std::str::from_utf8(&bytes)
+        absorb(hasher, 9, bytes.expose_bytes());
+        texts.push(ascii_lower(bytes.expose_bytes()));
+        if let Ok(text) = std::str::from_utf8(bytes.expose_bytes())
             && let Ok(value) = crate::yaml::from_str::<Value>(text)
         {
-            take_strings(&value, scalars);
+            take_strings(value, scalars);
         }
     }
     Ok(())
 }
-fn take_strings(value: &Value, out: &mut Vec<String>) {
+/// Moves every string in `value`, keys included and at any depth, into `out`
+/// as an owner: the tree is consumed, so no plain copy outlives the call.
+fn take_strings(value: Value, out: &mut Vec<WipedText>) {
     let mut pending = vec![value];
     while let Some(next) = pending.pop() {
         match next {
-            Value::String(text) => out.push(text.clone()),
+            Value::String(text) => out.push(WipedText::from(text)),
             Value::Array(items) => pending.extend(items),
             Value::Object(map) => {
                 // A key can carry a name too, escaped like any scalar.
-                out.extend(map.keys().cloned());
-                pending.extend(map.values());
+                for (key, item) in map {
+                    out.push(WipedText::from(key));
+                    pending.push(item);
+                }
             }
             _ => {}
         }
@@ -273,11 +287,24 @@ fn absorb(hasher: &mut Sha256, tag: u8, bytes: &[u8]) {
     hasher.update(bytes);
 }
 /// `bytes` with ASCII letters lower-cased, so a suffix matches in any case.
-fn ascii_lower(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|byte| char::from(byte.to_ascii_lowercase()))
-        .collect()
+fn ascii_lower(bytes: &[u8]) -> WipedText {
+    owned_exactly(
+        bytes
+            .iter()
+            .map(|byte| char::from(byte.to_ascii_lowercase())),
+    )
+}
+/// `text` lower-cased, char by char (a suffix is ASCII, so the final-sigma
+/// rule `str::to_lowercase` adds cannot change a match).
+fn lowered(text: &str) -> WipedText {
+    owned_exactly(text.chars().flat_map(char::to_lowercase))
+}
+/// `chars` in an owner whose buffer is sized once, exactly: a `String` that
+/// grew would leave each outgrown allocation behind unzeroed.
+fn owned_exactly<I: Iterator<Item = char> + Clone>(chars: I) -> WipedText {
+    let mut text = String::with_capacity(chars.clone().map(char::len_utf8).sum());
+    text.extend(chars);
+    WipedText::from(text)
 }
 fn refuse(sentence: &str) -> DeleteRefused {
     DeleteRefused::Failed(sentence.to_owned())
@@ -517,3 +544,7 @@ mod seam_tests;
 #[cfg(test)]
 #[path = "unused_tests.rs"]
 mod tests;
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "unused_wipe_tests.rs"]
+mod wipe_tests;

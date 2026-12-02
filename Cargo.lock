@@ -1957,6 +1957,7 @@ dependencies = [
  "proc-macro2",
  "process-wrap",
  "quick-xml",
+ "quote",
  "rand 0.10.3",
  "rcgen",
  "regex",

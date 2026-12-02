@@ -355,7 +355,8 @@ pub(crate) fn surviving_text(config: &Path) -> Result<Option<String>, NotRecover
     match journal.state {
         State::Staged => verified_original(&target, &path, &original, &journal).map(Some),
         State::AllRenamed => match crate::config::read_config_text(&target) {
-            Ok(Some(text)) => Ok(Some(text)),
+            // Transitional plain copy, removed in PR 3 (the writer's owner).
+            Ok(Some(text)) => Ok(Some(text.expose_str().to_owned())),
             Ok(None) => Err(NotRecovered::Failed(format!(
                 "{target} is gone but its journal {journal} is all_renamed; nothing was changed. Restore {target} from your own copy, then delete the journal",
                 target = target.display(),
@@ -417,7 +418,7 @@ fn refuse_v2_recovery(path: &Path) -> Result<(), NotRecovered> {
     let Ok(Some(text)) = crate::config::read_recovery_journal_v2(path) else {
         return Ok(());
     };
-    let Ok(fields) = serde_json::from_str::<serde_json::Value>(&text) else {
+    let Ok(fields) = serde_json::from_str::<serde_json::Value>(text.expose_str()) else {
         return Ok(());
     };
     if fields["version"].as_u64() == Some(2) {
@@ -457,7 +458,7 @@ fn verified_original(
             return Err(unreadable(&e));
         }
     };
-    if crate::hashing::sha256_hex(text.as_bytes()) != journal.original_revision {
+    if crate::hashing::sha256_hex(text.expose_str().as_bytes()) != journal.original_revision {
         return Err(NotRecovered::Failed(format!(
             "{} does not match the digest its journal {} records, so it was not restored; compare it with {} by hand before restoring anything, then delete the journal",
             original.display(),
@@ -465,7 +466,8 @@ fn verified_original(
             target.display()
         )));
     }
-    Ok(text)
+    // Transitional plain copy, removed in PR 3 (the writer's owner).
+    Ok(text.expose_str().to_owned())
 }
 
 /// Targets whose original was restored by a recovery that then refused the
@@ -501,7 +503,7 @@ fn read(path: &Path) -> Result<Option<Journal>, UnreadConfig> {
         return Ok(None);
     };
     let journal: Journal =
-        serde_json::from_str(&text).map_err(|e| UnreadConfig::Failed(e.to_string()))?;
+        serde_json::from_str(text.expose_str()).map_err(|e| UnreadConfig::Failed(e.to_string()))?;
     if journal.version != VERSION {
         return Err(UnreadConfig::Failed(format!(
             "journal version {} is not {VERSION}",
