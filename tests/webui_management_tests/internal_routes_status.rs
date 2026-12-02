@@ -108,7 +108,7 @@ async fn ui_status_redacts_for_a_non_admin() {
 
 /// The number `--version` prints after `UI API ` is the number the status route serves, end to end through the
 /// router. (V3 and V4, the builder's two views and their agreement with `--version`, are lib rows in
-/// src/gateway/ui/restart_tests.rs.)
+/// `src/gateway/ui/restart_tests.rs`.)
 #[tokio::test]
 async fn the_version_line_and_the_status_route_agree() {
     use clap::CommandFactory;
