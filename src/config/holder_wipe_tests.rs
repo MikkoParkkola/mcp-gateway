@@ -8,9 +8,7 @@
 use std::path::PathBuf;
 
 use crate::config::{EnvOverlay, PENDING_SLOT_PREFIX};
-use crate::wiped_bytes::{
-    ProbeWipe, probe_allocations, probe_any_holds, probe_reset, probe_wipes,
-};
+use crate::wiped_bytes::{ProbeWipe, probe_allocations, probe_any_holds, probe_reset, probe_wipes};
 
 /// A temp file holding `text`, private to its owner on every platform (0600
 /// on Unix, an owner-only ACL on Windows) so the guarded read takes it; kept

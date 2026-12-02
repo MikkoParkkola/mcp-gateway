@@ -43,7 +43,10 @@ fn w5_yaml_that_does_not_parse_holds_no_value() {
     let refusal = config_refusal("server:\n  name: [W5-C2-VALUE, {unclosed\n");
     // The parser's own refusal, which gives a position; no other refusal a
     // load can give here does.
-    assert!(refusal.contains(" column "), "the YAML parse refusal: {refusal}");
+    assert!(
+        refusal.contains(" column "),
+        "the YAML parse refusal: {refusal}"
+    );
     assert!(!refusal.contains("W5-C2-VALUE"), "{refusal}");
 }
 
