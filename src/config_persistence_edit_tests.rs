@@ -289,7 +289,7 @@ fn the_text_editor_refuses_a_config_the_guard_refuses() {
 /// Row W8 (D5b PR 3a): the config writer's own buffers of the file's text,
 /// old and new, are wiping owners, seen through the owners' test probe.
 mod w8 {
-    use super::{CommentLoss, Path, config_file, edit_config, edit_config_text};
+    use super::{CommentLoss, Config, Path, config_file, edit_config, edit_config_text};
     use crate::wiped_bytes::{probe_allocations, probe_any_holds, probe_reset, probe_wipes};
 
     /// Whether a wipe since the last reset hit `addr` and left it all zero.
@@ -471,5 +471,74 @@ mod w8 {
         assert_eq!(text_of(&path), original);
         assert!(zero_wipe_of(original.len()), "restored text not zeroed");
         assert!(!probe_any_holds(b"W8-VIA-MARKER"));
+    }
+
+    /// `render` called directly, as the writer calls it: the text it hands
+    /// back must itself be an owner (its `Debug` a length, not the text) and
+    /// be zeroed when it drops. Unlike (i) and (ii), this does not lean on a
+    /// later parse's own copy of the text.
+    fn rendered_is_an_owner(
+        old: &str,
+        mode: CommentLoss,
+        edit: impl FnOnce(&mut Config),
+        marker: &str,
+    ) {
+        let (_dir, path) = config_file(old);
+        let (before, text) = Config::load_literal_with_text(&path).expect("loads");
+        let mut config = before.clone();
+        edit(&mut config);
+        probe_reset();
+        let Ok(Some((written, _))) = super::super::render(
+            &path,
+            Some(&before),
+            Some(text.expose_str()),
+            &config,
+            mode,
+            super::super::Splice::NoRemoval,
+        ) else {
+            panic!("render gives text to write");
+        };
+        let debug = format!("{written:?}");
+        assert!(
+            !debug.contains(marker),
+            "the writer's text is no owner: {debug}"
+        );
+        let seen = probe_wipes().len();
+        drop(written);
+        assert!(
+            probe_wipes()[seen..]
+                .iter()
+                .any(|w| !w.bytes.is_empty() && w.bytes.iter().all(|b| *b == 0)),
+            "dropping the writer's text zeroed nothing"
+        );
+        assert!(!probe_any_holds(marker.as_bytes()));
+    }
+
+    /// (i-d) The splice's own result, through `render`.
+    #[test]
+    fn w8_i_d_the_splice_result_is_an_owner() {
+        let old = "# kept\nserver:\n  port: 39011\nbackends:\n  keep:\n    command: W8-ID-MARKER\n";
+        rendered_is_an_owner(
+            old,
+            CommentLoss::Refuse,
+            |config| {
+                config
+                    .backends
+                    .insert("w8id".into(), super::backend("w8-id-new"));
+            },
+            "W8-ID-MARKER",
+        );
+    }
+
+    /// (ii-d) The full render's own result, through `render`.
+    #[test]
+    fn w8_ii_d_the_full_render_result_is_an_owner() {
+        let old = "server:\n  port: 39012\nbackends:\n  keep:\n    command: W8-IID-MARKER\n";
+        rendered_is_an_owner(
+            old,
+            CommentLoss::Rewrite,
+            |config| config.server.port = 39213,
+            "W8-IID-MARKER",
+        );
     }
 }
