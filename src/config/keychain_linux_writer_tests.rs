@@ -126,12 +126,15 @@ fn b16_delete_in_a_locked_collection_spawns_nothing() {
     );
 }
 
+/// An entry still found after the clear is no definite failure: the service
+/// may yet finish the delete, so the deleting mark stays (a timeout).
 #[test]
-fn b16_a_clear_that_leaves_the_entry_is_not_durable() {
+fn b16_a_clear_that_leaves_the_entry_is_a_timeout() {
     let dir = tempfile::tempdir().expect("tempdir");
     // Every search still finds the item, whatever clear reports.
     let keychain = keychain(dir.path(), UNLOCKED, FOUND, "exit 0", two_seconds());
-    assert!(matches!(keychain.delete(NAME), Err(StoreError::Failed(_))));
+    let got = keychain.delete(NAME);
+    assert!(matches!(got, Err(StoreError::TimedOut)), "{got:?}");
     assert!(calls(dir.path()).contains(&format!("secret-tool clear service {NAME}")));
 }
 
@@ -167,9 +170,13 @@ fn b16_an_entry_gone_after_a_failing_clear_is_removed() {
 #[test]
 fn b16_a_search_that_fails_after_the_clear_is_a_timeout() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let keychain = keychain_after_clear(dir.path(), "exit 1", "exit 0");
+    let searched = dir.path().join("searched-after-clear");
+    let after = format!("touch '{}'; exit 1", searched.display());
+    let keychain = keychain_after_clear(dir.path(), &after, "exit 0");
     let got = keychain.delete(NAME);
     assert!(matches!(got, Err(StoreError::TimedOut)), "{got:?}");
+    // The timeout came from the search after the clear, not an earlier step.
+    assert!(searched.exists(), "{}", calls(dir.path()));
 }
 
 #[test]
@@ -291,6 +298,60 @@ fn b9_a_probe_that_times_out_is_unavailable_not_a_pending_write() {
     let secret_tool = stub(dir.path(), "secret-tool", "exit 0");
     let keychain = LinuxKeychain::with_programs(gdbus, secret_tool, Duration::from_millis(300));
     assert!(matches!(keychain.probe(), Err(StoreError::Unavailable(_))));
+}
+
+/// A `gdbus` call that never answers within the bound.
+const STALL: &str = "exec sleep 30";
+
+/// A `gdbus` running `locked_read` for the collection's `Locked` read and
+/// `search` for every `SearchItems`; `secret-tool` always succeeds.
+fn stalling(dir: &Path, locked_read: &str, search: &str) -> LinuxKeychain {
+    let gdbus = stub(
+        dir,
+        "gdbus",
+        &format!("case \"$*\" in *Properties.Get*) {locked_read};; *) {search};; esac"),
+    );
+    let secret_tool = stub(dir, "secret-tool", "exit 0");
+    LinuxKeychain::with_programs(gdbus, secret_tool, Duration::from_millis(300))
+}
+
+fn answer(reply: &str) -> String {
+    format!("printf '%s\\n' \"{reply}\"")
+}
+
+/// A check before the store or the clear writes nothing, so its timeout is
+/// plain unavailability, never a write or delete that may still land.
+fn assert_ran_nothing(dir: &Path, got: Result<impl std::fmt::Debug, StoreError>) {
+    assert!(matches!(got, Err(StoreError::Unavailable(_))), "{got:?}");
+    assert!(!calls(dir).contains("secret-tool"), "{}", calls(dir));
+}
+
+#[test]
+fn b16_a_delete_whose_first_search_times_out_ran_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = stalling(dir.path(), &answer(UNLOCKED), STALL);
+    assert_ran_nothing(dir.path(), keychain.delete(NAME));
+}
+
+#[test]
+fn b16_a_delete_whose_unlock_check_times_out_ran_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = stalling(dir.path(), STALL, &answer(FOUND));
+    assert_ran_nothing(dir.path(), keychain.delete(NAME));
+}
+
+#[test]
+fn b11_a_create_whose_unlock_check_times_out_ran_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = stalling(dir.path(), STALL, &answer(NONE));
+    assert_ran_nothing(dir.path(), keychain.create(NAME, b"v"));
+}
+
+#[test]
+fn b15_a_create_whose_name_search_times_out_ran_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = stalling(dir.path(), &answer(UNLOCKED), STALL);
+    assert_ran_nothing(dir.path(), keychain.create(NAME, b"v"));
 }
 
 #[test]

@@ -158,7 +158,7 @@ fn unavailable(error: &CredError) -> KeychainError {
 }
 
 /// A reader error as a writer error. A timeout stays a timeout: the call is
-/// still running and may yet write.
+/// still running and may yet write, or a delete ran but was not confirmed.
 fn store_error(error: KeychainError) -> StoreError {
     match error {
         KeychainError::Timeout => StoreError::TimedOut,

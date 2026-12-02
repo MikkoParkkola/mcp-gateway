@@ -23,7 +23,8 @@ pub(crate) enum KeychainError {
     Locked,
     /// The store cannot be reached: no tool, no session bus, or a refusal.
     Unavailable(String),
-    /// The store did not answer within the bound (ADR-028 rule 7).
+    /// No conclusive answer: the store did not answer within the bound
+    /// (ADR-028 rule 7), or a removal ran but could not be confirmed.
     Timeout,
 }
 
@@ -170,7 +171,7 @@ pub(crate) fn confirm_absent(
 
 /// The whole delete: `remove` runs the OS delete (an entry already absent
 /// counts as removed), then absence is confirmed. A failed `remove` asks
-/// nothing.
+/// nothing; a confirmation that fails or still sees the entry is a `Timeout`.
 #[cfg(any(windows, test))]
 pub(crate) fn delete_confirmed(
     attempts: u32,

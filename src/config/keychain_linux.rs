@@ -154,10 +154,11 @@ impl SecretStore for LinuxKeychain {
 
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
         let secret_tool = self.secret_tool().map_err(store_error)?;
-        self.default_unlocked().map_err(store_error)?;
+        // Checks before the store run nothing: their timeout is no pending write.
+        self.default_unlocked().map_err(probe_error)?;
         // `secret-tool store` replaces an item with the same attributes, so
         // create-only is this check plus the vault lock around it.
-        if self.exists(name)? {
+        if self.search(name).map_err(probe_error)? != (0, 0) {
             return Err(StoreError::Exists);
         }
         let label = format!("--label={name}");
@@ -175,7 +176,8 @@ impl SecretStore for LinuxKeychain {
     }
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
-        match self.search(name).map_err(store_error)? {
+        // Checks before the clear run nothing: their timeout is no pending delete.
+        match self.search(name).map_err(probe_error)? {
             (0, 0) => return Ok(()),
             // Any locked match could make `clear` ask to unlock: refused.
             (_, 1..) => {
@@ -187,17 +189,15 @@ impl SecretStore for LinuxKeychain {
         }
         let secret_tool = self.secret_tool().map_err(store_error)?;
         // The same gate as every other spawn.
-        self.default_unlocked().map_err(store_error)?;
+        self.default_unlocked().map_err(probe_error)?;
         run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
         // Durable means gone: the search, not the exit status, decides. Once
         // the clear has run, a search that cannot answer leaves the outcome
-        // open (a timeout), never a definite failure.
+        // open (a timeout), never a definite failure; so does an entry still
+        // found, as the service may yet finish the delete.
         match self.search(name) {
             Ok((0, 0)) => Ok(()),
-            Ok(_) => Err(StoreError::Failed(
-                "secret-tool clear left the entry in place".into(),
-            )),
-            Err(_) => Err(StoreError::TimedOut),
+            _ => Err(StoreError::TimedOut),
         }
     }
 }
