@@ -532,10 +532,11 @@ impl CapabilityBackend {
     pub fn status(&self) -> CapabilityBackendStatus {
         let caps = self.capabilities.read();
         let health = self.executor.health_metrics();
+        let capabilities: Vec<String> = caps.winners().map(|(c, _)| c.name.clone()).collect();
         CapabilityBackendStatus {
             name: self.name.clone(),
-            capabilities_count: caps.len(),
-            capabilities: caps.entries.iter().map(|c| c.name.clone()).collect(),
+            capabilities_count: capabilities.len(),
+            capabilities,
             healthy: health.healthy,
             consecutive_failures: health.consecutive_failures,
             latency_p95_ms: health.latency_p95_ms,

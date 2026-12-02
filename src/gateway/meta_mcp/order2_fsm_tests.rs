@@ -336,6 +336,13 @@ mod duplicate_names {
             let status = cat.cap.status();
             assert_eq!(status.capabilities, [NAME], "status names");
             assert_eq!(status.capabilities_count, 1, "status count");
+            let (snapshot, _) = cat.cap.catalogue_snapshot();
+            let described: Vec<&str> = snapshot.iter().map(|c| c.description.as_str()).collect();
+            assert_eq!(
+                described,
+                [description_of(winner)],
+                "webhook/events snapshot"
+            );
         }
     }
 

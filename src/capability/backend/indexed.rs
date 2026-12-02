@@ -151,6 +151,24 @@ impl IndexedCapabilities {
         self.index.contains_key(name)
     }
 
+    /// Whether `entries[position]` is the definition its name resolves to,
+    /// the one a call invokes. An earlier file of the same name is not.
+    fn is_winner(&self, position: usize) -> bool {
+        self.index.get(&self.entries[position].name) == Some(&position)
+    }
+
+    /// Every served definition with its tool, in load order. A definition
+    /// another file of the same name shadows is left out: anything shown to
+    /// a caller reads this, so it never shows what a call would not invoke.
+    pub(super) fn winners(&self) -> impl Iterator<Item = (&CapabilityDefinition, &Tool)> {
+        self.entries
+            .iter()
+            .zip(&self.tools)
+            .enumerate()
+            .filter(|(position, _)| self.is_winner(*position))
+            .map(|(_, pair)| pair)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }

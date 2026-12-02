@@ -23,9 +23,7 @@ impl CapabilityBackend {
     pub fn get_tools(&self) -> Vec<Tool> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
-        caps.entries
-            .iter()
-            .zip(caps.tools.iter())
+        caps.winners()
             .filter(|(entry, _tool)| {
                 self.executor
                     .missing_credential(&entry.auth, &mut oauth_seen)
@@ -45,9 +43,7 @@ impl CapabilityBackend {
     pub fn get_tools_for_state(&self, current_state: &str) -> Vec<Tool> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
-        caps.entries
-            .iter()
-            .zip(caps.tools.iter())
+        caps.winners()
             .filter(|(entry, _tool)| {
                 (entry.visible_in_states.is_empty()
                     || entry.visible_in_states.iter().any(|s| s == current_state))
@@ -83,19 +79,41 @@ impl CapabilityBackend {
         self.capabilities.read().get(name).cloned()
     }
 
-    /// List all capability names in insertion order.
+    /// List the served capability names in insertion order.
     pub fn list(&self) -> Vec<String> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .map(|c| c.name.clone())
+            .winners()
+            .map(|(c, _)| c.name.clone())
             .collect()
     }
 
-    /// List all capability definitions (cloned, insertion order).
+    /// List the served capability definitions (cloned, insertion order).
     pub fn list_capabilities(&self) -> Vec<CapabilityDefinition> {
-        self.capabilities.read().entries.clone()
+        self.capabilities
+            .read()
+            .winners()
+            .map(|(c, _)| c.clone())
+            .collect()
+    }
+
+    /// The served definitions clients are shown: each judged on its own
+    /// login under the same lock it is read under, so a reload between the
+    /// two cannot pair one definition with another's login.
+    pub(crate) fn listed_capabilities(
+        &self,
+        seen: &mut HashMap<String, bool>,
+    ) -> Vec<CapabilityDefinition> {
+        self.capabilities
+            .read()
+            .winners()
+            .filter(|(entry, _)| {
+                self.executor
+                    .missing_credential(&entry.auth, seen)
+                    .is_none()
+            })
+            .map(|(entry, _)| entry.clone())
+            .collect()
     }
 
     /// The names clients are shown now, sorted. A change between two calls is
@@ -105,14 +123,13 @@ impl CapabilityBackend {
         let mut names: Vec<String> = self
             .capabilities
             .read()
-            .entries
-            .iter()
-            .filter(|entry| {
+            .winners()
+            .filter(|(entry, _)| {
                 self.executor
                     .missing_credential(&entry.auth, &mut seen)
                     .is_none()
             })
-            .map(|entry| entry.name.clone())
+            .map(|(entry, _)| entry.name.clone())
             .collect();
         names.sort();
         names
@@ -177,9 +194,8 @@ impl CapabilityBackend {
     fn next_listing_expiry(&self) -> Option<u64> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .filter_map(|entry| self.executor.listing_expires_at(&entry.auth))
+            .winners()
+            .filter_map(|(entry, _)| self.executor.listing_expires_at(&entry.auth))
             .min()
     }
 

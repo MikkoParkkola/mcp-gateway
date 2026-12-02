@@ -149,10 +149,9 @@ impl MetaMcp {
         {
             let cap_killed = self.kill_switch.is_killed(&cap.name);
             let mut seen = std::collections::HashMap::new();
-            for capability in cap.list_capabilities() {
-                if (!capability.visible_in_states.is_empty()
-                    && !capability.visible_in_states.contains(&current_state))
-                    || !cap.is_listed_in(&capability.name, &mut seen)
+            for capability in cap.listed_capabilities(&mut seen) {
+                if !capability.visible_in_states.is_empty()
+                    && !capability.visible_in_states.contains(&current_state)
                 {
                     continue;
                 }
@@ -256,10 +255,9 @@ impl MetaMcp {
         {
             let cap_killed = self.kill_switch.is_killed(&cap.name);
             let mut seen = std::collections::HashMap::new();
-            for capability in cap.list_capabilities() {
-                if (!capability.visible_in_states.is_empty()
-                    && !capability.visible_in_states.contains(&current_state))
-                    || !cap.is_listed_in(&capability.name, &mut seen)
+            for capability in cap.listed_capabilities(&mut seen) {
+                if !capability.visible_in_states.is_empty()
+                    && !capability.visible_in_states.contains(&current_state)
                 {
                     continue;
                 }

@@ -47,9 +47,8 @@ impl CapabilityBackend {
     pub(crate) fn routing_fields(&self) -> Vec<(String, String, Vec<String>)> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .map(|c| {
+            .winners()
+            .map(|(c, _)| {
                 (
                     c.name.clone(),
                     c.metadata.category.clone(),
