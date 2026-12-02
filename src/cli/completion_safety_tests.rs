@@ -4,6 +4,357 @@
 
 use super::*;
 
+// C1a/C1b/C2 content rows read per context, kept in this file only because completion_tests.rs is at the size limit.
+use std::collections::BTreeSet;
+
+/// Bash's branch body for the command at `path` (the root when empty), up to its closing `;;`.
+fn bash_branch<'a>(bash: &'a str, path: &str) -> &'a str {
+    let label = if path.is_empty() {
+        // The root's arm label comes from the `",$1")` arm, whose next line sets it as `cmd="..."`.
+        let arm = bash.split(",$1\")").nth(1).expect("bash root arm");
+        let set = arm.split("cmd=\"").nth(1).expect("bash root cmd");
+        set[..set.find('"').expect("cmd quote")].to_owned()
+    } else {
+        format!(
+            "mcp__subcmd__gateway__subcmd__{}",
+            path.replace(' ', "__subcmd__")
+        )
+    };
+    let arm = format!("        {label})\n");
+    let start = bash
+        .find(&arm)
+        .unwrap_or_else(|| panic!("bash arm {label}"))
+        + arm.len();
+    let tail = &bash[start..];
+    &tail[..tail.find("\n            ;;\n").unwrap_or(tail.len())]
+}
+
+/// The command names zsh lists for `path` (the root when empty): the `'name:about'` lines of that context's
+/// `_commands` function, or none when its list is the one-line `commands=()`.
+fn zsh_names(zsh: &str, path: &str) -> BTreeSet<String> {
+    let context: String = path
+        .split_whitespace()
+        .map(|w| format!("__subcmd__{w}"))
+        .collect();
+    let head = format!("_mcp-gateway{context}_commands() {{\n    local commands; commands=(");
+    let start = zsh
+        .find(&head)
+        .unwrap_or_else(|| panic!("zsh context {path:?}"))
+        + head.len();
+    let list = &zsh[start..];
+    if list.starts_with(')') {
+        return BTreeSet::new();
+    }
+    list[..list.find("\n    )").expect("zsh list end")]
+        .lines()
+        .filter_map(|l| l.strip_prefix('\''))
+        .map(|l| l[..l.find(':').expect("name:about")].to_owned())
+        .collect()
+}
+
+/// C1a (zsh): each named context lists exactly its commands, the shell argument offers exactly the four shells, and
+/// every visible command's option block carries both global branches.
+#[test]
+fn zsh_carries_each_context_exactly() {
+    let zsh = script(CompletionShell::Zsh);
+    let mut built = <crate::cli::Cli as clap::CommandFactory>::command();
+    built.build();
+    let top: BTreeSet<String> = built
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .map(|c| c.get_name().to_owned())
+        .collect();
+    assert_eq!(top.len(), 25, "visible top level: {top:?}");
+    assert_eq!(zsh_names(&zsh, ""), top, "zsh root");
+    let set = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| (*n).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        zsh_names(&zsh, "tool"),
+        set(&["completions", "help", "inspect", "invoke", "list"])
+    );
+    assert_eq!(
+        zsh_names(&zsh, "identity grants"),
+        set(&["grant", "help", "list", "revoke"])
+    );
+    for leaf in ["tool invoke", "tool inspect", "tool completions"] {
+        assert_eq!(zsh_names(&zsh, leaf), BTreeSet::new(), "zsh {leaf}");
+    }
+    let shells = zsh
+        .split("':shell -- Target shell:((")
+        .nth(1)
+        .and_then(|r| r.split("))'").next())
+        .expect("zsh shell values");
+    let shells: BTreeSet<String> = shells
+        .lines()
+        .map(|l| l[..l.find("\\:").expect("value\\:help")].to_owned())
+        .collect();
+    assert_eq!(shells, set(&["bash", "zsh", "fish", "powershell"]));
+    let blocks: Vec<&str> = zsh
+        .split("_arguments \"${_arguments_options[@]}\" :")
+        .skip(1)
+        .map(|b| &b[..b.find("&& ret=0").unwrap_or(b.len())])
+        .collect();
+    let with_level: Vec<&&str> = blocks
+        .iter()
+        .filter(|b| b.contains("'--log-level=["))
+        .collect();
+    for block in &with_level {
+        assert!(
+            block.contains("'--config=["),
+            "zsh block without --config: {block}"
+        );
+    }
+    assert_eq!(
+        with_level.len(),
+        visible_commands().len(),
+        "zsh --log-level blocks"
+    );
+}
+
+/// The contexts of the completion copy the generators read, `(path, command)`, without clap's `help` subtree: the
+/// oracle for help and about text (the flag and command sets are held against the full tree in C1b).
+fn copy_contexts() -> Vec<(String, clap::Command)> {
+    let mut tree = completion_tree(&tools());
+    tree.build();
+    let mut out = Vec::new();
+    let mut todo = vec![(String::new(), tree)];
+    while let Some((path, cmd)) = todo.pop() {
+        for sub in cmd
+            .get_subcommands()
+            .filter(|s| !s.is_hide_set() && s.get_name() != "help")
+        {
+            let p = format!("{path} {}", sub.get_name()).trim().to_owned();
+            todo.push((p, sub.clone()));
+        }
+        out.push((path, cmd));
+    }
+    out
+}
+
+/// One fish single-quoted text from just after its opening quote, `\\` and `\'` read back: (text, rest after it).
+fn fish_quoted(s: &str) -> (String, &str) {
+    let mut text = String::new();
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => text.push(chars.next().expect("escaped char").1),
+            '\'' => return (text, &s[i + 1..]),
+            _ => text.push(c),
+        }
+    }
+    panic!("unclosed fish quote: {s}");
+}
+
+/// C1b (lines): fish's `complete` lines and PowerShell's rows carry, both ways, exactly the tree's
+/// `(path, short, long, help)` per visible flag and `(path, name, about)` per visible subcommand.
+#[test]
+fn fish_and_powershell_lines_carry_short_and_help() {
+    let text =
+        |s: Option<&clap::builder::StyledStr>| s.map_or_else(String::new, ToString::to_string);
+    let mut flags = BTreeSet::new();
+    let mut subs = BTreeSet::new();
+    for (path, cmd) in copy_contexts() {
+        for arg in cmd.get_arguments().filter(|a| !a.is_hide_set()) {
+            if let Some(long) = arg.get_long() {
+                let short = arg.get_short().map_or_else(String::new, String::from);
+                flags.insert((
+                    path.clone(),
+                    short,
+                    format!("--{long}"),
+                    text(arg.get_help()),
+                ));
+            }
+        }
+        for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
+            subs.insert((
+                path.clone(),
+                sub.get_name().to_owned(),
+                text(sub.get_about()),
+            ));
+        }
+    }
+    assert!(flags.contains(&(
+        String::new(),
+        "p".into(),
+        "--port".into(),
+        "Port the gateway listens on (overrides config file)".into()
+    )));
+    let fish = script(CompletionShell::Fish);
+    let (mut fish_flags, mut fish_subs) = (BTreeSet::new(), BTreeSet::new());
+    for line in fish.lines() {
+        if let Some(rest) = line.strip_prefix("complete -c mcp-gateway -n \"__fish_mcp_gateway_at ")
+        {
+            let (path, rest) = rest.split_once("\" ").expect("fish condition");
+            let (short, rest) = match rest.strip_prefix("-s ") {
+                Some(r) => (r[..1].to_owned(), &r[2..]),
+                None => (String::new(), rest),
+            };
+            let rest = rest.strip_prefix("-l ").expect("fish -l");
+            let (long, rest) = rest.split_once(" -d '").expect("fish -d");
+            let help = fish_quoted(rest).0;
+            fish_flags.insert((path.trim().to_owned(), short, format!("--{long}"), help));
+        } else if let Some(rest) =
+            line.strip_prefix("complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at ")
+        {
+            let (at, rest) = rest.split_once("\" -a '").expect("fish -a");
+            if rest.starts_with('(') {
+                continue;
+            }
+            let (name, rest) = fish_quoted(rest);
+            let about = fish_quoted(rest.strip_prefix(" -d '").expect("fish sub -d")).0;
+            let path = at.strip_suffix('0').expect("fish sub at").trim().to_owned();
+            fish_subs.insert((path, name, about));
+        }
+    }
+    assert_eq!(fish_flags, flags, "fish flag lines");
+    assert_eq!(fish_subs, subs, "fish subcommand lines");
+    let rows = pwsh_table(&script(CompletionShell::Powershell));
+    let plain = |p: &str| {
+        p.strip_prefix("mcp-gateway")
+            .unwrap_or(p)
+            .trim_start_matches(';')
+            .replace(';', " ")
+    };
+    let helps: std::collections::BTreeMap<(String, String), String> = rows
+        .iter()
+        .filter(|r| r.len() == 5 && r[1] == "help")
+        .map(|r| ((plain(&r[0]), r[2].clone()), r[3].clone()))
+        .collect();
+    let pwsh_flags: BTreeSet<_> = rows
+        .iter()
+        .filter(|r| r.len() == 5 && r[1] == "flag")
+        .map(|r| {
+            let (path, long) = (plain(&r[0]), r[2].clone());
+            let help = helps
+                .get(&(path.clone(), long.clone()))
+                .cloned()
+                .expect("pwsh help row");
+            (path, r[3].trim_start_matches('-').to_owned(), long, help)
+        })
+        .collect();
+    assert_eq!(
+        helps.len(),
+        pwsh_flags.len(),
+        "one PowerShell help row per flag"
+    );
+    assert_eq!(pwsh_flags, flags, "PowerShell flag and help rows");
+    let pwsh_subs: BTreeSet<_> = rows
+        .iter()
+        .filter(|r| r.len() == 5 && r[1] == "sub")
+        .map(|r| (plain(&r[0]), r[2].clone(), r[3].clone()))
+        .collect();
+    assert_eq!(pwsh_subs, subs, "PowerShell subcommand rows");
+}
+
+/// C2 (shorts and descendants): no hidden argument's short letter is offered where it is hidden, in bash, fish and
+/// PowerShell per context; in zsh, a hidden letter no visible argument uses appears nowhere (a letter shared with a
+/// visible argument is held for zsh by C0: zsh is clap_complete's output of the copy that strips hidden arguments).
+/// Nothing under a hidden command gets a bash branch or a zsh context.
+#[test]
+fn no_hidden_short_or_descendant_reaches_a_script() {
+    let mut root = <crate::cli::Cli as clap::CommandFactory>::command();
+    root.build();
+    let mut hidden = Vec::new();
+    let mut todo = vec![(String::new(), root)];
+    while let Some((path, cmd)) = todo.pop() {
+        for arg in cmd.get_arguments().filter(|a| a.is_hide_set()) {
+            if let Some(c) = arg.get_short() {
+                hidden.push((path.clone(), c, arg.is_global_set()));
+            }
+        }
+        for sub in cmd
+            .get_subcommands()
+            .filter(|s| !s.is_hide_set() && s.get_name() != "help")
+        {
+            todo.push((
+                format!("{path} {}", sub.get_name()).trim().to_owned(),
+                sub.clone(),
+            ));
+        }
+    }
+    assert!(
+        hidden
+            .iter()
+            .any(|(p, c, _)| p == "tool invoke" && *c == 'C'),
+        "hidden -C on tool invoke: {hidden:?}"
+    );
+    let visible: Vec<String> = visible_commands()
+        .into_iter()
+        .map(|(p, _)| p.join(" "))
+        .collect();
+    let visible_shorts: BTreeSet<char> = visible_commands()
+        .iter()
+        .flat_map(|(_, cmd)| {
+            cmd.get_arguments()
+                .filter(|a| !a.is_hide_set())
+                .filter_map(clap::Arg::get_short)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let bash = script(CompletionShell::Bash);
+    let zsh = script(CompletionShell::Zsh);
+    let fish = fish_table(&script(CompletionShell::Fish));
+    let pwsh = pwsh_table(&script(CompletionShell::Powershell));
+    for (path, c, global) in &hidden {
+        let flag = format!("-{c}");
+        let here: Vec<&String> = visible.iter().filter(|p| *global || *p == path).collect();
+        for p in &here {
+            assert!(
+                !bash_flags(&bash, p).contains(&flag),
+                "bash offers hidden {flag} at `{p}`"
+            );
+            assert!(
+                !fish
+                    .iter()
+                    .any(|e| e.1 == "short" && e.2 == flag && e.0 == **p),
+                "fish {flag} at `{p}`"
+            );
+            assert!(
+                !pwsh.iter().any(|e| e.len() == 5
+                    && e[1] == "flag"
+                    && e[3] == flag
+                    && e[0] == pwsh_path(p)),
+                "pwsh {flag} at `{p}`"
+            );
+        }
+        if !visible_shorts.contains(c) {
+            assert!(
+                !zsh.contains(&format!("'{flag}[")) && !zsh.contains(&format!("'{flag}+[")),
+                "zsh {flag}"
+            );
+        }
+    }
+    let (commands, _) = hidden_items();
+    for command in &commands {
+        let joined = command.replace(' ', "__subcmd__");
+        assert!(
+            !bash.contains(&format!("mcp__subcmd__gateway__subcmd__{joined}__subcmd__")),
+            "bash under {command}"
+        );
+        assert!(
+            !zsh.contains(&format!("__subcmd__{joined}__subcmd__")),
+            "zsh under {command}"
+        );
+    }
+}
+
+/// The flag words (`-x`, `--long`) bash's branch for `path` offers.
+fn bash_flags(bash: &str, path: &str) -> BTreeSet<String> {
+    let opts = bash_branch(bash, path)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("opts=\""))
+        .unwrap_or_default();
+    opts.trim_end_matches('"')
+        .split_whitespace()
+        .filter(|w| w.starts_with('-'))
+        .map(str::to_owned)
+        .collect()
+}
+
 // The help's command substitution names its own file: the refused value `$(touch canary)` must reach no script, and
 // a help string holding that same text would make the substring check below unpassable.
 const HOSTILE_HELP: &str =
