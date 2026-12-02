@@ -130,3 +130,234 @@ async fn a_state_transition_logs_the_session_by_fingerprint() {
     assert!(response.error.is_none(), "{response:?}");
     assert_fingerprinted(&captured.text(), "Session FSM state transition", id);
 }
+
+/// DUPNAME: two files that define one capability name. Every reader
+/// shows only the definition a call invokes (the name index's), judged on its
+/// own login, and the load warns once per shadowed name.
+mod duplicate_names {
+    use super::*;
+    use crate::capability::{CapabilityBackend, CapabilityExecutor};
+    use crate::config::{EnvOverlay, LiveEnv, ResolvedEnvFiles};
+
+    const NAME: &str = "dup_cap";
+    const SHADOW_WARNING: &str = "capability name is defined in more than one file";
+
+    /// One capability file per directory, so the winner depends only on the
+    /// order the directories were registered in, never on a directory walk.
+    struct Catalogue {
+        meta: MetaMcp,
+        cap: Arc<CapabilityBackend>,
+        dirs: Vec<tempfile::TempDir>,
+        _keys: tempfile::TempDir,
+    }
+
+    fn key_of(tag: &str) -> String {
+        format!("DUPNAME_KEY_{}", tag.to_uppercase())
+    }
+
+    fn description_of(tag: &str) -> String {
+        format!("duplicate from {tag}")
+    }
+
+    fn file_in(dir: &tempfile::TempDir) -> String {
+        dir.path().join("dup.yaml").display().to_string()
+    }
+
+    /// Registers one directory per tag, in `tags` order, and loads each; then
+    /// runs a real reload, the path that keeps both definitions today.
+    async fn catalogue(tags: &[&str], keys_present: &[&str]) -> Catalogue {
+        let keys = tempfile::tempdir().unwrap();
+        let env_file = keys.path().join("keys.env");
+        let vars: String = keys_present
+            .iter()
+            .map(|tag| format!("{}=x\n", key_of(tag)))
+            .collect();
+        crate::gateway::test_helpers::write_owner_only(&env_file, vars).unwrap();
+        let env = Arc::new(LiveEnv::new(
+            Arc::new(EnvOverlay::from_paths(&[env_file])),
+            ResolvedEnvFiles::default(),
+        ));
+        let cap = Arc::new(CapabilityBackend::new(
+            "dup",
+            Arc::new(CapabilityExecutor::new().with_env(env)),
+        ));
+        let mut dirs = Vec::new();
+        for tag in tags {
+            let dir = tempfile::tempdir().unwrap();
+            crate::gateway::test_helpers::write_owner_only(
+                dir.path().join("dup.yaml"),
+                format!(
+                    "name: {NAME}\ndescription: {}\nproviders:\n  primary:\n    service: rest\n    \
+                     config:\n      base_url: https://example.invalid\n      path: /{tag}\nauth:\n  \
+                     required: true\n  type: bearer\n  key: \"env:{}\"\n",
+                    description_of(tag),
+                    key_of(tag)
+                ),
+            )
+            .unwrap();
+            cap.load_from_directory(dir.path().to_str().unwrap())
+                .await
+                .unwrap();
+            dirs.push(dir);
+        }
+        cap.reload().await.unwrap();
+        let meta = MetaMcp::new(Arc::new(BackendRegistry::new()));
+        meta.set_capabilities(Arc::clone(&cap));
+        Catalogue {
+            meta,
+            cap,
+            dirs,
+            _keys: keys,
+        }
+    }
+
+    /// The registration orders each row runs in; the last tag is the winner.
+    const ORDERS: [[&str; 2]; 2] = [["alpha", "bravo"], ["bravo", "alpha"]];
+
+    /// The premise, asserted before any reader: dispatch resolves the name to
+    /// the last registered directory's file. A fix may not move it.
+    fn assert_winner(cat: &Catalogue, winner: &str) {
+        let served = cat.cap.get(NAME).expect("the name resolves");
+        assert_eq!(
+            served.description,
+            description_of(winner),
+            "dispatch winner"
+        );
+    }
+
+    /// Each of the four discovery readers, by label, with what it returned.
+    async fn readers(meta: &MetaMcp) -> Vec<(&'static str, Value)> {
+        let caller = super::super::anonymous_caller();
+        vec![
+            (
+                "list",
+                meta.list_tools(&json!({}), None, &caller).await.unwrap(),
+            ),
+            (
+                "single-server list",
+                meta.list_tools(&json!({"server": "dup"}), None, &caller)
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "search tools",
+                meta.search_tools(&json!({"query": NAME}), None, &caller)
+                    .await
+                    .unwrap(),
+            ),
+            (
+                "code-mode search",
+                meta.code_mode_search_anon(&json!({"query": NAME}), None)
+                    .await
+                    .unwrap(),
+            ),
+        ]
+    }
+
+    fn entries(value: &Value) -> Vec<Value> {
+        value
+            .get("tools")
+            .or_else(|| value.get("matches"))
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("no tools/matches array: {value}"))
+            .clone()
+    }
+
+    /// DUPNAME.1 and .2: every reader lists the name once, with the winner's
+    /// description, exactly when the winner's own key is present.
+    #[tokio::test]
+    async fn every_reader_lists_only_the_winner_on_its_own_login() {
+        for [loser, winner] in ORDERS {
+            for (case, keys, listed) in [
+                ("winner key", vec![winner], true),
+                ("loser key", vec![loser], false),
+                ("both keys", vec![winner, loser], true),
+            ] {
+                let cat = catalogue(&[loser, winner], &keys).await;
+                assert_winner(&cat, winner);
+                let expected: &[&str] = if listed { &[NAME] } else { &[] };
+                for (label, value) in readers(&cat.meta).await {
+                    let context = format!("{label}, {case}, winner {winner}");
+                    assert_eq!(discovery_names(&value), expected, "{context}");
+                    for entry in entries(&value) {
+                        let text = entry["description"].as_str().unwrap_or_default();
+                        assert!(text.contains(&description_of(winner)), "{context}: {entry}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// DUPNAME.3: the listing and the `tools/list_changed` names hold the name
+    /// exactly once when the winner's key is present, and not at all when
+    /// only the shadowed definition's is.
+    #[tokio::test]
+    async fn the_listing_and_its_announcement_count_the_winner_once() {
+        for [loser, winner] in ORDERS {
+            for (keys, count) in [
+                (vec![winner], 1),
+                (vec![loser], 0),
+                (vec![winner, loser], 1),
+            ] {
+                let cat = catalogue(&[loser, winner], &keys).await;
+                assert_winner(&cat, winner);
+                let tools = cat.cap.get_tools();
+                let named = tools.iter().filter(|t| t.name == NAME).count();
+                assert_eq!(named, count, "get_tools, keys {keys:?}");
+                for tool in &tools {
+                    assert_eq!(
+                        tool.description.as_deref(),
+                        Some(description_of(winner).as_str()),
+                        "get_tools description, keys {keys:?}"
+                    );
+                }
+                let names = cat.cap.listed_names();
+                let named = names.iter().filter(|n| *n == NAME).count();
+                assert_eq!(named, count, "listed_names, keys {keys:?}");
+            }
+        }
+    }
+
+    /// The other readers that show capabilities: the initialize guide's
+    /// routing fields, the name list, and status (names and count).
+    #[tokio::test]
+    async fn the_guide_name_list_and_status_show_the_name_once() {
+        for [loser, winner] in ORDERS {
+            let cat = catalogue(&[loser, winner], &[winner, loser]).await;
+            assert_winner(&cat, winner);
+            let routed: Vec<String> = cat
+                .cap
+                .routing_fields()
+                .into_iter()
+                .map(|(name, _, _)| name)
+                .collect();
+            assert_eq!(routed, [NAME], "routing_fields");
+            assert_eq!(cat.cap.list(), [NAME], "list");
+            let status = cat.cap.status();
+            assert_eq!(status.capabilities, [NAME], "status names");
+            assert_eq!(status.capabilities_count, 1, "status count");
+        }
+    }
+
+    /// DUPNAME.4 on reload: three files of one name warn ONCE, naming the
+    /// served file and both shadowed ones.
+    #[tokio::test]
+    async fn a_reload_warns_once_per_shadowed_name() {
+        let cat = catalogue(&["alpha", "bravo", "charlie"], &[]).await;
+        assert_winner(&cat, "charlie");
+        let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
+        cat.cap.reload().await.unwrap();
+        drop(guard);
+        let text = captured.text();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains(SHADOW_WARNING))
+            .collect();
+        assert_eq!(lines.len(), 1, "one warning per name:\n{text}");
+        let [alpha, bravo, charlie] = [&cat.dirs[0], &cat.dirs[1], &cat.dirs[2]].map(file_in);
+        let line = lines[0];
+        assert!(line.contains(NAME), "{line}");
+        assert!(line.contains(&format!("served={charlie}")), "{line}");
+        assert!(line.contains(&alpha) && line.contains(&bravo), "{line}");
+    }
+}
