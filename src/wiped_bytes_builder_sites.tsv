@@ -3,11 +3,12 @@
 # file, function (Type::fn for a method), token, classes (CLASS:n, comma-separated, the n summing to the count),
 # reason. OWNER: the call acts on a wiping owner, or makes a String that is moved into one at once.
 # MESSAGE: an error, refusal or log text holding no file text. NAME: a key or backend name. NONTEXT: a value
-# that is not file text (a Config, a path, a list of names or numbers). TRANSITIONAL: edit_text's one copy,
-# removed by PR 3b. TREE: a clone of a value tree serialised from a Config, owed to PR 3t.
+# that is not file text (a path, a list of names or numbers, a borrowed slice); a copy of a Config or a backend
+# is not NONTEXT (lead check). TRANSITIONAL: edit_text's one copy, removed by PR 3b. TREE: a clone of a value
+# tree serialised from a Config, or a copy of a Config or backend, owed to PR 3t.
 # A site whose arguments borrow an owner must be OWNER only.
 src/config_persistence.rs	cli_lock	format!	MESSAGE:1	a refusal naming the path (:300)
-src/config_persistence.rs	edit_config	clone	NONTEXT:1	the loaded Config, configuration in use (:516)
+src/config_persistence.rs	edit_config	clone	TREE:1	a copy of the loaded Config, secrets included, dropped unwiped: owed to 3t (:516)
 src/config_persistence.rs	edit_config	format!	MESSAGE:3	load and write failures naming the path (:505, :518, :526)
 src/config_persistence.rs	edit_locked	format!	MESSAGE:1	"Not saved" naming the path; W8 (iv) shows it holds no value (:606)
 src/config_persistence.rs	load_existing_or_default	format!	MESSAGE:1	a load failure (:30)
@@ -41,7 +42,7 @@ src/config_persistence_splice.rs	changed_backends	cloned	NAME:1	backend names (:
 src/config_persistence_splice.rs	changed_backends	collect	NAME:1	backend names (:511)
 src/config_persistence_splice.rs	edit_block	push_str	OWNER:1	a line's comment appended to its owner (:393)
 src/config_persistence_splice.rs	edit_entry	collect	NONTEXT:2	borrowed lines and the line plan (:427, :448)
-src/config_persistence_splice.rs	edit_text	clone	NONTEXT:1	the loaded Config (:620)
+src/config_persistence_splice.rs	edit_text	clone	TREE:1	a copy of the loaded Config, secrets included: owed to 3t (:620)
 src/config_persistence_splice.rs	edit_text	to_owned	TRANSITIONAL:1	the spliced text copied out for the web UI's template; removed in PR 3b (:627)
 src/config_persistence_splice.rs	not_in_place	String::new	MESSAGE:1	an empty suffix (:584)
 src/config_persistence_splice.rs	not_in_place	collect	MESSAGE:1	"line N" labels (:572)
@@ -58,7 +59,7 @@ src/config_persistence_splice.rs	splice	collect	NONTEXT:3	borrowed lines and the
 src/config_persistence_splice.rs	splice	push_str	OWNER:1	the header's comment appended to its owner (:137)
 src/config_persistence_splice.rs	with_backend_edited	clone	NAME:1,TREE:1	the backends key (:48); the entry's value tree cloned, owed to 3t (:59)
 src/config_persistence_splice.rs	with_backend_edited	fn to_string	OWNER:1	the serialiser's text, moved into an owner in the same statement (:62)
-src/config_persistence_splice.rs	with_backends_edited	clone	NONTEXT:3,NAME:1	Configs and a backend in use (:545, :547, :549); the backend name (:549)
+src/config_persistence_splice.rs	with_backends_edited	clone	TREE:3,NAME:1	copies of a Config (:545, :547) and of a backend (:549), secrets included: owed to 3t; the backend name (:549)
 src/config_persistence_splice.rs	with_backends_edited	to_owned	OWNER:1	the incoming text, moved into the running owner in the same statement (:544)
 src/config_persistence_url.rs	leave_out_unheld_presence	clone	TREE:1	a presence subtree cloned, owed to 3t (:93)
 src/config_persistence_url.rs	render	fn to_string	OWNER:1	the full render's text, moved into an owner by the next call (:62)
