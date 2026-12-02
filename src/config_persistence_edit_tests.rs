@@ -318,8 +318,12 @@ mod w8 {
     fn w8_iii_the_returned_text_is_moved_into_an_owner_and_wiped() {
         let old = "server:\n  port: 39003\n";
         let (_dir, path) = config_file(old);
-        let new = "backends:\n  w8:\n    command: W8-III-NEW-MARKER-abcdef\n".to_owned();
-        let at = new.as_ptr() as usize;
+        let body = "backends:\n  w8:\n    command: W8-III-NEW-MARKER-abcdef\n";
+        // A capacity no copy of the text gets: a later owner that reuses this
+        // freed block (a copy of the text, M14) cannot pass as the move.
+        let mut new = String::with_capacity(body.len() + 61);
+        new.push_str(body);
+        let (at, cap) = (new.as_ptr() as usize, new.capacity());
         probe_reset();
         let written = edit_config_text(&path, move |current| {
             assert_eq!(current, Some(old), "the closure sees the file as it is");
@@ -332,7 +336,7 @@ mod w8 {
             "backends:\n  w8:\n    command: W8-III-NEW-MARKER-abcdef\n"
         );
         assert!(
-            probe_allocations().iter().any(|(addr, _)| *addr == at),
+            probe_allocations().contains(&(at, cap)),
             "no owner took the returned text's own buffer"
         );
         assert!(
