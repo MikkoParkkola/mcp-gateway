@@ -25,7 +25,11 @@ fn missing_shell() -> Option<String> {
             !Command::new(shell)
                 .arg("--version")
                 .output()
-                .is_ok_and(|out| out.status.success())
+                .is_ok_and(|out| {
+                    // The version goes to the test log, so a failing row names the shell it ran on.
+                    eprintln!("{shell}: {}", String::from_utf8_lossy(&out.stdout).trim());
+                    out.status.success()
+                })
         })
         .map(|shell| {
             format!("{shell} is not installed on this host (CI's int-a shard has fish and pwsh)")
@@ -657,9 +661,15 @@ fn one_word_in_both(work: &tempfile::TempDir, fish_script: &Path, pwsh_script: &
         format!("{value}\n"),
         "fish inserts {value} as one word"
     );
+    // A value led by a digit is offered single-quoted, every other one bare (C6: `'2fa_check'`).
+    let want = if value.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("'{value}'")
+    } else {
+        value.to_owned()
+    };
     let text = pwsh(work.path(), pwsh_script, &line, true)
         .into_iter()
-        .find(|c| c == value || *c == format!("'{value}'"))
+        .find(|c| *c == want)
         .unwrap_or_else(|| panic!("PowerShell offers {value}"));
     let printed = Command::new("pwsh")
         .current_dir(work.path())

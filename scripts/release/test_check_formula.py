@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """M4 (MIK-9681.CLIUX.20): the formula check passes only a Homebrew formula whose man-page resource carries this
-release's url and SHA256SUMS.txt hash and is the resource the install stages. One fault per fixture."""
+release's url and SHA256SUMS.txt hash and is the resource the install stages. One fault per fixture, except the empty
+resource body, which lacks both lines by construction."""
 
 import pathlib
 import subprocess
@@ -33,18 +34,18 @@ def formula(man_url=URL, man_sha=PAGE_SHA, other_url="https://example.invalid/x"
 
 
 class FormulaCheck(unittest.TestCase):
-    def run_check(self, text):
+    def run_check(self, text, sums=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / "mcp-gateway.rb").write_text(text)
-            (root / "SHA256SUMS.txt").write_text(f"{PAGE_SHA}  mcp-gateway.1\n{'c' * 64}  mcp-gateway-linux-x86_64\n")
+            (root / "SHA256SUMS.txt").write_text(sums if sums is not None else f"{PAGE_SHA}  mcp-gateway.1\n{'c' * 64}  mcp-gateway-linux-x86_64\n")
             return subprocess.run(
                 [sys.executable, str(SCRIPT), str(root / "mcp-gateway.rb"), VERSION, REPO, str(root / "SHA256SUMS.txt")],
                 capture_output=True, text=True,
             )
 
-    def assert_refused(self, text, message):
-        done = self.run_check(text)
+    def assert_refused(self, text, message, sums=None):
+        done = self.run_check(text, sums)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(message, done.stdout + done.stderr)
 
@@ -91,6 +92,18 @@ class FormulaCheck(unittest.TestCase):
         text = formula(with_install=False).replace("end\nend\n", f"end\n  def unused\n{line}  end\nend\n")
         self.assert_refused(text, 'no resource("man-page").stage { man1.install "mcp-gateway.1" }')
 
+    def test_the_hash_is_read_from_the_sums_file(self):
+        page = "d" * 64
+        done = self.run_check(formula(man_sha=page), sums=f"{page}  mcp-gateway.1\n{'c' * 64}  mcp-gateway-linux-x86_64\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_another_assets_hash_is_refused(self):
+        self.assert_refused(formula(man_sha="c" * 64), 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
+
+    def test_a_sums_file_without_the_page_is_refused(self):
+        self.assert_refused(formula(), 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt',
+                            sums=f"{'c' * 64}  mcp-gateway-linux-x86_64\n")
+
     def test_a_binary_mode_sums_line_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -102,16 +115,25 @@ class FormulaCheck(unittest.TestCase):
             )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_a_nested_do_block_is_refused(self):
-        nested = f'    on_macos do\n      url "{URL}"\n      sha256 "{PAGE_SHA}"\n    end\n'
-        text = formula(man_url=OLD_URL, man_sha=OTHER_SHA).replace('  resource "man-page" do\n',
-                                                                    f'  resource "man-page" do\n{nested}', 1)
-        self.assert_refused(text, 'resource "man-page": holds a nested do block')
-
-    def test_a_url_and_sha256_only_in_comments_are_refused(self):
-        text = formula().replace(f'    url "{URL}"', f'    # url "{URL}"').replace(f'    sha256 "{PAGE_SHA}"',
-                                                                               f'    # sha256 "{PAGE_SHA}"', 1)
+    def test_a_nested_block_does_not_hide_the_later_lines(self):
+        # The right url inside an `if`; the resource's own later url is wrong and must still be read.
+        nested = f'    if OS.mac?\n      url "{URL}"\n    end\n'
+        text = formula(man_url=OLD_URL).replace('  resource "man-page" do\n', f'  resource "man-page" do\n{nested}', 1)
         self.assert_refused(text, f'resource "man-page": url is not {URL}')
+
+    def test_an_empty_resource_body_reads_as_empty(self):
+        # The one fixture with two faults (no url, no hash): an empty body must not run on into the next resource,
+        # whose url and hash would otherwise be read as the man page's.
+        text = formula(other_url=URL, other_sha=PAGE_SHA).replace(
+            f'    url "{URL}"\n    sha256 "{PAGE_SHA}"\n  end\n  resource "other"', '  end\n  resource "other"', 1)
+        self.assert_refused(text, f'resource "man-page": url is not {URL}')
+
+    def test_a_url_only_in_a_comment_is_refused(self):
+        text = formula().replace(f'    url "{URL}"', f'    # url "{URL}"')
+        self.assert_refused(text, f'resource "man-page": url is not {URL}')
+
+    def test_a_sha256_only_in_a_comment_is_refused(self):
+        text = formula().replace(f'    sha256 "{PAGE_SHA}"', f'    # sha256 "{PAGE_SHA}"', 1)
         self.assert_refused(text, 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
 
     def test_commented_decoys_beside_the_right_lines_pass(self):

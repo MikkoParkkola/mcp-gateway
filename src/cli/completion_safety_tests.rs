@@ -578,18 +578,23 @@ fn no_argument_takes_an_unmodelled_shape() {
         );
     }
     assert_eq!(unmodelled(&root, &allowed), Vec::<String>::new());
-    let mut synthetic = clap::Command::new("mcp-gateway").subcommand(
-        clap::Command::new("s")
-            .arg(clap::Arg::new("multi").long("multi").num_args(2))
-            .arg(
-                clap::Arg::new("hyphen")
-                    .long("hyphen")
-                    .allow_hyphen_values(true),
-            )
-            .arg(clap::Arg::new("tail").num_args(1..).trailing_var_arg(true)),
-    );
+    let mut synthetic = clap::Command::new("mcp-gateway")
+        .subcommand(
+            clap::Command::new("s")
+                .arg(clap::Arg::new("multi").long("multi").num_args(2))
+                .arg(
+                    clap::Arg::new("hyphen")
+                        .long("hyphen")
+                        .allow_hyphen_values(true),
+                )
+                .arg(clap::Arg::new("tail").num_args(1..).trailing_var_arg(true)),
+        )
+        // Two levels down, so the walker must descend past the first subcommand to name it.
+        .subcommand(clap::Command::new("t").subcommand(
+            clap::Command::new("n").arg(clap::Arg::new("deep").long("deep").num_args(2)),
+        ));
     synthetic.build();
     let mut got = unmodelled(&synthetic, &[]);
     got.sort();
-    assert_eq!(got, ["`s` hyphen", "`s` multi", "`s` tail"]);
+    assert_eq!(got, ["`s` hyphen", "`s` multi", "`s` tail", "`t n` deep"]);
 }

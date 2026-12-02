@@ -31,9 +31,17 @@ def live(text: str) -> str:
 
 
 def resource_block(text: str, name: str) -> str | None:
-    # The body runs to the first line that is only `end`; an empty body matches empty, not the next resource.
-    match = re.search(rf'resource "{re.escape(name)}" do\n(.*?)^\s*end\n', text, re.S | re.M)
-    return match.group(1) if match else None
+    """The lines of `resource "<name>" do`, up to the `end` at its own indentation: a nested block (`do`, `if`,
+    `begin`) closes deeper, so it can never hide the resource's later lines."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() == f'resource "{name}" do':
+            indent = line[: len(line) - len(line.lstrip())]
+            for j in range(i + 1, len(lines)):
+                if lines[j] == indent + "end":
+                    return "\n".join(lines[i + 1 : j])
+            return None
+    return None
 
 
 def install_body(text: str) -> list[str]:
@@ -57,9 +65,6 @@ def problems(formula: str, version: str, repo: str, page_sha: str | None) -> lis
     block = resource_block(formula, "man-page")
     if block is None:
         found.append('no resource "man-page"')
-    elif re.search(r"\bdo\s*(\|[^|]*\|)?\s*$", block, re.M):
-        # The block match stops at the first `end`, so a nested block would hide the resource's own later lines.
-        found.append('resource "man-page": holds a nested do block')
     else:
         urls = re.findall(r'url "([^"]*)"', block)
         shas = re.findall(r'sha256 "([^"]*)"', block)

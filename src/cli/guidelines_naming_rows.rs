@@ -265,7 +265,7 @@ fn prefix_keeps_p_as_a_hidden_alias() {
         ("import", &["./openapi.yaml"]),
         ("import-url", &["https://api.example.com"]),
     ];
-    let mut checked = 0;
+    let mut checked = Vec::new();
     for (leaf, positional) in leaves {
         // import-url exists only with the discovery feature.
         let Some(node) = built()
@@ -291,7 +291,10 @@ fn prefix_keeps_p_as_a_hidden_alias() {
         let help = node.clone().render_long_help().to_string();
         assert!(help.contains("--prefix"), "{leaf}: {help}");
         assert!(!help.contains("-p, --prefix"), "{leaf}: {help}");
-        checked += 1;
+        checked.push(leaf);
     }
-    assert!(checked >= 1, "cap import is always built");
+    assert!(
+        checked.contains(&"import"),
+        "cap import is always built: {checked:?}"
+    );
 }
