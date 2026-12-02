@@ -28,6 +28,9 @@ use super::keys_write::{
     fixed, landed, not_written, refused_by_writer, state_uncertain, variant_of, write_audited,
 };
 use super::settings::caller_is_cli_key;
+
+/// Create's recovery when its write's outcome is unknown.
+const CREATE_RECOVERY: &str = "the key may or may not have been written: read GET /ui/api/keys before creating it again; a key listed there was never handed out and cannot be used, so remove it from gateway.yaml and reload first";
 use crate::config::{ApiKeyConfig, AuthConfig, Config, EnvOverlay};
 use crate::config_persistence::keyedit::{
     Change, FieldPath, Scalar, Segment, Template, edit_in_place,

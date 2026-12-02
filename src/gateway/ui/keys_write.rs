@@ -62,12 +62,12 @@ pub(super) fn fixed(status: StatusCode, message: &'static str) -> Response {
 /// A write whose outcome the gateway could not observe: the key may or may
 /// not be in gateway.yaml. Its secret was never returned, so the way out is
 /// to re-read the list, never to retry blindly.
-pub(super) fn state_uncertain() -> Response {
+pub(super) fn state_uncertain(recovery: &str) -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(json!({
             "error": "state_uncertain",
-            "recovery": "the key may or may not have been written: read GET /ui/api/keys before creating it again; a key listed there was never handed out and cannot be used, so remove it from gateway.yaml and reload first",
+            "recovery": recovery,
         })),
     )
         .into_response()
