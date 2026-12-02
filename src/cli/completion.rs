@@ -67,8 +67,9 @@ fn completion_name(value: &str) -> &'static str {
     Box::leak(value.to_owned().into_boxed_str())
 }
 
-/// A fresh copy of `source` holding only what completion reads: names, help, how it takes values, its value list
-/// and hint, and the shape flags clap checks when it builds the tree. Relations (`requires`, `conflicts_with`,
+/// A fresh copy of `source` holding only what completion reads: names, help (short and long), how it takes values,
+/// its value list and hint, and the shape flags clap checks when it builds the tree. Relations (`requires`,
+/// `conflicts_with`,
 /// groups) and aliases are left out: completion never uses them, and a relation may name a hidden argument this
 /// copy removes. clap cannot clear a relation on a cloned argument, hence the rebuild.
 fn completion_arg(source: &Arg) -> Arg {
@@ -90,6 +91,10 @@ fn completion_arg(source: &Arg) -> Arg {
     if let Some(help) = source.get_help() {
         arg = arg.help(help.clone());
     }
+    // The long help too: clap words a command's generated `--help` line by whether any argument has one.
+    if let Some(help) = source.get_long_help() {
+        arg = arg.long_help(help.clone());
+    }
     if let Some(range) = source.get_num_args() {
         arg = arg.num_args(range);
     }
@@ -106,6 +111,9 @@ fn visible_command(source: &Command, path: &str, tools: &[String]) -> Command {
     let mut command = Command::new(completion_name(source.get_name()));
     if let Some(about) = source.get_about() {
         command = command.about(about.clone());
+    }
+    if let Some(about) = source.get_long_about() {
+        command = command.long_about(about.clone());
     }
     if let Some(version) = source.get_version().filter(|_| path.is_empty()) {
         command = command.version(completion_name(version));
