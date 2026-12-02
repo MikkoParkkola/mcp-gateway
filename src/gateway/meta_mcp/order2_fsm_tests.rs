@@ -452,4 +452,33 @@ mod duplicate_names {
             "the unread file is not this load's: {line}"
         );
     }
+
+    /// Nested registered directories reach one file twice, by one path: that
+    /// is one file, not a duplicate, so the reload names no shadowed file.
+    #[tokio::test]
+    async fn one_file_reached_through_nested_directories_is_not_shadowed() {
+        let outer = tempfile::tempdir().unwrap();
+        let inner = outer.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        crate::gateway::test_helpers::write_owner_only(
+            inner.join("once.yaml"),
+            "name: once\ndescription: one file\nproviders:\n  primary:\n    service: rest\n    \
+             config:\n      base_url: https://example.invalid\n      path: /once\n",
+        )
+        .unwrap();
+        let cap = CapabilityBackend::new("dup", Arc::new(CapabilityExecutor::new()));
+        for dir in [outer.path(), inner.as_path()] {
+            cap.load_from_directory(dir.to_str().unwrap())
+                .await
+                .unwrap();
+        }
+        let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
+        cap.reload().await.unwrap();
+        drop(guard);
+        let text = captured.text();
+        assert!(
+            !text.contains(SHADOW_WARNING),
+            "one file, no warning:\n{text}"
+        );
+    }
 }
