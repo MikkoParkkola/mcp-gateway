@@ -335,16 +335,18 @@ fn flags_and_powershell_case_rules(s: &Shells) {
             &["--help"][..],
         ),
     ] {
-        let want = tree_flags(path);
+        let (want, attached) = tree_flags(path);
         for member in members {
             assert!(
                 want.contains(&(*member).to_owned()),
                 "{path:?} has {member}: {want:?}"
             );
         }
+        let mut fish_want: Vec<String> = want.iter().chain(&attached).cloned().collect();
+        fish_want.sort();
         assert_eq!(
             fish(work.path(), &fish_script, line),
-            want,
+            fish_want,
             "fish: {line:?}"
         );
         assert_eq!(
@@ -390,7 +392,7 @@ fn flags_and_powershell_case_rules(s: &Shells) {
 
 /// The long flags clap shows on the command at `path` once the tree is built (globals and `--help` included): the
 /// exact set a `--` completion offers there.
-fn tree_flags(path: &[&str]) -> Vec<String> {
+fn tree_flags(path: &[&str]) -> (Vec<String>, Vec<String>) {
     use clap::CommandFactory;
     let mut root = mcp_gateway::cli::Cli::command();
     root.build();
@@ -408,7 +410,18 @@ fn tree_flags(path: &[&str]) -> Vec<String> {
     flags.sort();
     flags.dedup();
     assert!(!flags.is_empty(), "{path:?} has flags");
-    flags
+    // fish also offers `--long=` for an optional-value option with a closed list (declared without `-r`, so fish
+    // lets its value attach); PowerShell offers the names only.
+    let attached: Vec<String> = at
+        .get_arguments()
+        .filter(|a| !a.is_hide_set() && a.get_action().takes_values())
+        .filter(|a| {
+            a.get_num_args().is_some_and(|n| n.min_values() == 0)
+                && !a.get_possible_values().is_empty()
+        })
+        .filter_map(|a| a.get_long().map(|l| format!("--{l}=")))
+        .collect();
+    (flags, attached)
 }
 
 /// C5's red proof against `clap_complete`: its own fish and PowerShell scripts for the same tree get these cases wrong,
