@@ -195,6 +195,86 @@ async fn esrch_with_the_leader_running_is_a_failed_kill() {
     end_tree(tree).await;
 }
 
+/// A backend that exits on SIGTERM leaves its group with no live member, so the
+/// kill that follows finds no process. Under `Esrch::AfterExit` the answer waits
+/// for that exit, and the kill counts as the kill of a group already gone even
+/// when it was sent while the leader still ran. The leader is held inside its
+/// TERM trap until the answer's wait has begun, so no scheduling decides the
+/// row: the same kill under `Esrch::Only`, which answers at once, is a failed
+/// kill. Linux only, as `Only`'s own row.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_exit_after_the_kill_is_still_the_kill_of_a_gone_group() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // Lets a held leader go on every path, a failed row's unwinding included.
+    struct Release(std::path::PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, "");
+        }
+    }
+    let dir = tempfile::tempdir().expect("workspace");
+    let mut cmd = tokio::process::Command::new("sh");
+    // The shell puts itself into its TERM trap once the trap is installed: no
+    // test code signals a pid it does not own, and the trap holds the leader
+    // until the row opens the release gate.
+    cmd.current_dir(dir.path()).args([
+        "-c",
+        "trap 'echo > in_trap.mark; while [ ! -e release.mark ]; do sleep 0.01; done; \
+         echo > trap_done.mark; exit 0' TERM\necho ready > ready.mark\nkill -TERM $$\n\
+         while :; do sleep 0.05; done",
+    ]);
+    let mut tree =
+        super::super::ChildTree::new(super::super::super::spawn_in_own_tree(cmd).expect("spawn"));
+    let pid = tree.pid.expect("the leader's pid");
+    let release = dir.path().join("release.mark");
+    let _release = Release(release.clone());
+    let mark = |name: &str| dir.path().join(name).exists();
+    let bound = crate::test_wait::HANG_BOUND;
+    crate::test_wait::wait_real_time(bound, || mark("ready.mark"))
+        .await
+        .expect("the TERM trap is installed");
+    crate::test_wait::wait_real_time(bound, || mark("in_trap.mark"))
+        .await
+        .expect("the leader is held in its TERM trap");
+    arm(pid);
+    inject(pid, Esrch::AfterExit);
+    // A scoped thread releases the leader once the answer's wait has begun, or
+    // when the kill came back without one; the scope joins it on every path, a
+    // panic in start_kill included. Reaching its bound instead fails the row by
+    // name: a gate opened by time alone proves nothing about the wait.
+    let returned = AtomicBool::new(false);
+    let on_bound = std::thread::scope(|s| {
+        let releaser = s.spawn(|| {
+            let by = std::time::Instant::now() + bound;
+            let on_bound = loop {
+                if waiting_for_exit(pid) || returned.load(Ordering::SeqCst) {
+                    break false;
+                }
+                if std::time::Instant::now() >= by {
+                    break true;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            std::fs::write(&release, "").expect("release the leader");
+            on_bound
+        });
+        tree.start_kill();
+        returned.store(true, Ordering::SeqCst);
+        releaser.join().expect("the release thread")
+    });
+    assert!(
+        !on_bound,
+        "the gate opened on the release thread's bound, not on the answer's wait"
+    );
+    assert_eq!(take(pid), [Sent::KillGone]);
+    assert!(
+        mark("trap_done.mark"),
+        "the leader left through its TERM trap, not a kill"
+    );
+    end_tree(tree).await;
+}
+
 /// A group kill answering ESRCH after the leader died between the check and the
 /// send, as the descendant sweep's SIGKILL can land, is the kill of a group
 /// already gone: the leader reads exited right after the ESRCH.
