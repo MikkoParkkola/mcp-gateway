@@ -180,10 +180,16 @@ fn every_json_rpc_error_builder_is_listed() {
 
 /// Scan `source` as a one-file crate.
 fn scan_fixture(source: &str) -> Builders {
+    scan(one_file_crate(source).path(), &["src/lib.rs"])
+}
+
+/// A crate in a fresh tempdir whose only file, `src/lib.rs`, is `source`; also read by
+/// the wire-error inventory's fixtures.
+pub(super) fn one_file_crate(source: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir(root.path().join("src")).expect("src dir");
     std::fs::write(root.path().join("src/lib.rs"), source).expect("write lib.rs");
-    scan(root.path(), &["src/lib.rs"])
+    root
 }
 
 /// An unlisted call fails, a listed one passes, and test code is not counted.
