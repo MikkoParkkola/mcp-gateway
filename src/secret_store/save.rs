@@ -102,9 +102,11 @@ pub(crate) struct NewSecret<'a> {
 pub(crate) enum SaveError<E> {
     /// Refused before anything was written.
     Refused(StoreError),
-    /// A store or index write failed; this save's entries were removed.
+    /// A store or index write failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Store(StoreError),
-    /// The caller's commit failed; this save's entries were removed.
+    /// The caller's commit failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Commit(E),
 }
 
@@ -112,8 +114,12 @@ pub(crate) enum SaveError<E> {
 /// their reference texts, in order. All or nothing (ADR-024).
 ///
 /// `commit` writes the config. It must leave the old config in force when it
-/// returns `Err`, since every new entry is then removed; a panic inside it
-/// removes them too. The lock order is reload, then config sidecar, then
+/// returns `Err`, since the new entries are then rolled back; a panic inside it
+/// rolls them back too. Rollback is best effort: a create that timed out, or
+/// an entry whose in-flight lock is held or unusable, or whose delete fails or
+/// times out, is kept. A kept
+/// entry stays live in the index, so the unused listing offers it while it
+/// still exists. The lock order is reload, then config sidecar, then
 /// vault: a caller holding either of the first two takes it before this.
 ///
 /// # Errors
