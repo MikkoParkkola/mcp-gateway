@@ -93,12 +93,13 @@ pub(crate) fn held_credential(headers: &axum::http::HeaderMap) -> Option<HeldCre
 /// identity. With authentication on, a session that presented no credential
 /// yields `None` as well.
 ///
-/// With agent authentication on, ingress refuses any request whose bearer is
-/// not a valid agent token, before gateway authentication is asked, so this
-/// does too: an expired token, a removed agent or a rotated key yields `None`
-/// in either gateway mode. A valid agent token that no gateway credential
-/// recognises gets the public identity, as ingress gave it on the public path
-/// that admitted the stream.
+/// With agent authentication on, the agent layer refuses any request whose
+/// bearer is not a valid agent token. It runs after gateway authentication,
+/// which has already attached a client; this does the same check first: an
+/// expired token, a removed agent or a rotated key yields `None` in either
+/// gateway mode. A valid agent token that no gateway credential recognises
+/// gets the public identity, as the public path that admitted the stream gave
+/// it.
 pub(crate) async fn current_client(
     state: &AuthState,
     credential: Option<&HeldCredential>,
@@ -172,6 +173,12 @@ pub(crate) async fn current_caller(
         // anonymous client (MIK-8286).
         KsCredential::Refused => return None,
         KsCredential::NotOurs => {}
+    }
+    // A configured key past its date is dead here too, even when it is also a
+    // valid agent token: the middleware refuses it on a public path, so the
+    // agent fallback must not keep it alive on a held credential.
+    if auth_config.is_expired_key(token) {
+        return None;
     }
     agent.is_some().then(|| found(super::public_client(), None))
 }
