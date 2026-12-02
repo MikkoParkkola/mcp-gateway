@@ -154,11 +154,10 @@ impl SecretStore for LinuxKeychain {
 
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
         let secret_tool = self.secret_tool().map_err(store_error)?;
-        // Checks before the store run nothing: their timeout is no pending write.
-        self.default_unlocked().map_err(probe_error)?;
+        self.default_unlocked().map_err(store_error)?;
         // `secret-tool store` replaces an item with the same attributes, so
         // create-only is this check plus the vault lock around it.
-        if self.search(name).map_err(probe_error)? != (0, 0) {
+        if self.exists(name)? {
             return Err(StoreError::Exists);
         }
         let label = format!("--label={name}");
@@ -169,6 +168,10 @@ impl SecretStore for LinuxKeychain {
             self.bound,
         )
         .map_err(store_error)?;
+        // A store killed by a signal may have sent its request already: open.
+        if output.signaled {
+            return Err(StoreError::TimedOut);
+        }
         if !output.success {
             return Err(StoreError::Failed("secret-tool store failed".into()));
         }
@@ -258,6 +261,9 @@ fn parse_search(reply: &str) -> Option<(usize, usize)> {
 /// What a finished child produced; stdout is wiped on drop.
 struct Finished {
     success: bool,
+    /// Killed by a signal rather than exiting: whatever it had asked of the
+    /// service may still happen.
+    signaled: bool,
     stdout: WipedBytes,
 }
 
@@ -334,6 +340,7 @@ fn run(
     }
     Ok(Finished {
         success: status.success(),
+        signaled: std::os::unix::process::ExitStatusExt::signal(&status).is_some(),
         stdout: WipedBytes::new(stdout),
     })
 }

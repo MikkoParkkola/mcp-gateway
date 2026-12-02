@@ -4,7 +4,6 @@
 //! the rows L18, L18b and L18c.
 
 use super::super::tests::index_bytes;
-#[cfg(unix)]
 use super::super::tests::rig as bare_dir;
 use super::{
     DeleteRefused, Deleted, Rig, delete_now, fault_rig, index_text, live_names, mark_of,
@@ -12,7 +11,6 @@ use super::{
 };
 #[cfg(unix)]
 use crate::events::sync_fault;
-#[cfg(unix)]
 use crate::secret_store::fresh_name;
 use crate::secret_store::index::Index;
 use crate::secret_store::inflight::{Probed, probe_all};
@@ -131,7 +129,7 @@ fn files_delete_whose_folder_sync_fails_is_a_timeout() {
     let name = fresh_name("unsynced", 18, 0xe);
     std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
     store.create(&name, b"value").expect("an entry");
-    sync_fault::arm(&store.entries_dir().to_path_buf(), 1);
+    sync_fault::arm(store.entries_dir(), 1);
     let got = store.delete(&name);
     assert_eq!(got, Err(StoreError::TimedOut), "{ROW}: {got:?}");
 }

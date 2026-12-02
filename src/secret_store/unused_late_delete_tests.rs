@@ -718,6 +718,7 @@ struct Stalling {
 }
 
 /// The caller's wait on a stalled delete.
+// limit-under-test (fires-only): the gated call never answers before the row opens it
 const STALL: Duration = Duration::from_millis(50);
 
 impl Stalling {

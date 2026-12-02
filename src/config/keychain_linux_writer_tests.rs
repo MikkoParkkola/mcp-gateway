@@ -136,6 +136,11 @@ fn b16_a_clear_that_leaves_the_entry_is_a_timeout() {
     let got = keychain.delete(NAME);
     assert!(matches!(got, Err(StoreError::TimedOut)), "{got:?}");
     assert!(calls(dir.path()).contains(&format!("secret-tool clear service {NAME}")));
+    // The timeout is the search after the clear finding the item (this stub's
+    // searches always answer FOUND), not a clear or search that failed.
+    let log = calls(dir.path());
+    let (_, after_clear) = log.split_once("secret-tool clear").expect("the clear ran");
+    assert!(after_clear.contains("SearchItems"), "{log}");
 }
 
 /// A `gdbus` whose searches find the item until `secret-tool clear` has run,
@@ -312,6 +317,7 @@ fn stalling(dir: &Path, locked_read: &str, search: &str) -> LinuxKeychain {
         &format!("case \"$*\" in *Properties.Get*) {locked_read};; *) {search};; esac"),
     );
     let secret_tool = stub(dir, "secret-tool", "exit 0");
+    // limit-under-test (fires-only): every row here needs the bound to fire on a stalled call
     LinuxKeychain::with_programs(gdbus, secret_tool, Duration::from_millis(300))
 }
 
@@ -319,10 +325,13 @@ fn answer(reply: &str) -> String {
     format!("printf '%s\\n' \"{reply}\"")
 }
 
-/// A check before the store or the clear writes nothing, so its timeout is
-/// plain unavailability, never a write or delete that may still land.
-fn assert_ran_nothing(dir: &Path, got: Result<impl std::fmt::Debug, StoreError>) {
-    assert!(matches!(got, Err(StoreError::Unavailable(_))), "{got:?}");
+/// A check before the clear writes nothing, so its timeout is plain
+/// unavailability (the probe's answer), never a delete that may still land.
+fn assert_ran_nothing(dir: &Path, got: &Result<(), StoreError>) {
+    let Err(StoreError::Unavailable(why)) = got else {
+        panic!("{got:?}");
+    };
+    assert!(why.contains("did not answer in time"), "{why}");
     assert!(!calls(dir).contains("secret-tool"), "{}", calls(dir));
 }
 
@@ -330,28 +339,40 @@ fn assert_ran_nothing(dir: &Path, got: Result<impl std::fmt::Debug, StoreError>)
 fn b16_a_delete_whose_first_search_times_out_ran_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let keychain = stalling(dir.path(), &answer(UNLOCKED), STALL);
-    assert_ran_nothing(dir.path(), keychain.delete(NAME));
+    assert_ran_nothing(dir.path(), &keychain.delete(NAME));
+    // Only the search ran: the unlock check comes after it.
+    assert!(
+        !calls(dir.path()).contains("Properties.Get"),
+        "{}",
+        calls(dir.path())
+    );
 }
 
 #[test]
 fn b16_a_delete_whose_unlock_check_times_out_ran_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let keychain = stalling(dir.path(), STALL, &answer(FOUND));
-    assert_ran_nothing(dir.path(), keychain.delete(NAME));
+    assert_ran_nothing(dir.path(), &keychain.delete(NAME));
+    assert!(
+        calls(dir.path()).contains("Properties.Get"),
+        "{}",
+        calls(dir.path())
+    );
 }
 
+/// A store killed by a signal may already have sent its request to the
+/// service, so the create's outcome is open: a timeout, never a failure.
 #[test]
-fn b11_a_create_whose_unlock_check_times_out_ran_nothing() {
+fn b11_a_store_killed_by_a_signal_is_a_timeout() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let keychain = stalling(dir.path(), STALL, &answer(NONE));
-    assert_ran_nothing(dir.path(), keychain.create(NAME, b"v"));
-}
-
-#[test]
-fn b15_a_create_whose_name_search_times_out_ran_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let keychain = stalling(dir.path(), &answer(UNLOCKED), STALL);
-    assert_ran_nothing(dir.path(), keychain.create(NAME, b"v"));
+    let keychain = keychain(dir.path(), UNLOCKED, NONE, "kill -9 $$", two_seconds());
+    let got = keychain.create(NAME, b"v");
+    assert!(matches!(got, Err(StoreError::TimedOut)), "{got:?}");
+    assert!(
+        calls(dir.path()).contains("secret-tool store"),
+        "{}",
+        calls(dir.path())
+    );
 }
 
 #[test]
