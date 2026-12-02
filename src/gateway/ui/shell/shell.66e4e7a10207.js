@@ -473,7 +473,7 @@ export async function api(path, init = {}) {
     throw new ApiError(0, path);
   }
   // A 401 to a request sent before the latest sign-in says nothing about now.
-  if (reply.status === 401 && epoch === authEpoch) showSignIn();
+  // M12: a 401 no longer shows the sign-in view.
   // Any answered write may have changed what waits for a restart.
   if (request.method !== 'GET' && request.method !== 'HEAD') refreshRestart();
   // A refusal is judged by its status alone. Its body only lends the gateway's own
