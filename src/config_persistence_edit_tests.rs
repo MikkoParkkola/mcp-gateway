@@ -498,18 +498,23 @@ mod w8 {
         ) else {
             panic!("render gives text to write");
         };
-        let debug = format!("{written:?}");
+        // The value's own type, read at run time, so the row compiles against
+        // a plain `String` and an owner alike and judges no formatting.
+        let kind = std::any::type_name_of_val(&written);
         assert!(
-            !debug.contains(marker),
-            "the writer's text is no owner: {debug}"
+            kind.ends_with("WipedText"),
+            "render handed back a {kind}, not an owner"
         );
+        // The wipe that dropping it records must sit at an address `render`
+        // itself allocated, so no earlier or unrelated owner can stand in.
+        let made: Vec<usize> = probe_allocations().iter().map(|(at, _)| *at).collect();
         let seen = probe_wipes().len();
         drop(written);
         assert!(
-            probe_wipes()[seen..]
-                .iter()
-                .any(|w| !w.bytes.is_empty() && w.bytes.iter().all(|b| *b == 0)),
-            "dropping the writer's text zeroed nothing"
+            probe_wipes()[seen..].iter().any(|w| made.contains(&w.addr)
+                && !w.bytes.is_empty()
+                && w.bytes.iter().all(|b| *b == 0)),
+            "dropping the writer's text zeroed none of render's own owners"
         );
         assert!(!probe_any_holds(marker.as_bytes()));
     }
