@@ -228,8 +228,11 @@ impl CapabilityBackend {
         super::super::op_gate::reach(super::super::op_gate::Step::BeforePublish);
         self.publish_revision(seq, part);
         self.catalogue_changed();
+        // From this reload's own files: after a partial reload the file map
+        // still holds the unread directories' files, which this load did not
+        // admit.
+        let shadowed = self.shadowed_among(trusted.clone());
         self.note_admitted(trusted, !partial);
-        let shadowed = self.shadowed_names();
         drop(operation);
 
         self.warn_shadowed(&shadowed);
@@ -251,16 +254,26 @@ impl CapabilityBackend {
         Ok(total)
     }
 
-    /// Each capability name more than one admitted file defines, with the
-    /// file served (the one the name resolves to) and the files it shadows.
-    /// Read under the caller's operation lock, so it describes one catalogue.
-    ///
-    /// ponytail: after a partial reload the file map keeps the unread
-    /// directories' files, so one of those can be named as shadowed.
+    /// [`Self::shadowed_among`] the files a startup load admitted: the file
+    /// map, which a startup fills from empty. Read under the caller's
+    /// operation lock, so it describes one catalogue.
     pub(crate) fn shadowed_names(&self) -> Vec<ShadowedName> {
+        let files: Vec<(String, String)> = self
+            .loaded_from
+            .read()
+            .iter()
+            .map(|(path, name)| (path.clone(), name.clone()))
+            .collect();
+        self.shadowed_among(files)
+    }
+
+    /// Each capability name more than one of `files` (path, name) defines,
+    /// with the file served (the one the name resolves to) and the files it
+    /// shadows.
+    fn shadowed_among(&self, files: Vec<(String, String)>) -> Vec<ShadowedName> {
         let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (path, name) in self.loaded_from.read().iter() {
-            by_name.entry(name.clone()).or_default().push(path.clone());
+        for (path, name) in files {
+            by_name.entry(name).or_default().push(path);
         }
         let caps = self.capabilities.read();
         by_name

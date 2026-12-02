@@ -168,14 +168,6 @@ impl IndexedCapabilities {
             .filter(|(position, _)| self.is_winner(*position))
             .map(|(_, pair)| pair)
     }
-
-    pub(super) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
 }
 
 /// The capability part for `caps`. The caller holds the catalogue lock, so

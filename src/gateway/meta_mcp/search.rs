@@ -149,12 +149,7 @@ impl MetaMcp {
         {
             let cap_killed = self.kill_switch.is_killed(&cap.name);
             let mut seen = std::collections::HashMap::new();
-            for capability in cap.listed_capabilities(&mut seen) {
-                if !capability.visible_in_states.is_empty()
-                    && !capability.visible_in_states.contains(&current_state)
-                {
-                    continue;
-                }
+            for capability in cap.listed_capabilities(&current_state, &mut seen) {
                 let tool = capability.to_mcp_tool();
                 if !profile.tool_allowed(&tool.name)
                     || !self.shows_tool(&cap.name, &tool, scope, session_id)
@@ -255,12 +250,7 @@ impl MetaMcp {
         {
             let cap_killed = self.kill_switch.is_killed(&cap.name);
             let mut seen = std::collections::HashMap::new();
-            for capability in cap.listed_capabilities(&mut seen) {
-                if !capability.visible_in_states.is_empty()
-                    && !capability.visible_in_states.contains(&current_state)
-                {
-                    continue;
-                }
+            for capability in cap.listed_capabilities(&current_state, &mut seen) {
                 let tool = capability.to_mcp_tool();
                 if !profile.tool_allowed(&tool.name)
                     || !self.shows_tool(&cap.name, &tool, scope, session_id)

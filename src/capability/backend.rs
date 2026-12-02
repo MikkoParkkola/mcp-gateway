@@ -518,14 +518,14 @@ impl CapabilityBackend {
         self.capabilities.read().contains(name)
     }
 
-    /// Get capability count.
+    /// Get capability count: one per name, the definitions a call can reach.
     pub fn len(&self) -> usize {
-        self.capabilities.read().len()
+        self.capabilities.read().index.len()
     }
 
     /// Check if backend has no capabilities.
     pub fn is_empty(&self) -> bool {
-        self.capabilities.read().is_empty()
+        self.capabilities.read().index.is_empty()
     }
 
     /// Get backend status.

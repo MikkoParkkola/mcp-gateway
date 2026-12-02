@@ -97,20 +97,29 @@ impl CapabilityBackend {
             .collect()
     }
 
-    /// The served definitions clients are shown: each judged on its own
-    /// login under the same lock it is read under, so a reload between the
-    /// two cannot pair one definition with another's login.
+    /// Definitions shown in `current_state`, read and judged under one lock.
+    /// Visibility in the state is checked before the login, the order search
+    /// has always used, so a hidden definition costs no token lookup; and a
+    /// reload cannot slip between a definition and its login verdict.
     pub(crate) fn listed_capabilities(
         &self,
+        current_state: &str,
         seen: &mut HashMap<String, bool>,
     ) -> Vec<CapabilityDefinition> {
         self.capabilities
             .read()
             .winners()
             .filter(|(entry, _)| {
-                self.executor
-                    .missing_credential(&entry.auth, seen)
-                    .is_none()
+                let shown = entry.visible_in_states.is_empty()
+                    || entry
+                        .visible_in_states
+                        .iter()
+                        .any(|state| state == current_state);
+                shown
+                    && self
+                        .executor
+                        .missing_credential(&entry.auth, seen)
+                        .is_none()
             })
             .map(|(entry, _)| entry.clone())
             .collect()

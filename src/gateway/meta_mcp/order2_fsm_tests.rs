@@ -189,7 +189,7 @@ mod duplicate_names {
                 format!(
                     "name: {NAME}\ndescription: {}\nproviders:\n  primary:\n    service: rest\n    \
                      config:\n      base_url: https://example.invalid\n      path: /{tag}\nauth:\n  \
-                     required: true\n  type: bearer\n  key: \"env:{}\"\n",
+                     required: true\n  type: bearer\n  key: \"env:{}\"\nmetadata:\n  category: area-{tag}\n",
                     description_of(tag),
                     key_of(tag)
                 ),
@@ -325,13 +325,18 @@ mod duplicate_names {
         for [loser, winner] in ORDERS {
             let cat = catalogue(&[loser, winner], &[winner, loser]).await;
             assert_winner(&cat, winner);
-            let routed: Vec<String> = cat
+            let routed: Vec<(String, String)> = cat
                 .cap
                 .routing_fields()
                 .into_iter()
-                .map(|(name, _, _)| name)
+                .map(|(name, category, _)| (name, category))
                 .collect();
-            assert_eq!(routed, [NAME], "routing_fields");
+            let expected = (NAME.to_owned(), format!("area-{winner}"));
+            assert_eq!(
+                routed,
+                [expected],
+                "routing_fields carry the winner's category"
+            );
             assert_eq!(cat.cap.list(), [NAME], "list");
             let listed: Vec<String> = cat
                 .cap
@@ -347,6 +352,7 @@ mod duplicate_names {
             let status = cat.cap.status();
             assert_eq!(status.capabilities, [NAME], "status names");
             assert_eq!(status.capabilities_count, 1, "status count");
+            assert_eq!(cat.cap.len(), 1, "public count");
             let (snapshot, _) = cat.cap.catalogue_snapshot();
             let described: Vec<&str> = snapshot.iter().map(|c| c.description.as_str()).collect();
             assert_eq!(
@@ -358,11 +364,22 @@ mod duplicate_names {
     }
 
     /// DUPNAME.4 on reload: three files of one name warn ONCE, naming the
-    /// served file and both shadowed ones.
+    /// served file and both shadowed ones; a second duplicated name gets its
+    /// own line, so one line for the whole catalogue fails.
     #[tokio::test]
     async fn a_reload_warns_once_per_shadowed_name() {
         let cat = catalogue(&["alpha", "bravo", "charlie"], &[]).await;
         assert_winner(&cat, "charlie");
+        let second = |dir: &tempfile::TempDir| dir.path().join("two.yaml").display().to_string();
+        for dir in &cat.dirs[..2] {
+            crate::gateway::test_helpers::write_owner_only(
+                second(dir),
+                "name: dup_two\ndescription: second name\nproviders:\n  primary:\n    \
+                 service: rest\n    config:\n      base_url: https://example.invalid\n      \
+                 path: /two\n",
+            )
+            .unwrap();
+        }
         let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
         cat.cap.reload().await.unwrap();
         drop(guard);
@@ -371,11 +388,48 @@ mod duplicate_names {
             .lines()
             .filter(|l| l.contains(SHADOW_WARNING))
             .collect();
-        assert_eq!(lines.len(), 1, "one warning per name:\n{text}");
+        assert_eq!(lines.len(), 2, "one warning per name:\n{text}");
         let [alpha, bravo, charlie] = [&cat.dirs[0], &cat.dirs[1], &cat.dirs[2]].map(file_in);
-        let line = lines[0];
-        assert!(line.contains(NAME), "{line}");
-        assert!(line.contains(&format!("served={charlie}")), "{line}");
-        assert!(line.contains(&alpha) && line.contains(&bravo), "{line}");
+        let first = lines
+            .iter()
+            .find(|l| l.contains(NAME))
+            .expect("a dup_cap line");
+        assert!(first.contains(&format!("served={charlie}")), "{first}");
+        assert!(first.contains(&alpha) && first.contains(&bravo), "{first}");
+        let other = lines
+            .iter()
+            .find(|l| l.contains("dup_two"))
+            .expect("a dup_two line");
+        assert!(
+            other.contains(&format!("served={}", second(&cat.dirs[1]))),
+            "{other}"
+        );
+        assert!(other.contains(&second(&cat.dirs[0])), "{other}");
+    }
+
+    /// A partial reload warns only about files it admitted: a directory it
+    /// could not read keeps its files in the file map, but this load did not
+    /// admit them, so the name they share is not shadowed by this load.
+    #[tokio::test]
+    async fn a_partial_reload_names_no_file_it_did_not_admit() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let cat = catalogue(&["alpha", "bravo"], &[]).await;
+        let unread = cat.dirs[0].path();
+        std::fs::set_permissions(unread, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The premise: a process that can still read it (root) proves nothing.
+        assert!(
+            std::fs::read_dir(unread).is_err(),
+            "the directory is unreadable"
+        );
+        let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
+        let reloaded = cat.cap.reload().await;
+        drop(guard);
+        std::fs::set_permissions(unread, std::fs::Permissions::from_mode(0o755)).unwrap();
+        reloaded.unwrap();
+        let text = captured.text();
+        assert!(
+            !text.contains(SHADOW_WARNING),
+            "no duplicate was admitted:\n{text}"
+        );
     }
 }
