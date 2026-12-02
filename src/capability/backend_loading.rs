@@ -179,7 +179,7 @@ impl CapabilityBackend {
         // bump the shared policy epoch while that lock is still held.
         // The seq and the snapshot are taken here, after install, and the
         // publish below runs only once this guard has dropped.
-        let (seq, part) = {
+        let (seq, part, shadowed) = {
             let mut caps = self.capabilities.write();
             let incoming: HashMap<&str, &CapabilityDefinition> = admitted
                 .iter()
@@ -220,7 +220,12 @@ impl CapabilityBackend {
             // the catalogue this swap wrote, not the one it replaced.
             let seq = self.alloc_seq();
             let part = part_from(&caps);
-            (seq, part)
+            // Under the swap lock, from this reload's own files: each name's
+            // served file is the one this swap installed, whatever registers
+            // after it; and a partial reload's unread files, still in the
+            // file map, are not this load's.
+            let shadowed = Self::shadowed_in(&caps, trusted.clone());
+            (seq, part, shadowed)
         };
         // The catalogue lock is released. A row holds this gap. The publish
         // runs with that lock free; the operation lock is still held.
@@ -228,10 +233,6 @@ impl CapabilityBackend {
         super::super::op_gate::reach(super::super::op_gate::Step::BeforePublish);
         self.publish_revision(seq, part);
         self.catalogue_changed();
-        // From this reload's own files: after a partial reload the file map
-        // still holds the unread directories' files, which this load did not
-        // admit.
-        let shadowed = self.shadowed_among(trusted.clone());
         self.note_admitted(trusted, !partial);
         drop(operation);
 
@@ -264,21 +265,28 @@ impl CapabilityBackend {
             .iter()
             .map(|(path, name)| (path.clone(), name.clone()))
             .collect();
-        self.shadowed_among(files)
+        Self::shadowed_in(&self.capabilities.read(), files)
     }
 
     /// Each capability name more than one of `files` (path, name) defines,
-    /// with the file served (the one the name resolves to) and the files it
-    /// shadows.
-    fn shadowed_among(&self, files: Vec<(String, String)>) -> Vec<ShadowedName> {
+    /// with the file `caps` serves (the one the name resolves to) and the
+    /// files it shadows. A path listed twice (nested registered directories)
+    /// counts once.
+    fn shadowed_in(
+        caps: &super::IndexedCapabilities,
+        files: Vec<(String, String)>,
+    ) -> Vec<ShadowedName> {
         let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (path, name) in files {
             by_name.entry(name).or_default().push(path);
         }
-        let caps = self.capabilities.read();
         by_name
             .into_iter()
-            .filter(|(_, paths)| paths.len() > 1)
+            .filter_map(|(name, mut paths)| {
+                paths.sort();
+                paths.dedup();
+                (paths.len() > 1).then_some((name, paths))
+            })
             .filter_map(|(name, paths)| {
                 let &position = caps.index.get(&name)?;
                 let served = caps.sources[position].as_ref()?.path.clone();

@@ -396,6 +396,9 @@ mod duplicate_names {
             .filter(|l| l.contains(SHADOW_WARNING))
             .collect();
         assert_eq!(lines.len(), 2, "one warning per name:\n{text}");
+        for line in &lines {
+            assert!(line.contains(" WARN "), "logged at WARN: {line}");
+        }
         let [alpha, bravo, charlie] = [&cat.dirs[0], &cat.dirs[1], &cat.dirs[2]].map(file_in);
         let first = lines
             .iter()
@@ -414,13 +417,13 @@ mod duplicate_names {
         assert!(other.contains(&second(&cat.dirs[0])), "{other}");
     }
 
-    /// A partial reload warns only about files it admitted: a directory it
-    /// could not read keeps its files in the file map, but this load did not
-    /// admit them, so the name they share is not shadowed by this load.
+    /// A partial reload warns about the files it admitted, and only those: an
+    /// unreadable directory's file stays in the file map, but this load did
+    /// not admit it, so the one warning names the two readable files alone.
     #[tokio::test]
     async fn a_partial_reload_names_no_file_it_did_not_admit() {
         use std::os::unix::fs::PermissionsExt as _;
-        let cat = catalogue(&["alpha", "bravo"], &[]).await;
+        let cat = catalogue(&["alpha", "bravo", "charlie"], &[]).await;
         let unread = cat.dirs[0].path();
         std::fs::set_permissions(unread, std::fs::Permissions::from_mode(0o000)).unwrap();
         // The premise: a process that can still read it (root) proves nothing.
@@ -434,9 +437,19 @@ mod duplicate_names {
         std::fs::set_permissions(unread, std::fs::Permissions::from_mode(0o755)).unwrap();
         reloaded.unwrap();
         let text = captured.text();
+        let warned: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains(SHADOW_WARNING))
+            .collect();
+        assert_eq!(warned.len(), 1, "the admitted pair warns once:\n{text}");
+        let line = warned[0];
+        let [alpha, bravo, charlie] = [&cat.dirs[0], &cat.dirs[1], &cat.dirs[2]].map(file_in);
+        assert!(line.contains(" WARN "), "logged at WARN: {line}");
+        assert!(line.contains(&format!("served={charlie}")), "{line}");
+        assert!(line.contains(&bravo), "{line}");
         assert!(
-            !text.contains(SHADOW_WARNING),
-            "no duplicate was admitted:\n{text}"
+            !line.contains(&alpha),
+            "the unread file is not this load's: {line}"
         );
     }
 }

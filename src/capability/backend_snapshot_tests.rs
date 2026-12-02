@@ -444,6 +444,11 @@ async fn s3_the_same_name_in_two_directories_keeps_both_files() {
     backend.register_directories(&[root_a.clone(), root_b.clone()]);
     wait(backend.reload()).await.expect("the reload");
     assert_eq!(backend.len(), 1, "one name is served, the last file's");
+    let served = backend.get("shared").expect("the name resolves");
+    assert_eq!(
+        served.description, "right",
+        "the later directory's file wins"
+    );
 
     let part = snapshot(&backend);
     let expected = CapabilityPart::Loaded(vec![
