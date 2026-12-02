@@ -81,10 +81,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "operator-named client cert, key and CA for one request (#1832); the mode-checked read is lib-internal, widening it was declined",
     ),
     (
-        "src/commands/regular_file.rs",
-        "gateway.yaml read for reports that write nothing: doctor's key names (after Config::load's mode-checked read; never values) and the upgrade dry run's URL-key report (line numbers and backend names, never values); the upgrade rewrite itself reads under the config lock through the guard; opened as the loader opens it (O_NONBLOCK|O_NOCTTY, follows a symlink), regular files only, no size limit",
-    ),
-    (
         "src/commands/kubernetes.rs",
         "Kubernetes manifests input; public",
     ),

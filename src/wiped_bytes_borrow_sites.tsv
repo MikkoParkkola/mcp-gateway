@@ -1,7 +1,7 @@
 # Row W6's reviewed list (D5b, erratum E5): every place in production code, outside src/wiped_bytes.rs, that
 # borrows an owner's bytes by a written call of expose_bytes or expose_str. One row per file and function:
 # file <TAB> function <TAB> classes (CLASS:n, comma-separated; the n sum to the function's site count) <TAB> reason, with the lines allowed.
-# BORROW: used in place and let go. TRANSITIONAL: one counted plain copy, removed in PR 3 (erratum E1 rows 9-13).
+# BORROW: used in place and let go. TRANSITIONAL: one counted plain copy; after PR 3a, E1 row 12 (read_trusted) and edit_text's copy, both removed by PR 3b.
 # PERMANENT: a hand-out by design (the delta's listed set, :185), E3's family-ticket copy, D5's ruled history copy, or a
 # copy handed to an OS service or a reply carrying no secret; each row's reason names which, and who ruled it.
 # A new borrow fails the row until a row here allows it, reviewed in the same PR.
@@ -26,13 +26,27 @@ src/config/keychain_windows.rs	WindowsKeychain as SecretStore::create	BORROW:1	l
 src/config/secret_file.rs	read_checked_bytes	PERMANENT:1	E3's family-ticket copy, serving read_checked_file too (:594)
 src/config/secret_ref.rs	read_keychain_ref	BORROW:1,PERMANENT:1	the emptiness check (:131); the keychain value copied for use (:136)
 src/config/secret_ref.rs	read_file_ref	PERMANENT:1	the file: secret; its trimmed value is copied out for use (E1 row 15) (:169)
-src/config_persistence.rs	comments_a_write_drops	BORROW:2	the splice and the comment diff read the text in place; their results (plain Strings holding config text) are the writer's buffers, B7, owed to PR 3 (:458, :459)
-src/config_persistence.rs	edit_config	BORROW:1	the text lent to render; render's output (a plain String) is the writer's buffer, B7, owed to PR 3 (:520)
-src/config_persistence.rs	read_text	TRANSITIONAL:1	returns the config text (E1 row 9) (:635)
-src/config_persistence.rs	write_spliced	BORROW:1	the text lent to render; render's output (a plain String) is the writer's buffer, B7, owed to PR 3 (:664)
-src/config_persistence_journal.rs	surviving_text	TRANSITIONAL:1	returns the text (E1 row 10) (:359)
+src/config_persistence.rs	comments_a_write_drops	BORROW:3	the old text lent to the splice (:459); the comment diff reads the old and the spliced text in place, line numbers out (:460)
+src/config_persistence.rs	edit_config	BORROW:1	the old text lent to render, whose result is an owner (:521)
+src/config_persistence.rs	edit_config_text	BORROW:1	the old text lent to the caller's edit closure, whose returned String the writer takes by move (:566)
+src/config_persistence.rs	edit_locked	BORROW:2	the new text parsed to prove it loads (:605) and written to disk, by design (:611)
+src/config_persistence.rs	recover_recorded	BORROW:1	the surviving text lent to load_evaluated_text, which reads it into its own owner (:260)
+src/config_persistence.rs	render	BORROW:2	the comment diff reads the edited and the rendered text in place, line numbers out (:709, :722)
+src/config_persistence_atomic.rs	copy_keeping_access	BORROW:1	the backup's bytes written to the scratch file, Windows (:387)
+src/config_persistence_atomic_unix.rs	copy	BORROW:2	the backup's bytes written to the scratch file and checked by finish (:372, :373)
+src/config_persistence_eol.rs	render	BORROW:2	each replaced or new line appended into the result owner (:37, :38)
+src/config_persistence_splice.rs	edit_text	TRANSITIONAL:1	the spliced text copied out for the web UI's template; removed in PR 3b with its two callers (:627)
+src/config_persistence_splice.rs	parsed_as_comment	BORROW:1	the rejoined lines parsed in place (:417)
+src/config_persistence_splice.rs	render	BORROW:1	the serialised entry split into lines, each padded into an owner (:330)
+src/config_persistence_splice.rs	with_backend_edited	BORROW:4	the entry's text lent to splice (:63); the edited text scanned for anchors (:92) and parsed to prove the edit (:96, :100)
+src/config_persistence_splice.rs	with_backends_edited	BORROW:1	the running text lent to the next step's splice (:552)
+src/commands/config_write.rs	rewrite_url_aliases_in	BORROW:2	the dry run's text checked in place (:73), and lent to the rewrite passes, which copy it into UrlRewrite.text: owed to 3c (:74)
+src/commands/doctor/hidden_keys.rs	read_key_names	BORROW:1	the text parsed for its key names in place (:400)
+src/commands/doctor/hidden_keys.rs	check_hidden	BORROW:3	lent to the rewrite passes, which copy it into UrlRewrite.text: owed to 3c (:420); its lines compared in place (:425); parsed in place (:442)
+src/config_persistence.rs	write_spliced	BORROW:3	the loaded text (:666) or the unloaded one (:673) lent to render; render's owner written to disk, by design (:676)
+src/config_persistence_journal.rs	recover	BORROW:1	the verified original written back to gateway.yaml, by design (:315)
 src/config_persistence_journal.rs	refuse_v2_recovery	BORROW:1	the journal parsed in place (:421)
-src/config_persistence_journal.rs	verified_original	BORROW:1,TRANSITIONAL:1	the digest check (:461); the returned text (E1 row 11) (:470)
+src/config_persistence_journal.rs	verified_original	BORROW:1	the digest check; the owner itself is returned by move (:464)
 src/config_persistence_journal.rs	read	BORROW:1	the journal parsed in place (:506)
 src/config_persistence_journal_v2.rs	open	BORROW:2	the version probe and the v2 decode (:150, :159)
 src/config_persistence_journal_v2_drain.rs	restore	BORROW:2	the revision digest and the commit write (:402, :431)
@@ -48,7 +62,8 @@ src/config_reload/replace_validate.rs	refuse_shared_credentials	BORROW:1	the bea
 src/config_reload/revision.rs	AppliedInputs::digest	BORROW:5	each raw input keyed-digested as it drops (:171, :176, :177, :181, :198)
 src/config_reload/revision.rs	RawInputs as Debug::fmt	BORROW:2	lengths for Debug (:218, :221)
 src/config_reload/ui_diff.rs	read	PERMANENT:1	the web UI's diff, a hand-out by design (E1 row 14) (:422)
-src/gateway/restart_config_certify.rs	read_target	TRANSITIONAL:1	returns the text (E1 row 13) (:103)
+src/gateway/restart_config_certify.rs	check	BORROW:2	the target lent to validate's evaluation (:171) and digested (:177)
+src/gateway/restart_config_certify.rs	recheck	BORROW:1	the target read again and digested (:145)
 src/gateway/ui/backends/slotting.rs	prepare	BORROW:1	a length check (:176)
 src/gateway/ui/config_file.rs	load_gateway	BORROW:1	the file revision's digest (:49)
 src/gateway/ui/discovery_adopt.rs	over_limit	BORROW:1	a length check (:271)
