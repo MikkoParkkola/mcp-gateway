@@ -102,6 +102,34 @@ class FormulaCheck(unittest.TestCase):
             )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    def test_a_nested_do_block_is_refused(self):
+        nested = f'    on_macos do\n      url "{URL}"\n      sha256 "{PAGE_SHA}"\n    end\n'
+        text = formula(man_url=OLD_URL, man_sha=OTHER_SHA).replace('  resource "man-page" do\n',
+                                                                    f'  resource "man-page" do\n{nested}', 1)
+        self.assert_refused(text, 'resource "man-page": holds a nested do block')
+
+    def test_a_url_and_sha256_only_in_comments_are_refused(self):
+        text = formula().replace(f'    url "{URL}"', f'    # url "{URL}"').replace(f'    sha256 "{PAGE_SHA}"',
+                                                                               f'    # sha256 "{PAGE_SHA}"', 1)
+        self.assert_refused(text, f'resource "man-page": url is not {URL}')
+        self.assert_refused(text, 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
+
+    def test_commented_decoys_beside_the_right_lines_pass(self):
+        text = formula().replace(f'    url "{URL}"', f'    # url "{OLD_URL}"\n    url "{URL}"').replace(
+            f'    sha256 "{PAGE_SHA}"', f'    # sha256 "{OTHER_SHA}"\n    sha256 "{PAGE_SHA}"', 1).replace(
+            '    resource("man-page").stage', '    # resource("other").stage { man1.install "mcp-gateway.1" }\n'
+            '    resource("man-page").stage')
+        done = self.run_check(text)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_second_live_url_is_refused(self):
+        text = formula().replace(f'    url "{URL}"', f'    url "{URL}"\n    url "{OLD_URL}"')
+        self.assert_refused(text, f'resource "man-page": url is not {URL}')
+
+    def test_a_second_live_sha256_is_refused(self):
+        text = formula().replace(f'    sha256 "{PAGE_SHA}"', f'    sha256 "{PAGE_SHA}"\n    sha256 "{OTHER_SHA}"', 1)
+        self.assert_refused(text, 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
+
 
 if __name__ == "__main__":
     unittest.main()

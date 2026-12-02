@@ -102,10 +102,10 @@ fn only_safe_values_are_offered_and_display_text_is_escaped() {
         "{}",
         pwsh.script
     );
-    // Every refused value with a character no generated line holds innocently is absent from both scripts; a tab or
-    // newline inside a value is held out by the exact offered lists above.
+    // Every refused value, all fourteen, is absent from both scripts (neither generated script holds a tab, nor a line
+    // ending in `a` before one starting with `b`, so the tab and newline values are checked like the rest).
     for script in [&fish.script, &pwsh.script] {
-        for value in REFUSED.iter().filter(|v| !v.contains(['\t', '\n'])) {
+        for value in REFUSED {
             assert!(!script.contains(value), "{value:?} reached a script");
         }
     }

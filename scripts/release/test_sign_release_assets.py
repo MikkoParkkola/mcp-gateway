@@ -90,7 +90,8 @@ class SignReleaseAssets(unittest.TestCase):
         # Every full signing names its documents (--doc is required); the base cases carry the man page.
         (self.assets / "mcp-gateway.1").write_text('.TH mcp-gateway 1  "mcp-gateway 4.0.0"\n.SH NAME\nx\n')
 
-    def run_script(self, *, identity=IDENTITY, issuer=ISSUER, signer=IDENTITY, signer_issuer=ISSUER, env=None):
+    def run_script(self, *, script=SCRIPT, docs=("mcp-gateway.1",), identity=IDENTITY, issuer=ISSUER, signer=IDENTITY,
+                   signer_issuer=ISSUER, env=None):
         environ = {
             **os.environ,
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -101,7 +102,7 @@ class SignReleaseAssets(unittest.TestCase):
             **(env or {}),
         }
         return subprocess.run(
-            ["bash", str(SCRIPT), str(self.assets), VERSION, "--doc", "mcp-gateway.1", *NAMES],
+            ["bash", str(script), str(self.assets), VERSION, *(w for doc in docs for w in ("--doc", doc)), *NAMES],
             env=environ, capture_output=True, text=True,
         )
 
@@ -151,6 +152,11 @@ DOCS = ["mcp-gateway.1", "NOTICE.txt"]
 PAGE = '.TH mcp-gateway 1  "mcp-gateway 4.0.0"\n.SH NAME\nmcp\\-gateway\n'
 
 
+def usage(script):
+    """The usage line both scripts print, literally (M3: a call without --doc is a usage error)."""
+    return f"usage: IDENTITY=... ISSUER=... {script.name} DIR VERSION --doc NAME [--doc NAME]... BINARY..."
+
+
 class SignReleaseDocuments(SignReleaseAssets):
     """M3 (MIK-9681.CLIUX.20): sign and verify take a repeatable --doc; every document is signed, listed and verified,
     the second one as surely as the first."""
@@ -162,18 +168,7 @@ class SignReleaseDocuments(SignReleaseAssets):
         self.log = self.assets.parent / "cosign.log"
 
     def run_doc_script(self, script=SCRIPT, docs=DOCS, env=None):
-        argv = ["bash", str(script), str(self.assets), VERSION]
-        for doc in docs:
-            argv += ["--doc", doc]
-        environ = {
-            **os.environ,
-            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            "IDENTITY": IDENTITY, "ISSUER": ISSUER,
-            "STUB_SIGNER_IDENTITY": IDENTITY, "STUB_SIGNER_ISSUER": ISSUER,
-            "STUB_LOG": str(self.log),
-            **(env or {}),
-        }
-        return subprocess.run([*argv, *NAMES], env=environ, capture_output=True, text=True)
+        return self.run_script(script=script, docs=docs, env={"STUB_LOG": str(self.log), **(env or {})})
 
     def signed(self):
         done = self.run_doc_script()
@@ -210,7 +205,7 @@ class SignReleaseDocuments(SignReleaseAssets):
     def test_sign_without_doc_is_a_usage_error(self):
         done = self.run_doc_script(docs=[])
         self.assertEqual(done.returncode, 2, done.stderr)
-        self.assertIn("--doc NAME", done.stderr)
+        self.assertIn(usage(SCRIPT), done.stderr.splitlines())
 
     def test_sign_forwards_every_doc_to_its_own_verify(self):
         executable(self.bin / "cosign", TAMPER)
@@ -222,7 +217,7 @@ class SignReleaseDocuments(SignReleaseAssets):
     def assert_verify_fails(self, name, message):
         done = self.run_doc_script(script=VERIFY)
         self.assertEqual(done.returncode, 1, f"{name}: {done.stderr}")
-        self.assertIn(message, done.stdout + done.stderr, name)
+        self.assertIn(message, done.stderr, name)
 
     def test_verify_refuses_each_document_fault(self):
         for doc in DOCS:
@@ -258,7 +253,7 @@ class SignReleaseDocuments(SignReleaseAssets):
     def test_verify_without_doc_is_a_usage_error(self):
         done = self.run_doc_script(script=VERIFY, docs=[])
         self.assertEqual(done.returncode, 2, done.stderr)
-        self.assertIn("--doc NAME", done.stderr)
+        self.assertIn(usage(VERIFY), done.stderr.splitlines())
 
 
 if __name__ == "__main__":

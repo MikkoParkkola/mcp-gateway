@@ -227,6 +227,10 @@ fn completions_bind_values_to_their_argument() {
         &["trace", "debug", "info", "warn", "error"],
     );
     both(
+        "mcp-gateway tool invoke --log-level ",
+        &["trace", "debug", "info", "warn", "error"],
+    );
+    both(
         "mcp-gateway identity grants grant --scope ",
         &["read", "execute", "any"],
     );
@@ -461,7 +465,11 @@ fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {
         "mcp-gateway tool invoke good_cap --log-level ",
         true,
     );
-    assert!(!values.contains(&"trace".to_owned()), "{values:?}");
+    let levels = ["trace", "debug", "info", "warn", "error"];
+    assert!(
+        !values.iter().any(|v| levels.contains(&v.as_str())),
+        "no log-level value: {values:?}"
+    );
     let config = pwsh(
         work.path(),
         &pwsh_script,
@@ -469,7 +477,7 @@ fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {
         true,
     );
     assert!(
-        config.contains(&"--format".to_owned()),
+        config.contains(&"--format".to_owned()) && !config.iter().any(|w| w.contains("planted")),
         "clap_complete offers flags, not paths: {config:?}"
     );
     let names = fish(work.path(), &fish_script, "mcp-gateway tool invoke ");
@@ -483,7 +491,9 @@ fn clap_completes_own_fish_and_powershell_get_the_named_cases_wrong() {
         "mcp-gateway tool --config invoke ",
     );
     assert!(
-        !subs.contains(&"inspect".to_owned()),
+        !["invoke", "list", "inspect", "completions", "help"]
+            .iter()
+            .any(|s| subs.contains(&(*s).to_owned())),
         "clap_complete reads `invoke` as seen: {subs:?}"
     );
 }

@@ -49,16 +49,26 @@ fn leaf_flags(root: &clap::Command) -> Vec<(String, String, Signature, String, O
     let mut commands = Vec::new();
     walk_visible(root, &mut Vec::new(), &mut commands);
     let mut out = Vec::new();
+    // (id, path) of each global already counted; the walk is preorder, so the first sighting is the definer and
+    // every later one under it is an inherited copy.
+    let mut globals: Vec<(clap::Id, String)> = Vec::new();
     for (path, cmd) in commands {
-        if cmd.has_subcommands() && !path.is_empty() {
-            continue;
-        }
+        let branch = cmd.has_subcommands() && !path.is_empty();
         for arg in cmd.get_arguments() {
             let Some(long) = arg.get_long() else { continue };
             if arg.is_hide_set() || long == "help" || long == "version" {
                 continue;
             }
-            if arg.is_global_set() && !path.is_empty() {
+            if arg.is_global_set() {
+                let inherited = globals.iter().any(|(id, at)| {
+                    id == arg.get_id()
+                        && (at.is_empty() || path == *at || path.starts_with(&format!("{at} ")))
+                });
+                if inherited {
+                    continue;
+                }
+                globals.push((arg.get_id().clone(), path.clone()));
+            } else if branch {
                 continue;
             }
             let help = arg.get_help().map(ToString::to_string).unwrap_or_default();

@@ -63,4 +63,11 @@ doc_args=()
 for doc in "${docs[@]}"; do
   doc_args+=(--doc "$doc")
 done
-python3 "$here/check_release_assets.py" . --version "$version" "${doc_args[@]}" "$@"
+# The checker prints its fault lines and its success line on stdout; a fault is a refusal, so it goes to stderr.
+if out=$(python3 "$here/check_release_assets.py" . --version "$version" "${doc_args[@]}" "$@"); then
+  printf '%s\n' "$out"
+else
+  rc=$?
+  printf '%s\n' "$out" >&2
+  exit "$rc"
+fi

@@ -31,7 +31,8 @@ def live(text: str) -> str:
 
 
 def resource_block(text: str, name: str) -> str | None:
-    match = re.search(rf'resource "{re.escape(name)}" do\n(.*?)\n\s*end\n', text, re.S)
+    # The body runs to the first line that is only `end`; an empty body matches empty, not the next resource.
+    match = re.search(rf'resource "{re.escape(name)}" do\n(.*?)^\s*end\n', text, re.S | re.M)
     return match.group(1) if match else None
 
 
@@ -56,6 +57,9 @@ def problems(formula: str, version: str, repo: str, page_sha: str | None) -> lis
     block = resource_block(formula, "man-page")
     if block is None:
         found.append('no resource "man-page"')
+    elif re.search(r"\bdo\s*(\|[^|]*\|)?\s*$", block, re.M):
+        # The block match stops at the first `end`, so a nested block would hide the resource's own later lines.
+        found.append('resource "man-page": holds a nested do block')
     else:
         urls = re.findall(r'url "([^"]*)"', block)
         shas = re.findall(r'sha256 "([^"]*)"', block)

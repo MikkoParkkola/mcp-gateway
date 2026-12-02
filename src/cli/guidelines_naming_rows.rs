@@ -52,6 +52,20 @@ fn synthetic(
     leaf_flags(&root)
 }
 
+/// D3 attribution: a global defined on a branch counts once, at that branch, and not again on its leaves.
+#[test]
+fn a_branch_global_counts_once_at_its_branch() {
+    let mut root = clap::Command::new("mcp-gateway").subcommand(
+        clap::Command::new("b")
+            .arg(clap::Arg::new("g").long("g").global(true))
+            .subcommand(clap::Command::new("l1"))
+            .subcommand(clap::Command::new("l2")),
+    );
+    root.build();
+    let seen: Vec<(String, String)> = leaf_flags(&root).into_iter().map(|r| (r.0, r.1)).collect();
+    assert_eq!(seen, [("--g".to_owned(), "b".to_owned())]);
+}
+
 fn plain_value() -> Signature {
     Signature {
         short: None,

@@ -205,7 +205,7 @@ pub enum RuntimeProviderArg {
 pub enum TlsCommand {
     /// Generate a Root CA certificate and key
     ///
-    /// Store the CA key offline (or in a vault). Use the CA cert as the
+    /// The CA certificate is self-signed. Store the CA key offline (or in a vault). Use the CA cert as the
     /// `ca_cert` path in `gateway.yaml`.
     #[command(
         about = "Generate a Root CA certificate and key",
