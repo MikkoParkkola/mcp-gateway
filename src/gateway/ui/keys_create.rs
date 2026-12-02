@@ -29,6 +29,9 @@ use super::keys_write::{
 };
 use super::settings::caller_is_cli_key;
 
+/// Create's answer when its write definitely failed.
+const CREATE_NOT_DONE: &str = "the key was not created";
+
 /// Create's hand steps when the file cannot be edited in place.
 const CREATE_HAND_STEPS: &str = "Run \
                  `mcp-gateway hash-key` on the new key, add an entry to auth.api_keys \
@@ -453,7 +456,7 @@ fn refused_write(
         (Some(Refusal::Expired), _) => invalid_field("expires_at"),
         (Some(Refusal::Waiting(keys)), _) => super::errors::restart_pending(&keys),
         (Some(Refusal::NotWritten), _) => not_written(state, CREATE_HAND_STEPS),
-        (None, Err(error)) => refused_by_writer(error),
+        (None, Err(error)) => refused_by_writer(error, CREATE_NOT_DONE, CREATE_RECOVERY),
         (None, Ok(_)) => state_uncertain(CREATE_RECOVERY),
     }
 }

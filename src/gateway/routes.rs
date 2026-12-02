@@ -137,6 +137,8 @@ owned_routes! {
     UI_KEYS = "/ui/api/keys",
     /// Revoke the API key named by one decoded path segment.
     UI_KEYS_NAME = "/ui/api/keys/{name}",
+    /// Rotate the named key's secret, keeping the old one for a grace.
+    UI_KEYS_ROTATE = "/ui/api/keys/{name}/rotate",
     /// The admin forward lookup of a key server's retained issuance rows by
     /// email: POST only, the email in the body, never the path or query.
     UI_KEY_SERVER_LOOKUP_EMAIL = "/ui/api/key-server/audit/lookup-email",

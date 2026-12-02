@@ -7,7 +7,7 @@ use axum::http::header::RETRY_AFTER;
 use super::*;
 
 async fn seen(error: ReplaceError) -> (StatusCode, Option<String>, serde_json::Value) {
-    let reply = refused_by_writer(error);
+    let reply = refused_by_writer(error, CREATE_NOT_DONE, CREATE_RECOVERY);
     let code = reply.status();
     let wait = reply
         .headers()

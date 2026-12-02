@@ -158,9 +158,15 @@ pub(super) fn variant_of(error: &ReplaceError) -> &'static str {
     }
 }
 
-/// The writer's refusal of a key create, as fixed text: a refusal that
+/// The writer's refusal of a key route's write, as fixed text: a refusal that
 /// attempted nothing is 409, with `Retry-After` when it clears by itself.
-pub(super) fn refused_by_writer(error: ReplaceError) -> Response {
+/// `not_done` is the route's sentence for a write that definitely failed, and
+/// `recovery` its sentence when the outcome is unknown.
+pub(super) fn refused_by_writer(
+    error: ReplaceError,
+    not_done: &'static str,
+    recovery: &str,
+) -> Response {
     let class = nothing_attempted(&error);
     let answer = match error {
         ReplaceError::Stale { current } => stale(&current).into_response(),
@@ -179,19 +185,15 @@ pub(super) fn refused_by_writer(error: ReplaceError) -> Response {
             "reload is off or gateway.yaml could not be loaded",
         ),
         // The writer refused before the target changed and left no scratch.
-        ReplaceError::WriterRefused { .. } => {
-            fixed(StatusCode::CONFLICT, "the key was not created")
-        }
+        ReplaceError::WriterRefused { .. } => fixed(StatusCode::CONFLICT, not_done),
         ReplaceError::Refused(_)
         | ReplaceError::Unsupported(_)
         | ReplaceError::Stage(_)
         | ReplaceError::Write(_)
-        | ReplaceError::Secrets(_) => {
-            fixed(StatusCode::INTERNAL_SERVER_ERROR, "the key was not created")
-        }
+        | ReplaceError::Secrets(_) => fixed(StatusCode::INTERNAL_SERVER_ERROR, not_done),
         ReplaceError::RollbackFailed { .. }
         | ReplaceError::Unconfirmed { .. }
-        | ReplaceError::Failed(_) => state_uncertain(),
+        | ReplaceError::Failed(_) => state_uncertain(recovery),
     };
     super::errors::classed(class, answer)
 }
