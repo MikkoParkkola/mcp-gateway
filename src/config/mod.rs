@@ -89,8 +89,8 @@ pub(crate) use secret_ref::{is_keychain_name, is_reference, is_template_syntax};
 pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
-    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_config_text,
-    read_recovery_text,
+    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_checked_text,
+    read_config_text, read_recovery_text,
 };
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
@@ -323,10 +323,8 @@ impl Config {
     /// # Errors
     ///
     /// As the guarded read: a missing, unreadable or non-regular file.
-    pub(crate) fn guarded_text(path: &Path) -> Result<String> {
-        Ok(config_file::ConfigFile::read(path.to_path_buf())?
-            .text()
-            .to_owned())
+    pub(crate) fn guarded_text(path: &Path) -> Result<crate::wiped_bytes::WipedText> {
+        Ok(config_file::ConfigFile::read(path.to_path_buf())?.into_text())
     }
 
     /// Load the config, warning on (rather than refusing) a malformed env file.
@@ -401,6 +399,8 @@ impl Config {
                 Tolerance::Warn => overlay.apply_file_tolerant(&resolved),
             }
         }
+        // No load follows to read the bytes, so none are kept.
+        overlay.drop_source_texts();
         Ok(overlay)
     }
 
@@ -516,6 +516,8 @@ impl Config {
         env_paths: ResolvedEnvFiles,
         expansion: Expansion,
     ) -> Result<Evaluated> {
+        // The three in-load readers of the env text below need it present.
+        overlay.require_source_texts()?;
         // Both entry points funnel through here, so the refusal lives here
         // rather than at each of them: startup accepted a cross-file
         // substitution silently for as long as only the reload path checked.
@@ -634,6 +636,10 @@ impl Config {
             }
             Expansion::Literal => RawInputs::default(),
         };
+        // The drop point: every reader of the env files' bytes has run (the
+        // substitution scan and the line lookup above, `raw_inputs` just
+        // now), so the overlay keeps only digests and values from here on.
+        overlay.drop_source_texts();
         if expansion == Expansion::Resolve {
             overlay.record_secret_files(files);
         }

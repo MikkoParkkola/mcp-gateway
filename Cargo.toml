@@ -106,6 +106,7 @@ include = [
     "docs/runtime/descriptor_spec.md",
     "docs/runtime/divergence_registry.md",
     "docs/runtime/substrate_mapping.md",
+    "docs/SECURITY_POSTURE.md",
     "docs/SHADOW_SCAN.md",
     "docs/TEAM_DEPLOYMENT.md",
     "docs/trustcard.md",

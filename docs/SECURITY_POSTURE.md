@@ -71,4 +71,16 @@ To turn CLI capabilities off entirely, set `capabilities.process_execution: disa
 - **Downstream tools keep their own risks.** The gateway screens calls and results. It cannot
   make an unsafe backend safe.
 
+<a id="env-parser-buffers"></a>
+**Env-file parser copies are not wiped.** The gateway overwrites its own buffers of an env
+file's text and of the values in it before it frees them. The `dotenvy` library that parses
+those files keeps line buffers of its own while it reads, and those copies are not overwritten:
+they are freed as they are.
+
+<a id="yaml-parse-copies"></a>
+**YAML parse copies are not wiped.** The gateway overwrites its buffers holding the whole text
+of `gateway.yaml` and of the identity grants file. Parsing that text into settings copies
+individual values inside the YAML and JSON parsers and into the loaded config, and those
+copies are not overwritten.
+
 For the full list of what changed in 4.0, see [UPGRADING-4.0.md](UPGRADING-4.0.md).
