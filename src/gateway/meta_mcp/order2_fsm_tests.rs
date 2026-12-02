@@ -314,6 +314,13 @@ mod duplicate_names {
                 let announced = cat.cap.listed_names();
                 let named = announced.iter().filter(|n| *n == NAME).count();
                 assert_eq!(named, count, "listed_names, keys {keys:?}");
+                let guided = cat
+                    .cap
+                    .routing_fields(&mut std::collections::HashMap::new())
+                    .into_iter()
+                    .filter(|(name, _, _)| name == NAME)
+                    .count();
+                assert_eq!(guided, count, "initialize guide, keys {keys:?}");
             }
         }
     }
@@ -327,7 +334,7 @@ mod duplicate_names {
             assert_winner(&cat, winner);
             let routed: Vec<(String, String)> = cat
                 .cap
-                .routing_fields()
+                .routing_fields(&mut std::collections::HashMap::new())
                 .into_iter()
                 .map(|(name, category, _)| (name, category))
                 .collect();

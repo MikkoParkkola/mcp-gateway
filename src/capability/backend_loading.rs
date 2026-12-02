@@ -371,11 +371,13 @@ impl CapabilityBackend {
     /// from an earlier directory, so no directory's count is adjusted.
     pub(super) fn unload_unpaced_protocols(&self) {
         let mut caps = self.capabilities.write();
-        let intervals = crate::capability::pacing::declared_intervals(caps.entries.iter());
+        // Served definitions only: removal goes by name, so judging a shadowed
+        // one would take out the definition its name serves.
+        let intervals =
+            crate::capability::pacing::declared_intervals(caps.winners().map(|(c, _)| c));
         let refused: Vec<(String, String)> = caps
-            .entries
-            .iter()
-            .filter_map(|c| {
+            .winners()
+            .filter_map(|(c, _)| {
                 crate::capability::pacing::unpaced_protocol_refusal(c, &intervals)
                     .map(|reason| (c.name.clone(), reason))
             })
