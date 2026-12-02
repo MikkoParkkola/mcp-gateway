@@ -23,8 +23,9 @@ pub(crate) enum Probed {
     Ended,
     /// The entry is gone: the delete landed, and its removal line is written.
     Retired,
-    /// Still pending: a call may be running, or nothing could be read. `class`
-    /// is the error that kept it, when there was one.
+    /// Still pending: a call may be running, nothing could be read, or the
+    /// entry is gone but its absence could not be made durable. `class` is the
+    /// error that kept it, when there was one.
     Kept { class: Option<String> },
 }
 
@@ -91,18 +92,17 @@ fn owner_only_dir(dir: &Path) -> Result<(), String> {
         .map_err(|why| format!("the in-flight lock directory is not owner-only: {why:?}"))
 }
 
+/// Elsewhere nothing can make or check an owner-only directory, so no lock is
+/// trusted there: every delete is refused before the store is asked.
 #[cfg(not(any(unix, windows)))]
-fn owner_only_dir(dir: &Path) -> Result<(), String> {
-    match std::fs::create_dir(dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            Err(format!("cannot create the in-flight lock directory: {e}"))
-        }
-        _ => Ok(()),
-    }
+fn owner_only_dir(_dir: &Path) -> Result<(), String> {
+    Err("this platform cannot make an owner-only lock directory".to_owned())
 }
 
 /// Settles the mark on (`name`, `store`) for a caller that holds its lock, so
-/// no call for it can be running: the store's answer is final.
+/// no call for it can be running: the store's answer is final. An absence is
+/// made durable (`settle_absent`) before the removal line is written; if that
+/// fails, the mark stays and nothing is written.
 pub(super) fn resolve(index: &Index, store: &dyn SecretStore, name: &str) -> Probed {
     let kind = store.kind();
     let written = match store.exists(name) {

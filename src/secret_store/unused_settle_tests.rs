@@ -107,11 +107,41 @@ fn l18c_files_settle_absent_syncs_its_folder() {
     assert!(got.is_err(), "{ROW}: a failed folder sync answered {got:?}");
 }
 
+/// A files delete that finds its file already gone (a delete that landed
+/// first) has the same absence to record: removed, not a failure.
+#[test]
+fn files_delete_of_a_file_already_gone_is_removed() {
+    const ROW: &str = "files_delete_of_a_file_already_gone_is_removed";
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
+    let got = store.delete(&fresh_name("gone", 18, 0xf));
+    assert_eq!(got, Ok(()), "{ROW}: {got:?}");
+}
+
+/// The unlink has happened but its folder sync failed: whether the removal
+/// survives a crash is open, so the delete answers a timeout (the mark is
+/// kept for the listing's probe), never a definite failure.
+#[cfg(unix)]
+#[test]
+fn files_delete_whose_folder_sync_fails_is_a_timeout() {
+    const ROW: &str = "files_delete_whose_folder_sync_fails_is_a_timeout";
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    let name = fresh_name("unsynced", 18, 0xe);
+    store.create(&name, b"value").expect("an entry");
+    sync_fault::arm(&store.entries_dir().to_path_buf(), 1);
+    let got = store.delete(&name);
+    assert_eq!(got, Err(StoreError::TimedOut), "{ROW}: {got:?}");
+}
+
 /// Whether the index holds a removal line for `name`.
-fn has_removal(dir: &std::path::Path, name: &str) -> bool {
-    index_text(dir)
-        .lines()
-        .any(|line| line.contains(name) && line.contains("removed_at"))
+fn has_removal(dir: &std::path::Path, name: &str, store: &str) -> bool {
+    // Parsed, not searched: the removal must be this entry's, in this store.
+    index_text(dir).lines().any(|line| {
+        let parsed: serde_json::Value = serde_json::from_str(line).expect("an index line");
+        parsed["name"] == name && parsed["store"] == store && parsed["removed_at"].is_u64()
+    })
 }
 
 /// [`fault_rig`] with its entry gone from the store but still listed.
@@ -127,11 +157,12 @@ fn gone_but_listed() -> Rig {
 fn l18d_already_gone_settles_before_the_removal() {
     const ROW: &str = "L18d already_gone_settles_before_the_removal";
     let rig = gone_but_listed();
+    let kind = rig.store.kind().as_str().to_owned();
     let (dir, name) = (rig.dir.path().to_path_buf(), rig.name.clone());
     let removed_at_settle = Arc::new(Mutex::new(None));
     let seen = Arc::clone(&removed_at_settle);
     rig.store.on_settle(move || {
-        *seen.lock().expect("seen") = Some(has_removal(&dir, &name));
+        *seen.lock().expect("seen") = Some(has_removal(&dir, &name, &kind));
     });
     let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
     assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
@@ -141,7 +172,7 @@ fn l18d_already_gone_settles_before_the_removal() {
         "{ROW}: the store was not asked to settle the absence before the removal line"
     );
     assert!(
-        has_removal(rig.dir.path(), &rig.name),
+        has_removal(rig.dir.path(), &rig.name, rig.store.kind().as_str()),
         "{ROW}: no removal line"
     );
 }

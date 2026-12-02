@@ -228,9 +228,10 @@ pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
     matches!(got, Err(DeleteRefused::Failed(_)))
 }
 
-/// What each line written after `before` is: its `op`, or "other" for a
-/// created or removal line.
-fn ops_written(dir: &std::path::Path, before: &[u8]) -> Vec<String> {
+/// The ops of the lines a delete appended after `before` ("other" for a
+/// created or removal line), each checked to be about `name` in `store`: a
+/// line for another entry or store fails the row.
+fn ops_written(dir: &std::path::Path, before: &[u8], name: &str, store: &str) -> Vec<String> {
     let all = index_bytes(dir);
     assert!(
         all.starts_with(before),
@@ -241,6 +242,8 @@ fn ops_written(dir: &std::path::Path, before: &[u8]) -> Vec<String> {
         .lines()
         .map(|line| {
             let parsed: serde_json::Value = serde_json::from_str(line).expect("an index line");
+            assert_eq!(parsed["name"], name, "a line for another entry: {line}");
+            assert_eq!(parsed["store"], store, "a line for another store: {line}");
             parsed["op"].as_str().unwrap_or("other").to_owned()
         })
         .collect()
@@ -502,7 +505,7 @@ fn delete_failure_writes_no_line() {
     );
     assert!(refused_as_failed(&got), "{ROW}: {got:?}");
     // The delete's mark, then the end the refusal wrote; never a removal.
-    let ops = ops_written(dir.path(), &index);
+    let ops = ops_written(dir.path(), &index, &name, store.kind().as_str());
     assert_eq!(ops, ["deleting", "delete_ended"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
@@ -544,7 +547,7 @@ fn delete_timed_out_keeps_listing() {
     let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
     // Only the mark: the call may still land, so nothing ends it here.
-    let ops = ops_written(dir.path(), &index);
+    let ops = ops_written(dir.path(), &index, &name, store.kind().as_str());
     assert_eq!(ops, ["deleting"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");

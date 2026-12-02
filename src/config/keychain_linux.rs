@@ -188,14 +188,16 @@ impl SecretStore for LinuxKeychain {
         let secret_tool = self.secret_tool().map_err(store_error)?;
         // The same gate as every other spawn.
         self.default_unlocked().map_err(store_error)?;
-        let output =
-            run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
-        // Durable means gone: the search, not the exit status, decides.
-        match (output.success, self.search(name).map_err(store_error)?) {
-            (true, (0, 0)) => Ok(()),
-            _ => Err(StoreError::Failed(
+        run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
+        // Durable means gone: the search, not the exit status, decides. Once
+        // the clear has run, a search that cannot answer leaves the outcome
+        // open (a timeout), never a definite failure.
+        match self.search(name) {
+            Ok((0, 0)) => Ok(()),
+            Ok(_) => Err(StoreError::Failed(
                 "secret-tool clear left the entry in place".into(),
             )),
+            Err(_) => Err(StoreError::TimedOut),
         }
     }
 }

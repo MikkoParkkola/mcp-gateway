@@ -251,7 +251,22 @@ impl Written {
         let mut removed = BTreeSet::new();
         let mut kept = Vec::new();
         for name in self.created.iter().rev() {
-            match store.delete(name) {
+            // Under the name's in-flight lock, as every delete runs, so a late
+            // call from this rollback and a later delete of the same name never
+            // reach the store at once. No mark is written: a name whose delete
+            // does not finish stays live in the index, so the listing still
+            // offers it, and the lock holds any later delete back until the
+            // late call is over. A lock held elsewhere or unusable keeps the
+            // name rather than deleting without it.
+            let held = match super::inflight::take(&vault.index, name) {
+                Ok(held) => held,
+                Err(why) => {
+                    tracing::warn!(entry = %name, ?why, "a rolled-back secret entry is kept: its in-flight lock was not taken");
+                    kept.push(name.clone());
+                    continue;
+                }
+            };
+            match store.delete_holding(name, held) {
                 Ok(()) => {
                     removed.insert(name.as_str());
                 }

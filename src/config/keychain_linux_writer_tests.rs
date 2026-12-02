@@ -135,6 +135,43 @@ fn b16_a_clear_that_leaves_the_entry_is_not_durable() {
     assert!(calls(dir.path()).contains(&format!("secret-tool clear service {NAME}")));
 }
 
+/// A `gdbus` whose searches find the item until `secret-tool clear` has run,
+/// then run `after` (print a search answer, or fail); `secret-tool` runs `tool`.
+fn keychain_after_clear(dir: &Path, after: &str, tool: &str) -> LinuxKeychain {
+    let calls = dir.join("calls");
+    let gdbus = stub(
+        dir,
+        "gdbus",
+        &format!(
+            "case \"$*\" in *Properties.Get*) printf '%s\\n' \"{UNLOCKED}\";; *) if grep -q 'secret-tool clear' '{c}'; then {after}; else printf '%s\\n' \"{FOUND}\"; fi;; esac",
+            c = calls.display(),
+        ),
+    );
+    let secret_tool = stub(dir, "secret-tool", tool);
+    LinuxKeychain::with_programs(gdbus, secret_tool, two_seconds())
+}
+
+/// The search, not clear's exit status, decides: an entry gone after a clear
+/// that exited non-zero is removed.
+#[test]
+fn b16_an_entry_gone_after_a_failing_clear_is_removed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = format!("printf '%s\\n' \"{NONE}\"");
+    let keychain = keychain_after_clear(dir.path(), &gone, "exit 1");
+    let got = keychain.delete(NAME);
+    assert!(matches!(got, Ok(())), "{got:?}");
+}
+
+/// Once the clear has run, a search that cannot answer leaves the outcome
+/// open: a timeout, so the deleting mark stays for the listing's probe.
+#[test]
+fn b16_a_search_that_fails_after_the_clear_is_a_timeout() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let keychain = keychain_after_clear(dir.path(), "exit 1", "exit 0");
+    let got = keychain.delete(NAME);
+    assert!(matches!(got, Err(StoreError::TimedOut)), "{got:?}");
+}
+
 #[test]
 fn b17_a_missing_secret_tool_names_its_package() {
     let dir = tempfile::tempdir().expect("tempdir");

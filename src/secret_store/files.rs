@@ -107,12 +107,17 @@ impl SecretStore for FilesStore {
                 "a secret entry name is not a file name".into(),
             ));
         }
-        std::fs::remove_file(self.path(name))
-            .map_err(|e| failed("cannot remove a secret file", &e))?;
+        match std::fs::remove_file(self.path(name)) {
+            // Gone already (a delete that landed first): the same absence.
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed("cannot remove a secret file", &e)),
+        }
         // Durable before the index marks it removed, or a crash could bring
-        // the entry back with its index line already gone.
-        crate::events::sync_dir(&self.dir)
-            .map_err(|e| failed("cannot sync the secrets directory", &e))
+        // the entry back with its index line already gone. The unlink has
+        // happened, so a failed sync leaves the outcome open: a timeout, which
+        // keeps the mark for the listing's probe to settle.
+        crate::events::sync_dir(&self.dir).map_err(|_| StoreError::TimedOut)
     }
 
     // An unlink seen before its folder sync is not durable yet: a crash could

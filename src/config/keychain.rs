@@ -90,7 +90,10 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
 ) -> Result<T, KeychainError> {
     bounded(bound, delay, move || {
         let _held = held;
-        call()
+        // A call that panics may already have reached the store, so its
+        // outcome is open: a timeout, never a definite failure.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+            .unwrap_or(Err(KeychainError::Timeout))
     })
 }
 
@@ -177,7 +180,10 @@ pub(crate) fn delete_confirmed(
     still_there: impl FnMut() -> Result<bool, KeychainError>,
 ) -> Result<(), KeychainError> {
     remove()?;
-    confirm_absent(attempts, gap, sleep, still_there)
+    // The removal has run: an entry still seen after the checks, or a check
+    // that fails, leaves the outcome open (a timeout keeps the mark for the
+    // listing's probe), never a definite failure.
+    confirm_absent(attempts, gap, sleep, still_there).map_err(|_| KeychainError::Timeout)
 }
 
 /// The reader an [`EnvOverlay`](super::EnvOverlay) resolves through. The
