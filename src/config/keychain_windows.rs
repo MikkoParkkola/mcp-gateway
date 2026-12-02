@@ -131,8 +131,9 @@ impl SecretStore for WindowsKeychain {
 
 impl WindowsKeychain {
     /// Removed means seen gone: Credential Manager can keep answering for an
-    /// entry whose delete succeeded, so the entry is asked for again, within
-    /// the call's bound. One that is still readable fails the delete.
+    /// entry whose delete succeeded, so the entry is asked for again. One still
+    /// readable after the checks, or a check that fails, leaves the outcome
+    /// open (a timeout); `bounded_deletes!` applies the call's bound.
     fn removal(&self, name: &str) -> Removal {
         let name = name.to_owned();
         let (cred_delete, cred_exists) = (self.cred_delete, self.cred_exists);

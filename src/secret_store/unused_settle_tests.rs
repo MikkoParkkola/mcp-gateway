@@ -129,6 +129,7 @@ fn files_delete_whose_folder_sync_fails_is_a_timeout() {
     let (dir, _vault) = bare_dir();
     let store = crate::secret_store::FilesStore::new(dir.path());
     let name = fresh_name("unsynced", 18, 0xe);
+    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
     store.create(&name, b"value").expect("an entry");
     sync_fault::arm(&store.entries_dir().to_path_buf(), 1);
     let got = store.delete(&name);
