@@ -41,12 +41,19 @@ fn w5_a_reserved_name_refusal_holds_no_value() {
 #[test]
 fn w5_yaml_that_does_not_parse_holds_no_value() {
     let refusal = config_refusal("server:\n  name: [W5-C2-VALUE, {unclosed\n");
+    // The parser's own refusal, which gives a position; no other refusal a
+    // load can give here does.
+    assert!(refusal.contains(" column "), "the YAML parse refusal: {refusal}");
     assert!(!refusal.contains("W5-C2-VALUE"), "{refusal}");
 }
 
 #[test]
 fn w5_an_unread_key_refusal_holds_no_value() {
     let refusal = config_refusal("server:\n  w5_unknown_key: W5-C3-VALUE\n");
+    assert!(
+        refusal.contains("w5_unknown_key"),
+        "the unread-key refusal names the key: {refusal}"
+    );
     assert!(!refusal.contains("W5-C3-VALUE"), "{refusal}");
 }
 
@@ -71,7 +78,10 @@ fn w5_a_malformed_env_line_refusal_holds_no_value() {
             !refusal.contains("lets other users"),
             "the mode check, not the row's refusal: {refusal}"
         );
-        assert!(refusal.contains("env file"), "the parse refusal: {refusal}");
+        assert!(
+            refusal.contains("is not a KEY=value assignment"),
+            "the env parse refusal: {refusal}"
+        );
         assert!(!refusal.contains(marker), "{refusal}");
     }
 }

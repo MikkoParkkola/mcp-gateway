@@ -8,7 +8,9 @@
 use std::path::PathBuf;
 
 use crate::config::{EnvOverlay, PENDING_SLOT_PREFIX};
-use crate::wiped_bytes::{probe_any_holds, probe_reset, probe_wipes};
+use crate::wiped_bytes::{
+    ProbeWipe, probe_allocations, probe_any_holds, probe_reset, probe_wipes,
+};
 
 /// A temp file holding `text`, private to its owner on every platform (0600
 /// on Unix, an owner-only ACL on Windows) so the guarded read takes it; kept
@@ -22,22 +24,42 @@ pub(super) fn file(name: &str, text: &str) -> (tempfile::TempDir, PathBuf) {
 
 /// Whether some wipe since the last reset covered `len` bytes, all zero.
 fn zero_wipe_of(len: usize) -> bool {
-    probe_wipes()
+    zero_wipe_in(&probe_wipes(), len)
+}
+
+/// Whether some wipe in `wipes` covered `len` bytes, all zero.
+fn zero_wipe_in(wipes: &[ProbeWipe], len: usize) -> bool {
+    wipes
         .iter()
         .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
 }
 
 /// Every owner allocated since the reset has an all-zero wipe at its own
-/// address: one owner's wipe can never stand in for another's. (A plain
-/// `String` copy is no owner and is not seen here; the types and row W6, which
-/// would see the borrow such a copy needs, rule it out.)
+/// address.
 fn every_owner_zeroed() {
-    for (addr, _) in crate::wiped_bytes::probe_allocations() {
-        let wipe = crate::wiped_bytes::probe_wipe_at(addr)
-            .unwrap_or_else(|| panic!("the owner at {addr:#x} was not zeroed"));
+    owners_zeroed(&probe_allocations(), &probe_wipes());
+}
+
+/// Every owner in `owners` has an all-zero wipe in `wipes` at its own address,
+/// counted per address: an address the allocator reused needs one zeroed wipe
+/// for each owner it held, so one wipe never stands in for two owners. (A
+/// plain `String` copy is no owner and is not seen here; the types and row
+/// W6, which would see the borrow such a copy needs, rule it out.)
+fn owners_zeroed(owners: &[(usize, usize)], wipes: &[ProbeWipe]) {
+    let mut held = std::collections::BTreeMap::<usize, usize>::new();
+    for (addr, _) in owners {
+        *held.entry(*addr).or_default() += 1;
+    }
+    for (addr, n) in held {
+        let here: Vec<_> = wipes.iter().filter(|w| w.addr == addr).collect();
         assert!(
-            wipe.bytes.iter().all(|b| *b == 0),
-            "the owner at {addr:#x} kept data"
+            here.len() >= n,
+            "{n} owner(s) at {addr:#x}, {} zeroed",
+            here.len()
+        );
+        assert!(
+            here.iter().all(|w| w.bytes.iter().all(|b| *b == 0)),
+            "an owner at {addr:#x} kept data"
         );
     }
 }
@@ -96,30 +118,34 @@ fn w4b_a_refused_env_file_and_its_parsed_value_are_wiped() {
 }
 
 /// W4b, loaded: no value is wiped while an `Arc` of the overlay lives, and
-/// the text and each value are wiped when the last one drops.
+/// the text and each value are wiped when the last one drops. The owners are
+/// taken before the `Arc`s, so the last check covers the overlay's own.
 #[test]
 fn w4b_a_loaded_env_file_is_wiped_when_its_last_overlay_goes() {
     let value = "W4b-LOADED-MARKER-abcdefghijkl";
     let text = format!("W4B_KEY={value}\n");
     let (_dir, path) = file(".env", &text);
+    probe_reset();
     let mut overlay = EnvOverlay::default();
     overlay.apply_file(&path).expect("the env file loads");
-    probe_reset();
+    let owners = probe_allocations();
+    let mark = probe_wipes().len();
     let shared = std::sync::Arc::new(overlay);
     let held = std::sync::Arc::clone(&shared);
     drop(shared);
     assert!(
-        !zero_wipe_of(value.len()),
+        !zero_wipe_in(&probe_wipes()[mark..], value.len()),
         "no value is wiped while an Arc lives"
     );
     drop(held);
+    let after = probe_wipes().split_off(mark);
     assert!(
-        zero_wipe_of(text.len()),
+        zero_wipe_in(&after, text.len()),
         "the text was wiped at the last drop"
     );
     assert!(
-        zero_wipe_of(value.len()),
+        zero_wipe_in(&after, value.len()),
         "the value was wiped at the last drop"
     );
-    every_owner_zeroed();
+    owners_zeroed(&owners, &probe_wipes());
 }
