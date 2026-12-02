@@ -333,6 +333,17 @@ mod duplicate_names {
                 .collect();
             assert_eq!(routed, [NAME], "routing_fields");
             assert_eq!(cat.cap.list(), [NAME], "list");
+            let listed: Vec<String> = cat
+                .cap
+                .list_capabilities()
+                .into_iter()
+                .map(|c| c.description)
+                .collect();
+            assert_eq!(
+                listed,
+                [description_of(winner)],
+                "list_capabilities (webhook routes)"
+            );
             let status = cat.cap.status();
             assert_eq!(status.capabilities, [NAME], "status names");
             assert_eq!(status.capabilities_count, 1, "status count");
