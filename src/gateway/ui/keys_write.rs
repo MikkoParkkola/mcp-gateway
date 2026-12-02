@@ -94,7 +94,7 @@ pub(super) async fn write_audited(
     let auth = GatewayAuth::of(state.live_config.running().auth.enabled);
     let who = super::admin_audit::caller_who(state, guard.client.as_ref(), guard.identity.as_ref());
     let account = who.account.clone();
-    let audit = AuditPosture::of(Some(log), auth).key_write(IntentKind::KeyCreate, who, name)?;
+    let audit = AuditPosture::of(Some(log), auth).key_write(kind, who, name)?;
     replace_audited(
         context,
         replace,
