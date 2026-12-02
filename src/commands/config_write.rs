@@ -70,8 +70,8 @@ pub(crate) fn rewrite_url_aliases_in(path: &Path, mode: RewriteMode) -> Result<U
         // Refuses a FIFO or a device at once; the text only feeds the report.
         let text = super::regular_file::read_regular_text(path)
             .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-        refuse_unreadable(path, &text)?;
-        return Ok(rewrite_of(&text));
+        refuse_unreadable(path, text.expose_str())?;
+        return Ok(rewrite_of(text.expose_str()));
     }
     let mut done = None;
     edit_config_text(path, |current| {

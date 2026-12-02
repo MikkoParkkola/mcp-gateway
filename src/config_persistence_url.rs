@@ -35,8 +35,12 @@ pub(super) fn follow_file_spelling(file: &Mapping, old: &mut Mapping, new: &mut 
 }
 
 /// `config` rendered in full, with `url` for each backend that `existing`
-/// (the file's text, when there is one) does not have or spells `url`.
-pub(super) fn render(config: &Config, existing: Option<&str>) -> Result<String, String> {
+/// (the file's text, when there is one) does not have or spells `url`. The
+/// serialiser's text is the whole new file: its buffer becomes an owner by move.
+pub(super) fn render(
+    config: &Config,
+    existing: Option<&str>,
+) -> Result<crate::wiped_bytes::WipedText, String> {
     let mut value =
         crate::yaml::to_value(config).map_err(|e| format!("Failed to serialize config: {e}"))?;
     let file: Option<Value> = existing.and_then(|text| crate::yaml::from_str(text).ok());
@@ -55,7 +59,9 @@ pub(super) fn render(config: &Config, existing: Option<&str>) -> Result<String, 
         }
     }
     leave_out_unheld_presence(&mut value, file.as_ref());
-    crate::yaml::to_string(&value).map_err(|e| format!("Failed to serialize config: {e}"))
+    crate::yaml::to_string(&value)
+        .map(crate::wiped_bytes::WipedText::from)
+        .map_err(|e| format!("Failed to serialize config: {e}"))
 }
 
 /// The env-latch rule: a rewrite never adds a presence key the file did not

@@ -340,15 +340,15 @@ pub(super) fn write(
 /// its bytes and its model come from one descriptor, and a link at `dst` is
 /// replaced, not followed.
 pub(super) fn copy(src: &Path, dst: &Path) -> io::Result<()> {
-    use std::io::Read as _;
     let src = std::fs::canonicalize(src)?;
     let source = File::open(&src)?;
     let model = Model::of(&source.metadata()?);
     owner_allows(dst, &model)?;
     #[cfg(test)]
     seams::after_model(&src, dst);
-    let mut bytes = Vec::new();
-    (&source).read_to_end(&mut bytes)?;
+    // The config's bytes, read from this handle into a wiping owner.
+    let bytes =
+        crate::wiped_bytes::WipedBytes::read(&source, None, None).map_err(super::read_fault)?;
     let (mut file, scratch) = super::create_scratch(
         dst,
         super::super::next_scratch_seed(),
@@ -369,8 +369,8 @@ pub(super) fn copy(src: &Path, dst: &Path) -> io::Result<()> {
             strip: false,
         },
     };
-    let filled = fill(&save, &mut file, &bytes, |_| {}, || Ok(()));
-    finish(&save, file, filled, &bytes)
+    let filled = fill(&save, &mut file, bytes.expose_bytes(), |_| {}, || Ok(()));
+    finish(&save, file, filled, bytes.expose_bytes())
 }
 
 /// Steps 4 to 9 on the open scratch.

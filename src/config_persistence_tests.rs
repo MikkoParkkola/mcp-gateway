@@ -531,7 +531,10 @@ fn spliced(text: &str, edit: impl FnOnce(&mut Config)) -> String {
     );
     let mut config = before.clone();
     edit(&mut config);
-    splice::with_backends_edited(read.expose_str(), &before, &config, Splice::One).expect("spliced")
+    splice::with_backends_edited(read.expose_str(), &before, &config, Splice::One)
+        .expect("spliced")
+        .expose_str()
+        .to_owned()
 }
 
 /// A file whose first line ends `\n` and whose other lines end `\r\n`.
@@ -700,7 +703,7 @@ fn a_file_changed_since_it_was_loaded_is_not_spliced() {
     // Another writer added `other` after `before` was loaded: the edit
     // would write a config nobody validated.
     let changed = "backends:\n  other:\n    command: x\n";
-    assert_eq!(with_backend_edited(changed, &before, &config, "new"), None);
+    assert!(with_backend_edited(changed, &before, &config, "new").is_none());
 }
 
 /// MIK-8425: the full-rewrite URL writer's exact output, recorded with the

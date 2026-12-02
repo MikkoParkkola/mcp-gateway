@@ -15,7 +15,10 @@ fn a_backend_is_added_beside_entries_spelled_url() {
         "backends:\n  a:\n    url: \"https://a.example.test/mcp\"\n  b:\n    command: b\n",
     )
     .expect("config loads");
-    let text = with_backend_edited(original, &before, &config, "b").expect("spliced");
+    let text = with_backend_edited(original, &before, &config, "b")
+        .expect("spliced")
+        .expose_str()
+        .to_owned();
     assert!(
         text.starts_with("# mine\n") && text.contains("    url: \"https://a"),
         "{text}"
@@ -31,7 +34,10 @@ fn a_backend_spelled_url_is_edited_in_its_own_spelling() {
     let config =
         Config::from_file_text("backends:\n  svc:\n    url: \"https://b.example.test/mcp\"\n")
             .expect("config loads");
-    let text = with_backend_edited(original, &before, &config, "svc").expect("spliced");
+    let text = with_backend_edited(original, &before, &config, "svc")
+        .expect("spliced")
+        .expose_str()
+        .to_owned();
     assert!(text.contains("# mine"), "{text}");
     assert!(
         text.lines()
@@ -46,7 +52,10 @@ fn switched(after: &str) -> String {
     let original = "backends:\n  svc:  # mine\n    url: \"https://a.example.test/mcp\"\n";
     let before = Config::from_file_text(original).expect("before loads");
     let config = Config::from_file_text(after).expect("config loads");
-    with_backend_edited(original, &before, &config, "svc").expect("spliced")
+    with_backend_edited(original, &before, &config, "svc")
+        .expect("spliced")
+        .expose_str()
+        .to_owned()
 }
 
 #[test]
@@ -84,7 +93,10 @@ fn a_new_backend_is_spliced_in_as_url() {
             "backends:\n  a:\n    command: a\n  b:\n    {key}: \"{address}\"\n"
         ))
         .expect("config loads");
-        let text = with_backend_edited(original, &before, &config, "b").expect("spliced");
+        let text = with_backend_edited(original, &before, &config, "b")
+        .expect("spliced")
+        .expose_str()
+        .to_owned();
         assert!(text.contains("# mine") && text.contains(address), "{text}");
         assert!(text.contains("    url: ") && !text.contains(key), "{text}");
     }
@@ -100,7 +112,10 @@ fn a_new_backend_whose_address_is_of_the_other_scheme_keeps_its_alias() {
         "backends:\n  a:\n    command: a\n  b:\n    http_url: \"wss://b.example.test/mcp\"\n",
     )
     .expect("config loads");
-    let text = with_backend_edited(original, &before, &config, "b").expect("spliced");
+    let text = with_backend_edited(original, &before, &config, "b")
+        .expect("spliced")
+        .expose_str()
+        .to_owned();
     assert!(
         text.contains("http_url: ") && !text.contains("    url: "),
         "{text}"

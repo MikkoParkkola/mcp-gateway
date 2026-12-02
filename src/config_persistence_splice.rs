@@ -9,6 +9,16 @@ use crate::yaml::{Mapping, Value};
 use super::eol::{Line, render as render_lines};
 
 use crate::config::Config;
+use crate::wiped_bytes::WipedText;
+
+/// `pad` then `text`, as one line built in a wiping owner: a line of the file
+/// can hold a secret, so it is never formatted into a plain `String`.
+fn padded(pad: &str, text: &str) -> WipedText {
+    let mut line = WipedText::from(String::new());
+    line.push_str(pad);
+    line.push_str(text);
+    line
+}
 
 /// The text at `original` with the one backend edit that turns `before` into
 /// `config`: `name` added to the top-level `backends:` mapping, removed from
@@ -22,7 +32,7 @@ pub(super) fn with_backend_edited(
     before: &Config,
     config: &Config,
     name: &str,
-) -> Option<String> {
+) -> Option<WipedText> {
     if !only_differs_by(before, config, name) {
         return None;
     }
@@ -48,7 +58,9 @@ pub(super) fn with_backend_edited(
             let mut entry = Mapping::new();
             entry.insert(name.into(), entry_value.clone());
             backends.insert(name.into(), entry_value);
-            splice(original, &crate::yaml::to_string(&entry).ok()?)?
+            // The serialiser's text of the entry is file text: owned at once.
+            let block = WipedText::from(crate::yaml::to_string(&entry).ok()?);
+            splice(original, block.expose_str())?
         }
         (Some(_), None) => {
             backends.remove(name)?;
@@ -76,15 +88,16 @@ pub(super) fn with_backend_edited(
     // compare equal. A removed entry may take its own with it.
     let removed = !config.backends.contains_key(name);
     if !removed
-        && crate::yaml::anchors_and_aliases(original)? != crate::yaml::anchors_and_aliases(&edited)?
+        && crate::yaml::anchors_and_aliases(original)?
+            != crate::yaml::anchors_and_aliases(edited.expose_str())?
     {
         return None;
     }
-    let got: Value = crate::yaml::from_str(&edited).ok()?;
+    let got: Value = crate::yaml::from_str(edited.expose_str()).ok()?;
     // The text must also load as `config` itself: `original` is re-read at
     // write time, and a file another writer changed since `before` was
     // loaded would otherwise be written without `config`'s validation.
-    let loaded = serde_json::to_value(Config::from_file_text(&edited).ok()?).ok()?;
+    let loaded = serde_json::to_value(Config::from_file_text(edited.expose_str()).ok()?).ok()?;
     (got == want && loaded == serde_json::to_value(config).ok()?).then_some(edited)
 }
 
@@ -104,13 +117,13 @@ fn only_differs_by(before: &Config, config: &Config, name: &str) -> bool {
 /// mapping of `original`, indented as its existing entries are. A file with
 /// no such key gets one at the end. Comments that lead the next top-level
 /// key stay with that key.
-fn splice(original: &str, block: &str) -> Option<String> {
+fn splice(original: &str, block: &str) -> Option<WipedText> {
     let lines: Vec<&str> = original.lines().collect();
     let indented = |line: &str| line.starts_with([' ', '\t']);
     let Some(header) = lines.iter().position(|l| l.starts_with("backends:")) else {
         let mut out: Vec<Line> = (0..lines.len()).map(Line::Kept).collect();
-        out.push(Line::New("backends:".to_owned()));
-        out.extend(block.lines().map(|l| Line::New(format!("  {l}"))));
+        out.push(Line::New(padded("backends:", "")));
+        out.extend(block.lines().map(|l| Line::New(padded("  ", l))));
         return Some(render_lines(original, &out));
     };
     // Only an empty or block-style mapping is edited; flow style such as
@@ -118,10 +131,12 @@ fn splice(original: &str, block: &str) -> Option<String> {
     let after_key = lines[header]["backends:".len()..].trim_start_matches(BLANKS);
     let comment = after_key.find('#').map_or("", |at| &after_key[at..]);
     let head = match after_key[..after_key.len() - comment.len()].trim_matches(BLANKS) {
-        "" | "{}" => format!(
-            "backends:{}{comment}",
-            if comment.is_empty() { "" } else { " " }
-        ),
+        // The comment is the file's own text: appended, never formatted.
+        "" | "{}" => {
+            let mut head = padded("backends:", if comment.is_empty() { "" } else { " " });
+            head.push_str(comment);
+            head
+        }
         _ => return None,
     };
     let end = lines[header + 1..]
@@ -140,11 +155,7 @@ fn splice(original: &str, block: &str) -> Option<String> {
     let mut out: Vec<Line> = (0..header).map(Line::Kept).collect();
     out.push(Line::Replaced(header, head));
     out.extend((header + 1..=last).map(Line::Kept));
-    out.extend(
-        block
-            .lines()
-            .map(|l| Line::New(format!("{child_indent}{l}"))),
-    );
+    out.extend(block.lines().map(|l| Line::New(padded(child_indent, l))));
     out.extend((last + 1..lines.len()).map(Line::Kept));
     Some(render_lines(original, &out))
 }
@@ -152,7 +163,7 @@ fn splice(original: &str, block: &str) -> Option<String> {
 /// Remove the entry `name` from the top-level block-style `backends:`
 /// mapping of `original`, with every line it spans. Blank lines and comments
 /// that lead the next entry stay. An emptied mapping becomes `backends: {}`.
-fn remove_entry(original: &str, name: &str) -> Option<String> {
+fn remove_entry(original: &str, name: &str) -> Option<WipedText> {
     let lines: Vec<&str> = original.lines().collect();
     let indented = |line: &str| line.starts_with([' ', '\t']);
     let content = |line: &str| {
@@ -201,9 +212,10 @@ fn remove_entry(original: &str, name: &str) -> Option<String> {
     if emptied {
         let after_key = lines[header]["backends:".len()..].trim_start_matches(BLANKS);
         let empty = if after_key.starts_with('#') {
-            format!("backends: {{}} {after_key}")
+            // The header's own comment, carried after `{}`: appended.
+            padded("backends: {} ", after_key)
         } else if after_key.is_empty() {
-            "backends: {}".to_owned()
+            padded("backends: {}", "")
         } else {
             // An anchor or tag on the header (`backends: &pool # keep`)
             // cannot be carried onto `{}` here; leave it to the caller.
@@ -308,14 +320,14 @@ fn key_span(lines: &[&str], start: usize, end: usize) -> usize {
 }
 
 /// One text edit: lines `.0..` `.1` replaced by `.2`.
-type Edit = (usize, usize, Vec<String>);
+type Edit = (usize, usize, Vec<WipedText>);
 
-/// `key: value` as block YAML, each line led by `pad`.
-fn render(key: &Value, value: &Value, pad: &str) -> Option<Vec<String>> {
+/// `key: value` as block YAML, each line led by `pad`, each in an owner.
+fn render(key: &Value, value: &Value, pad: &str) -> Option<Vec<WipedText>> {
     let mut one = Mapping::new();
     one.insert(key.clone(), value.clone());
-    let text = crate::yaml::to_string(&one).ok()?;
-    Some(text.lines().map(|l| format!("{pad}{l}")).collect())
+    let text = WipedText::from(crate::yaml::to_string(&one).ok()?);
+    Some(text.expose_str().lines().map(|l| padded(pad, l)).collect())
 }
 
 /// The edits that turn the block mapping on lines `start..end` from `old`
@@ -393,7 +405,17 @@ fn edit_block(
 /// anchors defined elsewhere still resolve. Text the parser keeps as part of
 /// a value is never carried as a comment.
 pub(super) fn parsed_as_comment(lines: &[&str], line: usize, comment: &str) -> bool {
-    let parse = |text: &[&str]| crate::yaml::from_str::<Value>(&text.join("\n")).ok();
+    // The lines rejoined into one owner: the whole file, so never a `join`.
+    let parse = |text: &[&str]| {
+        let mut joined = WipedText::from(String::new());
+        for (at, part) in text.iter().enumerate() {
+            if at > 0 {
+                joined.push_str("\n");
+            }
+            joined.push_str(part);
+        }
+        crate::yaml::from_str::<Value>(joined.expose_str()).ok()
+    };
     let mut cut = lines.to_vec();
     cut[line] = &lines[line][..lines[line].len() - comment.len()];
     matches!((parse(lines), parse(&cut)), (Some(with), Some(without)) if with == without)
@@ -401,7 +423,7 @@ pub(super) fn parsed_as_comment(lines: &[&str], line: usize, comment: &str) -> b
 
 /// The text of `original` with backend `name`'s block entry edited from
 /// `old` to `new` in place. Flow style, at either level, gives `None`.
-fn edit_entry(original: &str, name: &str, old: &Mapping, new: &Mapping) -> Option<String> {
+fn edit_entry(original: &str, name: &str, old: &Mapping, new: &Mapping) -> Option<WipedText> {
     let lines: Vec<&str> = original.lines().collect();
     let header = lines.iter().position(|l| l.starts_with("backends:"))?;
     let after_key = &lines[header]["backends:".len()..];
@@ -501,7 +523,7 @@ pub(super) fn with_backends_edited(
     before: &Config,
     config: &Config,
     scope: super::Splice,
-) -> Option<String> {
+) -> Option<WipedText> {
     let names = changed_backends(before, config);
     // Several changes are spliced only under `Splice::NoRemoval` and only when
     // none is a removal (setup and discovery add backends, and discovery
@@ -516,7 +538,10 @@ pub(super) fn with_backends_edited(
     {
         return None;
     }
-    let mut text = text.to_owned();
+    // The running text is an owner from the start (the copy is moved into
+    // it at once); each step's result replaces it, and the one replaced drops
+    // and is wiped.
+    let mut text = WipedText::from(text.to_owned());
     let mut done = before.clone();
     for name in names {
         let mut next = done.clone();
@@ -524,7 +549,7 @@ pub(super) fn with_backends_edited(
             Some(backend) => next.backends.insert(name.clone(), backend.clone()),
             None => next.backends.remove(&name),
         };
-        text = with_backend_edited(&text, &done, &next, &name)?;
+        text = with_backend_edited(text.expose_str(), &done, &next, &name)?;
         done = next;
     }
     let value = |c: &Config| serde_json::to_value(c).ok();
@@ -597,7 +622,10 @@ pub(crate) fn edit_text(
     after
         .validate_with_env(&after.env_overlay())
         .map_err(|_| INVALID)?;
-    with_backends_edited(text, &before, &after, super::Splice::One).ok_or(NOT_IN_PLACE)
+    with_backends_edited(text, &before, &after, super::Splice::One)
+        // Transitional plain copy, removed in PR 3b (with its two callers).
+        .map(|spliced| spliced.expose_str().to_owned())
+        .ok_or(NOT_IN_PLACE)
 }
 
 #[cfg(tp3)]

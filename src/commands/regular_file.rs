@@ -3,7 +3,7 @@
 //! Read a config file the way the gateway's own reader opens it, for the
 //! commands that read it a second time (`doctor`, `upgrade`).
 
-use std::io::Read as _;
+use crate::wiped_bytes::{ReadFault, WipedBytes, WipedText};
 use std::path::Path;
 
 /// The text of the regular file at `path`.
@@ -18,17 +18,22 @@ use std::path::Path;
 ///
 /// The open or read error, or `InvalidInput` for a path that is not a
 /// regular file.
-pub(super) fn read_regular_text(path: &Path) -> std::io::Result<String> {
-    let mut file = crate::open_nonblocking::open_nonblocking(path)?;
+pub(super) fn read_regular_text(path: &Path) -> std::io::Result<WipedText> {
+    let file = crate::open_nonblocking::open_nonblocking(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(text)
+    // Read from the handle opened and checked above into a wiping owner, so
+    // the text, and any buffer it outgrows, is zeroed when it is dropped.
+    let bytes = WipedBytes::read(&file, None, None).map_err(|fault| match fault {
+        ReadFault::Io(e) => e,
+        ReadFault::OverLimit(_) => std::io::Error::other("no limit was set"),
+    })?;
+    WipedText::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8 text"))
 }
 
 /// Row W8 (v-a), D5b PR 3a: what this reader returns is a wiping owner, so

@@ -394,10 +394,10 @@ fn is_set(map: &Dict, path: &[&str]) -> bool {
 /// FIFO or device is refused without blocking. A regular file swapped in since
 /// the first read can still be read; only its key names are reported. Every
 /// error is dropped unformatted, because a parser message can quote a line.
-fn read_key_names(path: &Path) -> Option<(String, Dict)> {
+fn read_key_names(path: &Path) -> Option<(crate::wiped_bytes::WipedText, Dict)> {
     let text = read_regular_text(path).ok()?;
     // The loader's own reader: two equal keys keep the last, as the gateway does.
-    let dict = crate::yaml::from_str_loose(&text).ok()?;
+    let dict = crate::yaml::from_str_loose(text.expose_str()).ok()?;
     Some((text, dict))
 }
 
@@ -416,11 +416,14 @@ pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<
     if let Some((path, (text, dict))) = &file {
         let set = set_hidden_keys(dict);
         if !set.is_empty() {
-            let rewrite = super::super::backend_url_keys::rewrite_url_aliases(text, None);
+            let rewrite =
+                super::super::backend_url_keys::rewrite_url_aliases(text.expose_str(), None);
             let named: Vec<String> = set
                 .iter()
                 .map(|key| {
-                    if URL_ALIASES.contains(key) && upgrade_rewrites(text, &rewrite, key) {
+                    if URL_ALIASES.contains(key)
+                        && upgrade_rewrites(text.expose_str(), &rewrite, key)
+                    {
                         format!("{key} (run mcp-gateway upgrade to rewrite it as url)")
                     } else {
                         (*key).to_string()
@@ -436,7 +439,7 @@ pub(super) fn check_hidden(path: Option<&Path>, env_names: &[String]) -> Option<
                 format!("{shown} The configuration reference leaves these keys out.")
             });
         }
-        if let Ok(tree) = crate::yaml::from_str::<serde_json::Value>(text) {
+        if let Ok(tree) = crate::yaml::from_str::<serde_json::Value>(text.expose_str()) {
             sentences.extend(switched_off(&tree));
         }
     }

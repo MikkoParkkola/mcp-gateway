@@ -250,7 +250,6 @@ impl WipedText {
     }
 
     /// Append `text`, growing only by the wiping growth.
-    #[expect(dead_code, reason = "the config writer builds its text with it")]
     pub(crate) fn push_str(&mut self, text: &str) {
         let needed = self.0.0.len() + text.len();
         if needed > self.0.0.capacity() {

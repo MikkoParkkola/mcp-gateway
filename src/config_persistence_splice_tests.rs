@@ -286,7 +286,7 @@ fn a_key_starting_with_a_non_breaking_space_keeps_its_depth() {
         .insert("BAR".into(), "three".into());
     let got = super::with_backend_edited(original, &before, &config, "svc")
         .expect("an in-place edit, not a refusal");
-    assert_eq!(got, original.replace("BAR: two", "BAR: three"));
+    assert_eq!(got.expose_str(), original.replace("BAR: two", "BAR: three"));
 }
 
 /// The gateway's own YAML writes a block list at its key's depth
@@ -412,7 +412,7 @@ fn backend_edited(
     let before = crate::config::Config::from_file_text(original).expect("extracts");
     let mut config = before.clone();
     change(&mut config);
-    super::with_backend_edited(original, &before, &config, name)
+    super::with_backend_edited(original, &before, &config, name).map(|t| t.expose_str().to_owned())
 }
 
 const SPLICE_URL: &str = "http://127.0.0.1:9/mcp";

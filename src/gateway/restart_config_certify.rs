@@ -97,10 +97,10 @@ fn still_named(input: &CheckInput) -> Result<(), FloorFault> {
 }
 
 /// The trusted read of the target; a missing, refused or failed read is a refusal.
-fn read_target(input: &CheckInput) -> Result<String, FloorFault> {
+/// The reader's own wiping owner is handed back by move: no copy.
+fn read_target(input: &CheckInput) -> Result<crate::wiped_bytes::WipedText, FloorFault> {
     match crate::config::read_config_text(&input.locked_target) {
-        // Transitional plain copy, removed in PR 3 (the writer's owner).
-        Ok(Some(text)) => Ok(text.expose_str().to_owned()),
+        Ok(Some(text)) => Ok(text),
         Ok(None) => Err(refuse(input, "the config file is missing")),
         Err(_) => Err(refuse(input, "the config file cannot be read")),
     }
@@ -142,7 +142,7 @@ fn validate(input: &CheckInput, target: &Path, text: &str) -> Result<(), FloorFa
 fn recheck(input: &CheckInput, sha256: &str) -> Result<(), FloorFault> {
     still_named(input)?;
     let again = read_target(input)?;
-    if sha256_hex(again.as_bytes()) == sha256 {
+    if sha256_hex(again.expose_str().as_bytes()) == sha256 {
         Ok(())
     } else {
         Err(refuse(input, "the config file changed during validation"))
@@ -168,13 +168,13 @@ pub(super) fn check(input: &CheckInput) -> Result<Certification, FloorFault> {
     let text = read_target(input)?;
     #[cfg(test)]
     at(input, seams::CheckStep::AfterRead);
-    validate(input, &input.locked_target, &text)?;
+    validate(input, &input.locked_target, text.expose_str())?;
     #[cfg(test)]
     at(input, seams::CheckStep::AfterValidation);
     if (input.owed)() {
         return Err(refuse(input, "a reload is owed"));
     }
-    let sha256 = sha256_hex(text.as_bytes());
+    let sha256 = sha256_hex(text.expose_str().as_bytes());
     recheck(input, &sha256)?;
     Ok(Certification {
         sha256,

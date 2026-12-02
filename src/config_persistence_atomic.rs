@@ -359,14 +359,14 @@ pub fn copy_keeping_access(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        use std::io::Read as _;
         // One handle, following links, for both the bytes and the access
         // list: nothing swapped in by name between the two reads can pair
         // these bytes with another file's list. Plain read access carries
         // READ_CONTROL.
-        let mut source = std::fs::File::open(src)?;
-        let mut bytes = Vec::new();
-        source.read_to_end(&mut bytes)?;
+        let source = std::fs::File::open(src)?;
+        // Read from that handle into a wiping owner; no limit is set.
+        let bytes =
+            crate::wiped_bytes::WipedBytes::read(&source, None, None).map_err(read_fault)?;
         let (mut file, scratch) =
             super::claim_scratch(dst, super::next_scratch_seed(), |candidate| {
                 finish_kept(
@@ -383,7 +383,10 @@ pub fn copy_keeping_access(src: &Path, dst: &Path) -> std::io::Result<()> {
                 )),
                 super::ScratchClaimError::Io(e) => e,
             })?;
-        if let Err(e) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        if let Err(e) = file
+            .write_all(bytes.expose_bytes())
+            .and_then(|()| file.sync_all())
+        {
             drop(file);
             let _ = std::fs::remove_file(&scratch);
             return Err(e);
@@ -392,6 +395,15 @@ pub fn copy_keeping_access(src: &Path, dst: &Path) -> std::io::Result<()> {
         super::rename_with_retry(&scratch, dst).inspect_err(|_| {
             let _ = std::fs::remove_file(&scratch);
         })
+    }
+}
+
+/// A wiping read's fault as the I/O error a backup copy reports. The copy
+/// sets no limit, so only a failed read can occur.
+fn read_fault(fault: crate::wiped_bytes::ReadFault) -> std::io::Error {
+    match fault {
+        crate::wiped_bytes::ReadFault::Io(e) => e,
+        crate::wiped_bytes::ReadFault::OverLimit(_) => std::io::Error::other("no limit was set"),
     }
 }
 

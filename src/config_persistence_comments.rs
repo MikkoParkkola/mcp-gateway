@@ -24,18 +24,16 @@ pub(crate) fn dropped_comment_lines(before: &str, after: &str) -> Vec<String> {
         comments(&b, head..b.len() - tail),
         comments(&a, head..a.len() - tail),
     );
-    let mut kept: Vec<String> = ca[head..a.len() - tail].iter().flatten().cloned().collect();
+    let mut kept: Vec<&str> = ca[head..a.len() - tail].iter().flatten().copied().collect();
     (head..b.len() - tail)
         .filter(|&i| {
-            cb[i]
-                .as_ref()
-                .is_some_and(|c| match kept.iter().position(|k| k == c) {
-                    Some(at) => {
-                        kept.swap_remove(at);
-                        false
-                    }
-                    None => true,
-                })
+            cb[i].is_some_and(|c| match kept.iter().position(|k| *k == c) {
+                Some(at) => {
+                    kept.swap_remove(at);
+                    false
+                }
+                None => true,
+            })
         })
         .map(|i| format!("line {}", i + 1))
         .collect()
@@ -46,14 +44,15 @@ pub(crate) fn dropped_comment_lines(before: &str, after: &str) -> Vec<String> {
 /// unchanged. So a `#` inside a quoted, tagged or block scalar's text, or a
 /// URL fragment, is never named.
 /// Lines outside `region` are not classified (`None`).
-fn comments(lines: &[&str], region: std::ops::Range<usize>) -> Vec<Option<String>> {
+fn comments<'a>(lines: &[&'a str], region: std::ops::Range<usize>) -> Vec<Option<&'a str>> {
     (0..lines.len())
         .map(|i| region.contains(&i).then(|| comment(lines, i)).flatten())
         .collect()
 }
 
-/// Line `i`'s comment, if it has one.
-fn comment(lines: &[&str], i: usize) -> Option<String> {
+/// Line `i`'s comment, if it has one: a slice of the line itself, so the
+/// comment's text (which can hold anything) is never copied.
+fn comment<'a>(lines: &[&'a str], i: usize) -> Option<&'a str> {
     // Each `#` after a blank (or at the start) is a candidate, tried in
     // order: one inside a value is rejected and the next is tried.
     let line = lines[i];
@@ -65,7 +64,7 @@ fn comment(lines: &[&str], i: usize) -> Option<String> {
             PARSE_CHECKS.with(|n| n.set(n.get() + 1));
             super::splice::parsed_as_comment(lines, i, comment)
         })
-        .map(|comment| comment.trim().to_owned())
+        .map(str::trim)
 }
 
 /// Of `text`'s 0-based `lines`, the 1-based numbers of those carrying a

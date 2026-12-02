@@ -257,7 +257,8 @@ pub(crate) fn recover_recorded(
         // `None`: the journal went after the lock reported it, so recovery
         // below only clears a stray staged copy and changes no config.
         if let Some(text) = journal::surviving_text(&locked.target).map_err(message)? {
-            let config = crate::config::Config::load_evaluated_text(&locked.target, &text)
+            let text = text.expose_str();
+            let config = crate::config::Config::load_evaluated_text(&locked.target, text)
                 .map_err(|e| {
                     Unrecovered::Unloadable(unrecorded(
                         locked,
@@ -456,7 +457,7 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
         return Vec::new();
     };
     splice::with_backends_edited(text.expose_str(), &before, config, Splice::One)
-        .map(|after| comments::dropped_comment_lines(text.expose_str(), &after))
+        .map(|after| comments::dropped_comment_lines(text.expose_str(), after.expose_str()))
         .unwrap_or_default()
 }
 
@@ -559,7 +560,12 @@ where
         path,
         Target::FollowLink,
         |locked| read_text(&locked.target),
-        |current| edit(current.as_deref()),
+        // The closure's `String` is the new file: its buffer becomes the
+        // writer's owner by move, never by a copy.
+        |current| {
+            edit(current.as_ref().map(|text| text.expose_str()))
+                .map(|text| text.map(crate::wiped_bytes::WipedText::from))
+        },
     )
 }
 
@@ -582,7 +588,7 @@ fn edit_locked<T>(
     path: &Path,
     target: Target,
     read: impl FnOnce(&lock::Locked) -> Result<T, String>,
-    edit: impl FnOnce(T) -> Result<Option<String>, String>,
+    edit: impl FnOnce(T) -> Result<Option<crate::wiped_bytes::WipedText>, String>,
 ) -> Result<bool, String> {
     let locked = cli_lock(path)?;
     let text = edit(read(&locked)?)?;
@@ -596,13 +602,13 @@ fn edit_locked<T>(
         return Ok(false);
     };
     // Fail closed (GH462): bytes that do not parse are never written.
-    let parsed = Config::from_file_text(&text).map_err(|e| {
+    let parsed = Config::from_file_text(text.expose_str()).map_err(|e| {
         format!(
             "Not saved: the new {} does not parse as a config: {e}",
             path.display()
         )
     })?;
-    write_yaml_at(&locked.target, &text)?;
+    write_yaml_at(&locked.target, text.expose_str())?;
     // A text writer carries the file through (`init`, `upgrade`): a rule the
     // firewall-on load refuses stays as it was, and warns.
     #[cfg(feature = "firewall")]
@@ -629,17 +635,13 @@ fn read_config(
 /// `path`'s text, or `None` when there is no file, read through the guard
 /// every loader uses: a file another account can change or read, or one that
 /// is not a regular file, is refused before anything is written.
-fn read_text(path: &Path) -> Result<Option<String>, String> {
-    crate::config::read_config_text(path)
-        // Transitional plain copy, removed in PR 3 (the writer's owner).
-        .map(|text| text.map(|text| text.expose_str().to_owned()))
-        .map_err(|e| match e {
-            crate::config::UnreadConfig::Refused(why)
-            | crate::config::UnreadConfig::Failed(why)
-            | crate::config::UnreadConfig::NotTheConfig(why) => {
-                format!("Not saved: {why}")
-            }
-        })
+fn read_text(path: &Path) -> Result<Option<crate::wiped_bytes::WipedText>, String> {
+    // The guarded reader's own owner, handed back by move: no copy.
+    crate::config::read_config_text(path).map_err(|e| match e {
+        crate::config::UnreadConfig::Refused(why)
+        | crate::config::UnreadConfig::Failed(why)
+        | crate::config::UnreadConfig::NotTheConfig(why) => format!("Not saved: {why}"),
+    })
 }
 
 /// How many backends one splice may change.
@@ -668,10 +670,10 @@ fn write_spliced(
         Some(_) => None,
         None => read_text(path)?,
     };
-    let text = text.or(unloaded.as_deref());
+    let text = text.or(unloaded.as_ref().map(|t| t.expose_str()));
     if let Some((yaml, _)) = render(path, before, text, config, mode, scope)? {
         // `path` is the lock holder's target ([`write_config_with`]).
-        write_yaml_at(path, &yaml)?;
+        write_yaml_at(path, yaml.expose_str())?;
     }
     Ok(())
 }
@@ -689,7 +691,7 @@ fn render(
     config: &Config,
     mode: CommentLoss,
     scope: Splice,
-) -> Result<Option<(String, Vec<String>)>, Unwritten> {
+) -> Result<Option<(crate::wiped_bytes::WipedText, Vec<String>)>, Unwritten> {
     config
         .validate_with_env(&config.env_overlay())
         .map_err(|e| format!("Failed to validate config: {e}"))?;
@@ -704,7 +706,7 @@ fn render(
             return Ok(None);
         }
         if let Some(edited) = splice::with_backends_edited(text, before, config, scope) {
-            let dropped = comments::dropped_comment_lines(text, &edited);
+            let dropped = comments::dropped_comment_lines(text, edited.expose_str());
             return Ok(Some((edited, dropped)));
         }
     }
@@ -717,7 +719,7 @@ fn render(
     let commented = text.filter(|t| t.contains('#'));
     let yaml = url_spelling::render(config, text)?;
     let dropped = commented
-        .map(|text| comments::dropped_comment_lines(text, &yaml))
+        .map(|text| comments::dropped_comment_lines(text, yaml.expose_str()))
         .unwrap_or_default();
     Ok(Some((yaml, dropped)))
 }

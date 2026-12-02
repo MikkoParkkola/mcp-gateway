@@ -311,8 +311,9 @@ pub(crate) fn recover(config: &Path) -> Result<Recovered, NotRecovered> {
             if let Some(fault::Fault::Pause(pause)) = fault::get(&target) {
                 pause.enter_and_wait();
             }
-            let bytes = verified_original(&target, &path, &original, &journal)?.into_bytes();
-            write_atomic(&target, &bytes, FileMode::Private, Symlink::Replace)
+            let restored = verified_original(&target, &path, &original, &journal)?;
+            let bytes = restored.expose_str().as_bytes();
+            write_atomic(&target, bytes, FileMode::Private, Symlink::Replace)
                 .and_then(|()| sync_dir_of(&target))
                 .map_err(|e| {
                     NotRecovered::Failed(format!("restoring {} failed: {e}", target.display()))
@@ -345,7 +346,9 @@ pub(crate) fn recover(config: &Path) -> Result<Recovered, NotRecovered> {
 /// against its digest exactly as [`recover`] checks the bytes it restores);
 /// `all_renamed`, the file on disk. `None`: no journal. Errors are
 /// [`recover`]'s, each saying what to do by hand.
-pub(crate) fn surviving_text(config: &Path) -> Result<Option<String>, NotRecovered> {
+pub(crate) fn surviving_text(
+    config: &Path,
+) -> Result<Option<crate::wiped_bytes::WipedText>, NotRecovered> {
     let target = resolved(config);
     let path = journal_path(&target);
     let original = original_path(&target);
@@ -355,8 +358,8 @@ pub(crate) fn surviving_text(config: &Path) -> Result<Option<String>, NotRecover
     match journal.state {
         State::Staged => verified_original(&target, &path, &original, &journal).map(Some),
         State::AllRenamed => match crate::config::read_config_text(&target) {
-            // Transitional plain copy, removed in PR 3 (the writer's owner).
-            Ok(Some(text)) => Ok(Some(text.expose_str().to_owned())),
+            // The reader's own owner, handed back by move: no copy.
+            Ok(Some(text)) => Ok(Some(text)),
             Ok(None) => Err(NotRecovered::Failed(format!(
                 "{target} is gone but its journal {journal} is all_renamed; nothing was changed. Restore {target} from your own copy, then delete the journal",
                 target = target.display(),
@@ -435,7 +438,7 @@ fn verified_original(
     path: &Path,
     original: &Path,
     journal: &Journal,
-) -> Result<String, NotRecovered> {
+) -> Result<crate::wiped_bytes::WipedText, NotRecovered> {
     // The bytes restored as gateway.yaml: read through the config
     // guard, so a staged original another account could plant or
     // change, with a digest to match, is never restored. With no
@@ -466,8 +469,8 @@ fn verified_original(
             target.display()
         )));
     }
-    // Transitional plain copy, removed in PR 3 (the writer's owner).
-    Ok(text.expose_str().to_owned())
+    // The reader's own owner, handed back by move: no copy.
+    Ok(text)
 }
 
 /// Targets whose original was restored by a recovery that then refused the

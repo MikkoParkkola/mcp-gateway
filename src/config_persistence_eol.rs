@@ -8,30 +8,34 @@
 //! a line, or ends without a line break keeps every line the splice did not
 //! write byte for byte.
 
-/// One line of a splice's result.
+use crate::wiped_bytes::WipedText;
+
+/// One line of a splice's result. A line the splice writes is held in a
+/// wiping owner: it is the file's text, and can hold a secret.
 pub(super) enum Line {
     /// Source line `.0`, untouched: written byte for byte.
     Kept(usize),
     /// Source line `.0` rewritten as `.1`: it keeps the source line's ending.
-    Replaced(usize, String),
+    Replaced(usize, WipedText),
     /// A line with no source line: it ends like its nearest neighbour.
-    New(String),
+    New(WipedText),
 }
 
-/// The text `out` describes, over the lines of `original`.
+/// The text `out` describes, over the lines of `original`, built in a wiping
+/// owner by its own append, so no buffer it grows through is left unwiped.
 ///
 /// A rewritten line keeps its source line's ending; a new line ends like the
 /// line before it, or else the line after it, or else `\n`. The last line has
 /// a break exactly when `original`'s last line had one, and a line that had
 /// none but gains a successor takes its neighbour's.
-pub(super) fn render(original: &str, out: &[Line]) -> String {
+pub(super) fn render(original: &str, out: &[Line]) -> WipedText {
     let source: Vec<(&str, &str)> = original.split_inclusive('\n').map(split_ending).collect();
     let rows: Vec<(&str, &str)> = out
         .iter()
         .map(|line| match line {
             Line::Kept(at) => source[*at],
-            Line::Replaced(at, text) => (text.as_str(), source[*at].1),
-            Line::New(text) => (text.as_str(), ""),
+            Line::Replaced(at, text) => (text.expose_str(), source[*at].1),
+            Line::New(text) => (text.expose_str(), ""),
         })
         .collect();
     let unbroken_end = !original.is_empty() && !original.ends_with('\n');
@@ -43,7 +47,7 @@ pub(super) fn render(original: &str, out: &[Line]) -> String {
         after[at] = if next.is_empty() { after[at + 1] } else { next };
     }
     let mut before: Option<&str> = None;
-    let mut text = String::with_capacity(original.len() + 64);
+    let mut text = WipedText::from(String::new());
     for (at, &(line, ending)) in rows.iter().enumerate() {
         text.push_str(line);
         if at + 1 == rows.len() && unbroken_end {
