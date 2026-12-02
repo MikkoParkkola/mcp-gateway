@@ -187,7 +187,9 @@ pub(super) fn first_expanded_substitution(
                 i = next + at(next).map_or(0, char::len_utf8);
                 continue;
             }
-            '\'' => {
+            // Inside double quotes an apostrophe is literal (dotenvy 0.15.7
+            // `parse.rs:218-224`), so it opens no single-quoted region there.
+            '\'' if !double => {
                 single = true;
                 i = next;
                 continue;

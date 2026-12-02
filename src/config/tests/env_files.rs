@@ -328,6 +328,23 @@ fn the_scanner_sees_every_substitution_dotenvy_expands() {
             "REF=\"first\n${OTHER}\nlast\"\n",
         ),
         ("A", "A=x\nK=$A_B\n", "K", "x_B", "REF=$A_B\n"),
+        // A `'` inside double quotes is a literal apostrophe, not a
+        // single-quoted region, so the reference after it still expands; on
+        // the same line, and on a later line of the same quoted value.
+        (
+            "OTHER",
+            "OTHER=mid\nK=\"it's $OTHER\"\n",
+            "K",
+            "it's mid",
+            "REF=\"it's $OTHER\"\n",
+        ),
+        (
+            "OTHER",
+            "OTHER=mid\nK=\"it's\n$OTHER\"\n",
+            "K",
+            "it's\nmid",
+            "REF=\"it's\n$OTHER\"\n",
+        ),
     ];
 
     for (key, same_file, expanded_key, expanded_value, other_file) in cases {
@@ -435,6 +452,10 @@ fn the_scanner_ignores_what_dotenvy_leaves_alone() {
         ("A", "A=x\nK=v\t# $A\n", "K", "v"),
         // A single-quoted region is inert.
         ("A", "A=x\nK='${A}'\n", "K", "${A}"),
+        // The mirror of the apostrophe case: a `"` inside single quotes opens
+        // nothing, so the reference stays inert. The file never assigns `A`,
+        // so only the quote state keeps the scanner quiet.
+        ("A", "K='it\"s $A'\n", "K", "it\"s $A"),
     ];
 
     // The first case expands `A`, which the file never assigns, so an `A` in
