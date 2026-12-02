@@ -285,3 +285,191 @@ fn the_text_editor_refuses_a_config_the_guard_refuses() {
         assert_eq!(now & 0o777, mode, "mode {mode:o}: the file was rewritten");
     }
 }
+
+/// Row W8 (D5b PR 3a): the config writer's own buffers of the file's text,
+/// old and new, are wiping owners, seen through the owners' test probe.
+mod w8 {
+    use super::{CommentLoss, Path, config_file, edit_config, edit_config_text};
+    use crate::wiped_bytes::{probe_allocations, probe_any_holds, probe_reset, probe_wipes};
+
+    /// Whether a wipe since the last reset hit `addr` and left it all zero.
+    fn zeroed_at(addr: usize) -> bool {
+        probe_wipes()
+            .iter()
+            .any(|w| w.addr == addr && w.bytes.iter().all(|b| *b == 0))
+    }
+
+    /// Whether a wipe since the last reset covered `len` bytes, all zero.
+    fn zero_wipe_of(len: usize) -> bool {
+        probe_wipes()
+            .iter()
+            .any(|w| w.bytes.len() == len && w.bytes.iter().all(|b| *b == 0))
+    }
+
+    fn text_of(path: &Path) -> String {
+        std::fs::read_to_string(path).expect("read back")
+    }
+
+    /// (iii) What an `edit_config_text` closure returns becomes the writer's
+    /// owner by MOVE: an owner is made at that `String`'s own address and is
+    /// zeroed there. A copy into a fresh owner (M14) leaves the closure's
+    /// buffer unseen, so the address is what this row checks, not a length.
+    #[test]
+    fn w8_iii_the_returned_text_is_moved_into_an_owner_and_wiped() {
+        let old = "server:\n  port: 39003\n";
+        let (_dir, path) = config_file(old);
+        let new = "backends:\n  w8:\n    command: W8-III-NEW-MARKER-abcdef\n".to_owned();
+        let at = new.as_ptr() as usize;
+        probe_reset();
+        let written = edit_config_text(&path, move |current| {
+            assert_eq!(current, Some(old), "the closure sees the file as it is");
+            Ok(Some(new))
+        })
+        .expect("the text is written");
+        assert!(written);
+        assert_eq!(
+            text_of(&path),
+            "backends:\n  w8:\n    command: W8-III-NEW-MARKER-abcdef\n"
+        );
+        assert!(
+            probe_allocations().iter().any(|(addr, _)| *addr == at),
+            "no owner took the returned text's own buffer"
+        );
+        assert!(
+            zeroed_at(at),
+            "the returned text was not wiped at its address"
+        );
+        assert!(zero_wipe_of(old.len()), "the old text's owner was wiped");
+        assert!(!probe_any_holds(b"W8-III-NEW-MARKER"));
+    }
+
+    /// (iv) Text that does not parse is never written, and is wiped all the
+    /// same: the refusal holds no value from it (the marker sits in a value),
+    /// the file is unchanged, and the returned buffer is zeroed at its address.
+    #[test]
+    fn w8_iv_refused_text_is_not_written_and_is_wiped() {
+        let old = "server:\n  port: 39004\n";
+        let (_dir, path) = config_file(old);
+        let bad = "backends:\n  w8:\n    command: [W8-IV-VALUE-MARKER, {unclosed\n".to_owned();
+        let at = bad.as_ptr() as usize;
+        probe_reset();
+        let refusal = edit_config_text(&path, move |_| Ok(Some(bad)))
+            .expect_err("text that does not parse is refused");
+        assert!(refusal.starts_with("Not saved"), "{refusal}");
+        assert!(!refusal.contains("W8-IV-VALUE-MARKER"), "{refusal}");
+        assert_eq!(text_of(&path), old, "the file is unchanged");
+        assert!(
+            zeroed_at(at),
+            "the refused text was not wiped at its address"
+        );
+        assert!(!probe_any_holds(b"W8-IV-VALUE-MARKER"));
+    }
+
+    /// Each address the creation log shows took as many zeroed wipes as it
+    /// held owners: a reused address cannot let one wipe count twice.
+    fn every_owner_wiped() {
+        let wipes = probe_wipes();
+        let mut made = std::collections::BTreeMap::<usize, usize>::new();
+        for (addr, _) in probe_allocations() {
+            *made.entry(addr).or_insert(0) += 1;
+        }
+        for (addr, owners) in made {
+            let zeroed = wipes
+                .iter()
+                .filter(|w| w.addr == addr && w.bytes.iter().all(|b| *b == 0))
+                .count();
+            assert!(
+                zeroed >= owners,
+                "{owners} owner(s) made at {addr:#x}, {zeroed} zeroed"
+            );
+        }
+    }
+
+    /// (i) A one-backend add to a commented file goes through the splice: the
+    /// old text's owner and the new text's are both zeroed, every owner the
+    /// call made is zeroed, and no wipe shows either marker.
+    #[test]
+    fn w8_i_the_splice_leaves_old_and_new_text_wiped() {
+        let old = "# kept comment\nserver:\n  port: 39001\nbackends:\n  keep:\n    command: W8-I-OLD-MARKER\n";
+        let (_dir, path) = config_file(old);
+        probe_reset();
+        edit_config(&path, CommentLoss::Refuse, |config| {
+            config.backends.insert(
+                "w8i".into(),
+                super::backend("w8-i-new-marker-server-0123456789"),
+            );
+            Ok(())
+        })
+        .expect("the splice writes");
+        let new = text_of(&path);
+        assert!(
+            new.contains("# kept comment"),
+            "spliced, not rewritten: {new}"
+        );
+        assert_ne!(new.len(), old.len());
+        assert!(zero_wipe_of(old.len()), "the old text's owner was wiped");
+        assert!(zero_wipe_of(new.len()), "the new text's owner was wiped");
+        every_owner_wiped();
+        assert!(!probe_any_holds(b"W8-I-OLD-MARKER"));
+        assert!(!probe_any_holds(b"w8-i-new-marker"));
+    }
+
+    /// (ii) An edit outside `backends` under `CommentLoss::Rewrite` takes the
+    /// full render: the old text's owner and the rendered text's are both
+    /// zeroed, every owner the call made is zeroed, and no wipe shows the
+    /// marker the backend carries into the render.
+    #[test]
+    fn w8_ii_the_full_render_leaves_old_and_new_text_wiped() {
+        let old = "server:\n  port: 39002\nbackends:\n  keep:\n    command: W8-II-OLD-MARKER\n";
+        let (_dir, path) = config_file(old);
+        probe_reset();
+        edit_config(&path, CommentLoss::Rewrite, |config| {
+            config.server.port = 39222;
+            Ok(())
+        })
+        .expect("the full render writes");
+        let new = text_of(&path);
+        assert!(
+            new.contains("39222") && new.contains("W8-II-OLD-MARKER"),
+            "{new}"
+        );
+        assert_ne!(new.len(), old.len());
+        assert!(zero_wipe_of(old.len()), "the old text's owner was wiped");
+        assert!(
+            zero_wipe_of(new.len()),
+            "the rendered text's owner was wiped"
+        );
+        every_owner_wiped();
+        assert!(!probe_any_holds(b"W8-II-OLD-MARKER"));
+    }
+
+    /// (vi-a) A staged replace journal: `surviving_text` gives back the
+    /// recovery reader's owner itself, and `recover` restores the staged text
+    /// through one. An owner's `Debug` is its length; a plain `String`'s is
+    /// its text, so the marker in it is what tells a copy from the owner.
+    #[test]
+    fn w8_vi_a_recovery_hands_back_an_owner_and_zeroes_it() {
+        use super::super::journal;
+        let original = "backends:\n  via:\n    command: W8-VIA-MARKER-0123456789\n";
+        let (_dir, path) = config_file("server:\n  port: 39405\n");
+        journal::stage_original(&path, original.as_bytes()).expect("staged original");
+        let digest = crate::hashing::sha256_hex(original.as_bytes());
+        journal::begin(&path, digest).expect("journal begun");
+
+        probe_reset();
+        let Ok(Some(kept)) = journal::surviving_text(&path) else {
+            panic!("a staged journal keeps its original");
+        };
+        let debug = format!("{kept:?}");
+        assert!(!debug.contains("W8-VIA-MARKER"), "not an owner: {debug}");
+        drop(kept);
+        assert!(zero_wipe_of(original.len()), "surviving text not zeroed");
+        assert!(!probe_any_holds(b"W8-VIA-MARKER"));
+
+        probe_reset();
+        assert!(journal::recover(&path).is_ok(), "recovery restores it");
+        assert_eq!(text_of(&path), original);
+        assert!(zero_wipe_of(original.len()), "restored text not zeroed");
+        assert!(!probe_any_holds(b"W8-VIA-MARKER"));
+    }
+}

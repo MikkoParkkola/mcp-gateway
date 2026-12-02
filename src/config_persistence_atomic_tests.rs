@@ -193,3 +193,30 @@ fn a_refusal_that_leaves_its_scratch_is_not_a_writer_refusal() {
         "the scratch was removed after all ({left} entries)"
     );
 }
+
+/// Row W8 (v-b), D5b PR 3a: a backup copy reads the source into a wiping
+/// owner, so once the copy is made its in-memory bytes are zeroed; the copy
+/// on disk equals the source byte for byte.
+#[test]
+fn w8_v_b_a_backup_copy_leaves_its_read_zeroed() {
+    use crate::wiped_bytes::{probe_allocations, probe_any_holds, probe_reset, probe_wipes};
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("gateway.yaml");
+    let backup = dir.path().join("gateway.yaml.bak.w8");
+    let body = b"backends:\n  vb:\n    command: W8-VB-MARKER-0123456789\n";
+    write_atomic(&source, body, FileMode::Private, Symlink::Replace).unwrap();
+    probe_reset();
+    super::copy_keeping_access(&source, &backup).unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), body);
+    assert!(
+        !probe_allocations().is_empty(),
+        "the copy made no owner: it read into a plain buffer"
+    );
+    assert!(
+        probe_wipes()
+            .iter()
+            .any(|w| w.bytes.len() == body.len() && w.bytes.iter().all(|b| *b == 0)),
+        "no zeroed record of the source's length once the copy returned"
+    );
+    assert!(!probe_any_holds(b"W8-VB-MARKER"));
+}

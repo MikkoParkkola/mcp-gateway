@@ -196,3 +196,48 @@ pub(super) fn first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
 pub(crate) fn production_candidates() -> Vec<PathBuf> {
     Config::fallback_candidates()
 }
+
+/// Row W8 (vi-b), D5b PR 3a: the restart check's read of the target hands
+/// back the reader's own wiping owner, never a plain copy. A plain `String`'s
+/// `Debug` shows its text and an owner's shows a length only, so the row
+/// tells the two apart without naming either type; the owner is zeroed when
+/// it drops.
+#[cfg(tp4)]
+#[cfg(test)]
+mod w8_tests {
+    use std::sync::Arc;
+
+    use super::super::support::ConfigDir;
+    use super::{CheckInput, read_target};
+    use crate::wiped_bytes::{probe_any_holds, probe_reset, probe_wipes};
+
+    #[test]
+    fn w8_vi_b_the_target_read_is_an_owner_and_is_zeroed() {
+        let text = "backends:\n  vib:\n    command: W8-VIB-MARKER-0123456789\n";
+        let cfg = ConfigDir::with(text);
+        let input = CheckInput {
+            attempt: 1,
+            configured: cfg.path.clone(),
+            locked_target: std::fs::canonicalize(&cfg.path).expect("canonical"),
+            owed: Arc::new(|| false),
+            test_keychain: None,
+            check_hook: None,
+            meta_hook: None,
+        };
+        probe_reset();
+        let read = read_target(&input).unwrap_or_else(|_| panic!("the target reads"));
+        let shown = format!("{read:?}");
+        assert!(
+            !shown.contains("W8-VIB-MARKER"),
+            "a plain copy came back: {shown}"
+        );
+        drop(read);
+        assert!(
+            probe_wipes()
+                .iter()
+                .any(|w| w.bytes.len() == text.len() && w.bytes.iter().all(|b| *b == 0)),
+            "no zeroed record of the file's length"
+        );
+        assert!(!probe_any_holds(b"W8-VIB-MARKER"));
+    }
+}
