@@ -209,6 +209,7 @@ providers:
             Some("session-1"),
             &{
                 crate::gateway::meta_mcp::MetaMcpCallerContext {
+                    previous_secret: false,
                     task: None,
                     signing: None,
                     execution: None,

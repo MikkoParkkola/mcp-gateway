@@ -17,6 +17,7 @@ use crate::gateway::record_principal::InternalPrincipal;
 #[test]
 fn test_no_tool_restrictions() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "unrestricted".to_string(),
@@ -39,6 +40,7 @@ fn test_no_tool_restrictions() {
 #[test]
 fn test_allowlist_exact_match() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "frontend".to_string(),
@@ -80,6 +82,7 @@ fn test_allowlist_exact_match() {
 #[test]
 fn test_allowlist_glob_patterns() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "search_only".to_string(),
@@ -112,6 +115,7 @@ fn test_allowlist_glob_patterns() {
 #[test]
 fn test_denylist_exact_match() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "no_writes".to_string(),
@@ -156,6 +160,7 @@ fn test_denylist_exact_match() {
 #[test]
 fn test_denylist_glob_patterns() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "no_filesystem".to_string(),
@@ -191,6 +196,7 @@ fn test_denylist_glob_patterns() {
 #[test]
 fn test_qualified_name_matching() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "specific_server".to_string(),
@@ -227,6 +233,7 @@ fn test_qualified_name_matching() {
 #[test]
 fn test_allowlist_and_denylist_combination() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "complex".to_string(),
@@ -295,6 +302,7 @@ fn test_api_key_config_with_tool_scopes() {
 #[test]
 fn test_empty_allowlist() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "deny_all".to_string(),
@@ -316,6 +324,7 @@ fn test_empty_allowlist() {
 #[test]
 fn test_empty_denylist() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "allow_all".to_string(),
@@ -337,6 +346,7 @@ fn test_empty_denylist() {
 #[test]
 fn test_pattern_matching_edge_cases() {
     let client = AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         principal: InternalPrincipal::new(String::new()),
         name: "edge_cases".to_string(),

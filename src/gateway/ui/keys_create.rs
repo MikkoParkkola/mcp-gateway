@@ -22,40 +22,26 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::config_file::{Gateway, read_gateway};
-use super::errors::{Retry, flat_error, gate_refusal, nothing_attempted, stale, structured_error};
+use super::errors::{Retry, stale, structured_error};
 use super::guard::Guard;
+use super::keys_write::{
+    fixed, landed, not_written, refused_by_writer, state_uncertain, variant_of, write_audited,
+};
 use super::settings::caller_is_cli_key;
 use crate::config::{ApiKeyConfig, AuthConfig, Config, EnvOverlay};
 use crate::config_persistence::keyedit::{
     Change, FieldPath, Scalar, Segment, Template, edit_in_place,
 };
 use crate::config_reload::{
-    AuditPosture, Expected, FileRevision, GatewayAuth, IntentKind, LiveConfig, RELOAD_LOCK_WAIT,
-    Replace, ReplaceError, ReplaceOutcome, ReplaceReload, Replaced, StatusChange, Waiting,
-    replace_audited, restart_pending_guard, waiting_first_key, waiting_names,
+    Expected, FileRevision, LiveConfig, Replace, ReplaceError, ReplaceOutcome, ReplaceReload,
+    Replaced, StatusChange, Waiting, restart_pending_guard, waiting_first_key, waiting_names,
 };
 use crate::gateway::auth::SessionMintedBy;
 use crate::gateway::router::AppState;
 
-/// Under test, a request may carry the secret the route hands out, so a row
-/// knows it and its digest.
+// The test seams moved with the shared key-write path; create's rows still name them here.
 #[cfg(test)]
-#[derive(Clone)]
-pub(super) struct KnownSecret(pub(super) String);
-
-/// Under test, a request may carry a hook that runs after the route's checks
-/// and just before it asks the writer for the config lock.
-#[cfg(test)]
-#[derive(Clone)]
-pub(super) struct BeforeLock(pub(super) Arc<dyn Fn() + Send + Sync>);
-
-/// Under test, a request may carry the writer's answer, standing in for the
-/// writer so a row reaches every `ReplaceError` variant.
-#[cfg(test)]
-#[derive(Clone)]
-pub(super) struct InjectWriter(
-    pub(super) Arc<dyn Fn() -> Result<ReplaceOutcome, ReplaceError> + Send + Sync>,
-);
+pub(super) use super::keys_write::{BeforeLock, InjectWriter, KnownSecret};
 
 /// The create body: strict, so a key outside the list is refused.
 #[derive(Debug, Deserialize)]
@@ -69,24 +55,6 @@ pub(super) struct CreateBody {
     rate_limit: Option<u32>,
     expires_at: Option<DateTime<Utc>>,
     revision: String,
-}
-
-fn fixed(status: StatusCode, message: &'static str) -> Response {
-    flat_error(status, message).into_response()
-}
-
-/// A write whose outcome the gateway could not observe: the key may or may
-/// not be in gateway.yaml. Its secret was never returned, so the way out is
-/// to re-read the list, never to retry blindly.
-fn state_uncertain() -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({
-            "error": "state_uncertain",
-            "recovery": "the key may or may not have been written: read GET /ui/api/keys before creating it again; a key listed there was never handed out and cannot be used, so remove it from gateway.yaml and reload first",
-        })),
-    )
-        .into_response()
 }
 
 /// The one refusal every unreadable body gets.
@@ -397,49 +365,6 @@ fn compute(
     }
 }
 
-fn audit_unavailable() -> Response {
-    fixed(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable")
-}
-
-/// Writes `replace` under the key write's audit: its intent names the caller
-/// and the key. No audit log is no write, whatever the auth posture.
-async fn write_audited(
-    state: &AppState,
-    guard: &Guard,
-    (name, context): (&str, Arc<crate::config_reload::ReloadContext>),
-    replace: Replace,
-) -> Result<ReplaceOutcome, ReplaceError> {
-    let log = state
-        .transparency_log
-        .clone()
-        // No log is the gateway's posture, and nothing was started: the
-        // posture refusal, answered 409 like every route's.
-        .ok_or(ReplaceError::NoAuditLog)?;
-    let auth = GatewayAuth::of(state.live_config.running().auth.enabled);
-    let who = super::admin_audit::caller_who(state, guard.client.as_ref(), guard.identity.as_ref());
-    let account = who.account.clone();
-    let audit = AuditPosture::of(Some(log), auth).key_write(IntentKind::KeyCreate, who, name)?;
-    replace_audited(
-        context,
-        replace,
-        audit,
-        crate::config_reload::history::Source::Ui { who: account },
-        RELOAD_LOCK_WAIT,
-    )
-    .await
-}
-
-/// Whether the live generation holds `name` under `digest` (a spec): the
-/// reload's own restart flag says nothing about a key list.
-fn landed(state: &AppState, name: &str, digest: &str) -> bool {
-    let Some(wanted) = crate::config::parse_api_key_digest(digest) else {
-        return false;
-    };
-    let generation = state.live_config.generation();
-    let keys = generation.auth().api_keys();
-    keys.iter().any(|k| k.name == name && k.digest == wanted)
-}
-
 /// The 201: the name, the key once, the new revision; never cached.
 fn created(name: &str, once: &str, revision: &FileRevision) -> Response {
     let mut response = (
@@ -501,50 +426,6 @@ fn held_unconfirmed() -> Response {
         .into_response()
 }
 
-/// The hand steps when keyedit cannot edit in place.
-fn not_written(state: &AppState) -> Response {
-    let path = state
-        .config_path
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": "not_written",
-            "message": format!(
-                "{path} cannot be edited in place; nothing was written. Run \
-                 `mcp-gateway hash-key` on the new key, add an entry to auth.api_keys \
-                 with the key_sha256 it prints, then reload."
-            ),
-        })),
-    )
-        .into_response()
-}
-
-/// The variant's name, for the log: never its payload.
-fn variant_of(error: &ReplaceError) -> &'static str {
-    match error {
-        ReplaceError::Busy => "busy",
-        ReplaceError::Gated(_) => "gated",
-        ReplaceError::Stale { .. } => "stale",
-        ReplaceError::Refused(_) => "refused",
-        ReplaceError::AuditRefused(_) => "audit_refused",
-        ReplaceError::NoAuditLog => "no_audit_log",
-        ReplaceError::Unsupported(_) => "unsupported",
-        ReplaceError::Stage(_) => "stage",
-        ReplaceError::Write(_) => "write",
-        ReplaceError::WriterRefused { .. } => "writer_refused",
-        ReplaceError::ReloadRefused { .. } => "reload_refused",
-        ReplaceError::RollbackFailed { .. } => "rollback_failed",
-        ReplaceError::Unconfirmed { .. } => "unconfirmed",
-        ReplaceError::Failed(_) => "failed",
-        ReplaceError::Secrets(_) => "secrets",
-        ReplaceError::NoConfigFile => "no_config_file",
-        ReplaceError::ConfigRefused(_) => "config_refused",
-    }
-}
-
 /// Every write that did not end in a live key, as fixed text. The compute's
 /// own refusal wins; a writer refusal with none is the audit log's (the
 /// compute and the loader check are the others).
@@ -566,44 +447,6 @@ fn refused_write(
         (None, Err(error)) => refused_by_writer(error),
         (None, Ok(_)) => state_uncertain(),
     }
-}
-
-/// The writer's refusal of a key create, as fixed text: a refusal that
-/// attempted nothing is 409, with `Retry-After` when it clears by itself.
-fn refused_by_writer(error: ReplaceError) -> Response {
-    let class = nothing_attempted(&error);
-    let answer = match error {
-        ReplaceError::Stale { current } => stale(&current).into_response(),
-        ReplaceError::Busy => fixed(StatusCode::CONFLICT, "the config is being written; retry"),
-        ReplaceError::Gated(refusal) => gate_refusal(refusal),
-        ReplaceError::ReloadRefused { .. } => fixed(StatusCode::CONFLICT, "reload_refused"),
-        // No log is the posture (nothing started, 409); a refused append was
-        // started (503). One body for both.
-        ReplaceError::NoAuditLog => fixed(StatusCode::CONFLICT, "audit_unavailable"),
-        ReplaceError::AuditRefused(_) => audit_unavailable(),
-        // The writer's own read check: nothing was written, so these are the
-        // preconditions' answers, never the guard's text.
-        ReplaceError::NoConfigFile => fixed(StatusCode::CONFLICT, "no_config_file"),
-        ReplaceError::ConfigRefused(_) => fixed(
-            StatusCode::CONFLICT,
-            "reload is off or gateway.yaml could not be loaded",
-        ),
-        // The writer refused before the target changed and left no scratch.
-        ReplaceError::WriterRefused { .. } => {
-            fixed(StatusCode::CONFLICT, "the key was not created")
-        }
-        ReplaceError::Refused(_)
-        | ReplaceError::Unsupported(_)
-        | ReplaceError::Stage(_)
-        | ReplaceError::Write(_)
-        | ReplaceError::Secrets(_) => {
-            fixed(StatusCode::INTERNAL_SERVER_ERROR, "the key was not created")
-        }
-        ReplaceError::RollbackFailed { .. }
-        | ReplaceError::Unconfirmed { .. }
-        | ReplaceError::Failed(_) => state_uncertain(),
-    };
-    super::errors::classed(class, answer)
 }
 
 /// `POST /ui/api/keys`.

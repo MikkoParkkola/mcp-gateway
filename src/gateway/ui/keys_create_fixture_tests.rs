@@ -50,6 +50,31 @@ pub(super) fn root_item() -> String {
     item("root", ROOT, "      admin: true\n")
 }
 
+/// A single-user gateway whose one key, `solo`, is live and in gateway.yaml.
+pub(super) fn single_user_solo() -> Setup {
+    let solo = "solo-key-route-secret";
+    let text = format!(
+        "secrets:\n  store: files\nbackends: {{}}\nauth:\n  enabled: true\n  single_user: true\n  api_keys:\n    - name: solo\n      key_sha256: \"{}\"\n      backends: [\"*\"]\n",
+        spec(solo)
+    );
+    let running = AuthConfig {
+        enabled: true,
+        single_user: true,
+        api_keys: vec![crate::config::ApiKeyConfig {
+            name: "solo".into(),
+            key_sha256: Some(spec(solo)),
+            backends: vec!["*".into()],
+            ..Default::default()
+        }],
+        ..AuthConfig::default()
+    };
+    Setup {
+        text,
+        running,
+        ..Setup::default()
+    }
+}
+
 /// How a row's gateway is built.
 pub(super) struct Setup {
     pub(super) text: String,
@@ -103,11 +128,15 @@ impl Sent {
 
 /// One POST: its body and what rides on the request.
 pub(super) struct Call {
+    /// The path it goes to: the create route unless a row names another.
+    pub(super) uri: String,
     pub(super) body: String,
     pub(super) client: AuthenticatedClient,
     pub(super) known: Option<String>,
     pub(super) before_lock: Option<BeforeLock>,
     pub(super) inject: Option<InjectWriter>,
+    /// Runs where the route generates its value (the rotate route reads it).
+    pub(super) on_generate: Option<super::keys_write::OnGenerate>,
     /// The named-key provenance the auth layer adds for an API-key caller.
     pub(super) named: Option<crate::gateway::auth::NamedApiKey>,
 }
@@ -115,11 +144,13 @@ pub(super) struct Call {
 impl Call {
     pub(super) fn new(body: &Value) -> Self {
         Self {
+            uri: URI.to_owned(),
             body: body.to_string(),
             client: admin_client(),
             known: Some(KNOWN.to_owned()),
             before_lock: None,
             inject: None,
+            on_generate: None,
             named: None,
         }
     }
@@ -309,7 +340,7 @@ impl Fixture {
     async fn send(&self, call: Call) -> Sent {
         let mut request = Request::builder()
             .method("POST")
-            .uri(URI)
+            .uri(call.uri.as_str())
             .header("content-type", "application/json")
             .extension(call.client)
             .extension(self.live.generation());
@@ -321,6 +352,9 @@ impl Fixture {
         }
         if let Some(inject) = call.inject {
             request = request.extension(inject);
+        }
+        if let Some(hook) = call.on_generate {
+            request = request.extension(hook);
         }
         if let Some(named) = call.named {
             request = request.extension(named);

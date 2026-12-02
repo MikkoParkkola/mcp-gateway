@@ -61,6 +61,7 @@ fn admin() -> AuditWho {
         account: "admin-alpha".to_owned(),
         authority: None,
         subject: None,
+        previous_secret: false,
     }
 }
 

@@ -417,6 +417,7 @@ fn authenticated_client_debug_redacts_the_nested_quota_principal() {
     let quota = QuotaPrincipal::api_key(secret.as_bytes());
     let key = quota.as_store_key().to_owned();
     let client = AuthenticatedClient {
+        previous_secret: false,
         name: "fixture-client".to_string(),
         rate_limit: 0,
         backends: vec!["*".to_string()],

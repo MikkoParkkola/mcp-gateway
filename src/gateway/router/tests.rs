@@ -626,6 +626,7 @@ fn scoped_client(
     allowed_tools: Option<Vec<String>>,
 ) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: name.to_string(),
         rate_limit: 0,

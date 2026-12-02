@@ -347,6 +347,7 @@ pub(in super::super) fn caller_as<'a>(
     credential_principal: Option<&'a str>,
 ) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

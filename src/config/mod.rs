@@ -836,6 +836,9 @@ mod keychain_macos_tests;
 #[cfg(test)]
 mod keychain_ref_tests;
 #[cfg(tp3)]
+#[cfg(test)]
+mod keychain_test_build_tests;
+#[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod keychain_windows_tests;
 #[cfg(tp3)]
