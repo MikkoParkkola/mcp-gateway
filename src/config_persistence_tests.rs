@@ -734,7 +734,11 @@ fn url_render_report() -> String {
     let aliased = written(Some(
         "backends:\n  svc:\n    http_url: https://api.example.test/mcp\n",
     ));
-    format!("== fresh\n{fresh}== keeps-http_url\n{aliased}")
+    format!(
+        "== fresh\n{}== keeps-http_url\n{}",
+        fresh.expose_str(),
+        aliased.expose_str()
+    )
 }
 
 #[cfg(all(feature = "cost-governance", feature = "firewall"))]

@@ -9,7 +9,10 @@ const BLOCK: &str = "new:\n  command: echo\n";
 #[test]
 fn appends_inside_the_mapping_before_the_next_keys_comment() {
     let original = "# top\nbackends:\n    old:\n      command: x  # why\n\n# leads auth\nauth:\n  enabled: true\n";
-    let edited = splice(original, BLOCK).expect("block style");
+    let edited = splice(original, BLOCK)
+        .expect("block style")
+        .expose_str()
+        .to_owned();
     assert_eq!(
         edited,
         "# top\nbackends:\n    old:\n      command: x  # why\n    new:\n      command: echo\n\n# leads auth\nauth:\n  enabled: true\n"
@@ -18,20 +21,29 @@ fn appends_inside_the_mapping_before_the_next_keys_comment() {
 
 #[test]
 fn adds_a_mapping_when_there_is_none() {
-    let edited = splice("# only a comment\nserver:\n  port: 1", BLOCK).expect("appends");
+    let edited = splice("# only a comment\nserver:\n  port: 1", BLOCK)
+        .expect("appends")
+        .expose_str()
+        .to_owned();
     assert_eq!(
         edited,
         // The file ends without a line break, and still does (MIK-8029).
         "# only a comment\nserver:\n  port: 1\nbackends:\n  new:\n    command: echo"
     );
     // A commented-out example is not the mapping.
-    let edited = splice("# backends:\n#   x: {}\n", BLOCK).expect("appends");
+    let edited = splice("# backends:\n#   x: {}\n", BLOCK)
+        .expect("appends")
+        .expose_str()
+        .to_owned();
     assert!(edited.ends_with("#   x: {}\nbackends:\n  new:\n    command: echo\n"));
 }
 
 #[test]
 fn fills_an_empty_mapping_and_leaves_flow_style_alone() {
-    let edited = splice("backends: {}  # none yet\nauth: {}\n", BLOCK).expect("empty");
+    let edited = splice("backends: {}  # none yet\nauth: {}\n", BLOCK)
+        .expect("empty")
+        .expose_str()
+        .to_owned();
     assert_eq!(
         edited,
         "backends: # none yet\n  new:\n    command: echo\nauth: {}\n"
@@ -43,11 +55,11 @@ fn fills_an_empty_mapping_and_leaves_flow_style_alone() {
 fn removes_one_entry_and_keeps_the_rest() {
     let original = "backends:\n  # a's note\n  a:\n    command: x\n\n  # leads b\n  b:\n    command: y\n# leads auth\nauth: {}\n";
     assert_eq!(
-        remove_entry(original, "a").expect("a"),
+        remove_entry(original, "a").expect("a").expose_str(),
         "backends:\n  # a's note\n\n  # leads b\n  b:\n    command: y\n# leads auth\nauth: {}\n"
     );
     assert_eq!(
-        remove_entry(original, "b").expect("b"),
+        remove_entry(original, "b").expect("b").expose_str(),
         "backends:\n  # a's note\n  a:\n    command: x\n\n  # leads b\n# leads auth\nauth: {}\n"
     );
     assert_eq!(remove_entry(original, "missing"), None);
@@ -56,12 +68,16 @@ fn removes_one_entry_and_keeps_the_rest() {
 #[test]
 fn removing_the_last_entry_leaves_an_empty_mapping() {
     assert_eq!(
-        remove_entry("backends:  # mine\n  a:\n    command: x\n", "a").expect("a"),
+        remove_entry("backends:  # mine\n  a:\n    command: x\n", "a")
+            .expect("a")
+            .expose_str(),
         "backends: {} # mine\n"
     );
     // Bare `backends:` would load as null, not the empty mapping.
     assert_eq!(
-        remove_entry("backends:\n  a:\n    command: x\nauth: {}\n", "a").expect("a"),
+        remove_entry("backends:\n  a:\n    command: x\nauth: {}\n", "a")
+            .expect("a")
+            .expose_str(),
         "backends: {}\nauth: {}\n"
     );
     // An anchor on the header cannot be kept on `{}`: no splice.
@@ -76,7 +92,7 @@ fn map(yaml: &str) -> crate::yaml::Mapping {
 }
 
 fn edited(original: &str, old: &str, new: &str) -> Option<String> {
-    edit_entry(original, "svc", &map(old), &map(new))
+    edit_entry(original, "svc", &map(old), &map(new)).map(|t| t.expose_str().to_owned())
 }
 
 #[test]
