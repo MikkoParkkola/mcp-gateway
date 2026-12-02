@@ -29,6 +29,11 @@ use super::keys_write::{
 };
 use super::settings::caller_is_cli_key;
 
+/// Create's hand steps when the file cannot be edited in place.
+const CREATE_HAND_STEPS: &str = "Run \
+                 `mcp-gateway hash-key` on the new key, add an entry to auth.api_keys \
+                 with the key_sha256 it prints, then reload.";
+
 /// Create's recovery when its write's outcome is unknown.
 const CREATE_RECOVERY: &str = "the key may or may not have been written: read GET /ui/api/keys before creating it again; a key listed there was never handed out and cannot be used, so remove it from gateway.yaml and reload first";
 use crate::config::{ApiKeyConfig, AuthConfig, Config, EnvOverlay};
@@ -36,8 +41,9 @@ use crate::config_persistence::keyedit::{
     Change, FieldPath, Scalar, Segment, Template, edit_in_place,
 };
 use crate::config_reload::{
-    Expected, FileRevision, LiveConfig, Replace, ReplaceError, ReplaceOutcome, ReplaceReload,
-    Replaced, StatusChange, Waiting, restart_pending_guard, waiting_first_key, waiting_names,
+    Expected, FileRevision, IntentKind, LiveConfig, Replace, ReplaceError, ReplaceOutcome,
+    ReplaceReload, Replaced, StatusChange, Waiting, restart_pending_guard, waiting_first_key,
+    waiting_names,
 };
 use crate::gateway::auth::SessionMintedBy;
 use crate::gateway::router::AppState;
@@ -446,9 +452,9 @@ fn refused_write(
     match (refusal, written) {
         (Some(Refusal::Expired), _) => invalid_field("expires_at"),
         (Some(Refusal::Waiting(keys)), _) => super::errors::restart_pending(&keys),
-        (Some(Refusal::NotWritten), _) => not_written(state),
+        (Some(Refusal::NotWritten), _) => not_written(state, CREATE_HAND_STEPS),
         (None, Err(error)) => refused_by_writer(error),
-        (None, Ok(_)) => state_uncertain(),
+        (None, Ok(_)) => state_uncertain(CREATE_RECOVERY),
     }
 }
 
@@ -537,10 +543,24 @@ pub(super) async fn create_key(
     #[cfg(test)]
     let written = match &inject {
         Some(axum::Extension(injected)) => (injected.0)(),
-        None => write_audited(&state, &guard, (&name, checked.context), replace).await,
+        None => {
+            write_audited(
+                &state,
+                &guard,
+                (IntentKind::KeyCreate, &name, checked.context),
+                replace,
+            )
+            .await
+        }
     };
     #[cfg(not(test))]
-    let written = write_audited(&state, &guard, (&name, checked.context), replace).await;
+    let written = write_audited(
+        &state,
+        &guard,
+        (IntentKind::KeyCreate, &name, checked.context),
+        replace,
+    )
+    .await;
     let Decided {
         refusal,
         held: holds,
