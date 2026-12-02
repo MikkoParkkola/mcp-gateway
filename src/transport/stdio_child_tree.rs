@@ -20,10 +20,10 @@ pub(super) struct ChildTree {
     wrapper: Box<dyn ChildWrapper>,
     #[cfg(unix)]
     pid: Option<rustix::process::Pid>,
-    /// Set once the close phase has signalled the group (or the leader proved
-    /// gone): `start_kill` sends at most one, and nothing signals after the
-    /// reap. The pre-reap phase (A5) repeats while the group settles
-    /// (MIK-8213), then closes the gate for good.
+    /// Set once the close phase's group signal landed (or the leader proved
+    /// gone): `start_kill` sends until one lands, never one after that, and
+    /// nothing signals after the reap. The pre-reap phase (A5) repeats while
+    /// the group settles (MIK-8213), then closes the gate for good.
     signals_closed: bool,
     /// The leader's exit, from the single reap.
     status: Option<ExitStatus>,
@@ -45,6 +45,18 @@ pub(super) struct ChildTree {
     /// retried at the first snapshot.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     sweep_root: Option<u32>,
+    /// The ending this tree's handover published under its stop deadline, shared
+    /// with the stop's kill at its return. Every reap and every first-escalation
+    /// kill happens under its lock, so the stop never signals a reaped leader.
+    #[cfg(unix)]
+    end: Option<std::sync::Arc<std::sync::Mutex<super::tree_end::TreeEnd>>>,
+    /// The deadline it was published under, until the handover's first step ran.
+    #[cfg(unix)]
+    published_by: Option<std::sync::Arc<super::reaper::StopDeadline>>,
+    /// Published after the stop's return began: killed on the first step,
+    /// before any sweep, whatever ending the handover planned.
+    #[cfg(unix)]
+    kill_first: bool,
     #[cfg(all(test, unix))]
     pub(super) term_signals_sent: usize,
     #[cfg(test)]
@@ -68,6 +80,13 @@ pub(super) struct ChildTree {
     /// (MIK-8360).
     #[cfg(test)]
     pub(super) hold_for_test: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Test-only: what this tree's snapshot costs (a sleep before it reads),
+    /// and how long its SIGTERM waits before the syscall, so a row stages a
+    /// slow pass by construction rather than by host load.
+    #[cfg(all(test, unix))]
+    pub(super) snapshot_cost_for_test: Option<std::time::Duration>,
+    #[cfg(all(test, unix))]
+    pub(super) term_delay_for_test: Option<std::time::Duration>,
 }
 
 /// How a tree handed to the reaper is ended.
@@ -108,6 +127,9 @@ struct Grace {
     /// cut left less than the minimum phase.
     #[cfg(unix)]
     term_owed: bool,
+    /// Test record only: the kill instant the last SIGTERM step planned.
+    #[cfg(all(test, unix))]
+    kill_due: Option<std::time::Instant>,
 }
 
 /// What the kernel says about the leader, without reaping it.
@@ -201,6 +223,12 @@ impl ChildTree {
                 .map(|root| super::sweep::Sweep::new(root, super::sweep::config())),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             sweep_root: wrapper_pid,
+            #[cfg(unix)]
+            end: None,
+            #[cfg(unix)]
+            published_by: None,
+            #[cfg(unix)]
+            kill_first: false,
             #[cfg(all(test, unix))]
             term_signals_sent: 0,
             #[cfg(test)]
@@ -213,6 +241,10 @@ impl ChildTree {
             reap_deadline_for_test: None,
             #[cfg(test)]
             hold_for_test: None,
+            #[cfg(all(test, unix))]
+            snapshot_cost_for_test: None,
+            #[cfg(all(test, unix))]
+            term_delay_for_test: None,
         }
     }
 
@@ -228,6 +260,11 @@ impl ChildTree {
         let Some(pid) = self.pid else {
             return Leader::Unproven;
         };
+        // A row may make the probe fail, as an unexpected waitid error would.
+        #[cfg(test)]
+        if let Some(errno) = signal_log::probe_error(pid) {
+            return Leader::from_probe(Err(errno)).unwrap_or(Leader::Unproven);
+        }
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         loop {
             let probe = waitid(WaitId::Pid(pid), options).map(|exited| exited.is_some());
@@ -274,7 +311,19 @@ impl ChildTree {
         let exited = exited_before
             || (signal_log::is_esrch(&sent)
                 && matches!(self.leader_state(), Leader::Zombie | Leader::Gone));
-        self.signals_closed = true;
+        // The gate closes once the kill landed, or found the group already
+        // ended. Any other failure leaves it open, so a later step retries the
+        // kill rather than leaving the group unsignalled.
+        #[cfg(unix)]
+        let landed = super::tree_end::group_kill_landed(
+            self.pid,
+            sent.as_ref().err().and_then(std::io::Error::raw_os_error),
+        );
+        #[cfg(not(unix))]
+        let landed = true;
+        if landed {
+            self.signals_closed = true;
+        }
         #[cfg(test)]
         {
             self.group_signals_sent += 1;
@@ -295,15 +344,26 @@ impl ChildTree {
         }
         #[cfg(unix)]
         match self.leader_state() {
-            Leader::Running | Leader::Zombie => self.send_group_signal(),
+            Leader::Running | Leader::Zombie => self.kill_under_end(),
             Leader::Gone => {
                 self.signals_closed = true;
                 #[cfg(test)]
                 {
                     self.signals_refused += 1;
+                    if let Some(pid) = self.pid {
+                        signal_log::record(pid, signal_log::Sent::LeaderGone);
+                    }
                 }
             }
-            Leader::Unproven => {}
+            // Ownership not shown this time: nothing is sent, and a later
+            // step asks again.
+            Leader::Unproven =>
+            {
+                #[cfg(test)]
+                if let Some(pid) = self.pid {
+                    signal_log::record(pid, signal_log::Sent::Unproven);
+                }
+            }
         }
         #[cfg(not(unix))]
         self.send_group_signal();
@@ -316,6 +376,10 @@ impl ChildTree {
         ending: Ending,
         stop_deadline: Option<std::sync::Arc<super::reaper::StopDeadline>>,
     ) {
+        // Published after the stop's return began: killed at once, whatever
+        // the handover planned.
+        #[cfg(unix)]
+        let ending = if self.kill_first { Ending::Now } else { ending };
         self.ending = ending;
         self.stop_deadline = stop_deadline;
     }
@@ -337,6 +401,14 @@ impl ChildTree {
     /// stretches any reading. The time it took is charged to the stop's plan.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn sweep_snapshot(&mut self, limit: std::time::Duration) {
+        // A row may stage a slow snapshot, or park a handover inside it.
+        #[cfg(test)]
+        {
+            if let Some(cost) = self.snapshot_cost_for_test {
+                std::thread::sleep(cost);
+            }
+            super::tree_end::seam::here(super::tree_end::seam::At::InSnapshot, self.pid);
+        }
         if self.sweep.is_none()
             && !self.signals_closed
             && let Some(root) = self
@@ -347,6 +419,9 @@ impl ChildTree {
         }
         if let Some(sweep) = self.sweep.as_mut() {
             sweep.snapshot_within(&mut super::sweep::PlatformTable::new(), limit);
+        }
+        if let Some(sweep) = self.sweep.as_ref() {
+            self.publish_members(sweep);
         }
     }
 
@@ -370,6 +445,16 @@ impl ChildTree {
             &mut super::sweep::PlatformTable::new(),
             super::sweep::process_budget(),
         );
+        // The last verified view, for the stop's kill at its return.
+        self.publish_members(&sweep);
+        // Test record only: the sweep's own SIGKILL of the root, so no ending
+        // is silent (the group kill that follows is recorded by its sender).
+        #[cfg(test)]
+        if let (Some(pid), Some(root)) = (self.pid, self.sweep_root)
+            && report.killed.iter().any(|who| who.pid == root)
+        {
+            signal_log::record(pid, signal_log::Sent::SweepKill);
+        }
         if report.needs_warn() {
             tracing::warn!(
                 backend = self.wrapper.id(),
@@ -396,7 +481,17 @@ impl ChildTree {
     /// then (Unix) up to `PRE_REAP_GRACE` for the leader to exit, the A5
     /// signal, the gate closed, then the reap. Past [`REAP_DEADLINE`] it
     /// gives up unreaped, with the gate closed, and the caller drops the tree.
+    /// One fixed `now` for the whole step: what a hand-driven row passes.
+    #[cfg(test)]
     pub(super) fn reap_step(&mut self, now: std::time::Instant) -> Reap {
+        self.reap_step_clocked(&|| now)
+    }
+
+    /// One step on a clock, as the reaper steps a tree: the clock is
+    /// read after this step's snapshot for its decisions, and again right after
+    /// a SIGTERM lands, so neither a slow snapshot nor a slow send shortens the
+    /// minimum phase before the kill.
+    pub(super) fn reap_step_clocked(&mut self, clock: &dyn Fn() -> std::time::Instant) -> Reap {
         if let Some(status) = self.status {
             return Reap::Done(Some(status));
         }
@@ -412,21 +507,34 @@ impl ChildTree {
         // sweep's picture of the tree is taken while the backend still holds it.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.reaping.is_none() {
+            let before = clock();
             let left = self
                 .stop_deadline
                 .as_ref()
                 .and_then(|deadline| deadline.get())
                 .map_or(std::time::Duration::MAX, |at| {
-                    at.saturating_duration_since(now)
+                    at.saturating_duration_since(before)
                 });
             self.sweep_snapshot(left);
         }
-        if self.reaping.is_none() && self.in_grace(now) {
+        // This step's decisions read the clock after its snapshot.
+        let now = clock();
+        if self.reaping.is_none() && self.in_grace(now, clock) {
             return Reap::Pending;
         }
+        // Whether this step sends the first close signal: a retry waits for
+        // the next one.
+        #[cfg(unix)]
+        let first_kill_now = self.reaping.is_none();
         let (started, phase) = if let Some(state) = self.reaping {
             state
         } else {
+            // Published after the stop's return began: the gated group kill
+            // goes first, before the sweep's freeze and scan.
+            #[cfg(unix)]
+            if self.kills_first() {
+                self.start_kill();
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.sweep_descendants();
             self.start_kill();
@@ -453,6 +561,11 @@ impl ChildTree {
         let grace = PRE_REAP_GRACE;
         #[cfg(unix)]
         if phase == ReapPhase::Grace {
+            // A close signal that did not land (a failed send, or ownership
+            // not shown) is tried again on every later step of the grace.
+            if !first_kill_now && !self.signals_closed {
+                self.start_kill();
+            }
             if !self.exited() && elapsed < grace {
                 return Reap::Pending;
             }
@@ -522,7 +635,7 @@ impl ChildTree {
     fn try_reap(&mut self) -> Option<ExitStatus> {
         #[cfg(unix)]
         {
-            native_child(&mut *self.wrapper).and_then(|child| child.try_wait().ok().flatten())
+            self.reap_under_end()
         }
         #[cfg(not(unix))]
         {
@@ -540,6 +653,15 @@ impl ChildTree {
     #[cfg(all(test, unix))]
     pub(super) fn pid(&self) -> Option<u32> {
         self.wrapper.id()
+    }
+
+    /// Test-only: this tree's SIGTERM instant as its step recorded it, and the
+    /// kill instant that step planned from it.
+    #[cfg(all(test, unix))]
+    pub(super) fn term_plan_for_test(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.grace.map(|grace| (grace.term_sent_at, grace.kill_due))
     }
 }
 
@@ -582,6 +704,12 @@ pub(crate) mod signal_log;
 
 #[path = "stdio_child_tree_grace.rs"]
 mod grace;
+
+/// This tree's share of the stop's kill at its return: the published ending,
+/// and the reap and the first kill under its lock.
+#[cfg(unix)]
+#[path = "stdio_child_tree_end.rs"]
+mod end_link;
 
 #[cfg(tp5)]
 #[cfg(all(test, unix))]

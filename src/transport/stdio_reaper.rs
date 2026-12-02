@@ -74,6 +74,16 @@ pub(crate) struct StopDeadline {
     /// their kills before it returns; finished ones are pruned on each add.
     handed: parking_lot::Mutex<Vec<watch::Receiver<Reaped>>>,
     participant: participant::Participant,
+    /// Every handover's ending, for the kill at the stop's return.
+    #[cfg(unix)]
+    published: parking_lot::Mutex<super::tree_end::Published>,
+    /// Test-only: the reports of the last return, K's and the final pass's.
+    #[cfg(all(test, unix))]
+    last_report: parking_lot::Mutex<Option<[super::tree_end::Report; 2]>>,
+    /// Test-only: a hold every tree spawned under this deadline carries, so a
+    /// row keeps all of one registry's trees unstepped in the reaper.
+    #[cfg(all(test, unix))]
+    tree_hold: parking_lot::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 #[path = "stdio_reaper_participant.rs"]
@@ -81,6 +91,10 @@ mod participant;
 
 #[path = "stdio_reaper_plan.rs"]
 mod plan;
+
+/// The stop deadline's part in the kill at the stop's return.
+#[path = "stdio_reaper_return.rs"]
+mod stop_return;
 #[cfg(test)]
 use plan::DEFAULT_STOP_BUDGET;
 // Production plans through `ending_around_snapshot`; the rows still call it.
@@ -98,6 +112,12 @@ impl Default for StopDeadline {
             cut: parking_lot::Mutex::new((u64::MAX, u64::MAX)),
             handed: parking_lot::Mutex::default(),
             participant: participant::Participant::default(),
+            #[cfg(unix)]
+            published: parking_lot::Mutex::default(),
+            #[cfg(all(test, unix))]
+            last_report: parking_lot::Mutex::new(None),
+            #[cfg(all(test, unix))]
+            tree_hold: parking_lot::Mutex::new(None),
         }
     }
 }
@@ -152,6 +172,14 @@ impl StopDeadline {
     #[cfg(all(test, unix))]
     pub(crate) fn handed_len(&self) -> usize {
         self.handed.lock().len()
+    }
+
+    /// Test-only: every tree spawned under this deadline from now on is never
+    /// stepped while `hold` is set, the first step on the handing thread
+    /// included (the tree's own `hold_for_test`).
+    #[cfg(all(test, unix))]
+    pub(crate) fn hold_trees_for_test(&self, hold: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        *self.tree_hold.lock() = Some(hold);
     }
 
     /// Whether every tracked handover's tree has been reaped with an exit
@@ -279,6 +307,12 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     if let Some(deadline) = tree.graceful_deadline() {
         deadline.track(receiver.clone());
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut tree = tree;
+    // A handover that did not publish its ending before its snapshot (a
+    // close, a refused start) does it now, before its first step.
+    #[cfg(unix)]
+    tree.publish_under_own_deadline();
     let mut job = Job { tree, done };
     // The first step runs here, on the caller's thread, not on the reaper's:
     // for an `Ending::Now` tree it sends the ownership-checked group signal
@@ -286,7 +320,15 @@ pub(super) fn hand_over(tree: ChildTree) -> watch::Receiver<Reaped> {
     // already signalled the backend's group. A graceful ending only starts
     // its waits here; its caller waits for the reap. The reaper takes the
     // rest of the order.
-    if !step(&mut job, Instant::now()) {
+    let more = step(&mut job);
+    #[cfg(all(test, unix))]
+    super::tree_end::seam::here(
+        super::tree_end::seam::At::BeforeInflightDrop,
+        job.tree.leader_for_test(),
+    );
+    #[cfg(unix)]
+    job.tree.first_step_ran();
+    if !more {
         return receiver;
     }
     let refused = match REAPER.get() {
@@ -318,15 +360,22 @@ fn run(receiver: &mpsc::Receiver<Job>) {
             Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
         }
         jobs.extend(receiver.try_iter());
-        let now = Instant::now();
-        jobs.retain_mut(|job| step(job, now));
+        pass(&mut jobs);
     }
 }
 
+/// One pass over every job. Each step reads its own clock, never one reading
+/// for the pass: a tree stepped late in a long pass is judged at its own
+/// instant, so its SIGTERM keeps the minimum phase before its kill.
+fn pass(jobs: &mut Vec<Job>) {
+    jobs.retain_mut(step);
+}
+
 /// One step of one job; `false` once it is done (the tree is then dropped).
-fn step(job: &mut Job, now: Instant) -> bool {
-    let stepped =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.tree.reap_step(now)));
+fn step(job: &mut Job) -> bool {
+    let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        job.tree.reap_step_clocked(&Instant::now)
+    }));
     match stepped {
         Ok(Reap::Pending) => true,
         Ok(Reap::Done(status)) => {
@@ -450,6 +499,10 @@ impl super::StdioTransport {
     /// stdin, and hand the tree to the reaper with the MCP stdio order
     /// planned to fit `budget`. A later `close` waits for that reap.
     fn hand_over_gracefully_now(&self, budget: Duration) {
+        // First, before the snapshot: the tree's ending is published, so the
+        // stop's return either finds it or this handover kills it at once.
+        #[cfg(unix)]
+        self.publish_tree();
         self.connected
             .store(false, std::sync::atomic::Ordering::SeqCst);
         // `budget` was fixed before the snapshot: plan only what it leaves.
@@ -478,6 +531,30 @@ impl super::StdioTransport {
         let _ = self.stop_deadline.set(deadline);
     }
 
+    /// Publish the live tree's ending under this transport's stop deadline: a
+    /// handover's first action. A tree with no deadline (no gateway stop owns
+    /// it) has nothing to publish to.
+    #[cfg(unix)]
+    fn publish_tree(&self) {
+        // A row may park a handover before it publishes; never under the
+        // slot's lock, which the stop's own retire takes.
+        #[cfg(test)]
+        {
+            let pid = self
+                .child
+                .lock()
+                .tree
+                .as_ref()
+                .and_then(ChildTree::leader_for_test);
+            super::tree_end::seam::here(super::tree_end::seam::At::BeforePublish, pid);
+        }
+        if let Some(deadline) = self.stop_deadline.get()
+            && let Some(tree) = self.child.lock().tree.as_mut()
+        {
+            tree.publish_to(deadline);
+        }
+    }
+
     /// The tree for a freshly spawned `child`, carrying this transport's
     /// test-only reap deadline (MIK-8360).
     #[cfg_attr(not(test), allow(clippy::unused_self))]
@@ -487,6 +564,13 @@ impl super::StdioTransport {
         #[cfg(test)]
         {
             tree.reap_deadline_for_test = *self.slow_host_bound.lock();
+        }
+        #[cfg(all(test, unix))]
+        {
+            tree.hold_for_test = self
+                .stop_deadline
+                .get()
+                .and_then(|deadline| deadline.tree_hold.lock().clone());
         }
         tree
     }
@@ -642,6 +726,8 @@ impl super::StdioTransport {
     /// stuck on a reader outside the group ends, and drop pending requests.
     /// Nobody waits here; `close` waits for the reap.
     pub(super) fn retire_tree_now(&self) {
+        #[cfg(unix)]
+        self.publish_tree();
         {
             let mut slot = self.child.lock();
             slot.retired = true;
@@ -701,3 +787,10 @@ mod handed_reap_tests;
 #[cfg(test)]
 #[path = "stdio_reaper_plan_tests.rs"]
 mod plan_tests;
+
+/// One pass reads the clock per step: a tree stepped late in a slow pass still
+/// plans its kill a minimum phase after its own SIGTERM.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "stdio_reaper_step_clock_tests.rs"]
+mod step_clock_tests;

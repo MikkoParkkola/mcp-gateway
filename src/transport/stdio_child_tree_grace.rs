@@ -9,6 +9,12 @@ use super::{ChildTree, Ending, Grace};
 #[cfg(unix)]
 use super::{Leader, REAP_DEADLINE};
 
+/// The warn line for a planned SIGTERM the reaper did not send: its step came
+/// so late that no minimum phase was left before the kill. Its fields are the
+/// backend's pid and `late_ms`, how far past the kill instant the step came.
+#[cfg(unix)]
+pub(super) const SIGTERM_SKIPPED: &str = "stdio backend's SIGTERM skipped: the reaper reached it too late to leave it a minimum phase before the kill";
+
 impl ChildTree {
     /// SIGTERM to the group, under the same ownership check as every other
     /// group signal (Unix). `false` when ownership could not be shown this
@@ -20,6 +26,11 @@ impl ChildTree {
         }
         match (self.leader_state(), self.pid) {
             (Leader::Running, Some(pid)) => {
+                // A row may stage a slow send.
+                #[cfg(test)]
+                if let Some(delay) = self.term_delay_for_test {
+                    std::thread::sleep(delay);
+                }
                 let sent = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
                 #[cfg(test)]
                 {
@@ -50,7 +61,14 @@ impl ChildTree {
 
     /// One step of a graceful ending's waits; `true` while it still waits.
     /// Ends (and the kill follows) once the leader exits or `kill_at` passes.
-    pub(super) fn in_grace(&mut self, now: std::time::Instant) -> bool {
+    /// `now` is the step's own reading, taken after its snapshot; `clock` is
+    /// read again right after a SIGTERM lands, so the kill is planned from the
+    /// real send (a hand-driven row passes a fixed clock).
+    pub(super) fn in_grace(
+        &mut self,
+        now: std::time::Instant,
+        clock: &dyn Fn() -> std::time::Instant,
+    ) -> bool {
         let grace = match (self.grace.take(), self.ending) {
             (Some(grace), _) => grace,
             (None, Ending::Graceful { eof, term }) => Grace {
@@ -60,6 +78,8 @@ impl ChildTree {
                 term_sent_at: None,
                 #[cfg(unix)]
                 term_owed: false,
+                #[cfg(all(test, unix))]
+                kill_due: None,
             },
             (None, Ending::Now) => return false,
         };
@@ -104,9 +124,12 @@ impl ChildTree {
             return false;
         }
         #[cfg(unix)]
-        let kill_due = self.step_term(&mut grace, now);
+        let kill_due = self.step_term(&mut grace, now, clock);
         #[cfg(not(unix))]
-        let kill_due = grace.kill_at;
+        let kill_due = {
+            let _ = clock;
+            grace.kill_at
+        };
         if now >= kill_due {
             tracing::warn!(
                 pid = self.wrapper.id(),
@@ -125,7 +148,12 @@ impl ChildTree {
     /// never kills a backend without the SIGTERM its plan gave it. Past that
     /// slack the stop's deadline wins: no SIGTERM, the kill at once.
     #[cfg(unix)]
-    fn step_term(&mut self, grace: &mut Grace, now: std::time::Instant) -> std::time::Instant {
+    fn step_term(
+        &mut self,
+        grace: &mut Grace,
+        now: std::time::Instant,
+        clock: &dyn Fn() -> std::time::Instant,
+    ) -> std::time::Instant {
         use super::super::reaper::{KILL_RESERVE, MIN_PHASE};
         // What the stop keeps past the reap deadline: the kill may move this far.
         const SLACK: std::time::Duration = KILL_RESERVE.saturating_sub(REAP_DEADLINE);
@@ -138,18 +166,25 @@ impl ChildTree {
         let planned = grace.term_at < grace.kill_at || grace.term_owed;
         let due = grace.term_owed || now >= grace.term_at;
         let fits = now < grace.kill_at || now + MIN_PHASE <= slack_end;
-        #[cfg(test)]
-        if planned
-            && due
-            && !fits
-            && grace.term_sent_at.is_none()
-            && let Some(pid) = self.pid
-        {
+        if planned && due && !fits && grace.term_sent_at.is_none() {
             let late = now.saturating_duration_since(grace.kill_at);
-            signal_log::record(pid, signal_log::Sent::SkipLate { late });
+            tracing::warn!(
+                pid = self.wrapper.id(),
+                late_ms = late.as_millis(),
+                "{}",
+                SIGTERM_SKIPPED
+            );
+            #[cfg(test)]
+            if let Some(pid) = self.pid {
+                signal_log::record(pid, signal_log::Sent::SkipLate { late });
+            }
         }
         if planned && due && fits && grace.term_sent_at.is_none() && self.send_group_term() {
-            grace.term_sent_at = Some(now);
+            // Read after the send, not at the step's start: the kill waits
+            // its minimum phase from the SIGTERM that really went out.
+            let sent = clock();
+            grace.term_sent_at = Some(sent);
+            self.note_term_sent(sent);
             if now >= grace.kill_at {
                 tracing::warn!(
                     pid = self.wrapper.id(),
@@ -163,8 +198,23 @@ impl ChildTree {
                 );
             }
         }
-        grace.term_sent_at.map_or(grace.kill_at, |sent| {
-            (sent + MIN_PHASE).max(grace.kill_at).min(slack_end)
-        })
+        // The kill waits its minimum phase after the real SIGTERM, unless the
+        // slack's end pulls it earlier: then the tree is hurried.
+        let kill_due = grace.term_sent_at.map_or(grace.kill_at, |sent| {
+            let (kill, hurried) = super::super::tree_end::cut_kill(
+                sent,
+                (sent + MIN_PHASE).max(grace.kill_at),
+                slack_end,
+            );
+            if hurried {
+                self.mark_hurried();
+            }
+            kill
+        });
+        #[cfg(test)]
+        {
+            grace.kill_due = Some(kill_due);
+        }
+        kill_due
     }
 }
