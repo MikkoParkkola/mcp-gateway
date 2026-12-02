@@ -170,7 +170,7 @@ mod duplicate_names {
         let env_file = keys.path().join("keys.env");
         let vars: String = keys_present
             .iter()
-            .map(|tag| format!("{}=x\n", key_of(tag)))
+            .map(|tag| key_of(tag) + "=x\n")
             .collect();
         crate::gateway::test_helpers::write_owner_only(&env_file, vars).unwrap();
         let env = Arc::new(LiveEnv::new(
@@ -311,8 +311,8 @@ mod duplicate_names {
                         "get_tools description, keys {keys:?}"
                     );
                 }
-                let names = cat.cap.listed_names();
-                let named = names.iter().filter(|n| *n == NAME).count();
+                let announced = cat.cap.listed_names();
+                let named = announced.iter().filter(|n| *n == NAME).count();
                 assert_eq!(named, count, "listed_names, keys {keys:?}");
             }
         }
