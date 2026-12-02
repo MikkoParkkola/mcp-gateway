@@ -32,10 +32,9 @@ fn bash_branch<'a>(bash: &'a str, path: &str) -> &'a str {
 /// The command names zsh lists for `path` (the root when empty): the `'name:about'` lines of that context's
 /// `_commands` function, or none when its list is the one-line `commands=()`.
 fn zsh_names(zsh: &str, path: &str) -> BTreeSet<String> {
-    let context: String = path
+    let context = path
         .split_whitespace()
-        .map(|w| format!("__subcmd__{w}"))
-        .collect();
+        .fold(String::new(), |c, w| c + "__subcmd__" + w);
     let head = format!("_mcp-gateway{context}_commands() {{\n    local commands; commands=(");
     let start = zsh
         .find(&head)
@@ -252,7 +251,6 @@ fn fish_and_powershell_lines_carry_short_and_help() {
 
 /// C2 (shorts and descendants): no hidden argument's short letter is offered where it is hidden, in bash, fish and
 /// PowerShell per context; in zsh, a hidden letter no visible argument uses appears nowhere (a letter shared with a
-/// visible argument is held for zsh by C0: zsh is clap_complete's output of the copy that strips hidden arguments).
 /// Nothing under a hidden command gets a bash branch or a zsh context.
 #[test]
 fn no_hidden_short_or_descendant_reaches_a_script() {
