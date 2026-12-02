@@ -330,20 +330,21 @@ fn the_scanner_sees_every_substitution_dotenvy_expands() {
         ("A", "A=x\nK=$A_B\n", "K", "x_B", "REF=$A_B\n"),
         // A `'` inside double quotes is a literal apostrophe, not a
         // single-quoted region, so the reference after it still expands; on
-        // the same line, and on a later line of the same quoted value.
+        // the same line, and on a later line of the same quoted value. Braced:
+        // dotenvy refuses an unbraced name right before the closing quote.
         (
             "OTHER",
-            "OTHER=mid\nK=\"it's $OTHER\"\n",
+            "OTHER=mid\nK=\"it's ${OTHER}\"\n",
             "K",
             "it's mid",
-            "REF=\"it's $OTHER\"\n",
+            "REF=\"it's ${OTHER}\"\n",
         ),
         (
             "OTHER",
-            "OTHER=mid\nK=\"it's\n$OTHER\"\n",
+            "OTHER=mid\nK=\"it's\n${OTHER}\"\n",
             "K",
             "it's\nmid",
-            "REF=\"it's\n$OTHER\"\n",
+            "REF=\"it's\n${OTHER}\"\n",
         ),
     ];
 
