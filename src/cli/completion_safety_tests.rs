@@ -114,26 +114,6 @@ fn zsh_carries_each_context_exactly() {
     );
 }
 
-/// The contexts of the completion copy the generators read, `(path, command)`, without clap's `help` subtree: the
-/// oracle for help and about text (the flag and command sets are held against the full tree in C1b).
-fn copy_contexts() -> Vec<(String, clap::Command)> {
-    let mut tree = completion_tree(&tools());
-    tree.build();
-    let mut out = Vec::new();
-    let mut todo = vec![(String::new(), tree)];
-    while let Some((path, cmd)) = todo.pop() {
-        for sub in cmd
-            .get_subcommands()
-            .filter(|s| !s.is_hide_set() && s.get_name() != "help")
-        {
-            let p = format!("{path} {}", sub.get_name()).trim().to_owned();
-            todo.push((p, sub.clone()));
-        }
-        out.push((path, cmd));
-    }
-    out
-}
-
 /// One fish single-quoted text from just after its opening quote, `\\` and `\'` read back: (text, rest after it).
 fn fish_quoted(s: &str) -> (String, &str) {
     let mut text = String::new();
@@ -156,7 +136,10 @@ fn fish_and_powershell_lines_carry_short_and_help() {
         |s: Option<&clap::builder::StyledStr>| s.map_or_else(String::new, ToString::to_string);
     let mut flags = BTreeSet::new();
     let mut subs = BTreeSet::new();
-    for (path, cmd) in copy_contexts() {
+    // The oracle is the full command tree (C1a's source), never the copy the generators read, so a flag, short or
+    // help line the copy loses shows here as a missing line.
+    for (path, cmd) in visible_commands() {
+        let path = path.join(" ");
         for arg in cmd.get_arguments().filter(|a| !a.is_hide_set()) {
             if let Some(long) = arg.get_long() {
                 let short = arg.get_short().map_or_else(String::new, String::from);
