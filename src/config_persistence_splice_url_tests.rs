@@ -94,9 +94,9 @@ fn a_new_backend_is_spliced_in_as_url() {
         ))
         .expect("config loads");
         let text = with_backend_edited(original, &before, &config, "b")
-        .expect("spliced")
-        .expose_str()
-        .to_owned();
+            .expect("spliced")
+            .expose_str()
+            .to_owned();
         assert!(text.contains("# mine") && text.contains(address), "{text}");
         assert!(text.contains("    url: ") && !text.contains(key), "{text}");
     }

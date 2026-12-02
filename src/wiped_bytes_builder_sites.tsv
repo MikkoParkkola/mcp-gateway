@@ -1,0 +1,8 @@
+# Row W8's builder scan list (M18, D5b PR 3a): in the config writer's enrolled code, each call that builds or
+# copies a string, counted per function and per kind of call. Columns, tab-separated:
+# file, function (Type::fn for a method), token, classes (CLASS:n, comma-separated, the n summing to the count),
+# reason. OWNER: the call acts on a wiping owner, or makes a String that is moved into one at once.
+# MESSAGE: an error, refusal or log text holding no file text. NAME: a key or backend name. NONTEXT: a value
+# that is not file text (a Config, a path, a list of names or numbers). TRANSITIONAL: edit_text's one copy,
+# removed by PR 3b. TREE: a clone of a value tree serialised from a Config, owed to PR 3t.
+# A site whose arguments borrow an owner must be OWNER only.

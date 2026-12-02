@@ -16,6 +16,215 @@ use syn::visit::Visit;
 
 use crate::test_source_text::test_only;
 
+/// Row W8's builder scan (M18, D5b PR 3a), on this file's walk. In the
+/// writer's code that holds the file's text, every call that builds or
+/// copies a string is counted per function and kind, and must match
+/// `wiped_bytes_builder_sites.tsv`. A plain `String` grown and then wrapped
+/// in an owner passes every wipe probe; this count is what sees it. It finds
+/// the forms named here, in the code it enrols; a later form is a new entry.
+mod builder {
+    use std::collections::BTreeMap;
+
+    use quote::ToTokens as _;
+
+    use super::Scan;
+
+    const METHODS: [&str; 10] = [
+        "to_string",
+        "to_owned",
+        "clone",
+        "cloned",
+        "push_str",
+        "join",
+        "concat",
+        "read_to_string",
+        "read_to_end",
+        "collect",
+    ];
+    const NEW_STRING: [&str; 4] = ["new", "with_capacity", "from", "from_utf8"];
+    const MACROS: [&str; 3] = ["format", "write", "writeln"];
+    const CLASSES: [&str; 6] = [
+        "OWNER",
+        "MESSAGE",
+        "NAME",
+        "NONTEXT",
+        "TRANSITIONAL",
+        "TREE",
+    ];
+
+    impl Scan<'_> {
+        /// One builder site of kind `token`; `args` are read with W6's own
+        /// token walk only to learn whether they borrow an owner, and what
+        /// that walk counted or refused is put back.
+        fn record(&mut self, token: &str, args: proc_macro2::TokenStream) {
+            let at = self.fns.last().cloned().unwrap_or_else(|| "-".to_owned());
+            let key = format!("{at}\t{token}");
+            let (sites, refused) = (self.sites.by_fn.clone(), self.sites.refused.len());
+            self.tokens(args);
+            if self.sites.by_fn != sites {
+                self.sites.pasted.push(key.clone());
+            }
+            self.sites.by_fn = sites;
+            self.sites.refused.truncate(refused);
+            *self.sites.builders.entry(key).or_default() += 1;
+        }
+
+        pub(super) fn builder_method(&mut self, node: &syn::ExprMethodCall) {
+            let name = node.method.to_string();
+            if METHODS.contains(&name.as_str()) {
+                self.record(&name, node.args.to_token_stream());
+            }
+        }
+
+        pub(super) fn builder_call(&mut self, node: &syn::ExprCall) {
+            let syn::Expr::Path(callee) = &*node.func else {
+                return;
+            };
+            let names: Vec<String> = callee
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            let token = match names.as_slice() {
+                [.., ty, f] if ty == "String" && NEW_STRING.contains(&f.as_str()) => {
+                    format!("String::{f}")
+                }
+                [_, .., f] if f == "to_string" => "fn to_string".to_owned(),
+                _ => return,
+            };
+            self.record(&token, node.args.to_token_stream());
+        }
+
+        pub(super) fn builder_macro(
+            &mut self,
+            name: Option<&str>,
+            tokens: &proc_macro2::TokenStream,
+        ) {
+            if let Some(name) = name.filter(|n| MACROS.contains(n)) {
+                self.record(&format!("{name}!"), tokens.clone());
+            }
+        }
+    }
+
+    /// The code PR 3a enrols: whole files, and single functions of others.
+    const FILES: [&str; 8] = [
+        "src/config_persistence.rs",
+        "src/config_persistence_splice.rs",
+        "src/config_persistence_eol.rs",
+        "src/config_persistence_url.rs",
+        "src/config_persistence_journal.rs",
+        "src/config_persistence_comments.rs",
+        "src/gateway/restart_config_certify.rs",
+        "src/commands/regular_file.rs",
+    ];
+    const FUNCTIONS: [(&str, &str); 3] = [
+        ("src/commands/doctor/hidden_keys.rs", "read_key_names"),
+        ("src/config_persistence_atomic.rs", "copy_keeping_access"),
+        ("src/config_persistence_atomic_unix.rs", "copy"),
+    ];
+
+    /// The enrolled builder sites, keyed `file\tfn\ttoken`, and the keys
+    /// whose call borrows an owner among its arguments.
+    fn found() -> (BTreeMap<String, usize>, Vec<String>) {
+        let (mut counts, mut pasted) = (BTreeMap::new(), Vec::new());
+        for (key, file) in super::super::walk::production_files(&super::super::crate_root()) {
+            let whole = FILES.contains(&key.as_str());
+            let named: Vec<&str> = FUNCTIONS
+                .iter()
+                .filter(|(f, _)| *f == key)
+                .map(|(_, n)| *n)
+                .collect();
+            if !whole && named.is_empty() {
+                continue;
+            }
+            let mut scan = Scan {
+                file: std::path::Path::new(&key),
+                fns: Vec::new(),
+                impls: Vec::new(),
+                sites: super::Sites::default(),
+            };
+            syn::visit::Visit::visit_file(&mut scan, &file);
+            let kept = |at: &str| whole || named.contains(&at.split('\t').next().unwrap_or(""));
+            for (at, n) in scan.sites.builders {
+                if kept(&at) {
+                    counts.insert(format!("{key}\t{at}"), n);
+                }
+            }
+            pasted.extend(
+                scan.sites
+                    .pasted
+                    .iter()
+                    .filter(|at| kept(at))
+                    .map(|at| format!("{key}\t{at}")),
+            );
+        }
+        (counts, pasted)
+    }
+
+    /// The listed set: `file\tfn\ttoken` to its count and its classes; a row
+    /// is file, fn, token, `CLASS:n,...`, reason.
+    fn listed() -> BTreeMap<String, (usize, Vec<String>)> {
+        let mut rows = BTreeMap::new();
+        for line in include_str!("wiped_bytes_builder_sites.tsv").lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert!(
+                cols.len() == 5 && !cols[4].trim().is_empty(),
+                "five columns: {line}"
+            );
+            let (mut total, mut classes) = (0, Vec::new());
+            for entry in cols[3].split(',') {
+                let (class, n) = entry.split_once(':').unwrap_or((entry, ""));
+                assert!(CLASSES.contains(&class), "unknown class {class}: {line}");
+                total += n
+                    .parse::<usize>()
+                    .unwrap_or_else(|_| panic!("a count: {line}"));
+                classes.push(class.to_owned());
+            }
+            let key = format!("{}\t{}\t{}", cols[0], cols[1], cols[2]);
+            assert!(
+                rows.insert(key.clone(), (total, classes)).is_none(),
+                "repeated: {key}"
+            );
+        }
+        rows
+    }
+
+    /// M18: the enrolled builder sites are exactly the listed ones; a site
+    /// that pastes a borrowed owner into a string is listed OWNER only.
+    #[test]
+    fn w8_m18_every_builder_in_the_writer_is_listed() {
+        let (found, pasted) = found();
+        let listed = listed();
+        let mut wrong: Vec<String> = found
+            .keys()
+            .chain(listed.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|key| {
+                let (have, want) = (found.get(key).copied(), listed.get(key).map(|r| r.0));
+                (have != want).then(|| format!("{key}: found {have:?}, listed {want:?}"))
+            })
+            .collect();
+        for key in &pasted {
+            if listed
+                .get(key)
+                .is_none_or(|(_, c)| c.iter().any(|c| c != "OWNER"))
+            {
+                wrong.push(format!("{key}: borrows an owner into a non-OWNER site"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "builder sites differ:\n{}",
+            wrong.join("\n")
+        );
+    }
+}
+
 /// The two borrow names, the only ways an owner's bytes get out.
 const BORROWS: [&str; 2] = ["expose_bytes", "expose_str"];
 
@@ -29,6 +238,10 @@ struct Sites {
     by_fn: BTreeMap<String, usize>,
     /// Occurrences that are not a written call, or that the scan refuses.
     refused: Vec<String>,
+    /// The M18 builder scan's count, keyed `fn\ttoken` (see `builder`).
+    builders: BTreeMap<String, usize>,
+    /// The builder sites whose arguments borrow an owner, keyed the same way.
+    pasted: Vec<String>,
 }
 
 /// Walks one production file, counting sites under the innermost function.
@@ -165,6 +378,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        self.builder_method(node);
         if is_borrow(&node.method) {
             self.site();
         }
@@ -174,6 +388,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     /// The path form, `WipedText::expose_str(&x)`: a site when it is the
     /// callee; its arguments are walked, its path is not (that would refuse).
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        self.builder_call(node);
         if let syn::Expr::Path(callee) = &*node.func
             && callee
                 .path
@@ -202,6 +417,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let name = node.path.segments.last().map(|s| s.ident.to_string());
+        self.builder_macro(name.as_deref(), &node.tokens);
         match name.as_deref() {
             Some("include") => self.refuse("include! brings in code the scan cannot read"),
             Some("macro_rules") => {
