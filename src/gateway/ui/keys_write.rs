@@ -77,12 +77,12 @@ fn audit_unavailable() -> Response {
     fixed(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable")
 }
 
-/// Writes `replace` under the key write's audit: its intent names the caller
-/// and the key. No audit log is no write, whatever the auth posture.
+/// Writes `replace` under the key write's audit of `kind`: its intent names
+/// the caller and the key. No audit log is no write, whatever the auth posture.
 pub(super) async fn write_audited(
     state: &AppState,
     guard: &Guard,
-    (name, context): (&str, Arc<crate::config_reload::ReloadContext>),
+    (kind, name, context): (IntentKind, &str, Arc<crate::config_reload::ReloadContext>),
     replace: Replace,
 ) -> Result<ReplaceOutcome, ReplaceError> {
     let log = state
@@ -116,8 +116,10 @@ pub(super) fn landed(state: &AppState, name: &str, digest: &str) -> bool {
     keys.iter().any(|k| k.name == name && k.digest == wanted)
 }
 
-/// The hand steps when keyedit cannot edit in place.
-pub(super) fn not_written(state: &AppState) -> Response {
+/// The answer when keyedit cannot edit the file in place: nothing was
+/// written, and `steps` says what the operator does by hand instead (each
+/// route passes its own).
+pub(super) fn not_written(state: &AppState, steps: &str) -> Response {
     let path = state
         .config_path
         .as_ref()
@@ -127,11 +129,7 @@ pub(super) fn not_written(state: &AppState) -> Response {
         StatusCode::CONFLICT,
         Json(json!({
             "error": "not_written",
-            "message": format!(
-                "{path} cannot be edited in place; nothing was written. Run \
-                 `mcp-gateway hash-key` on the new key, add an entry to auth.api_keys \
-                 with the key_sha256 it prints, then reload."
-            ),
+            "message": format!("{path} cannot be edited in place; nothing was written. {steps}"),
         })),
     )
         .into_response()

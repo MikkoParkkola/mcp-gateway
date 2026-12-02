@@ -300,6 +300,13 @@ pub(super) static ROWS: &[Row] = &[
         &[(Page::Access, Tab::Actions)],
         false,
     ),
+    row(
+        routes::UI_KEYS_ROTATE,
+        Post,
+        Admin(Forbidden),
+        &[(Page::Access, Tab::Actions)],
+        false,
+    ),
     // No page shows dead letters, so no tab; the needs still gate the routes.
     row(
         routes::UI_DEAD_LETTERS,
