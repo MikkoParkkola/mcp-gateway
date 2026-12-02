@@ -66,12 +66,12 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Convert an OpenAPI spec into capability definitions
+    /// Convert an API spec into capability definitions
     ///
-    /// Reads the spec, creates one capability file per operation, and writes
+    /// Reads the `OpenAPI` 3.x or Swagger 2.0 spec, creates one capability file per operation, and writes
     /// them to the output directory. Supports both YAML and JSON input.
     #[command(
-        about = "Convert an OpenAPI spec into capability definitions",
+        about = "Convert an API spec into capability definitions",
         after_help = "Examples:\n  mcp-gateway cap import ./openapi.yaml\n"
     )]
     Import {

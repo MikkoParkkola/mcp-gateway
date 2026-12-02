@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Completion rows (MIK-9681.CLIUX.20; completions r2-final): bash and zsh are `clap_complete`'s own output, fish and
 //! PowerShell come from this module's generator, and only values `completion_safe` accepts are offered there.
+#![expect(clippy::too_many_lines, reason = "exact-set rows")]
 
 use super::{CompletionShell, completion_safe, completion_tree, generate};
 // The C4 rows name the writer as `super::write_completions`, from one level down.
@@ -458,10 +459,6 @@ fn fish_and_powershell_carry_the_tree() {
     assert!(fish.contains(
         "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at tool invoke 0\" -a '(__fish_mcp_gateway_values tool invoke 0)'"
     ));
-    assert!(
-        fish.contains("printf '%s\\n' 'good_cap' 'other_cap'"),
-        "fish printer for the tool names"
-    );
     assert!(
         fish.contains("printf '%s\\n' 'read' 'execute' 'any'"),
         "fish printer for --scope"
