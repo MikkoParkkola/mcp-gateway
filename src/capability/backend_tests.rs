@@ -64,7 +64,7 @@ fn indexed_capabilities_upsert_inserts_new_entry() {
     // WHEN: upserting a capability
     idx.upsert(cap);
     // THEN: it is present and queryable in O(1)
-    assert_eq!(idx.len(), 1);
+    assert_eq!(idx.entries.len(), 1);
     assert!(idx.contains("my_tool"));
     assert!(idx.get("my_tool").is_some());
     assert_eq!(idx.tools.len(), 1);
@@ -80,7 +80,7 @@ fn indexed_capabilities_upsert_replaces_existing_entry() {
     updated.description = "Updated".to_string();
     idx.upsert(updated);
     // THEN: count stays at one and description is updated
-    assert_eq!(idx.len(), 1);
+    assert_eq!(idx.entries.len(), 1);
     assert_eq!(idx.get("tool_a").unwrap().description, "Updated");
     assert_eq!(idx.tools.len(), 1);
 }
@@ -94,7 +94,7 @@ fn indexed_capabilities_replace_all_rebuilds_index_correctly() {
     // WHEN: replacing with a new set
     idx.replace_all(vec![make_cap("new_x"), make_cap("new_y")]);
     // THEN: old entries are gone, new ones are indexed
-    assert_eq!(idx.len(), 2);
+    assert_eq!(idx.entries.len(), 2);
     assert!(!idx.contains("old_a"));
     assert!(!idx.contains("old_b"));
     assert!(idx.contains("new_x"));

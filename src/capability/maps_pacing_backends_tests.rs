@@ -443,3 +443,40 @@ async fn rl19b_a_withdrawn_strict_declaration_hands_the_host_to_the_weaker() {
         .expect("the weaker interval now governs");
     assert_eq!(stub.count(), 2);
 }
+
+/// Two files of one name, the earlier a GraphQL provider: once its host is
+/// paced, the sweep must not judge the shadowed file. Removal goes by name,
+/// so refusing the shadow would unload the REST definition the name serves.
+#[tokio::test]
+async fn pacing_a_shadowed_graphql_file_keeps_the_served_definition() {
+    let gql_url = "http://dupshadow.test:9/g";
+    let shadow = tempfile::TempDir::new().expect("dir");
+    let served = tempfile::TempDir::new().expect("dir");
+    std::fs::write(
+        shadow.path().join("dup.yaml"),
+        rpc_yaml("dup_paced", "graphql", gql_url),
+    )
+    .expect("write");
+    std::fs::write(
+        served.path().join("dup.yaml"),
+        rest_yaml("dup_paced", "http://dupserved.test:9/r"),
+    )
+    .expect("write");
+    let backend = CapabilityBackend::new("dupshadow", Arc::new(executor(Names::default())));
+    for dir in [&shadow, &served] {
+        backend
+            .load_from_directory(dir.path().to_str().expect("utf-8"))
+            .await
+            .expect("loaded");
+    }
+    // The reload keeps both files; the name serves the last registered one.
+    backend.reload().await.expect("reloaded");
+    assert!(backend.has_capability("dup_paced"), "premise: served");
+    backend
+        .register_capability(cap("dup_pacer", gql_url, Some(30_000), false))
+        .expect("the paced REST provider registers");
+    assert!(
+        backend.has_capability("dup_paced"),
+        "the served REST definition survives its shadow's refusal"
+    );
+}
