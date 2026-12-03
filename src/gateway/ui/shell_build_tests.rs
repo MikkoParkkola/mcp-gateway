@@ -80,8 +80,7 @@ fn t1_every_served_name_is_its_hash_and_every_reference_resolves() {
     let mut on_disk: Vec<String> = names_on_disk().iter().map(|n| plain_of(n)).collect();
     on_disk.sort();
     assert_eq!(
-        plains,
-        on_disk,
+        plains, on_disk,
         "the set serves exactly the folder's served files, by plain name"
     );
     for asset in &set.assets {
