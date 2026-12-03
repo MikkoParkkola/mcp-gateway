@@ -46,8 +46,33 @@ impl FilesStore {
                 "a secret entry name is not a file name".into(),
             ));
         }
+        owned_dir(&self.dir)?;
         Ok(self.dir.join(name))
     }
+}
+
+/// Unix: `dir`, if there is one, belongs to this account, checked before every
+/// store call that touches it (the probe alone is not enough: a delete or a
+/// settle can come without one). A missing directory holds nothing to protect.
+/// Elsewhere the probe's own check stands.
+fn owned_dir(dir: &Path) -> Result<(), StoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) => super::inflight::judge_owner(
+                meta.uid(),
+                super::inflight::expected_owner(),
+                "the secrets directory",
+            )
+            .map_err(StoreError::Failed)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed("cannot inspect the secrets directory", &e)),
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 impl SecretStore for FilesStore {
@@ -146,6 +171,7 @@ impl SecretStore for FilesStore {
     // An unlink seen before its folder sync is not durable yet: a crash could
     // bring the file back after the index marks it removed.
     fn settle_absent(&self, _name: &str) -> Result<(), StoreError> {
+        owned_dir(&self.dir)?;
         crate::events::sync_dir(&self.dir)
             .map_err(|e| failed("cannot sync the secrets directory", &e))
     }

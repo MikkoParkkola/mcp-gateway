@@ -87,6 +87,14 @@ pub(super) fn judge_owner_only(mode: u32, uid: u32, euid: u32, what: &str) -> Re
     if mode & 0o077 != 0 {
         return Err(format!("{what} is not owner-only"));
     }
+    judge_owner(uid, euid, what)
+}
+
+/// Whether a directory owned by `uid` is `euid`'s own. The files store asks
+/// this before every call that touches its directory; the mode is the probe's
+/// to enforce.
+#[cfg(unix)]
+pub(super) fn judge_owner(uid: u32, euid: u32, what: &str) -> Result<(), String> {
     if uid != euid {
         return Err(format!("{what} belongs to another account"));
     }

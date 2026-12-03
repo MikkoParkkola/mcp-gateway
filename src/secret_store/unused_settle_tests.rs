@@ -323,3 +323,40 @@ fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
         assert!(refused(&deleted), "delete {name:?}: {deleted:?}");
     }
 }
+
+/// Every files-store call that touches the secrets directory checks its owner
+/// first, not only the probe: a delete or a settle can come without a probe.
+#[cfg(unix)]
+#[test]
+fn every_files_store_call_refuses_a_secrets_directory_of_another_account() {
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
+    let name = fresh_name("owned", 18, 0xd);
+    store.create(&name, b"value").expect("an entry");
+    let (exists, created, deleted, settled) = as_another_account(|| {
+        (
+            store.exists(&name).map(|_| ()),
+            store
+                .create(&fresh_name("owned", 18, 0xe), b"v")
+                .map(|_| ()),
+            store.delete(&name),
+            store.settle_absent(&name),
+        )
+    });
+    for (call, got) in [
+        ("exists", exists),
+        ("create", created),
+        ("delete", deleted),
+        ("settle", settled),
+    ] {
+        assert!(
+            matches!(&got, Err(StoreError::Failed(why)) if why.contains("belongs to another account")),
+            "{call}: {got:?}"
+        );
+    }
+    assert!(
+        store.entries_dir().join(&name).exists(),
+        "the entry was removed"
+    );
+}
