@@ -673,6 +673,7 @@ def self_test() -> int:
     per_binary_rows()
     prebuilt_rows()
     unkept_rows()
+    logfile_rows()
     built_parts_rows()
     built_parts_root_rows()
     # H1: every shard, on every OS, gives cargo and a prebuilt lib
@@ -917,6 +918,20 @@ def home_copies_rows() -> None:
         f"the two copies make the home differently: {mkdir_line(runner.gateway_home)!r}")
 
 
+def logfile_rows() -> None:
+    """L1-L2: libtest's logfile reads as name -> result, a multi-line ignore reason included; a missing or unreadable
+    file reads as no results."""
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "results.log")
+        with open(path, "w") as f:
+            # The shape libtest writes, `#[ignore = "needs\nroot"]` included: the name ends the record's last line.
+            f.write("ok a::x\nignored: needs\nroot and a newline a::y\nfailed a::z\nignored a::w\n")
+        got = logfile_results(path)
+        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored"}, got
+        assert logfile_results(os.path.join(root, "absent.log")) == {}
+        assert logfile_results(root) == {}, "an unreadable path (a directory) must read as no results"
+
+
 def built_parts_rows() -> None:
     """R1-R5: a part-building leg builds its parts in order through lib-parts.sh, deletes each binary before the next
     build, accounts for every listed name, keeps going after a failed part, and holds its floor."""
@@ -936,6 +951,7 @@ def built_parts_rows() -> None:
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
                     'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
+                    '[ "\\$b" = nolog ] && lf=/dev/null\n'
                     'echo "test m$k::a ... ok"; echo "ok m$k::a" >> "\\$lf"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
                     ' child) echo "test m$k::child_process ... test m$k::b ... ok" ;;'
                     ' diag) echo "diagnostic: test m$k::b ... ok" ;;'
@@ -993,6 +1009,8 @@ def built_parts_rows() -> None:
             # A result whose line another test's raw output split (`test b ... <stray>`, then `ok` alone) counts
             # as run: libtest wrote it, only the terminal stream interleaved (run 46779430142, lib-b part 2).
             assert leg_run("lib-b", 8, BEHAVE_2="split")[0] == 0, "a result split by another test's output was lost"
+            # A binary that wrote no logfile, though its output shows every result, fails the leg: the file is the record.
+            assert leg_run("lib-b", 8, BEHAVE_2="nolog")[0] == 1, "a part with no logfile passed"
             # A result-shaped phrase inside other output is not a result: b never ran, so the leg fails.
             assert leg_run("lib-b", 8, BEHAVE_2="diag")[0] == 1, "a diagnostic's text counted as a run test"
             assert leg_run("lib-b", 9)[0] == 1, "a leg under its floor passed"
@@ -1634,13 +1652,22 @@ def logfile_results(path: str) -> dict[str, str]:
     """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
     or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
     binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
-    there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A missing file
-    (the binary died before writing it) reports nothing, so the count check fails the part."""
+    there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that is
+    missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
     try:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    except FileNotFoundError:
+    except OSError:
         return {}
-    return {w[-1]: w[0].rstrip(":") for w in (x.split() for x in lines) if len(w) >= 2}
+    # A record opens with a libtest result word. A multi-line `#[ignore = "..."]` reason continues on lines of its
+    # own and the name ends the record's last line, so continuation lines join the record they follow.
+    records: list[list[str]] = []
+    for line in lines:
+        words = line.split()
+        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
+            records.append(words)
+        elif records:
+            records[-1] += words
+    return {w[-1]: w[0].rstrip(":") for w in records if len(w) >= 2}
 
 
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
