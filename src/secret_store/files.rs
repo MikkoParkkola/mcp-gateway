@@ -31,10 +31,11 @@ impl FilesStore {
     }
 
     /// `name`'s file in `secrets/`: one plain file name, never a path. Every
-    /// store call joins through here, so a caller that skipped the name check
-    /// cannot reach outside the directory: not with a separator, a `.` or
-    /// `..`, nor (on Windows) a drive prefix such as `C:x`, which `join`
-    /// would follow; `:` is refused everywhere so the rule is one rule.
+    /// store call that names an entry joins through here, so a caller that
+    /// skipped the name check cannot reach outside the directory: not with a
+    /// separator, a `.` or `..`, nor (on Windows) a drive prefix such as `C:x`,
+    /// which `join` would follow; `:` is refused everywhere so the rule is one
+    /// rule. (`settle_absent` names no entry; it checks the directory alone.)
     fn path(&self, name: &str) -> Result<PathBuf, StoreError> {
         let mut parts = Path::new(name).components();
         let plain = matches!(
@@ -51,15 +52,21 @@ impl FilesStore {
     }
 }
 
-/// Unix: `dir`, if there is one, belongs to this account, checked before every
-/// store call that touches it (the probe alone is not enough: a delete or a
-/// settle can come without one). A missing directory holds nothing to protect.
-/// Elsewhere the probe's own check stands.
+/// Unix: `dir`, if there is one, is a real directory (not a link, which every
+/// later call would follow somewhere the owner check never looked) and belongs
+/// to this account, checked before every store call that touches it (the probe
+/// alone is not enough: a delete or a settle can come without one). A missing
+/// directory holds nothing to protect. Elsewhere the probe's own check stands.
 fn owned_dir(dir: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
         match std::fs::symlink_metadata(dir) {
+            Ok(meta) if !meta.is_dir() => {
+                return Err(StoreError::Failed(
+                    "the secrets directory is not a directory".into(),
+                ));
+            }
             Ok(meta) => super::inflight::judge_owner(
                 meta.uid(),
                 super::inflight::expected_owner(),

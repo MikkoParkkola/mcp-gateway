@@ -360,3 +360,37 @@ fn every_files_store_call_refuses_a_secrets_directory_of_another_account() {
         "the entry was removed"
     );
 }
+
+/// A secrets path that is a link is refused by every call, whoever owns the
+/// link: the calls would follow it to a directory the owner check never saw.
+#[cfg(unix)]
+#[test]
+fn every_files_store_call_refuses_a_secrets_path_that_is_a_link() {
+    let (dir, _vault) = bare_dir();
+    let elsewhere = tempfile::tempdir().expect("another directory");
+    let name = fresh_name("linked", 18, 0xf);
+    std::fs::write(elsewhere.path().join(&name), b"kept\n").expect("an entry over there");
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    std::os::unix::fs::symlink(elsewhere.path(), store.entries_dir()).expect("the link");
+    let calls = [
+        ("exists", store.exists(&name).map(|_| ())),
+        (
+            "create",
+            store
+                .create(&fresh_name("linked", 18, 0xa), b"v")
+                .map(|_| ()),
+        ),
+        ("delete", store.delete(&name)),
+        ("settle", store.settle_absent(&name)),
+    ];
+    for (call, got) in calls {
+        assert!(
+            matches!(&got, Err(StoreError::Failed(why)) if why.contains("not a directory")),
+            "{call}: {got:?}"
+        );
+    }
+    assert!(
+        elsewhere.path().join(&name).exists(),
+        "the linked entry was removed"
+    );
+}
