@@ -97,8 +97,12 @@ pub(super) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("shell/shell.0b737b2f3188.js"),
     ),
     (
-        "shell.41809b035384.css",
-        include_bytes!("shell/shell.41809b035384.css"),
+        "settingsave.391b35c70083.js",
+        include_bytes!("shell/settingsave.391b35c70083.js"),
+    ),
+    (
+        "shell.f28f1421b201.css",
+        include_bytes!("shell/shell.f28f1421b201.css"),
     ),
     (
         "shell.nojs.4e34f233c1ba.css",

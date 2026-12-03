@@ -35,6 +35,7 @@ const CORE_JS_STEMS: &[&str] = &[
     "server-page",
     "server-paths",
     "servers",
+    "settingsave",
     "shell",
     "tools",
     "tooltip",
