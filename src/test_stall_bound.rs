@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Test support for rows on a paused tokio clock: the runtime they run on,
-//! and a real-time bound that turns a stalled row into a failure.
+//! a real-time bound that turns a stalled row into a failure.
 
-/// A current-thread runtime on a paused clock, as `start_paused` builds one.
-pub(crate) fn paused_runtime() -> tokio::runtime::Runtime {
+/// A current-thread runtime with time on, NOT yet paused: each row calls
+/// `tokio::time::pause()` first, inside its own fn, where the timing check
+/// (scripts/dev/check-timing-asserts.py) sees the pause. A runtime built
+/// already paused would make that call panic.
+pub(crate) fn clock_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .start_paused(true)
         .build()
         .expect("runtime")
 }

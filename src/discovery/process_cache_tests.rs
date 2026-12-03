@@ -15,7 +15,7 @@ use tokio::time::{Duration as TDuration, advance};
 
 use super::*;
 use crate::discovery::listing::ProcessSource;
-use crate::test_stall_bound::{paused_runtime, within_thirty_real_seconds};
+use crate::test_stall_bound::{clock_runtime, within_thirty_real_seconds};
 
 /// What the scripted process source answers once its gate is open.
 #[derive(Clone)]
@@ -120,16 +120,6 @@ async fn names(cache: &DiscoveryCache) -> Vec<String> {
         .collect()
 }
 
-/// `step`'s output, which is due now: a step that waits instead (a scan that
-/// never starts, an answer that never comes) fails here, naming `what`.
-async fn due<F: std::future::Future>(what: &str, step: F) -> F::Output {
-    // limit-under-test (paused-clock): the step is due before any time passes
-    let bound = TDuration::from_millis(1);
-    tokio::time::timeout(bound, step)
-        .await
-        .unwrap_or_else(|_| panic!("not due at once: {what}"))
-}
-
 /// P0: the literals below stand for these two constants.
 #[test]
 fn the_window_and_the_timeout_are_thirty_and_ten_seconds() {
@@ -163,11 +153,18 @@ async fn a_timed_out_attempt_holds_its_window() {
     tokio::pin!(first);
     tokio::select! {
         _ = &mut first => panic!("a shut gate answered"),
-        () = due("the attempt started", proc.started.notified()) => {}
+        // limit-under-test (paused-clock): the start is owed with no time passing
+        r = tokio::time::timeout(TDuration::from_millis(1), proc.started.notified()) => {
+            r.expect("the attempt started at once");
+        }
     }
     advance(TDuration::from_millis(10_001)).await;
+    // limit-under-test (paused-clock): the timeout has fired, so the answer is in hand
+    let answer = tokio::time::timeout(TDuration::from_millis(1), first)
+        .await
+        .expect("the timed-out answer came at once");
     assert!(
-        due("the timed-out answer", first).await.is_empty(),
+        answer.is_empty(),
         "a timed-out attempt gives no finds"
     );
     advance(TDuration::from_millis(29_999 - 10_001)).await;
@@ -191,7 +188,10 @@ async fn two_readers_at_once_share_one_attempt() {
     let (cache, _dir) = process_cache(&proc);
     let (a, b) = (names(&cache), names(&cache));
     let opener = async {
-        due("the attempt started", proc.started.notified()).await;
+        // limit-under-test (paused-clock): the reader's start needs no clock step
+        tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
+            .await
+            .expect("the attempt started for the opener");
         proc.open();
     };
     let (a, b, ()) = tokio::join!(a, b, opener);
@@ -212,7 +212,10 @@ async fn dropped_readers_leave_the_attempt_to_the_one_waiting() {
         tokio::spawn(async move { names(&cache).await })
     };
     let a = reader(&cache);
-    due("the attempt started", proc.started.notified()).await;
+    // limit-under-test (paused-clock): reader a starts the attempt before any advance
+    tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
+        .await
+        .expect("reader a started the attempt");
     advance(TDuration::from_secs(1)).await;
     let cancel = |task: tokio::task::JoinHandle<Vec<String>>| async move {
         assert!(!task.is_finished(), "the reader was still waiting");
@@ -233,8 +236,16 @@ async fn dropped_readers_leave_the_attempt_to_the_one_waiting() {
 }
 
 /// P2(e): an old answer is never served once a later attempt fails.
-#[tokio::test(start_paused = true)]
-async fn a_failed_later_attempt_drops_the_old_finds() {
+/// Bounded twice (lead 11-29, after t10390c2 parked forever on the red base):
+/// the timed-out leg's read must answer by `10_001` ms on the paused clock,
+/// and the whole row ends within thirty real seconds.
+#[test]
+fn a_failed_later_attempt_drops_the_old_finds() {
+    within_thirty_real_seconds(|| clock_runtime().block_on(failed_later_attempt()));
+}
+
+async fn failed_later_attempt() {
+    tokio::time::pause();
     for later in [Outcome::Fail, Outcome::Finds(vec!["p-never"])] {
         let timed_out = matches!(later, Outcome::Finds(_));
         let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
@@ -264,7 +275,11 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
                 } => {}
             }
             advance(TDuration::from_millis(10_001)).await;
-            assert!(read.await.is_empty(), "a timeout serves no old finds");
+            // limit-under-test (paused-clock): 10_001 ms has passed, so the read must be done
+            let finds = tokio::time::timeout(TDuration::from_millis(1), read)
+                .await
+                .expect("a timed-out later attempt answers by 10_001 ms");
+            assert!(finds.is_empty(), "a timeout serves no old finds");
         } else {
             assert!(
                 names(&cache).await.is_empty(),
@@ -283,10 +298,11 @@ async fn a_failed_later_attempt_drops_the_old_finds() {
 /// poll would still be waiting until start + 19 s.
 #[test]
 fn a_late_first_poll_does_not_stretch_the_deadline() {
-    within_thirty_real_seconds(|| paused_runtime().block_on(late_first_poll()));
+    within_thirty_real_seconds(|| clock_runtime().block_on(late_first_poll()));
 }
 
 async fn late_first_poll() {
+    tokio::time::pause();
     let proc = Proc::new(Outcome::Finds(vec!["p-alpha"]));
     let (cache, _dir) = process_cache(&proc);
     let read = names(&cache);
@@ -383,7 +399,10 @@ async fn at_most_one_attempt_runs_at_a_time() {
         tokio::spawn(async move { names(&cache).await })
     };
     let t0 = reader(&cache);
-    due("the attempt started", proc.started.notified()).await;
+    // limit-under-test (paused-clock): t0's read starts the attempt with the clock still
+    tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
+        .await
+        .expect("t0 started the attempt");
     advance(TDuration::from_secs(5)).await;
     let t5 = reader(&cache);
     // Let t5, and any attempt it would spawn, run now at 5 s, so it meets
@@ -407,7 +426,10 @@ async fn at_most_one_attempt_runs_at_a_time() {
     assert_eq!(proc.starts(), 1, "and the 15 s read started none");
     advance(TDuration::from_millis(30_001 - 15_000)).await;
     let t30 = reader(&cache);
-    due("the attempt started", proc.started.notified()).await;
+    // limit-under-test (paused-clock): the window has ended, so t30 starts a new attempt now
+    tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
+        .await
+        .expect("t30 started a new attempt");
     proc.open();
     assert_eq!(t30.await.expect("t30"), ["p-alpha"]);
     assert_eq!(proc.starts(), 2);
@@ -461,7 +483,8 @@ fn a_failed_or_timed_out_attempt_warns() {
         let timed_out = matches!(outcome, Outcome::Finds(_));
         let ((), warnings) = within_thirty_real_seconds(move || {
             crate::test_log_capture::capture_warnings(|| {
-                paused_runtime().block_on(async {
+                clock_runtime().block_on(async {
+                    tokio::time::pause();
                     let proc = Proc::new(outcome);
                     if !timed_out {
                         proc.open();
@@ -505,9 +528,14 @@ async fn a_new_cache_runs_no_process_scan_until_one_is_attached() {
 async fn a_dropped_wait_kills_the_child_the_helper_built() {
     let child = long_sleep().spawn().expect("spawn the long sleep");
     let pid = child.id().expect("a running child has a pid");
-    // limit-under-test (fires-only): the row asserts only that this wait expires
-    let waited = tokio::time::timeout(TDuration::from_millis(100), child.wait_with_output()).await;
-    assert!(waited.is_err(), "the long sleep outlived its 100 ms");
+    // Poll the wait once, as an attempt polls its scan, and see it still
+    // pending: the 60 s sleep has not ended. Then drop it, as a timeout does.
+    let mut wait = Box::pin(child.wait_with_output());
+    assert!(
+        futures::poll!(wait.as_mut()).is_pending(),
+        "the long sleep ended before its wait was dropped"
+    );
+    drop(wait);
     assert!(
         crate::test_process_alive::gone_within_five_seconds(pid).await,
         "the helper's child was killed when its wait was dropped"
@@ -528,7 +556,10 @@ async fn an_attempt_with_no_reader_left_ends_at_the_timeout_and_kills_its_child(
         let cache = Arc::clone(&cache);
         tokio::spawn(async move { names(&cache).await })
     };
-    due("the child started", source.started.notified()).await;
+    // limit-under-test (paused-clock): the spawn is immediate on the paused clock
+    tokio::time::timeout(TDuration::from_millis(1), source.started.notified())
+        .await
+        .expect("the child started");
     reader.abort();
     let _ = reader.await;
     let pid = source.pid.lock().expect("pid").expect("the child started");
