@@ -255,7 +255,7 @@ impl CapabilityBackend {
         Ok(total)
     }
 
-    /// [`Self::shadowed_among`] the files a startup load admitted: the file
+    /// [`Self::shadowed_in`] the files a startup load admitted: the file
     /// map, which a startup fills from empty. Read under the caller's
     /// operation lock, so it describes one catalogue.
     pub(crate) fn shadowed_names(&self) -> Vec<ShadowedName> {

@@ -453,6 +453,36 @@ mod duplicate_names {
         );
     }
 
+    /// When the served file's own directory cannot be read, the reload serves
+    /// the next registered file, and its one warning names that file as served.
+    #[tokio::test]
+    async fn a_partial_reload_that_loses_the_served_file_names_the_new_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let cat = catalogue(&["alpha", "bravo", "charlie"], &[]).await;
+        let hidden = cat.dirs[2].path();
+        std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            std::fs::read_dir(hidden).is_err(),
+            "premise: charlie's folder is unreadable"
+        );
+        let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
+        let outcome = cat.cap.reload().await;
+        drop(guard);
+        std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(0o755)).unwrap();
+        outcome.unwrap();
+        assert_winner(&cat, "bravo");
+        let text = captured.text();
+        let mut warned = text.lines().filter(|l| l.contains(SHADOW_WARNING));
+        let line = warned
+            .next()
+            .unwrap_or_else(|| panic!("no warning:\n{text}"));
+        assert!(warned.next().is_none(), "one warning:\n{text}");
+        let [alpha, bravo, charlie] = [&cat.dirs[0], &cat.dirs[1], &cat.dirs[2]].map(file_in);
+        assert!(line.contains(&format!("served={bravo}")), "{line}");
+        assert!(line.contains(&alpha), "{line}");
+        assert!(!line.contains(&charlie), "charlie was not read: {line}");
+    }
+
     /// Nested registered directories reach one file twice, by one path: that
     /// is one file, not a duplicate, so the reload names no shadowed file.
     #[tokio::test]
@@ -476,9 +506,54 @@ mod duplicate_names {
         cap.reload().await.unwrap();
         drop(guard);
         let text = captured.text();
+        assert!(cap.has_capability("once"), "the one file is still served");
         assert!(
             !text.contains(SHADOW_WARNING),
             "one file, no warning:\n{text}"
         );
+    }
+
+    /// A registration of the same name between the reload's swap and its
+    /// publish does not change what the reload warns: the served file is the
+    /// one the reload installed, read under its swap lock.
+    #[test]
+    fn a_registration_after_the_swap_leaves_the_warning_alone() {
+        use crate::capability::op_gate::{self, Gate, Step};
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime")
+        };
+        let cat = runtime().block_on(catalogue(&["alpha", "bravo"], &[]));
+        let (gate, arrived, release) = Gate::open(Step::BeforePublish);
+        let held = Arc::clone(&cat.cap);
+        let reload = std::thread::spawn(move || {
+            // The reload polls on this thread, so this is the gate it reaches.
+            op_gate::arm(vec![gate]);
+            let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
+            runtime().block_on(held.reload()).expect("the reload");
+            drop(guard);
+            captured.text()
+        });
+        arrived
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the reload reached the gap before its publish");
+        let newcomer = crate::capability::parse_capability(&format!(
+            "name: {NAME}\ndescription: registered meanwhile\nproviders:\n  primary:\n    \
+             service: rest\n    config:\n      base_url: https://example.invalid\n      path: /new\n"
+        ))
+        .expect("the definition parses");
+        cat.cap.register_capability(newcomer).expect("registered");
+        release.send(()).expect("the reload waits");
+        let text = reload.join().expect("the reload thread");
+        let mut warned = text.lines().filter(|l| l.contains(SHADOW_WARNING));
+        let line = warned
+            .next()
+            .unwrap_or_else(|| panic!("no warning:\n{text}"));
+        assert!(warned.next().is_none(), "one warning:\n{text}");
+        let [alpha, bravo] = [&cat.dirs[0], &cat.dirs[1]].map(file_in);
+        assert!(line.contains(&format!("served={bravo}")), "{line}");
+        assert!(line.contains(&alpha), "{line}");
     }
 }
