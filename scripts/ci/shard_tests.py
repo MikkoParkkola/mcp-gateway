@@ -935,14 +935,17 @@ def built_parts_rows() -> None:
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
-                    'echo "test m$k::a ... ok"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
+                    'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
+                    'echo "test m$k::a ... ok"; echo "ok m$k::a" >> "\\$lf"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
                     ' child) echo "test m$k::child_process ... test m$k::b ... ok" ;;'
                     ' diag) echo "diagnostic: test m$k::b ... ok" ;;'
                     ' split) echo "test m$k::b ... stray output from another test"; echo ok ;;'
                     ' unkept) echo "test m$k::b ... ok"; echo "skill bundle at /tmp/.tmpQq1Ww2/skills is in a temp dir'
                     ' no test kept; created by m$k::b" >&2 ;;'
                     ' *) echo "test m$k::b ... ok" ;; esac\n'
-                    '[ "\\$b" = extra ] && echo "test m$k::z ... ok"\n[ "\\$b" = red ] && exit 101\nexit 0\nEOF\n'
+                    'case "\\$b" in short|diag) ;; *) echo "ok m$k::b" >> "\\$lf" ;; esac\n'
+                    '[ "\\$b" = extra ] && { echo "test m$k::z ... ok"; echo "ok m$k::z" >> "\\$lf"; }\n'
+                    '[ "\\$b" = red ] && exit 101\nexit 0\nEOF\n'
                     '[ "$(eval echo \\${FAIL_LIST_$k:-})" = 1 ] && { rm "$d/p$k/list.txt"; exit 6; }\nexit 0\n')
         os.chmod(fake, 0o755)
 
@@ -1021,9 +1024,12 @@ def built_parts_root_rows() -> None:
             f.write(f'#!/bin/sh\necho "build $2" >> "$LOG"\nmkdir -p "$3/p$2"\nout="$3/p$2/lib-tests-p$2"\n'
                     f'echo "m$2::a: test" > "$3/p$2/list.txt"\n'
                     f'[ "$2" = "${{ROOT_PART:-}}" ] && printf "{row}1: test\\n{row}2: test\\n" >> "$3/p$2/list.txt"\n'
-                    f'printf \'#!/bin/sh\\ncase " $* " in *" --ignored "*) ;; *) echo "test m%s::a ... ok"\\n'
-                    f'  grep -q root "$0.list" && echo "test {row}1 ... ignored" && echo "test {row}2 ... ignored"\\n'
-                    f'  echo run >> "$LOG"\\n  exit 0 ;; esac\\n\' "$2" > "$out"\n'
+                    f'printf \'#!/bin/sh\\ncase " $* " in *" --ignored "*) ;; *)\\n'
+                    f'  lf=/dev/null; p=; for a; do [ "$p" = --logfile ] && lf=$a; p=$a; done\\n'
+                    f'  echo "test m%s::a ... ok"; echo "ok m%s::a" >> "$lf"\\n'
+                    f'  grep -q root "$0.list" && {{ echo "test {row}1 ... ignored"; echo "test {row}2 ... ignored";'
+                    f' echo "ignored {row}1" >> "$lf"; echo "ignored {row}2" >> "$lf"; }}\\n'
+                    f'  echo run >> "$LOG"\\n  exit 0 ;; esac\\n\' "$2" "$2" > "$out"\n'
                     f'cp "$3/p$2/list.txt" "$out.list"\n'
                     f'cat >> "$out" <<"EOF"\ncase "${{ROOT_BEHAVE:-ok}}" in\n'
                     f'  ok) echo "test {row}1 ... ok"; echo "test {row}2 ... ok" ;;\n'
@@ -1624,6 +1630,19 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
+def logfile_results(path: str) -> dict[str, str]:
+    """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
+    or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
+    binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
+    there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A missing file
+    (the binary died before writing it) reports nothing, so the count check fails the part."""
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except FileNotFoundError:
+        return {}
+    return {w[-1]: w[0].rstrip(":") for w in (x.split() for x in lines) if len(w) >= 2}
+
+
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
 # them once more as root, from the same binary, before it is deleted. PRIVILEGE is the prefix for that run; the
 # self-test swaps in a logging stand-in.
@@ -1673,6 +1692,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
         print(f"::group::{os_kind} {leg}: part {k}", flush=True)
         binary = os.path.join(directory, f"p{k}", f"lib-tests-p{k}")
         recorded = os.path.join(directory, f"p{k}", "list.txt")
+        results = os.path.join(directory, f"p{k}", "results.log")
         try:
             rc = subprocess.run([*script, "export", str(k), directory], cwd=ROOT).returncode
             if rc != 0 or not os.path.isfile(binary) or not os.path.isfile(recorded):
@@ -1681,20 +1701,17 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             listed_names = {x[: -len(": test")] for x in open(recorded).read().splitlines() if x.endswith(": test")}
             want = {n for n in listed_names if not any(p in n for p in patterns)}
             os.chmod(binary, 0o755)
-            reported: dict[str, str] = {}
             part_lines: list[str] = []
             with private_home(env, None) as home_env:
-                p = subprocess.Popen([binary, *SKIPS[os_kind]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     env=home_env, cwd=ROOT)
+                p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
                 assert p.stdout is not None
                 for raw in p.stdout:
                     sys.stdout.buffer.write(raw)
                     sys.stdout.buffer.flush()
                     part_lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
-                    m = RESULT_LINE.match(part_lines[-1])
-                    if m:
-                        reported[m.group(1)] = m.group(2)
                 prc = p.wait()
+            reported = logfile_results(results)
             # The writer's root rows, which the run above reports as ignored: once more as root, from this binary
             # before it goes. Only a part whose own list holds them; no other part calls the prefix.
             roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
