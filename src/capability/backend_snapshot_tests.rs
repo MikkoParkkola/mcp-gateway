@@ -428,8 +428,8 @@ async fn s2_refused_and_rug_pulled_capabilities_are_absent() {
     );
 }
 
-/// Two directories hold the same capability name. A reload serves both files,
-/// and both are in the part.
+/// Two directories hold the same capability name. A reload reads both files,
+/// and both are in the part; the name serves the last one only.
 #[tokio::test]
 async fn s3_the_same_name_in_two_directories_keeps_both_files() {
     let first = tempfile::tempdir().expect("a temp dir");
@@ -443,7 +443,12 @@ async fn s3_the_same_name_in_two_directories_keeps_both_files() {
     let backend = keyed();
     backend.register_directories(&[root_a.clone(), root_b.clone()]);
     wait(backend.reload()).await.expect("the reload");
-    assert_eq!(backend.len(), 2, "both files are served");
+    assert_eq!(backend.len(), 1, "one name is served, the last file's");
+    let served = backend.get("shared").expect("the name resolves");
+    assert_eq!(
+        served.description, "right",
+        "the later directory's file wins"
+    );
 
     let part = snapshot(&backend);
     let expected = CapabilityPart::Loaded(vec![

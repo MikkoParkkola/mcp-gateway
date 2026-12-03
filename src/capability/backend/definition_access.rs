@@ -41,15 +41,20 @@ impl CapabilityBackend {
         self.capabilities.read().get(name).map(f)
     }
 
-    /// Each capability's name, category and chain hints, in insertion order:
-    /// what the initialize guide reads, without copying the rest of each
-    /// definition (MIK-8014 PERF.8a).
-    pub(crate) fn routing_fields(&self) -> Vec<(String, String, Vec<String>)> {
+    /// Each listed capability's name, category and chain hints, in insertion
+    /// order: what the initialize guide reads, without copying the rest of
+    /// each definition (MIK-8014 PERF.8a). A capability is listed when its own
+    /// login is in place, judged under the lock it is read under, as search
+    /// judges it. `seen` memoises OAuth lookups for the caller's later checks.
+    pub(crate) fn routing_fields(
+        &self,
+        seen: &mut std::collections::HashMap<String, bool>,
+    ) -> Vec<(String, String, Vec<String>)> {
         self.capabilities
             .read()
-            .entries
-            .iter()
-            .map(|c| {
+            .winners()
+            .filter(|(c, _)| self.executor.missing_credential(&c.auth, seen).is_none())
+            .map(|(c, _)| {
                 (
                     c.name.clone(),
                     c.metadata.category.clone(),
