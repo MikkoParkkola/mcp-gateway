@@ -380,15 +380,24 @@ fn b11_a_store_killed_by_a_signal_is_a_timeout() {
     );
 }
 
-/// A store that exits non-zero on its own is a definite failure: its exit
-/// status cannot tell a refusal from a lost bus, and this pins the refusal
-/// reading (a known limit) so a change to it is deliberate.
+/// A store that exits non-zero on its own is reported as a definite failure.
+/// That is the current mapping of its exit status, not proof that nothing was
+/// written: the same status can follow a lost reply after the service took
+/// the write (a known limit). The row pins the mapping so a change is deliberate.
 #[test]
 fn b11_a_store_that_exits_non_zero_is_a_failure() {
     let dir = tempfile::tempdir().expect("tempdir");
     let keychain = keychain(dir.path(), UNLOCKED, NONE, "exit 1", two_seconds());
     let got = keychain.create(NAME, b"v");
-    assert!(matches!(got, Err(StoreError::Failed(_))), "{got:?}");
+    let Err(StoreError::Failed(why)) = &got else {
+        panic!("{got:?}");
+    };
+    assert!(why.contains("secret-tool store failed"), "{why}");
+    assert!(
+        calls(dir.path()).contains("secret-tool store"),
+        "{}",
+        calls(dir.path())
+    );
 }
 
 #[test]
