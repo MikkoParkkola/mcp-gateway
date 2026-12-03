@@ -389,18 +389,61 @@ const BASE: &[(&str, &str)] = &[
     ("ctl.css", "p{}"),
 ];
 
+/// The screens the asset folder holds, read from disk without the builder: each top-level `<stem>.js` whose import
+/// list from the shell names `register`, beside a `<stem>.css`. Sorted.
+fn screens_on_disk() -> Vec<String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&root).expect("the asset folder is readable") {
+        let path = entry.expect("a folder entry").path();
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".js"))
+        else {
+            continue;
+        };
+        if !root.join(format!("{stem}.css")).is_file() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a script reads");
+        // Each piece but the last ends right before a `from` of the shell; its last import clause is that import's.
+        let pieces: Vec<&str> = text.split("from '/ui/assets/shell.js'").collect();
+        let registers = pieces[..pieces.len() - 1].iter().any(|before| {
+            before
+                .rsplit("import")
+                .next()
+                .and_then(|clause| clause.split_once('{'))
+                .and_then(|(_, names)| names.split_once('}'))
+                .is_some_and(|(names, _)| names.split(',').any(|n| n.trim() == "register"))
+        });
+        if registers {
+            found.push(stem.to_owned());
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The manifest is the rule applied to the folder, as read here without the builder; it still holds the five
+/// screens of today (a superset pin, so a lost screen fails while a new one needs no edit here).
 #[test]
-fn t5_the_real_manifest_is_exactly_the_five_screens() {
+fn t5_the_real_manifest_is_every_registering_screen() {
     let set = real_built().expect("the real tree builds");
-    let stems: Vec<&str> = set
+    let mut stems: Vec<&str> = set
         .manifest
         .iter()
         .map(|(stem, _, _)| stem.as_str())
         .collect();
+    stems.sort_unstable();
     assert_eq!(
         stems,
-        ["activity", "gateway", "overview", "servers", "tools"]
+        screens_on_disk(),
+        "the manifest is every registering script with a same-stem stylesheet"
     );
+    for screen in ["activity", "gateway", "overview", "servers", "tools"] {
+        assert!(stems.contains(&screen), "{screen} is still a screen");
+    }
     // Named not screens: chart and tooltip have js and css but import no register; the rest have no css.
     for stem in [
         "chart",
