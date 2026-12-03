@@ -6,7 +6,6 @@
 #[cfg(unix)]
 use super::super::DeleteRefused;
 use super::super::tests::rig as bare_dir;
-use super::HUNG;
 use super::{held_elsewhere, lock_of, take_here};
 use crate::secret_store::fresh_name;
 #[cfg(unix)]
@@ -14,6 +13,10 @@ use crate::secret_store::{SecretStore, StoreError, StoreKind};
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// How long a row waits for a step that should come at once. Its own copy:
+/// the wall-clock check cannot see a window imported from the parent module.
+const HUNG: Duration = Duration::from_secs(10);
 
 #[test]
 fn l15b_bounded_holding_keeps_the_lock_after_the_caller_times_out() {

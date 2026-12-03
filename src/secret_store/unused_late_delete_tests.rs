@@ -13,9 +13,11 @@ use crate::secret_store::{SecretStore, StoreError, StoreKind, Vault, fresh_name,
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
 /// How long a row waits on another thread or a child before calling it hung.
+#[cfg(unix)]
 const HUNG: Duration = Duration::from_secs(10);
 
 fn index_text(dir: &Path) -> String {

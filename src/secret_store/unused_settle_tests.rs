@@ -306,7 +306,7 @@ fn the_files_store_refuses_a_secrets_directory_of_another_account() {
 /// is one plain file name: no separator, no `.` or `..`, and no `:`, which on
 /// Windows would make `C:x` a drive-relative path outside the directory. Every
 /// store call that names an entry (exists, create, delete) is refused for such
-/// a name, on every platform; settle_absent names none.
+/// a name, on every platform; `settle_absent` names none.
 #[test]
 fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
     let (dir, _vault) = bare_dir();
