@@ -460,6 +460,7 @@ mod duplicate_names {
         use std::os::unix::fs::PermissionsExt as _;
         let cat = catalogue(&["alpha", "bravo", "charlie"], &[]).await;
         let hidden = cat.dirs[2].path();
+        assert_winner(&cat, "charlie");
         std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(
             std::fs::read_dir(hidden).is_err(),
@@ -502,11 +503,25 @@ mod duplicate_names {
                 .await
                 .unwrap();
         }
+        // Edited after the load, so only a reload that reads the file again
+        // serves the new description.
+        crate::gateway::test_helpers::write_owner_only(
+            inner.join("once.yaml"),
+            "name: once\ndescription: one file, edited\nproviders:\n  primary:\n    service: rest\n    \
+             config:\n      base_url: https://example.invalid\n      path: /once\n",
+        )
+        .unwrap();
         let (captured, guard) = crate::gateway::session_id::log_capture::capture_debug();
         cap.reload().await.unwrap();
         drop(guard);
         let text = captured.text();
-        assert!(cap.has_capability("once"), "the one file is still served");
+        assert_eq!(
+            cap.get("once")
+                .expect("the one file is still served")
+                .description,
+            "one file, edited",
+            "the reload read the file again"
+        );
         assert!(
             !text.contains(SHADOW_WARNING),
             "one file, no warning:\n{text}"
@@ -545,6 +560,11 @@ mod duplicate_names {
         ))
         .expect("the definition parses");
         cat.cap.register_capability(newcomer).expect("registered");
+        let served = cat.cap.get(NAME).expect("the name resolves");
+        assert_eq!(
+            served.description, "registered meanwhile",
+            "premise: the newcomer is served"
+        );
         release.send(()).expect("the reload waits");
         let text = reload.join().expect("the reload thread");
         let mut warned = text.lines().filter(|l| l.contains(SHADOW_WARNING));
