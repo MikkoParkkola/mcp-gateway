@@ -376,8 +376,7 @@ async fn the_process_half_and_the_listing_keep_apart() {
     assert_eq!(held.await.expect("held reader"), ["p-alpha"]);
 
     advance(TDuration::from_secs(5)).await;
-    crate::gateway::test_helpers::write_owner_only(&dir.path().join("w.json"), "{}")
-        .expect("touch");
+    crate::gateway::test_helpers::write_owner_only(dir.path().join("w.json"), "{}").expect("touch");
     cache.listing().await.expect("listing");
     assert_eq!(
         fake.scans(),

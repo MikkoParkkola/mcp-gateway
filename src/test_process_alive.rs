@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Test support: whether a pid still runs, on each platform, and a bounded
-//! wait for it to go. Moved from cli_run_tests, code unchanged (one doc note
+//! wait for it to go. Moved from `cli_run_tests`, code unchanged (one doc note
 //! added), so the discovery cache's kill rows use the same check.
 
 /// Whether `pid` names a running process.
