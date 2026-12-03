@@ -389,8 +389,69 @@ const BASE: &[(&str, &str)] = &[
     ("ctl.css", "p{}"),
 ];
 
-/// The screens the asset folder holds, read from disk without the builder: each top-level `<stem>.js` whose import
-/// list from the shell names `register`, beside a `<stem>.css`. Sorted.
+/// `text` past any leading whitespace and comments.
+fn past_blank_and_comments(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        if let Some(rest) = text.strip_prefix("//") {
+            text = rest.split_once('\n').map_or("", |(_, after)| after);
+        } else if let Some(rest) = text.strip_prefix("/*") {
+            text = rest.split_once("*/").map_or("", |(_, after)| after);
+        } else {
+            return text;
+        }
+    }
+}
+
+/// Whether a script's import header (its leading import statements, before any other code) imports `register`,
+/// under its own name, from the shell. Written here, independent of the builder; each name is read with the module
+/// its own statement names, in either quote style.
+fn imports_register_from_shell(text: &str) -> bool {
+    let mut rest = past_blank_and_comments(text);
+    while let Some(after) = rest.strip_prefix("import") {
+        // The statement runs to the first `;` outside a quoted specifier.
+        let mut quote = None;
+        let end = after
+            .char_indices()
+            .find(|&(_, c)| match quote {
+                Some(q) if c == q => {
+                    quote = None;
+                    false
+                }
+                Some(_) => false,
+                None if c == '\'' || c == '"' => {
+                    quote = Some(c);
+                    false
+                }
+                None => c == ';',
+            })
+            .map_or(after.len(), |(at, _)| at);
+        let statement = &after[..end];
+        rest = past_blank_and_comments(after.get(end + 1..).unwrap_or(""));
+        let Some((names, from)) = statement
+            .trim_start()
+            .strip_prefix('{')
+            .and_then(|inner| inner.split_once('}'))
+        else {
+            continue;
+        };
+        let spec = from
+            .trim()
+            .strip_prefix("from")
+            .map(str::trim)
+            .map(|s| s.trim_matches(|c| c == '\'' || c == '"'));
+        let named = names
+            .split(',')
+            .any(|name| name.split_whitespace().next() == Some("register"));
+        if spec == Some("/ui/assets/shell.js") && named {
+            return true;
+        }
+    }
+    false
+}
+
+/// The screens the asset folder holds, read from disk without the builder: each top-level `<stem>.js` file whose
+/// import header takes `register` from the shell, beside a `<stem>.css`. Sorted.
 fn screens_on_disk() -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
     let mut found = Vec::new();
@@ -403,26 +464,39 @@ fn screens_on_disk() -> Vec<String> {
         else {
             continue;
         };
-        if !root.join(format!("{stem}.css")).is_file() {
+        if !path.is_file() || !root.join(format!("{stem}.css")).is_file() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("a script reads");
-        // Each piece but the last ends right before a `from` of the shell; its last import clause is that import's.
-        let pieces: Vec<&str> = text.split("from '/ui/assets/shell.js'").collect();
-        let registers = pieces[..pieces.len() - 1].iter().any(|before| {
-            before
-                .rsplit("import")
-                .next()
-                .and_then(|clause| clause.split_once('{'))
-                .and_then(|(_, names)| names.split_once('}'))
-                .is_some_and(|(names, _)| names.split(',').any(|n| n.trim() == "register"))
-        });
-        if registers {
+        if imports_register_from_shell(&text) {
             found.push(stem.to_owned());
         }
     }
     found.sort();
     found
+}
+
+/// The scan above agrees with each of the builder's ten import-recognition cases (aliases, multi-line imports,
+/// comments, strings and template literals after the header), so T5's oracle reads imports as the rule means.
+#[test]
+fn t5_the_disk_scan_reads_each_recognition_case_as_the_rule_does() {
+    let mut seen = 0;
+    for tree in small_trees() {
+        let Some((_, module)) = tree.files.iter().find(|(name, _)| *name == "m.js") else {
+            continue;
+        };
+        let Want::Screens(stems) = &tree.want else {
+            continue;
+        };
+        assert_eq!(
+            imports_register_from_shell(module),
+            stems.contains(&"m"),
+            "{}",
+            tree.what
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 10, "premise: the ten recognition cases are read");
 }
 
 /// The manifest is the rule applied to the folder, as read here without the builder; it still holds the five
