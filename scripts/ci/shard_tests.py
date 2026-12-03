@@ -925,11 +925,14 @@ def logfile_rows() -> None:
         path = os.path.join(root, "results.log")
         with open(path, "w") as f:
             # The shape libtest writes, `#[ignore = "needs\nroot"]` included: the name ends the record's last line.
-            f.write("ok a::x\nignored: needs\nroot and a newline a::y\nfailed a::z\nignored a::w\n")
-        got = logfile_results(path)
-        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored"}, got
-        assert logfile_results(os.path.join(root, "absent.log")) == {}
-        assert logfile_results(root) == {}, "an unreadable path (a directory) must read as no results"
+            # A reason line that itself opens with `ok` stays inside its record.
+            f.write("ok a::x\nignored: needs\nroot and a newline a::y\nfailed a::z\nignored a::w\n"
+                    "ignored: first line\nok then this a::v\n")
+        names = {"a::x", "a::y", "a::z", "a::w", "a::v"}
+        got = logfile_results(path, names)
+        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored", "a::v": "ignored"}, got
+        assert logfile_results(os.path.join(root, "absent.log"), names) == {}
+        assert logfile_results(root, names) == {}, "an unreadable path (a directory) must read as no results"
 
 
 def built_parts_rows() -> None:
@@ -1648,7 +1651,7 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
-def logfile_results(path: str) -> dict[str, str]:
+def logfile_results(path: str, names: set[str]) -> dict[str, str]:
     """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
     or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
     binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
@@ -1658,15 +1661,16 @@ def logfile_results(path: str) -> dict[str, str]:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
         return {}
-    # A record opens with a libtest result word. A multi-line `#[ignore = "..."]` reason continues on lines of its
-    # own and the name ends the record's last line, so continuation lines join the record they follow.
+    # A record opens with a libtest result word and ends with a test NAMES holds. A multi-line `#[ignore = "..."]`
+    # reason continues on lines of its own, and one of them may itself open with `ok` or `failed`: until the record
+    # ends in a listed name, every line joins it.
     records: list[list[str]] = []
     for line in lines:
         words = line.split()
-        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
-            records.append(words)
-        elif records:
+        if records and records[-1][-1] not in names:
             records[-1] += words
+        elif words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
+            records.append(words)
     return {w[-1]: w[0].rstrip(":") for w in records if len(w) >= 2}
 
 
@@ -1729,6 +1733,8 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             want = {n for n in listed_names if not any(p in n for p in patterns)}
             os.chmod(binary, 0o755)
             part_lines: list[str] = []
+            if os.path.lexists(results):
+                os.remove(results)  # a binary that writes no logfile must not be credited with an earlier run's
             with private_home(env, None) as home_env:
                 p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
@@ -1738,7 +1744,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                     sys.stdout.buffer.flush()
                     part_lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
                 prc = p.wait()
-            reported = logfile_results(results)
+            reported = logfile_results(results, listed_names)
             # The writer's root rows, which the run above reports as ignored: once more as root, from this binary
             # before it goes. Only a part whose own list holds them; no other part calls the prefix.
             roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
