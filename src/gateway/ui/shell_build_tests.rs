@@ -27,9 +27,10 @@ fn plain_of(name: &str) -> String {
     }
 }
 
-/// The plain file names of every served file under the asset folder, read from disk (the oracle for T1: what
-/// must arrive, so an empty set cannot pass).
-fn plain_names_on_disk() -> Vec<String> {
+/// The literal file names of every served file under the asset folder and its subfolders, read from disk. T1 maps
+/// them to plain names (its oracle: what must arrive, so an empty set cannot pass); T5 needs the literal names, so a
+/// hash-suffixed file cannot stand in for a screen's plain source file.
+fn names_on_disk() -> Vec<String> {
     fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).expect("the asset folder is readable") {
             let path = entry.expect("a folder entry").path();
@@ -38,7 +39,7 @@ fn plain_names_on_disk() -> Vec<String> {
             } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 let ext = name.rsplit('.').next().unwrap_or_default();
                 if SERVED_EXTENSIONS.contains(&ext) {
-                    out.push(plain_of(name));
+                    out.push(name.to_owned());
                 }
             }
         }
@@ -76,9 +77,11 @@ fn t1_every_served_name_is_its_hash_and_every_reference_resolves() {
     let set = real_built().expect("the real tree builds");
     let mut plains: Vec<String> = set.assets.iter().map(|a| a.plain.clone()).collect();
     plains.sort();
+    let mut on_disk: Vec<String> = names_on_disk().iter().map(|n| plain_of(n)).collect();
+    on_disk.sort();
     assert_eq!(
         plains,
-        plain_names_on_disk(),
+        on_disk,
         "the set serves exactly the folder's served files, by plain name"
     );
     for asset in &set.assets {
@@ -405,8 +408,9 @@ fn t5_the_real_manifest_holds_the_five_screens_and_only_real_ones() {
             "{screen} is still a screen: {stems:?}"
         );
     }
-    // On disk anywhere under the asset folder (the walk T1 uses), so a screen kept in a subfolder passes too.
-    let on_disk = plain_names_on_disk();
+    // Literal names anywhere under the asset folder, so a screen kept in a subfolder passes and a hash-suffixed
+    // copy does not stand in for the plain source file.
+    let on_disk = names_on_disk();
     for stem in &stems {
         for ext in ["js", "css"] {
             let plain = format!("{stem}.{ext}");
