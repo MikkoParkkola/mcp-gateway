@@ -76,8 +76,8 @@ pub(super) static BUILT: std::sync::LazyLock<ServedSet> = std::sync::LazyLock::n
     sources()
         .and_then(|sources| build_set(&sources, SOURCE_DOCUMENT, FRAME_CSS))
         .unwrap_or_else(|err| {
-            // invariant: the sources are compile-time constants and html_router forces this set when the routes
-            // are made, so a tree that cannot build stops the start, never a request.
+            // The sources are compile-time constants and html_router forces this set when the routes are made.
+            // invariant: a tree that cannot build stops the start, never a request.
             panic!(
                 "the web UI's assets do not build ({}): {}",
                 err.kind, err.message
