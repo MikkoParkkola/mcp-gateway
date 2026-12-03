@@ -60,22 +60,25 @@ pub(super) fn diff(
         }
         let mut new = Vec::with_capacity(hunk.new.len());
         for line in &hunk.new {
+            // The display's one lend of the line's owner (PERMANENT: the diff
+            // is the hand-out the operator reads).
+            let text = line.text.expose_str();
             new.push(match line.replaced {
                 Some((i, before, after)) => {
                     let was = admitted.get(&i).ok_or(refuse)?;
                     if was.value_at != Some(before) {
                         return Err(refuse);
                     }
-                    let value = &line.text[before..line.text.len() - after];
+                    let value = &text[before..text.len() - after];
                     let suffix = &lines[i][lines[i].len() - after..];
                     format!(
                         "{}{}{}",
-                        &line.text[..before],
+                        &text[..before],
                         masked_new(value, changes),
                         tail(suffix).ok_or(refuse)?
                     )
                 }
-                None => masked_new(&line.text, changes),
+                None => masked_new(text, changes),
             });
         }
         out.push(ShownHunk {

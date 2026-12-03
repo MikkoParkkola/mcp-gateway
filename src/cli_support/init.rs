@@ -84,7 +84,10 @@ pub(crate) fn write_init_files_with(
                 reference.clone(),
             )]))
             .map_err(|_| "cannot fill init bearer slot".to_owned())?;
-        let text = String::from_utf8(bytes).map_err(|_| "invalid init text".to_owned())?;
+        // The init writer takes a plain `String` (the CLI closures' own
+        // builders are out of this conversion, lead ruling Q3): one plain
+        // copy, as before, and the filled owner drops wiped.
+        let text = bytes.expose_str().to_owned();
         for (path, content) in samples {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

@@ -122,8 +122,8 @@ where
             Ok(())
         });
         match spliced {
-            Ok(spliced) if ids.is_empty() => Ok(Template::plain(spliced.into_bytes())),
-            Ok(spliced) => Template::from_placeholders(spliced.into_bytes(), &ids)
+            Ok(spliced) if ids.is_empty() => Ok(Template::plain(spliced)),
+            Ok(spliced) => Template::from_placeholders(spliced, &ids)
                 .map_err(|_| SLOT_MISSING.to_owned()),
             // Today's comment-loss answer: the lines a rewrite would drop,
             // under a fixed label, never the server's own path.

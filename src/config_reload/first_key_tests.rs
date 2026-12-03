@@ -59,7 +59,7 @@ struct Gw {
 
 /// A replacement whose new bytes are `text`, whatever the file holds.
 fn replace(text: &str, status_change: StatusChange) -> Replace {
-    let bytes = text.as_bytes().to_vec();
+    let bytes = crate::wiped_bytes::WipedText::from(text.to_owned());
     Replace {
         expected: Expected::Any,
         compute: Box::new(move |_| Ok(Template::plain(bytes))),

@@ -27,6 +27,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use crate::wiped_bytes::WipedText;
 use crate::yaml::Value;
 
 /// One step from a node to a child: a mapping key, or a position in a block
@@ -204,7 +205,8 @@ impl GiveUp {
 /// New file bytes, with the byte range of each secret slot still to fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Template {
-    bytes: Vec<u8>,
+    /// The file text, in a wiping owner: UTF-8 by its type.
+    bytes: WipedText,
     slots: Vec<(SlotId, Range<usize>)>,
     /// The original 1-based lines whose comment the edit dropped.
     dropped: Vec<usize>,
@@ -216,8 +218,11 @@ impl Template {
     /// A template whose every slot range holds exactly its own field's
     /// placeholder, in order and disjoint; anything else is refused, so a
     /// slot can never be filled with another field's reference.
-    fn checked(bytes: Vec<u8>, slots: Vec<(SlotId, Range<usize>)>) -> Result<Self, ComputeRefusal> {
-        let text = std::str::from_utf8(&bytes).map_err(|_| ComputeRefusal::SlotMismatch)?;
+    fn checked(
+        bytes: WipedText,
+        slots: Vec<(SlotId, Range<usize>)>,
+    ) -> Result<Self, ComputeRefusal> {
+        let text = bytes.expose_str();
         let mut end = 0;
         let mut seen = std::collections::BTreeSet::new();
         for (id, range) in &slots {
@@ -264,8 +269,12 @@ pub(crate) fn edit_in_place(
         .into_iter()
         .map(|(id, range)| (id, range.start + shift..range.end + shift))
         .collect();
-    let mut with_mark = "\u{feff}".as_bytes().to_vec();
-    with_mark.extend_from_slice(&bytes);
+    // The mark and the edited text, built in one owner; the edited owner
+    // drops wiped.
+    let mut with_mark = WipedText::from(String::with_capacity(shift + bytes.expose_str().len()));
+    with_mark.push_str("\u{feff}");
+    with_mark.push_str(bytes.expose_str());
+    drop(bytes);
     let mut marked = Template::checked(with_mark, slots)?;
     marked.dropped = dropped;
     marked.hunks = hunks;
@@ -342,9 +351,12 @@ fn edit_unmarked(
         }
     }
     shape::drop_emptied(&mut lines, &before, &removed, revoked)?;
-    let edited = lines.text();
+    // An owner from the moment it is built: every check below that refuses
+    // drops it wiped. The checks borrow one lend of it.
+    let edited = WipedText::from(lines.text());
+    let edited_text = edited.expose_str();
     let deleted = deleted_as_planned(
-        original, &before, changes, &removed, revoked, &lines, &edited,
+        original, &before, changes, &removed, revoked, &lines, edited_text,
     )?;
     // Only a revocation drops comments; every other deletion refused them.
     let dropped = if revoked.is_some() {
@@ -355,7 +367,7 @@ fn edit_unmarked(
     if !lines.bytes_hold(original) {
         return Err(unprovable("an untouched line changed"));
     }
-    if !meaning_holds(original, changes, &edited) {
+    if !meaning_holds(original, changes, edited_text) {
         return Err(unprovable(
             "the edited file does not mean the original plus the changes",
         ));
@@ -364,7 +376,7 @@ fn edit_unmarked(
     for (_, change) in changes {
         if let Change::Secret(id) = change {
             let quoted = quoted_placeholder(id);
-            let mut found = edited.match_indices(quoted.as_str());
+            let mut found = edited_text.match_indices(quoted.as_str());
             match (found.next(), found.next()) {
                 (Some((at, _)), None) => slots.push((id.clone(), at..at + quoted.len())),
                 // The file already held this placeholder text: refuse.
@@ -373,7 +385,7 @@ fn edit_unmarked(
         }
     }
     slots.sort_by_key(|(_, range)| range.start);
-    let mut template = Template::checked(edited.into_bytes(), slots)?;
+    let mut template = Template::checked(edited, slots)?;
     template.dropped = dropped;
     template.hunks = lines.hunks(original);
     Ok(template)

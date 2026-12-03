@@ -332,7 +332,7 @@ async fn a_dropped_write_still_publishes_its_reload() {
         compute: Box::new(|bytes: &[u8]| {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
             crate::config_persistence::edit_text(text, |c| add_b(c).map_err(|_| "add b"))
-                .map(|t| crate::config_persistence::keyedit::Template::plain(t.into_bytes()))
+                .map(crate::config_persistence::keyedit::Template::plain)
                 .map_err(str::to_owned)
         }),
         replaced: super::reload_context::replace::Replaced::Discard,

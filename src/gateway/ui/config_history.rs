@@ -196,7 +196,7 @@ async fn restore(
         Ok(Err(_)) => return unreadable(UNREADABLE_STORE),
         Err(_) => return unreadable(UNREADABLE_TASK),
     };
-    let kept = match found {
+    let mut kept = match found {
         Lookup::Kept(kept) => kept,
         Lookup::NoLongerKept => {
             return refusal(
@@ -213,11 +213,14 @@ async fn restore(
             );
         }
     };
+    // Taken out of the owned snapshot, not copied, and held by an owner from
+    // the take: a refusal before the write drops it wiped.
     let Some(bytes) = kept
         .files
-        .iter()
+        .iter_mut()
         .find(|file| file.path == hook.config_path)
-        .and_then(|file| file.bytes.clone())
+        .and_then(|file| file.bytes.take())
+        .map(crate::wiped_bytes::WipedBytes::new)
     else {
         return refusal(
             StatusCode::CONFLICT,
@@ -229,7 +232,11 @@ async fn restore(
     let replace = Replace {
         expected: Expected::Any,
         compute: Box::new(move |_current: &[u8]| -> Result<Template, String> {
-            Ok(Template::plain(bytes))
+            // A kept version that is not UTF-8 text is refused here, with the
+            // writer's own words for it; the rejected bytes drop wiped.
+            let text = crate::wiped_bytes::WipedText::from_utf8(bytes)
+                .map_err(|_| "the new gateway.yaml is not UTF-8 text".to_owned())?;
+            Ok(Template::plain(text))
         }),
         replaced: Replaced::KeepBeside,
         secrets: None,

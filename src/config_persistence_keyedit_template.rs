@@ -6,6 +6,7 @@
 use super::{
     BTreeMap, ComputeRefusal, Hunk, SlotId, Template, Value, list, placeholder, quoted_placeholder,
 };
+use crate::wiped_bytes::WipedText;
 
 impl Template {
     /// The original 1-based line numbers of the comment lines this edit
@@ -20,14 +21,20 @@ impl Template {
         &self.hunks
     }
 
-    /// The bytes as they stand, slots still holding their placeholders.
+    /// The bytes as they stand, slots still holding their placeholders: a
+    /// lend of the template's own owner.
     pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.bytes.expose_str().as_bytes()
+    }
+
+    /// The template's text, by move: the owner a writer commits.
+    pub(crate) fn into_text(self) -> WipedText {
+        self.bytes
     }
 
     /// Bytes with no secret slot: what a writer with no secret entries
     /// returns.
-    pub(crate) fn plain(bytes: Vec<u8>) -> Self {
+    pub(crate) fn plain(bytes: WipedText) -> Self {
         Self {
             bytes,
             slots: Vec::new(),
@@ -45,10 +52,10 @@ impl Template {
     /// that hold each of `ids`' placeholders exactly once, quoted or bare;
     /// `SlotMismatch` otherwise.
     pub(crate) fn from_placeholders(
-        bytes: Vec<u8>,
+        bytes: WipedText,
         ids: &[SlotId],
     ) -> Result<Self, ComputeRefusal> {
-        let text = std::str::from_utf8(&bytes).map_err(|_| ComputeRefusal::SlotMismatch)?;
+        let text = bytes.expose_str();
         let once = |needle: &str| {
             let mut found = text.match_indices(needle);
             match (found.next(), found.next()) {
@@ -77,28 +84,35 @@ impl Template {
     /// field, written as a double-quoted scalar. `SlotMismatch` when `refs`
     /// does not name exactly the template's slots; the writer checks that
     /// before any entry exists, so it is never reached after one.
-    pub(crate) fn fill(self, refs: &BTreeMap<SlotId, String>) -> Result<Vec<u8>, ComputeRefusal> {
+    pub(crate) fn fill(&self, refs: &BTreeMap<SlotId, String>) -> Result<WipedText, ComputeRefusal> {
         if refs.len() != self.slots.len() || self.slots.iter().any(|(id, _)| !refs.contains_key(id))
         {
             return Err(ComputeRefusal::SlotMismatch);
         }
-        let mut out = Vec::with_capacity(self.bytes.len());
+        if self.slots.is_empty() {
+            // Nothing to fill: another owner of the same text, wiped on drop.
+            return Ok(self.bytes.clone());
+        }
+        let text = self.bytes.expose_str();
+        let mut out = WipedText::from(String::with_capacity(text.len()));
         let mut at = 0;
         for (id, range) in &self.slots {
-            out.extend_from_slice(&self.bytes[at..range.start]);
-            out.extend_from_slice(crate::yaml::double_quoted(&refs[id]).as_bytes());
+            out.push_str(&text[at..range.start]);
+            // A store reference names a secret and never holds its value:
+            // NAME class (lead ruling Q2), so its quoted form is a plain String.
+            out.push_str(&crate::yaml::double_quoted(&refs[id]));
             at = range.end;
         }
-        out.extend_from_slice(&self.bytes[at..]);
+        out.push_str(&text[at..]);
         // Re-read: each reference must be the value at its own path.
-        let text = String::from_utf8(out).map_err(|_| ComputeRefusal::SlotMismatch)?;
-        let doc: Value = crate::yaml::from_str(&text).map_err(|_| ComputeRefusal::SlotMismatch)?;
+        let doc: Value =
+            crate::yaml::from_str(out.expose_str()).map_err(|_| ComputeRefusal::SlotMismatch)?;
         for (id, _) in &self.slots {
             let at_path = list::value_at(&doc, &id.0);
             if at_path.as_str() != Some(refs[id].as_str()) {
                 return Err(ComputeRefusal::SlotMismatch);
             }
         }
-        Ok(text.into_bytes())
+        Ok(out)
     }
 }

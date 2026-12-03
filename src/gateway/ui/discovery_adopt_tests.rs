@@ -280,7 +280,7 @@ fn run(
         .collect();
     template
         .fill(&refs)
-        .map(|bytes| String::from_utf8(bytes).expect("utf-8"))
+        .map(|filled| filled.expose_str().to_owned())
         .map_err(|_| REFERENCES.to_owned())
 }
 

@@ -212,7 +212,7 @@ fn a_secret_in_a_list_item_fills_its_own_slot() {
     let template = edit_in_place(file, &[(field.clone(), Change::Secret(field.slot()))])
         .expect("a provable edit");
     let refs = BTreeMap::from([(field.slot(), "keychain:hook".to_owned())]);
-    let filled = String::from_utf8(template.fill(&refs).expect("fills")).expect("utf-8");
+    let filled = template.fill(&refs).expect("fills").expose_str().to_owned();
     assert_eq!(
         filled,
         "alerts:\n  - name: a\n    webhook: \"keychain:hook\"\n"

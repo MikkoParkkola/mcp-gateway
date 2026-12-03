@@ -77,7 +77,7 @@ fn p2c_a_secret_slot_after_a_bom_is_filled_in_place() {
     let original = framed(BOM, "");
     let template = edit_in_place(&original, &[secret("server.token")]).expect("provable");
     let refs = BTreeMap::from([(slot("server.token"), "keychain:tok".to_owned())]);
-    let filled = String::from_utf8(template.fill(&refs).expect("filled")).expect("utf-8");
+    let filled = template.fill(&refs).expect("filled").expose_str().to_owned();
     assert!(filled.starts_with(BOM), "{filled:?}");
     assert_eq!(filled.matches(BOM).count(), 1, "{filled:?}");
     let doc: crate::yaml::Value = crate::yaml::from_str(&filled).expect("parses");

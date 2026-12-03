@@ -253,7 +253,7 @@ pub(crate) async fn write_bytes(
     // The writer reaches the gate through its context's registry; the parameter
     // names the gate a row expects it to consult.
     let _ = gate;
-    let bytes = text.as_bytes().to_vec();
+    let bytes = crate::wiped_bytes::WipedText::from(text.to_owned());
     let replace = Replace {
         expected: Expected::Any,
         compute: Box::new(move |_| Ok(crate::config_persistence::keyedit::Template::plain(bytes))),

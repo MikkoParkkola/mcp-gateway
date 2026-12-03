@@ -70,7 +70,7 @@ fn slot(keys: &[&str]) -> SlotId {
 fn save(dir: &Path, store: Arc<Counting>, keys: &[&str], text: &str, value: &[u8]) -> Replace {
     let id = slot(keys);
     let filled = text.replace("{slot}", &Template::placeholder_for(&id));
-    let template = Template::from_placeholders(filled.into_bytes(), &[id]).expect("one slot");
+    let template = Template::from_placeholders(crate::wiped_bytes::WipedText::from(filled), &[id]).expect("one slot");
     Replace {
         expected: Expected::Any,
         compute: Box::new(move |_| Ok(template)),
@@ -536,7 +536,7 @@ async fn distinct_valid_secrets_pass_with_per_slot_sentinels() {
         &Template::placeholder_for(&one),
         &Template::placeholder_for(&two),
     );
-    let template = Template::from_placeholders(text.into_bytes(), &[one.clone(), two.clone()])
+    let template = Template::from_placeholders(crate::wiped_bytes::WipedText::from(text), &[one.clone(), two.clone()])
         .expect("two slots");
     let value = |s: &[u8]| {
         WipedBytes::new(format!("sha256:{}", crate::hashing::sha256_hex(s)).into_bytes())

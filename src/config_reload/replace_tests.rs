@@ -78,15 +78,17 @@ async fn a_refused_compute_writes_and_stages_nothing() {
     assert_eq!(names(dir.path()), [".gateway.yaml.lock", "gateway.yaml"]);
 }
 
-/// T3b: gateway.yaml bytes that are not UTF-8 are refused.
+/// T3b: gateway.yaml bytes that are not UTF-8 are refused where they enter,
+/// as the history restore refuses a kept version, with the writer's words.
 #[tokio::test]
 async fn non_utf8_config_bytes_are_refused() {
     let (_dir, path, ctx) = setup();
     let bad = Replace {
         compute: Box::new(|_| {
-            Ok(crate::config_persistence::keyedit::Template::plain(vec![
-                0xff, 0xfe, b'\n',
-            ]))
+            let bytes = crate::wiped_bytes::WipedBytes::new(vec![0xff, 0xfe, b'\n']);
+            crate::wiped_bytes::WipedText::from_utf8(bytes)
+                .map(crate::config_persistence::keyedit::Template::plain)
+                .map_err(|_| "the new gateway.yaml is not UTF-8 text".to_owned())
         }),
         ..to(Expected::Any, START, Replaced::Discard)
     };
@@ -95,7 +97,10 @@ async fn non_utf8_config_bytes_are_refused() {
         .await
         .expect_err("not UTF-8");
 
-    assert!(matches!(failure, ReplaceError::Refused(_)));
+    assert!(
+        matches!(&failure, ReplaceError::Refused(why) if why == "the new gateway.yaml is not UTF-8 text"),
+        "{failure:?}"
+    );
     assert_eq!(read(&path), START);
 }
 

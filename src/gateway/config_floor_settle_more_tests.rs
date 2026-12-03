@@ -245,7 +245,7 @@ mod disconnect {
         // The writer reaches the gate through its context's registry.
         let _ = gate;
         let text = format!("{PREFIX}{}\"\n", Template::placeholder_for(&slot()));
-        let template = Template::from_placeholders(text.into_bytes(), &[slot()]).expect("slot");
+        let template = Template::from_placeholders(crate::wiped_bytes::WipedText::from(text), &[slot()]).expect("slot");
         let step = SecretStep {
             vault: vault(dir),
             store: Arc::new(FilesStore::new(dir)),

@@ -225,9 +225,10 @@ pub(crate) async fn ui_diff(
     edit: &PreviewEdit,
 ) -> Result<UiPreview, UiRefused> {
     let edit = crate::config_reload::ui_fields::checked(edit)?;
-    let (target, text) = read(ctx)?;
+    let (target, owned) = read(ctx)?;
+    let text = owned.expose_str();
     let revision = FileRevision::of(text.as_bytes());
-    let changes = changes_for(&edit, &text)?;
+    let changes = changes_for(&edit, text)?;
     let secrets: Vec<FieldPath> = edit
         .fields
         .iter()
@@ -259,7 +260,10 @@ pub(crate) async fn ui_diff(
                     _ => None,
                 })
                 .collect();
-            let template = keyedit::Template::from_placeholders(expected.into_bytes(), &slots)
+            let template = keyedit::Template::from_placeholders(
+                crate::wiped_bytes::WipedText::from(expected),
+                &slots,
+            )
                 .map_err(|_| {
                     UiRefused::Unsupported(
                         "the edit's secret slots could not be checked".to_owned(),
@@ -404,7 +408,9 @@ fn patch(changes: &[(FieldPath, Change)], code: GiveUp, reason: &str, withhold: 
 
 /// The trusted target and its text, read as the writer reads it, with no
 /// lock and no recovery.
-fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> {
+fn read(
+    ctx: &ReloadContext,
+) -> Result<(std::path::PathBuf, crate::wiped_bytes::WipedText), UiRefused> {
     if crate::config_persistence::lock::journal_pending(&ctx.config_path) {
         return Err(UiRefused::Preview(PreviewRefused::Recovering));
     }
@@ -418,8 +424,8 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
         ))));
     }
     match crate::config::read_config_text(&target) {
-        // The web UI's diff: a hand-out by design, the copy stays.
-        Ok(Some(text)) => Ok((target, text.expose_str().to_owned())),
+        // The reader's own owner, by move; each caller lends it once.
+        Ok(Some(text)) => Ok((target, text)),
         Ok(None) => Err(UiRefused::Preview(PreviewRefused::NoConfigFile)),
         Err(
             UnreadConfig::Refused(why)
@@ -434,8 +440,8 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
 /// diff refuses.
 #[cfg(all(feature = "webui", feature = "cost-governance"))]
 pub(crate) fn written_document(ctx: &ReloadContext) -> Result<Value, UiRefused> {
-    let (_, text) = read(ctx)?;
-    parsed(&text)
+    let (_, owned) = read(ctx)?;
+    parsed(owned.expose_str())
 }
 
 /// The writer's own check before any write, on stand-ins for the slots.

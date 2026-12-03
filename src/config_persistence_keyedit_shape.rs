@@ -90,7 +90,8 @@ pub(crate) struct Hunk {
 /// A line an edit wrote, without its ending.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NewLine {
-    pub(crate) text: String,
+    /// The line, in a wiping owner: a written line can hold a value.
+    pub(crate) text: crate::wiped_bytes::WipedText,
     /// For a line whose value was replaced: the original line, 0-based, and
     /// how many of its leading and trailing bytes (ending aside) it kept.
     pub(crate) replaced: Option<(usize, usize, usize)>,
@@ -125,7 +126,7 @@ impl Run {
         self.after_new.get_or_insert(written);
         self.after_old.get_or_insert(next);
         self.new.push(NewLine {
-            text: text.to_owned(),
+            text: crate::wiped_bytes::WipedText::from(text.to_owned()),
             replaced,
         });
     }

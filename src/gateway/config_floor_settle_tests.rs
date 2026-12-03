@@ -186,7 +186,7 @@ async fn failing_secret_save(
         "{BASE}  b:\n    http_url: \"http://127.0.0.1:9/mcp\"\n    env:\n      K: {}\n",
         Template::placeholder_for(&slot)
     );
-    let template = Template::from_placeholders(text.into_bytes(), &[slot]).expect("one slot");
+    let template = Template::from_placeholders(crate::wiped_bytes::WipedText::from(text), &[slot]).expect("one slot");
     let step = SecretStep {
         vault: Vault::with_lock(&dir, dir.join("vault.lock")),
         store: Arc::new(FilesStore::new(&dir)),

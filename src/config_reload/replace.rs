@@ -313,8 +313,11 @@ impl ReloadContext {
         let (locked, recovery_intent_id) = self.recover_before_write(&mut audit, locked).await?;
 
         let current = self.read_trusted(&target)?;
+        // One lend of the owner's bytes for every reader below; the owner is
+        // dropped, and so wiped, right after its last reader.
+        let current_bytes = current.expose_str().as_bytes();
         if let Expected::Revision(seen) = &replace.expected {
-            let now = FileRevision::of(&current);
+            let now = FileRevision::of(current_bytes);
             if &now != seen {
                 return Err(ReplaceError::Stale { current: now });
             }
@@ -336,7 +339,7 @@ impl ReloadContext {
         if receipt.is_some() {
             order::record(&target, "target_compute");
         }
-        let template = (replace.compute)(&current).map_err(ReplaceError::Refused)?;
+        let template = (replace.compute)(current_bytes).map_err(ReplaceError::Refused)?;
         let step = replace.secrets.filter(|step| !step.values.is_empty());
         let fields = step_fields(step.as_ref());
         same_fields(&template, step.as_ref())?;
@@ -351,17 +354,17 @@ impl ReloadContext {
         // reload, which applies whatever the disk holds that the running
         // config does not: recorded as an outside change, since no loaded
         // revision is kept to tell (over-reports, never under-reports).
-        let unchanged = step.is_none() && template.bytes() == current.as_slice();
+        let unchanged = step.is_none() && template.bytes() == current_bytes;
         receipt::record_write_intent(
             &mut audit,
-            &current,
+            current_bytes,
             unchanged,
             recovery_intent_id,
             &target,
             &entries.trace,
         )?;
         let result = match step {
-            None => Ok(template.bytes().to_vec()),
+            None => Ok(template.into_text()),
             Some(step) => fill_secrets(template, step, deadline, &mut entries).await,
         };
         let result = match result {
@@ -373,7 +376,7 @@ impl ReloadContext {
                 self.write_computed(
                     &locked,
                     &target,
-                    &current,
+                    current_bytes,
                     (new, replace.replaced, replace.status_change),
                     &mut entries,
                     source,
@@ -386,7 +389,9 @@ impl ReloadContext {
         let how = settle_for(&result);
         #[cfg(test)]
         let recording_receipt = receipt.is_some();
-        let result = receipt::check_revoke_receipt(result, receipt, &current, &target);
+        let result = receipt::check_revoke_receipt(result, receipt, current_bytes, &target);
+        // The original's last reader: wiped before any store settlement.
+        drop(current);
         // The config locks go before any store call: a discard's keychain
         // deletes must not hold up the next writer. A death in between is
         // the `Entries` guard's.
@@ -413,15 +418,13 @@ impl ReloadContext {
         locked: &Locked,
         target: &std::path::Path,
         current: &[u8],
-        (new, replaced, status_change): (Vec<u8>, Replaced, StatusChange),
+        (new, replaced, status_change): (crate::wiped_bytes::WipedText, Replaced, StatusChange),
         entries: &mut Entries,
         source: Source,
     ) -> Result<ReplaceOutcome, ReplaceError> {
-        if std::str::from_utf8(&new).is_err() {
-            return Err(ReplaceError::Refused(
-                "the new gateway.yaml is not UTF-8 text".to_string(),
-            ));
-        }
+        // `new` is UTF-8 by its type: a byte source that may not be refuses
+        // where it enters (the history restore). One lend for every reader.
+        let new_bytes = new.expose_str().as_bytes();
         // The path may have moved, or the config been deleted, while the
         // bytes were computed: refuse before anything is reloaded or staged,
         // rather than report on a config the path no longer names.
@@ -431,7 +434,7 @@ impl ReloadContext {
         locked
             .may_write(&self.config_path)
             .map_err(ReplaceError::Unsupported)?;
-        if new == current {
+        if new_bytes == current {
             if entries.pending.is_some() {
                 // Unreachable after the slot check (a filled slot changes the
                 // bytes); refused rather than leave entries nothing names.
@@ -464,7 +467,7 @@ impl ReloadContext {
         self.commit(
             target,
             current,
-            &new,
+            new_bytes,
             (replaced, status_change),
             entries,
             source,
@@ -632,7 +635,10 @@ impl ReloadContext {
     /// started on. The read every loader uses, mode and owner judged on the
     /// handle read: a file another account can change is refused before any
     /// intent, entry or write, so its edit is never rewritten owner-only.
-    fn read_trusted(&self, target: &std::path::Path) -> Result<Vec<u8>, ReplaceError> {
+    fn read_trusted(
+        &self,
+        target: &std::path::Path,
+    ) -> Result<crate::wiped_bytes::WipedText, ReplaceError> {
         if target != self.trusted_config.as_path() {
             return Err(ReplaceError::Unsupported(format!(
                 "{} now resolves to {}, not to {}, the file this gateway started on; nothing was written",
@@ -642,8 +648,8 @@ impl ReloadContext {
             )));
         }
         match crate::config::read_config_text(target) {
-            // Transitional plain copy, removed in PR 3 (the writer's owner).
-            Ok(Some(text)) => Ok(text.expose_str().as_bytes().to_vec()),
+            // The reader's own owner, by move: every use below borrows it.
+            Ok(Some(text)) => Ok(text),
             Ok(None) => Err(ReplaceError::NoConfigFile),
             Err(UnreadConfig::Refused(why)) => Err(ReplaceError::ConfigRefused(why)),
             Err(UnreadConfig::Failed(why) | UnreadConfig::NotTheConfig(why)) => {

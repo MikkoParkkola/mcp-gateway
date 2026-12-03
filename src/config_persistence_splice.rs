@@ -615,17 +615,15 @@ const INVALID: &str = "the edited config is not valid";
 pub(crate) fn edit_text(
     text: &str,
     edit: impl FnOnce(&mut Config) -> Result<(), &'static str>,
-) -> Result<String, &'static str> {
+) -> Result<crate::wiped_bytes::WipedText, &'static str> {
     let before = Config::from_file_text(text).map_err(|_| UNREADABLE)?;
     let mut after = before.clone();
     edit(&mut after)?;
     after
         .validate_with_env(&after.env_overlay())
         .map_err(|_| INVALID)?;
-    with_backends_edited(text, &before, &after, super::Splice::One)
-        // Transitional plain copy, removed in PR 3b (with its two callers).
-        .map(|spliced| spliced.expose_str().to_owned())
-        .ok_or(NOT_IN_PLACE)
+    // The splice's own owner, by move: its two callers move it on.
+    with_backends_edited(text, &before, &after, super::Splice::One).ok_or(NOT_IN_PLACE)
 }
 
 #[cfg(tp3)]

@@ -325,7 +325,7 @@ fn fill_writes_each_reference_under_its_own_field() {
         (slot("backends.a.env.TOKEN"), "keychain:for-a".to_owned()),
         (slot("backends.b.env.TOKEN"), "keychain:for-b".to_owned()),
     ]);
-    let filled = String::from_utf8(template.fill(&refs).expect("filled")).expect("utf-8");
+    let filled = template.fill(&refs).expect("filled").expose_str().to_owned();
     let doc: crate::yaml::Value = crate::yaml::from_str(&filled).expect("parses");
     assert_eq!(
         doc["backends"]["a"]["env"]["TOKEN"].as_str(),
@@ -342,7 +342,7 @@ fn a_reference_with_quotes_and_a_newline_round_trips() {
     let template = edit_in_place("a:\n  t: old\n", &[secret("a.t")]).expect("provable");
     let reference = "file:C:\\dir \"q\"\tx\ny";
     let refs = BTreeMap::from([(slot("a.t"), reference.to_owned())]);
-    let filled = String::from_utf8(template.fill(&refs).expect("filled")).expect("utf-8");
+    let filled = template.fill(&refs).expect("filled").expose_str().to_owned();
     let doc: crate::yaml::Value = crate::yaml::from_str(&filled).expect("parses");
     assert_eq!(doc["a"]["t"].as_str(), Some(reference));
 }

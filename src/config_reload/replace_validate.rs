@@ -178,11 +178,10 @@ impl ReloadContext {
             )));
         }
         let (refs, pending) = stand_ins(template);
-        let text = template.clone().fill(&refs).map_err(|_| {
+        // Filled into an owner, no clone of the template; the owner moves
+        // into the check's task and is lent only inside it.
+        let text = template.fill(&refs).map_err(|_| {
             ReplaceError::Refused("the new config's secret slots could not be checked".to_string())
-        })?;
-        let text = String::from_utf8(text).map_err(|_| {
-            ReplaceError::Refused("the new gateway.yaml is not UTF-8 text".to_string())
         })?;
         let (file, env_paths) = (target.to_path_buf(), self.env.env_paths().clone());
         // The bytes being replaced, as the writer reads them: a firewall rule
@@ -191,7 +190,7 @@ impl ReloadContext {
         let (evaluated, replaced) = tokio::task::spawn_blocking(move || {
             let replaced = Config::load_literal_with_text(&file).ok().map(|(c, _)| c);
             (
-                Config::load_pending(&file, &text, &env_paths, pending),
+                Config::load_pending(&file, text.expose_str(), &env_paths, pending),
                 replaced,
             )
         })

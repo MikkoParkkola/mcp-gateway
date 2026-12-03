@@ -76,7 +76,7 @@ fn deleting_compute(config: &Path) -> Replace {
         compute: Box::new(move |_| {
             std::fs::remove_file(&gone).expect("delete during the compute");
             assert!(!gone.exists(), "premise: deleted");
-            Ok(Template::plain(NEXT.as_bytes().to_vec()))
+            Ok(Template::plain(crate::wiped_bytes::WipedText::from(NEXT.to_owned())))
         }),
         replaced: Replaced::Discard,
         secrets: None,
@@ -176,7 +176,7 @@ async fn a_recovered_config_deleted_during_compute_is_no_config_file() {
         compute: Box::new(move |bytes| {
             assert_eq!(bytes, START.as_bytes(), "premise: recovery restored START");
             std::fs::remove_file(&gone).expect("delete during the compute");
-            Ok(Template::plain(NEXT.as_bytes().to_vec()))
+            Ok(Template::plain(crate::wiped_bytes::WipedText::from(NEXT.to_owned())))
         }),
         replaced: Replaced::Discard,
         secrets: None,

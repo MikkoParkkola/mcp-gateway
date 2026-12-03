@@ -95,7 +95,7 @@ pub(super) fn replace_with(bytes: &'static str) -> Replace {
         expected: Expected::Any,
         compute: Box::new(move |_| {
             Ok(crate::config_persistence::keyedit::Template::plain(
-                bytes.as_bytes().to_vec(),
+                crate::wiped_bytes::WipedText::from(bytes.to_owned()),
             ))
         }),
         replaced: Replaced::Discard,

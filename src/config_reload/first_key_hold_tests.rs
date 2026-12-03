@@ -55,7 +55,7 @@ async fn w6_a_failed_mark_leaves_the_create_undone_by_the_next_writer() {
     let seen = Arc::new(Mutex::new(None));
     let saw = Arc::clone(&seen);
     let next = with_backend(&original);
-    let bytes = next.clone().into_bytes();
+    let bytes = crate::wiped_bytes::WipedText::from(next.clone());
     let save = Replace {
         // Passes only if the bytes the writer reads are the original's.
         expected: Expected::Revision(FileRevision::of(original.as_bytes())),

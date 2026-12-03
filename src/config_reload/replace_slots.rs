@@ -80,7 +80,7 @@ pub(super) async fn fill_secrets(
     step: SecretStep,
     deadline: Instant,
     entries: &mut Entries,
-) -> Result<Vec<u8>, ReplaceError> {
+) -> Result<crate::wiped_bytes::WipedText, ReplaceError> {
     let fields: Vec<String> = step.values.iter().map(|v| v.field.clone()).collect();
     let pending = create_entries(step, deadline).await?;
     let too_long = pending

@@ -54,7 +54,7 @@ fn k_slot() -> SlotId {
 fn slotted(prefix: &str) -> Template {
     let placeholder = Template::placeholder_for(&k_slot());
     let text = format!("{prefix}{NEXT}    env:\n      K: {placeholder}\n");
-    Template::from_placeholders(text.into_bytes(), &[k_slot()]).expect("one slot")
+    Template::from_placeholders(crate::wiped_bytes::WipedText::from(text),&[k_slot()]).expect("one slot")
 }
 
 fn with_slot() -> Template {
@@ -287,7 +287,9 @@ async fn bytes_that_name_no_entry_are_refused_and_discard() {
         // A plain template with a secret step: the slot check refuses it
         // before any entry exists.
         secret_save(dir.path(), Expected::Any, |current| {
-            Ok(Template::plain(current.to_vec()))
+            Ok(Template::plain(crate::wiped_bytes::WipedText::from(
+                String::from_utf8(current.to_vec()).expect("the current file is UTF-8"),
+            )))
         }),
         WAIT,
     )
@@ -437,7 +439,9 @@ async fn a_panic_before_the_rename_discards_the_entries() {
 async fn an_empty_secret_step_counts_as_none() {
     let (dir, path, ctx) = setup();
     let mut save = secret_save(dir.path(), Expected::Any, |current| {
-        Ok(Template::plain(current.to_vec()))
+        Ok(Template::plain(crate::wiped_bytes::WipedText::from(
+                String::from_utf8(current.to_vec()).expect("the current file is UTF-8"),
+            )))
     });
     if let Some(step) = save.secrets.as_mut() {
         step.values.clear();
@@ -550,7 +554,7 @@ fn two_slot_save(dir: &Path, store: Arc<dyn SecretStore + Send + Sync>) -> Repla
         Template::placeholder_for(&slot("J"))
     );
     let template =
-        Template::from_placeholders(text.into_bytes(), &[slot("K"), slot("J")]).expect("two slots");
+        Template::from_placeholders(crate::wiped_bytes::WipedText::from(text),&[slot("K"), slot("J")]).expect("two slots");
     let value = |field: &str| NewSecretOwned {
         field: field.to_owned(),
         value: WipedBytes::new(VALUE.to_vec()),
@@ -604,7 +608,7 @@ async fn a_fill_that_fails_after_the_entries_removes_them() {
             "{NEXT}    env:\n      K: '{}'\n",
             Template::placeholder_for(&k_slot())
         );
-        Template::from_placeholders(text.into_bytes(), &[k_slot()]).expect("a bare slot")
+        Template::from_placeholders(crate::wiped_bytes::WipedText::from(text),&[k_slot()]).expect("a bare slot")
     };
 
     let failure = replace_detached(
@@ -639,7 +643,7 @@ async fn the_size_bound_counts_escaped_references_before_any_entry() {
     // One byte past what a worst-case reference may still fill into.
     let pad = crate::yaml::MAX_YAML_BYTES - worst + 1 - body.len() - 3;
     let text = format!("# {}\n{body}", "x".repeat(pad));
-    let template = Template::from_placeholders(text.into_bytes(), &[k_slot()]).expect("one slot");
+    let template = Template::from_placeholders(crate::wiped_bytes::WipedText::from(text),&[k_slot()]).expect("one slot");
     let save = Replace {
         expected: Expected::Any,
         compute: Box::new(move |_| Ok(template)),

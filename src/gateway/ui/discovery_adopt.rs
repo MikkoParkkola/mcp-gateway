@@ -55,6 +55,8 @@ const MANAGED: &str = "managed";
 /// The compute's refusal when the store returned a different number of
 /// references than there are literals: a bug, never the caller's.
 const REFERENCES: &str = "references";
+/// The compute's refusal when the current file is not UTF-8 text.
+const NOT_UTF8: &str = "not utf-8";
 
 /// The adopt body: a find and the revision it was listed against.
 #[derive(Debug, Deserialize)]
@@ -190,15 +192,15 @@ pub(super) fn adopt_slot(name: &str, header: bool, key: &str) -> SlotId {
 /// The writer's compute: inserts `backend` under `name`, each literal's value
 /// a slot the writer fills with its store reference once the entry exists,
 /// as a splice of the current bytes. Its refusals are fixed strings
-/// ([`MANAGED`], [`REFERENCES`], or [`edit_text`]'s), never anything read
-/// from the file.
+/// ([`MANAGED`], [`REFERENCES`], [`NOT_UTF8`], or [`edit_text`]'s), never
+/// anything read from the file.
 pub(super) fn compute(
     name: String,
     backend: crate::config::BackendConfig,
     slots: Slots,
 ) -> impl FnOnce(&[u8]) -> Result<Template, String> + Send {
     move |bytes| {
-        let text = std::str::from_utf8(bytes).map_err(|_| "not utf-8".to_owned())?;
+        let text = std::str::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
         let mut backend = backend;
         let mut ids = Vec::with_capacity(slots.len());
         for (header, key) in &slots {
@@ -219,7 +221,7 @@ pub(super) fn compute(
             Ok(())
         })
         .map_err(str::to_owned)?;
-        Template::from_placeholders(spliced.into_bytes(), &ids).map_err(|_| REFERENCES.to_owned())
+        Template::from_placeholders(spliced, &ids).map_err(|_| REFERENCES.to_owned())
     }
 }
 
