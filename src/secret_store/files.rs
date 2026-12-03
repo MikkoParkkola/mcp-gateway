@@ -30,8 +30,23 @@ impl FilesStore {
         &self.dir
     }
 
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+    /// `name`'s file in `secrets/`: one plain file name, never a path. Every
+    /// store call joins through here, so a caller that skipped the name check
+    /// cannot reach outside the directory: not with a separator, a `.` or
+    /// `..`, nor (on Windows) a drive prefix such as `C:x`, which `join`
+    /// would follow; `:` is refused everywhere so the rule is one rule.
+    fn path(&self, name: &str) -> Result<PathBuf, StoreError> {
+        let mut parts = Path::new(name).components();
+        let plain = matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(part)), None) if part == name
+        );
+        if !plain || name.contains([':', '\\', '\0']) {
+            return Err(StoreError::Failed(
+                "a secret entry name is not a file name".into(),
+            ));
+        }
+        Ok(self.dir.join(name))
     }
 }
 
@@ -80,7 +95,7 @@ impl SecretStore for FilesStore {
     }
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
-        match std::fs::symlink_metadata(self.path(name)) {
+        match std::fs::symlink_metadata(self.path(name)?) {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(failed("cannot inspect a secret file", &e)),
@@ -88,7 +103,7 @@ impl SecretStore for FilesStore {
     }
 
     fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
-        let path = std::path::absolute(self.path(name))
+        let path = std::path::absolute(self.path(name)?)
             .map_err(|e| failed("cannot resolve the secrets directory", &e))?;
         // The reference is text: a path that is not UTF-8 could not reopen.
         let shown = path.to_str().map(str::to_owned).ok_or_else(|| {
@@ -115,14 +130,7 @@ impl SecretStore for FilesStore {
     }
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
-        // One file name inside `secrets/`, never a path: a caller that skipped the
-        // name check cannot reach outside the directory through this join.
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
-            return Err(StoreError::Failed(
-                "a secret entry name is not a file name".into(),
-            ));
-        }
-        match std::fs::remove_file(self.path(name)) {
+        match std::fs::remove_file(self.path(name)?) {
             // Gone already (a delete that landed first): the same absence.
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

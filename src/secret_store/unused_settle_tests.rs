@@ -301,3 +301,25 @@ fn the_files_store_refuses_a_secrets_directory_of_another_account() {
         "{got:?}"
     );
 }
+
+/// The files store joins an entry name onto its directory only when the name
+/// is one plain file name: no separator, no `.` or `..`, and no `:`, which on
+/// Windows would make `C:x` a drive-relative path outside the directory. Every
+/// store call is refused for such a name, on every platform.
+#[test]
+fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
+    for name in [
+        "C:x", "c:", "a:b", "..", ".", "", "a/b", "a/", "a\\b", "a\0b",
+    ] {
+        let refused = |got: &Result<(), StoreError>| matches!(got, Err(StoreError::Failed(why)) if why.contains("not a file name"));
+        let exists = store.exists(name).map(|_| ());
+        let created = store.create(name, b"v").map(|_| ());
+        let deleted = store.delete(name);
+        assert!(refused(&exists), "exists {name:?}: {exists:?}");
+        assert!(refused(&created), "create {name:?}: {created:?}");
+        assert!(refused(&deleted), "delete {name:?}: {deleted:?}");
+    }
+}
