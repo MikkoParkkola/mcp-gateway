@@ -356,9 +356,10 @@ async fn the_process_half_and_the_listing_keep_apart() {
         let cache = Arc::clone(&cache);
         tokio::spawn(async move { names(&cache).await })
     };
+    // limit-under-test (paused-clock): with time paused the attempt begins before any time passes
     tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
         .await
-        .expect("the held attempt started"); // limit-under-test (paused-clock): the hold-open attempt starts at t0
+        .expect("the held attempt started");
     // The first listing read on a fresh cache, so it is a scan and not a hit.
     let (listing, _stale) = cache.listing().await.expect("listing");
     let client: Vec<&str> = listing
