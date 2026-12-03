@@ -405,12 +405,14 @@ fn t5_the_real_manifest_holds_the_five_screens_and_only_real_ones() {
             "{screen} is still a screen: {stems:?}"
         );
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/shell");
+    // On disk anywhere under the asset folder (the walk T1 uses), so a screen kept in a subfolder passes too.
+    let on_disk = plain_names_on_disk();
     for stem in &stems {
         for ext in ["js", "css"] {
+            let plain = format!("{stem}.{ext}");
             assert!(
-                root.join(format!("{stem}.{ext}")).is_file(),
-                "{stem}.{ext} is on disk for a listed screen"
+                on_disk.contains(&plain),
+                "{plain} is on disk for a listed screen"
             );
         }
     }
@@ -425,12 +427,15 @@ fn t5_the_real_manifest_holds_the_five_screens_and_only_real_ones() {
     ] {
         assert!(!stems.contains(&stem), "{stem} is not a screen");
     }
-    let served: Vec<&str> = set.assets.iter().map(|a| a.served.as_str()).collect();
     for (stem, js, css) in &set.manifest {
-        assert!(
-            served.contains(&js.as_str()) && served.contains(&css.as_str()),
-            "{stem}: {js} {css}"
-        );
+        for (served, ext) in [(js, "js"), (css, "css")] {
+            let asset = set.assets.iter().find(|a| a.served == *served);
+            assert_eq!(
+                asset.map(|a| a.plain.as_str()),
+                Some(format!("{stem}.{ext}").as_str()),
+                "{stem}: {served} is served and is the screen's own {ext}"
+            );
+        }
     }
 }
 
