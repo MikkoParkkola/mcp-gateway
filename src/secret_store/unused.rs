@@ -353,6 +353,7 @@ pub(crate) fn delete_unused(
         .map_err(|_| refuse(INDEX_UNREAD))?
         .iter()
         .any(|mark| mark.name == name && mark.store == kind.as_str());
+    let mut absence = Absence::Unasked;
     if marked {
         match resolve(index, store, name) {
             Probed::Kept { class } => {
@@ -361,13 +362,22 @@ pub(crate) fn delete_unused(
                     "an earlier delete of this entry could not be settled: {why}"
                 )));
             }
-            // The probe just saw the entry gone and recorded its removal:
-            // asking the store again could only blur a settled answer.
-            Probed::Retired => return Ok(Deleted::AlreadyGone),
+            // The probe just saw the entry gone and recorded its removal; the
+            // index checks below still run, then that answer stands.
+            Probed::Retired => absence = Absence::SeenByProbe,
             Probed::Ended => {}
         }
     }
-    delete_settled(store, name, sources, index, kind, in_flight)
+    delete_settled(store, name, sources, index, kind, in_flight, absence)
+}
+/// Whether this delete's probe already saw the entry gone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Absence {
+    /// Seen gone and recorded by the probe just now: asking the store again
+    /// could only blur a settled answer.
+    SeenByProbe,
+    /// Not known: the store is asked.
+    Unasked,
 }
 /// The rest of [`delete_unused`], still under its vault lock and with the
 /// in-flight lock taken and any earlier mark settled.
@@ -378,6 +388,7 @@ fn delete_settled(
     index: &super::index::Index,
     kind: StoreKind,
     in_flight: super::InFlight,
+    absence: Absence,
 ) -> Result<Deleted, DeleteRefused> {
     let live = index.live().map_err(|_| refuse(INDEX_UNREAD))?;
     let in_this = live
@@ -393,6 +404,9 @@ fn delete_settled(
             .map_err(|_| refuse(INDEX_UNREAD))?;
         if !recorded {
             return Err(DeleteRefused::NotListed);
+        }
+        if absence == Absence::SeenByProbe {
+            return Ok(Deleted::AlreadyGone);
         }
         return match store.exists(name) {
             Ok(false) => Ok(Deleted::AlreadyGone),
