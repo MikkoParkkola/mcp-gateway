@@ -90,9 +90,10 @@ src/discovery/process_scanner.rs	scan_windows	format!	{e}	1	error-display	an OS 
 src/discovery/shadow.rs	from_asset	format!	asset.id	1	internal	a doctor finding's id; the doctor prints details only through shown (doctor/human.rs)
 src/discovery/shadow.rs	from_asset	format!	asset.name	1	internal	a doctor finding's detail; printed only through shown (doctor/human.rs)
 src/discovery/shadow.rs	from_asset	format!	asset.transport.kind	1	internal	a doctor finding's detail; printed only through shown (doctor/human.rs)
-src/discovery/shadow/build.rs	from_cached_and_found	insert()	asset.name.clone()	1	internal	assets and names into the report's lists and sets
+src/discovery/shadow/build.rs	from_cached_and_found	insert()	asset.name.clone()	2	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_cached_and_found	insert()	server.name.clone()	1	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_cached_and_found	push()	ShadowAsset::from_server(..)	1	internal	assets and names into the report's lists and sets
+src/discovery/shadow/build.rs	from_cached_and_found	push()	asset.clone().with_gateway_config()	1	internal	cached process assets into the report's list, as the client assets above
 src/discovery/shadow/build.rs	from_cached_and_found	push()	asset.with_gateway_config()	1	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_discovered	format!	{why}	1	gateway-owned	a fixed reason the match above picks
 src/discovery/shadow/build.rs	from_discovered	warn!	e	1	error-display	reading the gateway's own record key file: the path is the gateway's data dir, not client text
