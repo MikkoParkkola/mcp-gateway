@@ -46,7 +46,7 @@ pub(super) fn load_gateway(path: Option<&Path>) -> Result<Gateway, crate::Error>
     }
     let (config, text) = Config::load_literal_with_text_checked(path)?;
     Ok(Gateway::File {
-        revision: FileRevision::of(text.as_bytes()),
+        revision: FileRevision::of(text.expose_str().as_bytes()),
         config: Box::new(config),
     })
 }

@@ -147,13 +147,16 @@ pub(crate) fn open(locked: &Locked) -> Result<Option<OpenJournal>, JournalError>
     else {
         return Ok(None);
     };
-    match serde_json::from_str::<serde_json::Value>(&text)
-        .map_err(|_| JournalError::Unreadable)?["version"].as_u64()
+    match serde_json::from_str::<serde_json::Value>(text.expose_str())
+        .map_err(|_| JournalError::Unreadable)?["version"]
+        .as_u64()
     {
-        Some(1) => super::read_checked(&locked.target, &path, &super::original_path(&locked.target))
-            .map(|state| state.map(OpenJournal::Legacy))
-            .map_err(|_| JournalError::Unreadable),
-        Some(2) => JournalV2::decode(text.as_bytes())
+        Some(1) => {
+            super::read_checked(&locked.target, &path, &super::original_path(&locked.target))
+                .map(|state| state.map(OpenJournal::Legacy))
+                .map_err(|_| JournalError::Unreadable)
+        }
+        Some(2) => JournalV2::decode(text.expose_str().as_bytes())
             .map(|state| Some(OpenJournal::Current(Box::new(state)))),
         Some(_) => Err(JournalError::UnsupportedVersion),
         None => Err(JournalError::Unreadable),

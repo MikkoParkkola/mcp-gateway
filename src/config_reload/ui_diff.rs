@@ -162,6 +162,9 @@ pub(crate) enum BusyReason {
     Locked,
     /// A restart is being prepared.
     Restart,
+    /// Another holder kept the secret vault's lock past the wait; nothing
+    /// was written.
+    Vault,
 }
 
 /// Why `ui_diff` gave no preview, or `ui_save` wrote nothing.
@@ -415,7 +418,8 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
         ))));
     }
     match crate::config::read_config_text(&target) {
-        Ok(Some(text)) => Ok((target, text)),
+        // The web UI's diff: a hand-out by design, the copy stays.
+        Ok(Some(text)) => Ok((target, text.expose_str().to_owned())),
         Ok(None) => Err(UiRefused::Preview(PreviewRefused::NoConfigFile)),
         Err(
             UnreadConfig::Refused(why)

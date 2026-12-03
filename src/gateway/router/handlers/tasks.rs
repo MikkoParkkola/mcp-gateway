@@ -141,6 +141,7 @@ pub(super) fn task_intent_for_call(
             ),
             crate::gateway::meta_mcp::Authentication::of(req.client),
             crate::security::audit::CredentialKind::of(req.client),
+            req.client.is_some_and(|c| c.previous_secret),
             req.admin,
             req.input_capabilities,
             req.session_id
@@ -242,6 +243,7 @@ fn policy_context<'a>(
         ),
         authentication: crate::gateway::meta_mcp::Authentication::of(caller.client),
         credential_kind: crate::security::audit::CredentialKind::of(caller.client),
+        previous_secret: caller.client.is_some_and(|c| c.previous_secret),
         execution: None,
         signing: None,
         authorizer,
@@ -489,6 +491,7 @@ fn update_caller(
         ),
         crate::gateway::meta_mcp::Authentication::of(caller.client),
         crate::security::audit::CredentialKind::of(caller.client),
+        caller.client.is_some_and(|c| c.previous_secret),
         caller.admin,
         caller.input_capabilities,
         caller
@@ -683,6 +686,7 @@ impl crate::gateway::streaming::TaskFrames for TaskFrameSource {
                 caller: reader.name.clone(),
                 credential_kind: credential.kind,
                 principal: credential.principal,
+                previous_secret: credential.previous_secret,
                 session_id: self.session_id.clone().unwrap_or_default(),
                 subject: self.grant_subject.clone(),
             }),
@@ -699,6 +703,9 @@ struct FrameDelivery {
     credential_kind: CredentialKind,
     /// The reader's keyed record principal (MIK-8697 §16.11).
     principal: crate::gateway::record_principal::RecordPrincipal,
+    /// The reader's own previous-secret match, from the client this frame
+    /// was built for.
+    previous_secret: bool,
     session_id: String,
     subject: Option<crate::identity_grants::GrantSubject>,
 }
@@ -712,6 +719,7 @@ impl crate::gateway::streaming::TaskFrameDelivery for FrameDelivery {
             caller,
             credential_kind,
             principal,
+            previous_secret,
             session_id,
             subject,
         } = *self;
@@ -722,6 +730,7 @@ impl crate::gateway::streaming::TaskFrameDelivery for FrameDelivery {
             credential: DeliveryCredential {
                 kind: credential_kind,
                 principal,
+                previous_secret,
             },
         };
         state.meta_mcp.finish_task_frame(pending, sent, &who).await

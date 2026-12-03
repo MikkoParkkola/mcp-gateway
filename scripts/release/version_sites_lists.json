@@ -1,0 +1,83 @@
+{
+  "history": [
+    "CHANGELOG.md",
+    "RELEASING.md",
+    "docs/release/4.0.0-beta.1-notes.md",
+    "docs/release/4.0.0-beta.2-notes.md",
+    "docs/release/4.0.0-beta.3-notes.md",
+    "docs/release/4.0.0-beta.4-notes.md",
+    "docs/release/demo/3-personal-accounts-transcript.txt",
+    "docs/release/nfr-demo-1-recordings.json",
+    "docs/release/nfr-demo-1-recordings.md",
+    "docs/release/nfr-upgrade-1-rehearsal-results.md",
+    "docs/release/v4.0.0-gate-day-procedure.md",
+    "docs/release/v4.0.0-prerelease-channel.md",
+    "docs/requirements/RELEASE-4.0.0-criteria-status.md",
+    "docs/requirements/RELEASE-4.0.0-scope-status.json"
+  ],
+  "quoting": [
+    "npm/run.test.js",
+    "scripts/release/check_known_issues.py",
+    "scripts/release/check_scope_acceptance.py",
+    "scripts/release/check_tag_manifest.py",
+    "scripts/release/demo/3-personal-accounts.sh",
+    "scripts/release/nfr_upgrade_1_rehearsal.sh",
+    "scripts/release/test_check_known_issues.py",
+    "scripts/release/test_check_tag_manifest.py",
+    "scripts/release/test_scope_acceptance.py",
+    "scripts/release/test_workflow_wiring_mutations.py",
+    "src/commands/upgrade_prerelease_tests.rs",
+    "src/gateway/router/direct_audit_tests/backend_oracle.rs",
+    "src/upgrade_notice/semver.rs",
+    "tests/client_matrix_claims.rs"
+  ],
+  "quoted_lines": [
+    {
+      "path": "Cargo.toml",
+      "line": 91,
+      "token": "4.0.0-beta.2",
+      "digest": "b095930dbc3be1a4"
+    },
+    {
+      "path": "Cargo.toml",
+      "line": 92,
+      "token": "4.0.0-beta.3",
+      "digest": "96b8779216df030b"
+    },
+    {
+      "path": "Cargo.toml",
+      "line": 93,
+      "token": "4.0.0-beta.4",
+      "digest": "84ae543d2bfff3f0"
+    },
+    {
+      "path": "docs/release/v4.0.0-release-notes-DRAFT.md",
+      "line": 285,
+      "token": "4.0.0-beta.2",
+      "digest": "3577a3daf6359007"
+    },
+    {
+      "path": "docs/whats-new-4.0.md",
+      "line": 17,
+      "token": "4.0.0-beta.3",
+      "digest": "d67d6b6d1e41a34f"
+    }
+  ],
+  "counted": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "token": "4.0.0-beta.2",
+      "lines": 5
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "token": "4.0.0-rc",
+      "lines": 1
+    },
+    {
+      "path": ".github/workflows/docker.yml",
+      "token": "4.0.0-rc.1",
+      "lines": 1
+    }
+  ]
+}

@@ -202,6 +202,20 @@ pub(crate) fn count(records: &[serde_json::Value], level: &str, text: &str) -> u
         .count()
 }
 
+/// Each WARN record `run` emits on this thread, as its `variant` field ("" when
+/// absent) beside the record's full JSON text, for rows that pin a cause word
+/// and check that no inner text rode along.
+pub(crate) fn warn_variants(run: impl FnOnce()) -> Vec<(String, String)> {
+    records(run)
+        .into_iter()
+        .filter(|record| record["level"] == "WARN")
+        .map(|record| {
+            let word = record["fields"]["variant"].as_str().unwrap_or_default();
+            (word.to_owned(), record.to_string())
+        })
+        .collect()
+}
+
 /// The guard's rule for one file's text: it installs a scoped subscriber but
 /// never reaches the keeper. Read from the parsed file, not its text, so only
 /// code counts. An install is a path `…subscriber::with_default` or

@@ -302,6 +302,8 @@ impl StdioTasks {
             .record_form(self.host.meta_mcp.record_key()),
             crate::gateway::meta_mcp::Authentication::Authenticated,
             crate::security::audit::CredentialKind::LocalTransport,
+            // The stdio transport presents no API key.
+            false,
             // As every stdio call: the client spawned this process.
             crate::gateway::authz::AdminStanding::Gateway,
             input_capabilities,

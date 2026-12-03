@@ -64,7 +64,8 @@ async fn listing(names: &[&str]) -> Arc<Listing> {
     cache.listing().await.expect("listing").0
 }
 
-const GATEWAY: &str = "backends:\n  b:\n    http_url: \"http://127.0.0.1:9/mcp\"\n";
+const GATEWAY: &str =
+    "secrets:\n  store: files\nbackends:\n  b:\n    http_url: \"http://127.0.0.1:9/mcp\"\n";
 
 fn gateway_file(dir: &std::path::Path, text: &str) -> std::path::PathBuf {
     let path = dir.join("gateway.yaml");
@@ -94,7 +95,7 @@ fn the_config_file_is_read_once_and_judged_by_kind() {
         read_gateway("discovery", Some(dir.path())).err(),
         Some("gateway.yaml could not be loaded")
     );
-    let broken = gateway_file(dir.path(), "backends: [\n");
+    let broken = gateway_file(dir.path(), "secrets:\n  store: files\nbackends: [\n");
     assert_eq!(
         read_gateway("discovery", Some(&broken)).err(),
         Some("gateway.yaml could not be loaded")
@@ -224,8 +225,7 @@ async fn without_a_config_file_nothing_is_adoptable() {
 /// invalid name, no config file, or a scan-level refusal is no decision.
 #[tokio::test]
 async fn the_adopt_rule_is_the_routes_own() {
-    const DISABLED: &str =
-        "backends:\n  adopted:\n    http_url: \"http://127.0.0.1:9/mcp\"\n    enabled: false\n";
+    const DISABLED: &str = "secrets:\n  store: files\nbackends:\n  adopted:\n    http_url: \"http://127.0.0.1:9/mcp\"\n    enabled: false\n";
     let dir = tempfile::tempdir().expect("tempdir");
     let gateway =
         read_gateway("discovery", Some(&gateway_file(dir.path(), DISABLED))).expect("reads");
@@ -269,7 +269,7 @@ async fn the_adopt_rule_is_the_routes_own() {
 #[test]
 fn a_config_that_does_not_load_logs_discoverys_own_line() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let broken = gateway_file(dir.path(), "backends: [\n");
+    let broken = gateway_file(dir.path(), "secrets:\n  store: files\nbackends: [\n");
     let (captured, _guard) = crate::gateway::session_id::log_capture::capture_debug();
     assert!(read_gateway("discovery", Some(&broken)).is_err());
     let text = captured.text();

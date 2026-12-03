@@ -101,16 +101,25 @@ impl MetaMcp {
             self.live_config().as_deref(),
             caller.credential_kind,
         ));
+        // The envelope's parts the entry reads; its hash only when the stored
+        // facts carry none.
+        let hash = if facts.request_hash().is_some() {
+            super::record::RequestHash::Carried
+        } else {
+            super::record::RequestHash::Derive
+        };
+        let record_args = super::record::RecordArgs::named(&envelope).for_log(&envelope, hash);
         match self
             .write_invocation(
                 log,
-                &envelope,
+                &record_args,
                 session_id,
-                caller,
+                crate::security::audit::AuditWho::from_caller(caller),
                 &trace_id,
                 &facts,
                 attribution,
                 decision,
+                super::super::super::grant_audit::open_slot_recorded(),
             )
             .await
         {

@@ -98,6 +98,8 @@ mod scan_tests;
 #[cfg(tp2)]
 mod secret_writers;
 #[cfg(tp2)]
+mod session_client;
+#[cfg(tp2)]
 mod shipped_reads;
 #[cfg(tp2)]
 mod single_predicate;
@@ -109,3 +111,5 @@ mod spawn_sites;
 mod to_rpc_code_sites;
 #[cfg(tp2)]
 mod transport_waits;
+#[cfg(tp2)]
+mod wire_error_inventory;

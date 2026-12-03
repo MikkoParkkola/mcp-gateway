@@ -7,6 +7,7 @@
 // registers in the same module instance the document loaded.
 import { register, segmented } from '/ui/assets/shell.js';
 import * as listCore from '/ui/assets/activity-list.js';
+import { COUNT_HINT_NARROW, COUNT_MORE, COUNT_NOTE_CAP, COUNT_NOTE_WINDOW_PASSED } from '/ui/assets/count-words.js';
 
 /** One element: attributes set through setAttribute, children appended as nodes or text. */
 function h(tag, attrs = {}, ...children) {
@@ -41,7 +42,7 @@ function readFilters() {
   const outcome = q.get('outcome');
   const range = q.get('range');
   return {
-    outcome: outcome === 'ok' || outcome === 'failed' || outcome === 'blocked' ? outcome : null,
+    outcome: ['ok', 'failed', 'blocked', 'cleaned'].includes(outcome) ? outcome : null,
     server: q.get('server') || null,
     key: q.get('key') || null,
     // A receipt's rule link lands here; the list asks for exactly that rule.
@@ -105,10 +106,11 @@ async function statusTab(body, ctx) {
   const outcomeTip = h('span', { class: 'activity-tip' });
   const blockedTip = h('span', { class: 'activity-tip' });
   // The blocked trigger sits beside the option, outside the group: the group's
-  // buttons are only All, ok, failed and blocked.
+  // buttons are only the Outcome values (cleaned: calls whose answer the firewall cleaned).
+  const OUTCOMES = [['all', 'All'], ['ok', 'ok'], ['failed', 'failed'], ['blocked', 'blocked'], ['cleaned', 'cleaned']];
   const outcomeGroup = segmented({
     label: 'Outcome',
-    options: [['all', 'All'], ['ok', 'ok'], ['failed', 'failed'], ['blocked', 'blocked']],
+    options: OUTCOMES,
     value: filters.outcome ?? 'all',
     onChange: (value) => {
       filters.outcome = value === 'all' ? null : value;
@@ -117,6 +119,8 @@ async function statusTab(body, ctx) {
   });
   const outcomeRow = h('div', { class: 'activity-line' },
     h('span', { class: 'activity-label' }, 'Outcome'), outcomeTip, outcomeGroup, blockedTip);
+  // Under the Outcome group: why a count ends in "+", shown only while one does.
+  const countNote = h('p', { class: 'muted', hidden: true });
 
   const rangeGroup = segmented({
     label: 'Range',
@@ -163,7 +167,7 @@ async function statusTab(body, ctx) {
   const memberTip = h('span', { class: 'activity-tip' });
   const memberLine = h('p', { class: 'activity-member', hidden: true }, 'Showing only calls made with your key. Members see their own calls.', memberTip);
   root.append(memberLine);
-  root.append(outcomeRow, rangeGroup, search);
+  root.append(outcomeRow, countNote, rangeGroup, search);
   if (filters.rule) {
     const label = h('span', { class: 'activity-label' }, 'Rule');
     const value = h('span', { class: 'activity-value' }, filters.rule);
@@ -456,6 +460,10 @@ async function statusTab(body, ctx) {
   // when a newer refresh has started meanwhile, so a busy gateway cannot starve paging.
   // The operator scrolling the end into view reads on at once. The observer also fires when
   // a draw moves the end into view; that is no scroll, so a wait already set stands.
+  // A wait ends when the end leaves view while it stands (register 2478): the end's next
+  // coming into view is new. A new wait drains the observer's queued reports, so an exit from
+  // before it cannot end it; re-arming the same wait drains nothing. Ceiling: a scroll and a
+  // draw inside one observer delivery cannot be told apart, and either outcome is accepted.
   let waitedOn = null;
   function readOn(scrolled = false) {
     const prior = waitedOn;
@@ -468,10 +476,77 @@ async function statusTab(body, ctx) {
     if (box.bottom < 0 || box.top > innerHeight) return;
     const live = out?.kind === 'live' ? out.handle : null;
     if (live && (prior ? prior === live : !scrolled)) {
+      if (prior !== live) endSeen.takeRecords();
       waitedOn = live;
       return;
     }
     step('next');
+  }
+
+  // Outcome counts: one read of /ui/api/activity/counts per filter set, beside the list.
+  // The key is the filters without outcome and without the window: an Outcome click
+  // changes no count, and each commit moving the window to now is not a new filter set.
+  const countKey = () => new URLSearchParams([
+    ['server', filters.server ?? ''], ['caller', filters.key ?? ''], ['q', filters.q ?? ''],
+    ['rule', filters.rule ?? ''], ['range', filters.range],
+  ]).toString();
+  // shown: the key whose counts are on the buttons; pending: the key of the read that is out.
+  const counts = { shown: '', pending: '', abort: null };
+  const outcomeButtons = () => [...outcomeGroup.querySelectorAll('button[data-value]')];
+
+  /** The bare words, numbers removed. */
+  function clearCounts() {
+    const words = new Map(OUTCOMES);
+    for (const b of outcomeButtons()) b.textContent = words.get(b.getAttribute('data-value'));
+    countNote.hidden = true;
+    countNote.textContent = '';
+    counts.shown = '';
+  }
+
+  /** Each button's word, one space, its count; a count the scan did not finish ends in "+". */
+  function drawCounts(data, key) {
+    const n = data?.counts;
+    if (!n || !OUTCOMES.every(([v]) => Number.isSafeInteger(n[v]) && n[v] >= 0)) return;
+    // Only "end" is a finished count; "window_passed", "cap" or a word this page does not list is not.
+    const finished = data.stopped === 'end';
+    const more = finished ? '' : COUNT_MORE;
+    const words = new Map(OUTCOMES);
+    for (const b of outcomeButtons()) {
+      const v = b.getAttribute('data-value');
+      b.textContent = `${words.get(v)} ${n[v].toLocaleString('en')}${more}`;
+    }
+    counts.shown = key;
+    // One muted line: the window note when the count stopped at the window's start; the cap
+    // note and the narrow hint for "cap" or a word this page does not list.
+    countNote.textContent = finished ? ''
+      : data.stopped === 'window_passed' ? COUNT_NOTE_WINDOW_PASSED : `${COUNT_NOTE_CAP} ${COUNT_HINT_NARROW}`;
+    countNote.hidden = finished;
+  }
+
+  /** Read the counts for the filters and the page-1 window commit just asked for. */
+  function loadCounts() {
+    const key = countKey();
+    if (key === counts.pending) return;
+    if (key === counts.shown && !counts.pending) return;
+    counts.abort?.abort();
+    clearCounts();
+    const span = list.flight?.kind === 'page1' ? list.flight.window : null;
+    if (!span) return;
+    const params = paramsOf({ ...filters, outcome: null }, { window: span });
+    const mine = new AbortController();
+    counts.abort = mine;
+    counts.pending = key;
+    const done = () => {
+      if (counts.abort !== mine) return false;
+      counts.abort = null;
+      counts.pending = '';
+      return !left;
+    };
+    // A failed read leaves the words without counts.
+    ctx.api(`/ui/api/activity/counts?${params}`, { signal: mine.signal }).then(
+      (data) => { if (done()) drawCounts(data, key); },
+      () => { done(); },
+    );
   }
 
   function commit() {
@@ -479,6 +554,7 @@ async function statusTab(body, ctx) {
     if (!root.isConnected) return;
     writeUrl();
     step('replace', { query: query() });
+    loadCounts();
   }
 
   function chooseRange(value) {
@@ -498,8 +574,9 @@ async function statusTab(body, ctx) {
     }, 300);
   });
 
-  // Scrolling the list end into view reads on.
+  // Scrolling the list end into view reads on; the end leaving view ends a standing wait.
   const endSeen = new IntersectionObserver((changes) => {
+    if (changes.some((c) => !c.isIntersecting)) waitedOn = null;
     if (changes.some((c) => c.isIntersecting)) readOn(true);
   });
   endSeen.observe(sentinel);
@@ -516,6 +593,7 @@ async function statusTab(body, ctx) {
     if (left || root.isConnected) return;
     left = true;
     listCore.leave(list).abort?.abort.abort();
+    counts.abort?.abort();
     removeEventListener('gateway-activity', onFrame);
     removeEventListener('gateway-reset', onReset);
     endSeen.disconnect();
@@ -525,6 +603,7 @@ async function statusTab(body, ctx) {
   gone.observe(document.body, { childList: true, subtree: true });
 
   step('replace', { query: query() });
+  loadCounts();
   await firstDone;
 }
 

@@ -32,6 +32,7 @@ const OTHER: &str = "someone.else@corp.invalid";
 
 fn client(admin: bool, backends: &[&str], kind: CredentialKind) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
         quota_principal: None,
         name: "c".to_string(),
@@ -283,6 +284,9 @@ impl Fx {
                 inv: None,
                 gov: None,
                 gov_bound: None,
+                open: Vec::new(),
+                as_of: None,
+                open_withheld: false,
             },
             born,
         }

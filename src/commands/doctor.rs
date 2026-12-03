@@ -206,7 +206,7 @@ pub async fn run_doctor_command(
     // so a config that fails validation still says where its token lives.
     if let Some(written) = resolve_config_path(config_path)
         .and_then(|path| mcp_gateway::config::Config::guarded_text(&path).ok())
-        .and_then(|text| crate::yaml::from_str::<crate::yaml::Value>(&text).ok())
+        .and_then(|text| crate::yaml::from_str::<crate::yaml::Value>(text.expose_str()).ok())
     {
         let shown = mcp_gateway::config::secret_slot(
             written["auth"]["bearer_token"].as_str().unwrap_or(""),

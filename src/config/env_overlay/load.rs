@@ -18,6 +18,8 @@ impl EnvOverlay {
         for path in paths {
             overlay.apply_file_tolerant(path);
         }
+        // No load follows to read the bytes, so none are kept.
+        overlay.drop_source_texts();
         overlay
     }
 
@@ -68,12 +70,18 @@ impl EnvOverlay {
             path,
             super::super::secret_file::SecretFile::EnvFile,
         )?;
-        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.as_bytes()));
+        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.expose_str().as_bytes()));
         for entry in iter {
-            let (key, value) = entry.map_err(|e| Self::describe(path, &e, Some(&text)))?;
+            let (key, value) =
+                entry.map_err(|e| Self::describe(path, &e, Some(text.expose_str())))?;
             self.insert(key, value);
         }
-        self.sources.push((path.to_path_buf(), text));
+        // The owner itself moves in, with its keyed digest; nothing is copied.
+        self.sources.push(super::EnvSource {
+            path: path.to_path_buf(),
+            digest: super::keyed_digest(text.expose_str().as_bytes()),
+            text: Some(text),
+        });
         // Debug: a failed reload is retried every poll and would repeat this
         // line; startup logs the resolved list once at INFO instead.
         tracing::debug!("Loaded env file: {}", path.display());
@@ -83,14 +91,14 @@ impl EnvOverlay {
     /// Where `key` is first assigned, in application order: the env file and
     /// the 1-based line, read from the bytes the overlay was parsed from.
     pub(crate) fn assignment_of(&self, key: &str) -> Option<(PathBuf, usize)> {
-        self.sources.iter().find_map(|(path, text)| {
+        self.sources.iter().find_map(|source| {
             // ponytail: one assignment per line; a quoted value spanning lines
             // that itself starts `KEY=` would be named instead of its owner.
-            text.lines().enumerate().find_map(|(n, line)| {
+            source.text().lines().enumerate().find_map(|(n, line)| {
                 let line = line.trim_start();
                 let line = line.strip_prefix("export ").map_or(line, str::trim_start);
                 let (name, _) = line.split_once('=')?;
-                (name.trim() == key).then(|| (path.clone(), n + 1))
+                (name.trim() == key).then(|| (source.path.clone(), n + 1))
             })
         })
     }
@@ -101,14 +109,17 @@ impl EnvOverlay {
     /// Scans the buffers the parser consumed, never the paths again.
     #[must_use]
     pub(crate) fn substitution_naming_owned_key(&self) -> Option<(PathBuf, String)> {
-        self.sources.iter().find_map(|(path, text)| {
-            substitution_naming_defined_key(text, &self.owned).map(|key| (path.clone(), key))
+        self.sources.iter().find_map(|source| {
+            substitution_naming_defined_key(source.text(), &self.owned)
+                .map(|key| (source.path.clone(), key))
         })
     }
 
     fn insert(&mut self, key: String, value: String) {
         self.owned.insert(key.clone());
-        self.vars.insert(key, value);
+        // Wrapped at once: the parsed value's own buffer becomes the owner.
+        self.vars
+            .insert(key, crate::wiped_bytes::WipedText::from(value));
     }
 
     /// File, line and category — never the line's content.
@@ -140,3 +151,96 @@ impl EnvOverlay {
         }
     }
 }
+
+/// The first `${K}` or `$K` in `value` that the parser would expand and that
+/// names a key in `defined`, and whether `value` ends inside an open quote.
+///
+/// The second half is what tells the caller the value continues onto the next
+/// physical line.
+///
+/// One walk, because quoting decides three things at once: a single-quoted
+/// region is inert, a double-quoted region is not, and a trailing comment only
+/// begins outside both. Judging a value inert because it *starts* with a quote
+/// misses `K='literal'$OTHER`, which the parser expands — measured against
+/// `dotenvy` rather than assumed.
+pub(super) fn first_expanded_substitution(
+    value: &str,
+    defined: &std::collections::BTreeSet<String>,
+) -> (Option<String>, bool) {
+    // Walked by byte offset over `value` itself: the value is a secret, so it
+    // is never copied into a buffer of its own (a `Vec<char>` would be one).
+    let at = |i: usize| value.get(i..).and_then(|rest| rest.chars().next());
+    let mut i = 0;
+    let mut single = false;
+    let mut double = false;
+    while let Some(c) = at(i) {
+        let next = i + c.len_utf8();
+        if single {
+            if c == '\'' {
+                single = false;
+            }
+            i = next;
+            continue;
+        }
+        match c {
+            '\\' => {
+                i = next + at(next).map_or(0, char::len_utf8);
+                continue;
+            }
+            // Inside double quotes an apostrophe is literal (dotenvy 0.15.7
+            // `parse.rs:218-224`), so it opens no single-quoted region there.
+            '\'' if !double => {
+                single = true;
+                i = next;
+                continue;
+            }
+            '"' => {
+                double = !double;
+                i = next;
+                continue;
+            }
+            ' ' | '\t' if !double && at(next) == Some('#') => return (None, false),
+            '$' => {}
+            _ => {
+                i = next;
+                continue;
+            }
+        }
+        let mut j = next;
+        // A braced name runs to the closing brace, whatever it contains:
+        // `dotenvy` accepts a `.` in a key and expands `${BASE.URL}` as the
+        // whole dotted name. Stopping at the first non-word character would
+        // look for `BASE` and find nothing.
+        let braced = at(j) == Some('{');
+        if braced {
+            j += 1;
+        }
+        let start = j;
+        // An unbraced name is alphanumeric only. `dotenvy` ends it at the
+        // first other character, so `$A_B` expands `A` and leaves `_B`
+        // literal. Accepting `_` here would both miss that expansion and
+        // refuse a reload over `$A_B` when `A_B` is the key that happens to be
+        // defined — measured against `dotenvy`, not assumed.
+        while let Some(c) = at(j).filter(|c| {
+            if braced {
+                *c != '}'
+            } else {
+                c.is_alphanumeric()
+            }
+        }) {
+            j += c.len_utf8();
+        }
+        // A name, not a value: the identifier the reference spells.
+        let name = &value[start..j];
+        if !name.is_empty() && defined.contains(name) {
+            return (Some(name.to_owned()), single || double);
+        }
+        i = j.max(next);
+    }
+    (None, single || double)
+}
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "digest_tests.rs"]
+mod digest_tests;

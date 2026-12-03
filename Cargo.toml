@@ -107,6 +107,7 @@ include = [
     "docs/runtime/descriptor_spec.md",
     "docs/runtime/divergence_registry.md",
     "docs/runtime/substrate_mapping.md",
+    "docs/SECURITY_POSTURE.md",
     "docs/SHADOW_SCAN.md",
     "docs/TEAM_DEPLOYMENT.md",
     "docs/trustcard.md",
@@ -332,6 +333,8 @@ jsonschema = { version = "0.60.0", default-features = false }
 syn = { version = "2.0.119", features = ["full", "visit"] }
 # The mutant-site scan (src/mutant_scan.rs) walks raw token trees (already in Cargo.lock).
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+# The owner-surface pin prints a parsed file back as tokens (already in Cargo.lock).
+quote = "1.0.47"
 
 # The preview relay's rows listen on a Unix socket with a backlog of one (rustix `net`), to stall a
 # connect; tests only (already in Cargo.lock, no new crate).

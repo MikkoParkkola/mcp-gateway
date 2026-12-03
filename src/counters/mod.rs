@@ -131,8 +131,8 @@ pub(crate) enum Outcome {
 
 impl Tally {
     /// The counter moves for `outcome`. Firewall provenance wins over the
-    /// audit outcome: a direct response-firewall refusal is answered 200 with
-    /// an error code, which the audit record classes as an error.
+    /// audit outcome: a response-firewall refusal is recorded denied and
+    /// counts as blocked, with its firewall flag set.
     pub(crate) fn from_outcome(outcome: Outcome) -> Self {
         match outcome {
             Outcome::Replay => Self {
@@ -155,16 +155,17 @@ impl Tally {
                     cache_hit,
                     ..Self::default()
                 },
-                AuditOutcome::Denied(_) => Self {
+                outcome if outcome.is_blocked() => Self {
                     blocked: true,
                     ..Self::default()
                 },
-                AuditOutcome::ToolError | AuditOutcome::Invalid(_) | AuditOutcome::Error(_) => {
-                    Self {
-                        error: true,
-                        ..Self::default()
-                    }
-                }
+                AuditOutcome::Denied(_)
+                | AuditOutcome::ToolError
+                | AuditOutcome::Invalid(_)
+                | AuditOutcome::Error(_) => Self {
+                    error: true,
+                    ..Self::default()
+                },
             },
         }
     }

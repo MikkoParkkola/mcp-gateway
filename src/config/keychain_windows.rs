@@ -116,7 +116,7 @@ impl SecretStore for WindowsKeychain {
         let (name, value) = (name.to_owned(), WipedBytes::new(value.to_vec()));
         let reference = format!("keychain:{name}");
         let written = bounded(self.bound, self.delay, move || {
-            Ok(win_cred::create(&name, value.as_bytes()))
+            Ok(win_cred::create(&name, value.expose_bytes()))
         })
         .map_err(store_error)?;
         match written {
