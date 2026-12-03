@@ -141,9 +141,9 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # Past npm itself, npm protects its own vendored tree; the rest are unpacked
 # over it, not installed. After the patch npm packs a package and installs it
 # back (tar's create and extract) before the image is kept: a pinned dependency
-# npm cannot use fails here. tar 8.0.0 (the fix for CVE-2026-140230) did, with
-# npm 12.0.2, so tar stays at 7.5.21 and the CVE is in .trivyignore until npm
-# bundles a tar it works with.
+# npm cannot use fails here. tar 8.x (the fix for the node-tar CVEs of
+# 2026-12-02) did, with npm 12.0.2, so tar stays at 7.5.21 and those CVEs are
+# in .trivyignore until npm works with a fixed tar.
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
