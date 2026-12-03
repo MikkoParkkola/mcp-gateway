@@ -93,6 +93,9 @@ impl SecretStore for FilesStore {
     }
 
     fn probe(&self) -> Result<(), StoreError> {
+        // Owner and type first: making the directory private below changes
+        // its mode, which must never happen to another account's directory.
+        owned_dir(&self.dir)?;
         crate::events::create_private_dir(&self.dir)
             .map_err(|e| failed("cannot create the secrets directory", &e))?;
         // An existing directory is reused only if it is owner-only: unix

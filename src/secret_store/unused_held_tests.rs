@@ -6,7 +6,8 @@
 #[cfg(unix)]
 use super::super::DeleteRefused;
 use super::super::tests::rig as bare_dir;
-use super::{HUNG, held_elsewhere, lock_of, take_here};
+use super::HUNG;
+use super::{held_elsewhere, lock_of, take_here};
 use crate::secret_store::fresh_name;
 #[cfg(unix)]
 use crate::secret_store::{SecretStore, StoreError, StoreKind};

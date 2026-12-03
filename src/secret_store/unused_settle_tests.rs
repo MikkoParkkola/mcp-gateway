@@ -305,7 +305,8 @@ fn the_files_store_refuses_a_secrets_directory_of_another_account() {
 /// The files store joins an entry name onto its directory only when the name
 /// is one plain file name: no separator, no `.` or `..`, and no `:`, which on
 /// Windows would make `C:x` a drive-relative path outside the directory. Every
-/// store call is refused for such a name, on every platform.
+/// store call that names an entry (exists, create, delete) is refused for such
+/// a name, on every platform; settle_absent names none.
 #[test]
 fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
     let (dir, _vault) = bare_dir();
@@ -393,4 +394,27 @@ fn every_files_store_call_refuses_a_secrets_path_that_is_a_link() {
         elsewhere.path().join(&name).exists(),
         "the linked entry was removed"
     );
+}
+
+/// The probe refuses another account's secrets directory before making it
+/// private, so the directory's mode is left as it was.
+#[cfg(unix)]
+#[test]
+fn the_probe_leaves_another_accounts_directory_mode_unchanged() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
+    std::fs::set_permissions(store.entries_dir(), std::fs::Permissions::from_mode(0o755))
+        .expect("an open mode");
+    let got = as_another_account(|| store.probe());
+    assert!(
+        matches!(&got, Err(StoreError::Failed(why)) if why.contains("belongs to another account")),
+        "{got:?}"
+    );
+    let mode = std::fs::metadata(store.entries_dir())
+        .expect("the folder")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755, "the refused probe changed the mode");
 }
