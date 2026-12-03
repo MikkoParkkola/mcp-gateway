@@ -353,11 +353,19 @@ pub(crate) fn delete_unused(
         .map_err(|_| refuse(INDEX_UNREAD))?
         .iter()
         .any(|mark| mark.name == name && mark.store == kind.as_str());
-    if marked && let Probed::Kept { class } = resolve(index, store, name) {
-        let why = class.unwrap_or_default();
-        return Err(DeleteRefused::Failed(format!(
-            "an earlier delete of this entry could not be settled: {why}"
-        )));
+    if marked {
+        match resolve(index, store, name) {
+            Probed::Kept { class } => {
+                let why = class.unwrap_or_default();
+                return Err(DeleteRefused::Failed(format!(
+                    "an earlier delete of this entry could not be settled: {why}"
+                )));
+            }
+            // The probe just saw the entry gone and recorded its removal:
+            // asking the store again could only blur a settled answer.
+            Probed::Retired => return Ok(Deleted::AlreadyGone),
+            Probed::Ended => {}
+        }
     }
     delete_settled(store, name, sources, index, kind, in_flight)
 }

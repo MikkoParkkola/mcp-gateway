@@ -211,3 +211,25 @@ fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
         );
     }
 }
+
+/// A retry whose probe finds the earlier delete landed (and records its
+/// removal) is already done: a later read that times out must not turn the
+/// settled answer back into an open one.
+#[test]
+fn l13b_a_retry_whose_probe_retired_the_entry_is_already_gone() {
+    const ROW: &str = "L13b a_retry_whose_probe_retired_the_entry_is_already_gone";
+    let (rig, _) = marked_rig();
+    rig.store
+        .delete(&rig.name)
+        .expect("the earlier delete lands");
+    // The probe's read sees it gone; any read after that times out.
+    rig.store
+        .script_exists(vec![Ok(false), Err(StoreError::TimedOut)]);
+    let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
+    assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
+    assert!(
+        removed_after_mark(rig.dir.path(), &rig.name),
+        "{ROW}: the probe recorded no removal:\n{}",
+        index_text(rig.dir.path())
+    );
+}

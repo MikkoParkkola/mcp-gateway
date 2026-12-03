@@ -147,21 +147,27 @@ fn l1_intent_before_the_store_call() {
     let rig = fault_rig();
     let seen = Arc::new(Mutex::new(None));
     let (at, into) = (rig.dir.path().to_path_buf(), Arc::clone(&seen));
-    rig.store
-        .on_delete(move || *into.lock().expect("seen") = Some(pending(&at)));
     sync_seam::SYNCED.with(|synced| synced.borrow_mut().clear());
+    // Read at the store call itself, so a sync after it cannot stand in.
+    rig.store.on_delete(move || {
+        let synced = sync_seam::SYNCED.with(|synced| synced.borrow().clone());
+        *into.lock().expect("seen") = Some((pending(&at), synced));
+    });
     let got = rig.delete();
     assert_eq!(got, Ok(Deleted::Removed), "{ROW}: {got:?}");
-    let during = seen.lock().expect("seen").take();
+    let (during, synced) = seen
+        .lock()
+        .expect("seen")
+        .take()
+        .expect("the store was called");
     assert_eq!(
         during,
-        Some(mark_of(&rig)),
+        mark_of(&rig),
         "{ROW}: no mark on the index while the store deleted"
     );
-    let synced = sync_seam::SYNCED.with(|synced| synced.borrow().clone());
     assert!(
         synced.contains(&"index"),
-        "{ROW}: the intent was never synced: {synced:?}"
+        "{ROW}: the intent was not synced before the store call: {synced:?}"
     );
 }
 
@@ -569,7 +575,11 @@ fn l17_a_delete_refuses_when_its_earlier_mark_cannot_be_settled() {
         Ok(true),
     ]);
     let got = rig.delete();
-    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    // The mark's own refusal, not the ordinary read failure further on.
+    assert!(
+        matches!(&got, Err(DeleteRefused::Failed(why)) if why.contains("could not be settled")),
+        "{ROW}: {got:?}"
+    );
     assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
     assert_eq!(
         index_bytes(rig.dir.path()),
@@ -712,6 +722,7 @@ fn l15c_bounded_holding_a_call_that_panics_is_a_timeout() {
 /// A files store whose deletes stall past the caller's wait, as a keychain
 /// call can: `delete` keeps no lock, `delete_holding` keeps the one it is
 /// given, until the row opens `gate`.
+#[cfg(unix)]
 struct Stalling {
     files: crate::secret_store::FilesStore,
     gate: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
@@ -719,8 +730,10 @@ struct Stalling {
 
 /// The caller's wait on a stalled delete.
 // limit-under-test (fires-only): the gated call never answers before the row opens it
+#[cfg(unix)]
 const STALL: Duration = Duration::from_millis(50);
 
+#[cfg(unix)]
 impl Stalling {
     /// The stalled call itself: owns its gate, so it outlives the caller.
     fn parked(
@@ -734,6 +747,7 @@ impl Stalling {
     }
 }
 
+#[cfg(unix)]
 impl SecretStore for Stalling {
     fn kind(&self) -> StoreKind {
         self.files.kind()
@@ -766,7 +780,9 @@ impl SecretStore for Stalling {
 
 /// A save's rollback deletes under the name's in-flight lock: when that
 /// delete times out, a later delete of the same entry is refused as busy
-/// while the late call can still reach the store, never run beside it.
+/// while the late call can still reach the store, never run beside it. Unix
+/// only: elsewhere a files-kind store is refused before the lock is reached.
+#[cfg(unix)]
 #[test]
 fn l19_a_rollback_delete_that_times_out_keeps_its_lock() {
     const ROW: &str = "L19 a_rollback_delete_that_times_out_keeps_its_lock";
