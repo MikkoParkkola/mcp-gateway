@@ -456,10 +456,13 @@ fn start_discovery(
     config_path: Option<Arc<Path>>,
     mut shutdown: tokio::sync::broadcast::Receiver<()>,
 ) -> Arc<Latest> {
-    let cache = Arc::new(DiscoveryCache::with_record_key(
-        files,
-        meta.record_key_shared(),
-    ));
+    // The host's process list is the radar's running-process source; only
+    // this start-up path attaches one, so no test cache spawns a scan.
+    let cache = Arc::new(
+        DiscoveryCache::with_record_key(files, meta.record_key_shared()).with_processes(Arc::new(
+            crate::discovery::process_scanner::ProcessScanner::new(),
+        )),
+    );
     let latest: Arc<Latest> = Arc::default();
     let (set, last) = (Arc::clone(shared), Arc::clone(&latest));
     cache.set_publisher(Arc::new(move |listing: &Arc<Listing>| {
