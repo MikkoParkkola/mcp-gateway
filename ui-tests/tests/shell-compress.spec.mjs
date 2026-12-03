@@ -3,7 +3,7 @@
 //
 // First paint on a slow link: the fixture server compresses by the gateway's
 // one rule (src/gateway/ui/compression.json), the document inlines the shell's
-// frame CSS under a hashed CSP (src/gateway/ui/csp.golden), the rest of the
+// frame CSS under a hashed CSP (src/gateway/ui/csp-base.txt plus the frame's hash), the rest of the
 // stylesheet changes nothing in the frame, and the shell's boot reads wait for
 // the first paint.
 import { request as httpRequest } from 'node:http';
@@ -17,7 +17,7 @@ import { servedSet } from '../asset-names.mjs';
 const PORT = Number(process.env.UI_TESTS_PORT ?? 4173);
 const UI = fileURLToPath(new URL('../../src/gateway/ui/', import.meta.url));
 const CONTRACT = JSON.parse(readFileSync(`${UI}compression.json`, 'utf8'));
-const GOLDEN = readFileSync(`${UI}csp.golden`, 'utf8').trimEnd();
+const POLICY = servedSet().csp;
 
 /** Whether the contract compresses a body of this type and length. */
 function gzips(type, len) {
@@ -124,11 +124,11 @@ test.describe('compression', () => {
 });
 
 test.describe('inlined frame', () => {
-  test('Z5 the fixture sends the gateway policy, exactly as csp.golden holds it', async () => {
+  test('Z5 the fixture sends the gateway policy, csp-base.txt with the frame hash', async () => {
     const r = await raw('/ui/overview/status');
-    expect(r.headers['content-security-policy']).toBe(GOLDEN);
-    expect(GOLDEN).not.toContain('unsafe');
-    expect(GOLDEN).toMatch(/style-src 'self' 'sha256-[A-Za-z0-9+/]{43}='/);
+    expect(r.headers['content-security-policy']).toBe(POLICY);
+    expect(POLICY).not.toContain('unsafe');
+    expect(POLICY).toMatch(/style-src 'self' 'sha256-[A-Za-z0-9+/]{43}='/);
   });
 
   test('Z5 the frame paints under the policy with no violation', async ({ page }) => {

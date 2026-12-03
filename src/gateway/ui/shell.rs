@@ -185,7 +185,7 @@ const SCREENS_TAGS: (&str, &str) = (
 
 /// Each reference in `text` as the byte range of its name: the longest run of name-class characters (letter,
 /// digit, '_', '.', '-') after "/ui/assets/", so a name ends at the end of the text or at the first character
-/// outside the class (the boundary of `rehash_ui_assets.py:50`). A bare prefix is a reference to the empty name,
+/// outside the class. A bare prefix is a reference to the empty name,
 /// which no asset has, so it fails at "unknown-reference": a broken src or href is never let through.
 fn references(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();

@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 /* The shell's frame: the tokens, the base, the page grid, sidebar, top bar,
    plate, tabs and loading state, so the first paint needs no stylesheet.
-   scripts/dev/rehash_ui_assets.py copies this file, byte for byte, into the
+   The gateway copies this file at startup, byte for byte, into the
    document's frame style element, and the gateway's CSP allows exactly that
    text by its hash. The rest of the shell stylesheet is linked at the end of
    the body and applies after it; each file keeps the single stylesheet's order.

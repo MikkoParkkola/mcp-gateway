@@ -328,15 +328,3 @@ fn t9b_the_csp_allows_exactly_the_inlined_frame() {
     assert_eq!(style, format!("style-src 'self' {source}"), "{}", csp());
     assert!(!csp().contains("unsafe-inline"), "{}", csp());
 }
-
-/// The fixture server checks its own policy against this file, so the
-/// gateway's must match it; a stale golden fails here first.
-#[test]
-fn t9c_the_csp_golden_is_the_gateways_policy() {
-    let golden = include_str!("csp.golden").trim_end();
-    assert!(
-        golden == csp(),
-        "src/gateway/ui/csp.golden is stale; its one line must be:\n{}",
-        csp()
-    );
-}

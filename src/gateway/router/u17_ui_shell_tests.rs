@@ -23,10 +23,21 @@ fn shell() -> &'static [u8] {
     crate::gateway::ui::shell_document().as_bytes()
 }
 const CLASSIC: &[u8] = include_bytes!("../ui/index.html");
-/// The shell's policy, from the checked-in golden the fixture server is
-/// also held to, so the served header is checked against one written copy,
-/// not against the constant that builds it.
-const SHELL_CSP: &str = include_str!("../ui/csp.golden");
+/// The policy the served shell must carry, rebuilt here from the base file and
+/// the SHA-256 of the frame the served document actually inlines, so the
+/// header is checked against the bytes a browser hashes, not against the
+/// function that builds it.
+fn shell_csp() -> String {
+    let doc = std::str::from_utf8(shell()).expect("the shell is UTF-8");
+    let (_, after) = doc
+        .split_once(r#"<style id="frame">"#)
+        .expect("the shell inlines its frame");
+    let (frame, _) = after.split_once("</style>").expect("the frame closes");
+    let hash = crate::hashing::sha256_base64(frame.as_bytes());
+    include_str!("../ui/csp-base.txt")
+        .trim_end()
+        .replace("{frame}", &format!("'sha256-{hash}'"))
+}
 
 struct Reply {
     status: StatusCode,
@@ -101,7 +112,7 @@ async fn t1_a_deep_link_answers_the_shell_document() {
         );
         assert_eq!(
             reply.header(header::CONTENT_SECURITY_POLICY),
-            Some(SHELL_CSP.trim_end()),
+            Some(shell_csp().as_str()),
             "{uri}"
         );
         // same-origin: a no-referrer document posts its sign-in form with
