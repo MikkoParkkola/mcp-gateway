@@ -139,12 +139,15 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # `dist.integrity`) before use, so the registry cannot swap the bytes. Compare
 # the strings as written: a decoded compare can miss an edit in the last char.
 # Past npm itself, npm protects its own vendored tree; the rest are unpacked
-# over it, not installed.
+# over it, not installed. A pinned dependency can be a major version ahead of
+# what npm was built with (tar 8 for CVE-2026-140230), so after the patch npm
+# packs a package and installs it back (tar's create and extract) before the
+# image is kept.
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
 ip-address@10.3.1:sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g== \
-tar@7.5.21:sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA== \
+tar@8.0.0:sha512-tpXKQS/jFJRDHsrSWBJf4SFCS7R2L/l7yDlujqDVMtb/Vafxcix6pbpHRjAsWUC0MwUfgjo+LYcYwQEpxbGV5Q== \
 undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==" \
     && for pin in ${pins}; do \
          spec="${pin%%:*}"; want="${pin#*:}"; \
@@ -164,7 +167,17 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
          got="$(node -p "require('${dest}/package.json').version")"; \
          test "${got}" = "${ver}" || { echo "npm patch failed: ${name} is ${got}, wanted ${ver}" >&2; exit 1; }; \
        done \
-    && cd / && rm -rf /tmp/npm-patch
+    && cd / && rm -rf /tmp/npm-patch \
+    && mkdir /tmp/npm-smoke && cd /tmp/npm-smoke \
+    && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package.json \
+    && npm pack --silent >/dev/null && test -s smoke-1.0.0.tgz \
+    && mkdir unpack && cd unpack \
+    && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
+    && npm install --silent --no-audit --no-fund ../smoke-1.0.0.tgz \
+    && test -f node_modules/smoke/package.json \
+    && test "$(npm --version)" = "12.0.2" \
+    && npx --version >/dev/null \
+    && cd / && rm -rf /tmp/npm-smoke /root/.npm
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.18@sha256:3adc3706091ce7c2fe595e669628caedd6d951551b92b258b7e7dbe06d9440bc /uv /uvx /usr/local/bin/
 
