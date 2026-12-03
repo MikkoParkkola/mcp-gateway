@@ -496,3 +496,54 @@ fn a_dropped_unused_anchor_is_refused_and_a_quoted_star_is_not_counted() {
     });
     assert!(got.is_some_and(|t| t.contains("A: \"*x\"") && t.contains("B: two")));
 }
+
+/// D5b PR 3b, W8 b-4: `edit_text` hands its spliced text back as the wiping
+/// owner the splice built, by move: no plain copy is made at its return, and
+/// dropping the text wipes the allocation the call created.
+#[test]
+fn b4_edit_text_hands_back_its_own_wiping_owner() {
+    use crate::wiped_bytes::{WipedText, probe_allocations, probe_reset, probe_wipe_at};
+
+    /// First byte and length of the returned text, whatever its type.
+    trait Place {
+        fn place(&self) -> (usize, usize);
+    }
+    impl Place for String {
+        fn place(&self) -> (usize, usize) {
+            (self.as_ptr() as usize, self.len())
+        }
+    }
+    impl Place for WipedText {
+        fn place(&self) -> (usize, usize) {
+            let shown = self.expose_str();
+            (shown.as_ptr() as usize, shown.len())
+        }
+    }
+
+    let original = format!("backends:\n  svc:\n    http_url: \"{SPLICE_URL}\"\n");
+    probe_reset();
+    let out = super::edit_text(&original, |config| {
+        config
+            .backends
+            .get_mut("svc")
+            .ok_or("no svc")?
+            .env
+            .insert("TOKEN".into(), "zz3bmarkerzz".into());
+        Ok(())
+    })
+    .expect("edited in place");
+    assert_eq!(
+        std::any::type_name_of_val(&out),
+        std::any::type_name::<WipedText>(),
+        "the text comes back as an owner, not a copy"
+    );
+    let (addr, len) = out.place();
+    assert!(
+        probe_allocations().iter().any(|(taken, _)| *taken == addr),
+        "the returned owner holds an allocation an owner took during the call"
+    );
+    drop(out);
+    let wipe = probe_wipe_at(addr).expect("dropping the text wipes its own allocation");
+    assert_eq!(wipe.bytes.len(), len);
+    assert!(wipe.bytes.iter().all(|b| *b == 0));
+}

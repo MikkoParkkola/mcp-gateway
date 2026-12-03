@@ -757,3 +757,30 @@ async fn k8_missing_backend_does_not_echo_name() {
     assert_eq!(field, id("backends.owner"));
     assert!(!reason.contains(CANARY), "{reason}");
 }
+
+/// D5b PR 3b, R13: `read` hands the file text back in the reader's own
+/// owner, by move: the first allocation an owner took during the call.
+#[test]
+fn r13_read_hands_back_the_readers_own_owner() {
+    use crate::wiped_bytes::{WipedText, probe_allocations, probe_reset};
+    trait At {
+        fn at(&self) -> usize;
+    }
+    impl At for String {
+        fn at(&self) -> usize {
+            self.as_ptr() as usize
+        }
+    }
+    impl At for WipedText {
+        fn at(&self) -> usize {
+            self.expose_str().as_ptr() as usize
+        }
+    }
+    let (_dir, _path, ctx) = gateway("server:\n  port: 1\n");
+    probe_reset();
+    let (_, text) = super::read(&ctx).expect("read");
+    let name = std::any::type_name_of_val(&text);
+    assert_eq!(name, std::any::type_name::<WipedText>(), "an owner");
+    let first = probe_allocations().first().map(|(addr, _)| *addr);
+    assert_eq!(first, Some(text.at()), "the reader's own allocation");
+}

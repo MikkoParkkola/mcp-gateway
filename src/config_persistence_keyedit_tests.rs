@@ -634,3 +634,134 @@ fn the_meaning_check_alone_refuses_an_alias_expansion() {
         "x-a: 4\nlimit: 5\n"
     ));
 }
+
+/// The template's text, its filled form and its hunks' new lines are wiping
+/// owners: each is zeroed at its own address when it drops (D5b PR 3b,
+/// W8 b-2, b-5, b-6, b-7).
+mod owners {
+    use super::*;
+    use crate::wiped_bytes::{WipedText, probe_any_holds, probe_reset, probe_wipe_at};
+
+    /// Where a text's bytes live and how many there are, in whichever form
+    /// the writer hands it back: the rows follow one allocation across the
+    /// change of type.
+    trait Spot {
+        fn spot(&self) -> (usize, usize);
+    }
+
+    impl Spot for [u8] {
+        fn spot(&self) -> (usize, usize) {
+            (self.as_ptr() as usize, self.len())
+        }
+    }
+
+    impl Spot for Vec<u8> {
+        fn spot(&self) -> (usize, usize) {
+            self.as_slice().spot()
+        }
+    }
+
+    impl Spot for String {
+        fn spot(&self) -> (usize, usize) {
+            self.as_bytes().spot()
+        }
+    }
+
+    impl Spot for WipedText {
+        fn spot(&self) -> (usize, usize) {
+            self.expose_str().as_bytes().spot()
+        }
+    }
+
+    /// A value no wipe record may show, written into each file below.
+    const MARKER: &str = "zz3bmarkerzz";
+
+    /// The wipe at `spot`'s own address covers all its bytes and zeroed them.
+    #[track_caller]
+    fn zeroed_at((addr, len): (usize, usize), what: &str) {
+        let wipe =
+            probe_wipe_at(addr).unwrap_or_else(|| panic!("{what}: no wipe ran at its own address"));
+        assert_eq!(
+            wipe.bytes.len(),
+            len,
+            "{what}: the wipe covers the whole text"
+        );
+        assert!(
+            wipe.bytes.iter().all(|b| *b == 0),
+            "{what}: the bytes are zeroed"
+        );
+    }
+
+    /// A file holding the marker outside any slot, and a slot at `a.t`.
+    fn marked() -> String {
+        format!("server:\n  port: 1\nnote: {MARKER}\na:\n  t: old\n")
+    }
+
+    /// b-5: the template's bytes, and a clone's, wipe on their own drop.
+    #[test]
+    fn b5_a_template_and_its_clone_wipe_their_own_text() {
+        probe_reset();
+        let template = edit_in_place(&marked(), &[set_int("server.port", 2)]).expect("provable");
+        let own = template.bytes().spot();
+        let copy = template.clone();
+        let theirs = copy.bytes().spot();
+        drop(copy);
+        zeroed_at(theirs, "the clone");
+        drop(template);
+        zeroed_at(own, "the template");
+        assert!(
+            !probe_any_holds(MARKER.as_bytes()),
+            "no wipe shows the marker"
+        );
+    }
+
+    /// b-2: the filled text is one owner, wiped at its own address on drop.
+    #[test]
+    fn b2_the_filled_text_wipes_on_drop() {
+        probe_reset();
+        let template = edit_in_place(&marked(), &[secret("a.t")]).expect("provable");
+        let refs = BTreeMap::from([(slot("a.t"), "keychain:for-a".to_owned())]);
+        let filled = template.clone().fill(&refs).expect("filled");
+        let at = filled.spot();
+        drop(filled);
+        zeroed_at(at, "the filled text");
+        assert!(
+            !probe_any_holds(MARKER.as_bytes()),
+            "no wipe shows the marker"
+        );
+    }
+
+    /// b-6: behind a byte order mark, the edited bytes are the template's own
+    /// owner, wiped on drop, and no wipe shows the marker.
+    #[test]
+    fn b6_a_marked_file_leaves_no_plain_copy_of_its_edit() {
+        probe_reset();
+        let original = format!("\u{feff}{}", marked());
+        let template = edit_in_place(&original, &[set_int("server.port", 2)]).expect("provable");
+        let own = template.bytes().spot();
+        drop(template);
+        zeroed_at(own, "the marked template");
+        assert!(
+            !probe_any_holds(MARKER.as_bytes()),
+            "no wipe shows the marker"
+        );
+    }
+
+    /// b-7: a hunk's new line is an owner, wiped when the template drops.
+    #[test]
+    fn b7_a_hunks_new_line_wipes_with_its_template() {
+        probe_reset();
+        let original = format!("server:\n  port: 1\na:\n  t: {MARKER}\n");
+        let template =
+            edit_in_place(&original, &[set_str("a.t", "zz3bnewvaluezz")]).expect("provable");
+        let line = template
+            .hunks()
+            .iter()
+            .flat_map(|hunk| &hunk.new)
+            .next()
+            .expect("the edit wrote a new line");
+        let at = line.text.spot();
+        drop(template);
+        zeroed_at(at, "the hunk's new line");
+    }
+}

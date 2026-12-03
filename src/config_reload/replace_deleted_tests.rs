@@ -318,3 +318,26 @@ async fn a_recovered_config_deleted_while_entries_are_created_discards_them() {
     );
     assert_nothing_left(&path);
 }
+
+/// D5b PR 3b, W8 b-3: the validation check fills the template into a wiping
+/// owner on the calling thread, then moves that owner into its blocking task.
+/// The task drops it on another thread, so this row sees the fill, and the
+/// builder scan's enrolment of `validate_template` refuses a plain copy.
+#[tokio::test]
+async fn b3_the_validation_fill_is_built_in_an_owner() {
+    use super::super::reload_context::replace::StatusChange;
+    use crate::wiped_bytes::{probe_allocations, probe_reset};
+    let (_dir, path, ctx) = setup();
+    let template = super::with_slot();
+    probe_reset();
+    ctx.validate_template(&path, &template, None, StatusChange::Refuse)
+        .await
+        .expect("the slotted config passes the check");
+    let filled_at_least = super::super::replace_test_support::NEXT.len();
+    assert!(
+        probe_allocations()
+            .iter()
+            .any(|(_, capacity)| *capacity >= filled_at_least),
+        "an owner took an allocation for the filled text on this thread"
+    );
+}
