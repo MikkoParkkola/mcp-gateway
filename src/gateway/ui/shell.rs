@@ -334,7 +334,10 @@ fn visit<'a>(
     stack.push(name);
     for dep in &deps[name] {
         let Some((&dep, _)) = deps.get_key_value(dep.as_str()) else {
-            return Err(BuildError::new("unknown-reference", format!("{name} -> {dep}")));
+            return Err(BuildError::new(
+                "unknown-reference",
+                format!("{name} -> {dep}"),
+            ));
         };
         visit(dep, deps, order, stack)?;
     }
