@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Deleting one unused entry: re-checked under the vault lock, one store at a time, no line before the delete.
+//! Deleting one unused entry: re-checked under the vault lock, one store at a time, the deleting mark written before the store is asked to remove it.
 
 use super::Deleted;
 use super::tests::{index_bytes, list, quiet, rig, saved, secret_path, soon, sources};
