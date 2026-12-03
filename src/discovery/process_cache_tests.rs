@@ -398,7 +398,7 @@ async fn at_most_one_attempt_runs_at_a_time() {
         tokio::spawn(async move { names(&cache).await })
     };
     let t0 = reader(&cache);
-    // limit-under-test (paused-clock): t0's read starts the attempt with the clock still
+    // limit-under-test (paused-clock): t0's read starts the attempt with the clock still paused
     tokio::time::timeout(TDuration::from_millis(1), proc.started.notified())
         .await
         .expect("t0 started the attempt");
