@@ -50,6 +50,21 @@ impl SecretStore for FilesStore {
             .map_err(|e| failed("cannot create the secrets directory", &e))?;
         // An existing directory is reused only if it is owner-only: unix
         // forces 0700 above, Windows judges the DACL here.
+        // Unix also needs it to be this account's own: 0700 on another
+        // account's directory keeps nothing from that account.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let meta = std::fs::symlink_metadata(&self.dir)
+                .map_err(|e| failed("cannot inspect the secrets directory", &e))?;
+            super::inflight::judge_owner_only(
+                meta.mode(),
+                meta.uid(),
+                super::inflight::expected_owner(),
+                "the secrets directory",
+            )
+            .map_err(StoreError::Failed)?;
+        }
         #[cfg(windows)]
         {
             let handle = crate::private_fs::open_dir(&self.dir)

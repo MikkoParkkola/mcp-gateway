@@ -60,7 +60,7 @@ pub(super) fn take(index: &Index, name: &str) -> Result<InFlight, NotTaken> {
 /// is already owner-only: tightening it would trust whoever loosened it.
 #[cfg(unix)]
 fn owner_only_dir(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -71,10 +71,44 @@ fn owner_only_dir(dir: &Path) -> Result<(), String> {
     if !meta.is_dir() {
         return Err("the in-flight lock directory is not a directory".to_owned());
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Err("the in-flight lock directory is not owner-only".to_owned());
+    judge_owner_only(
+        meta.mode(),
+        meta.uid(),
+        expected_owner(),
+        "the in-flight lock directory",
+    )
+}
+
+/// Whether a directory with `mode`, owned by `uid`, may hold `euid`'s private
+/// files: no group or other access, and owned by `euid` itself. Root is no
+/// exception: another account's directory stays that account's to change.
+#[cfg(unix)]
+pub(super) fn judge_owner_only(mode: u32, uid: u32, euid: u32, what: &str) -> Result<(), String> {
+    if mode & 0o077 != 0 {
+        return Err(format!("{what} is not owner-only"));
+    }
+    if uid != euid {
+        return Err(format!("{what} belongs to another account"));
     }
     Ok(())
+}
+
+/// The account a private directory must belong to: this process's effective
+/// user, or the one a test names.
+#[cfg(unix)]
+pub(super) fn expected_owner() -> u32 {
+    #[cfg(test)]
+    if let Some(uid) = TEST_OWNER.with(std::cell::Cell::get) {
+        return uid;
+    }
+    rustix::process::geteuid().as_raw()
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// A test's stand-in for the expected owner, so a row can show another
+    /// account's directory refused without making one as root.
+    pub(super) static TEST_OWNER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// Windows: made private from the start; an existing one has its access list

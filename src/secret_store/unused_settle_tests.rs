@@ -225,11 +225,79 @@ fn l13b_a_retry_whose_probe_retired_the_entry_is_already_gone() {
     // The probe's read sees it gone; any read after that times out.
     rig.store
         .script_exists(vec![Ok(false), Err(StoreError::TimedOut)]);
+    let reads = || {
+        rig.store
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("exists "))
+            .count()
+    };
+    let before = reads();
     let got = delete_now(&rig.vault, &rig.store, &rig.name, &rig.sources);
     assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
+    // One read only, the probe's: a second one could time out unseen.
+    assert_eq!(reads() - before, 1, "{ROW}: {:?}", rig.store.calls());
     assert!(
         removed_after_mark(rig.dir.path(), &rig.name),
         "{ROW}: the probe recorded no removal:\n{}",
         index_text(rig.dir.path())
+    );
+}
+
+/// A private directory must be owner-only and this account's own; root gets
+/// no pass for another account's directory.
+#[cfg(unix)]
+#[test]
+fn a_private_directory_must_be_owner_only_and_owned_by_this_account() {
+    use crate::secret_store::inflight::judge_owner_only;
+    let cases = [
+        ((0o700, 501, 501), true),
+        ((0o750, 501, 501), false),
+        ((0o700, 502, 501), false),
+        ((0o700, 501, 0), false),
+    ];
+    for ((mode, uid, euid), allowed) in cases {
+        let got = judge_owner_only(mode, uid, euid, "the directory");
+        assert_eq!(
+            got.is_ok(),
+            allowed,
+            "mode {mode:o} uid {uid} euid {euid}: {got:?}"
+        );
+    }
+}
+
+/// Runs `body` as if this process were another account, so a directory this
+/// test made reads as someone else's.
+#[cfg(unix)]
+fn as_another_account<R>(body: impl FnOnce() -> R) -> R {
+    use crate::secret_store::inflight::TEST_OWNER;
+    let other = rustix::process::geteuid().as_raw().wrapping_add(1);
+    TEST_OWNER.with(|owner| owner.set(Some(other)));
+    let got = body();
+    TEST_OWNER.with(|owner| owner.set(None));
+    got
+}
+
+#[cfg(unix)]
+#[test]
+fn a_delete_refuses_a_lock_directory_of_another_account() {
+    let rig = fault_rig();
+    let got = as_another_account(|| rig.delete());
+    assert!(
+        matches!(&got, Err(DeleteRefused::Failed(why)) if why.contains("belongs to another account")),
+        "{got:?}"
+    );
+    assert!(!rig.store.saw("delete "), "{:?}", rig.store.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_files_store_refuses_a_secrets_directory_of_another_account() {
+    let (dir, _vault) = bare_dir();
+    let store = crate::secret_store::FilesStore::new(dir.path());
+    let got = as_another_account(|| store.probe());
+    assert!(
+        matches!(&got, Err(StoreError::Failed(why)) if why.contains("belongs to another account")),
+        "{got:?}"
     );
 }
