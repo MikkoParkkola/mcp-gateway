@@ -549,3 +549,16 @@ fn a_broken_asset_index_is_refused() {
         assert_eq!(refused.kind, "asset-index", "{what}: {}", refused.message);
     }
 }
+
+/// NAME.10: the time this process takes to force the served set the first time (the blob split, every hash, every
+/// rewrite), printed as `NAME10-US <micros>`. A measurement, not a bound: run it by name in fresh processes, since a
+/// second force in one process returns the cached set.
+#[test]
+#[ignore = "a startup-cost measurement, run by name in fresh processes"]
+fn name10_the_first_force_of_the_served_set() {
+    let started = std::time::Instant::now();
+    let set = std::sync::LazyLock::force(&BUILT);
+    let took = started.elapsed();
+    assert!(!set.assets.is_empty(), "the served set holds assets");
+    println!("NAME10-US {}", took.as_micros());
+}
