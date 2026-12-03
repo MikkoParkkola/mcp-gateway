@@ -493,8 +493,8 @@ fn delete_refuses_named() {
 
 #[cfg(tp4)]
 #[test]
-fn delete_failure_writes_no_line() {
-    const ROW: &str = "delete_failure_writes_no_line";
+fn delete_failure_ends_its_mark_and_writes_no_removal() {
+    const ROW: &str = "delete_failure_ends_its_mark_and_writes_no_removal";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_delete(StoreError::Failed("injected delete failure".to_owned()));
     let got = delete_now(&vault, &store, &name, &sources);
