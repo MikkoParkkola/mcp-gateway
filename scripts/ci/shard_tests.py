@@ -938,6 +938,7 @@ def built_parts_rows() -> None:
                     'echo "test m$k::a ... ok"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
                     ' child) echo "test m$k::child_process ... test m$k::b ... ok" ;;'
                     ' diag) echo "diagnostic: test m$k::b ... ok" ;;'
+                    ' split) echo "test m$k::b ... stray output from another test"; echo ok ;;'
                     ' unkept) echo "test m$k::b ... ok"; echo "skill bundle at /tmp/.tmpQq1Ww2/skills is in a temp dir'
                     ' no test kept; created by m$k::b" >&2 ;;'
                     ' *) echo "test m$k::b ... ok" ;; esac\n'
@@ -986,6 +987,9 @@ def built_parts_rows() -> None:
             assert leg_run("lib-b", 8, BEHAVE_2="panic")[0] == 0, "a should-panic result was not counted"
             # A result after a child process's unfinished line, on the same line, counts as run.
             assert leg_run("lib-b", 8, BEHAVE_2="child")[0] == 0, "a result after a child's partial line was not counted"
+            # A result whose line another test's raw output split (`test b ... <stray>`, then `ok` alone) counts
+            # as run: libtest wrote it, only the terminal stream interleaved (run 46779430142, lib-b part 2).
+            assert leg_run("lib-b", 8, BEHAVE_2="split")[0] == 0, "a result split by another test's output was lost"
             # A result-shaped phrase inside other output is not a result: b never ran, so the leg fails.
             assert leg_run("lib-b", 8, BEHAVE_2="diag")[0] == 1, "a diagnostic's text counted as a run test"
             assert leg_run("lib-b", 9)[0] == 1, "a leg under its floor passed"
