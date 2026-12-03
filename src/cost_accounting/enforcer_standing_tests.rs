@@ -17,7 +17,7 @@ const KEY: &str = "ci";
 
 fn enforcer(daily: Option<f64>, key_limit: f64) -> BudgetEnforcer {
     let mut config = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         budgets: BudgetLimits {
             daily,
             per_key: [(KEY.to_string(), key_limit)].into(),
@@ -80,7 +80,7 @@ fn s5_the_first_key_refusal_of_the_day_is_recorded_once() {
 
     // A tool's own limit refusing the key's call records nothing either.
     let mut config = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         budgets: BudgetLimits {
             per_tool: [("cheap".to_string(), 1.0)].into(),
             per_key: [(KEY.to_string(), 25.0)].into(),
@@ -107,7 +107,7 @@ fn s5_the_first_key_refusal_of_the_day_is_recorded_once() {
 
     // Nor does it touch a record the key's own limit already made.
     let mut config = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         budgets: BudgetLimits {
             per_tool: [("cheap".to_string(), 1.0)].into(),
             per_key: [(KEY.to_string(), 25.0)].into(),

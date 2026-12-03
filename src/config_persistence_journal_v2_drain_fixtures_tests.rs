@@ -5,7 +5,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Map, Value};
 
@@ -111,8 +111,10 @@ pub(super) fn staged(state: &mut JournalV2) {
 }
 
 pub(super) fn acquire(path: &Path) -> Locked {
-    lock::lock_config_blocking_deferred(path, Instant::now() + Duration::from_secs(2), |_| {})
-        .expect("fixture raw lock")
+    // Waits for the lock's release: a caller after a crash cut may still find a detached repair
+    // holding it, and the blocking acquire waits for that release. The deadline only bounds a hang.
+    lock::lock_config_blocking_deferred(path, Instant::now() + crate::test_wait::HANG_BOUND, |_| {})
+        .expect("fixture raw lock: hung, another task still held the lock at the hang bound")
 }
 
 pub(super) fn reopen(locked: Locked) -> DrainSession {

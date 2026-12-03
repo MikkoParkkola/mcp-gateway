@@ -253,6 +253,8 @@ async fn append_delivery_attempt(
     let mut who = AuditWho::from_actor_id(correlation.caller);
     who.credential_kind = Some(credential.kind);
     who.principal = credential.principal;
+    who.previous_secret =
+        crate::security::audit::shows_previous_secret(credential.kind, credential.previous_secret);
     if let Some(grant) = correlation.subject {
         who.authority = Some(grant.authority().to_owned());
         who.subject = Some(grant.subject().to_owned());

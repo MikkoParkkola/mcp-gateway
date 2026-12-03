@@ -24,7 +24,7 @@ fn an_entry_reads_back_and_a_missing_one_is_missing() {
     // below cannot meet a credential Credential Manager still answers for.
     WindowsKeychain::new().delete(&name).expect("delete");
     let read = read.expect("read");
-    assert_eq!(read.as_bytes(), SENTINEL);
+    assert_eq!(read.expose_bytes(), SENTINEL);
     assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));
     assert_eq!(
         WindowsKeychain::new().read(&name).expect_err("deleted"),
@@ -69,7 +69,7 @@ fn the_writer_round_trips_refuses_a_taken_name_and_wipes_on_exists() {
         vec![true]
     );
     assert_eq!(store.create(&name, b"other"), Err(StoreError::Exists));
-    assert_eq!(store.read(&name).expect("kept").as_bytes(), b" a\n");
+    assert_eq!(store.read(&name).expect("kept").expose_bytes(), b" a\n");
     store.delete(&name).expect("delete");
     assert_eq!(store.exists(&name), Ok(false));
     assert_eq!(store.delete(&name), Ok(()), "already gone is gone");

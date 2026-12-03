@@ -267,21 +267,21 @@ async fn meta_mcp_dispatch(
                 Ok(credential) => credential,
                 Err(why) => break 'events JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
             };
-            let caller = crate::events::Caller {
-                principal: events::principal(
-                    events_owner,
-                    state.live_config.generation().auth().enabled,
-                ),
-                identity: verified_identity.clone(),
-                read_key: read_key.clone(),
+            let auth_on = state.live_config.generation().auth().enabled;
+            let principal = events::principal(events_owner, auth_on);
+            let visible = hub
+                .scope_backends()
+                .into_iter()
+                .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
+                .collect();
+            let caller = events::caller(
+                client.as_ref(),
+                principal,
+                verified_identity.clone(),
+                read_key.clone(),
                 credential,
-                visible_backends: hub
-                    .scope_backends()
-                    .into_iter()
-                    .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
-                    .collect(),
-                admin: crate::gateway::auth::is_gateway_admin(client.as_ref()),
-            };
+                visible,
+            );
             events::answer(&hub, id, method, params, &caller).await
         }
         // 2026-07-28 MUST. Deliberately ahead of `initialize`: discovery is what
@@ -412,6 +412,12 @@ async fn meta_mcp_dispatch(
                     response
                 }
                 Some(Err(response)) => {
+                    if let Some(withheld) =
+                        super::judged_answer::commit_before_early_answer(&answer_id, session_id)
+                            .await
+                    {
+                        return withheld;
+                    }
                     // Refused before dispatch: recorded here, as the tail is skipped.
                     let correlation = crate::security::response_policy::ResponseCorrelation {
                         session_id,
@@ -441,6 +447,12 @@ async fn meta_mcp_dispatch(
                     .await;
                 }
                 None => {
+                    if let Some(withheld) =
+                        super::judged_answer::commit_before_early_answer(&answer_id, session_id)
+                            .await
+                    {
+                        return withheld;
+                    }
                     // Not counted against the client: the cancel was its
                     // own choice. The admission lease settles on drop as
                     // dispatched, so a retry never re-runs the call.
@@ -650,7 +662,26 @@ async fn meta_mcp_dispatch(
     let router = state.firewall.as_deref();
     #[cfg(not(feature = "firewall"))]
     let router = None;
-    let response = (state.meta_mcp).finalize_routed(response, &delivery, router);
+    let mut response = (state.meta_mcp).finalize_routed(response, &delivery, router);
+    // D2.3: this request's invocation records are written now, with the
+    // verdict of the scan just made, before the answer is judged or stored;
+    // a failed write under fail-closed withholds the answer (D1-f).
+    #[cfg(test)]
+    state.meta_mcp.audit_jobs.before_commit_for_test().await;
+    if let Err(error) =
+        crate::gateway::meta_mcp::invoke::audit_owner::commit(execution.as_ref()).await
+    {
+        let trace = response.invocation_trace.take();
+        response = match response.id.take() {
+            Some(id) => {
+                crate::gateway::meta_mcp::response_security::error_response_preserving_status(
+                    id, &error,
+                )
+            }
+            None => JsonRpcResponse::error(None, error.to_rpc_code(), error.to_string()),
+        };
+        response.invocation_trace = trace;
+    }
     // Kept for the stored delivery (cloned only when an execution stores it).
     let finalized = execution.as_ref().map(|_| response.clone());
     // MIN.2: judged on the finalized answer; the verdict rides its delivery

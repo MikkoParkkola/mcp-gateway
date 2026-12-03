@@ -30,6 +30,7 @@ pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;
 pub mod config_write;
+pub(crate) mod confirm;
 #[cfg(feature = "webui")]
 mod dashboard_link;
 #[cfg(feature = "discovery")]
@@ -771,6 +772,34 @@ mod admin_credential_tests {
                 .is_enabled(config.auth.enabled),
             "auth is on in the starter config, so the audit log must be too"
         );
+    }
+
+    /// AUTO.5's risk line: a generated config switches no presence-driven feature on. Fails the day `init` starts
+    /// writing one of their configuration keys.
+    #[test]
+    fn generated_configs_switch_nothing_on() {
+        for profile in [InitProfile::Local, InitProfile::Minimal] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("gateway.yaml");
+            let code = super::run_init_command(&path, false, profile);
+            assert_eq!(code, std::process::ExitCode::SUCCESS, "{profile}: init");
+            let config =
+                mcp_gateway::config::Config::load(Some(&path)).expect("init's config loads");
+            assert!(
+                !config.control_plane.export.is_enabled(),
+                "{profile}: export is on"
+            );
+            assert!(!config.events.is_enabled(), "{profile}: events are on");
+            assert!(
+                !config.playbooks.is_enabled(),
+                "{profile}: playbooks are on"
+            );
+            #[cfg(feature = "cost-governance")]
+            assert!(
+                !config.cost_governance.is_enabled(),
+                "{profile}: cost governance is on"
+            );
+        }
     }
 }
 

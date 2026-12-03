@@ -164,9 +164,9 @@ capabilities:
     - ./capabilities
 
 # --- Cost Governance (RFC-0075) ---
+# Uncommenting this block turns cost governance on: budgets or tool_costs present is the switch.
 
 # cost_governance:
-#   enabled: false                  # Enable cost tracking and budget enforcement
 #   default_cost: 0.0              # Default cost per tool invocation
 #   budgets:
 #     daily: 10.0                  # Daily budget limit (null = unlimited)
@@ -301,7 +301,6 @@ backends:
   #   url: "https://mcp.googleapis.com/mcp"
   #   description: "Google services"
   #   oauth:
-  #     enabled: true
   #     scopes:
   #       - "https://www.googleapis.com/auth/gmail.readonly"
   #     client_id: "env:GOOGLE_CLIENT_ID"

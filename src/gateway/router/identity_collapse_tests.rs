@@ -34,6 +34,8 @@ const ISS: &str = "https://idp-c.example";
 const AUD: &str = "gateway";
 const STORED_NAMELESS: &str = "mcpgw_identity_collapse_nameless";
 const STORED_NAMED: &str = "mcpgw_identity_collapse_named";
+/// A named stored token the refusal rows read after its TTL has run out.
+const STORED_LAPSING: &str = "mcpgw_identity_collapse_lapsing";
 
 struct Idp {
     key: Arc<GatewayKeyPair>,
@@ -135,7 +137,11 @@ async fn gateway(idp: &Idp) -> (Arc<AppState>, crate::gateway::router::tests::Fi
         ..KeyServerConfig::default()
     };
     let store = Arc::new(InMemoryTokenStore::for_config(&config));
-    for token in [stored(STORED_NAMELESS, ""), stored(STORED_NAMED, "alice")] {
+    for token in [
+        stored(STORED_NAMELESS, ""),
+        stored(STORED_NAMED, "alice"),
+        stored(STORED_LAPSING, "bob"),
+    ] {
         activate_for_test(store.as_ref(), config.token_ttl_secs, token);
     }
     let key_server = KeyServer {
@@ -162,6 +168,15 @@ async fn gateway(idp: &Idp) -> (Arc<AppState>, crate::gateway::router::tests::Fi
 
 /// POST an `initialize` to `/mcp` with `bearer`; the status and body.
 async fn initialize(state: &Arc<AppState>, bearer: Option<&str>) -> (StatusCode, Value) {
+    let (status, _, body) = initialize_answer(state, bearer).await;
+    (status, body)
+}
+
+/// [`initialize`], with the answer's `WWW-Authenticate` value.
+async fn initialize_answer(
+    state: &Arc<AppState>,
+    bearer: Option<&str>,
+) -> (StatusCode, Option<String>, Value) {
     let mut builder = axum::http::Request::builder()
         .method("POST")
         .uri("/mcp")
@@ -181,9 +196,15 @@ async fn initialize(state: &Arc<AppState>, bearer: Option<&str>) -> (StatusCode,
         .await
         .unwrap();
     let status = response.status();
+    let challenge = response
+        .headers()
+        .get("www-authenticate")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     (
         status,
+        challenge,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
 }
@@ -215,12 +236,15 @@ async fn a_recognised_credential_that_names_nobody_is_refused_on_a_public_path()
     }
 }
 
-/// R10 controls: a named stored token and a named bearer are served; garbage,
-/// and JWT-shaped empty-sub tokens this gateway cannot vouch for (corrupted
-/// signature, unknown issuer, expired), keep today's public fall-through.
-/// Pins "not ours" so the refusal never widens to input it did not verify.
+/// R10 controls, reversed for unverifiable input: a named stored token, a
+/// named bearer and no credential at all are served; garbage and JWT-shaped
+/// empty-sub tokens this gateway cannot vouch for (corrupted signature,
+/// unknown issuer, expired) are now refused as a protected path refuses
+/// them. The anonymous fall-through is for a request that presents nothing:
+/// one that presents a credential which does not validate is told so, rather
+/// than served as the public caller with no sign its credential failed.
 #[tokio::test]
-async fn unverifiable_input_on_a_public_path_keeps_the_public_fall_through() {
+async fn on_a_public_path_only_a_verified_credential_or_none_is_served() {
     let idp = Idp::start().await;
     let (state, _store) = gateway(&idp).await;
     let named = idp.token(
@@ -235,17 +259,57 @@ async fn unverifiable_input_on_a_public_path_keeps_the_public_fall_through() {
         ("named stored token", Some(STORED_NAMED)),
         ("named bearer", Some(named.as_str())),
         ("no credential", None),
-        ("garbage", Some("not-a-token")),
-        ("forged empty-sub JWT", Some(forged.as_str())),
-        (
-            "unknown-issuer empty-sub JWT",
-            Some(unknown_issuer.as_str()),
-        ),
-        ("expired empty-sub JWT", Some(expired.as_str())),
     ] {
         let (status, body) = initialize(&state, bearer).await;
         assert_eq!(status, StatusCode::OK, "{case}: {body}");
     }
+    for (case, bearer) in [
+        ("garbage", "not-a-token"),
+        ("forged empty-sub JWT", forged.as_str()),
+        ("unknown-issuer empty-sub JWT", unknown_issuer.as_str()),
+        ("expired empty-sub JWT", expired.as_str()),
+    ] {
+        assert_refused_as_invalid(&state, case, bearer).await;
+    }
+}
+
+/// `bearer` on public `/mcp` gets the protected path's answer to a credential
+/// that does not validate: 401, `WWW-Authenticate: Bearer`, -32000 "Invalid
+/// token" (`invalid_token`, built by `bearer_unauthorized_response`).
+async fn assert_refused_as_invalid(state: &Arc<AppState>, case: &str, bearer: &str) {
+    let (status, challenge, body) = initialize_answer(state, Some(bearer)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {body}");
+    assert_eq!(challenge.as_deref(), Some("Bearer"), "{case}: {body}");
+    assert_eq!(body["error"]["code"], json!(-32000), "{case}: {body}");
+    assert_eq!(body["error"]["message"], "Invalid token", "{case}: {body}");
+}
+
+/// R3 and R4 on public `/mcp` with a key server: an empty bearer, a stored
+/// temporary token read after its TTL, and a named JWT from the trusted
+/// issuer that has expired are each refused. The two last ones validated
+/// once; a lapsed credential is not the public caller.
+#[tokio::test]
+async fn a_credential_that_does_not_validate_is_refused_on_public_mcp() {
+    let idp = Idp::start().await;
+    let (state, _store) = gateway(&idp).await;
+    let now = crate::clock::unix_secs().expect("clock");
+    let expired_named = idp.token(
+        "bob",
+        &json!({"email": "bob@corp.invalid", "email_verified": true,
+                "exp": i64::try_from(now).expect("fits") - 600}),
+    );
+    assert_refused_as_invalid(&state, "empty bearer", "").await;
+    assert_refused_as_invalid(&state, "expired named JWT", expired_named.as_str()).await;
+    let ttl = state
+        .key_server
+        .as_ref()
+        .expect("premise: the fixture has a key server")
+        .config
+        .token_ttl_secs;
+    let (status, body) = initialize(&state, Some(STORED_LAPSING)).await;
+    assert_eq!(status, StatusCode::OK, "premise: the token is live: {body}");
+    let _lapsed = crate::clock::test_clock::at_secs(now + ttl + 60);
+    assert_refused_as_invalid(&state, "stored token past its TTL", STORED_LAPSING).await;
 }
 
 /// A key server holding `tokens`: (bearer, subject, email) triples, all from

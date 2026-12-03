@@ -19,9 +19,7 @@
 use std::collections::BTreeMap;
 
 use super::packaged::crate_root;
-use super::scan::{Place, Sink, walk};
-
-const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
+use super::scan::{Place, ROOTS, Sink, segment_names, walk};
 
 /// What `expr` is, if it builds the decision object or reaches its builder.
 fn kind_of(expr: &syn::Expr) -> Option<&'static str> {
@@ -32,12 +30,7 @@ fn kind_of(expr: &syn::Expr) -> Option<&'static str> {
             let syn::Expr::Path(path) = &*call.func else {
                 return None;
             };
-            let names: Vec<String> = path
-                .path
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect();
+            let names = segment_names(path);
             match names.as_slice() {
                 [.., owner, name] if owner == "Noted" && name == "decision" => {
                     Some("noted.decision")
@@ -120,8 +113,8 @@ fn a_call_decision_has_exactly_its_known_builders() {
         // DispatchNotes::decided's callers: the meta call and the direct call.
         (
             site(
-                "src/gateway/meta_mcp/invoke/audit.rs",
-                "audit_invocation",
+                "src/gateway/meta_mcp/invoke/audit_record.rs",
+                "prepare_record",
                 "notes.decided",
             ),
             1,

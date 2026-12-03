@@ -15,7 +15,7 @@ impl MetaMcp {
     /// `dear` gets the gateway's `_cost_suggestion` naming the category.
     pub(crate) fn suggest_cheaper_for_test(&mut self, category: &str, dear: &str, cheap: &str) {
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             ..Default::default()
         };
         cfg.tool_costs.insert(dear.to_string(), 1.0);

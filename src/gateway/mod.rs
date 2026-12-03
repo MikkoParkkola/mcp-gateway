@@ -79,6 +79,7 @@ pub(crate) mod syn_scan_support;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) mod egress_fixture;
 mod openwebui_adapter;
+pub(crate) use openwebui_adapter::AssertionChecked;
 pub(crate) mod outbound;
 pub mod proxy;
 #[cfg(tp4)]
@@ -103,6 +104,7 @@ mod restart_status;
 #[cfg(test)]
 mod route_check_matrix_tests;
 mod router;
+pub(crate) use router::SessionConfirmed;
 /// The bind-host classifiers `setup export` shares with the router.
 #[cfg(feature = "config-export")]
 pub(crate) use router::{is_wildcard_bind, strip_brackets};

@@ -308,3 +308,115 @@ fn a_backends_own_codes_are_audited_as_the_backends() {
     let gateway = Err(crate::Error::json_rpc(-32001, "not found"));
     assert_eq!(label(&gateway), Some(("denied", Some(-32001))));
 }
+
+/// W1 (ROTATE.2), a guard row: a `who` written before the old-secret flag
+/// existed reads back and writes out byte for byte, so old records keep
+/// their bytes and hashes. It passes before the route lands; its red is the
+/// mutant M8 (the flag written when false).
+#[test]
+fn w1_a_who_without_the_flag_keeps_its_bytes() {
+    let old = r#"{"credential_kind":"api_key","principal":"0a1b2c3d4e5f","account":"ops"}"#;
+    let read = super::AuditWho::from_persisted(old.as_bytes()).expect("an old who reads");
+    assert!(!read.previous_secret, "an old who read as flagged");
+    assert_eq!(serde_json::to_string(&read).expect("a who"), old);
+}
+
+/// W2 (ROTATE.2), a guard row: the flag is left out when false and written
+/// when true, and the strict reader takes both. Its red is the mutants M8
+/// (the flag written when false) and "the reader drops `previous_secret`".
+#[test]
+fn w2_the_flag_is_written_only_when_set() {
+    let mut who = super::AuditWho::gateway();
+    let plain = serde_json::to_value(&who).expect("a who");
+    assert!(plain.get("previous_secret").is_none(), "{plain}");
+    who.previous_secret = true;
+    let flagged = serde_json::to_value(&who).expect("a who");
+    assert_eq!(flagged["previous_secret"], true, "{flagged}");
+    for written in [plain, flagged] {
+        let bytes = serde_json::to_vec(&written).expect("bytes");
+        let read = super::AuditWho::from_persisted(&bytes).expect("the reader takes it");
+        assert_eq!(serde_json::to_value(&read).expect("a who"), written);
+    }
+}
+
+/// W3k (ROTATE.2, the flag-route delta): only an API key has a previous
+/// secret, so the request's match flag reaches its `who` for the API-key
+/// kind alone. A pin: it passes on the mechanical commit; its red is the
+/// mutant "`from_parts` sets the field for any kind".
+#[test]
+fn w3k_only_an_api_key_who_carries_the_flag() {
+    use super::CredentialKind;
+    let who = |kind, matched| {
+        super::AuditWho::from_parts(
+            kind,
+            crate::gateway::record_principal::RecordPrincipal::none(),
+            Some("ops"),
+            None,
+            matched,
+        )
+    };
+    assert!(
+        who(CredentialKind::ApiKey, true).previous_secret,
+        "control: an API key's own match is kept"
+    );
+    assert!(!who(CredentialKind::ApiKey, false).previous_secret);
+    for kind in [
+        CredentialKind::StaticBearer,
+        CredentialKind::LocalTransport,
+        CredentialKind::None,
+        CredentialKind::DashboardSession,
+        CredentialKind::KeyServerToken,
+        CredentialKind::OidcBearer,
+    ] {
+        // Every kind but the API key: a new kind fails to compile at this
+        // match until it is named, the prompt to add it to the list above.
+        match kind {
+            CredentialKind::ApiKey => unreachable!("the API key is the control above"),
+            CredentialKind::None
+            | CredentialKind::LocalTransport
+            | CredentialKind::StaticBearer
+            | CredentialKind::DashboardSession
+            | CredentialKind::KeyServerToken
+            | CredentialKind::OidcBearer => {}
+        }
+        assert!(
+            !who(kind, true).previous_secret,
+            "{kind:?} carried the old-secret flag"
+        );
+    }
+}
+
+/// One meaning of a blocked call: only a rule's refusal (`denied`) is
+/// blocked, for the outcome and for its record word alike; an invalid call,
+/// an error and a tool error are not.
+#[test]
+fn only_a_denial_is_blocked_by_outcome_and_by_word() {
+    let every = [
+        AuditOutcome::Ok,
+        AuditOutcome::ToolError,
+        AuditOutcome::Denied(-32001),
+        AuditOutcome::Invalid(-32602),
+        AuditOutcome::Error(-32603),
+    ];
+    for outcome in every {
+        // A new variant must be placed here before this row compiles.
+        let expected = match outcome {
+            AuditOutcome::Denied(_) => true,
+            AuditOutcome::Ok
+            | AuditOutcome::ToolError
+            | AuditOutcome::Invalid(_)
+            | AuditOutcome::Error(_) => false,
+        };
+        assert_eq!(outcome.is_blocked(), expected, "{outcome:?}");
+        assert_eq!(
+            AuditOutcome::is_blocked_label(outcome.label()),
+            expected,
+            "{outcome:?} as {:?}",
+            outcome.label()
+        );
+    }
+    assert!(
+        !AuditOutcome::is_blocked_label("blocked"),
+        "not a record word"
+    );
+}

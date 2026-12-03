@@ -519,11 +519,19 @@ pub(super) fn scoped_auth_config(admin: bool) -> AuthConfig {
 
 /// The `scoped-key` admin with every backend in its scope (`backends: ["*"]`):
 /// the caller that sees every registered server on the UI routes.
-pub(super) fn full_admin_auth_config() -> AuthConfig {
+pub(crate) fn full_admin_auth_config() -> AuthConfig {
     let mut auth = scoped_auth_config(true);
     auth.api_keys[0].backends = vec!["*".to_string()];
     auth
 }
+
+/// The UI routes mounted only with the `cost-governance` feature: the access
+/// tests leave them out of a build without it.
+#[cfg(feature = "webui")]
+pub(crate) const UI_COST_GATED: &[&str] = &[
+    crate::gateway::routes::UI_COSTS,
+    crate::gateway::routes::UI_COSTS_SETTINGS,
+];
 
 struct RouterNotificationTestTransport {
     request_methods: Mutex<Vec<String>>,
@@ -618,6 +626,7 @@ fn scoped_client(
     allowed_tools: Option<Vec<String>>,
 ) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: name.to_string(),
         rate_limit: 0,

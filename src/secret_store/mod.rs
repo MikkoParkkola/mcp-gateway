@@ -87,6 +87,9 @@ pub(crate) enum StoreError {
     /// The store did not answer within its bound. The abandoned call may
     /// still write, so its entry is never deleted and stays indexed.
     TimedOut,
+    /// The vault lock stayed held past the deadline: the store was never
+    /// called, so nothing was written and a retry may succeed.
+    Busy,
 }
 
 impl StoreError {
@@ -108,6 +111,11 @@ impl StoreError {
             Self::TimedOut => "the secret store did not answer in time; an entry it may \
                 still write is kept and listed as unused"
                 .to_owned(),
+            // A save and an unused-secrets read take the same lock, so no
+            // holder is named.
+            Self::Busy => {
+                "the secret vault was busy until the deadline; nothing was written".to_owned()
+            }
         }
     }
 }

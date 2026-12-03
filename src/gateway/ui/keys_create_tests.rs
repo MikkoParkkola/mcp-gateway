@@ -164,6 +164,7 @@ fn a5_the_intent_names_the_caller_and_the_key() {
     use crate::gateway::record_principal::InternalPrincipal;
     // The fields `auth_clients::dashboard_client` gives a valid session.
     let session = crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         quota_principal: Some(crate::gateway::auth::QuotaPrincipal::dashboard_session()),
         name: "dashboard".into(),
         principal: InternalPrincipal::new("dashboard-session".into()),

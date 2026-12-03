@@ -83,7 +83,7 @@ impl LinuxKeychain {
                 "the Secret Service did not answer on the session bus".into(),
             ));
         }
-        parse_search(&String::from_utf8_lossy(output.stdout.as_bytes())).ok_or_else(|| {
+        parse_search(&String::from_utf8_lossy(output.stdout.expose_bytes())).ok_or_else(|| {
             KeychainError::Unavailable("the Secret Service gave an unreadable answer".into())
         })
     }
@@ -121,7 +121,7 @@ impl LinuxKeychain {
             None,
             self.bound,
         )?;
-        let reply = String::from_utf8_lossy(output.stdout.as_bytes()).into_owned();
+        let reply = String::from_utf8_lossy(output.stdout.expose_bytes()).into_owned();
         match (output.success, reply.trim()) {
             (true, "(<false>,)") => Ok(()),
             (true, "(<true>,)") => Err(KeychainError::Locked),
@@ -292,7 +292,7 @@ fn run(
             let spawned = std::thread::Builder::new()
                 .name("keychain-stdin".into())
                 .spawn(move || {
-                    let _ = pipe.write_all(value.as_bytes());
+                    let _ = pipe.write_all(value.expose_bytes());
                 });
             let Ok(handle) = spawned else {
                 let _ = child.kill();

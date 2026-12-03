@@ -220,6 +220,9 @@ mod test_ports;
 #[cfg(test)]
 pub(crate) mod test_process_alive;
 #[cfg(test)]
+#[allow(dead_code, reason = "parts without a reload row never call it")]
+pub(crate) mod test_reload;
+#[cfg(test)]
 #[allow(dead_code, reason = "parts without a scan never call it")]
 pub(crate) mod test_source_files;
 #[cfg(tp3)]
@@ -279,6 +282,10 @@ mod win_cred;
 #[cfg(all(test, windows))]
 mod win_cred_tests;
 mod wiped_bytes;
+/// Row W13: what a caller can see of the wiping owners.
+#[cfg(tp3)]
+#[cfg(test)]
+mod wiped_bytes_surface_tests;
 /// The one YAML seam (MIK-8425); crate-private.
 pub(crate) mod yaml;
 

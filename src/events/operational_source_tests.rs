@@ -297,7 +297,7 @@ async fn a_spent_budget_becomes_threshold_and_exhaustion_events() {
     let dir = tempfile::tempdir().expect("dir");
     let (hub, _) = hub(dir.path(), Vec::new());
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.per_key.insert("dev".into(), 1.0);
@@ -364,6 +364,7 @@ fn admit(hub: &EventsHub, key: &str, secret: &str, name: &str) {
 /// principal, the key's bare principal in its credential.
 fn key_caller(key: &str, secret: &str, admin: bool) -> super::super::rpc::Caller {
     super::super::rpc::Caller {
+        previous_secret: false,
         principal: Some(principal(secret)),
         credential: super::super::records::Credential {
             kind: crate::security::audit::CredentialKind::ApiKey,

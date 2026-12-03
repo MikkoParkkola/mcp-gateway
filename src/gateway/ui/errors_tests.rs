@@ -280,7 +280,7 @@ async fn shared_write_refusals_follow_the_class() {
 
 /// The 503 survey: file (under src/gateway/ui) and how many 503 tokens it
 /// keeps, each classified READ, STARTED or UNAVAILABLE by the class rule.
-const SURVEY: [(&str, usize); 25] = [
+const SURVEY: [(&str, usize); 26] = [
     ("activity/counts.rs", 1),
     ("activity/key_lookup.rs", 3),
     ("activity/mod.rs", 1),
@@ -297,8 +297,9 @@ const SURVEY: [(&str, usize); 25] = [
     ("events.rs", 1),
     ("gateway_health.rs", 1),
     ("history.rs", 1),
-    ("keys_create.rs", 2),
+    ("keys_create.rs", 1),
     ("keys_revoke.rs", 1),
+    ("keys_write.rs", 1),
     ("mod.rs", 1),
     ("preview.rs", 2),
     ("session.rs", 1),
@@ -378,6 +379,7 @@ fn the_503_sites_match_the_survey() {
     assert_eq!(
         readers,
         vec![
+            ("costs_settings.rs".to_owned(), 1),
             ("settings.rs".to_owned(), 1),
             ("settings_unused.rs".to_owned(), 1)
         ],

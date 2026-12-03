@@ -30,7 +30,7 @@ with findings, a failed `audit verify`) keeps the code it has always had.
 | `4` | not found |
 | `5` | network |
 | `6` | gateway |
-| `7` | declined (reserved) |
+| `7` | declined |
 | `8` | uncertain outcome |
 | `130` | interrupted (reserved) |
 
@@ -43,9 +43,11 @@ What each code tells a script:
 - **4**: the gateway does not have what was asked for.
 - **5**: the gateway could not be reached, or its answer to a read was lost on the way. Retrying is safe.
 - **6**: the gateway answered with an error, or with an answer the CLI cannot use.
+- **7**: the command asked before deleting something and the answer was not yes. Nothing was changed. A command
+  that would ask runs without a terminal only with `--yes`, and otherwise exits 2.
 - **8**: a change was sent, but whether the gateway applied it is unknown. Check the gateway's state before
   sending it again.
-- **7** and **130** are reserved and not used yet.
+- **130** is reserved and not used yet.
 
 ## Where remote commands send their request
 

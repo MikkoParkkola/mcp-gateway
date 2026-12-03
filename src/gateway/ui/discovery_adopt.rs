@@ -268,7 +268,7 @@ fn over_limit(adoption: &Adoption, store: &Store) -> Vec<(&'static str, String)>
     adoption
         .literals
         .iter()
-        .filter(|literal| literal.value.as_bytes().len() > limit)
+        .filter(|literal| literal.value.expose_bytes().len() > limit)
         .map(|literal| ("value_too_large", literal.field()))
         .collect()
 }

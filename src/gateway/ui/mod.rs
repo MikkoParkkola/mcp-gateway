@@ -35,6 +35,8 @@ mod config_history;
 mod content_types_tests;
 pub mod control_plane;
 #[cfg(feature = "cost-governance")]
+mod costs_settings;
+#[cfg(feature = "cost-governance")]
 mod costs_standing;
 mod dashboard;
 pub(in crate::gateway) mod decisions;
@@ -52,6 +54,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_write;
 mod overview;
 mod policies;
 #[cfg(feature = "firewall")]
@@ -201,6 +204,11 @@ pub fn api_router() -> Router<Arc<AppState>> {
 
     #[cfg(feature = "cost-governance")]
     let router = router.route(routes::UI_COSTS, get(costs));
+    #[cfg(feature = "cost-governance")]
+    let router = router.route(
+        routes::UI_COSTS_SETTINGS,
+        get(costs_settings::costs_settings),
+    );
     // Test builds: a guarded handler that answers without admitting its
     // caller fails the test that sent the request.
     #[cfg(test)]

@@ -14,6 +14,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::config_write::CommentLoss;
+use super::confirm::{Consent, confirm};
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
 
@@ -185,11 +186,42 @@ pub async fn run_add_command(
 
 // ── remove ────────────────────────────────────────────────────────────────────
 
-/// Run `mcp-gateway remove`.
-pub fn run_remove_command(name: &str, config: &Path, mode: CommentLoss) -> ExitCode {
+/// Whether `remove` of `name` would succeed on the config as it stands, judged read-only: the question is asked only
+/// then, so a backend that is not there, or a config that cannot be read, fails exactly as before and asks nothing.
+fn remove_would_succeed(name: &str, config: &Path) -> bool {
+    load_existing_or_default(config)
+        .is_ok_and(|mut loaded| remove_backend(&mut loaded, name).is_ok())
+}
+
+/// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
+/// check (another writer) is refused under the lock rather than removed unasked.
+pub fn run_remove_command(
+    name: &str,
+    config: &Path,
+    mode: CommentLoss,
+    consent: Consent,
+) -> ExitCode {
+    let consented = match consent {
+        Consent::Given => true,
+        Consent::Ask if remove_would_succeed(name, config) => {
+            if let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent) {
+                return stop;
+            }
+            true
+        }
+        Consent::Ask => false,
+    };
     let written = super::config_write::write(config, mode, |gateway_config| {
         remove_backend(gateway_config, name)
-            .map_err(|msg| format!("{msg} (in {})", config.display()))
+            .map_err(|msg| format!("{msg} (in {})", config.display()))?;
+        if consented {
+            Ok(())
+        } else {
+            Err(format!(
+                "'{name}' appeared in {} after it was checked (another writer), so it was not removed unasked",
+                config.display()
+            ))
+        }
     });
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
