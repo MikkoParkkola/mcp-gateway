@@ -420,6 +420,7 @@ mod duplicate_names {
     /// A partial reload warns about the files it admitted, and only those: an
     /// unreadable directory's file stays in the file map, but this load did
     /// not admit it, so the one warning names the two readable files alone.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_partial_reload_names_no_file_it_did_not_admit() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -455,6 +456,7 @@ mod duplicate_names {
 
     /// When the served file's own directory cannot be read, the reload serves
     /// the next registered file, and its one warning names that file as served.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_partial_reload_that_loses_the_served_file_names_the_new_one() {
         use std::os::unix::fs::PermissionsExt as _;
