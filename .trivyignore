@@ -9,9 +9,10 @@
 # accepting, with a reason + review date. One CVE id per line:
 #   CVE-2024-12345  # accepted: <reason>; review 2026-07-01
 #
-# Keep this empty. The right fix for a fixable base-image CVE is to bump the
-# base image (FROM debian:bookworm-slim -> newer) or the offending package, not
-# ignore it.
+# Keep this as short as possible: the right fix for a fixable base-image CVE is
+# to bump the base image (FROM debian:bookworm-slim -> newer) or the offending
+# package, not ignore it. An entry is only for a fix that cannot be taken yet,
+# and carries an exp: date so it lapses instead of lingering.
 
 # tar 7.5.21 in the runtime-full image's npm: the node-tar advisory batch of
 # 2026-12-02, fifteen HIGH CVEs, all fixed only in tar 8.x (one also in 7.5.24,

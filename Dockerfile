@@ -157,7 +157,7 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
          test "${got}" = "${want}" || { echo "npm integrity mismatch: ${spec} is ${got}, pinned ${want}" >&2; exit 1; }; \
        done \
     && npm install -g ./npm-12.0.2.tgz \
-    && test "$(npm --version)" = "12.0.2" \
+    && ver="$(npm --version)" && test "${ver}" = "12.0.2" \
     && for pin in ${pins}; do \
          spec="${pin%%:*}"; name="${spec%@*}"; ver="${spec##*@}"; \
          test "${name}" = npm && continue; \
@@ -176,7 +176,7 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
     && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
     && npm install --loglevel=error --no-audit --no-fund ../smoke-1.0.0.tgz \
     && test -f node_modules/smoke/package.json \
-    && test "$(npm --version)" = "12.0.2" \
+    && ver="$(npm --version)" && test "${ver}" = "12.0.2" \
     && npx --version >/dev/null \
     && cd / && rm -rf /tmp/npm-smoke /root/.npm
 
