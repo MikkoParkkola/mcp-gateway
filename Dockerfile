@@ -142,9 +142,10 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" \
 # over it, not installed. After the patch, the build checks four things: npm
 # packs a local package, installs that tarball back, and `npm --version` and
 # `npx --version` run. Registry fetches and launching a package are not
-# checked. tar 8.x (the fix for the node-tar CVEs of 2026-12-02) fails the
-# first, with npm 12.0.2, so tar stays at 7.5.21 and those CVEs are in
-# .trivyignore until npm works with a fixed tar.
+# checked. tar 8.0.0 and 8.1.1 (fixes for the node-tar CVEs of 2026-12-02)
+# fail the first with npm 12.0.2 ("source.once is not a function"), so tar
+# stays at 7.5.21 and those CVEs are in .trivyignore until npm works with a
+# fixed tar.
 RUN cd /tmp && mkdir npm-patch && cd npm-patch \
     && pins="npm@12.0.2:sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw== \
 brace-expansion@5.0.12:sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ== \
