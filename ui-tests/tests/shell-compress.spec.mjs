@@ -9,6 +9,7 @@
 import { request as httpRequest } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './base.mjs';
 import { PAGES, shellReady } from './shell.mjs';
@@ -17,7 +18,16 @@ import { servedSet } from '../asset-names.mjs';
 const PORT = Number(process.env.UI_TESTS_PORT ?? 4173);
 const UI = fileURLToPath(new URL('../../src/gateway/ui/', import.meta.url));
 const CONTRACT = JSON.parse(readFileSync(`${UI}compression.json`, 'utf8'));
-const POLICY = servedSet().csp;
+const BASE_POLICY = readFileSync(`${UI}csp-base.txt`, 'utf8').trimEnd();
+
+/** The policy a served document must carry, worked out from the document alone: the base file, allowing the frame
+ *  it inlines by that text's SHA-256. Independent of the fixture's and the gateway's own policy builders. */
+function policyFor(document) {
+  const frame = /<style id="frame">([\s\S]*?)<\/style>/.exec(document);
+  if (!frame) return null;
+  const hash = createHash('sha256').update(frame[1], 'utf8').digest('base64');
+  return BASE_POLICY.replaceAll('{frame}', `'sha256-${hash}'`);
+}
 
 /** Whether the contract compresses a body of this type and length. */
 function gzips(type, len) {
@@ -124,11 +134,13 @@ test.describe('compression', () => {
 });
 
 test.describe('inlined frame', () => {
-  test('Z5 the fixture sends the gateway policy, csp-base.txt with the frame hash', async () => {
+  test('Z5 the fixture sends the gateway policy, csp-base.txt with the served frame hash', async () => {
     const r = await raw('/ui/overview/status');
-    expect(r.headers['content-security-policy']).toBe(POLICY);
-    expect(POLICY).not.toContain('unsafe');
-    expect(POLICY).toMatch(/style-src 'self' 'sha256-[A-Za-z0-9+/]{43}='/);
+    const expected = policyFor(decoded(r).toString());
+    expect(expected, 'the served document inlines a frame').not.toBeNull();
+    expect(r.headers['content-security-policy']).toBe(expected);
+    expect(expected).not.toContain('unsafe');
+    expect(expected).toMatch(/style-src 'self' 'sha256-[A-Za-z0-9+/]{43}='/);
   });
 
   test('Z5 the frame paints under the policy with no violation', async ({ page }) => {

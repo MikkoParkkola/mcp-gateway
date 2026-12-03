@@ -67,6 +67,13 @@ fn ui_assets() {
     let mut index = String::new();
     for parts in &found {
         let rel = parts.join("/");
+        // The index is one `path<TAB>length` line per asset, so a path holding a tab or a line break could not be
+        // read back: refuse it here, at build, rather than serve a set the shell cannot split.
+        if rel.contains(['\t', '\n', '\r']) {
+            panic!(
+                "asset path {rel:?} holds a tab or a line break, which the asset index cannot carry"
+            );
+        }
         let bytes = std::fs::read(Path::new(&manifest).join("src/gateway/ui/shell").join(&rel))
             .expect("read a served asset");
         writeln!(index, "{rel}\t{}", bytes.len()).expect("write to a String");

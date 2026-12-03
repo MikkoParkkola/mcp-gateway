@@ -529,8 +529,9 @@ fn the_asset_index_splits_its_blob_in_order() {
     let real = sources().expect("the real index splits");
     assert!(!real.is_empty(), "premise: the real tree has assets");
     assert!(
-        real.windows(2).all(|pair| pair[0].1 < pair[1].1),
-        "the real list is sorted by path, as the build script writes it"
+        real.windows(2)
+            .all(|pair| pair[0].1.split('/').lt(pair[1].1.split('/'))),
+        "the real list is sorted by path component, as the build script sorts it"
     );
 }
 

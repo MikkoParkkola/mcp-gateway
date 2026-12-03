@@ -36,10 +36,11 @@ def expected(n: int, value: str | None) -> list[str]:
 
 
 # The asset index and blob for the staged tree: sorted by the path under shell/, joined with '/', index.html left
-# out; each staged file holds one byte, "x".
+# out. Each staged file has its own bytes and length, so a wrong order or a wrong length shows in the index or blob.
+CONTENT = {"a.js": "aa", "fonts/b.woff2": "bbb", "index.html": "x"}
 STAGED = ["a.js", "fonts/b.woff2"]
-INDEX = "".join(f"{r}\t1\n" for r in STAGED)
-BLOB = b"x" * len(STAGED)
+INDEX = "".join(f"{r}\t{len(CONTENT[r])}\n" for r in STAGED)
+BLOB = "".join(CONTENT[r] for r in STAGED).encode()
 
 
 def written(env: dict[str, str]) -> tuple[str | None, bytes | None]:
@@ -55,8 +56,8 @@ def stage(workdir: Path, with_folder: bool) -> dict[str, str]:
     shell = manifest / "src/gateway/ui/shell"
     if with_folder:
         (shell / "fonts").mkdir(parents=True, exist_ok=True)
-        for rel in ["a.js", "fonts/b.woff2", "index.html"]:
-            (shell / rel).write_text("x", encoding="utf-8")
+        for rel, text in CONTENT.items():
+            (shell / rel).write_text(text, encoding="utf-8")
     else:
         manifest.mkdir(parents=True, exist_ok=True)
     out.mkdir(exist_ok=True)
