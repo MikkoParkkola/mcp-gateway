@@ -35,10 +35,18 @@ def expected(n: int, value: str | None) -> list[str]:
     return head + ([f"cargo::rustc-cfg=tp{k}"] if k > 0 else []) + ["cargo::rustc-cfg=tp_partial"] + tail
 
 
-# The asset list for the staged tree: sorted by the path under shell/, joined with '/', index.html left out.
-INCLUDE = 'include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gateway/ui/shell/", "{rel}"))'
+# The asset index and blob for the staged tree: sorted by the path under shell/, joined with '/', index.html left
+# out; each staged file holds one byte, "x".
 STAGED = ["a.js", "fonts/b.woff2"]
-LISTED = "&[\n" + "".join(f'    ("{r.split("/")[-1]}", "{r}", {INCLUDE.format(rel=r)}),\n' for r in STAGED) + "]\n"
+INDEX = "".join(f"{r}\t1\n" for r in STAGED)
+BLOB = b"x" * len(STAGED)
+
+
+def written(env: dict[str, str]) -> tuple[str | None, bytes | None]:
+    """The index and blob one run wrote, or None for a file it did not write."""
+    idx, blob = Path(env["OUT_DIR"], "ui_assets.idx"), Path(env["OUT_DIR"], "ui_assets.bin")
+    return (idx.read_text(encoding="utf-8") if idx.exists() else None,
+            blob.read_bytes() if blob.exists() else None)
 
 
 def stage(workdir: Path, with_folder: bool) -> dict[str, str]:
@@ -52,7 +60,8 @@ def stage(workdir: Path, with_folder: bool) -> dict[str, str]:
     else:
         manifest.mkdir(parents=True, exist_ok=True)
     out.mkdir(exist_ok=True)
-    (out / "ui_assets.rs").unlink(missing_ok=True)
+    for stale in ("ui_assets.idx", "ui_assets.bin"):
+        (out / stale).unlink(missing_ok=True)
     return {"CARGO_MANIFEST_DIR": str(manifest), "OUT_DIR": str(out)}
 
 
@@ -75,20 +84,16 @@ def problems(source: str, workdir: Path) -> list[str]:
             got = run.stdout.splitlines()
             if run.returncode != 0 or got != expected(n, value):
                 out.append(f"{VAR}={value!r}: rc {run.returncode}, printed {got}, expected {expected(n, value)}")
-            listed = Path(env["OUT_DIR"], "ui_assets.rs")
-            text = listed.read_text(encoding="utf-8") if listed.exists() else None
-            if text != LISTED:
-                out.append(f"{VAR}={value!r}: ui_assets.rs is {text!r}, expected {LISTED!r}")
+            if written(env) != (INDEX, BLOB):
+                out.append(f"{VAR}={value!r}: wrote {written(env)!r}, expected {(INDEX, BLOB)!r}")
         elif run.returncode == 0 or VAR not in run.stderr:
             out.append(f"{VAR}={value!r}: rc {run.returncode}; expected a panic naming {VAR}")
     # No asset folder (the Dockerfile's dependency-cache build): an empty list, not a failure.
     env = {k: v for k, v in os.environ.items() if k != VAR}
     env.update(stage(workdir, False))
     run = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
-    listed = Path(env["OUT_DIR"], "ui_assets.rs")
-    text = listed.read_text(encoding="utf-8") if listed.exists() else None
-    if run.returncode != 0 or text != "&[\n]\n":
-        out.append(f"no asset folder: rc {run.returncode}, ui_assets.rs {text!r}, expected an empty list")
+    if run.returncode != 0 or written(env) != ("", b""):
+        out.append(f"no asset folder: rc {run.returncode}, wrote {written(env)!r}, expected an empty index and blob")
     return out
 
 

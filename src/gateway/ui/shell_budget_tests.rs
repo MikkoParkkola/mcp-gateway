@@ -45,7 +45,8 @@ fn core_js_stays_under_200_kb_compressed() {
     stems.sort_unstable();
     // Every script the build script lists is in the sum: the stems counted equal the stems of the source files,
     // so a script skipped here fails without a hand list (design item 7).
-    let mut expected: Vec<&str> = super::SOURCES
+    let sources = super::sources().expect("the build script's index splits");
+    let mut expected: Vec<&str> = sources
         .iter()
         .filter_map(|(name, _, _)| name.strip_suffix(".js"))
         .collect();

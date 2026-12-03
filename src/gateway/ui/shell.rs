@@ -14,9 +14,52 @@ use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-/// Every asset in source form, as the build script lists it (scripts/dev/test-parts-build.rs `ui_assets`):
-/// (file name, path under shell/, bytes), sorted by path. A file is served by its plain name plus a hash.
-const SOURCES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
+/// Every asset's bytes, concatenated in the index's order (scripts/dev/test-parts-build.rs `ui_assets`). The list
+/// arrives as data, not as `include!`d code, which the crate's source pins cannot walk.
+const ASSET_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui_assets.bin"));
+
+/// One line per asset, sorted by path: `path under shell/<TAB>byte length`.
+const ASSET_INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/ui_assets.idx"));
+
+/// Every asset in source form: (file name, path under shell/, bytes), sorted by path, each slice borrowed from
+/// the blob. A file is served by its plain name plus a hash. An index line that is not a path, a tab and a
+/// length, or lengths that do not cover the blob exactly, is an `asset-index` error.
+fn sources() -> Result<Vec<(&'static str, &'static str, &'static [u8])>, BuildError> {
+    split_assets(ASSET_INDEX, ASSET_BLOB)
+}
+
+/// [`sources`] over any index and blob, so the rows can feed it broken ones.
+fn split_assets<'a>(
+    index: &'a str,
+    blob: &'a [u8],
+) -> Result<Vec<(&'a str, &'a str, &'a [u8])>, BuildError> {
+    let mut rest = blob;
+    let mut out = Vec::new();
+    for line in index.lines() {
+        let bad = || BuildError::new("asset-index", format!("index line {line:?}"));
+        let (path, len) = line.split_once('\t').ok_or_else(bad)?;
+        let len: usize = len.parse().map_err(|_| bad())?;
+        if len > rest.len() {
+            return Err(BuildError::new(
+                "asset-index",
+                format!(
+                    "{path}: {len} bytes listed, {} left in the blob",
+                    rest.len()
+                ),
+            ));
+        }
+        let (bytes, tail) = rest.split_at(len);
+        rest = tail;
+        out.push((path.rsplit('/').next().unwrap_or(path), path, bytes));
+    }
+    if !rest.is_empty() {
+        return Err(BuildError::new(
+            "asset-index",
+            format!("{} blob bytes no index line covers", rest.len()),
+        ));
+    }
+    Ok(out)
+}
 
 /// The shell document in source form: plain asset names, an empty frame element and an empty screens element.
 const SOURCE_DOCUMENT: &str = include_str!("shell/index.html");
@@ -30,14 +73,16 @@ const FRAME_CSS: &str = include_str!("shell-src/frame.css");
 /// The inputs are compile-time constants, so a tree that cannot build fails here, when the routes are made
 /// (`html_router` forces it), never on a request; the rows build the same set in memory.
 pub(super) static BUILT: std::sync::LazyLock<ServedSet> = std::sync::LazyLock::new(|| {
-    build_set(SOURCES, SOURCE_DOCUMENT, FRAME_CSS).unwrap_or_else(|err| {
-        // invariant: the sources are compile-time constants and html_router forces this set when the routes
-        // are made, so a tree that cannot build stops the start, never a request.
-        panic!(
-            "the web UI's assets do not build ({}): {}",
-            err.kind, err.message
-        )
-    })
+    sources()
+        .and_then(|sources| build_set(&sources, SOURCE_DOCUMENT, FRAME_CSS))
+        .unwrap_or_else(|err| {
+            // invariant: the sources are compile-time constants and html_router forces this set when the routes
+            // are made, so a tree that cannot build stops the start, never a request.
+            panic!(
+                "the web UI's assets do not build ({}): {}",
+                err.kind, err.message
+            )
+        })
 });
 
 /// Every served asset as (served name, bytes): the table the asset route answers from.
@@ -157,8 +202,9 @@ pub(super) struct ServedSet {
     manifest: Vec<(String, String, String)>,
 }
 
-/// Why a tree cannot be built. `kind` is one of the eight literal kinds the node module gives too (T3 compares
-/// them); `message` names the cause (the chain, the name, the two paths).
+/// Why a tree cannot be built. From `build_set`, `kind` is one of the eight literal kinds the node module gives
+/// too (T3 compares them); `sources` adds a ninth, `asset-index`, for the Rust side's split of the build script's
+/// blob, which has no node counterpart. `message` names the cause (the chain, the name, the two paths).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BuildError {
     kind: &'static str,

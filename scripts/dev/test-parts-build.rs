@@ -44,9 +44,10 @@ fn main() {
     ui_assets();
 }
 
-/// Writes `OUT_DIR/ui_assets.rs`: every served file under `src/gateway/ui/shell`, as (file name, path under
-/// shell/, bytes), sorted by that path. The path is joined from its components with '/', never from a platform
-/// path, so the list is byte-identical on every host, and each entry's bytes come from `include_bytes!`. A
+/// Writes `OUT_DIR/ui_assets.bin` and `OUT_DIR/ui_assets.idx`: every served file under `src/gateway/ui/shell`,
+/// its bytes in the blob and one `path under shell/<TAB>byte length` line in the index, sorted by that path. The
+/// path is joined from its components with '/', never from a platform
+/// path, so the index is byte-identical on every host. A
 /// missing folder (the Dockerfile's dependency-cache build has no src) writes an empty list; the real build then
 /// fails closed, since the document names assets the empty set lacks. The folder line matters beyond the folder:
 /// any rerun line turns off cargo's whole-package default, so without it an added asset would leave a stale list.
@@ -60,19 +61,22 @@ fn ui_assets() {
         &mut found,
     );
     found.sort();
-    let mut list = String::from("&[\n");
+    // Data, not code: the crate's source pins refuse `include!` in production code (the walk cannot see what it
+    // splices in), so the list goes out as a byte blob and a text index the shell splits at startup.
+    let mut blob = Vec::new();
+    let mut index = String::new();
     for parts in &found {
         let rel = parts.join("/");
-        let name = &parts[parts.len() - 1];
-        writeln!(
-            list,
-            "    ({name:?}, {rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/src/gateway/ui/shell/\", {rel:?}))),"
-        )
-        .expect("write to a String");
+        let bytes = std::fs::read(Path::new(&manifest).join("src/gateway/ui/shell").join(&rel))
+            .expect("read a served asset");
+        writeln!(index, "{rel}\t{}", bytes.len()).expect("write to a String");
+        blob.extend_from_slice(&bytes);
     }
-    list.push_str("]\n");
     let out = std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");
-    std::fs::write(Path::new(&out).join("ui_assets.rs"), list).expect("write OUT_DIR/ui_assets.rs");
+    std::fs::write(Path::new(&out).join("ui_assets.bin"), blob)
+        .expect("write OUT_DIR/ui_assets.bin");
+    std::fs::write(Path::new(&out).join("ui_assets.idx"), index)
+        .expect("write OUT_DIR/ui_assets.idx");
 }
 
 /// Collects the served files under `dir` as path components below the asset folder; a missing folder adds none.

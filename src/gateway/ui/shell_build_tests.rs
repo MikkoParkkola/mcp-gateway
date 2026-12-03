@@ -52,7 +52,7 @@ fn plain_names_on_disk() -> Vec<String> {
 
 /// The real tree, built as the routes build it.
 fn real_built() -> Result<ServedSet, BuildError> {
-    build_set(SOURCES, SOURCE_DOCUMENT, FRAME_CSS)
+    build_set(&sources()?, SOURCE_DOCUMENT, FRAME_CSS)
 }
 
 /// Every `/ui/assets/<name>` reference in `text`, the name ending at the builder's boundary.
@@ -512,5 +512,40 @@ fn t3_node_builds_or_fails_each_small_tree_as_rust_does() {
         let node = node_outcome(&tree_input(&tree.files, &tree.document));
         let rust = outcome(&build_tree(&tree.files, &tree.document));
         assert_eq!(node, rust, "{}", tree.what);
+    }
+}
+
+/// The build script's index splits its blob exactly: each line's length, in order, with nothing left over.
+#[test]
+fn the_asset_index_splits_its_blob_in_order() {
+    let split = split_assets("a.js\t2\nfonts/b.woff2\t3\n", b"ABcde").expect("a well-formed index");
+    assert_eq!(
+        split,
+        vec![
+            ("a.js", "a.js", &b"AB"[..]),
+            ("b.woff2", "fonts/b.woff2", &b"cde"[..])
+        ]
+    );
+    let real = sources().expect("the real index splits");
+    assert!(!real.is_empty(), "premise: the real tree has assets");
+    assert!(
+        real.windows(2).all(|pair| pair[0].1 < pair[1].1),
+        "the real list is sorted by path, as the build script writes it"
+    );
+}
+
+/// A broken index is refused by its kind, never read past: a short blob, a long blob, a length that is not a
+/// number, and a line with no tab.
+#[test]
+fn a_broken_asset_index_is_refused() {
+    let cases: [(&str, &[u8], &str); 4] = [
+        ("a.js\t4\n", b"abc", "a short blob"),
+        ("a.js\t2\n", b"abc", "a long blob"),
+        ("a.js\ttwo\n", b"ab", "a length that is not a number"),
+        ("a.js 2\n", b"ab", "a line with no tab"),
+    ];
+    for (index, blob, what) in cases {
+        let refused = split_assets(index, blob).expect_err(what);
+        assert_eq!(refused.kind, "asset-index", "{what}: {}", refused.message);
     }
 }
