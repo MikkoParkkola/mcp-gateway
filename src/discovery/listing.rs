@@ -82,6 +82,20 @@ pub(crate) trait ScanSource: Send + Sync {
     fn now(&self) -> Instant;
 }
 
+/// Where the radar's running-process finds come from: the host's process
+/// list in production, a scripted source in tests. A cache with none
+/// spawns nothing and has no process finds.
+pub(crate) trait ProcessSource: Send + Sync {
+    /// List the MCP servers running on this host.
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>>;
+}
+
+impl ProcessSource for super::process_scanner::ProcessScanner {
+    fn scan(&self) -> BoxFuture<'_, crate::Result<Vec<DiscoveredServer>>> {
+        Box::pin(super::process_scanner::ProcessScanner::scan(self))
+    }
+}
+
 /// The client config files on this host.
 pub(crate) struct ClientFiles(pub(crate) ConfigScanner);
 
@@ -114,10 +128,32 @@ pub(crate) struct DiscoveryCache {
     current: tokio::sync::Mutex<Cached>,
     /// Who hears of each new listing: the decision set. Set once.
     publisher: std::sync::OnceLock<Publisher>,
+    /// The running-process finds' source; none means no process scan at all.
+    /// Only start-up attaches the host's (`with_processes`), so a test cache
+    /// built any other way spawns nothing.
+    processes: Option<Arc<dyn ProcessSource>>,
+    /// The process half's last answer and running attempt.
+    process: Arc<std::sync::Mutex<ProcessHalf>>,
 }
 
 /// Handed each new listing while the cache still holds its lock.
 pub(crate) type Publisher = Arc<dyn Fn(&Arc<Listing>) + Send + Sync>;
+
+/// One process attempt's answer, shared by every reader that waits on it.
+type Attempt = futures::future::Shared<BoxFuture<'static, Arc<[ShadowAsset]>>>;
+
+/// The process half's own state, apart from the listing's, so a slow process
+/// scan never holds the listing's lock and a client-file change never drops
+/// process rows. Locked only to read or swap these fields, never across an
+/// await.
+#[derive(Default)]
+struct ProcessHalf {
+    /// When the last attempt started, and what it gave (none after a failure
+    /// or a timeout: an old answer is never served again).
+    last: Option<(tokio::time::Instant, Arc<[ShadowAsset]>)>,
+    /// The attempt running now. The cache owns it, not any reader.
+    running: Option<Attempt>,
+}
 
 /// The last listing, and when the last scan timed out.
 #[derive(Default)]
@@ -169,6 +205,8 @@ impl DiscoveryCache {
             record_key: Arc::new(crate::gateway::record_principal::one_run_key()),
             current: tokio::sync::Mutex::new(Cached::default()),
             publisher: std::sync::OnceLock::new(),
+            processes: None,
+            process: Arc::default(),
         }
     }
 
@@ -224,6 +262,105 @@ impl DiscoveryCache {
     /// lock. Set once; a second call is ignored.
     pub(crate) fn set_publisher(&self, publish: Publisher) {
         let _ = self.publisher.set(publish);
+    }
+
+    /// This cache with `source` as its running-process finds. Start-up calls
+    /// it with the host's process list; tests with a scripted source.
+    pub(crate) fn with_processes(mut self, source: Arc<dyn ProcessSource>) -> Self {
+        self.processes = Some(source);
+        self
+    }
+
+    /// The radar's running-process finds, already classified: entries, never
+    /// the scanned commands. No source: none, and nothing is spawned. A failed
+    /// scan is logged and gives none, as the inline scan's did.
+    pub(crate) async fn process_assets(&self) -> Arc<[ShadowAsset]> {
+        let Some(source) = self.processes.as_ref() else {
+            return Arc::from([]);
+        };
+        let attempt = {
+            let mut half = self
+                .process
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(running) = half.running.as_ref() {
+                running.clone()
+            } else {
+                let now = tokio::time::Instant::now();
+                if let Some((started, assets)) = half.last.as_ref()
+                    && now.duration_since(*started) < CACHE_WINDOW
+                {
+                    return Arc::clone(assets);
+                }
+                let attempt = self.start_attempt(Arc::clone(source), now);
+                half.running = Some(attempt.clone());
+                attempt
+            }
+        };
+        attempt.await
+    }
+
+    /// Start one process attempt as the cache's own task, under `SCAN_TIMEOUT`
+    /// from `started`. Dropping a reader drops only its wait; the attempt runs
+    /// to its answer or its timeout, and a timeout drops the scan, which kills
+    /// its child (`listing_command` sets `kill_on_drop`). Either way it records
+    /// what it gave and clears itself.
+    fn start_attempt(
+        &self,
+        source: Arc<dyn ProcessSource>,
+        started: tokio::time::Instant,
+    ) -> Attempt {
+        use futures::FutureExt as _;
+        let half = Arc::clone(&self.process);
+        let key = Arc::clone(&self.record_key);
+        let task = tokio::spawn(async move {
+            // The deadline counts from the recorded start, not from this
+            // task's first poll, so a task queued behind other work gets no
+            // more than its one timeout.
+            let assets: Arc<[ShadowAsset]> =
+                match tokio::time::timeout_at(started + SCAN_TIMEOUT, source.scan()).await {
+                    Ok(Ok(found)) => super::unique_by_name(found)
+                        .iter()
+                        .map(|server| ShadowAsset::from_server(server, None, &key))
+                        .collect(),
+                    Ok(Err(e)) => {
+                        tracing::warn!("{}", super::scan_failed("Process", &e));
+                        Arc::from([])
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            "{}",
+                            super::scan_failed("Process", &"no answer within 10 s")
+                        );
+                        Arc::from([])
+                    }
+                };
+            let mut state = half
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.last = Some((started, Arc::clone(&assets)));
+            state.running = None;
+            assets
+        });
+        async move { task.await.unwrap_or_else(|_| Arc::from([])) }
+            .boxed()
+            .shared()
+    }
+
+    /// Whether a process source is attached (tests: no fixture spawns one).
+    #[cfg(test)]
+    pub(crate) fn has_process_source(&self) -> bool {
+        self.processes.is_some()
+    }
+
+    /// Whether a process attempt is running now (tests).
+    #[cfg(test)]
+    pub(crate) fn process_attempt_running(&self) -> bool {
+        self.process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running
+            .is_some()
     }
 
     /// The find `find_id` names, from a fresh scan of the client files: the
