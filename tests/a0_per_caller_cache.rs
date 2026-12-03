@@ -14,8 +14,6 @@
 #[path = "common/flags_off.rs"]
 mod flags_off;
 use flags_off::flags_off;
-#[path = "common/cert_identity.rs"]
-mod cert_identity;
 #[path = "common/record_key.rs"]
 mod record_key;
 
@@ -296,13 +294,6 @@ struct Caller {
 fn with_key(key: &'static str) -> Caller {
     Caller {
         bearer: Some(key),
-        ..Caller::default()
-    }
-}
-
-fn mtls(san: &str) -> Caller {
-    Caller {
-        cert: Some(cert_identity::cert_identity(None, Some(san))),
         ..Caller::default()
     }
 }

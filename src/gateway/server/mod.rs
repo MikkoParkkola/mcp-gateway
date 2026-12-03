@@ -121,6 +121,7 @@ mod test_seams;
 mod tilde_tests;
 pub(crate) use stdio_nonce::StdioNonce;
 mod support;
+pub(crate) use support::PeerChainVerified;
 mod tools_changed;
 // Two questions leave this module, both to `config_reload`, and each is
 // exported under the question it answers. A reload asks about the config that

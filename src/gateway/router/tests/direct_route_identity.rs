@@ -164,3 +164,96 @@ async fn direct_route_admits_an_allowlisted_agent() {
 
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+/// A modern `tools/list` to `/mcp`, from a caller presenting `cert` (the TLS
+/// layer's proof) and declaring `declared` in `X-Agent-ID`, if given.
+fn modern_list(
+    cert: Option<crate::mtls::CertIdentity>,
+    declared: Option<&str>,
+) -> axum::http::Request<axum::body::Body> {
+    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {
+        "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {},
+                  "io.modelcontextprotocol/clientInfo": {"name": "ExampleClient", "version": "1.0.0"}},
+    }});
+    let mut builder = axum::http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list");
+    if let Some(id) = declared {
+        builder = builder.header("x-agent-id", id);
+    }
+    let mut request = builder
+        .body(axum::body::Body::from(frame.to_string()))
+        .unwrap();
+    if let Some(cert) = cert {
+        request.extensions_mut().insert(cert);
+    }
+    request
+}
+
+/// A real client certificate naming `subject`, through the parser production
+/// uses for a verified peer chain.
+fn proven(subject: &str) -> crate::mtls::CertIdentity {
+    let mut params = rcgen::CertificateParams::default();
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, subject);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test code: a throwaway certificate key"
+    )]
+    let key = rcgen::KeyPair::generate().unwrap();
+    let der = params.self_signed(&key).unwrap().der().to_vec();
+    crate::mtls::CertIdentity::from_der(&der)
+        .unwrap()
+        .expect("names someone")
+}
+
+/// NFR.SEC.1 control 6, agent identity: with `require_id`, a modern request
+/// that proved no identity is refused, one that proved a certificate identity
+/// is served, and a declared `X-Agent-ID` label alone is refused.
+#[tokio::test]
+async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
+    let (mut state, _store) = modern_router_app_state().await;
+    Arc::get_mut(&mut state)
+        .expect("state is uniquely owned here")
+        .agent_identity_config = crate::config::AgentIdentityConfig {
+        enabled: true,
+        require_id: true,
+        ..Default::default()
+    };
+    let call = |request| {
+        let router = create_router(Arc::clone(&state));
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+        }
+    };
+
+    let (status, body) = call(modern_list(None, None)).await;
+    assert_eq!(
+        (status, body.pointer("/error/code")),
+        (StatusCode::FORBIDDEN, Some(&json!(-32600))),
+        "a modern request that proved no identity must be refused 403 with -32600 under require_id"
+    );
+
+    let (served, _) = call(modern_list(Some(proven("agent-1")), None)).await;
+    assert_eq!(
+        served,
+        StatusCode::OK,
+        "a caller that proved an identity must be served under require_id"
+    );
+
+    let (declared_only, _) = call(modern_list(None, Some("agent-1"))).await;
+    assert_eq!(
+        declared_only,
+        StatusCode::FORBIDDEN,
+        "a declared label satisfied require_id: an allowlist satisfied by self-declaration is not a control"
+    );
+}

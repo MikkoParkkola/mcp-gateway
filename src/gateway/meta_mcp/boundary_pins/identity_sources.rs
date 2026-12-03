@@ -39,7 +39,7 @@ pub(super) struct Scan {
 const TYPES: [(&str, &[&str]); 3] = [
     ("VerifiedIdentity", &["checked"]),
     ("GrantSubject", &["new"]),
-    ("CertIdentity", &["from_der", "parse"]),
+    ("CertIdentity", &["from_verified_peer", "from_der", "parse"]),
 ];
 
 /// The modules that define the types: their fields are visible here only.

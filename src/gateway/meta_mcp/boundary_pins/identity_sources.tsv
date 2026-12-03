@@ -13,7 +13,7 @@ src/gateway/router/identity.rs	grant_subject_from_cert_identity	new	1	grant subj
 src/gateway/router/identity.rs	grant_subject_from_oauth_agent	new	1	grant subject of a verified agent JWT: its client_id, authority agent_oauth
 src/gateway/router/identity.rs	grant_subject_from_verified_identity	new	1	grant subject of a verified OIDC identity
 src/gateway/router/identity.rs	trusted_proxy_identity	new	1	subject header from a peer listed in trusted_proxies, under the configured authority; any other peer is refused
-src/gateway/server/support.rs	client_identity_from_peer_chain	from_der	1	the TLS peer's leaf certificate after rustls verified the chain
+src/gateway/server/support.rs	client_identity_from_peer_chain	from_verified_peer	1	the TLS peer's chain after rustls verified it; the only place its token is minted, from the live connection
 src/gateway/streaming_told.rs	ViewSubject::key	macro	1	format! naming VerifiedIdentity::stable_actor_id as a path value: reads an identity, builds none
 src/gateway/ui/admin_audit.rs	caller_who	new	1	grant subject of the request's verified identity, naming the caller in every audit record
 src/gateway/ui/admin_audit.rs	recorded	new	1	grant subject of the request's verified identity, for the admin audit record
@@ -26,5 +26,5 @@ src/key_server/oidc.rs	OidcVerifier::verify_inner	checked	1	the OIDC verifier, a
 src/key_server/oidc/verified.rs	<file>	file	48d608035a5fe808c810c9114ab557eacdd18a6a84446bd1f84f9bc4d34a7668	defining module: any edit is a reviewed change of this row
 src/key_server/oidc/verified.rs	VerifiedIdentity::checked	literal	1	the one literal, in the checked constructor
 src/mtls/identity/cert.rs	<file>	file	a205d5bd599a0c173b876f84bd4d45ef9b18d0e62d3f092a0acfb0c2740cbd9a	defining module: any edit is a reviewed change of this row
-src/mtls/identity/cert.rs	CertIdentity::from_der	parse	1	from_der parses, then refuses a certificate that names no one
-src/mtls/identity/cert.rs	CertIdentity::parse	literal	1	the one literal, in the parser; only from_der calls it in production
+src/mtls/identity/cert.rs	CertIdentity::from_verified_peer	parse	1	from_verified_peer parses the verified chain's leaf, then refuses a certificate that names no one
+src/mtls/identity/cert.rs	CertIdentity::parse	literal	1	the one literal, in the parser; only from_verified_peer calls it in production
