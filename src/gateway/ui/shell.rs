@@ -31,6 +31,8 @@ const FRAME_CSS: &str = include_str!("shell-src/frame.css");
 /// (`html_router` forces it), never on a request; the rows build the same set in memory.
 pub(super) static BUILT: std::sync::LazyLock<ServedSet> = std::sync::LazyLock::new(|| {
     build_set(SOURCES, SOURCE_DOCUMENT, FRAME_CSS).unwrap_or_else(|err| {
+        // invariant: the sources are compile-time constants and html_router forces this set when the routes
+        // are made, so a tree that cannot build stops the start, never a request.
         panic!(
             "the web UI's assets do not build ({}): {}",
             err.kind, err.message
@@ -331,9 +333,9 @@ fn visit<'a>(
     }
     stack.push(name);
     for dep in &deps[name] {
-        let (&dep, _) = deps
-            .get_key_value(dep.as_str())
-            .expect("every name was checked against the tree");
+        let Some((&dep, _)) = deps.get_key_value(dep.as_str()) else {
+            return Err(BuildError::new("unknown-reference", format!("{name} -> {dep}")));
+        };
         visit(dep, deps, order, stack)?;
     }
     stack.pop();
