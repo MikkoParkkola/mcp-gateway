@@ -925,14 +925,19 @@ def logfile_rows() -> None:
         path = os.path.join(root, "results.log")
         with open(path, "w") as f:
             # The shape libtest writes, `#[ignore = "needs\nroot"]` included: the name ends the record's last line.
-            # A reason line that itself opens with `ok` stays inside its record.
+            # An unlisted name before a listed one stays visible (no record absorbs another).
             f.write("ok a::x\nignored: needs\nroot and a newline a::y\nfailed a::z\nignored a::w\n"
-                    "ignored: first line\nok then this a::v\n")
-        names = {"a::x", "a::y", "a::z", "a::w", "a::v"}
-        got = logfile_results(path, names)
-        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored", "a::v": "ignored"}, got
-        assert logfile_results(os.path.join(root, "absent.log"), names) == {}
-        assert logfile_results(root, names) == {}, "an unreadable path (a directory) must read as no results"
+                    "ok a::unlisted\nok a::v\n")
+        got = logfile_results(path)
+        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored", "a::unlisted": "ok",
+                       "a::v": "ok"}, got
+        # L2: a reason line that opens with a result word splits the record and yields an extra name (`line`), so
+        # the part's count check fails: the edge fails closed, never open.
+        with open(path, "w") as f:
+            f.write("ignored: first line\nok then this a::v\n")
+        assert set(logfile_results(path)) == {"line", "a::v"}, logfile_results(path)
+        assert logfile_results(os.path.join(root, "absent.log")) == {}
+        assert logfile_results(root) == {}, "an unreadable path (a directory) must read as no results"
 
 
 def built_parts_rows() -> None:
@@ -952,6 +957,7 @@ def built_parts_rows() -> None:
                     'for b in "$d"/p*/lib-tests-p*; do [ -e "$b" ] && { echo "left $b" >> "$LOG"; exit 7; }; done\n'
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
+                    '[ "$(eval echo \\${STALE_$k:-})" = 1 ] && printf "ok m$k::a\\nok m$k::b\\n" > "$d/p$k/results.log"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
                     'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
                     '[ "\\$b" = nolog ] && lf=/dev/null\n'
@@ -1014,6 +1020,8 @@ def built_parts_rows() -> None:
             assert leg_run("lib-b", 8, BEHAVE_2="split")[0] == 0, "a result split by another test's output was lost"
             # A binary that wrote no logfile, though its output shows every result, fails the leg: the file is the record.
             assert leg_run("lib-b", 8, BEHAVE_2="nolog")[0] == 1, "a part with no logfile passed"
+            # ...also when an earlier run left a complete results.log in the part's folder: it is removed first.
+            assert leg_run("lib-b", 8, BEHAVE_2="nolog", STALE_2="1")[0] == 1, "a stale results.log was credited"
             # A result-shaped phrase inside other output is not a result: b never ran, so the leg fails.
             assert leg_run("lib-b", 8, BEHAVE_2="diag")[0] == 1, "a diagnostic's text counted as a run test"
             assert leg_run("lib-b", 9)[0] == 1, "a leg under its floor passed"
@@ -1651,7 +1659,7 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
-def logfile_results(path: str, names: set[str]) -> dict[str, str]:
+def logfile_results(path: str) -> dict[str, str]:
     """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
     or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
     binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
@@ -1661,16 +1669,17 @@ def logfile_results(path: str, names: set[str]) -> dict[str, str]:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
         return {}
-    # A record opens with a libtest result word and ends with a test NAMES holds. A multi-line `#[ignore = "..."]`
-    # reason continues on lines of its own, and one of them may itself open with `ok` or `failed`: until the record
-    # ends in a listed name, every line joins it.
+    # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
+    # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
+    # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
+    # name the part does not list: the count check then fails the part, never passes it.
     records: list[list[str]] = []
     for line in lines:
         words = line.split()
-        if records and records[-1][-1] not in names:
-            records[-1] += words
-        elif words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
+        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
             records.append(words)
+        elif records:
+            records[-1] += words
     return {w[-1]: w[0].rstrip(":") for w in records if len(w) >= 2}
 
 
@@ -1733,8 +1742,10 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             want = {n for n in listed_names if not any(p in n for p in patterns)}
             os.chmod(binary, 0o755)
             part_lines: list[str] = []
-            if os.path.lexists(results):
-                os.remove(results)  # a binary that writes no logfile must not be credited with an earlier run's
+            # A binary that writes no logfile must not be credited with an earlier run's. Whatever cannot be removed
+            # (a directory) also cannot be read as results, so the part fails either way.
+            with contextlib.suppress(OSError):
+                os.remove(results)
             with private_home(env, None) as home_env:
                 p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
@@ -1744,7 +1755,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                     sys.stdout.buffer.flush()
                     part_lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
                 prc = p.wait()
-            reported = logfile_results(results, listed_names)
+            reported = logfile_results(results)
             # The writer's root rows, which the run above reports as ignored: once more as root, from this binary
             # before it goes. Only a part whose own list holds them; no other part calls the prefix.
             roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
