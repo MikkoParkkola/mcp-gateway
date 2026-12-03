@@ -57,6 +57,10 @@ impl FilesStore {
 /// to this account, checked before every store call that touches it (the probe
 /// alone is not enough: a delete or a settle can come without one). A missing
 /// directory holds nothing to protect. Elsewhere the probe's own check stands.
+#[cfg_attr(
+    not(unix),
+    expect(clippy::unnecessary_wraps, reason = "the check can fail on Unix only")
+)]
 fn owned_dir(dir: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
