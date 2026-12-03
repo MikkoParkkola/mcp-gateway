@@ -21,18 +21,18 @@ const ASSET_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui_assets.bi
 /// One line per asset, sorted by path: `path under shell/<TAB>byte length`.
 const ASSET_INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/ui_assets.idx"));
 
-/// Every asset in source form: (file name, path under shell/, bytes), sorted by path, each slice borrowed from
+/// One asset in source form: (file name, path under shell/, bytes).
+type Source<'a> = (&'a str, &'a str, &'a [u8]);
+
+/// Every asset in source form, sorted by path, each slice borrowed from
 /// the blob. A file is served by its plain name plus a hash. An index line that is not a path, a tab and a
 /// length, or lengths that do not cover the blob exactly, is an `asset-index` error.
-fn sources() -> Result<Vec<(&'static str, &'static str, &'static [u8])>, BuildError> {
+fn sources() -> Result<Vec<Source<'static>>, BuildError> {
     split_assets(ASSET_INDEX, ASSET_BLOB)
 }
 
 /// [`sources`] over any index and blob, so the rows can feed it broken ones.
-fn split_assets<'a>(
-    index: &'a str,
-    blob: &'a [u8],
-) -> Result<Vec<(&'a str, &'a str, &'a [u8])>, BuildError> {
+fn split_assets<'a>(index: &'a str, blob: &'a [u8]) -> Result<Vec<Source<'a>>, BuildError> {
     let mut rest = blob;
     let mut out = Vec::new();
     for line in index.lines() {
