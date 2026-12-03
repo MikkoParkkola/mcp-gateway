@@ -16,8 +16,9 @@
 
 # tar 7.5.21 in the runtime-full image's npm: the node-tar advisory batch of
 # 2026-12-02, fifteen HIGH CVEs, fixed in tar 8.x (one also in 7.5.24). At
-# 7.5.24 the scan names 18 tar CVEs against 15 at 7.5.21 (four more affect
-# only 7.5.22 and later), so tar stays at 7.5.21, the version the release line
+# 7.5.24 the scan, with CVE-2026-140230 ignored, reported 17, so 7.5.24 carries
+# 18 against 7.5.21's 15: four more advisories affect tar from 7.5.22 up to but
+# not including 8.0.0. So tar stays at 7.5.21, the version the release line
 # already pins. tar 8.0.0 and 8.1.1 both break npm 12.0.2: `npm pack` fails
 # with "source.once is not a function" (the Dockerfile's post-patch check
 # catches it). Remove these lines when npm works with tar >= 8.0.2. Ticket:
