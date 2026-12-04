@@ -26,7 +26,7 @@ fn files(root: &Path) -> Backend<'_> {
 }
 
 fn read(backend: Backend<'_>, entry: &str) -> Result<Vec<u8>, CredentialError> {
-    read_secret(backend, entry).map(|bytes| bytes.as_bytes().to_vec())
+    read_secret(backend, entry).map(|bytes| bytes.expose_bytes().to_vec())
 }
 
 fn entry_path(root: &Path, entry: &str) -> PathBuf {

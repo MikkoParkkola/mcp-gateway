@@ -154,7 +154,7 @@ pub(crate) fn read_secret(
 ) -> Result<WipedBytes, CredentialError> {
     match backend {
         Backend::Keychain { read, .. } => match read.read(entry) {
-            Ok(bytes) if bytes.as_bytes().len() > MAX_BYTES => {
+            Ok(bytes) if bytes.expose_bytes().len() > MAX_BYTES => {
                 Err(CredentialError::Refused("over the size bound"))
             }
             Ok(bytes) => Ok(bytes),
