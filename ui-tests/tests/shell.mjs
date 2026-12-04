@@ -4,9 +4,11 @@
 // Helpers for the shell specs. Test-only page registrations go through the
 // shell module the page itself loaded (same URL, so the same module
 // instance); nothing test-only ships in the shell.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect } from './base.mjs';
+import { served } from './copy-check.mjs';
+import { servedSet } from '../asset-names.mjs';
 
 /** The sidebar's pages, in order: id and label. */
 export const PAGES = [
@@ -23,8 +25,8 @@ export const PAGES = [
 
 export const TABS = ['status', 'actions', 'settings'];
 
-/** Sidebar pages whose screen is built; every other page shows the not-built state. */
-export const BUILT = ['overview', 'servers', 'tools', 'gateway', 'activity'];
+/** Sidebar pages whose screen is built, read from the served manifest; every other page shows the not-built state. */
+export const BUILT = servedSet().manifest.map(([stem]) => stem);
 
 /** The fixture page that hides a tab, and the tab it hides. */
 export const HIDDEN = { page: 'tools', tab: 'settings' };
@@ -55,18 +57,12 @@ export async function withFixturePages(page, { title, probes } = {}) {
 
 /** The tooltip module's hashed asset path, read from the shell directory; throws while none exists. */
 export function tooltipModuleUrl() {
-  const dir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-  const name = readdirSync(dir).find((f) => /^tooltip\.[0-9a-f]{12}\.js$/.test(f));
-  if (!name) throw new Error('no tooltip module (tooltip.<hash>.js) in src/gateway/ui/shell');
-  return `/ui/assets/${name}`;
+  return `/ui/assets/${served(/^tooltip\.[0-9a-f]{12}\.js$/).name}`;
 }
 
 /** The tooltip stylesheet's hashed asset path; the module links it itself when it loads. */
 export function tooltipCssUrl() {
-  const dir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-  const name = readdirSync(dir).find((f) => /^tooltip\.[0-9a-f]{12}\.css$/.test(f));
-  if (!name) throw new Error('no tooltip stylesheet (tooltip.<hash>.css) in src/gateway/ui/shell');
-  return `/ui/assets/${name}`;
+  return `/ui/assets/${served(/^tooltip\.[0-9a-f]{12}\.css$/).name}`;
 }
 
 // clock.install() leaves virtual time running with the wall clock, so a slow
