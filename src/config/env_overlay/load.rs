@@ -335,7 +335,9 @@ impl<'a> Iterator for LogicalLines<'a> {
         let mut quote = Quote::None;
         let mut taken = 0;
         loop {
-            let through = text[taken..].find('\n').map_or(text.len(), |n| taken + n + 1);
+            let through = text[taken..]
+                .find('\n')
+                .map_or(text.len(), |n| taken + n + 1);
             if text[..through].trim_start().starts_with('#') {
                 self.rest = &text[through..];
                 return Some("");
