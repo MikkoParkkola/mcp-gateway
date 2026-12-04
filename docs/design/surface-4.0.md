@@ -826,34 +826,34 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 
 | Item | Class | Reason | Migration | Defined at |
 |---|---|---|---|---|
-| `mcp-gateway` | KEEP | the binary | - | src/cli/mod.rs:125 |
-| `mcp-gateway -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:125 |
-| `mcp-gateway -V` | KEEP | short alias of `--version` | - | src/cli/mod.rs:125 |
-| `mcp-gateway help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/mod.rs:125 |
-| `mcp-gateway --version` | KEEP | clap-generated from the root command; prints the version | - | src/cli/mod.rs:125 |
-| `mcp-gateway --help` | KEEP | clap-generated from the root command; prints usage | - | src/cli/mod.rs:125 |
-| `mcp-gateway --config` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_CONFIG, global) | - | src/cli/mod.rs:128 |
-| `mcp-gateway -c` | KEEP | short alias of `--config` | - | src/cli/mod.rs:128 |
-| `mcp-gateway --host` | INTERNAL | config server.host is the one route; env overlay stays | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:136 |
-| `mcp-gateway --log-format` | INTERNAL | env MCP_GATEWAY_LOG_FORMAT is the documented route | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:149 |
-| `mcp-gateway --log-level` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_LOG_LEVEL, global) | - | src/cli/mod.rs:145 |
-| `mcp-gateway --no-meta-mcp` | INTERNAL | defeats the compact surface; meta_mcp.enabled config covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:153 |
-| `mcp-gateway --protocol-revision-window` | INTERNAL | the operator's RFC-0060 U1 measurement window (`record`), hidden from `--help` (env MCP_GATEWAY_PROTOCOL_REVISION_WINDOW; MIK-8783) | replaces `server.protocol_revision_window`; see upgrading.d/8783.md | src/cli/mod.rs:165 |
-| `mcp-gateway --port` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_PORT) | - | src/cli/mod.rs:132 |
-| `mcp-gateway -p` | KEEP | short alias of `--port` | - | src/cli/mod.rs:132 |
+| `mcp-gateway` | KEEP | the binary | - | src/cli/mod.rs:@156 |
+| `mcp-gateway -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:@156 |
+| `mcp-gateway -V` | KEEP | short alias of `--version` | - | src/cli/mod.rs:@156 |
+| `mcp-gateway help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/mod.rs:@156 |
+| `mcp-gateway --version` | KEEP | clap-generated from the root command; prints the version | - | src/cli/mod.rs:@156 |
+| `mcp-gateway --help` | KEEP | clap-generated from the root command; prints usage | - | src/cli/mod.rs:@156 |
+| `mcp-gateway --config` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_CONFIG, global) | - | src/cli/mod.rs:@159 |
+| `mcp-gateway -c` | KEEP | short alias of `--config` | - | src/cli/mod.rs:@159 |
+| `mcp-gateway --host` | INTERNAL | config server.host is the one route; env overlay stays | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@167 |
+| `mcp-gateway --log-format` | INTERNAL | env MCP_GATEWAY_LOG_FORMAT is the documented route | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@180 |
+| `mcp-gateway --log-level` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_LOG_LEVEL, global) | - | src/cli/mod.rs:@176 |
+| `mcp-gateway --no-meta-mcp` | INTERNAL | defeats the compact surface; meta_mcp.enabled config covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@184 |
+| `mcp-gateway --protocol-revision-window` | INTERNAL | the operator's RFC-0060 U1 measurement window (`record`), hidden from `--help` (env MCP_GATEWAY_PROTOCOL_REVISION_WINDOW; MIK-8783) | replaces `server.protocol_revision_window`; see upgrading.d/8783.md | src/cli/mod.rs:@195 |
+| `mcp-gateway --port` | KEEP | where the config is and how to listen and log (env MCP_GATEWAY_PORT) | - | src/cli/mod.rs:@163 |
+| `mcp-gateway -p` | KEEP | short alias of `--port` | - | src/cli/mod.rs:@163 |
 | `mcp-gateway accounts` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:127 |
 | `mcp-gateway accounts --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:127 |
 | `mcp-gateway accounts -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:127 |
 | `mcp-gateway accounts help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:127 |
-| `mcp-gateway accounts init-store` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:180 |
-| `mcp-gateway accounts init-store --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:180 |
-| `mcp-gateway accounts init-store -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:180 |
-| `mcp-gateway accounts migrate-credentials` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:195 |
-| `mcp-gateway accounts migrate-credentials --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:195 |
-| `mcp-gateway accounts migrate-credentials -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:195 |
-| `mcp-gateway accounts migrate-credentials --descriptor-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:195 |
-| `mcp-gateway accounts migrate-credentials --legacy-backend-name` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:195 |
-| `mcp-gateway accounts migrate-credentials --legacy-issuer` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:195 |
+| `mcp-gateway accounts init-store` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:@223 |
+| `mcp-gateway accounts init-store --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:@223 |
+| `mcp-gateway accounts init-store -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:@223 |
+| `mcp-gateway accounts migrate-credentials` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:@239 |
+| `mcp-gateway accounts migrate-credentials --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:@239 |
+| `mcp-gateway accounts migrate-credentials -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:@239 |
+| `mcp-gateway accounts migrate-credentials --descriptor-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:@239 |
+| `mcp-gateway accounts migrate-credentials --legacy-backend-name` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:@239 |
+| `mcp-gateway accounts migrate-credentials --legacy-issuer` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:@239 |
 | `mcp-gateway add` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:301 |
 | `mcp-gateway add --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:301 |
 | `mcp-gateway add -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:301 |
@@ -872,36 +872,36 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway api` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:196 |
 | `mcp-gateway api --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:196 |
 | `mcp-gateway api -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:196 |
-| `mcp-gateway api --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:32 |
-| `mcp-gateway api --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:24 |
-| `mcp-gateway api --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:27 |
-| `mcp-gateway api --data` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:52 |
-| `mcp-gateway api --if-match` | INTERNAL | scripting detail; default suffices | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/api.rs:55 |
-| `mcp-gateway api --json` | KEEP | structured errors on stderr; successful responses retain native JSON or raw bytes | - | src/cli/api.rs:59 |
-| `mcp-gateway api --limit` | KEEP | print this many events from the event stream, then close it and exit | - | src/cli/api.rs:60 |
-| `mcp-gateway api --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway api --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway api -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:10 |
+| `mcp-gateway api --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:@58 |
+| `mcp-gateway api --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:@50 |
+| `mcp-gateway api --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:@53 |
+| `mcp-gateway api --data` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:@54 |
+| `mcp-gateway api --if-match` | INTERNAL | scripting detail; default suffices | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/api.rs:@57 |
+| `mcp-gateway api --json` | KEEP | structured errors on stderr; successful responses retain native JSON or raw bytes | - | src/cli/api.rs:@68 |
+| `mcp-gateway api --limit` | KEEP | print this many events from the event stream, then close it and exit | - | src/cli/api.rs:@61 |
+| `mcp-gateway api --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway api --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway api -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:@25 |
 | `mcp-gateway api <METHOD>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:45 |
 | `mcp-gateway api <PATH>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/api.rs:49 |
-| `mcp-gateway audit` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:519 |
-| `mcp-gateway audit --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:519 |
-| `mcp-gateway audit -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:519 |
-| `mcp-gateway audit help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:519 |
+| `mcp-gateway audit` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@527 |
+| `mcp-gateway audit --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:@527 |
+| `mcp-gateway audit -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:@527 |
+| `mcp-gateway audit help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:@527 |
 | `mcp-gateway audit lookup-email` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:297 |
 | `mcp-gateway audit lookup-email --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands/trust.rs:297 |
 | `mcp-gateway audit lookup-email -h` | KEEP | short alias of `--help` | - | src/cli/subcommands/trust.rs:297 |
-| `mcp-gateway audit lookup-email --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:32 |
-| `mcp-gateway audit lookup-email --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:24 |
-| `mcp-gateway audit lookup-email --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:27 |
+| `mcp-gateway audit lookup-email --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:@58 |
+| `mcp-gateway audit lookup-email --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:@50 |
+| `mcp-gateway audit lookup-email --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:@53 |
 | `mcp-gateway audit lookup-email --cursor-stdin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/audit_lookup.rs:39 |
 | `mcp-gateway audit lookup-email --email-stdin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/audit_lookup.rs:25 |
 | `mcp-gateway audit lookup-email --from` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/audit_lookup.rs:48 |
 | `mcp-gateway audit lookup-email --limit` | INTERNAL | paging size; fixed default | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/audit_lookup.rs:45 |
 | `mcp-gateway audit lookup-email --to` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/audit_lookup.rs:51 |
-| `mcp-gateway audit lookup-email --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway audit lookup-email --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway audit lookup-email -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:10 |
+| `mcp-gateway audit lookup-email --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway audit lookup-email --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway audit lookup-email -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:@25 |
 | `mcp-gateway audit show` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:723 |
 | `mcp-gateway audit show --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:723 |
 | `mcp-gateway audit show -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:723 |
@@ -938,95 +938,95 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap import --prefix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:52 |
 | `mcp-gateway cap import -p` | KEEP | short alias of `--prefix` | - | src/cli/subcommands.rs:52 |
 | `mcp-gateway cap import <SPEC>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:52 |
-| `mcp-gateway cap import-url` | KEEP | user-facing command or flag for setup, operation or capability authoring (feature discovery) | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --auth` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --cost-per-call` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --max-endpoints` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url --prefix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url -p` | KEEP | short alias of `--prefix` | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap import-url <URL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:173 |
-| `mcp-gateway cap install` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install --branch` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install --from-github` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install --repo` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap install <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:124 |
-| `mcp-gateway cap list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:41 |
-| `mcp-gateway cap list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:41 |
-| `mcp-gateway cap list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:41 |
-| `mcp-gateway cap list <DIRECTORY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:41 |
-| `mcp-gateway cap pin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:33 |
-| `mcp-gateway cap pin --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:33 |
-| `mcp-gateway cap pin -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:33 |
-| `mcp-gateway cap pin <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:33 |
-| `mcp-gateway cap registry-list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:160 |
-| `mcp-gateway cap registry-list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:160 |
-| `mcp-gateway cap registry-list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:160 |
-| `mcp-gateway cap registry-list --capabilities` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:160 |
-| `mcp-gateway cap registry-list -C` | KEEP | short alias of `--capabilities` | - | src/cli/subcommands.rs:160 |
-| `mcp-gateway cap search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:148 |
-| `mcp-gateway cap search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:148 |
-| `mcp-gateway cap search -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:148 |
-| `mcp-gateway cap search --capabilities` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:148 |
-| `mcp-gateway cap search -C` | KEEP | short alias of `--capabilities` | - | src/cli/subcommands.rs:148 |
-| `mcp-gateway cap search <QUERY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:148 |
+| `mcp-gateway cap import-url` | KEEP | user-facing command or flag for setup, operation or capability authoring (feature discovery) | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --auth` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --cost-per-call` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --max-endpoints` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url --prefix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url -p` | KEEP | short alias of `--prefix` | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap import-url <URL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@236 |
+| `mcp-gateway cap install` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install --branch` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install --from-github` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install --repo` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap install <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@169 |
+| `mcp-gateway cap list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@60 |
+| `mcp-gateway cap list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@60 |
+| `mcp-gateway cap list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@60 |
+| `mcp-gateway cap list <DIRECTORY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@60 |
+| `mcp-gateway cap pin` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@49 |
+| `mcp-gateway cap pin --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@49 |
+| `mcp-gateway cap pin -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@49 |
+| `mcp-gateway cap pin <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@49 |
+| `mcp-gateway cap registry-list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@216 |
+| `mcp-gateway cap registry-list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@216 |
+| `mcp-gateway cap registry-list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@216 |
+| `mcp-gateway cap registry-list --capabilities` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@216 |
+| `mcp-gateway cap registry-list -C` | KEEP | short alias of `--capabilities` | - | src/cli/subcommands.rs:@216 |
+| `mcp-gateway cap search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@198 |
+| `mcp-gateway cap search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@198 |
+| `mcp-gateway cap search -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@198 |
+| `mcp-gateway cap search --capabilities` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@198 |
+| `mcp-gateway cap search -C` | KEEP | short alias of `--capabilities` | - | src/cli/subcommands.rs:@198 |
+| `mcp-gateway cap search <QUERY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@198 |
 | `mcp-gateway cap test` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:72 |
 | `mcp-gateway cap test --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:72 |
 | `mcp-gateway cap test -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:72 |
 | `mcp-gateway cap test --args` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:72 |
 | `mcp-gateway cap test -a` | KEEP | short alias of `--args` | - | src/cli/subcommands.rs:72 |
 | `mcp-gateway cap test <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:72 |
-| `mcp-gateway cap validate` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:20 |
-| `mcp-gateway cap validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:20 |
-| `mcp-gateway cap validate -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:20 |
-| `mcp-gateway cap validate <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:20 |
+| `mcp-gateway cap validate` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@28 |
+| `mcp-gateway cap validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@28 |
+| `mcp-gateway cap validate -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@28 |
+| `mcp-gateway cap validate <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@28 |
 | `mcp-gateway dashboard-link` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:189 |
 | `mcp-gateway dashboard-link --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:189 |
 | `mcp-gateway dashboard-link -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:189 |
-| `mcp-gateway dashboard-link --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:32 |
-| `mcp-gateway dashboard-link --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:24 |
-| `mcp-gateway dashboard-link --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:27 |
-| `mcp-gateway dashboard-link --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway dashboard-link --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway dashboard-link -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway doctor` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --config` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor -c` | KEEP | short alias of `--config` | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --fix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor -f` | KEEP | short alias of `--format` | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --no-registry-check` | KEEP | skips doctor's npm deprecation lookup, for hosts that must not contact registry.npmjs.org (MIK-8512); env `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --shadow` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --shadow-format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --show-stderr` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:415 |
-| `mcp-gateway doctor --start-stdio` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:415 |
+| `mcp-gateway dashboard-link --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:@58 |
+| `mcp-gateway dashboard-link --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:@50 |
+| `mcp-gateway dashboard-link --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:@53 |
+| `mcp-gateway dashboard-link --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway dashboard-link --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway dashboard-link -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway doctor` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --config` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor -c` | KEEP | short alias of `--config` | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --fix` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor -f` | KEEP | short alias of `--format` | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --no-registry-check` | KEEP | skips doctor's npm deprecation lookup, for hosts that must not contact registry.npmjs.org (MIK-8512); env `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --shadow` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --shadow-format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --show-stderr` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:@422 |
+| `mcp-gateway doctor --start-stdio` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:@422 |
 | `mcp-gateway events` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:192 |
 | `mcp-gateway events --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:192 |
 | `mcp-gateway events -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:192 |
 | `mcp-gateway events help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:192 |
-| `mcp-gateway events dead-letters` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:19 |
-| `mcp-gateway events dead-letters --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/events.rs:19 |
-| `mcp-gateway events dead-letters -h` | KEEP | short alias of `--help` | - | src/cli/events.rs:19 |
-| `mcp-gateway events dead-letters --all` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:42 |
-| `mcp-gateway events dead-letters --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:32 |
-| `mcp-gateway events dead-letters --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:24 |
-| `mcp-gateway events dead-letters --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:27 |
+| `mcp-gateway events dead-letters` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:@20 |
+| `mcp-gateway events dead-letters --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/events.rs:@20 |
+| `mcp-gateway events dead-letters -h` | KEEP | short alias of `--help` | - | src/cli/events.rs:@20 |
+| `mcp-gateway events dead-letters --all` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:@43 |
+| `mcp-gateway events dead-letters --ca-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:@58 |
+| `mcp-gateway events dead-letters --client-cert` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:@50 |
+| `mcp-gateway events dead-letters --client-key` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:@53 |
 | `mcp-gateway events dead-letters --reason` | INTERNAL | filters beyond list/replay/discard need | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/events.rs:48 |
 | `mcp-gateway events dead-letters --subscription` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:45 |
-| `mcp-gateway events dead-letters --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway events dead-letters --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway events dead-letters -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway events dead-letters <ACTION>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:37 |
+| `mcp-gateway events dead-letters --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway events dead-letters --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway events dead-letters -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway events dead-letters <ACTION>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:@38 |
 | `mcp-gateway events dead-letters <ID>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/events.rs:39 |
 | `mcp-gateway get` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:380 |
 | `mcp-gateway get --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:380 |
@@ -1042,71 +1042,71 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway identity --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:119 |
 | `mcp-gateway identity -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:119 |
 | `mcp-gateway identity help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:119 |
-| `mcp-gateway identity grants` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:16 |
-| `mcp-gateway identity grants --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:16 |
-| `mcp-gateway identity grants -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:16 |
-| `mcp-gateway identity grants help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/identity.rs:16 |
-| `mcp-gateway identity grants grant` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --agent` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --any-agent` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --capability` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --expires-at` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --grant-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --owner` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --owner-label` | INTERNAL | free-text metadata; default blank | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --provenance` | INTERNAL | free-text metadata; defaults to the command name | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --reason` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --replace` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --scope` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --subject` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --subject-label` | INTERNAL | free-text metadata; default blank | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --tool` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants grant --ttl-seconds` | INTERNAL | overlaps --expires-at | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:41 |
-| `mcp-gateway identity grants list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list --active-only` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants list -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:25 |
-| `mcp-gateway identity grants revoke` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke --grant-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:114 |
-| `mcp-gateway identity grants revoke --revoked-at` | AUTO | use current time | `#[arg(hide = true)]`: still accepted; unset uses the current time (src/commands/identity.rs:203); no UPGRADING item: the flag and its default behave as before | src/cli/identity.rs:114 |
+| `mcp-gateway identity grants` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@20 |
+| `mcp-gateway identity grants --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:@20 |
+| `mcp-gateway identity grants -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:@20 |
+| `mcp-gateway identity grants help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/identity.rs:@20 |
+| `mcp-gateway identity grants grant` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --agent` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --any-agent` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --capability` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --expires-at` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --grant-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --owner` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --owner-label` | INTERNAL | free-text metadata; default blank | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --provenance` | INTERNAL | free-text metadata; defaults to the command name | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --reason` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --replace` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --scope` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --subject` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --subject-label` | INTERNAL | free-text metadata; default blank | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --tool` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants grant --ttl-seconds` | INTERNAL | overlaps --expires-at | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/identity.rs:@51 |
+| `mcp-gateway identity grants list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list --active-only` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants list -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:@32 |
+| `mcp-gateway identity grants revoke` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke -h` | KEEP | short alias of `--help` | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke --file` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke -f` | KEEP | short alias of `--format` | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke --grant-id` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/identity.rs:@129 |
+| `mcp-gateway identity grants revoke --revoked-at` | AUTO | use current time | `#[arg(hide = true)]`: still accepted; unset uses the current time (src/commands/identity.rs:203); no UPGRADING item: the flag and its default behave as before | src/cli/identity.rs:@129 |
 | `mcp-gateway import` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:68 |
 | `mcp-gateway import --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:68 |
 | `mcp-gateway import -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:68 |
 | `mcp-gateway import help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:68 |
-| `mcp-gateway import apply` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --context-integrity-profile` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply -f` | KEEP | short alias of `--format` | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --kind` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply --source-name` | AUTO | derive from file name | `#[arg(hide = true)]`: still accepted; unset derives the name from the file name (src/commands/protocol_import.rs:122); no UPGRADING item: the flag and its default behave as before | src/cli/subcommands.rs:233 |
-| `mcp-gateway import apply <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:233 |
-| `mcp-gateway import preview` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview --context-integrity-profile` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview -f` | KEEP | short alias of `--format` | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview --kind` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview --source-name` | AUTO | derive from file name | `#[arg(hide = true)]`: still accepted; unset derives the name from the file name (src/commands/protocol_import.rs:122); no UPGRADING item: the flag and its default behave as before | src/cli/subcommands.rs:209 |
-| `mcp-gateway import preview <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:209 |
+| `mcp-gateway import apply` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --context-integrity-profile` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply -f` | KEEP | short alias of `--format` | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --kind` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply -o` | KEEP | short alias of `--output` | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply --source-name` | AUTO | derive from file name | `#[arg(hide = true)]`: still accepted; unset derives the name from the file name (src/commands/protocol_import.rs:122); no UPGRADING item: the flag and its default behave as before | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import apply <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@304 |
+| `mcp-gateway import preview` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview --context-integrity-profile` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview -f` | KEEP | short alias of `--format` | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview --kind` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview --source-name` | AUTO | derive from file name | `#[arg(hide = true)]`: still accepted; unset derives the name from the file name (src/commands/protocol_import.rs:122); no UPGRADING item: the flag and its default behave as before | src/cli/subcommands.rs:@277 |
+| `mcp-gateway import preview <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:@277 |
 | `mcp-gateway init` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:153 |
 | `mcp-gateway init --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:153 |
 | `mcp-gateway init -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:153 |
@@ -1118,42 +1118,42 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway kubernetes --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/command.rs:77 |
 | `mcp-gateway kubernetes -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/command.rs:77 |
 | `mcp-gateway kubernetes help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/command.rs:77 |
-| `mcp-gateway kubernetes apply-plan` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan --approve-apply` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan --execute` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes apply-plan <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:347 |
-| `mcp-gateway kubernetes controller` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --cycles` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --interval-seconds` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller --watch` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes controller <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:316 |
-| `mcp-gateway kubernetes plan` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway kubernetes plan <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:300 |
-| `mcp-gateway list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:364 |
-| `mcp-gateway list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:364 |
-| `mcp-gateway list -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:364 |
-| `mcp-gateway list --available` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:364 |
-| `mcp-gateway list --config` | REMOVE | a second `--config` with its own `gateway.yaml` default beside the global one (and its `MCP_GATEWAY_CONFIG` form) | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:364 |
-| `mcp-gateway list -c` | REMOVE | short alias of `--config` | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:364 |
-| `mcp-gateway list --json` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:364 |
+| `mcp-gateway kubernetes apply-plan` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan --approve-apply` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan --execute` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes apply-plan <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@432 |
+| `mcp-gateway kubernetes controller` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --cycles` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --interval-seconds` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller --watch` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes controller <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@400 |
+| `mcp-gateway kubernetes plan` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan --format` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan --namespace` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan -n` | INTERNAL | short alias of `--namespace` | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway kubernetes plan <RESOURCES>` | INTERNAL | enterprise-alpha controller | `#[command(hide = true)]`: still runs; the DEPLOYMENT.md section moves to deploy/kubernetes/enterprise-alpha/README.md (P6) | src/cli/subcommands.rs:@381 |
+| `mcp-gateway list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@371 |
+| `mcp-gateway list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:@371 |
+| `mcp-gateway list -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:@371 |
+| `mcp-gateway list --available` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@371 |
+| `mcp-gateway list --config` | REMOVE | a second `--config` with its own `gateway.yaml` default beside the global one (and its `MCP_GATEWAY_CONFIG` form) | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:@371 |
+| `mcp-gateway list -c` | REMOVE | short alias of `--config` | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:@371 |
+| `mcp-gateway list --json` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@371 |
 | `mcp-gateway provenance` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:111 |
 | `mcp-gateway provenance --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:111 |
 | `mcp-gateway provenance -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:111 |
@@ -1173,12 +1173,12 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway ranking --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:86 |
 | `mcp-gateway ranking -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:86 |
 | `mcp-gateway ranking help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:86 |
-| `mcp-gateway ranking eval` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
-| `mcp-gateway ranking eval --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
-| `mcp-gateway ranking eval -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
-| `mcp-gateway ranking eval --format` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
-| `mcp-gateway ranking eval -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
-| `mcp-gateway ranking eval <FILE>` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:269 |
+| `mcp-gateway ranking eval` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
+| `mcp-gateway ranking eval --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
+| `mcp-gateway ranking eval -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
+| `mcp-gateway ranking eval --format` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
+| `mcp-gateway ranking eval -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
+| `mcp-gateway ranking eval <FILE>` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:@347 |
 | `mcp-gateway remove` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:350 |
 | `mcp-gateway remove -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:350 |
@@ -1187,15 +1187,15 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway remove --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
-| `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:532 |
-| `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:532 |
-| `mcp-gateway runtime -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:532 |
-| `mcp-gateway runtime help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:532 |
-| `mcp-gateway runtime compile` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:602 |
-| `mcp-gateway runtime compile --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:602 |
-| `mcp-gateway runtime compile -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:602 |
-| `mcp-gateway runtime compile --both` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:602 |
-| `mcp-gateway runtime compile <DESCRIPTOR>` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:602 |
+| `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:@537 |
+| `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:@537 |
+| `mcp-gateway runtime -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:@537 |
+| `mcp-gateway runtime help` | INTERNAL | clap-generated: prints a subcommand's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:@537 |
+| `mcp-gateway runtime compile` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@272 |
+| `mcp-gateway runtime compile --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@272 |
+| `mcp-gateway runtime compile -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@272 |
+| `mcp-gateway runtime compile --both` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@272 |
+| `mcp-gateway runtime compile <DESCRIPTOR>` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/mod.rs:@272 |
 | `mcp-gateway serve` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:39 |
 | `mcp-gateway serve --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:39 |
 | `mcp-gateway serve -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:39 |
@@ -1219,14 +1219,14 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway setup export -t` | KEEP | short alias of `--target` | - | src/cli/setup.rs:67 |
 | `mcp-gateway setup export --watch` | INTERNAL | client-config tuning; sane defaults per target | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/setup.rs:67 |
 | `mcp-gateway setup export -w` | INTERNAL | client-config tuning; sane defaults per target | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/setup.rs:67 |
-| `mcp-gateway setup wizard` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard -h` | KEEP | short alias of `--help` | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard --configure-client` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard -o` | KEEP | short alias of `--output` | - | src/cli/setup.rs:22 |
-| `mcp-gateway setup wizard --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:22 |
+| `mcp-gateway setup wizard` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard -h` | KEEP | short alias of `--help` | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard --configure-client` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard --output` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard -o` | KEEP | short alias of `--output` | - | src/cli/setup.rs:@25 |
+| `mcp-gateway setup wizard --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/setup.rs:@25 |
 | `mcp-gateway skills` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:254 |
 | `mcp-gateway skills --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:254 |
 | `mcp-gateway skills -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:254 |
@@ -1250,28 +1250,28 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway skills list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:103 |
 | `mcp-gateway skills list -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:103 |
 | `mcp-gateway skills list --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:103 |
-| `mcp-gateway skills remove` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills remove -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills remove --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:135 |
-| `mcp-gateway skills search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:111 |
-| `mcp-gateway skills search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:111 |
-| `mcp-gateway skills search -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:111 |
-| `mcp-gateway skills search --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:111 |
-| `mcp-gateway skills search <QUERY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:111 |
-| `mcp-gateway skills show` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:123 |
-| `mcp-gateway skills show --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:123 |
-| `mcp-gateway skills show -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:123 |
-| `mcp-gateway skills show --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:123 |
-| `mcp-gateway skills show <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:123 |
+| `mcp-gateway skills remove` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills remove -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills remove --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@157 |
+| `mcp-gateway skills search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@121 |
+| `mcp-gateway skills search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:@121 |
+| `mcp-gateway skills search -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:@121 |
+| `mcp-gateway skills search --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:@121 |
+| `mcp-gateway skills search <QUERY>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@121 |
+| `mcp-gateway skills show` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@139 |
+| `mcp-gateway skills show --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/skills.rs:@139 |
+| `mcp-gateway skills show -h` | KEEP | short alias of `--help` | - | src/cli/skills.rs:@139 |
+| `mcp-gateway skills show --registry` | KEEP | user-facing command or flag for setup, operation or capability authoring (env MCP_GATEWAY_SKILLS_REGISTRY) | - | src/cli/skills.rs:@139 |
+| `mcp-gateway skills show <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/skills.rs:@139 |
 | `mcp-gateway stats` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:174 |
 | `mcp-gateway stats --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:174 |
 | `mcp-gateway stats -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:174 |
-| `mcp-gateway stats --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway stats --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:10 |
-| `mcp-gateway stats -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:10 |
+| `mcp-gateway stats --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway stats --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:@25 |
+| `mcp-gateway stats -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:@25 |
 | `mcp-gateway tls` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:94 |
 | `mcp-gateway tls --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:94 |
 | `mcp-gateway tls -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:94 |
@@ -1311,38 +1311,38 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway tool --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:243 |
 | `mcp-gateway tool -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:243 |
 | `mcp-gateway tool help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:243 |
-| `mcp-gateway tool completions` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:717 |
-| `mcp-gateway tool completions --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:717 |
-| `mcp-gateway tool completions -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:717 |
-| `mcp-gateway tool completions --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_completions_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:717 |
-| `mcp-gateway tool completions -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_completions_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:717 |
-| `mcp-gateway tool completions <SHELL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:717 |
-| `mcp-gateway tool inspect` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_inspect_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_inspect_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect -f` | KEEP | short alias of `--format` | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool inspect <TOOL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:686 |
-| `mcp-gateway tool invoke` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke --args` | INTERNAL | overlaps <KEY=VALUE> | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke -a` | INTERNAL | overlaps <KEY=VALUE> | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_invoke_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_invoke_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke -f` | KEEP | short alias of `--format` | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke <KEY=VALUE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool invoke <TOOL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:627 |
-| `mcp-gateway tool list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:666 |
-| `mcp-gateway tool list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/mod.rs:666 |
-| `mcp-gateway tool list -h` | KEEP | short alias of `--help` | - | src/cli/mod.rs:666 |
-| `mcp-gateway tool list --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_list_reads_the_configured_directories`, `flag_and_env_override_the_config`, `no_config_keeps_the_local_capabilities_directory`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:666 |
-| `mcp-gateway tool list -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_list_reads_the_configured_directories`, `flag_and_env_override_the_config`, `no_config_keeps_the_local_capabilities_directory`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/mod.rs:666 |
-| `mcp-gateway tool list --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/mod.rs:666 |
-| `mcp-gateway tool list -f` | KEEP | short alias of `--format` | - | src/cli/mod.rs:666 |
+| `mcp-gateway tool completions` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@110 |
+| `mcp-gateway tool completions --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/tool.rs:@110 |
+| `mcp-gateway tool completions -h` | KEEP | short alias of `--help` | - | src/cli/tool.rs:@110 |
+| `mcp-gateway tool completions --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_completions_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@110 |
+| `mcp-gateway tool completions -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_completions_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@110 |
+| `mcp-gateway tool completions <SHELL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@110 |
+| `mcp-gateway tool inspect` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect -h` | KEEP | short alias of `--help` | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_inspect_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_inspect_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect -f` | KEEP | short alias of `--format` | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool inspect <TOOL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@81 |
+| `mcp-gateway tool invoke` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke -h` | KEEP | short alias of `--help` | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke --args` | INTERNAL | overlaps <KEY=VALUE> | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke -a` | INTERNAL | overlaps <KEY=VALUE> | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_invoke_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_invoke_reads_the_configured_directories`; the -C/env override, shared across commands: `flag_and_env_override_the_config`, exercised on `tool list`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke -f` | KEEP | short alias of `--format` | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke <KEY=VALUE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool invoke <TOOL>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@27 |
+| `mcp-gateway tool list` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list -h` | KEEP | short alias of `--help` | - | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list --capabilities` | AUTO | defaults to `./capabilities` and ignores the config; derive from `capabilities.directories` of the loaded config (env MCP_GATEWAY_CAPABILITIES) | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_list_reads_the_configured_directories`, `flag_and_env_override_the_config`, `no_config_keeps_the_local_capabilities_directory`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list -C` | AUTO | short alias of `--capabilities` | shipped: unset reads the loaded config's `capabilities.directories`, as the gateway does; the flag and env stay hidden overrides, still honoured (tests/surf2_capability_dirs.rs (`tool_list_reads_the_configured_directories`, `flag_and_env_override_the_config`, `no_config_keeps_the_local_capabilities_directory`)); see upgrading.d/3755.md (hidden flag) and upgrading.d/8044-4.md (derived from the config) | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list --format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/tool.rs:@63 |
+| `mcp-gateway tool list -f` | KEEP | short alias of `--format` | - | src/cli/tool.rs:@63 |
 | `mcp-gateway trust` | INTERNAL | TrustCard and CBOM metadata for catalogue maintainers | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:103 |
 | `mcp-gateway trust --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:103 |
 | `mcp-gateway trust -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:103 |
@@ -1397,13 +1397,13 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway trust validate --format` | INTERNAL | TrustCard and CBOM metadata for catalogue maintainers | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:493 |
 | `mcp-gateway trust validate -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:493 |
 | `mcp-gateway trust validate --strict` | INTERNAL | TrustCard and CBOM metadata for catalogue maintainers | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:493 |
-| `mcp-gateway upgrade` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:489 |
-| `mcp-gateway upgrade --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:489 |
-| `mcp-gateway upgrade -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:489 |
-| `mcp-gateway upgrade --data-dir` | KEEP | flag form of `MCP_GATEWAY_CONFIG_DIR` for volume-mounted deployments (env MCP_GATEWAY_CONFIG_DIR) | - | src/cli/command.rs:489 |
-| `mcp-gateway upgrade --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:489 |
-| `mcp-gateway upgrade --quiet` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:489 |
-| `mcp-gateway upgrade -q` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:489 |
+| `mcp-gateway upgrade` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade --data-dir` | KEEP | flag form of `MCP_GATEWAY_CONFIG_DIR` for volume-mounted deployments (env MCP_GATEWAY_CONFIG_DIR) | - | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade --dry-run` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade --quiet` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:@496 |
+| `mcp-gateway upgrade -q` | INTERNAL | log-level covers it | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:@496 |
 | `mcp-gateway validate` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:207 |
 | `mcp-gateway validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:207 |
 | `mcp-gateway validate -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:207 |
@@ -1416,12 +1416,12 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway validate <PATHS>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:207 |
 | `mcp-gateway audit verify --json` | KEEP | the verdict as one JSON document, pass or fail | - | src/cli/subcommands/trust.rs:296 |
 | `mcp-gateway cap list --json` | KEEP | the listing as one JSON document | - | src/cli/subcommands.rs:55 |
-| `mcp-gateway cap registry-list --json` | KEEP | the index as one JSON document | - | src/cli/subcommands.rs:183 |
-| `mcp-gateway cap search --json` | KEEP | the hits as one JSON document | - | src/cli/subcommands.rs:172 |
-| `mcp-gateway cap test --json` | KEEP | the call's result as one JSON document | - | src/cli/subcommands.rs:93 |
-| `mcp-gateway cap validate --json` | KEEP | the validated capability as one JSON document | - | src/cli/subcommands.rs:31 |
-| `mcp-gateway dashboard-link --json` | KEEP | the link as one JSON document; errors as the shared JSON error | - | src/cli/dashboard_link.rs:18 |
-| `mcp-gateway get --json` | KEEP | the backend as one JSON document, values hidden | - | src/cli/command.rs:386 |
+| `mcp-gateway cap registry-list --json` | KEEP | the index as one JSON document | - | src/cli/subcommands.rs:@222 |
+| `mcp-gateway cap search --json` | KEEP | the hits as one JSON document | - | src/cli/subcommands.rs:@208 |
+| `mcp-gateway cap test --json` | KEEP | the call's result as one JSON document | - | src/cli/subcommands.rs:114 |
+| `mcp-gateway cap validate --json` | KEEP | the validated capability as one JSON document | - | src/cli/subcommands.rs:@36 |
+| `mcp-gateway dashboard-link --json` | KEEP | the link as one JSON document; errors as the shared JSON error | - | src/cli/dashboard_link.rs:@41 |
+| `mcp-gateway get --json` | KEEP | the backend as one JSON document, values hidden | - | src/cli/command.rs:@392 |
 | `mcp-gateway hash-key --json` | KEEP | the digest as one JSON document | - | src/cli/command.rs:145 |
 | `mcp-gateway provenance verify --json` | KEEP | the verdict as one JSON document, valid or not | - | src/cli/subcommands/trust.rs:351 |
 | `mcp-gateway skills list --json` | KEEP | the registry as one JSON document | - | src/cli/skills.rs:104 |
