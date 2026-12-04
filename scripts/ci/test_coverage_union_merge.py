@@ -144,13 +144,13 @@ class UnionRows(unittest.TestCase):
 
 
 class MergeRow(unittest.TestCase):
-    def merge_fixture(self, root, rename, stamp_ns=10**9):
+    def merge_fixture(self, root, rename, stamp_ns=10**9, parts=PARTS):
         copy_scripts(root, ["scripts/ci/coverage_shard_merge.sh",
                             "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
                             "scripts/ci/lib_union.py"])
         env = fixture_env(root)
         contents = {}
-        for k, part in enumerate(PARTS, 1):
+        for k, part in enumerate(parts, 1):
             leg = root / part
             copy_scripts(leg, ["scripts/ci/lib-parts.sh", "scripts/ci/coverage_shard_bundle.sh",
                                "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
@@ -182,7 +182,7 @@ class MergeRow(unittest.TestCase):
             done = run(["bash", "scripts/ci/coverage_shard_bundle.sh", part], leg, env)
             self.assertEqual(done.returncode, 0, f"{part} bundle: {done.stdout}{done.stderr}")
             shutil.copytree(leg / "bundle", root / "shards" / f"cov-shard-{part}")
-        done = run(["bash", "scripts/ci/coverage_shard_merge.sh", *PARTS], root, env)
+        done = run(["bash", "scripts/ci/coverage_shard_merge.sh", *parts], root, env)
         return done, contents
 
     def test_m1_rename_bundle_merge_and_collision_control(self):
@@ -203,9 +203,10 @@ class MergeRow(unittest.TestCase):
                     self.assertIn("mcp_gateway-abc123: coverage sections differ between shards", output)
 
     def test_m2_executable_not_newer_than_the_start_is_refused(self):
-        # Equal mtimes are the clock-tick case: the helper's strict -newer rule must still refuse them.
+        # Equal mtimes are the clock-tick case: the helper's strict -newer rule must still refuse them. One leg
+        # only, so the refusal can come from no other leg.
         with TemporaryDirectory() as tmp:
-            done, _ = self.merge_fixture(Path(tmp), True, stamp_ns=0)
+            done, _ = self.merge_fixture(Path(tmp), True, stamp_ns=0, parts=PARTS[:1])
             self.assertNotEqual(done.returncode, 0, "an executable as old as the run's start was accepted")
             self.assertIn("expected one lib test executable, found 0", done.stdout + done.stderr)
 
