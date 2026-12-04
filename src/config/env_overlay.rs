@@ -271,8 +271,8 @@ fn line_number_of(text: &str, buffer: &str) -> Option<usize> {
 /// lines inside an unbalanced quote into one value, so a substitution on a
 /// continuation line is expanded like any other — and a `#` beginning such a
 /// line is part of the value rather than a comment. The lines are cut where
-/// `dotenvy`'s own reader cuts them ([`logical_lines`]), not where this scan
-/// would guess.
+/// `dotenvy`'s own reader cuts them (`load::logical_lines`), not where this
+/// scan would guess.
 pub(crate) fn substitution_naming_defined_key(
     text: &str,
     defined: &BTreeSet<String>,
@@ -284,7 +284,7 @@ pub(crate) fn substitution_naming_defined_key(
     // key all the files own refused `A=1` followed by `B=${A}` -- a
     // configuration that resolves exactly as written.
     let mut unresolved_here = defined.clone();
-    for line in logical_lines(text) {
+    for line in load::logical_lines(text) {
         let line = line.trim_start();
         if line.starts_with('#') {
             continue;
@@ -319,92 +319,6 @@ pub(crate) fn substitution_naming_defined_key(
         unresolved_here.remove(&key);
     }
     None
-}
-
-/// Where `dotenvy`'s line reader stands after a character (0.15.7 `iter.rs`,
-/// `ParseState`). `Single` is its `StrongOpen`, `Double` its `WeakOpen`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LineState {
-    Complete,
-    WhiteSpace,
-    Escape,
-    Single,
-    SingleEscape,
-    Double,
-    DoubleEscape,
-}
-
-/// `text` cut into the lines `dotenvy` 0.15.7 hands its assignment parser
-/// (`iter.rs`, `QuotedLines::next` and `eval_end_state`), as slices of `text`:
-/// a value is a secret and is never copied.
-///
-/// A port rather than an approximation, because the reader's rules are not the
-/// obvious ones and a scanner that guesses them misses references. After other
-/// text, each whitespace character flips the reader between "just saw
-/// whitespace" and not, and a `#` is a comment only in the first state: after
-/// one or three spaces, never after two. So `A=  # don't` is no comment to the
-/// reader: the apostrophe opens a quote and
-/// the next physical lines join this one. A line whose text so far begins with
-/// `#` is dropped whole.
-///
-/// Reference: dotenvy 0.15.7 (MIT license), `src/iter.rs`. dotenvy exposes
-/// only the parsed pairs, not where it cut the lines, so the rule is restated
-/// here; `logical_lines_tests` holds it to dotenvy's own output.
-fn logical_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let mut state = LineState::Complete;
-        let mut end = 0;
-        while end < rest.len() {
-            let start = end;
-            end = rest[start..].find('\n').map_or(rest.len(), |i| start + i + 1);
-            if rest[..end].trim_start().starts_with('#') {
-                rest = &rest[end..];
-                return Some("");
-            }
-            for (i, c) in rest[start..end].char_indices() {
-                state = match (state, c) {
-                    (LineState::WhiteSpace, '#') => {
-                        let line = &rest[..start + i];
-                        rest = &rest[end..];
-                        return Some(line);
-                    }
-                    (LineState::Complete | LineState::WhiteSpace, '\\') => LineState::Escape,
-                    (LineState::Complete | LineState::WhiteSpace, '"') => LineState::Double,
-                    (LineState::Complete | LineState::WhiteSpace, '\'') => LineState::Single,
-                    (LineState::Complete, w) if w.is_whitespace() && w != '\n' && w != '\r' => {
-                        LineState::WhiteSpace
-                    }
-                    (LineState::Complete | LineState::WhiteSpace | LineState::Escape, _) => {
-                        LineState::Complete
-                    }
-                    (LineState::Double, '\\') => LineState::DoubleEscape,
-                    (LineState::Double, '"') => LineState::Complete,
-                    (LineState::Double | LineState::DoubleEscape, _) => LineState::Double,
-                    (LineState::Single, '\\') => LineState::SingleEscape,
-                    (LineState::Single, '\'') => LineState::Complete,
-                    (LineState::Single | LineState::SingleEscape, _) => LineState::Single,
-                };
-            }
-            if state == LineState::Complete {
-                break;
-            }
-        }
-        // An open quote at the end of `text` is a parse error to `dotenvy`, so
-        // the load fails anyway; the remainder is returned as one line. A
-        // complete line loses its line ending, as `dotenvy`'s does.
-        let mut line = &rest[..end];
-        rest = &rest[end..];
-        if state == LineState::Complete
-            && let Some(stripped) = line.strip_suffix('\n')
-        {
-            line = stripped.strip_suffix('\r').unwrap_or(stripped);
-        }
-        Some(line)
-    })
 }
 
 impl EnvOverlay {
@@ -801,81 +715,5 @@ impl Evaluated {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = self.startup_session.0.take();
         env
-    }
-}
-
-#[cfg(test)]
-mod logical_lines_tests {
-    /// The keys each logical line assigns, in order, as the scan reads them.
-    fn keys_by_logical_line(text: &str) -> Vec<String> {
-        super::logical_lines(text)
-            .map(str::trim_start)
-            .filter(|line| !line.starts_with('#'))
-            .filter_map(|line| line.split_once('='))
-            .map(|(key, _)| key.trim().to_owned())
-            .collect()
-    }
-
-    /// The keys `dotenvy` itself assigns, in order, repeats kept.
-    fn keys_by_dotenvy(text: &str) -> Vec<String> {
-        dotenvy::from_read_iter(std::io::Cursor::new(text.as_bytes()))
-            .map(|pair| match pair {
-                Ok((key, _)) => key,
-                Err(e) => panic!("dotenvy must parse {text:?}: {e}"),
-            })
-            .collect()
-    }
-
-    /// The port cuts lines where `dotenvy` does. `dotenvy` shows only the pairs
-    /// it produced, so the cut is compared through them: a line joined or split
-    /// differently assigns a different set of keys. A `dotenvy` upgrade that
-    /// moves the rule turns this red.
-    #[test]
-    fn logical_lines_split_where_dotenvy_does() {
-        let cases = [
-            // One space before `#`: a comment, so line 2 stands alone.
-            "A= # don't\nB=1\n",
-            // Two spaces: no comment to the reader; the quote runs to line 3.
-            "A=  # don't\nB=1\n'\nC=2\n",
-            // Three spaces: a comment again, so line 2 stands alone.
-            "A=   # don't\nB=1\n",
-            // A tab, and a no-break space, end the line as one space does.
-            "A=\t# don't\nB=1\n",
-            "A=\u{a0}# don't\nB=1\n",
-            // A `#` inside quotes is value text, on one line or across two.
-            "A=\"x # y\"\nB=1\n",
-            "A='x #y\nB=1'\nC=2\n",
-            // An escaped quote keeps a double-quoted value open.
-            "A=\"x\\\"\nB=1\"\nC=2\n",
-            // A whole-line comment, and a value that begins with `#`.
-            "# c\nA=#x\nB=1\n",
-            // A repeated key, and CRLF line endings.
-            "A=1\r\nB=2\r\nA=3\r\n",
-        ];
-        for text in cases {
-            assert_eq!(
-                keys_by_logical_line(text),
-                keys_by_dotenvy(text),
-                "the scan must cut lines where dotenvy does: {text:?}"
-            );
-        }
-    }
-
-    /// The exact slices at the boundaries the key comparison cannot see: where
-    /// a comment cuts, where a joined line ends, and the line ending dropped.
-    #[test]
-    fn logical_lines_are_the_exact_slices() {
-        let cases: [(&str, &[&str]); 3] = [
-            ("A=v # x\nB=1\r\n", &["A=v ", "B=1"]),
-            ("A=  # x'\nB=1'\nC=2", &["A=  # x'\nB=1'", "C=2"]),
-            ("# c\nA=1\n", &["", "A=1"]),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(
-                super::logical_lines(text).collect::<Vec<_>>(),
-                expected,
-                "{text:?}"
-            );
-        }
     }
 }

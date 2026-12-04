@@ -248,7 +248,132 @@ pub(super) fn first_expanded_substitution(
     None
 }
 
+/// The quote a logical line is inside, as `dotenvy`'s line reader sees it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    None,
+    Single,
+    Double,
+}
+
+/// What one physical line does to the logical line it belongs to.
+enum Reading {
+    /// The logical line ends with this physical line.
+    Ends,
+    /// A quote is still open, so the next physical line joins this one.
+    Continues(Quote),
+    /// A comment starts at this byte offset; the rest of the line is dropped.
+    CommentAt(usize),
+}
+
+/// Reads one physical line, entered inside `quote`, by the rules of
+/// `dotenvy` 0.15.7's line reader (MIT license, `src/iter.rs`).
+///
+/// Outside quotes, each whitespace character after other text flips a "just
+/// saw whitespace" flag, and `#` starts a comment only while it is set: after
+/// one or three spaces, not after two. A backslash takes the next character,
+/// inside a quote or out.
+fn read_physical(line: &str, entered: Quote) -> Reading {
+    let mut quote = entered;
+    let mut escaped = false;
+    let mut after_space = false;
+    for (at, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            after_space = false;
+            continue;
+        }
+        match (quote, ch) {
+            (Quote::Single, '\'') | (Quote::Double, '"') => quote = Quote::None,
+            (Quote::Single | Quote::Double, _) => {}
+            (Quote::None, '#') if after_space => return Reading::CommentAt(at),
+            (Quote::None, '\'') => quote = Quote::Single,
+            (Quote::None, '"') => quote = Quote::Double,
+            (Quote::None, '\n' | '\r') => after_space = false,
+            (Quote::None, space) if space.is_whitespace() => after_space = !after_space,
+            (Quote::None, _) => after_space = false,
+        }
+        if quote != Quote::None {
+            after_space = false;
+        }
+    }
+    if quote == Quote::None {
+        Reading::Ends
+    } else {
+        Reading::Continues(quote)
+    }
+}
+
+/// `text` cut into the lines `dotenvy` 0.15.7 hands its assignment parser, as
+/// slices of `text`: a value is a secret and is never copied.
+///
+/// `dotenvy` exposes only the pairs it parsed, not where it cut the lines, so
+/// the rule is restated in [`read_physical`] and `logical_lines_tests` holds it
+/// to `dotenvy`'s own output. A logical line whose text so far begins with `#`
+/// is dropped whole; a line that ends loses its line ending.
+pub(super) fn logical_lines(text: &str) -> LogicalLines<'_> {
+    LogicalLines { rest: text }
+}
+
+/// The iterator [`logical_lines`] returns.
+pub(super) struct LogicalLines<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Iterator for LogicalLines<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let text = self.rest;
+        if text.is_empty() {
+            return None;
+        }
+        let mut quote = Quote::None;
+        let mut taken = 0;
+        loop {
+            let through = text[taken..].find('\n').map_or(text.len(), |n| taken + n + 1);
+            if text[..through].trim_start().starts_with('#') {
+                self.rest = &text[through..];
+                return Some("");
+            }
+            match read_physical(&text[taken..through], quote) {
+                Reading::CommentAt(at) => {
+                    self.rest = &text[through..];
+                    return Some(&text[..taken + at]);
+                }
+                Reading::Continues(open) if through < text.len() => {
+                    quote = open;
+                    taken = through;
+                }
+                // An open quote at the end of the file is a parse error to
+                // `dotenvy`, so the load fails anyway.
+                Reading::Continues(_) => {
+                    self.rest = "";
+                    return Some(text);
+                }
+                Reading::Ends => {
+                    self.rest = &text[through..];
+                    let line = &text[..through];
+                    let line = line
+                        .strip_suffix('\n')
+                        .map_or(line, |l| l.strip_suffix('\r').unwrap_or(l));
+                    return Some(line);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "digest_tests.rs"]
 mod digest_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "logical_lines_tests.rs"]
+mod logical_lines_tests;
