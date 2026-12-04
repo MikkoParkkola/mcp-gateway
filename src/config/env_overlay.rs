@@ -367,7 +367,7 @@ fn logical_lines(text: &str) -> impl Iterator<Item = &str> {
             }
             for (i, c) in rest[start..end].char_indices() {
                 state = match (state, c) {
-                    (LineState::WhiteSpace, '#') => {
+                    (LineState::WhiteSpace, '#') if false => {
                         let line = &rest[..start + i];
                         rest = &rest[end..];
                         return Some(line);
