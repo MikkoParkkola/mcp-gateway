@@ -73,7 +73,7 @@ fn completion_name(value: &str) -> &'static str {
 /// A fresh copy of `source` holding only what completion reads: names, help (short and long), how it takes values,
 /// its value list and hint, and the shape flags clap checks when it builds the tree. Relations (`requires`,
 /// `conflicts_with`,
-/// groups) and aliases are left out: completion never uses them, and a relation may name a hidden argument this
+/// groups) and visible aliases are left out: completion never uses them, and a relation may name a hidden argument this
 /// copy removes. clap cannot clear a relation on a cloned argument, hence the rebuild.
 fn completion_arg(source: &Arg) -> Arg {
     let mut arg = Arg::new(completion_name(source.get_id().as_str()))
@@ -90,6 +90,20 @@ fn completion_arg(source: &Arg) -> Arg {
     }
     if let Some(short) = source.get_short() {
         arg = arg.short(short);
+    }
+    // Hidden aliases too (a visible one would change what clap_complete offers): the fish and PowerShell walkers step
+    // over the value given after an old spelling such as `--url`.
+    let visible = source.get_visible_aliases().unwrap_or_default();
+    for alias in source.get_all_aliases().unwrap_or_default() {
+        if !visible.contains(&alias) {
+            arg = arg.alias(completion_name(alias));
+        }
+    }
+    let visible = source.get_visible_short_aliases().unwrap_or_default();
+    for alias in source.get_all_short_aliases().unwrap_or_default() {
+        if !visible.contains(&alias) {
+            arg = arg.short_alias(alias);
+        }
     }
     if let Some(help) = source.get_help() {
         arg = arg.help(help.clone());
@@ -269,6 +283,16 @@ fn value_key(arg: &Arg) -> Option<String> {
         .or_else(|| arg.get_index().map(|index| (index - 1).to_string()))
 }
 
+/// The hidden aliases the completion copy keeps, as typed (`--url`, `-u`): words after which a walker skips a value.
+fn hidden_alias_words(arg: &Arg) -> Vec<String> {
+    let longs = arg.get_all_aliases().unwrap_or_default().into_iter();
+    let shorts = arg.get_all_short_aliases().unwrap_or_default().into_iter();
+    longs
+        .map(|long| format!("--{long}"))
+        .chain(shorts.map(|short| format!("-{short}")))
+        .collect()
+}
+
 fn fish_display(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
@@ -285,7 +309,10 @@ fn generate_fish(tree: &Command) -> String {
             if arg.is_hide_set() {
                 // Skip-only: the walker steps over this flag's value; no line offers the flag.
                 let words = arg.get_long().map(|long| format!("--{long}")).into_iter();
-                for word in words.chain(arg.get_short().map(|short| format!("-{short}"))) {
+                let words = words
+                    .chain(arg.get_short().map(|short| format!("-{short}")))
+                    .chain(hidden_alias_words(arg));
+                for word in words {
                     let _ = write!(table, " \\\n        '{path}|skip|{word}|'");
                 }
                 continue;
@@ -297,6 +324,11 @@ fn generate_fish(tree: &Command) -> String {
                 .map(|v| v.get_name().to_owned())
                 .collect();
             fish_argument(arg, path, &values, &mut table, &mut lines);
+            if value_kind(arg) == "required" {
+                for word in hidden_alias_words(arg) {
+                    let _ = write!(table, " \\\n        '{path}|skip|{word}|'");
+                }
+            }
             if let Some(key) = value_key(arg).filter(|_| !values.is_empty()) {
                 let at = child_path(path, &key);
                 let _ = write!(
@@ -516,11 +548,19 @@ fn powershell_argument(arg: &Arg, path: &str, table: &mut String) {
         if arg.is_hide_set() {
             // Skip-only: the walker steps over this flag's value; no row offers the flag.
             powershell_row(table, [path, "skip", &key, &short, value_kind(arg)]);
+            for word in hidden_alias_words(arg) {
+                powershell_row(table, [path, "skip", &word, "", value_kind(arg)]);
+            }
             return;
         }
         let help = arg.get_help().map_or_else(String::new, ToString::to_string);
         powershell_row(table, [path, "flag", &key, &short, value_kind(arg)]);
         powershell_row(table, [path, "help", &key, &help, ""]);
+        if value_kind(arg) == "required" {
+            for word in hidden_alias_words(arg) {
+                powershell_row(table, [path, "skip", &word, "", "required"]);
+            }
+        }
     } else if arg.is_hide_set() {
         return;
     }
