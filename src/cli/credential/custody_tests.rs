@@ -171,3 +171,54 @@ fn unix_root_spelled_with_a_trailing_separator_is_still_judged_as_a_link() {
     let inside = std::fs::read_dir(&target).unwrap().count();
     assert_eq!(inside, 0, "S36: nothing written through the link");
 }
+
+/// Names the root S34's child writes under; unset, the child does nothing.
+#[cfg(unix)]
+const S34_ROOT_VAR: &str = "MCP_GATEWAY_S34_ROOT";
+
+/// The line S34's child prints once its write returned Ok.
+#[cfg(unix)]
+const S34_DONE: &str = "S34 child: one key written";
+
+/// S34: a root the store makes is 0700 even when the process umask strips
+/// the owner's write bit, so the store sets the mode itself instead of
+/// trusting the umask. The umask is process-wide, so the write runs in a
+/// child copy of this test binary and this process keeps its own umask.
+#[cfg(unix)]
+#[test]
+fn unix_new_root_is_0700_under_an_owner_stripping_umask() {
+    let base = private_tempdir().unwrap();
+    let root = base.path().join("root");
+    let child = std::process::Command::new(std::env::current_exe().expect("S34: own binary"))
+        .args([
+            "--exact",
+            "cli::credential::custody_tests::umask_helper_writes_one_key",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(S34_ROOT_VAR, &root)
+        .output()
+        .expect("S34: run the child");
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "S34: child failed\n{stdout}\n{stderr}");
+    assert!(stdout.contains(S34_DONE), "S34: the child ran the write\n{stdout}");
+    assert_eq!(mode_of(&root), 0o700, "S34: the new root is exactly 0700");
+    let back = read_secret(on_disk(&root), "e").map(|k| k.expose_bytes().to_vec());
+    assert_eq!(back, Ok(b"k".to_vec()), "S34: reads back");
+}
+
+/// S34's child: sets an umask that strips the owner's write bit, then saves
+/// one key under the root the parent named. Run only by S34.
+#[cfg(unix)]
+#[test]
+#[ignore = "run by S34 in a child process, with the root it names"]
+fn umask_helper_writes_one_key() {
+    let Some(root) = std::env::var_os(S34_ROOT_VAR) else {
+        return;
+    };
+    let _previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o277));
+    let root = std::path::PathBuf::from(root);
+    assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S34 child: write");
+    println!("{S34_DONE}");
+}
