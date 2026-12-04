@@ -58,8 +58,10 @@ fn mode(path: &Path) -> u32 {
 /// A directory created at exactly `mode`, whatever the umask.
 #[cfg(unix)]
 fn dir_with_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::create_dir_all(path).unwrap();
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    // Folders made on the way are owner-only too: a group-writable one above
+    // a root is refused by the ancestry rule.
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 

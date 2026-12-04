@@ -14,15 +14,20 @@ use crate::wiped_bytes::WipedBytes;
 /// A temporary folder for a row, reachable by its owner only. `tempfile`
 /// leaves a new folder's mode to the umask, and under a umask such as 002 the
 /// store is right to refuse a group-writable root or folder above it, so every
-/// unix row makes its folders through this instead.
+/// unix row makes its folders through this instead. On unix it lives in
+/// `/tmp` (sticky, so the ancestry rule accepts it), not `$TMPDIR`, which a
+/// build host may point at a group-writable folder.
 pub(super) fn private_tempdir() -> std::io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
+        // ponytail: fixed `/tmp`; take a configured base if a host lacks one.
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
     }
-    builder.tempdir()
+    #[cfg(not(unix))]
+    tempfile::tempdir()
 }
 
 pub(super) struct TestVault {
