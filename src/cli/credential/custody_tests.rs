@@ -57,15 +57,31 @@ fn file_store_names_outside_the_allowlist_are_refused() {
     // bytes outside the allowlist (colon, inner space, non-ASCII, shell
     // characters); upper case alone; the empty name.
     let bad = [
-        "prn", "aux", "nul", "con", "com0", "lpt9", //
-        "PRN", "Aux", "Com3", "lPt5", //
-        "aux.log", "com1.cfg.json", //
-        "x/y", "x\\y", //
-        "..", //
-        ".hidden", "trail.", //
-        "trail ", //
-        "x:y", "x y", "\u{f1}", "x#y", "x?y", //
-        "Profile", "Q", //
+        "prn",
+        "aux",
+        "nul",
+        "con",
+        "com0",
+        "lpt9",
+        "PRN",
+        "Aux",
+        "Com3",
+        "lPt5",
+        "aux.log",
+        "com1.cfg.json",
+        "x/y",
+        "x\\y",
+        "..",
+        ".hidden",
+        "trail.",
+        "trail ",
+        "x:y",
+        "x y",
+        "\u{f1}",
+        "x#y",
+        "x?y",
+        "Profile",
+        "Q",
         "",
     ];
     for name in bad {
@@ -84,7 +100,15 @@ fn file_store_names_outside_the_allowlist_are_refused() {
         assert_eq!(made, 0, "S31: {name:?} left {made} entries behind");
     }
     // Safe names, including ones that only start like a device stem.
-    for name in ["k", "x.y_z-9", "mcp-gateway.p.7.0a1b", "auxiliary", "com12", "lpt", "nuls.x"] {
+    for name in [
+        "k",
+        "x.y_z-9",
+        "mcp-gateway.p.7.0a1b",
+        "auxiliary",
+        "com12",
+        "lpt",
+        "nuls.x",
+    ] {
         let root = private_tempdir().unwrap();
         let got = write_secret(on_disk(root.path()), name, b"k");
         assert_eq!(got, Ok(()), "S31: {name:?} is an ordinary name");
@@ -131,7 +155,11 @@ fn unix_root_planted_as_a_link_before_create_is_refused_untouched() {
     })));
     let got = write_secret(on_disk(&root), "e", b"k");
     assert!(got.is_err(), "S32: refused, got {got:?}");
-    assert_eq!(mode_of(&victim), 0o755, "S32: the victim's mode is untouched");
+    assert_eq!(
+        mode_of(&victim),
+        0o755,
+        "S32: the victim's mode is untouched"
+    );
     let inside = std::fs::read_dir(&victim).unwrap().count();
     assert_eq!(inside, 0, "S32: nothing written into the victim");
 }
@@ -144,7 +172,11 @@ fn unix_missing_root_and_its_parents_are_made_owner_only() {
     let base = private_tempdir().unwrap();
     let (a, b) = (base.path().join("a"), base.path().join("a").join("b"));
     let root = b.join("root");
-    assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S33: write");
+    assert_eq!(
+        write_secret(on_disk(&root), "e", b"k"),
+        Ok(()),
+        "S33: write"
+    );
     for (made, what) in [(&a, "a"), (&b, "a/b"), (&root, "root")] {
         assert_eq!(mode_of(made), 0o700, "S33: {what} is 0700");
     }
