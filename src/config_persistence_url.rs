@@ -67,7 +67,7 @@ pub(super) fn render(config: &Config, existing: Option<&str>) -> Result<String, 
 fn leave_out_unheld_presence(value: &mut Value, file: Option<&Value>) {
     for switch in crate::config::presence::PRESENCE_SWITCHES {
         // An unset switch is the one not serialised (`skip_serializing_if = "Option::is_none"`).
-        if at(value, switch.key).is_some() {
+        if at(value, switch.key).is_some() || file.is_none() {
             continue;
         }
         let Some((section, _)) = switch.key.rsplit_once('.') else {
