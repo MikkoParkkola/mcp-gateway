@@ -11,6 +11,20 @@ use crate::config::keychain::{KeychainError, KeychainRead};
 use crate::secret_store::{SecretStore, StoreError, StoreKind};
 use crate::wiped_bytes::WipedBytes;
 
+/// A temporary folder for a row, reachable by its owner only. `tempfile`
+/// leaves a new folder's mode to the umask, and under a umask such as 002 the
+/// store is right to refuse a group-writable root or folder above it, so every
+/// unix row makes its folders through this instead.
+pub(super) fn private_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
+}
+
 pub(super) struct TestVault {
     limit: usize,
     probe: Result<(), StoreError>,

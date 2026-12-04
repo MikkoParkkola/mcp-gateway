@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use super::test_vault::private_tempdir;
 use super::{Backend, Profile, read_profile, write_profile, write_secret};
 use crate::config_persistence::crash_fs::{self, Mode};
 use crate::secret_store::StoreKind;
@@ -39,7 +40,7 @@ fn replace_then_cut(root: &Path, mode: Mode) {
 
 #[test]
 fn profile_replace_survives_power_loss() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     replace_then_cut(root.path(), Mode::DropAll);
     assert_eq!(
         read_profile(root.path(), "p"),
@@ -51,7 +52,7 @@ fn profile_replace_survives_power_loss() {
 #[test]
 fn profile_replace_is_never_torn() {
     for seed in 1..=7 {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_tempdir().unwrap();
         replace_then_cut(root.path(), Mode::KeepRenameDropData { seed });
         assert_eq!(
             read_profile(root.path(), "p"),
@@ -63,7 +64,7 @@ fn profile_replace_is_never_torn() {
 
 #[test]
 fn secret_file_is_durable_when_write_returns() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     let files = Backend::Files { root: root.path() };
     assert_eq!(
         write_secret(files, "e1", b"k1"),

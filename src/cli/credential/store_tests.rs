@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::test_vault::TestVault;
+use super::test_vault::{TestVault, private_tempdir};
 use super::{
     Backend, CredentialError, Profile, delete_secret, read_profile, read_secret, write_profile,
     write_secret,
@@ -110,7 +110,7 @@ fn keychain_over_its_limit_is_refused_without_files() {
 }
 
 fn round_trip_on_disk(row: &str, value: &[u8]) {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e", value),
         Ok(()),
@@ -153,7 +153,7 @@ fn files_keep_a_trailing_carriage_return() {
 #[cfg(unix)]
 #[test]
 fn unix_new_store_is_0700_and_0600() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Ok(()),
@@ -181,7 +181,7 @@ fn unix_new_store_is_0700_and_0600() {
 #[cfg(unix)]
 #[test]
 fn unix_wider_existing_dir_is_narrowed() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     let dir = root.path().join("credentials");
     dir_with_mode(&dir, 0o755);
     assert_eq!(
@@ -205,7 +205,7 @@ fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
             super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = None);
         }
     }
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     let dir = root.path().join("credentials");
     dir_with_mode(&dir, 0o755);
     let _restore = Restore;
@@ -229,7 +229,7 @@ fn unix_foreign_owned_store_dir_is_refused_not_narrowed() {
 #[cfg(unix)]
 #[test]
 fn unix_group_writable_root_is_refused() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     dir_with_mode(root.path(), 0o770);
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
@@ -248,7 +248,7 @@ fn unix_group_writable_root_is_refused() {
 #[cfg(unix)]
 #[test]
 fn unix_root_under_a_group_writable_parent_is_refused() {
-    let parent = tempfile::tempdir().unwrap();
+    let parent = private_tempdir().unwrap();
     let root = parent.path().join("root");
     dir_with_mode(&root, 0o700);
     dir_with_mode(parent.path(), 0o770);
@@ -271,7 +271,7 @@ fn unix_root_under_a_group_writable_parent_is_refused() {
 #[cfg(unix)]
 #[test]
 fn unix_root_under_a_sticky_world_writable_parent_is_accepted() {
-    let parent = tempfile::tempdir().unwrap();
+    let parent = private_tempdir().unwrap();
     let root = parent.path().join("root");
     dir_with_mode(&root, 0o700);
     dir_with_mode(parent.path(), 0o1777);
@@ -293,7 +293,7 @@ fn unix_root_under_a_sticky_world_writable_parent_is_accepted() {
 #[cfg(unix)]
 #[test]
 fn unix_root_through_a_linked_parent_lands_in_the_judged_target() {
-    let base = tempfile::tempdir().unwrap();
+    let base = private_tempdir().unwrap();
     let target = base.path().join("target");
     dir_with_mode(&target.join("root"), 0o700);
     std::os::unix::fs::symlink("target", base.path().join("link")).unwrap();
@@ -323,7 +323,7 @@ fn unix_relinked_parent_after_the_check_still_uses_the_judged_target() {
             super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| *hook.borrow_mut() = None);
         }
     }
-    let base = tempfile::tempdir().unwrap();
+    let base = private_tempdir().unwrap();
     let judged_target = base.path().join("a");
     let other = base.path().join("b");
     dir_with_mode(&judged_target.join("root"), 0o700);
@@ -381,7 +381,7 @@ fn unix_relinked_parent_after_the_check_still_uses_the_judged_target() {
 #[test]
 fn unix_group_readable_entry_is_refused_on_read() {
     use std::os::unix::fs::PermissionsExt as _;
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Ok(()),
@@ -407,7 +407,7 @@ fn unix_group_readable_entry_is_refused_on_read() {
 #[cfg(unix)]
 #[test]
 fn symlinked_entry_is_not_followed_on_read() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Ok(()),
@@ -441,13 +441,13 @@ fn symlinked_entry_is_not_followed_on_read() {
 #[cfg(unix)]
 #[test]
 fn symlinked_store_dir_is_refused_before_any_change() {
-    let plain = tempfile::tempdir().unwrap();
+    let plain = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(plain.path()), "e", b"k"),
         Ok(()),
         "S8: control write"
     );
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     let elsewhere = root.path().join("elsewhere");
     dir_with_mode(&elsewhere, 0o755);
     std::os::unix::fs::symlink("elsewhere", root.path().join("credentials")).unwrap();
@@ -467,7 +467,7 @@ fn symlinked_store_dir_is_refused_before_any_change() {
 #[cfg(unix)]
 #[test]
 fn symlinked_profile_is_replaced_not_followed() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     dir_with_mode(&root.path().join("profiles"), 0o700);
     std::fs::write(root.path().join("victim"), b"victim").unwrap();
     let link = profile_path(root.path(), "p");
@@ -496,7 +496,7 @@ fn symlinked_profile_is_replaced_not_followed() {
 
 #[test]
 fn profile_has_exactly_three_fields_and_no_secret() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e7", b"canary-7f3a"),
         Ok(()),
@@ -534,7 +534,7 @@ fn overwrite_keeping_access(path: &Path, bytes: &[u8]) {
 
 #[test]
 fn reads_are_bounded_for_a_file_entry() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "e", &[b'k'; 4096]),
         Ok(()),
@@ -557,7 +557,7 @@ fn reads_are_bounded_for_a_file_entry() {
 
 #[test]
 fn reads_are_bounded_for_a_profile() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_profile(root.path(), "p", &a_profile(StoreKind::Files)),
         Ok(()),
@@ -606,7 +606,7 @@ fn reads_are_bounded_for_the_keychain() {
 
 #[test]
 fn write_over_the_bound_touches_nothing() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(files(root.path()), "ok", &[b'k'; 4096]),
         Ok(()),
@@ -640,7 +640,7 @@ fn write_over_the_bound_touches_nothing() {
 
 #[test]
 fn missing_profile_is_none() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         read_profile(root.path(), "p"),
         Ok(None),
@@ -650,7 +650,7 @@ fn missing_profile_is_none() {
 
 #[test]
 fn corrupt_profile_is_an_error() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     assert_eq!(
         write_profile(root.path(), "p", &a_profile(StoreKind::Files)),
         Ok(()),
@@ -683,7 +683,7 @@ fn deletes_treat_absence_as_done(row: &str, backend: Backend<'_>) {
 fn delete_of_an_absent_entry_is_done() {
     let vault = TestVault::working();
     deletes_treat_absence_as_done("S21 keychain", keychain(&vault));
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir().unwrap();
     deletes_treat_absence_as_done("S21 files", files(root.path()));
 }
 
@@ -733,7 +733,7 @@ fn names_outside_the_allowlist_are_refused_everywhere() {
         "e ", "a:b", "a b", "\u{e9}", "a$", "a*b",
     ];
     for name in refused {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_tempdir().unwrap();
         let key = write_secret(files(root.path()), name, b"k");
         assert!(
             matches!(key, Err(CredentialError::Refused(_))),
@@ -751,7 +751,7 @@ fn names_outside_the_allowlist_are_refused_everywhere() {
         );
     }
     for name in ["e", "a.b_c-1", "mcp-gateway.x.1.00ff", "CONSOLE", "com10", "LPT"] {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_tempdir().unwrap();
         assert_eq!(
             write_secret(files(root.path()), name, b"k"),
             Ok(()),
@@ -772,7 +772,7 @@ fn unix_root_planted_as_a_link_before_create_is_refused_untouched() {
             super::BEFORE_ROOT_CREATE_FOR_TEST.set(None);
         }
     }
-    let base = tempfile::tempdir().unwrap();
+    let base = private_tempdir().unwrap();
     let elsewhere = base.path().join("elsewhere");
     dir_with_mode(&elsewhere, 0o755);
     let root = base.path().join("root");
@@ -795,7 +795,7 @@ fn unix_root_planted_as_a_link_before_create_is_refused_untouched() {
 #[cfg(unix)]
 #[test]
 fn unix_missing_root_is_created_owner_only() {
-    let base = tempfile::tempdir().unwrap();
+    let base = private_tempdir().unwrap();
     let root = base.path().join("a").join("b").join("root");
     assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S33: write");
     assert_eq!(mode(&root), 0o700, "S33: the root");
