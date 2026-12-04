@@ -29,7 +29,7 @@ impl Gateway {
         tokio::sync::mpsc::Receiver<crate::gateway::outbound::OutboundFrame>,
     ) {
         #[cfg(test)]
-        self.test_seams.report_stdio_meta_mcp(meta_mcp);
+        self.test_seams.report_meta_mcp(meta_mcp);
         tokio::sync::mpsc::channel(super::STDOUT_QUEUE_DEPTH)
     }
 

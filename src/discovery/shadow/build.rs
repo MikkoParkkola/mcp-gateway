@@ -86,12 +86,13 @@ impl ShadowScanReport {
 
     /// The control-plane radar's report: the client-file rows the shared
     /// discovery cache classified at scan time, plus `others` (the
-    /// environment's and processes' finds), each name once, a client file's
-    /// first.
+    /// environment's finds), then the cache's running-process rows, each name
+    /// once, a client file's first.
     #[cfg(feature = "webui")]
     pub(crate) fn from_cached_and_found(
         client: Vec<ShadowAsset>,
         others: &[DiscoveredServer],
+        processes: &[ShadowAsset],
         registered_names: &HashSet<String>,
         gateway_config_path: Option<&Path>,
         key: &crate::gateway::record_principal::RecordPrincipalKey,
@@ -111,6 +112,13 @@ impl ShadowScanReport {
                     gateway_config.as_deref(),
                     key,
                 ));
+            }
+        }
+        // The cache's running-process rows, classified at scan time: last, so
+        // a client file's and the environment's finds keep their names.
+        for asset in processes {
+            if seen.insert(asset.name.clone()) {
+                kept.push(asset.clone().with_gateway_config(gateway_config.as_deref()));
             }
         }
         let discovered_total = kept.len();
