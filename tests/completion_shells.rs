@@ -273,6 +273,20 @@ fn completions_bind_values_to_their_argument() {
         ["-fjson"],
         "PowerShell completes an attached short value"
     );
+    assert_eq!(
+        pwsh(
+            work.path(),
+            &pwsh_script,
+            "mcp-gateway tool invoke -f=j",
+            true
+        ),
+        ["-f=json"],
+        "PowerShell completes a short value attached with `=`"
+    );
+    // After a finished `--` every word is an operand: no subcommand, flag or attached flag value is offered.
+    both("mcp-gateway tool -- in", &[]);
+    both("mcp-gateway tool invoke good_cap -- --f", &[]);
+    both("mcp-gateway tool invoke -- -fj", &[]);
     config_paths_complete_from_the_working_folder(&s);
     flags_and_powershell_case_rules(&s);
 }
