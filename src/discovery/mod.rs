@@ -256,21 +256,16 @@ impl AutoDiscovery {
         Ok(unique_by_name(servers))
     }
 
-    /// The radar's own scan: what the environment and running processes
-    /// name, without the client config files the shared discovery cache
-    /// reads. Environment finds first, as [`Self::discover_all`] orders them;
-    /// a failed scan is logged and the other's finds still answer, as there.
+    /// The radar's own scan: what the environment names, without the client
+    /// config files the shared discovery cache reads. It spawns nothing: the
+    /// running-process finds come from that cache too, under its bound. A
+    /// failed scan is logged and gives none.
     #[cfg(any(test, feature = "webui"))]
-    pub(crate) async fn discover_non_client(&self) -> Vec<DiscoveredServer> {
-        let mut servers = self.config_scanner.scan_environment().unwrap_or_else(|e| {
+    pub(crate) fn discover_environment(&self) -> Vec<DiscoveredServer> {
+        self.config_scanner.scan_environment().unwrap_or_else(|e| {
             tracing::warn!("{}", scan_failed("Environment", &e));
             Vec::new()
-        });
-        match self.process_scanner.scan().await {
-            Ok(mut found) => servers.append(&mut found),
-            Err(e) => tracing::warn!("{}", scan_failed("Process", &e)),
-        }
-        servers
+        })
     }
 
     /// Discover from specific source

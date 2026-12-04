@@ -170,6 +170,7 @@ impl Panel {
 
 fn admin() -> crate::gateway::auth::AuthenticatedClient {
     crate::gateway::auth::AuthenticatedClient {
+        previous_secret: false,
         name: "backend-secrets".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],
@@ -248,6 +249,7 @@ impl Limited {
 }
 
 impl SecretStore for Limited {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.touch();
         self.inner.kind()

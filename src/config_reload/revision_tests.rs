@@ -108,7 +108,7 @@ fn api2a_1_the_id_is_keyed_never_a_plain_hash() {
         .config_revision_key();
     let under_other = config_revision(&other, &AppliedInputs::digest(&other, base()));
     assert_ne!(id(base()), under_other, "rotation gives a new id");
-    let plain = hex::encode(Sha256::digest(&base().gateway_yaml));
+    let plain = hex::encode(Sha256::digest(base().gateway_yaml.expose_bytes()));
     assert!(!id(base()).contains(&plain), "not a plain hash of the file");
     assert!(id(base()).starts_with("hmac-sha256:"));
 }
@@ -134,7 +134,7 @@ fn api2a_1_a_value_resolved_twice_counts_once() {
 #[test]
 fn the_held_digests_are_keyed_not_plain_sha256() {
     let digested = AppliedInputs::digest(&key(), base());
-    let plain: [u8; 32] = Sha256::digest(&base().gateway_yaml).into();
+    let plain: [u8; 32] = Sha256::digest(base().gateway_yaml.expose_bytes()).into();
     assert_ne!(digested.gateway_yaml, plain);
 }
 

@@ -54,6 +54,7 @@ pub mod import;
 mod keys;
 mod keys_create;
 mod keys_revoke;
+mod keys_write;
 mod overview;
 mod policies;
 #[cfg(feature = "firewall")]
@@ -215,8 +216,24 @@ pub fn api_router() -> Router<Arc<AppState>> {
     router
 }
 
-/// Build the unauthenticated `/ui` route (serves static HTML, no data).
+/// The served shell document, for the router's rows: the raw index.html is the source form, so a row comparing
+/// what `/ui/*` answers needs the built one. Test builds only; nothing else is widened.
+#[cfg(test)]
+pub(crate) fn shell_document() -> &'static str {
+    *shell::DOCUMENT
+}
+
+/// Every served shell asset as (served name, bytes), for the router's rows: no file on disk carries a served name.
+/// Test builds only; this and `shell_document` are the whole widening.
+#[cfg(test)]
+pub(crate) fn shell_assets() -> &'static [(&'static str, &'static [u8])] {
+    shell::ASSETS.as_slice()
+}
+
+/// Build the unauthenticated `/ui` route (serves static HTML, no data). The shell's served set is built here,
+/// so an asset tree that cannot build fails when the routes are made, never on a request.
 pub fn html_router() -> Router {
+    std::sync::LazyLock::force(&shell::BUILT);
     Router::new()
         .route(routes::UI, get(index))
         .route(routes::UI_CLASSIC, get(index))

@@ -48,6 +48,7 @@ async fn run_step_with_identity(
         ),
     };
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -272,6 +273,7 @@ async fn authz_ordinary_error_is_not_reclassified_as_forbidden() {
         principal: super::authorization::refusal_principal(Some(&client), None, None),
     };
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,
@@ -653,6 +655,7 @@ async fn authz_ordinary_error_carries_no_status_stamp() {
         principal: super::authorization::refusal_principal(Some(&client), None, None),
     };
     let caller = crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

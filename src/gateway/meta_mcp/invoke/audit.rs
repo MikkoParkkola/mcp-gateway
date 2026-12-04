@@ -24,6 +24,7 @@ impl AuditWho {
             caller.record_principal.clone(),
             caller.api_key_name,
             caller.grant_subject.as_ref(),
+            caller.previous_secret,
         )
     }
 }

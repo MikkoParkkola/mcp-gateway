@@ -317,12 +317,12 @@ src/gateway/server/http_test_config.rs	http_test_config	-	test-only helper (cfg(
 src/gateway/server/test_seams.rs	new	-	startup seam construction, once per gateway; in tests it also records the starting test's name
 src/gateway/server/test_seams.rs	report_bound_port	-	startup bind reporting to a test channel (no channel in production)
 src/gateway/server/test_seams.rs	report_inflight	-	test-only seam (cfg(test))
-src/gateway/server/test_seams.rs	report_stdio_meta_mcp	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	report_meta_mcp	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	shutdown_signal_or_trigger	-	shutdown signal handling, off the request path
 src/gateway/server/test_seams.rs	shutdown_trigger_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	spawner	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	stdio_drain_seams_for_test	-	test-only seam (cfg(test))
-src/gateway/server/test_seams.rs	stdio_meta_mcp_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	meta_mcp_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	take_shutdown_trigger	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	telemetry_save_every	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	window_save_every	-	test-only (the module is cfg(test))

@@ -496,3 +496,7 @@ async fn d5_the_count_follows_a_client_config_change_after_the_cache_refreshes()
     assert_eq!(second["count"], 2, "{second}");
     assert_ne!(second["revision"], first["revision"], "{second}");
 }
+
+// The bounded process scan, read through the same router and Scripted files.
+#[path = "process_bound_tests.rs"]
+mod process_bound;

@@ -66,7 +66,7 @@ impl Config {
             value: RawBytes::from(digest.map(Vec::from).unwrap_or_default()),
         }));
         RawInputs {
-            gateway_yaml: RawBytes::from(text.as_bytes().to_vec()),
+            gateway_yaml: path.map_or_else(|| RawBytes::from(Vec::new()), ConfigFile::text_bytes),
             grants: None,
             env_files: overlay.env_file_inputs(env_paths.as_paths()),
             capabilities: self.capability_part(),

@@ -152,6 +152,7 @@ fn resuming_ctx<'a>(
     retry: &'a crate::protocol::mrtr::RetryFields,
 ) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

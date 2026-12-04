@@ -15,7 +15,7 @@ fn a_created_credential_reads_back_byte_exact_and_deletes() {
     let name = fresh("exact");
     win_cred::create(&name, b" a\n").expect("create");
     let read = win_cred::read(&name).expect("read");
-    assert_eq!(read.as_bytes(), b" a\n");
+    assert_eq!(read.expose_bytes(), b" a\n");
     win_cred::delete(&name).expect("delete");
     assert_eq!(
         win_cred::read(&name).expect_err("gone"),
@@ -28,7 +28,10 @@ fn creating_an_existing_name_is_refused_and_keeps_the_bytes() {
     let name = fresh("exists");
     win_cred::create(&name, b"first").expect("create");
     assert_eq!(win_cred::create(&name, b"second"), Err(CredError::Exists));
-    assert_eq!(win_cred::read(&name).expect("read").as_bytes(), b"first");
+    assert_eq!(
+        win_cred::read(&name).expect("read").expose_bytes(),
+        b"first"
+    );
     win_cred::delete(&name).expect("delete");
 }
 
@@ -53,7 +56,7 @@ fn a17_the_blob_is_zero_before_the_single_free() {
     win_cred::create(&name, b"wipe-me").expect("create");
     let _ = freed();
     let read = win_cred::read(&name).expect("read");
-    assert_eq!(read.as_bytes(), b"wipe-me");
+    assert_eq!(read.expose_bytes(), b"wipe-me");
     // One successful CredReadW, one free, and the blob was zero at that free.
     assert_eq!(freed(), vec![true]);
     win_cred::delete(&name).expect("delete");

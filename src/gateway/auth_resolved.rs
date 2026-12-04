@@ -334,15 +334,28 @@ impl ResolvedAuthConfig {
         self.runtime.last_used_all()
     }
 
-    /// Whether `token` is a configured API key past its expiry. Hashed again
-    /// only on the reject path, to tell an expired key from a wrong one (D4).
+    /// Whether `token` is a configured API key past its expiry, by either
+    /// digest the matcher accepts: the previous secret of an expired key is the
+    /// expired key's too, inside its grace or after it. Hashed again only on a
+    /// reject path, to tell an expired key from a wrong one (D4). Every key's
+    /// two digests are compared in constant time and folded without
+    /// short-circuit, as the matcher does, so neither which key nor which
+    /// digest matched shows in the timing.
     pub(super) fn is_expired_key(&self, token: &str) -> bool {
-        use subtle::ConstantTimeEq;
+        use subtle::{Choice, ConstantTimeEq};
         let presented = super::presented_digest(token);
-        self.api_keys().iter().any(|k| {
-            bool::from(presented.as_slice().ct_eq(k.digest.as_slice()))
-                && crate::config::api_key_expired_now(k.expires_at)
-        })
+        let presented = presented.as_slice();
+        let dummy = dummy_previous_digest();
+        let mut expired = Choice::from(0);
+        for k in self.api_keys().iter() {
+            let (current, previous) = k.accepted_digests();
+            let has_previous = Choice::from(u8::from(previous.is_some()));
+            let hit = presented.ct_eq(current.as_slice())
+                | (presented.ct_eq(previous.unwrap_or(&dummy).as_slice()) & has_previous);
+            let past = Choice::from(u8::from(crate::config::api_key_expired_now(k.expires_at)));
+            expired |= hit & past;
+        }
+        bool::from(expired)
     }
 
     /// The same validation, also saying WHICH configured credential matched.
@@ -405,6 +418,7 @@ impl ResolvedAuthConfig {
         {
             return Some((
                 AuthenticatedClient {
+                    previous_secret: false,
                     quota_principal: self.bearer_quota_principal.clone(),
                     name: "bearer".to_string(),
                     principal: principal_of(token),
@@ -474,7 +488,7 @@ impl ResolvedAuthConfig {
         }
         let (current, previous) = key.accepted_digests();
         Some((
-            Self::client_of(key),
+            Self::client_of(key, via_previous),
             Some(NamedApiKey {
                 name: key.name.clone(),
                 personal: key.personal,
@@ -486,8 +500,11 @@ impl ResolvedAuthConfig {
 
     /// The caller a validated API key authenticates as: the one construction
     /// the token path and [`Self::client_for_key`] share.
-    fn client_of(key: &ResolvedApiKey) -> AuthenticatedClient {
+    /// `previous_secret`: this request's own match on the key's previous
+    /// digest; false for work done with no request.
+    fn client_of(key: &ResolvedApiKey, previous_secret: bool) -> AuthenticatedClient {
         AuthenticatedClient {
+            previous_secret,
             quota_principal: Some(key.quota_principal.clone()),
             name: key.name.clone(),
             // MIK-6704.IDENT.1a: the key's principal, stable across rotations
@@ -525,7 +542,7 @@ impl ResolvedAuthConfig {
         if key.approved_by.is_none() {
             return (!crate::config::api_key_expired_now(key.expires_at)
                 && binding.holds(key, |end| !crate::config::api_key_expired_now(Some(end))))
-            .then(|| Self::client_of(key));
+            .then(|| Self::client_of(key, false));
         }
         // Expiry, grace and approval must agree on one clock reading.
         let now = crate::clock::utc_now().ok()?;
@@ -548,7 +565,7 @@ impl ResolvedAuthConfig {
         (!crate::config::api_key_expired(key.expires_at, now)
             && binding.holds(key, |end| !crate::config::api_key_expired(Some(end), now))
             && self.binding_live(key, Some(now)))
-        .then(|| Self::client_of(key))
+        .then(|| Self::client_of(key, false))
     }
 
     /// Check rate limiting for a fully resolved authenticated client.

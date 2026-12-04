@@ -88,6 +88,7 @@ impl Fake {
 }
 
 impl SecretStore for Fake {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }
@@ -623,7 +624,7 @@ fn s5a_a_lock_wait_that_runs_out_is_busy_and_writes_nothing() {
         &store,
         &three(),
         // Hang guard only: the lock is free, so this save succeeds at once.
-        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        std::time::Instant::now() + crate::test_wait::HANG_BOUND,
     );
     assert!(later.is_ok(), "{:?}", later.as_ref().err());
 }

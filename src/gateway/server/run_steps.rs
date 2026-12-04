@@ -156,6 +156,8 @@ impl Gateway {
 
                 // Before the publish, which can make the scan ready: a client
                 // that sees readiness finds every capability's webhook route.
+                // Served definitions only: a file another of the same name
+                // shadows is never invoked, so it gets no route.
                 if webhooks_enabled {
                     for cap in cap_backend_for_load.list_capabilities() {
                         if !cap.webhooks.is_empty() {
@@ -180,7 +182,9 @@ impl Gateway {
                 if transitioned {
                     cap_backend_for_load.announce_scanned(&registry_for_load);
                 }
+                let shadowed = cap_backend_for_load.shadowed_names();
                 drop(operation);
+                cap_backend_for_load.warn_shadowed(&shadowed);
                 for (dir, outcome) in &dir_logs {
                     match outcome {
                         Ok(count) => debug!(directory = %dir, count, "Loaded capabilities"),
@@ -344,6 +348,10 @@ impl Gateway {
         surfaced: crate::config_reload::SurfacedHook,
         reporting: crate::config_reload::refusals::ReloadReporting,
     ) -> Option<ConfigWatcher> {
+        #[cfg(test)]
+        if self.test_seams.no_config_watcher {
+            return None;
+        }
         if let Some(path) = self.reload_path() {
             match ConfigWatcher::start_with_hook(
                 path.clone(),

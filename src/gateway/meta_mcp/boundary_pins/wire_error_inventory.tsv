@@ -1,0 +1,11 @@
+# Reviewed rows of the wire-error inventory (wire_error_inventory.rs), tab-separated, two shapes:
+# definition	file	owner	name	kind (field | param N name | tuple N)	class	reason
+#   class: SENDS, FORWARDS or NOT WIRE for a field or parameter; SOURCE or NOT WIRE for a tuple function
+# site	file	function	what	kind	detail	reason
+#   kind numbers: detail lists every number the site can send (comma-separated)
+#   kind forward: a backend's or a peer's own code passed on; detail -
+#   kind REPLAY: a code the gateway sent before and stored; detail says where it was stored
+#   kind COPY-OF: an immutable read of a field named code; detail names the type it is read from
+#   one site row covers one OTHER site; when several share file, function and what, its reason
+#   states their count as `sites: N` (each reviewed), and a new one fails until the count is raised
+# No rows yet: the rows wait for the inventory's first run and the limit the lead sets from its count.
