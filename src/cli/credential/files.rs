@@ -217,7 +217,7 @@ fn create_root(root: &Path) -> Result<(), CredentialError> {
 /// already exists is left for `judge_root`.
 #[cfg(windows)]
 fn create_root(root: &Path) -> Result<(), CredentialError> {
-    crate::events::create_private_dir(root).map_err(|e| failed("create the store root", &e))
+    std::fs::create_dir_all(root).map_err(|e| failed("create the store root", &e))
 }
 
 /// The plain directory at `path`, if any, and whether the user owns it.
@@ -358,7 +358,7 @@ fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
 /// pins it; an existing directory is judged as it is, never changed.
 #[cfg(windows)]
 fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
-    crate::events::create_private_dir(dir).map_err(|e| failed("create the store directory", &e))?;
+    std::fs::create_dir_all(dir).map_err(|e| failed("create the store directory", &e))?;
     sync_dir_of(dir).map_err(|e| failed("sync the folder above the store folder", &e))?;
     check_dir(dir)
 }
