@@ -252,6 +252,10 @@ mod crash_tests;
 
 #[cfg(tp1)]
 #[cfg(test)]
+mod custody_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
 mod select_tests;
 
 #[cfg(tp1)]
