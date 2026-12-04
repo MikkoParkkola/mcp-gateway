@@ -222,17 +222,12 @@ pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, C
     }))
 }
 
-// Test-only: a row names one path here, and the ownership check then treats
-// it as another account's, since making a really foreign folder needs root.
 #[cfg(all(test, unix))]
 thread_local! {
     static FOREIGN_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
-// Test-only: called on reads and writes alike, right after the root passed
-// its checks and was resolved, so a row can swap a link in the given path and
-// prove the store keeps working in the folder it already judged.
 #[cfg(all(test, unix))]
 thread_local! {
     static AFTER_ROOT_JUDGED_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
