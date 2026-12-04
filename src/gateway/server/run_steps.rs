@@ -348,6 +348,10 @@ impl Gateway {
         surfaced: crate::config_reload::SurfacedHook,
         reporting: crate::config_reload::refusals::ReloadReporting,
     ) -> Option<ConfigWatcher> {
+        #[cfg(test)]
+        if self.test_seams.no_config_watcher {
+            return None;
+        }
         if let Some(path) = self.reload_path() {
             match ConfigWatcher::start_with_hook(
                 path.clone(),
