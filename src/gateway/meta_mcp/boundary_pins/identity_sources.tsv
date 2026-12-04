@@ -25,6 +25,7 @@ src/identity_grants/subject.rs	GrantSubject::try_from	new	1	deserialize goes thr
 src/key_server/oidc.rs	OidcVerifier::verify_inner	checked	1	the OIDC verifier, after the token's signature and claims are verified
 src/key_server/oidc/verified.rs	<file>	file	48d608035a5fe808c810c9114ab557eacdd18a6a84446bd1f84f9bc4d34a7668	defining module: any edit is a reviewed change of this row
 src/key_server/oidc/verified.rs	VerifiedIdentity::checked	literal	1	the one literal, in the checked constructor
-src/mtls/identity/cert.rs	<file>	file	6970f8ca280da49facd44bbd17478ca20169087da617602ffd1842ab3191070c	defining module: any edit is a reviewed change of this row
+src/mtls/identity/cert.rs	<file>	file	233119ecfa0132fc8d73e75e771b7048b12b47d6f3cd9f0257b872c4c618cf9c	defining module: any edit is a reviewed change of this row
 src/mtls/identity/cert.rs	CertIdentity::from_verified_peer	parse	1	from_verified_peer parses the verified chain's leaf, then refuses a certificate that names no one
 src/mtls/identity/cert.rs	CertIdentity::parse	literal	1	the one literal, in the parser; only from_verified_peer calls it in production
+src/mtls/identity/cert.rs	_	from_verified_peer	1	compile-time check that the constructor takes the verified-chain token: names the function, builds nothing

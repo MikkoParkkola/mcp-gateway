@@ -17,7 +17,15 @@ use crate::{Error, Result};
 /// The `display_name` is computed once for use in audit logs.
 ///
 /// Built only from a TLS peer chain rustls verified, and read through its
-/// accessors.
+/// accessors:
+///
+/// ```
+/// use mcp_gateway::mtls::CertIdentity;
+///
+/// fn name(identity: &CertIdentity) -> Option<&str> {
+///     identity.common_name()
+/// }
+/// ```
 ///
 /// Code outside this module cannot build one by a struct literal:
 ///
