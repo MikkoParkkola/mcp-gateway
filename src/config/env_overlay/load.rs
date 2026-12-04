@@ -153,10 +153,10 @@ impl EnvOverlay {
 }
 
 /// The first `${K}` or `$K` in `value` that the parser would expand and that
-/// names a key in `defined`, and whether `value` ends inside an open quote.
+/// names a key in `defined`.
 ///
-/// The second half is what tells the caller the value continues onto the next
-/// physical line.
+/// `value` is one whole logical line's value: where the line ends is the
+/// caller's business, decided as `dotenvy`'s reader decides it.
 ///
 /// One walk, because quoting decides three things at once: a single-quoted
 /// region is inert, a double-quoted region is not, and a trailing comment only
@@ -166,7 +166,7 @@ impl EnvOverlay {
 pub(super) fn first_expanded_substitution(
     value: &str,
     defined: &std::collections::BTreeSet<String>,
-) -> (Option<String>, bool) {
+) -> Option<String> {
     // Walked by byte offset over `value` itself: the value is a secret, so it
     // is never copied into a buffer of its own (a `Vec<char>` would be one).
     let at = |i: usize| value.get(i..).and_then(|rest| rest.chars().next());
@@ -199,7 +199,7 @@ pub(super) fn first_expanded_substitution(
                 i = next;
                 continue;
             }
-            ' ' | '\t' if !double && at(next) == Some('#') => return (None, false),
+            ' ' | '\t' if !double && at(next) == Some('#') => return None,
             '$' => {}
             _ => {
                 i = next;
@@ -233,11 +233,11 @@ pub(super) fn first_expanded_substitution(
         // A name, not a value: the identifier the reference spells.
         let name = &value[start..j];
         if !name.is_empty() && defined.contains(name) {
-            return (Some(name.to_owned()), single || double);
+            return Some(name.to_owned());
         }
         i = j.max(next);
     }
-    (None, single || double)
+    None
 }
 
 #[cfg(tp3)]
