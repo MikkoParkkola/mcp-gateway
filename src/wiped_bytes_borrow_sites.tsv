@@ -17,7 +17,7 @@ src/config/env_overlay.rs	EnvOverlay::resolve	PERMANENT:1	a value handed out for
 src/config/env_overlay.rs	value_text	PERMANENT:1	each value lent out for the name scan through assigned_values, the overlay's second listed hand-out (delta :185); a named fn so the borrow is a written call (:444)
 src/config/env_overlay.rs	EnvOverlay::differs_on_disk	BORROW:1	a fresh read digested under the process key and dropped (:548)
 src/config/env_overlay.rs	EnvOverlay::effective_vars	PERMANENT:1	the values copied into a map, the overlay's third listed hand-out (delta :185) (:577)
-src/config/env_overlay/load.rs	EnvOverlay::apply_file	BORROW:3	the parser's cursor, the malformed line's number, the keyed digest (:73, :76, :82)
+src/config/env_overlay/load.rs	EnvOverlay::apply_file	BORROW:2	one borrow lent to the parser's line feed and the malformed line's number, then the keyed digest (:73, :94)
 src/config/keychain_linux.rs	LinuxKeychain::search	PERMANENT:1	SearchItems reply copied by from_utf8_lossy; object paths, no secret (specs-opus ruling 11-30) (:86)
 src/config/keychain_linux.rs	LinuxKeychain::default_unlocked	PERMANENT:1	the Locked property reply copied; no secret (specs-opus ruling 11-30) (:124)
 src/config/keychain_linux.rs	run	BORROW:1	the value written to the helper's stdin pipe (:295)
