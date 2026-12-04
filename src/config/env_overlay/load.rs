@@ -244,3 +244,8 @@ pub(super) fn first_expanded_substitution(
 #[cfg(test)]
 #[path = "digest_tests.rs"]
 mod digest_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "assignment_line_tests.rs"]
+mod assignment_line_tests;
