@@ -81,6 +81,8 @@ impl SecretStore for TestVault {
         self.log.lock().unwrap().push(format!("delete {name}"));
         Ok(())
     }
+
+    crate::secret_store::sync_delete_holding!();
 }
 
 impl KeychainRead for TestVault {
