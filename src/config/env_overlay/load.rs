@@ -235,7 +235,15 @@ pub(super) fn first_expanded_substitution(
         if !name.is_empty() && defined.contains(name) {
             return Some(name.to_owned());
         }
-        i = j.max(next);
+        // `dotenvy` ends an unbraced name by taking the character after it as
+        // plain text (0.15.7 `parse.rs`, `parse_value`, substitution mode), so
+        // a backslash, quote or space there escapes, opens or ends nothing:
+        // `$X\${K}` still expands `K`. Only a `$` there starts another
+        // reference.
+        i = match at(j) {
+            Some(c) if !braced && c != '$' => j + c.len_utf8(),
+            _ => j.max(next),
+        };
     }
     None
 }

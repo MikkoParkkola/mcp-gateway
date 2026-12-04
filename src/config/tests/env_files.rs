@@ -660,7 +660,7 @@ fn the_scanner_follows_dotenvys_line_ends_around_a_comment() {
     let cases = [
         // A tab ends the line as a space does, and a reference inside the
         // comment itself is inert.
-        format!("MCP_GW_TEST_CMT1T_A=\t# don't ${OTHER}\n{last}"),
+        format!("MCP_GW_TEST_CMT1T_A=\t# don't ${{{OTHER}}}\n{last}"),
         // A no-break space is whitespace to the line reader too.
         format!("MCP_GW_TEST_CMT1T_A=\u{a0}# don't\n{last}"),
         // Two spaces: the reader does not see a comment, the quote runs on
@@ -684,6 +684,37 @@ fn the_scanner_follows_dotenvys_line_ends_around_a_comment() {
             "a reference dotenvy expands must be refused: {file:?}"
         );
     }
+
+    // The reference inside the comment, alone, is inert: not refused.
+    let comment_only = format!("MCP_GW_TEST_CMT1T_A=\t# don't ${{{OTHER}}}\n");
+    assert_eq!(
+        dotenvy_pairs(&comment_only)
+            .get("MCP_GW_TEST_CMT1T_A")
+            .map(String::as_str),
+        Some(""),
+        "dotenvy must drop the comment, or this case proves nothing"
+    );
+    assert_eq!(
+        super::env_overlay::substitution_naming_defined_key(&comment_only, &defined),
+        None,
+        "a reference inside a comment must not be refused: {comment_only:?}"
+    );
+
+    // An unbraced name ends by taking the next character as plain text, so a
+    // backslash there escapes nothing and the braced reference expands.
+    let after_name = format!("{B}=$MCPGWTESTCMT1TX\\${{{OTHER}}}\n");
+    assert!(
+        dotenvy_pairs(&after_name)
+            .get(B)
+            .is_some_and(|value| value.ends_with('\\')),
+        "dotenvy must keep the backslash literal and expand the reference to nothing, \
+         or this case proves nothing: {after_name:?}"
+    );
+    assert_eq!(
+        super::env_overlay::substitution_naming_defined_key(&after_name, &defined).as_deref(),
+        Some(OTHER),
+        "a reference dotenvy expands after an unbraced name must be refused: {after_name:?}"
+    );
 }
 
 /// MIK-10927.CMT.2: the control. With no whitespace before it, a `#` does not

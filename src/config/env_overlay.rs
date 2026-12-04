@@ -339,9 +339,11 @@ enum LineState {
 /// a value is a secret and is never copied.
 ///
 /// A port rather than an approximation, because the reader's rules are not the
-/// obvious ones and a scanner that guesses them misses references. A `#` ends
-/// a line only right after the FIRST whitespace following other text, so
-/// `A=  # don't` is no comment to the reader: the apostrophe opens a quote and
+/// obvious ones and a scanner that guesses them misses references. After other
+/// text, each whitespace character flips the reader between "just saw
+/// whitespace" and not, and a `#` is a comment only in the first state: after
+/// one or three spaces, never after two. So `A=  # don't` is no comment to the
+/// reader: the apostrophe opens a quote and
 /// the next physical lines join this one. A line whose text so far begins with
 /// `#` is dropped whole.
 ///
@@ -392,9 +394,15 @@ fn logical_lines(text: &str) -> impl Iterator<Item = &str> {
             }
         }
         // An open quote at the end of `text` is a parse error to `dotenvy`, so
-        // the load fails anyway; the remainder is returned as one line.
-        let line = &rest[..end];
+        // the load fails anyway; the remainder is returned as one line. A
+        // complete line loses its line ending, as `dotenvy`'s does.
+        let mut line = &rest[..end];
         rest = &rest[end..];
+        if state == LineState::Complete
+            && let Some(stripped) = line.strip_suffix('\n')
+        {
+            line = stripped.strip_suffix('\r').unwrap_or(stripped);
+        }
         Some(line)
     })
 }
@@ -798,10 +806,8 @@ impl Evaluated {
 
 #[cfg(test)]
 mod logical_lines_tests {
-    use std::collections::BTreeSet;
-
-    /// The keys each logical line assigns, as the scan reads them.
-    fn keys_by_logical_line(text: &str) -> BTreeSet<String> {
+    /// The keys each logical line assigns, in order, as the scan reads them.
+    fn keys_by_logical_line(text: &str) -> Vec<String> {
         super::logical_lines(text)
             .map(str::trim_start)
             .filter(|line| !line.starts_with('#'))
@@ -810,8 +816,8 @@ mod logical_lines_tests {
             .collect()
     }
 
-    /// The keys `dotenvy` itself assigns.
-    fn keys_by_dotenvy(text: &str) -> BTreeSet<String> {
+    /// The keys `dotenvy` itself assigns, in order, repeats kept.
+    fn keys_by_dotenvy(text: &str) -> Vec<String> {
         dotenvy::from_read_iter(std::io::Cursor::new(text.as_bytes()))
             .map(|pair| match pair {
                 Ok((key, _)) => key,
@@ -831,6 +837,8 @@ mod logical_lines_tests {
             "A= # don't\nB=1\n",
             // Two spaces: no comment to the reader; the quote runs to line 3.
             "A=  # don't\nB=1\n'\nC=2\n",
+            // Three spaces: a comment again, so line 2 stands alone.
+            "A=   # don't\nB=1\n",
             // A tab, and a no-break space, end the line as one space does.
             "A=\t# don't\nB=1\n",
             "A=\u{a0}# don't\nB=1\n",
@@ -841,12 +849,32 @@ mod logical_lines_tests {
             "A=\"x\\\"\nB=1\"\nC=2\n",
             // A whole-line comment, and a value that begins with `#`.
             "# c\nA=#x\nB=1\n",
+            // A repeated key, and CRLF line endings.
+            "A=1\r\nB=2\r\nA=3\r\n",
         ];
         for text in cases {
             assert_eq!(
                 keys_by_logical_line(text),
                 keys_by_dotenvy(text),
                 "the scan must cut lines where dotenvy does: {text:?}"
+            );
+        }
+    }
+
+    /// The exact slices at the boundaries the key comparison cannot see: where
+    /// a comment cuts, where a joined line ends, and the line ending dropped.
+    #[test]
+    fn logical_lines_are_the_exact_slices() {
+        let cases: [(&str, &[&str]); 3] = [
+            ("A=v # x\nB=1\r\n", &["A=v ", "B=1"]),
+            ("A=  # x'\nB=1'\nC=2", &["A=  # x'\nB=1'", "C=2"]),
+            ("# c\nA=1\n", &["", "A=1"]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                super::logical_lines(text).collect::<Vec<_>>(),
+                expected,
+                "{text:?}"
             );
         }
     }
