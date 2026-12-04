@@ -74,8 +74,8 @@ fn a_test_only_call_is_not_counted() {
 
 #[test]
 fn each_constructor_of_each_type_is_counted() {
-    let source = "fn f() { VerifiedIdentity::checked(p, a, b, c, None, v); CertIdentity::from_der(d); CertIdentity::parse(d); }";
-    for kind in ["checked", "from_der", "parse"] {
+    let source = "fn f() { VerifiedIdentity::checked(p, a, b, c, None, v); CertIdentity::from_der(d); CertIdentity::from_verified_peer(t); CertIdentity::parse(d); }";
+    for kind in ["checked", "from_der", "from_verified_peer", "parse"] {
         assert_eq!(count(source, "f", kind).as_deref(), Some("1"), "{kind}");
     }
 }
