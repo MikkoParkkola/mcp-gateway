@@ -6,16 +6,16 @@
 //! A store directory is judged before anything is created in it or changed
 //! about it: a link, a non-directory or another user's directory is refused
 //! untouched, and only the user's own directory is created or narrowed to
-//! owner-only. On unix the root is judged first too (the user's own, not a
-//! link, writable by no one else), so only the same user could swap a
-//! directory between its check and its use; on Windows the judged directory
-//! is held open without delete sharing for the whole call, so it cannot be
+//! owner-only. Every platform judges the root before that (owned by the user,
+//! no link, nobody else may write it); after that, on unix only the same user
+//! could swap a directory between its check and its use; on Windows the
+//! judged store folder stays open without delete sharing for the whole call, so it cannot be
 //! swapped at all. Every file is replaced by one rename of an owner-only
 //! scratch (a link at the name is replaced, never written through), and the
 //! directory is synced before a write returns. Reads open without following a
 //! link, refuse a file another account can reach, and stop at [`MAX_BYTES`].
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::{CredentialError, MAX_BYTES};
 use crate::config_persistence::{FileMode, Symlink, sync_dir_of};
@@ -70,13 +70,24 @@ pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, C
     read_private(&dir.join(format!("{name}.json")))
 }
 
-/// `name` is one plain file name: no separator, no `.` or `..`, not empty.
+/// Accepts only names that are one safe file name on every platform: bytes
+/// from `[A-Za-z0-9._-]`, no `.` at either end, and a stem (the text before
+/// the first `.`) that Windows does not reserve for a device.
 fn one_name(name: &str) -> Result<(), CredentialError> {
-    let mut parts = Path::new(name).components();
-    match (parts.next(), parts.next()) {
-        (Some(Component::Normal(_)), None) if !name.contains(['/', '\\']) => Ok(()),
-        _ => Err(CredentialError::Refused("not a single file name")),
+    let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    if name.is_empty() || !name.bytes().all(safe) || name.starts_with('.') || name.ends_with('.')
+    {
+        return Err(CredentialError::Refused("not a single file name"));
     }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+    };
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT") {
+        return Err(CredentialError::Refused("a Windows device name"));
+    }
+    Ok(())
 }
 
 /// `root/sub` for a write: the root judged (created owner-only when absent),
@@ -87,8 +98,7 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
         Err(CredentialError::Missing) => {
             #[cfg(all(test, unix))]
             super::BEFORE_ROOT_CREATE_FOR_TEST.with_borrow(|plant| plant.as_ref().map(|f| f()));
-            crate::events::create_private_dir(root)
-                .map_err(|e| failed("create the store root", &e))?;
+            create_root(root)?;
             judge_root(root)?
         }
         judged => judged?,
@@ -149,6 +159,39 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
     #[cfg(not(test))]
     let _ = path;
     meta.uid()
+}
+
+/// Makes a root the check found missing. Parents are made as usual; the root
+/// itself takes one exclusive mkdir, so anything that appeared at the path
+/// since the check (a link, say) makes that mkdir fail instead of being
+/// adopted, and is then left as it is for `judge_root` to refuse. A root this
+/// call did make gets exactly 0700 through a handle that will not follow a
+/// link, whatever the umask took away.
+#[cfg(unix)]
+fn create_root(root: &Path) -> Result<(), CredentialError> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::DirBuilderExt as _;
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| failed("create the folders above the store root", &e))?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(failed("create the store root", &e)),
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let made = rustix::fs::open(root, flags, Mode::empty())
+        .map_err(|e| failed("open the new store root", &std::io::Error::from(e)))?;
+    rustix::fs::fchmod(&made, Mode::RWXU)
+        .map_err(|e| failed("set the new store root to 0700", &std::io::Error::from(e)))
+}
+
+/// On Windows the root is made owner-only from its first instant; one that
+/// already exists is left for `judge_root`.
+#[cfg(windows)]
+fn create_root(root: &Path) -> Result<(), CredentialError> {
+    crate::events::create_private_dir(root).map_err(|e| failed("create the store root", &e))
 }
 
 /// The plain directory at `path`, if any, and whether the user owns it.
@@ -237,15 +280,23 @@ fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
     check_dir(dir)
 }
 
-/// Windows judges the store directory itself and holds it open (below); the
-/// root only has to exist, and a write creates it owner-only when it does not.
+/// The root on Windows, held to the unix root rule: opened without following
+/// a reparse point, it must be a plain local directory the user owns and no
+/// other account can write (SYSTEM and Administrators are trusted, as unix
+/// trusts root), still reached by the path given. Nothing about it is changed.
 #[cfg(windows)]
 fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
-    match std::fs::symlink_metadata(root) {
-        Ok(_) => Ok(root.to_path_buf()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(CredentialError::Missing),
-        Err(e) => Err(failed("inspect the store root", &e)),
+    let handle = match crate::private_fs::open_dir(root) {
+        Ok(handle) => handle,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(CredentialError::Missing);
+        }
+        Err(e) => return Err(failed("open the store root", &e)),
+    };
+    if !crate::private_fs::judge_lock_dir(&handle, root).is_empty() {
+        return Err(CredentialError::Refused("root not the user's own private folder"));
     }
+    Ok(root.to_path_buf())
 }
 
 /// The directory judged on a handle opened without following a reparse point
