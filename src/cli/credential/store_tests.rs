@@ -805,3 +805,55 @@ fn unix_missing_root_is_created_owner_only() {
     assert_eq!(mode(&base.path().join("a").join("b")), 0o700, "S33: the next");
     assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S33: read back");
 }
+
+/// Where S34's child writes; set only by the parent row.
+#[cfg(unix)]
+const S34_ROOT: &str = "MCPGW_S34_STORE_ROOT";
+
+/// Fold 2: a root the store makes is exactly 0700 even when the umask takes
+/// the owner's own write bit (0o277), and the store can then use it. The
+/// umask is per process, so the write runs in a child test binary started
+/// under that umask; this process's umask, shared by every other row, is
+/// never touched.
+#[cfg(unix)]
+#[test]
+fn unix_new_root_is_0700_under_an_owner_stripping_umask() {
+    let base = private_tempdir().unwrap();
+    let root = base.path().join("root");
+    let child = std::process::Command::new("sh")
+        .args(["-c", "umask 277; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cli::credential::store_tests::s34_child_writes_under_the_umask",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(S34_ROOT, &root)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success(),
+        "S34: the child write failed:\n{said}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // Printed after the child's own asserts, so a child that matched no test
+    // or skipped the write cannot pass for one that wrote.
+    assert!(said.contains("S34 child wrote"), "S34: the child did not write");
+    assert_eq!(mode(&root), 0o700, "S34: the root is exactly 0700");
+    assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S34: read back");
+}
+
+/// S34's child: does nothing unless the parent row named a root.
+#[cfg(unix)]
+#[test]
+#[ignore = "run only by unix_new_root_is_0700_under_an_owner_stripping_umask"]
+fn s34_child_writes_under_the_umask() {
+    let Some(root) = std::env::var_os(S34_ROOT) else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S34 child: write");
+    println!("S34 child wrote");
+}
