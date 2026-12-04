@@ -98,7 +98,10 @@ impl MetaMcp {
         let decision = Box::new(noted.decision(
             crate::security::decision_record::Decided::Replayed,
             crate::security::decision_record::Refused::No,
-            (caller.generation, self.live_config().as_deref()),
+            (
+                caller.generation.map(crate::config_reload::Generation::stamp),
+                self.live_config().as_deref(),
+            ),
             caller.credential_kind,
         ));
         // The envelope's parts the entry reads; its hash only when the stored

@@ -37,15 +37,21 @@ pub(super) struct DirectCall {
     /// The id of the incoming request: a refusal answers `id: null`, and the
     /// `FailClosed` 503 must still echo what the caller sent.
     request_id: Option<RequestId>,
+    /// The revision stamp of the generation the call's gates judge under,
+    /// set where the route pins it; the record names it.
+    pin: Option<crate::config_reload::Stamp>,
 }
 
 impl DirectCall {
     /// `Some` only for a `tools/call`: D1 audits invocations, nothing else.
+    /// `pin` is the generation the call's gates judge under; the record
+    /// names its revision.
     pub(super) fn of(
         request: &Value,
         client: Option<&AuthenticatedClient>,
         grant_subject: Option<&GrantSubject>,
         record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&crate::config_reload::Generation>,
     ) -> Option<Self> {
         if request.get("method").and_then(Value::as_str) != Some("tools/call") {
             return None;
@@ -72,6 +78,7 @@ impl DirectCall {
             request_id: request
                 .get("id")
                 .and_then(|id| serde_json::from_value(id.clone()).ok()),
+            pin: pin.map(|pinned| pinned.stamp().clone()),
         })
     }
 }
@@ -429,7 +436,7 @@ pub(super) async fn record(
         .who
         .credential_kind
         .unwrap_or(crate::security::audit::CredentialKind::None);
-    let decision = Box::new(notes.decided(&state.meta_mcp, outcome, kind));
+    let decision = Box::new(notes.decided(&state.meta_mcp, call.pin.as_ref(), outcome, kind));
     let attribution = notes.attribution(&state.meta_mcp, tenants, body.get("result"));
     let trace_id = trace_id.to_owned();
     let envelope = AuditEnvelope {

@@ -757,7 +757,7 @@ pub(super) fn intake_judgement(
 /// records it (`invalid`), then answered -32003 / 400 with the request's id.
 async fn answer_intake(
     state: &AppState,
-    request: &Value,
+    (request, pin): (&Value, &crate::config_reload::Generation),
     (client, grant_subject): (
         Option<&AuthenticatedClient>,
         Option<&crate::identity_grants::GrantSubject>,
@@ -766,16 +766,17 @@ async fn answer_intake(
     error: &crate::Error,
 ) -> axum::response::Response {
     let (refused, name, arguments) =
-        intake_refused(state, request, (client, grant_subject), session_id);
+        intake_refused(state, (request, pin), (client, grant_subject), session_id);
     let target = crate::gateway::router::meta_refusal_audit::request_target(arguments, name);
     refused.answer_intake(state, target, id, error).await
 }
 
 /// The refusal an intake answer records, built from the request as sent
-/// (it is not parsed yet), with the called name and its arguments.
+/// (it is not parsed yet), with the called name and its arguments, pinned
+/// to the generation the request took on arrival.
 fn intake_refused<'r>(
     state: &AppState,
-    request: &'r Value,
+    (request, pin): (&'r Value, &'r crate::config_reload::Generation),
     (client, grant_subject): (
         Option<&'r AuthenticatedClient>,
         Option<&'r crate::identity_grants::GrantSubject>,
@@ -794,6 +795,7 @@ fn intake_refused<'r>(
         grant_subject,
         session_id,
         state.live_config.generation().auth().record_key(),
+        Some(pin),
     );
     (refused, name, arguments)
 }

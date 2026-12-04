@@ -168,12 +168,12 @@ impl DispatchNotes {
 
     /// The decision object for this call's record: a cache hit or a replay
     /// ran no gate, so it was not decided again, and says which it was.
-    /// `pin` is the generation the request was pinned to; with none, the
-    /// one published when the record is written.
+    /// `pin` is the stamp of the generation the request was pinned to; with
+    /// none, the one published when the record is written.
     pub(crate) fn decided(
         &self,
         meta: &MetaMcp,
-        pin: Option<&crate::config_reload::Generation>,
+        pin: Option<&crate::config_reload::Stamp>,
         outcome: crate::security::audit::AuditOutcome,
         credential_kind: crate::security::audit::CredentialKind,
     ) -> crate::security::decision_record::Decision {

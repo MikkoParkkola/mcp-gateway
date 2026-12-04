@@ -135,10 +135,18 @@ pub struct LiveConfig {
     /// G5: how many generations this holder has published.
     #[cfg(test)]
     publishes: std::sync::atomic::AtomicU64,
+    /// Test count of publish-observer calls and credentials signals, each
+    /// taken beside the call it counts.
+    #[cfg(test)]
+    signals: [std::sync::atomic::AtomicU64; 2],
     /// Test seam: runs inside [`Self::run_record`], after the published
     /// bytes are captured and before they are handed to the history hook.
     #[cfg(test)]
     record_pause: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Test seam: runs as a decision record is built, before it reads any
+    /// revision, so a row can publish between a request's gate and its record.
+    #[cfg(test)]
+    decision_pause: parking_lot::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 #[path = "live_config_pending.rs"]
@@ -190,7 +198,11 @@ impl LiveConfig {
             #[cfg(test)]
             publishes: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
+            signals: Default::default(),
+            #[cfg(test)]
             record_pause: None,
+            #[cfg(test)]
+            decision_pause: parking_lot::Mutex::new(None),
         }
     }
 
@@ -258,6 +270,21 @@ impl LiveConfig {
     #[cfg(test)]
     pub(crate) fn record_pause(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
         self.record_pause.clone()
+    }
+
+    /// Install the pause a decision record runs before it reads a revision.
+    #[cfg(test)]
+    pub(crate) fn set_decision_pause(&self, pause: Arc<dyn Fn() + Send + Sync>) {
+        *self.decision_pause.lock() = Some(pause);
+    }
+
+    /// Run the decision pause, if one is installed.
+    #[cfg(test)]
+    pub(crate) fn decision_pause(&self) {
+        let pause = self.decision_pause.lock().clone();
+        if let Some(pause) = pause {
+            pause();
+        }
     }
 
     /// The history hook, for the record task.
@@ -741,6 +768,8 @@ impl LiveConfig {
         applied: impl FnOnce(Option<&Applied>, Vec<&'static str>) -> Option<Arc<Applied>>,
     ) -> Option<String> {
         self.published.call(Arc::clone(&generation));
+        #[cfg(test)]
+        self.signals[0].fetch_add(1, Ordering::SeqCst);
         let gate = self.admission.write();
         let (old, served) = {
             let mut inner = self.inner.write();
@@ -779,6 +808,8 @@ impl LiveConfig {
         drop(gate);
         // An API key or identity provider may have gone with it.
         crate::events::credentials_changed();
+        #[cfg(test)]
+        self.signals[1].fetch_add(1, Ordering::SeqCst);
         // A large config is freed after the gate opens, never while a send
         // waits on it.
         drop(old);
@@ -789,6 +820,15 @@ impl LiveConfig {
     #[cfg(test)]
     pub(crate) fn seq(&self) -> u64 {
         self.publishes.load(Ordering::SeqCst)
+    }
+
+    /// Publish-observer calls and credentials signals since construction.
+    #[cfg(test)]
+    pub(crate) fn signals(&self) -> (u64, u64) {
+        (
+            self.signals[0].load(Ordering::SeqCst),
+            self.signals[1].load(Ordering::SeqCst),
+        )
     }
 
     /// Publish the current config with `edit` applied, as a reload of an
@@ -820,3 +860,8 @@ impl LiveConfig {
 #[cfg(test)]
 #[path = "live_config_capability_tests.rs"]
 mod capability_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "live_config_stamp_tests.rs"]
+mod stamp_tests;

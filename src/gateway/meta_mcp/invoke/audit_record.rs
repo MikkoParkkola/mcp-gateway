@@ -139,6 +139,9 @@ pub(crate) struct InvocationRecord {
     recorded: Option<super::super::super::grant_audit::RecordedSet>,
     reading: DeliveredReading,
     notes: DispatchNotes,
+    /// The revision stamp of the generation the request was pinned to,
+    /// which the record names whenever it is written.
+    pin: Option<crate::config_reload::Stamp>,
 }
 
 /// What an audit job hands back to the request that awaits it: the write's
@@ -283,6 +286,9 @@ impl MetaMcp {
             recorded: super::super::super::grant_audit::open_slot_recorded(),
             reading,
             notes,
+            pin: caller
+                .generation
+                .map(|pinned| pinned.stamp().clone()),
         };
         let Some(record) = super::super::audit_owner::defer(record) else {
             return result;
@@ -334,6 +340,7 @@ impl MetaMcp {
             recorded,
             reading,
             mut notes,
+            pin,
         } = record;
         if verdict == AnswerVerdict::Refused {
             let refusal: Result<Value> = Err(Error::ResponseFirewallRefused);
@@ -368,7 +375,7 @@ impl MetaMcp {
             return Prepared::Done(Appended::unwritten(args, reading));
         };
         // Boxed: held across the write, it would grow every dispatch future.
-        let decision = Box::new(notes.decided(self, outcome, credential_kind));
+        let decision = Box::new(notes.decided(self, pin.as_ref(), outcome, credential_kind));
         // The tenants the tool's own arguments name, parsed as the record was
         // built; the settle may still read them, so the entry takes a copy.
         let tenants = args.tenants.clone().unwrap_or_default();

@@ -600,7 +600,10 @@ impl<'a> Refused<'a> {
             noted.decision(
                 crate::security::decision_record::Decided::Fresh,
                 crate::security::decision_record::Refused::of(outcome),
-                (self.pin, meta.live_config().as_deref()),
+                (
+                    self.pin.map(crate::config_reload::Generation::stamp),
+                    meta.live_config().as_deref(),
+                ),
                 self.who
                     .credential_kind
                     .unwrap_or(crate::security::audit::CredentialKind::None),
