@@ -61,6 +61,9 @@ mod provenance_signer;
 mod real_store_guard_tests;
 #[cfg(tp4)]
 #[cfg(test)]
+mod recovery_audit_start_tests;
+#[cfg(tp4)]
+#[cfg(test)]
 mod remote_provenance_start_tests;
 #[cfg(tp4)]
 #[cfg(test)]
