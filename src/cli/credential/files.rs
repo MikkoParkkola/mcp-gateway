@@ -342,7 +342,7 @@ fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> 
 /// nor any ancestor can be renamed or swapped while the pin lives.
 #[cfg(windows)]
 fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
-    let handle = match crate::private_fs::open_dir(dir) {
+    let handle = match std::fs::File::open(dir) {
         Ok(handle) => handle,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(CredentialError::Missing);
