@@ -161,7 +161,7 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
     meta.uid()
 }
 
-/// Makes a root the check found missing. Parents are made as usual; the root
+/// Makes a root the check found missing. Missing parents are made 0700; the root
 /// itself takes one exclusive mkdir, so anything that appeared at the path
 /// since the check (a link, say) makes that mkdir fail instead of being
 /// adopted, and is then left as it is for `judge_root` to refuse. A root this
@@ -172,7 +172,12 @@ fn create_root(root: &Path) -> Result<(), CredentialError> {
     use rustix::fs::{Mode, OFlags};
     use std::os::unix::fs::DirBuilderExt as _;
     if let Some(parent) = root.parent() {
-        std::fs::create_dir_all(parent)
+        // Owner-only like the root: a group-writable folder made here would
+        // fail the ancestry check that `judge_root` runs next.
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
             .map_err(|e| failed("create the folders above the store root", &e))?;
     }
     match std::fs::DirBuilder::new().mode(0o700).create(root) {
