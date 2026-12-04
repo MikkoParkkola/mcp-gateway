@@ -75,8 +75,7 @@ pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, C
 /// the first `.`) that Windows does not reserve for a device.
 fn one_name(name: &str) -> Result<(), CredentialError> {
     let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    if name.is_empty() || !name.bytes().all(safe) || name.starts_with('.') || name.ends_with('.')
-    {
+    if name.is_empty() || !name.bytes().all(safe) || name.starts_with('.') || name.ends_with('.') {
         return Err(CredentialError::Refused("not a single file name"));
     }
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
@@ -84,7 +83,8 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
         stem.strip_prefix(prefix)
             .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
     };
-    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT") {
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+    {
         return Err(CredentialError::Refused("a Windows device name"));
     }
     Ok(())
@@ -299,7 +299,9 @@ fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
         Err(e) => return Err(failed("open the store root", &e)),
     };
     if !crate::private_fs::judge_lock_dir(&handle, root).is_empty() {
-        return Err(CredentialError::Refused("root not the user's own private folder"));
+        return Err(CredentialError::Refused(
+            "root not the user's own private folder",
+        ));
     }
     Ok(root.to_path_buf())
 }

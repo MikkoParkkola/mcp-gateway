@@ -61,7 +61,11 @@ fn dir_with_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     // Folders made on the way are owner-only too: a group-writable one above
     // a root is refused by the ancestry rule.
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path).unwrap();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
@@ -752,7 +756,14 @@ fn names_outside_the_allowlist_are_refused_everywhere() {
             "S31: nothing created for {name:?}"
         );
     }
-    for name in ["e", "a.b_c-1", "mcp-gateway.x.1.00ff", "CONSOLE", "com10", "LPT"] {
+    for name in [
+        "e",
+        "a.b_c-1",
+        "mcp-gateway.x.1.00ff",
+        "CONSOLE",
+        "com10",
+        "LPT",
+    ] {
         let root = private_tempdir().unwrap();
         assert_eq!(
             write_secret(files(root.path()), name, b"k"),
@@ -784,7 +795,10 @@ fn unix_root_planted_as_a_link_before_create_is_refused_untouched() {
         std::os::unix::fs::symlink(&target, &at).unwrap();
     })));
     let got = write_secret(files(&root), "e", b"k");
-    assert!(got.is_err(), "S32: the planted root is refused, got {got:?}");
+    assert!(
+        got.is_err(),
+        "S32: the planted root is refused, got {got:?}"
+    );
     assert_eq!(mode(&elsewhere), 0o755, "S32: its target keeps its mode");
     assert_eq!(
         std::fs::read_dir(&elsewhere).unwrap().count(),
@@ -802,7 +816,11 @@ fn unix_missing_root_is_created_owner_only() {
     assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S33: write");
     assert_eq!(mode(&root), 0o700, "S33: the root");
     assert_eq!(mode(&base.path().join("a")), 0o700, "S33: a parent it made");
-    assert_eq!(mode(&base.path().join("a").join("b")), 0o700, "S33: the next");
+    assert_eq!(
+        mode(&base.path().join("a").join("b")),
+        0o700,
+        "S33: the next"
+    );
     assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S33: read back");
 }
 
@@ -840,7 +858,10 @@ fn unix_new_root_is_0700_under_an_owner_stripping_umask() {
     );
     // Printed after the child's own asserts, so a child that matched no test
     // or skipped the write cannot pass for one that wrote.
-    assert!(said.contains("S34 child wrote"), "S34: the child did not write");
+    assert!(
+        said.contains("S34 child wrote"),
+        "S34: the child did not write"
+    );
     assert_eq!(mode(&root), 0o700, "S34: the root is exactly 0700");
     assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S34: read back");
 }
@@ -854,6 +875,10 @@ fn s34_child_writes_under_the_umask() {
         return;
     };
     let root = std::path::PathBuf::from(root);
-    assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S34 child: write");
+    assert_eq!(
+        write_secret(files(&root), "e", b"k"),
+        Ok(()),
+        "S34 child: write"
+    );
     println!("S34 child wrote");
 }
