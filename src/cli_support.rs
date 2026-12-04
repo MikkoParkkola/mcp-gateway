@@ -9,6 +9,7 @@ mod init;
 mod plan;
 pub use crate::secret_store::SecretPlan;
 pub(crate) use init::write_init_files;
+pub(crate) use plan::{plan_adopt_literals, plan_backend_literals};
 
 /// Whether `c` is a Unicode format character (general category Cf): bidi
 /// overrides, zero-width marks and their kin, which reorder or hide the
@@ -427,7 +428,7 @@ pub(crate) type Opened = (
     std::sync::Arc<dyn crate::secret_store::SecretStore + Send + Sync>,
 );
 
-fn store_refused(
+pub(crate) fn store_refused(
     choice: crate::config::SecretStoreChoice,
     error: &crate::secret_store::StoreError,
 ) -> String {
@@ -608,6 +609,104 @@ fn store_literals(
         }
     }
     Ok(Some(pending))
+}
+
+/// What `ConfigPlan::apply`'s store step did: the entries it created (undecided), the planned backends it kept, in
+/// plan order, the names of those a value too large for the store skipped, and the final outcomes.
+pub(crate) struct Stored {
+    pub(crate) pending: Option<crate::secret_store::PendingSecrets>,
+    pub(crate) kept: Vec<crate::secret_store::PlannedBackend>,
+    pub(crate) skipped: Vec<String>,
+    pub(crate) outcomes: Vec<Outcome>,
+}
+
+/// `ConfigPlan::apply`'s store step: open the store through `open` only when the plan holds a literal, check every
+/// value against the store's limit before any entry is created (an oversized value refuses a backend from `add` or
+/// `setup`, and skips an adopted server with its reason), then create the kept backends' entries in one save. The
+/// references come back in `kept`'s literal order.
+pub(crate) fn store_planned(
+    choice: crate::config::SecretStoreChoice,
+    plan: &SecretPlan,
+    open: impl FnOnce() -> Result<Opened, String>,
+) -> Result<Stored, String> {
+    use crate::secret_store::{LOCK_WAIT, NewSecretOwned, SaveError, create_secrets};
+
+    let mut outcomes = plan.outcomes().to_vec();
+    let planned = plan.backends();
+    if planned.iter().all(|b| b.literals.is_empty()) {
+        return Ok(Stored {
+            pending: None,
+            kept: planned.to_vec(),
+            skipped: Vec::new(),
+            outcomes,
+        });
+    }
+    let (vault, store) = open()?;
+    let limit = store.limit();
+    let mut kept = Vec::with_capacity(planned.len());
+    let mut skipped = Vec::new();
+    for backend in planned {
+        let mut over: Vec<(&'static str, String)> = backend
+            .literals
+            .iter()
+            .filter(|(_, _, value)| value.len() > limit)
+            .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
+            .collect();
+        if over.is_empty() {
+            kept.push(backend.clone());
+            continue;
+        }
+        over.sort_by(|a, b| a.1.cmp(&b.1));
+        let Some(at) = backend.outcome else {
+            return Err(too_large(&format!("backends.{}.{}", backend.name, over[0].1)));
+        };
+        // A value the store cannot keep skips its server, not the import.
+        outcomes[at] = Outcome::Skipped {
+            name: backend.name.clone(),
+            reasons: over,
+            skip: Skip::Refused,
+        };
+        skipped.push(backend.name.clone());
+    }
+    if !outcomes.is_empty() && kept.is_empty() && any_refused(&outcomes) {
+        return Err(nothing_adoptable(&outcomes));
+    }
+    let literals: Vec<NewSecretOwned> = kept
+        .iter()
+        .flat_map(|b| {
+            b.literals.iter().map(|(header, key, value)| NewSecretOwned {
+                field: format!("backends.{}.{}", b.name, field_of(*header, key)),
+                value: crate::wiped_bytes::WipedBytes::new(value.clone().into_bytes()),
+            })
+        })
+        .collect();
+    let pending = if literals.is_empty() {
+        None
+    } else {
+        let pending = create_secrets(
+            vault,
+            store,
+            &literals,
+            std::time::Instant::now() + LOCK_WAIT,
+        )
+        .map_err(|error| match error {
+            SaveError::Refused(e) | SaveError::Store(e) => store_refused(choice, &e),
+            SaveError::Commit(never) => match never {},
+        })?;
+        // A short list would leave a literal as text: refuse (dropping `pending` removes the entries).
+        if pending.refs().len() != literals.len() {
+            return Err("the secret store returned fewer references than values; \
+                 nothing was written"
+                .to_owned());
+        }
+        Some(pending)
+    };
+    Ok(Stored {
+        pending,
+        kept,
+        skipped,
+        outcomes,
+    })
 }
 
 /// The refusal when no offered server is left to adopt and one was refused: one home for its words, which both the

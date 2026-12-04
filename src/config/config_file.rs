@@ -100,18 +100,18 @@ impl ConfigFile {
 }
 
 impl super::Config {
-    /// What [`Self::load_literal_with_text`] would give for a file at `path` holding `text`, with no file read: the
-    /// planner's look at text it was handed (`plan_text`), under the same reserved-slot check and the same literal
-    /// evaluation a file load runs.
-    pub(crate) fn load_literal_from_text(path: &Path, text: String) -> Result<(Self, String)> {
-        let file = ConfigFile::of_text(path.to_path_buf(), text)?;
+    /// What [`Self::load_literal_with_text_checked`] would give for a file at `path` holding `text`, with no file
+    /// read: the planner's look at text it was handed (`plan_text`), under the same reserved-slot check and the same
+    /// literal evaluation a write's load runs.
+    pub(crate) fn load_literal_from_text(path: &Path, text: &str) -> Result<Self> {
+        let file = ConfigFile::of_text(path.to_path_buf(), WipedText::from(text.to_owned()))?;
         let evaluated = Self::evaluate(
             Some(&file),
             &super::SystemHome,
-            super::Tolerance::Warn,
+            super::Tolerance::Fail,
             super::Expansion::Literal,
         )?;
-        Ok((evaluated.config, file.text))
+        Ok(evaluated.config)
     }
 
     /// [`super::Config::load_literal`] of `path`, with the text it loaded: the
