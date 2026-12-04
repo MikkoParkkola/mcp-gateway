@@ -59,6 +59,20 @@ fn skipped_lines_and_a_value_longer_than_a_read_are_counted() {
 }
 
 #[test]
+fn crlf_whitespace_lines_and_a_long_value_keep_the_count() {
+    let long = "y".repeat(20_000);
+    names_line(&format!("A=\"{long}\"\r\n   \r\n\t\r\n{KEY}=x"), 4);
+}
+
+#[test]
+fn a_crlf_multi_line_value_keeps_the_count() {
+    names_line(
+        &format!("A=\"one\r\n{KEY}=decoy\r\ntwo\"\r\n{KEY}=x\r\n"),
+        4,
+    );
+}
+
+#[test]
 fn the_first_of_two_files_is_named() {
     let dir = crate::test_dir_keep::kept_tempdir();
     let write = |name: &str, body: String| {

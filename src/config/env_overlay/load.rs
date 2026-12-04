@@ -71,19 +71,21 @@ impl EnvOverlay {
             super::super::secret_file::SecretFile::EnvFile,
         )?;
         let source = text.expose_str();
-        let ended = std::rc::Rc::new(std::cell::Cell::new(0));
+        let start = std::rc::Rc::new(std::cell::Cell::new(None));
         let feed = LineFeed {
             rest: source.as_bytes(),
-            ended: std::rc::Rc::clone(&ended),
+            left_in_line: 0,
+            begun: 0,
+            start: std::rc::Rc::clone(&start),
         };
-        let mut last = 0;
         for entry in dotenvy::from_read_iter(feed) {
             let (key, value) = entry.map_err(|e| Self::describe(path, &e, Some(source)))?;
-            let line = first_assignment_line(source, last);
-            last = ended.get();
-            self.assigned_at
-                .entry(key.clone())
-                .or_insert_with(|| (path.to_path_buf(), line));
+            // Taken, so the next entry's lines start counting afresh.
+            if let Some(line) = start.take() {
+                self.assigned_at
+                    .entry(key.clone())
+                    .or_insert_with(|| (path.to_path_buf(), line));
+            }
             self.insert(key, value);
         }
         // The owner itself moves in, with its keyed digest; nothing is copied.
@@ -154,48 +156,50 @@ impl EnvOverlay {
 }
 
 /// An env file's bytes handed to dotenvy one physical line per read (or the
-/// part of one that fits its buffer), counting the lines whose end has been
-/// handed over.
+/// part of one that fits its buffer), noting the first line since the last
+/// entry that dotenvy does not skip.
 ///
 /// dotenvy reads through a `BufReader` that refills only when empty
 /// (`dotenvy` 0.15.7 `iter.rs:15-21`, `:135`), so it never holds more than the
-/// line it is reading: when it yields an entry, the count is that entry's
-/// last line.
+/// line it is reading: every line handed over between two entries belongs to
+/// the second. dotenvy skips a line that is blank or whose first non-blank
+/// character is `#` (`iter.rs:146`), one physical line at a time and only
+/// between entries, so the first line it does not skip is where the entry
+/// begins.
 struct LineFeed<'a> {
     rest: &'a [u8],
-    ended: std::rc::Rc<std::cell::Cell<usize>>,
+    /// Bytes of the current physical line not yet handed over; 0 at a line start.
+    left_in_line: usize,
+    /// Physical lines begun so far.
+    begun: usize,
+    /// The first line dotenvy does not skip since the caller last took it.
+    start: std::rc::Rc<std::cell::Cell<Option<usize>>>,
 }
 
 impl std::io::Read for LineFeed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let line = self
-            .rest
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(self.rest.len(), |at| at + 1);
-        let n = line.min(buf.len());
-        buf[..n].copy_from_slice(&self.rest[..n]);
-        if n > 0 && n == line {
-            self.ended.set(self.ended.get() + 1);
+        if self.left_in_line == 0 && !self.rest.is_empty() {
+            let len = self
+                .rest
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(self.rest.len(), |at| at + 1);
+            self.begun += 1;
+            // Whole lines of a UTF-8 text are UTF-8.
+            let skipped = std::str::from_utf8(&self.rest[..len])
+                .map(str::trim_start)
+                .is_ok_and(|line| line.is_empty() || line.starts_with('#'));
+            if !skipped && self.start.get().is_none() {
+                self.start.set(Some(self.begun));
+            }
+            self.left_in_line = len;
         }
+        let n = self.left_in_line.min(buf.len());
+        buf[..n].copy_from_slice(&self.rest[..n]);
         self.rest = &self.rest[n..];
+        self.left_in_line -= n;
         Ok(n)
     }
-}
-
-/// The 1-based line an entry began on, given the last line of the entry
-/// before it: the first later line dotenvy does not skip. It skips a line that
-/// is blank, or whose first non-blank character is `#` (`iter.rs:146`), one
-/// physical line at a time, and only between entries.
-fn first_assignment_line(text: &str, after: usize) -> usize {
-    text.lines()
-        .enumerate()
-        .skip(after)
-        .find(|(_, line)| {
-            let line = line.trim_start();
-            !line.is_empty() && !line.starts_with('#')
-        })
-        .map_or(after + 1, |(at, _)| at + 1)
 }
 
 /// The first `${K}` or `$K` in `value` that the parser would expand and that
