@@ -219,6 +219,8 @@ mod test_pause;
 #[cfg(test)]
 mod test_ports;
 #[cfg(test)]
+pub(crate) mod test_process_alive;
+#[cfg(test)]
 #[allow(dead_code, reason = "parts without a reload row never call it")]
 pub(crate) mod test_reload;
 #[cfg(test)]
@@ -232,6 +234,9 @@ pub(crate) mod test_source_text;
 #[cfg(tp3)]
 #[cfg(test)]
 mod test_source_text_tests;
+// Its only callers (discovery::listing, gateway::ui) are webui-only.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) mod test_stall_bound;
 #[cfg(all(test, unix))]
 pub(crate) mod test_stub;
 #[cfg(tp3)]

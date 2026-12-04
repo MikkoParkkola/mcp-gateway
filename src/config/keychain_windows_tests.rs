@@ -88,29 +88,62 @@ fn a_probe_that_times_out_is_unavailable() {
 // must carry the confirmation's answer, whatever the real entry does.
 
 #[test]
-fn the_store_delete_fails_while_the_entry_stays_readable() {
+fn the_store_delete_is_a_timeout_while_the_entry_stays_readable() {
     use crate::secret_store::{SecretStore, StoreError};
-    let err = WindowsKeychain::with_cred(|_| Ok(()), |_| Ok(true))
-        .delete("call-site")
-        .expect_err("an entry that stays readable is not removed");
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static ASKS: AtomicU32 = AtomicU32::new(0);
+    static DELETES: AtomicU32 = AtomicU32::new(0);
+    static EARLY_ASKS: AtomicU32 = AtomicU32::new(0);
+    let got = WindowsKeychain::with_cred(
+        |_| {
+            DELETES.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+        |_| {
+            if DELETES.load(Ordering::SeqCst) == 0 {
+                EARLY_ASKS.fetch_add(1, Ordering::SeqCst);
+            }
+            ASKS.fetch_add(1, Ordering::SeqCst);
+            Ok(true)
+        },
+    )
+    .delete("call-site");
+    // The removal ran but was never seen to land, so the outcome stays open.
+    assert_eq!(got, Err(StoreError::TimedOut));
+    // One removal, and no ask before it.
+    assert_eq!(DELETES.load(Ordering::SeqCst), 1);
+    assert_eq!(EARLY_ASKS.load(Ordering::SeqCst), 0);
     // The whole production budget was asked, not a smaller one.
-    let checks = format!("still readable after {CONFIRM_ATTEMPTS} checks");
-    assert!(
-        matches!(&err, StoreError::Unavailable(why) if why.contains(&checks)),
-        "{err:?}"
-    );
+    assert_eq!(ASKS.load(Ordering::SeqCst), CONFIRM_ATTEMPTS);
 }
 
 #[test]
-fn the_store_delete_fails_when_the_ask_errors() {
+fn the_store_delete_is_a_timeout_when_the_ask_errors() {
     use crate::secret_store::{SecretStore, StoreError};
-    let err = WindowsKeychain::with_cred(|_| Ok(()), |_| Err(win_cred::CredError::Win32(5)))
-        .delete("call-site")
-        .expect_err("an entry whose state cannot be read is not removed");
-    assert!(
-        matches!(&err, StoreError::Unavailable(why) if why.contains("Win32(5)")),
-        "{err:?}"
-    );
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static ASKS: AtomicU32 = AtomicU32::new(0);
+    static DELETES: AtomicU32 = AtomicU32::new(0);
+    static EARLY_ASKS: AtomicU32 = AtomicU32::new(0);
+    let got = WindowsKeychain::with_cred(
+        |_| {
+            DELETES.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+        |_| {
+            if DELETES.load(Ordering::SeqCst) == 0 {
+                EARLY_ASKS.fetch_add(1, Ordering::SeqCst);
+            }
+            ASKS.fetch_add(1, Ordering::SeqCst);
+            Err(win_cred::CredError::Win32(5))
+        },
+    )
+    .delete("call-site");
+    // The removal ran; a check that cannot read the entry leaves it open.
+    assert_eq!(got, Err(StoreError::TimedOut));
+    assert_eq!(DELETES.load(Ordering::SeqCst), 1);
+    assert_eq!(EARLY_ASKS.load(Ordering::SeqCst), 0);
+    // The first failed read ends the confirmation: it is asked exactly once.
+    assert_eq!(ASKS.load(Ordering::SeqCst), 1);
 }
 
 #[test]

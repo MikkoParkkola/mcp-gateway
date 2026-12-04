@@ -1,1 +1,0 @@
-default-src 'none'; script-src 'self'; style-src 'self' 'sha256-CSmHgCBRtXAxcXr1nfsKiHrBv+Z5yTzv2JvKd1V4oNE='; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'

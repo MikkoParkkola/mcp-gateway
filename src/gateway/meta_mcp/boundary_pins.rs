@@ -111,3 +111,5 @@ mod spawn_sites;
 mod to_rpc_code_sites;
 #[cfg(tp2)]
 mod transport_waits;
+#[cfg(tp2)]
+mod wire_error_inventory;
