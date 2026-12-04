@@ -129,6 +129,8 @@ pub(crate) use router::grant_subject_from_verified_identity;
 pub(crate) use stop_budget::BACKEND_RESERVE_FOR_TEST;
 pub(crate) mod search_disclosure;
 mod server;
+/// The verified-peer-chain token: the only way to a `CertIdentity`.
+pub(crate) use server::PeerChainVerified;
 /// The one stdio admission identifier, re-exported so a consumer outside
 /// `gateway` can name it WITHOUT `server` itself becoming crate-visible.
 /// It is the stdio caller's audit and display principal only: it decides
@@ -139,8 +141,6 @@ mod server;
 pub(crate) use server::STDIO_CREDENTIAL_PRINCIPAL;
 /// The stdio transport's mark: the only proof of `CallerProvenance::LocalTransport`.
 pub(crate) use server::StdioNonce;
-/// The verified-peer-chain token: the only way to a `CertIdentity`.
-pub(crate) use server::PeerChainVerified;
 /// The declared account catalogue, for `cap list`'s readiness answer; crate-only.
 pub(crate) use server::account_bindings::declare_account_descriptors;
 #[cfg(test)]

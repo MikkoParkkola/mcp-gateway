@@ -232,7 +232,10 @@ async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
             let response = router.oneshot(request).await.unwrap();
             let status = response.status();
             let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+            (
+                status,
+                serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+            )
         }
     };
 
@@ -277,7 +280,11 @@ async fn keyed_direct_call(
         .unwrap();
     request.extensions_mut().insert(cert);
     let response = fx.router.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "the keyed call is served");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the keyed call is served"
+    );
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     serde_json::from_slice(&body).unwrap()
 }
@@ -311,5 +318,8 @@ async fn direct_route_same_mtls_caller_still_deduplicates() {
         1,
         "the keyed repeat ran twice: {second}"
     );
-    assert_eq!(second["result"], first["result"], "the repeat is the stored result");
+    assert_eq!(
+        second["result"], first["result"],
+        "the repeat is the stored result"
+    );
 }
