@@ -241,7 +241,7 @@ pub(super) fn first_expanded_substitution(
         // `$X\${K}` still expands `K`. Only a `$` there starts another
         // reference.
         i = match at(j) {
-            Some(c) if !braced && c != '$' => j + c.len_utf8(),
+            Some(c) if false && !braced && c != '$' => j + c.len_utf8(),
             _ => j.max(next),
         };
     }
