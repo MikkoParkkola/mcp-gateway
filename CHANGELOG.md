@@ -796,10 +796,11 @@ Router guards: the direct-route response firewall reads the tool name from the v
   command does, and `-c` means `--config` everywhere.
   Affects: 4.0.0 pre-releases and 3.x. Operator action: a script passing `-c <dir>` to either
   command passes `-C <dir>` or `--capabilities <dir>`.
-- **Library: config writes have a locked editor; the whole-file writers are deprecated.**
-  `config_persistence::edit_config(path, mode, edit)` and `edit_config_text(path, edit)`
-  load, edit and write `gateway.yaml` under one hold of the config lock and keep its
-  comments where they can; the new public `CommentLoss` mode says whether a write that
+- **Library: config writes are planned, then applied under one lock; the whole-file writers are deprecated.**
+  `config_persistence::plan_config(path, mode, edit)` loads `gateway.yaml` under the config
+  lock and works out the write without making it; `ConfigPlan::apply` makes that write under
+  the same hold. `edit_config_text(path, edit)` loads, edits and writes the text under one
+  hold. Both keep the file's comments where they can; the new public `CommentLoss` mode says whether a write that
   would drop comments is refused or rewrites the file. `write_config`, `write_config_text`
   and `config_reload::write_config_and_reload[_outcome]` are deprecated (removal in 5.0):
   each replaces the file from the caller's copy with no concurrency check. See UPGRADING.

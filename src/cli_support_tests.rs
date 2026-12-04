@@ -64,17 +64,45 @@ pub(super) fn read_reference(reference: &str) -> String {
         .expect("the reference resolves")
 }
 
+/// The config file an adoption row writes: no backend yet.
+const EMPTY: &str = "backends: {}\n";
+
+/// `servers` adopted as `discover --write` does, plan then apply, into a config file in `home` holding [`EMPTY`],
+/// over the store `open` gives: the config as written, and the outcomes.
+fn adopt(
+    home: &Path,
+    servers: &[DiscoveredServer],
+    open: impl FnOnce() -> Result<Opened, String>,
+) -> Result<(Config, Vec<Outcome>), String> {
+    use crate::config_persistence::{CommentLoss, plan_config};
+    let path = home.join("gateway.yaml");
+    if !path.exists() {
+        crate::gateway::test_helpers::write_owner_only(&path, EMPTY).expect("the config");
+    }
+    let applied = plan_config(&path, CommentLoss::Refuse, |config: &mut Config| {
+        plan_adopt_literals(config, servers)
+    })?
+    .apply_with(open)?;
+    Ok((written(home), applied.outcomes))
+}
+
+/// The config file in `home` as it loads now.
+fn written(home: &Path) -> Config {
+    Config::load_literal_with_text(&home.join("gateway.yaml"))
+        .expect("the config loads")
+        .0
+}
+
 #[test]
 fn d16_a_literal_goes_to_the_store_and_only_its_reference_is_written() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let mut found = server("tool", &[("API_KEY", "sk-test-0123")]);
     found.headers = [("Authorization".to_string(), "Bearer sk-header".to_string())]
         .into_iter()
         .collect();
 
-    let adoption = adopt_with(&mut config, &[found], || Ok(opened(dir.path()))).expect("adopts");
-    adoption.settle(&Ok(()));
+    let (config, _) = adopt(home.path(), &[found], || Ok(opened(dir.path()))).expect("adopts");
 
     let backend = &config.backends["tool"];
     let written = &backend.env["API_KEY"];
@@ -93,13 +121,11 @@ fn d16_a_literal_goes_to_the_store_and_only_its_reference_is_written() {
 #[test]
 fn d9c_a_reference_shaped_literal_is_stored_as_its_bytes() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let literal = "file:/nonexistent/mcp-gateway-b3/token";
     let found = server("tool", &[("API_KEY", literal)]);
 
-    adopt_with(&mut config, &[found], || Ok(opened(dir.path())))
-        .expect("adopts")
-        .settle(&Ok(()));
+    let (config, _) = adopt(home.path(), &[found], || Ok(opened(dir.path()))).expect("adopts");
 
     let written = &config.backends["tool"].env["API_KEY"];
     assert_ne!(written, literal);
@@ -112,7 +138,7 @@ fn d9c_a_reference_shaped_literal_is_stored_as_its_bytes() {
 #[test]
 fn d1_discover_stores_by_the_shared_rule() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let found = server(
         "tool",
         &[
@@ -123,9 +149,7 @@ fn d1_discover_stores_by_the_shared_rule() {
         ],
     );
 
-    adopt_with(&mut config, &[found], || Ok(opened(dir.path())))
-        .expect("adopts")
-        .settle(&Ok(()));
+    let (config, _) = adopt(home.path(), &[found], || Ok(opened(dir.path()))).expect("adopts");
 
     let env = &config.backends["tool"].env;
     assert_eq!(env["DEBUG"], "1");
@@ -141,12 +165,10 @@ fn d1_discover_stores_by_the_shared_rule() {
 #[test]
 fn d1b_a_reference_shaped_value_is_stored_under_any_name() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let found = server("tool", &[("LOG", "env:X"), ("CONF", "file:/etc/x")]);
 
-    adopt_with(&mut config, &[found], || Ok(opened(dir.path())))
-        .expect("adopts")
-        .settle(&Ok(()));
+    let (config, _) = adopt(home.path(), &[found], || Ok(opened(dir.path()))).expect("adopts");
 
     let env = &config.backends["tool"].env;
     assert_eq!(read_reference(&env["LOG"]), "env:X");
@@ -155,7 +177,7 @@ fn d1b_a_reference_shaped_value_is_stored_under_any_name() {
 
 #[test]
 fn a_template_and_an_empty_value_are_copied_and_no_store_is_opened() {
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let found = server(
         "tool",
         &[
@@ -166,12 +188,11 @@ fn a_template_and_an_empty_value_are_copied_and_no_store_is_opened() {
     );
     let opens = Cell::new(0);
 
-    adopt_with(&mut config, &[found], || {
+    let (config, _) = adopt(home.path(), &[found], || {
         opens.set(opens.get() + 1);
         Err("no store".to_string())
     })
-    .expect("adopts")
-    .settle(&Ok(()));
+    .expect("adopts");
 
     assert_eq!(opens.get(), 0, "a store was opened with nothing to save");
     let env = &config.backends["tool"].env;
@@ -185,8 +206,8 @@ fn a_template_and_an_empty_value_are_copied_and_no_store_is_opened() {
 #[test]
 fn d7_a_refused_server_is_skipped_with_its_reasons_and_no_value() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
-    let capabilities = config.capabilities.name.clone();
+    let home = tempfile::tempdir().expect("home");
+    let capabilities = Config::default().capabilities.name;
     let mut client_only = server("client-only", &[("API_KEY", "zq-never-shown")]);
     client_only.uncarried = vec!["env.API_KEY".to_string()];
     let servers = [
@@ -196,10 +217,11 @@ fn d7_a_refused_server_is_skipped_with_its_reasons_and_no_value() {
         server("good", &[("API_KEY", "zq-stored")]),
     ];
 
-    let adoption = adopt_with(&mut config, &servers, || Ok(opened(dir.path()))).expect("adopts");
+    let (config, outcomes) =
+        adopt(home.path(), &servers, || Ok(opened(dir.path()))).expect("adopts");
 
     assert_eq!(
-        adoption.outcomes,
+        outcomes,
         [
             Outcome::Skipped {
                 name: capabilities.clone(),
@@ -221,13 +243,12 @@ fn d7_a_refused_server_is_skipped_with_its_reasons_and_no_value() {
             },
         ]
     );
-    let shown = describe_skipped(&adoption.outcomes);
+    let shown = describe_skipped(&outcomes);
     assert!(
         shown.contains("needs_client_only_secret (env.API_KEY)"),
         "{shown}"
     );
     assert!(!shown.contains("zq-"), "{shown}");
-    adoption.settle(&Ok(()));
     let names: Vec<&String> = config.backends.keys().collect();
     assert_eq!(names, ["good"]);
 }
@@ -235,11 +256,11 @@ fn d7_a_refused_server_is_skipped_with_its_reasons_and_no_value() {
 #[test]
 fn when_every_server_is_skipped_nothing_is_written_or_stored() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let mut refused = server("refused", &[("API_KEY", "zq-never-shown")]);
     refused.uncarried = vec!["env.API_KEY".to_string()];
 
-    let Err(message) = adopt_with(&mut config, &[refused, server("a b", &[])], || {
+    let Err(message) = adopt(home.path(), &[refused, server("a b", &[])], || {
         Ok(opened(dir.path()))
     }) else {
         panic!("a write with nothing adoptable succeeded");
@@ -251,14 +272,14 @@ fn when_every_server_is_skipped_nothing_is_written_or_stored() {
     );
     assert!(message.contains("invalid_name (name)"), "{message}");
     assert!(!message.contains("zq-"), "{message}");
-    assert!(config.backends.is_empty());
+    assert!(written(home.path()).backends.is_empty());
     assert!(!dir.path().join("secrets").exists());
 }
 
 #[test]
 fn a_value_the_store_cannot_keep_skips_its_server_only() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     // One byte over the files store's limit.
     let huge = "x".repeat(64 * 1024);
     let servers = [
@@ -269,17 +290,17 @@ fn a_value_the_store_cannot_keep_skips_its_server_only() {
         server("fine", &[("API_KEY", "zq-kept-1")]),
     ];
 
-    let adoption = adopt_with(&mut config, &servers, || Ok(opened(dir.path()))).expect("adopts");
+    let (config, outcomes) =
+        adopt(home.path(), &servers, || Ok(opened(dir.path()))).expect("adopts");
 
     assert_eq!(
-        adoption.outcomes[0],
+        outcomes[0],
         Outcome::Skipped {
             name: "big".to_string(),
             reasons: vec![("value_too_large", "env.B_TOKEN".to_string())],
             skip: Skip::Refused,
         }
     );
-    adoption.settle(&Ok(()));
     let names: Vec<&String> = config.backends.keys().collect();
     assert_eq!(names, ["fine"]);
     assert_eq!(entries(dir.path()), 1, "only the adopted server's value");
@@ -287,17 +308,17 @@ fn a_value_the_store_cannot_keep_skips_its_server_only() {
 
 #[test]
 fn an_unopenable_store_writes_nothing() {
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let found = server("tool", &[("A_TOKEN", "zq-small")]);
 
-    let Err(message) = adopt_with(&mut config, &[found], || {
+    let Err(message) = adopt(home.path(), &[found], || {
         Err("secrets.store (keychain) refused: locked".to_string())
     }) else {
         panic!("adopted without a store");
     };
 
     assert!(message.contains("secrets.store"), "{message}");
-    assert!(config.backends.is_empty());
+    assert!(written(home.path()).backends.is_empty());
 }
 
 /// A later server of a name already offered is skipped: the first wins, and
@@ -305,23 +326,23 @@ fn an_unopenable_store_writes_nothing() {
 #[test]
 fn a_repeated_name_is_skipped_and_stores_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
     let servers = [
         server("tool", &[("API_KEY", "zq-first")]),
         server("tool", &[("API_KEY", "zq-second")]),
     ];
 
-    let adoption = adopt_with(&mut config, &servers, || Ok(opened(dir.path()))).expect("adopts");
+    let (config, outcomes) =
+        adopt(home.path(), &servers, || Ok(opened(dir.path()))).expect("adopts");
 
     assert_eq!(
-        adoption.outcomes[1],
+        outcomes[1],
         Outcome::Skipped {
             name: "tool".to_string(),
             reasons: vec![("duplicate_name", "name".to_string())],
             skip: Skip::Refused,
         }
     );
-    adoption.settle(&Ok(()));
     assert_eq!(entries(dir.path()), 1);
     assert_eq!(
         read_reference(&config.backends["tool"].env["API_KEY"]),
@@ -346,9 +367,9 @@ fn no_refusal_shows_a_url_or_an_argument() {
     }
     let mut template = server("template", &[("KEY", "zq-${SUFFIX}")]);
     template.uncarried = vec!["args[1]".to_string()];
-    let mut config = Config::default();
+    let home = tempfile::tempdir().expect("home");
 
-    let Err(message) = adopt_with(&mut config, &[url, args, template], || {
+    let Err(message) = adopt(home.path(), &[url, args, template], || {
         Err("unused".to_string())
     }) else {
         panic!("a refused server was adopted");
@@ -370,44 +391,8 @@ fn no_refusal_shows_a_url_or_an_argument() {
     assert!(!message.contains("zq-"), "{message}");
 }
 
-/// r4 F4: once the edit returned, a panic (printing the comments note after
-/// the save, say) keeps the entries: the saved file may name them.
-#[test]
-fn f4_a_panic_after_the_edit_keeps_the_entries() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = Config::default();
-    let found = server("tool", &[("API_KEY", "sk-test-0123")]);
-    let adoption = adopt_with(&mut config, &[found], || Ok(opened(dir.path()))).expect("adopts");
-
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let _held = adoption;
-        panic!("after the save");
-    }));
-
-    assert!(unwound.is_err());
-    assert_eq!(entries(dir.path()), 1, "the entry was deleted on unwind");
-}
-
-/// The writer's last fallible step is the atomic rename, so any error means
-/// the file was not replaced and nothing names the entries.
-#[test]
-fn a_failed_save_removes_the_entries_and_a_saved_one_keeps_them() {
-    for (saved, kept) in [
-        (Err("Failed to replace config: disk full".to_string()), 0),
-        (Err("Not saved: it would drop comments".to_string()), 0),
-        (Ok(()), 1),
-    ] {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut config = Config::default();
-        let found = server("tool", &[("API_KEY", "sk-test-0123")]);
-
-        adopt_with(&mut config, &[found], || Ok(opened(dir.path())))
-            .expect("adopts")
-            .settle(&saved);
-
-        assert_eq!(entries(dir.path()), kept, "{saved:?}");
-    }
-}
+// Settling the entries is `apply`'s, pinned in `plan_tests.rs`: an unwind keeps them (d14), a failed write removes
+// them and a saved one keeps them (the d12 rows), an in-place refusal removes them (d18).
 
 #[test]
 fn a_skipped_field_is_escaped_for_the_terminal() {
@@ -490,15 +475,15 @@ fn a_skip_warning_quotes_the_escaped_name() {
 /// opened.
 #[test]
 fn a_run_skipped_only_by_rule_succeeds_with_nothing_adopted() {
-    let mut config = Config::default();
-    let own = config.capabilities.name.clone();
+    let home = tempfile::tempdir().expect("home");
+    let own = Config::default().capabilities.name;
     let servers = [server(&own, &[])];
-    let adoption = adopt_with(&mut config, &servers, || {
+    let (config, outcomes) = adopt(home.path(), &servers, || {
         panic!("no store is opened when nothing is adopted")
     })
     .expect("a by-rule skip is not a failure");
     assert_eq!(
-        adoption.outcomes,
+        outcomes,
         [Outcome::Skipped {
             name: own,
             reasons: vec![("capabilities_name", "name".to_string())],
@@ -512,10 +497,10 @@ fn a_run_skipped_only_by_rule_succeeds_with_nothing_adopted() {
 /// or not, and the message names every skipped server.
 #[test]
 fn a_refusal_with_nothing_adopted_fails_the_run() {
-    let mut config = Config::default();
-    let own = config.capabilities.name.clone();
+    let home = tempfile::tempdir().expect("home");
+    let own = Config::default().capabilities.name;
     let servers = [server(&own, &[]), server("x/y", &[])];
-    let error = adopt_with(&mut config, &servers, || {
+    let error = adopt(home.path(), &servers, || {
         panic!("no store is opened when nothing is adopted")
     })
     .err()
@@ -523,5 +508,5 @@ fn a_refusal_with_nothing_adopted_fails_the_run() {
     assert!(error.contains("nothing was written"), "{error}");
     assert!(error.contains("invalid_name"), "{error}");
     assert!(error.contains("capabilities_name"), "{error}");
-    assert!(config.backends.is_empty());
+    assert!(written(home.path()).backends.is_empty());
 }

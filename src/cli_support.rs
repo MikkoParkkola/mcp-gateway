@@ -126,7 +126,7 @@ pub(crate) fn display_text(raw: &str, cap: usize) -> Option<(String, bool)> {
     Some((kept.chars().take(cap).collect(), kept.chars().count() > cap))
 }
 
-/// One discovered server's fate in [`adopt_literals`].
+/// One discovered server's fate in an adoption, as `ConfigPlan::apply` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Written as a backend; its literal values went to the secret store.
@@ -157,125 +157,8 @@ pub enum Skip {
     Refused,
 }
 
-/// What [`adopt_literals`] put into the config, and the secret entries it
-/// created for it. Settle it with the write's result ([`Adoption::settle`]).
-/// Dropped unsettled, it keeps the entries (they may already be named by a
-/// saved file); an `Err` from [`adopt_literals`] has already removed them.
-#[must_use = "settle the secret entries after the write"]
-pub struct Adoption {
-    /// One per offered server, in input order.
-    pub outcomes: Vec<Outcome>,
-    secrets: Option<crate::secret_store::PendingSecrets>,
-}
-
-impl Adoption {
-    /// Settles the entries by the config write's result: saved keeps them, an
-    /// error deletes them. The writer's last fallible step is the atomic
-    /// rename, so its `Err` means the old file is still in place and nothing
-    /// names them.
-    pub fn settle(mut self, saved: &Result<(), String>) {
-        let Some(pending) = self.secrets.take() else {
-            return;
-        };
-        if saved.is_ok() {
-            pending.keep();
-            return;
-        }
-        let kept = pending.discard();
-        if !kept.is_empty() {
-            // They stay indexed, so the unused listing shows them.
-            tracing::warn!(
-                not_removed = kept.len(),
-                "secret entries of a discover write that was not saved could not be removed"
-            );
-        }
-    }
-}
-
-impl Drop for Adoption {
-    fn drop(&mut self) {
-        // Unsettled means an unwind somewhere after the edit returned: before
-        // the rename or after it (printing a note after the save, say). This
-        // side cannot tell which, and a saved file may name these entries,
-        // so they are kept; with no file naming them they list as unused.
-        if let Some(pending) = self.secrets.take() {
-            pending.abandon();
-        }
-    }
-}
-
-/// Puts each adoptable server in `servers` into `config` as a backend, with
-/// each `env` and header value the shared rule stores
-/// ([`crate::config::secret_values::stores_discovered_value`]) moved to the
-/// secret store and only its reference written; any other value (`DEBUG=1`)
-/// is written as given. Runs inside the config writer's edit, under its
-/// lock; the vault lock is taken inside it, in the ratified order.
-///
-/// A server is skipped, with its reasons, when it is named like
-/// `capabilities.name`, its name is not a valid backend name or repeats an
-/// earlier one, the shared adopt rule refuses it, or a literal value is
-/// larger than the store keeps. A template (`${NAME}`) and an empty value
-/// are copied as written. All literals go to the store in one save, and no
-/// store is opened when there are none.
-///
-/// # Errors
-///
-/// A message ready to print, after removing any entry this call created:
-/// every offered server was skipped, the secret store refused, or an
-/// adopted backend's references would not resolve.
-pub fn adopt_literals(
-    destination: &std::path::Path,
-    config: &mut crate::config::Config,
-    servers: &[crate::discovery::DiscoveredServer],
-) -> Result<Adoption, String> {
-    let dir = destination
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let choice = config.secrets.store;
-    adopt_with(config, servers, || {
-        let refused = |e: crate::secret_store::StoreError| store_refused(choice, &e);
-        let chosen = crate::secret_store::choose_store(choice, dir).map_err(refused)?;
-        let vault = crate::secret_store::Vault::for_config_dir(dir).map_err(refused)?;
-        Ok((vault, chosen.store))
-    })
-}
-
-/// Moves each literal of the backends `names` in `config` that the shared
-/// rule stores to the secret store, in one save, and puts its reference in
-/// place: a credential-named env value and any header value, at least the
-/// redactor's short-value bound long ([`crate::config::secret_values`]),
-/// never a reference, a template, or a field (`env.KEY`, `headers.NAME`)
-/// listed in `keep_as_text`, which applies to every named backend. Runs
-/// inside the CLI writer's edit, under its lock, after the backends are in
-/// `config`; settle the [`Adoption`] with the write's result. Also returns
-/// each stored field (`backends.<name>.env.KEY`) with its reference, in
-/// order, never a value. No store is opened when nothing is stored.
-///
-/// # Errors
-///
-/// A message ready to print, after removing any entry this call created: a
-/// name `config` lacks, a `keep_as_text` field no named backend has, a store
-/// that could not be opened or refused, or a value larger than it keeps.
-pub fn store_backend_literals(
-    destination: &std::path::Path,
-    config: &mut crate::config::Config,
-    names: &[&str],
-    keep_as_text: &[String],
-) -> Result<(Adoption, Vec<(String, String)>), String> {
-    let dir = destination
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let choice = config.secrets.store;
-    store_backend_with(config, names, keep_as_text, || {
-        let refused = |e: crate::secret_store::StoreError| store_refused(choice, &e);
-        let chosen = crate::secret_store::choose_store(choice, dir).map_err(refused)?;
-        let vault = crate::secret_store::Vault::for_config_dir(dir).map_err(refused)?;
-        Ok((vault, chosen.store))
-    })
-}
-
-/// The checks [`store_backend_with`] makes before any store opens, then each named backend's literals the shared
-/// rule stores: the front half that `plan::plan_backend_literals` shares with it.
+/// The checks `plan::plan_backend_literals` makes before any store opens, then each named backend's literals the
+/// shared rule stores.
 fn backend_candidates(
     config: &crate::config::Config,
     names: &[&str],
@@ -327,71 +210,6 @@ fn backend_candidates(
     Ok(candidates)
 }
 
-/// [`store_backend_literals`] over a store that `open` provides, once, and
-/// only when there is a value to store.
-pub(crate) fn store_backend_with(
-    config: &mut crate::config::Config,
-    names: &[&str],
-    keep_as_text: &[String],
-    open: impl FnOnce() -> Result<Opened, String>,
-) -> Result<(Adoption, Vec<(String, String)>), String> {
-    let mut candidates = backend_candidates(config, names, keep_as_text)?;
-    let outcomes = names
-        .iter()
-        .map(|name| Outcome::Adopted {
-            name: (*name).to_owned(),
-        })
-        .collect();
-    if candidates.iter().all(|c| c.literals.is_empty()) {
-        let adoption = Adoption {
-            outcomes,
-            secrets: None,
-        };
-        return Ok((adoption, Vec::new()));
-    }
-    let (vault, store) = open()?;
-    let over = candidates.iter().find_map(|c| {
-        c.literals
-            .iter()
-            .find(|(_, _, value)| value.len() > store.limit())
-            .map(|(header, key, _)| format!("backends.{}.{}", c.name, field_of(*header, key)))
-    });
-    if let Some(field) = over {
-        return Err(too_large(&field));
-    }
-    let fields: Vec<(usize, bool, String)> = candidates
-        .iter()
-        .enumerate()
-        .flat_map(|(at, c)| c.literals.iter().map(move |(h, k, _)| (at, *h, k.clone())))
-        .collect();
-    let pending = store_literals(config.secrets.store, vault, store, &mut candidates)?;
-    let stored = fields
-        .into_iter()
-        .map(|(at, header, key)| {
-            let c = &candidates[at];
-            let map = if header {
-                &c.backend.headers
-            } else {
-                &c.backend.env
-            };
-            (
-                format!("backends.{}.{}", c.name, field_of(header, &key)),
-                map.get(&key).cloned().unwrap_or_default(),
-            )
-        })
-        .collect();
-    for candidate in candidates {
-        config.backends.insert(candidate.name, candidate.backend);
-    }
-    Ok((
-        Adoption {
-            outcomes,
-            secrets: pending,
-        },
-        stored,
-    ))
-}
-
 /// The `(header?, key, value)` literals of `backend` the shared rule stores,
 /// env before headers, each sorted by key; fields in `keep_as_text` stay.
 fn stored_literals(
@@ -436,57 +254,6 @@ pub(crate) fn store_refused(
         "secrets.store ({}) refused the discovered values; nothing was written: {error}",
         crate::secret_store::choice_str(choice)
     )
-}
-
-/// [`adopt_literals`] over a store that `open` provides, once, and only
-/// when there is a literal to save.
-pub(crate) fn adopt_with(
-    config: &mut crate::config::Config,
-    servers: &[crate::discovery::DiscoveredServer],
-    open: impl FnOnce() -> Result<Opened, String>,
-) -> Result<Adoption, String> {
-    let (mut outcomes, mut candidates) = classify(config, servers);
-
-    let opened = if candidates.iter().any(|c| !c.literals.is_empty()) {
-        Some(open()?)
-    } else {
-        None
-    };
-    if let Some((_, store)) = &opened {
-        // A value the store cannot keep skips its server, not the import.
-        let limit = store.limit();
-        candidates.retain(|candidate| kept_by_size(candidate, &mut outcomes, limit));
-    }
-    let refused = any_refused(&outcomes);
-    // Nothing adopted fails the run only when a server was refused; a run
-    // whose only finds were left out by rule writes nothing and succeeds.
-    if candidates.is_empty() && refused {
-        return Err(nothing_adoptable(&outcomes));
-    }
-
-    // Outside an `Adoption` until the end: an `Err` before then drops it
-    // undecided, which removes the entries, since no config names them.
-    let pending = match opened {
-        Some((vault, store)) => {
-            store_literals(config.secrets.store, vault, store, &mut candidates)?
-        }
-        None => None,
-    };
-    // B3's backstop: a literal is now a fresh reference and a template is
-    // not checked, so this should never refuse.
-    let overlay = config.env_overlay();
-    for Candidate { name, backend, .. } in &candidates {
-        backend
-            .check_secret_references(name, &overlay)
-            .map_err(|refused| unresolved_references(name, &refused))?;
-    }
-    for Candidate { name, backend, .. } in candidates {
-        config.backends.insert(name, backend);
-    }
-    Ok(Adoption {
-        outcomes,
-        secrets: pending,
-    })
 }
 
 /// Each server's fate under the shared rule, before any store is opened:
@@ -551,64 +318,6 @@ fn classify(
         outcomes.push(Outcome::Adopted { name });
     }
     (outcomes, candidates)
-}
-
-/// Saves every candidate's literals in one batch and puts each reference in
-/// its place. `None` when there is no literal. The pending save is returned
-/// undecided: an `Err` after this drops it, which removes the entries.
-fn store_literals(
-    choice: crate::config::SecretStoreChoice,
-    vault: crate::secret_store::Vault,
-    store: std::sync::Arc<dyn crate::secret_store::SecretStore + Send + Sync>,
-    candidates: &mut [Candidate],
-) -> Result<Option<crate::secret_store::PendingSecrets>, String> {
-    use crate::secret_store::{LOCK_WAIT, NewSecretOwned, SaveError, create_secrets};
-
-    let literals: Vec<NewSecretOwned> = candidates
-        .iter()
-        .flat_map(|c| {
-            c.literals
-                .iter()
-                .map(|(header, key, value)| NewSecretOwned {
-                    field: format!("backends.{}.{}", c.name, field_of(*header, key)),
-                    value: crate::wiped_bytes::WipedBytes::new(value.clone().into_bytes()),
-                })
-        })
-        .collect();
-    if literals.is_empty() {
-        return Ok(None);
-    }
-    let pending = create_secrets(
-        vault,
-        store,
-        &literals,
-        std::time::Instant::now() + LOCK_WAIT,
-    )
-    .map_err(|error| match error {
-        SaveError::Refused(e) | SaveError::Store(e) => store_refused(choice, &e),
-        SaveError::Commit(never) => match never {},
-    })?;
-    // References come back in input order: the same walk as above.
-    // A short list would leave a literal as text: refuse instead.
-    if pending.refs().len() != literals.len() {
-        return Err("the secret store returned fewer references than values; \
-             nothing was written"
-            .to_owned());
-    }
-    let mut references = pending.refs().iter();
-    for candidate in candidates.iter_mut() {
-        for (header, key, _) in &candidate.literals {
-            let map = if *header {
-                &mut candidate.backend.headers
-            } else {
-                &mut candidate.backend.env
-            };
-            if let Some(reference) = references.next() {
-                map.insert(key.clone(), reference.clone());
-            }
-        }
-    }
-    Ok(Some(pending))
 }
 
 /// What `ConfigPlan::apply`'s store step did: the entries it created (undecided), the planned backends it kept, in
@@ -709,8 +418,8 @@ pub(crate) fn store_planned(
     })
 }
 
-/// The refusal when no offered server is left to adopt and one was refused: one home for its words, which both the
-/// adoption that writes today and the plan-then-apply adoption print.
+/// The refusal when no offered server is left to adopt and one was refused: one home for its words, which the
+/// planner (before any store) and `apply` (after a size skip) both print.
 fn nothing_adoptable(outcomes: &[Outcome]) -> String {
     format!(
         "no discovered server could be adopted; nothing was written: {}",
@@ -718,8 +427,7 @@ fn nothing_adoptable(outcomes: &[Outcome]) -> String {
     )
 }
 
-/// The refusal for a discovered server whose secret references do not resolve (`refused` names them): one home for
-/// its words, shared as [`nothing_adoptable`]'s are.
+/// The refusal for a discovered server whose secret references do not resolve (`refused` names them).
 fn unresolved_references(name: &str, refused: &[String]) -> String {
     format!(
         "discovered server \"{}\" has secret references that do not resolve: {}",
@@ -728,31 +436,9 @@ fn unresolved_references(name: &str, refused: &[String]) -> String {
     )
 }
 
-/// The refusal for a value the secret store cannot keep, by `field` (`backends.<name>.env.KEY`): one home for its
-/// words, shared by the write of today and `apply`.
+/// The refusal for a value the secret store cannot keep, by `field` (`backends.<name>.env.KEY`).
 fn too_large(field: &str) -> String {
     format!("{field} is larger than the secret store keeps; nothing was written")
-}
-
-/// Whether `candidate` keeps its place under a store that keeps `limit` bytes: a value over it skips the server,
-/// its outcome naming each such field (`value_too_large`), sorted by field.
-fn kept_by_size(candidate: &Candidate, outcomes: &mut [Outcome], limit: usize) -> bool {
-    let mut over: Vec<(&'static str, String)> = candidate
-        .literals
-        .iter()
-        .filter(|(_, _, value)| value.len() > limit)
-        .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
-        .collect();
-    if over.is_empty() {
-        return true;
-    }
-    over.sort_by(|a, b| a.1.cmp(&b.1));
-    outcomes[candidate.outcome] = Outcome::Skipped {
-        name: candidate.name.clone(),
-        reasons: over,
-        skip: Skip::Refused,
-    };
-    false
 }
 
 /// Whether any outcome is a refusal, not a skip by rule.

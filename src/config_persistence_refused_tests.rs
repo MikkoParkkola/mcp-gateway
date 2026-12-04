@@ -7,7 +7,8 @@
 
 use std::path::PathBuf;
 
-use super::{CommentLoss, edit_config, edit_config_text};
+use super::{CommentLoss, ConfigPlan, edit_config_text, plan_config};
+use crate::cli_support::SecretPlan;
 use crate::config::Config;
 use crate::security::firewall::FirewallRule;
 
@@ -47,10 +48,11 @@ fn rules(path: &std::path::Path) -> Vec<FirewallRule> {
 fn a_write_adding_a_refused_rule_is_refused_with_the_firewall_off() {
     let (_dir, path) = config_file(&["{match: \"ok\", action: warn}"]);
     let before = std::fs::read(&path).expect("read");
-    let refused = edit_config(&path, CommentLoss::Rewrite, |config| {
+    let refused = plan_config(&path, CommentLoss::Rewrite, |config| {
         config.security.firewall.rules.push(rule(DORMANT));
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect_err("an added refused rule is refused");
     assert!(
         refused.contains("security.firewall.rules[1].except[0] sets no field"),
@@ -69,10 +71,11 @@ fn a_write_adding_a_refused_rule_is_refused_with_the_firewall_off() {
 #[test]
 fn a_write_elsewhere_carries_a_refused_rule_over_unchanged() {
     let (_dir, path) = config_file(&[DORMANT]);
-    edit_config(&path, CommentLoss::Rewrite, |config| {
+    plan_config(&path, CommentLoss::Rewrite, |config| {
         config.server.port = 39991;
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("a carried rule does not stop the write");
     assert_eq!(rules(&path), vec![rule(DORMANT)]);
     assert_eq!(
@@ -90,19 +93,21 @@ fn a_write_elsewhere_carries_a_refused_rule_over_unchanged() {
 #[test]
 fn a_second_copy_or_a_changed_refused_rule_is_added_and_refused() {
     let (_dir, path) = config_file(&[DORMANT]);
-    let refused = edit_config(&path, CommentLoss::Rewrite, |config| {
+    let refused = plan_config(&path, CommentLoss::Rewrite, |config| {
         config.security.firewall.rules.push(rule(DORMANT));
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect_err("a second copy is added");
     assert!(
         refused.contains("security.firewall.rules[1].except[0] sets no field"),
         "{refused}"
     );
-    let changed = edit_config(&path, CommentLoss::Rewrite, |config| {
+    let changed = plan_config(&path, CommentLoss::Rewrite, |config| {
         config.security.firewall.rules[0].action = crate::security::firewall::FirewallAction::Block;
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect_err("a changed refused rule is added");
     assert!(
         changed.contains("security.firewall.rules[0].except[0] sets no field"),

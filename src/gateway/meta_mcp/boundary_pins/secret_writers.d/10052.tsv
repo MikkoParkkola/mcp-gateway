@@ -1,2 +1,2 @@
 # file	function	kind	count	class	reason
-src/config_persistence_plan.rs	plan_config	persist:edit_config	1	layer	red-stage stub: plan_config delegates to edit_config until the green moves the locked edit into the plan; each caller is a row
+src/config_persistence_plan.rs	store_and_write	persist:write_yaml_at	1	stores	ConfigPlan::apply: each planned literal goes to the secret store and only its reference is rendered before this write
