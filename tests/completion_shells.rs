@@ -260,6 +260,14 @@ fn completions_bind_values_to_their_argument() {
         "mcp-gateway tool ",
         &["invoke", "list", "inspect", "completions", "help"],
     );
+    // The hidden -C takes the next word, so `g` is still the tool name; after `--` a dash word is an operand.
+    both("mcp-gateway tool invoke -C caps g", &["good_cap"]);
+    both("mcp-gateway tool invoke -- -x g", &[]);
+    assert_eq!(
+        pwsh(work.path(), &pwsh_script, "mcp-gateway tool invoke -fj", true),
+        ["-fjson"],
+        "PowerShell completes an attached short value"
+    );
     config_paths_complete_from_the_working_folder(&s);
     flags_and_powershell_case_rules(&s);
 }

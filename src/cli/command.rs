@@ -330,7 +330,7 @@ pub(crate) enum Command {
         #[arg(hide = true, long = "keep-as-text", value_name = "KEY")]
         keep_as_text: Vec<String>,
 
-        /// Overwrite what is already there
+        /// Overwrite what is already there; a full rewrite loses comments and layout
         ///
         /// Rewrites the whole file when the change cannot be made in place
         /// (comments and layout are lost); without it such a write is refused.
@@ -351,7 +351,7 @@ pub(crate) enum Command {
         /// Name of the backend to remove
         name: String,
 
-        /// Overwrite what is already there
+        /// Overwrite what is already there; a full rewrite loses comments and layout
         ///
         /// Rewrites the whole file when the change cannot be made in place
         /// (comments and layout are lost); without it such a write is refused.

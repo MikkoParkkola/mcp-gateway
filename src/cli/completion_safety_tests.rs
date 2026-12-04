@@ -91,7 +91,7 @@ fn zsh_carries_each_context_exactly() {
         .lines()
         .map(|l| l[..l.find("\\:").expect("value\\:help")].to_owned())
         .collect();
-    assert_eq!(shells, set(&["bash", "zsh", "fish", "powershell"]));
+    assert_eq!(shells, set(&["bash", "zsh", "fish", "powershell", "elvish"]));
     let blocks: Vec<&str> = zsh
         .split("_arguments \"${_arguments_options[@]}\" :")
         .skip(1)
@@ -484,6 +484,49 @@ fn left_out_values_are_named_escaped_on_stderr() {
             );
         }
     }
+}
+
+/// C4c: a tool name from a backend that `completion_safe` refuses reaches no shell's script, whichever generator
+/// writes it; `left_out` names it once (it is a value of both `tool invoke` and `tool inspect`), and a good name stays.
+#[test]
+fn a_hostile_tool_name_reaches_no_script() {
+    let hostile = "a'b $(touch canary)";
+    let names = vec!["good_cap".to_owned(), hostile.to_owned()];
+    for shell in [
+        CompletionShell::Bash,
+        CompletionShell::Zsh,
+        CompletionShell::Fish,
+        CompletionShell::Powershell,
+        CompletionShell::Elvish,
+    ] {
+        let generated = generate(shell, completion_tree(&names));
+        assert!(
+            !generated.script.contains("touch canary"),
+            "{shell:?} carries the hostile name"
+        );
+        assert_eq!(generated.left_out, [hostile.to_owned()], "{shell:?}");
+        assert!(generated.script.contains("good_cap"), "{shell:?}");
+    }
+}
+
+/// C2b: the hidden `-C/--capabilities` on `tool invoke` is a skip row in fish's and PowerShell's tables (so
+/// `tool invoke -C ./caps g<TAB>` still completes the tool name), never a flag, short, help or value row.
+#[test]
+fn a_hidden_value_flag_is_skipped_not_offered() {
+    let fish = fish_table(&script(CompletionShell::Fish));
+    for word in ["--capabilities", "-C"] {
+        assert!(
+            fish.iter()
+                .any(|e| e.0 == "tool invoke" && e.1 == "skip" && e.2 == word && e.3.is_empty()),
+            "fish skip row {word}"
+        );
+    }
+    assert!(!fish.iter().any(|e| e.0 == "tool invoke" && e.1 != "skip" && (e.2 == "-C" || e.3 == "--capabilities")));
+    let pwsh = pwsh_table(&script(CompletionShell::Powershell));
+    let at = |e: &Vec<String>| e[0] == "mcp-gateway;tool;invoke" && e[2] == "--capabilities";
+    let kinds: Vec<&str> = pwsh.iter().filter(|e| at(e)).map(|e| e[1].as_str()).collect();
+    assert_eq!(kinds, ["skip"]);
+    assert!(pwsh.iter().any(|e| at(e) && e[3] == "-C" && e[4] == "required"));
 }
 
 /// The arguments C8 refuses: more than one value per occurrence, hyphen-led values, trailing variadic positionals.

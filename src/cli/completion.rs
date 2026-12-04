@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Shell completions from the visible CLI tree and locally loaded capability names.
 //!
-//! Bash and Zsh use `clap_complete` unchanged; Fish and PowerShell use the tables
-//! and argument walkers here. Tool names are captured when the script is generated.
+//! Bash, Zsh and Elvish use `clap_complete`; Fish and PowerShell use the tables
+//! and argument walkers here. Tool names are captured when the script is generated;
+//! every shell gets only the values `completion_safe` accepts.
 //!
 //! # Installation
 //!
@@ -22,7 +23,7 @@ use std::fmt::Write as _;
 
 use clap::{Arg, Command, builder::PossibleValuesParser};
 
-/// The four supported shells, in the order offered by `tool completions`.
+/// The five supported shells, in the order offered by `tool completions`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum CompletionShell {
     /// bash, by `clap_complete`.
@@ -33,6 +34,8 @@ pub enum CompletionShell {
     Fish,
     /// PowerShell, by the generator here.
     Powershell,
+    /// elvish, by `clap_complete`.
+    Elvish,
 }
 
 /// A generated script and the values refused by `completion_safe`.
@@ -118,8 +121,13 @@ fn visible_command(source: &Command, path: &str, tools: &[String]) -> Command {
     if let Some(version) = source.get_version().filter(|_| path.is_empty()) {
         command = command.version(completion_name(version));
     }
-    for arg in source.get_arguments().filter(|arg| !arg.is_hide_set()) {
-        let mut arg = completion_arg(arg);
+    // A hidden flag that takes a value stays, still hidden: the fish and PowerShell walkers must skip its value
+    // (`-C ./caps`) without offering the flag.
+    for arg in source
+        .get_arguments()
+        .filter(|arg| !arg.is_hide_set() || (!arg.is_positional() && value_kind(arg) == "required"))
+    {
+        let mut arg = completion_arg(arg).hide(arg.is_hide_set());
         if arg.get_long() == Some("config") {
             arg = arg.value_hint(clap::ValueHint::FilePath);
         } else if arg.get_long() == Some("log-level") {
@@ -149,32 +157,65 @@ fn child_path(path: &str, name: &str) -> String {
     }
 }
 
-/// Generate a script, leaving refused Fish/PowerShell values out of its text.
+/// Generate a script. Every shell's tree first loses the values `completion_safe` refuses; `left_out` names each
+/// once, in encounter order.
 #[must_use]
-pub fn generate(shell: CompletionShell, mut tree: Command) -> Generated {
-    match shell {
-        CompletionShell::Bash | CompletionShell::Zsh => {
-            let shell = if shell == CompletionShell::Bash {
-                clap_complete::Shell::Bash
+pub fn generate(shell: CompletionShell, tree: Command) -> Generated {
+    let mut left_out = Vec::new();
+    let mut tree = strip_refused(tree, &mut left_out);
+    let clap_shell = match shell {
+        CompletionShell::Bash => clap_complete::Shell::Bash,
+        CompletionShell::Zsh => clap_complete::Shell::Zsh,
+        CompletionShell::Elvish => clap_complete::Shell::Elvish,
+        CompletionShell::Fish | CompletionShell::Powershell => {
+            tree.build();
+            let script = if shell == CompletionShell::Fish {
+                generate_fish(&tree)
             } else {
-                clap_complete::Shell::Zsh
+                generate_powershell(&tree)
             };
-            let mut script = Vec::new();
-            clap_complete::generate(shell, &mut tree, "mcp-gateway", &mut script);
-            Generated {
-                script: String::from_utf8(script).expect("clap emits UTF-8"),
-                left_out: Vec::new(),
-            }
+            return Generated { script, left_out };
         }
-        CompletionShell::Fish => {
-            tree.build();
-            generate_fish(&tree)
-        }
-        CompletionShell::Powershell => {
-            tree.build();
-            generate_powershell(&tree)
-        }
+    };
+    let mut script = Vec::new();
+    clap_complete::generate(clap_shell, &mut tree, "mcp-gateway", &mut script);
+    Generated {
+        script: String::from_utf8(script).expect("clap emits UTF-8"),
+        left_out,
     }
+}
+
+/// `command` with every refused possible value removed, at every depth; hidden values are judged the same way.
+fn strip_refused(mut command: Command, left_out: &mut Vec<String>) -> Command {
+    let ids: Vec<String> = command
+        .get_arguments()
+        .map(|arg| arg.get_id().to_string())
+        .collect();
+    for id in ids {
+        command = command.mut_arg(id, |arg| {
+            let (kept, refused): (Vec<_>, Vec<_>) = arg
+                .get_possible_values()
+                .into_iter()
+                .partition(|value| completion_safe(value.get_name()));
+            if refused.is_empty() {
+                return arg;
+            }
+            for value in refused {
+                if !left_out.iter().any(|seen| seen == value.get_name()) {
+                    left_out.push(value.get_name().to_owned());
+                }
+            }
+            arg.value_parser(PossibleValuesParser::new(kept))
+        });
+    }
+    let subs: Vec<String> = command
+        .get_subcommands()
+        .map(|sub| sub.get_name().to_owned())
+        .collect();
+    for name in subs {
+        command = command.mut_subcommand(name, |sub| strip_refused(sub, left_out));
+    }
+    command
 }
 
 fn value_kind(arg: &Arg) -> &'static str {
@@ -209,8 +250,7 @@ fn fish_display(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
-fn generate_fish(tree: &Command) -> Generated {
-    let mut generated = Generated::default();
+fn generate_fish(tree: &Command) -> String {
     let mut table = String::from("function __fish_mcp_gateway_table\n    printf '%s\\n'");
     let mut lines = String::from("complete -c mcp-gateway -e\n");
     let mut printer = String::from(
@@ -218,19 +258,21 @@ fn generate_fish(tree: &Command) -> Generated {
     );
     visit_commands(tree, "", &mut |command, path| {
         fish_commands(command, path, &mut table, &mut lines);
-        for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
-            let mut values = Vec::new();
-            for value in arg
+        for arg in command.get_arguments() {
+            if arg.is_hide_set() {
+                // Skip-only: the walker steps over this flag's value; no line offers the flag.
+                let words = arg.get_long().map(|long| format!("--{long}")).into_iter();
+                for word in words.chain(arg.get_short().map(|short| format!("-{short}"))) {
+                    let _ = write!(table, " \\\n        '{path}|skip|{word}|'");
+                }
+                continue;
+            }
+            let values: Vec<String> = arg
                 .get_possible_values()
                 .iter()
                 .filter(|v| !v.is_hide_set())
-            {
-                if completion_safe(value.get_name()) {
-                    values.push(value.get_name().to_owned());
-                } else {
-                    generated.left_out.push(value.get_name().to_owned());
-                }
-            }
+                .map(|v| v.get_name().to_owned())
+                .collect();
             fish_argument(arg, path, &values, &mut table, &mut lines);
             if let Some(key) = value_key(arg).filter(|_| !values.is_empty()) {
                 let at = child_path(path, &key);
@@ -247,8 +289,7 @@ fn generate_fish(tree: &Command) -> Generated {
     });
     table.push_str("\nend\n\n");
     printer.push_str(FISH_PRINTER_END);
-    generated.script = format!("{table}{FISH_WALKER}{FISH_PREDICATE}{printer}{lines}");
-    generated
+    format!("{table}{FISH_WALKER}{FISH_PREDICATE}{printer}{lines}")
 }
 
 fn fish_commands(command: &Command, path: &str, table: &mut String, lines: &mut String) {
@@ -306,6 +347,7 @@ const FISH_WALKER: &str = r#"function __fish_mcp_gateway_walk
     set -g __fish_mcp_gateway_path ''
     set -g __fish_mcp_gateway_waiting ''
     set -g __fish_mcp_gateway_index 0
+    set -l operands 0
     set -l table (__fish_mcp_gateway_table)
     set -l words (commandline -opc)
     for word in $words[2..-1]
@@ -314,12 +356,20 @@ const FISH_WALKER: &str = r#"function __fish_mcp_gateway_walk
             continue
         end
         set -l path "$__fish_mcp_gateway_path"
-        if test $__fish_mcp_gateway_index -eq 0; and contains -- "$path|sub|$word|" $table
+        if test $__fish_mcp_gateway_index -eq 0; and test $operands -eq 0; and contains -- "$path|sub|$word|" $table
             set -g __fish_mcp_gateway_path (string trim -- "$path $word")
             continue
         end
-        if string match -q -- '-*' "$word"
+        if test $operands -eq 0; and test "$word" = --
+            set operands 1
+            continue
+        end
+        if test $operands -eq 0; and string match -q -- '-*' "$word"
             if string match -rq '^--[^=]+=' -- "$word"
+                continue
+            end
+            if contains -- "$path|skip|$word|" $table
+                set -g __fish_mcp_gateway_waiting "$word"
                 continue
             end
             set -l option "$word"
@@ -403,8 +453,7 @@ fn powershell_row(table: &mut String, fields: [&str; 5]) {
     let _ = write!(table, "        ,@(\n            @({fields})\n        )\n");
 }
 
-fn generate_powershell(tree: &Command) -> Generated {
-    let mut generated = Generated::default();
+fn generate_powershell(tree: &Command) -> String {
     let mut table = String::from(
         "using namespace System.Management.Automation\n\nRegister-ArgumentCompleter -Native -CommandName 'mcp-gateway' -ScriptBlock {\n    param($wordToComplete, $commandAst, $cursorPosition)\n    $table = @(\n",
     );
@@ -420,17 +469,15 @@ fn generate_powershell(tree: &Command) -> Generated {
                 .map_or_else(String::new, ToString::to_string);
             powershell_row(&mut table, [&path, "sub", sub.get_name(), &about, ""]);
         }
-        for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
-            powershell_argument(arg, &path, &mut table, &mut generated.left_out);
+        for arg in command.get_arguments() {
+            powershell_argument(arg, &path, &mut table);
         }
     });
     table.push_str("    )\n");
-    generated.script =
-        format!("{table}{POWERSHELL_HELPERS}{POWERSHELL_WALKER}{POWERSHELL_RESULTS}}}\n");
-    generated
+    format!("{table}{POWERSHELL_HELPERS}{POWERSHELL_WALKER}{POWERSHELL_RESULTS}}}\n")
 }
 
-fn powershell_argument(arg: &Arg, path: &str, table: &mut String, left_out: &mut Vec<String>) {
+fn powershell_argument(arg: &Arg, path: &str, table: &mut String) {
     let Some(key) = value_key(arg) else {
         return;
     };
@@ -438,9 +485,16 @@ fn powershell_argument(arg: &Arg, path: &str, table: &mut String, left_out: &mut
         let short = arg
             .get_short()
             .map_or_else(String::new, |c| format!("-{c}"));
+        if arg.is_hide_set() {
+            // Skip-only: the walker steps over this flag's value; no row offers the flag.
+            powershell_row(table, [path, "skip", &key, &short, value_kind(arg)]);
+            return;
+        }
         let help = arg.get_help().map_or_else(String::new, ToString::to_string);
         powershell_row(table, [path, "flag", &key, &short, value_kind(arg)]);
         powershell_row(table, [path, "help", &key, &help, ""]);
+    } else if arg.is_hide_set() {
+        return;
     }
     for value in arg
         .get_possible_values()
@@ -448,10 +502,6 @@ fn powershell_argument(arg: &Arg, path: &str, table: &mut String, left_out: &mut
         .filter(|v| !v.is_hide_set())
     {
         let value = value.get_name();
-        if !completion_safe(value) {
-            left_out.push(value.to_owned());
-            continue;
-        }
         let text = if value.starts_with(|c: char| c.is_ascii_digit()) {
             format!("'{value}'")
         } else {
@@ -471,7 +521,8 @@ const POWERSHELL_HELPERS: &str = r"    function Equal-Ordinal($left, $right) {
     }
     function Flag-At($path, $word) {
         foreach ($row in $table) {
-            if ((Equal-Ordinal $row[0] $path) -and (Equal-Ordinal $row[1] 'flag')) {
+            if ((Equal-Ordinal $row[0] $path) -and
+                ((Equal-Ordinal $row[1] 'flag') -or (Equal-Ordinal $row[1] 'skip'))) {
                 if ((Equal-Ordinal $row[2] $word) -or
                     ($word.Length -eq 2 -and (Equal-Ordinal $row[3] $word))) {
                     return ,$row
@@ -499,6 +550,7 @@ const POWERSHELL_HELPERS: &str = r"    function Equal-Ordinal($left, $right) {
 const POWERSHELL_WALKER: &str = r"    $path = 'mcp-gateway'
     $waiting = ''
     $index = 0
+    $operands = $false
     $start = $cursorPosition - $wordToComplete.Length
     foreach ($element in $commandAst.CommandElements | Select-Object -Skip 1) {
         if ($element.Extent.EndOffset -gt $start) { break }
@@ -508,7 +560,7 @@ const POWERSHELL_WALKER: &str = r"    $path = 'mcp-gateway'
         }
         if ($waiting.Length -gt 0) { $waiting = ''; continue }
         $subcommand = $false
-        if ($index -eq 0) {
+        if ($index -eq 0 -and -not $operands) {
             foreach ($row in $table) {
                 if ((Equal-Ordinal $row[0] $path) -and (Equal-Ordinal $row[1] 'sub') -and
                     (Equal-Ordinal $row[2] $word)) {
@@ -518,7 +570,8 @@ const POWERSHELL_WALKER: &str = r"    $path = 'mcp-gateway'
             }
         }
         if ($subcommand) { $path += ';' + $word; continue }
-        if ($word.StartsWith('-', [StringComparison]::Ordinal)) {
+        if (-not $operands -and (Equal-Ordinal $word '--')) { $operands = $true; continue }
+        if (-not $operands -and $word.StartsWith('-', [StringComparison]::Ordinal)) {
             if ($word.StartsWith('--', [StringComparison]::Ordinal) -and $word.Contains('=')) { continue }
             $flag = Flag-At $path $word
             if ($null -ne $flag -and (Equal-Ordinal $flag[4] 'required')) { $waiting = $flag[2] }
@@ -535,6 +588,16 @@ const POWERSHELL_RESULTS: &str = r"    $attached = ''
         if ($equals -ge 0) {
             $option = $wordToComplete.Substring(0, $equals)
             $attached = $option + '='
+        }
+    }
+    # An attached short value (`-fjson`): the two-character flag must take a value.
+    if ($option.Length -eq 0 -and $wordToComplete.Length -gt 2 -and
+        $wordToComplete.StartsWith('-', [StringComparison]::Ordinal) -and
+        -not $wordToComplete.StartsWith('--', [StringComparison]::Ordinal)) {
+        $short = Flag-At $path $wordToComplete.Substring(0, 2)
+        if ($null -ne $short -and (Equal-Ordinal $short[4] 'required')) {
+            $option = $short[2]
+            $attached = $wordToComplete.Substring(0, 2)
         }
     }
     if ($option.Length -gt 0) {

@@ -49,12 +49,13 @@ fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// C0: bash and zsh are `clap_complete`'s own output for the completion copy, byte for byte.
+/// C0: bash, zsh and elvish are `clap_complete`'s own output for the completion copy, byte for byte.
 #[test]
 fn bash_and_zsh_are_clap_completes_own() {
     for (shell, clap_shell) in [
         (CompletionShell::Bash, clap_complete::Shell::Bash),
         (CompletionShell::Zsh, clap_complete::Shell::Zsh),
+        (CompletionShell::Elvish, clap_complete::Shell::Elvish),
     ] {
         let mut tree = completion_tree(&tools());
         let mut want = Vec::new();
@@ -82,7 +83,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         ("identity grants", &["grant", "help", "list", "revoke"][..]),
         (
             "tool completions",
-            &["bash", "fish", "powershell", "zsh"][..],
+            &["bash", "elvish", "fish", "powershell", "zsh"][..],
         ),
     ] {
         let want: std::collections::BTreeSet<String> =
@@ -260,6 +261,7 @@ fn every_real_value_is_completion_safe() {
             "zsh",
             "fish",
             "powershell",
+            "elvish",
         ]
         .map(str::to_owned),
     );
@@ -295,8 +297,8 @@ fn every_real_value_is_completion_safe() {
     }
     let source = include_str!("completion.rs");
     assert!(
-        source.matches("completion_safe(").count() >= 3,
-        "the generators call the predicate"
+        source.matches("completion_safe(").count() >= 2,
+        "the strip pass calls the predicate"
     );
 }
 
@@ -526,7 +528,7 @@ fn fish_and_powershell_carry_the_tree() {
             bindings.insert((leaf.to_owned(), "0".to_owned(), t.to_owned()));
         }
     }
-    for s in ["bash", "zsh", "fish", "powershell"] {
+    for s in ["bash", "zsh", "fish", "powershell", "elvish"] {
         bindings.insert(("tool completions".to_owned(), "0".to_owned(), s.to_owned()));
     }
     for member @ (p, k, v) in [
@@ -608,8 +610,9 @@ fn hidden_items() -> (Vec<String>, Vec<(String, String, bool)>) {
     (commands, args)
 }
 
-/// C2: no hidden command, argument or alias reaches any script, checked per context; the visible `cap list
-/// --capabilities` stays.
+/// C2: no hidden command, argument or alias is ever offered, checked per context; the visible `cap list
+/// --capabilities` stays. A hidden flag that takes a value appears in fish's and PowerShell's tables only as a `skip`
+/// row, so the walkers step over its value; no completion line or offered row names it.
 #[test]
 fn no_hidden_item_reaches_a_script() {
     let (commands, args) = hidden_items();
@@ -710,9 +713,18 @@ fn no_hidden_item_reaches_a_script() {
         CompletionShell::Zsh,
         CompletionShell::Fish,
         CompletionShell::Powershell,
+        CompletionShell::Elvish,
     ];
+    // Skip rows are the one place a hidden flag may be named; every other line of every script is checked.
+    let offered = |shell| -> String {
+        script(shell)
+            .lines()
+            .filter(|l| !l.contains("|skip|") && !l.contains("', 'skip', '"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     for shell in all {
-        let t = tokens(&script(shell));
+        let t = tokens(&offered(shell));
         for (path, long, _) in &args {
             if !visible_longs.contains(long) {
                 assert!(

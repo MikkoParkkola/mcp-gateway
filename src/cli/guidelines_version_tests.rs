@@ -72,10 +72,11 @@ fn the_man_page_lists_the_top_level_commands() {
         .filter(|w| w[0] == ".TP")
         .filter_map(|w| {
             w[1].replace("\\-", "-")
-                .strip_prefix("mcp-gateway-")
+                .strip_prefix("mcp-gateway ")
                 .map(str::to_owned)
         })
-        .filter_map(|e| e.strip_suffix("(1)").map(str::to_owned))
         .collect();
     assert_eq!(entries, listed, "{page}");
+    // Only the root page ships: no entry points at a per-command page.
+    assert!(!page.replace("\\-", "-").contains("mcp-gateway-"), "{page}");
 }

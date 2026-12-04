@@ -10,7 +10,7 @@ use crate::cli::output::OutputFormat;
 
 /// Tool CLI subcommands
 ///
-/// All subcommands support `--format json|table|plain` for pipe-friendly output.
+/// `invoke`, `list` and `inspect` take `--format json|table|plain` for pipe-friendly output.
 #[derive(Subcommand, Debug)]
 pub enum ToolCommand {
     /// Call a tool with JSON arguments

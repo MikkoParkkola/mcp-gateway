@@ -35,7 +35,7 @@ pub enum SetupCommand {
         #[arg(long)]
         configure_client: bool,
 
-        /// Overwrite what is already there
+        /// Overwrite what is already there; a full rewrite loses comments and layout
         ///
         /// Rewrites the whole file when the change cannot be made in place
         /// (comments and layout are lost); without it such a write is refused.

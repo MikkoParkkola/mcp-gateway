@@ -98,6 +98,25 @@ fn example_problems(root: &clap::Command, path: &str, long: &str) -> Vec<String>
     problems
 }
 
+/// H4: `-h` on each command whose `--force` may rewrite the whole config says that comments and layout are lost, not
+/// only `--help`.
+#[test]
+fn force_short_help_warns_of_the_rewrite() {
+    let commands = all_commands();
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    for path in ["add", "remove", "setup wizard", "cap discover"] {
+        let (_, cmd) = commands
+            .iter()
+            .find(|(p, _)| p == path)
+            .unwrap_or_else(|| panic!("`{path}` in the tree"));
+        let short = flat(&cmd.clone().render_help().to_string());
+        assert!(
+            short.contains("--force Overwrite what is already there; a full rewrite loses comments and layout"),
+            "`{path}` -h: {short}"
+        );
+    }
+}
+
 /// H1 (MIK-9681.CLIUX.18): every command, hidden ones included, has an about text, a usage line, an options section
 /// and an examples section; the walk covers exactly the commands the surface doc lists, each once.
 #[test]
