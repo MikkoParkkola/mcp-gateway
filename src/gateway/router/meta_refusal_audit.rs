@@ -192,7 +192,7 @@ fn signing_refusal<'t>(
 /// could not be written.
 pub(crate) async fn answer_stdio_signing_refusal(
     meta: &crate::gateway::meta_mcp::MetaMcp,
-    who: AuditWho,
+    (who, pin): (AuditWho, &crate::config_reload::Generation),
     (arguments, called, session_id): (&Value, &str, &str),
     (id, site): (AnswerId, SigningSite),
     error: crate::Error,
@@ -209,8 +209,7 @@ pub(crate) async fn answer_stdio_signing_refusal(
         session_id,
         firewall: false,
         trace: None,
-        // Stdio signing refuses before a generation is pinned.
-        pin: None,
+        pin: Some(pin),
     }
     .traced_for_grant();
     match refused
