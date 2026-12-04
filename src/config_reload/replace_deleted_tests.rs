@@ -43,6 +43,7 @@ struct Deleting {
 }
 
 impl SecretStore for Deleting {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }

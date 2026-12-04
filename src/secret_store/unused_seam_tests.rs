@@ -150,10 +150,23 @@ fn delete_crash_between_delete_and_line() {
             .is_ok_and(|rows| rows.iter().any(|entry| entry.name == name)),
         "{ROW}: name is not live: {live:?}"
     );
-    assert_eq!(
-        index_bytes(dir.path()),
-        index,
-        "{ROW}: a line was written before the stop"
+    // The write-ahead mark goes in before the store call (L1), so the stop
+    // leaves exactly that one line and nothing else.
+    let after = index_bytes(dir.path());
+    let added = after
+        .strip_prefix(index.as_slice())
+        .map(String::from_utf8_lossy);
+    let mark: Option<serde_json::Value> = added
+        .as_deref()
+        .and_then(|text| text.strip_suffix('\n'))
+        .filter(|line| !line.contains('\n'))
+        .and_then(|line| serde_json::from_str(line).ok());
+    assert!(
+        mark.as_ref()
+            .is_some_and(|mark| mark["name"] == name.as_str()
+                && mark["store"] == "files"
+                && mark["op"] == "deleting"),
+        "{ROW}: the stop should leave only this entry's deleting mark: {added:?}"
     );
     STOP_AFTER_STORE_DELETE.with(|cell| cell.set(false));
     let again = delete_unused(&vault, &store, &name, &sources, soon());

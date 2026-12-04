@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use super::keychain::{
-    BOUND, CONFIRM_ATTEMPTS, CONFIRM_GAP, KeychainError, KeychainRead, WipedBytes, bounded,
-    delete_confirmed,
+    BOUND, CONFIRM_ATTEMPTS, CONFIRM_GAP, KeychainError, KeychainRead, Removal, WipedBytes,
+    bounded, delete_confirmed,
 };
 use crate::secret_store::{SecretStore, StoreError, StoreKind};
 use crate::win_cred::{self, CredError};
@@ -126,13 +126,18 @@ impl SecretStore for WindowsKeychain {
         }
     }
 
+    crate::config::keychain::bounded_deletes!(store_error);
+}
+
+impl WindowsKeychain {
     /// Removed means seen gone: Credential Manager can keep answering for an
-    /// entry whose delete succeeded, so the entry is asked for again, within
-    /// the call's bound. One that is still readable fails the delete.
-    fn delete(&self, name: &str) -> Result<(), StoreError> {
+    /// entry whose delete succeeded, so the entry is asked for again. One still
+    /// readable after the checks, or a check that fails, leaves the outcome
+    /// open (a timeout); `bounded_deletes!` applies the call's bound.
+    fn removal(&self, name: &str) -> Removal {
         let name = name.to_owned();
         let (cred_delete, cred_exists) = (self.cred_delete, self.cred_exists);
-        bounded(self.bound, self.delay, move || {
+        Box::new(move || {
             delete_confirmed(
                 CONFIRM_ATTEMPTS,
                 CONFIRM_GAP,
@@ -145,7 +150,6 @@ impl SecretStore for WindowsKeychain {
                 || cred_exists(&name).map_err(|e| unavailable(&e)),
             )
         })
-        .map_err(store_error)
     }
 }
 
@@ -154,7 +158,7 @@ fn unavailable(error: &CredError) -> KeychainError {
 }
 
 /// A reader error as a writer error. A timeout stays a timeout: the call is
-/// still running and may yet write.
+/// still running and may yet write, or a delete ran but was not confirmed.
 fn store_error(error: KeychainError) -> StoreError {
     match error {
         KeychainError::Timeout => StoreError::TimedOut,
