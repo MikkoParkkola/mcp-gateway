@@ -224,7 +224,7 @@ const S34_DONE: &str = "S34 child: one key written";
 fn unix_new_root_is_0700_under_an_owner_stripping_umask() {
     let base = private_tempdir().unwrap();
     let root = base.path().join("root");
-    let child = std::process::Command::new(std::env::current_exe().expect("S34: own binary"))
+    let child = crate::test_home::test_binary()
         .args([
             "--exact",
             "cli::credential::custody_tests::umask_helper_writes_one_key",
