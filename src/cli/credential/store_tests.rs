@@ -702,6 +702,7 @@ fn the_test_seams_are_compiled_out_of_production() {
     assert!(
         module.contains("FOREIGN_FOR_TEST")
             && module.contains("AFTER_ROOT_JUDGED_FOR_TEST")
+            && module.contains("BEFORE_ROOT_CREATE_FOR_TEST")
             && module.contains("mod test_vault;"),
         "S25: the scan must see the seams it rules out"
     );
@@ -710,6 +711,7 @@ fn the_test_seams_are_compiled_out_of_production() {
         for seam in [
             "FOREIGN_FOR_TEST",
             "AFTER_ROOT_JUDGED_FOR_TEST",
+            "BEFORE_ROOT_CREATE_FOR_TEST",
             "test_vault",
         ] {
             assert!(
@@ -718,4 +720,84 @@ fn the_test_seams_are_compiled_out_of_production() {
             );
         }
     }
+}
+
+/// Fold 1: a name is refused unless every byte is an ASCII letter, digit,
+/// `.`, `_` or `-`, it neither starts nor ends with `.`, and the part before
+/// its first `.` is no Windows device name. Same answer on every platform, for
+/// keys and profiles, and nothing is created for a refused name.
+#[test]
+fn names_outside_the_allowlist_are_refused_everywhere() {
+    let refused = [
+        "CON", "con", "Nul.txt", "aux.json", "prn", "COM0", "com9.x", "LPT1", "lpt0", "e.", ".e",
+        "e ", "a:b", "a b", "\u{e9}", "a$", "a*b",
+    ];
+    for name in refused {
+        let root = tempfile::tempdir().unwrap();
+        let key = write_secret(files(root.path()), name, b"k");
+        assert!(
+            matches!(key, Err(CredentialError::Refused(_))),
+            "S31: key name {name:?} refused, got {key:?}"
+        );
+        let profile = write_profile(root.path(), name, &a_profile(StoreKind::Files));
+        assert!(
+            matches!(profile, Err(CredentialError::Refused(_))),
+            "S31: profile name {name:?} refused, got {profile:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            0,
+            "S31: nothing created for {name:?}"
+        );
+    }
+    for name in ["e", "a.b_c-1", "mcp-gateway.x.1.00ff", "CONSOLE", "com10", "LPT"] {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            write_secret(files(root.path()), name, b"k"),
+            Ok(()),
+            "S31: control {name:?}"
+        );
+    }
+}
+
+/// Fold 2: a link planted where the missing root will be, after the check and
+/// before the create, is refused, and the folder it points at keeps its mode
+/// and stays empty.
+#[cfg(unix)]
+#[test]
+fn unix_root_planted_as_a_link_before_create_is_refused_untouched() {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            super::BEFORE_ROOT_CREATE_FOR_TEST.set(None);
+        }
+    }
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = base.path().join("elsewhere");
+    dir_with_mode(&elsewhere, 0o755);
+    let root = base.path().join("root");
+    let _clear = Clear;
+    let (at, target) = (root.clone(), elsewhere.clone());
+    super::BEFORE_ROOT_CREATE_FOR_TEST.set(Some(Box::new(move || {
+        std::os::unix::fs::symlink(&target, &at).unwrap();
+    })));
+    let got = write_secret(files(&root), "e", b"k");
+    assert!(got.is_err(), "S32: the planted root is refused, got {got:?}");
+    assert_eq!(mode(&elsewhere), 0o755, "S32: its target keeps its mode");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "S32: and nothing is written into it"
+    );
+}
+
+/// Fold 2: a missing root, with missing parents, is made owner-only.
+#[cfg(unix)]
+#[test]
+fn unix_missing_root_is_created_owner_only() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("a").join("b").join("root");
+    assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S33: write");
+    assert_eq!(mode(&root), 0o700, "S33: the root");
+    assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S33: read back");
 }

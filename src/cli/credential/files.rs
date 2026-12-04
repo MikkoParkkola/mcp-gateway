@@ -85,6 +85,8 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
 fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
     let judged = match judge_root(root) {
         Err(CredentialError::Missing) => {
+            #[cfg(all(test, unix))]
+            super::BEFORE_ROOT_CREATE_FOR_TEST.with_borrow(|plant| plant.as_ref().map(|f| f()));
             crate::events::create_private_dir(root)
                 .map_err(|e| failed("create the store root", &e))?;
             judge_root(root)?

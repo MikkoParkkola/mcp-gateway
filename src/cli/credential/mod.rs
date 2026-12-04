@@ -222,17 +222,17 @@ pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, C
     }))
 }
 
-/// A row's stand-in for a directory another user owns: the path set here is
-/// judged as foreign, since a real foreign directory needs root.
+// Test-only: a row names one path here, and the ownership check then treats
+// it as another account's, since making a really foreign folder needs root.
 #[cfg(all(test, unix))]
 thread_local! {
     static FOREIGN_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// A row's hook that runs once the store root has been judged and resolved,
-/// before the store directory under it is judged, on both the write and the
-/// read path: it lets a row change the caller's root path after the check.
+// Test-only: called on reads and writes alike, right after the root passed
+// its checks and was resolved, so a row can swap a link in the given path and
+// prove the store keeps working in the folder it already judged.
 #[cfg(all(test, unix))]
 thread_local! {
     static AFTER_ROOT_JUDGED_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
@@ -258,3 +258,12 @@ mod select_tests;
 #[cfg(tp1)]
 #[cfg(all(test, windows))]
 mod windows_tests;
+
+// Test-only hook for fold 2: a write that found no root calls it just before
+// making one, so a row can put a link (or anything else) at that path inside
+// the gap and prove the exclusive create refuses it without touching its target.
+#[cfg(all(test, unix))]
+thread_local! {
+    static BEFORE_ROOT_CREATE_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}

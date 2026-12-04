@@ -25,7 +25,10 @@ fn a_profile() -> Profile {
 #[test]
 fn windows_store_objects_are_owner_only() {
     let row = "W1";
-    let root = everyone_full_dir(row);
+    // The root is made by the store under a parent Everyone may write: a root
+    // that itself lets others write is refused now (W4).
+    let parent = everyone_full_dir(row);
+    let root = Root(parent.path().join("store"));
     assert_eq!(
         write_secret(files(root.path()), "e", b"k"),
         Ok(()),
@@ -36,6 +39,7 @@ fn windows_store_objects_are_owner_only() {
         Ok(()),
         "{row}: profile"
     );
+    assert_owner_only(row, root.path(), true);
     assert_owner_only(row, &root.path().join("credentials"), true);
     assert_owner_only(row, &root.path().join("profiles"), true);
     assert_owner_only(row, &root.path().join("credentials").join("e"), false);
@@ -94,5 +98,53 @@ fn windows_junctioned_store_dir_is_refused() {
         std::fs::read_dir(&elsewhere).unwrap().count(),
         0,
         "{row}: and nothing is written into its target"
+    );
+}
+
+/// A root path the store creates itself; W1 names it like a temp dir.
+struct Root(std::path::PathBuf);
+
+impl Root {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// The HIGH from review r1b: a root another account may write is refused,
+/// and no store folder is made inside it.
+#[test]
+fn windows_root_others_can_write_is_refused_untouched() {
+    let row = "W4";
+    let root = everyone_full_dir(row);
+    let got = write_secret(files(root.path()), "e", b"k");
+    assert!(got.is_err(), "{row}: refused, got {got:?}");
+    assert_eq!(
+        std::fs::read_dir(root.path()).unwrap().count(),
+        0,
+        "{row}: nothing created in it"
+    );
+}
+
+/// The HIGH from review r1b: a root that is a junction is refused, and its
+/// target is left empty.
+#[test]
+fn windows_junctioned_root_is_refused_untouched() {
+    let row = "W5";
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = base.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let root = base.path().join("root");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&root)
+        .arg(&elsewhere)
+        .status();
+    assert!(made.is_ok_and(|s| s.success()), "{row}: fixture: mklink /J");
+    let got = write_secret(files(&root), "e", b"k");
+    assert!(got.is_err(), "{row}: refused, got {got:?}");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "{row}: its target stays empty"
     );
 }
