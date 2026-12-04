@@ -99,6 +99,9 @@ fn leave_out_unheld_presence(value: &mut Value, file: Option<&Value>) {
                     at(d, inner)
                 }
             });
+            if *key == "events.sources" {
+                continue;
+            }
             if at(value, key).map(bare) == held.map(bare) {
                 remove(value, key);
             }
