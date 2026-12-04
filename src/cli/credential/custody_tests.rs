@@ -7,8 +7,11 @@
 use std::path::Path;
 
 use super::test_vault::private_tempdir;
-use super::{Backend, CredentialError, Profile, read_secret, write_profile, write_secret};
+use super::{Backend, CredentialError, Profile, write_profile, write_secret};
 use crate::secret_store::StoreKind;
+
+#[cfg(unix)]
+use super::read_secret;
 
 /// The refusal for a name with a byte outside the allowlist (the user reads it).
 const NAME_RULE: &str = "a name may hold only lowercase letters, digits, '.', '_' and '-'";
