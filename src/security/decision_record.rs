@@ -485,10 +485,11 @@ impl Noted {
         if let Some(live) = live {
             live.decision_pause();
         }
-        // RED STEP: the pin is not read yet; the record names what is
-        // published when it is written.
-        let _ = pin;
-        let now = live.map(crate::config_reload::LiveConfig::applied_now);
+        // The request's pin, else (no request behind the record) the
+        // generation published now.
+        let now = pin
+            .cloned()
+            .or_else(|| live.map(crate::config_reload::LiveConfig::applied_now));
         let config_revision = now.as_ref().and_then(|snapshot| {
             snapshot
                 .published
