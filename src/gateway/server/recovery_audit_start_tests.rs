@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::config_persistence::commit::FileRevision;
 use crate::config_persistence::journal::{self, fault};
-use crate::config_reload::FileRevision;
 use crate::gateway::Gateway;
 use crate::test_wait::HANG_BOUND;
 
