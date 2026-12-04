@@ -344,6 +344,10 @@ enum LineState {
 /// `A=  # don't` is no comment to the reader: the apostrophe opens a quote and
 /// the next physical lines join this one. A line whose text so far begins with
 /// `#` is dropped whole.
+///
+/// Reference: dotenvy 0.15.7 (MIT license), `src/iter.rs`. dotenvy exposes
+/// only the parsed pairs, not where it cut the lines, so the rule is restated
+/// here; `logical_lines_tests` holds it to dotenvy's own output.
 fn logical_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -789,5 +793,61 @@ impl Evaluated {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = self.startup_session.0.take();
         env
+    }
+}
+
+#[cfg(test)]
+mod logical_lines_tests {
+    use std::collections::BTreeSet;
+
+    /// The keys each logical line assigns, as the scan reads them.
+    fn keys_by_logical_line(text: &str) -> BTreeSet<String> {
+        super::logical_lines(text)
+            .map(str::trim_start)
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('='))
+            .map(|(key, _)| key.trim().to_owned())
+            .collect()
+    }
+
+    /// The keys `dotenvy` itself assigns.
+    fn keys_by_dotenvy(text: &str) -> BTreeSet<String> {
+        dotenvy::from_read_iter(std::io::Cursor::new(text.as_bytes()))
+            .map(|pair| match pair {
+                Ok((key, _)) => key,
+                Err(e) => panic!("dotenvy must parse {text:?}: {e}"),
+            })
+            .collect()
+    }
+
+    /// The port cuts lines where `dotenvy` does. `dotenvy` shows only the pairs
+    /// it produced, so the cut is compared through them: a line joined or split
+    /// differently assigns a different set of keys. A `dotenvy` upgrade that
+    /// moves the rule turns this red.
+    #[test]
+    fn logical_lines_split_where_dotenvy_does() {
+        let cases = [
+            // One space before `#`: a comment, so line 2 stands alone.
+            "A= # don't\nB=1\n",
+            // Two spaces: no comment to the reader; the quote runs to line 3.
+            "A=  # don't\nB=1\n'\nC=2\n",
+            // A tab, and a no-break space, end the line as one space does.
+            "A=\t# don't\nB=1\n",
+            "A=\u{a0}# don't\nB=1\n",
+            // A `#` inside quotes is value text, on one line or across two.
+            "A=\"x # y\"\nB=1\n",
+            "A='x #y\nB=1'\nC=2\n",
+            // An escaped quote keeps a double-quoted value open.
+            "A=\"x\\\"\nB=1\"\nC=2\n",
+            // A whole-line comment, and a value that begins with `#`.
+            "# c\nA=#x\nB=1\n",
+        ];
+        for text in cases {
+            assert_eq!(
+                keys_by_logical_line(text),
+                keys_by_dotenvy(text),
+                "the scan must cut lines where dotenvy does: {text:?}"
+            );
+        }
     }
 }
