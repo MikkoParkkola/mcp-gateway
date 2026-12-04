@@ -70,13 +70,24 @@ pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, C
     read_private(&dir.join(format!("{name}.json")))
 }
 
-/// Accepts only names that are one safe file name on every platform: bytes
-/// from `[A-Za-z0-9._-]`, no `.` at either end, and a stem (the text before
-/// the first `.`) that Windows does not reserve for a device.
+/// Takes a name only if it is one file name that is safe on every platform
+/// and has a single spelling: lower case only (on a disk that ignores case,
+/// `Work` and `work` would be the same file), digits, `.`, `_` and `-`, with
+/// no `.` first or last, and no Windows device name before the first `.`.
 fn one_name(name: &str) -> Result<(), CredentialError> {
-    let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    if name.is_empty() || !name.bytes().all(safe) || name.starts_with('.') || name.ends_with('.') {
-        return Err(CredentialError::Refused("not a single file name"));
+    if name.is_empty() {
+        return Err(CredentialError::Refused("a name cannot be empty"));
+    }
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
+    if !name.bytes().all(allowed) {
+        return Err(CredentialError::Refused(
+            "a name may hold only lowercase letters, digits, '.', '_' and '-'",
+        ));
+    }
+    if name.starts_with('.') || name.ends_with('.') {
+        return Err(CredentialError::Refused(
+            "a name cannot start or end with '.'",
+        ));
     }
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
     let numbered = |prefix: &str| {
@@ -94,7 +105,7 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
 /// then the directory judged and, when it is the user's own, created or
 /// narrowed. The pin holds it for the caller's whole operation.
 fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
-    let judged = match judge_root(root) {
+    let (judged, _root_held) = match judge_root(root) {
         Err(CredentialError::Missing) => {
             #[cfg(all(test, unix))]
             super::BEFORE_ROOT_CREATE_FOR_TEST.with_borrow(|plant| plant.as_ref().map(|f| f()));
@@ -117,7 +128,7 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
 /// `root/sub` for a read or a delete: the root and the directory judged as
 /// they are, never created or changed.
 fn readable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
-    let judged = judge_root(root)?;
+    let (judged, _root_held) = judge_root(root)?;
     #[cfg(all(test, unix))]
     super::AFTER_ROOT_JUDGED_FOR_TEST.with(|hook| {
         if let Some(run) = hook.borrow().as_ref() {
@@ -171,6 +182,13 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
 fn create_root(root: &Path) -> Result<(), CredentialError> {
     use rustix::fs::{Mode, OFlags};
     use std::os::unix::fs::DirBuilderExt as _;
+    // Folders this call is about to make, nearest first: each new one's entry
+    // in its parent is synced below, so a first save survives a power cut.
+    let missing: Vec<PathBuf> = root
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && std::fs::symlink_metadata(p).is_err())
+        .map(Path::to_path_buf)
+        .collect();
     if let Some(parent) = root.parent() {
         // Owner-only like the root: a group-writable folder made here would
         // fail the ancestry check that `judge_root` runs next.
@@ -184,6 +202,9 @@ fn create_root(root: &Path) -> Result<(), CredentialError> {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
         Err(e) => return Err(failed("create the store root", &e)),
+    }
+    for made in missing.iter().rev() {
+        sync_dir_of(made).map_err(|e| failed("sync a folder above a new one", &e))?;
     }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let made = rustix::fs::open(root, flags, Mode::empty())
@@ -223,18 +244,21 @@ fn own_plain_dir(path: &Path) -> Result<std::fs::Metadata, CredentialError> {
 /// once, which every later step joins onto, so no link in the given path is
 /// resolved again after the walk.
 #[cfg(unix)]
-fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
+fn judge_root(root: &Path) -> Result<(PathBuf, ()), CredentialError> {
     use std::os::unix::fs::PermissionsExt as _;
+    // Rebuilt from its parts, `lnk/` and `lnk/.` read as `lnk`, so the check
+    // below sees a final link instead of the folder lstat would follow to.
+    let root = &root.components().collect::<PathBuf>();
     own_plain_dir(root)?;
     let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
     if own_plain_dir(&real)?.permissions().mode() & 0o022 != 0 {
         return Err(CredentialError::Refused("root writable by others"));
     }
     judge_ancestry(&real)?;
-    Ok(real)
+    Ok((real, ()))
 }
 
-/// Every directory above the resolved root (OpenSSH's StrictModes rule):
+/// Every directory above the resolved root (OpenSSH's `StrictModes` rule):
 /// owned by root or the user, and writable by no one else unless sticky,
 /// where only an entry's owner can rename it. The refusal names the directory
 /// and the reason, so a user on an unusual layout can fix it.
@@ -282,6 +306,7 @@ fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
         Err(refused) => return Err(refused),
     }
     crate::events::create_private_dir(dir).map_err(|e| failed("create the store directory", &e))?;
+    sync_dir_of(dir).map_err(|e| failed("sync the folder above the store folder", &e))?;
     check_dir(dir)
 }
 
@@ -290,7 +315,9 @@ fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
 /// other account can write (SYSTEM and Administrators are trusted, as unix
 /// trusts root), still reached by the path given. Nothing about it is changed.
 #[cfg(windows)]
-fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
+fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> {
+    // A trailing separator would make the open land past a final junction.
+    let root = &root.components().collect::<PathBuf>();
     let handle = match crate::private_fs::open_dir(root) {
         Ok(handle) => handle,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -303,7 +330,10 @@ fn judge_root(root: &Path) -> Result<PathBuf, CredentialError> {
             "root not the user's own private folder",
         ));
     }
-    Ok(root.to_path_buf())
+    // The handle goes back with the path: the caller keeps it open (no delete
+    // sharing) until the store folder inside is pinned, so the judged root
+    // cannot be renamed or swapped in between.
+    Ok((root.to_path_buf(), handle))
 }
 
 /// The directory judged on a handle opened without following a reparse point
@@ -329,5 +359,6 @@ fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
 #[cfg(windows)]
 fn ensure_dir(dir: &Path) -> Result<DirPin, CredentialError> {
     crate::events::create_private_dir(dir).map_err(|e| failed("create the store directory", &e))?;
+    sync_dir_of(dir).map_err(|e| failed("sync the folder above the store folder", &e))?;
     check_dir(dir)
 }

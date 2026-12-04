@@ -121,7 +121,11 @@ fn fits(value: &[u8], limit: usize, store: StoreKind) -> Result<(), CredentialEr
     Ok(())
 }
 
-/// Saves `value` as `entry`, durably, or saves nothing. The bound is
+/// Saves `value` as `entry`, durably. An error before the replace leaves
+/// nothing saved; a folder sync failing after it, or a keychain call that
+/// timed out (`StoreError::TimedOut`), can leave the new value in place with
+/// its durability unknown, so a caller treats those as "maybe saved" and reads
+/// before it assumes absence. The bound is
 /// [`MAX_BYTES`], or the keychain's own limit when that is lower; a key over
 /// it is refused, never moved to another store.
 pub(crate) fn write_secret(
