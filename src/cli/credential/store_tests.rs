@@ -732,7 +732,7 @@ fn the_test_seams_are_compiled_out_of_production() {
 fn names_outside_the_allowlist_are_refused_everywhere() {
     let refused = [
         "CON", "con", "Nul.txt", "aux.json", "prn", "COM0", "com9.x", "LPT1", "lpt0", "e.", ".e",
-        "e ", "a:b", "a b", "\u{e9}", "a$", "a*b",
+        "e ", "a:b", "a b", "\u{e9}", "a$", "a*b", "a/b", "..", "a\\b", "",
     ];
     for name in refused {
         let root = private_tempdir().unwrap();
@@ -801,5 +801,7 @@ fn unix_missing_root_is_created_owner_only() {
     let root = base.path().join("a").join("b").join("root");
     assert_eq!(write_secret(files(&root), "e", b"k"), Ok(()), "S33: write");
     assert_eq!(mode(&root), 0o700, "S33: the root");
+    assert_eq!(mode(&base.path().join("a")), 0o700, "S33: a parent it made");
+    assert_eq!(mode(&base.path().join("a").join("b")), 0o700, "S33: the next");
     assert_eq!(read(files(&root), "e"), Ok(b"k".to_vec()), "S33: read back");
 }
