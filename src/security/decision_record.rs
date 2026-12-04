@@ -119,6 +119,10 @@ pub(crate) struct Decision {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token_unavailable: bool,
     pub v: u8,
+    /// The revision of the configuration generation the request was pinned
+    /// to, whatever was published while it ran. It names that generation,
+    /// not every input of the outcome: grants and capabilities are read live
+    /// at their gates, and a replay runs no new decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_revision: Option<String>,
     /// Whether `config_revision` covers capability files. Absent on a record
