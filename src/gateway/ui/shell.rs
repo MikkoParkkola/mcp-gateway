@@ -2,133 +2,102 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The new web UI's shell (MIK-8870): every `/ui/*` deep link answers one
 //! static document, and `/ui/assets/*` serves its content-hashed files with
-//! an immutable cache. Both are compile-time constants, unauthenticated like
-//! `/ui` and holding no gateway data: the shell's script reads `/ui/api`
-//! after load. A page not yet built shows a "Not built yet" state linking
-//! `/ui/classic`; `/ui` stays the classic page until the cutover.
-//! `scripts/dev/rehash_ui_assets.py` renames edited assets and rewrites this
-//! table and the references to them.
+//! an immutable cache. Both are built once at startup from compile-time
+//! constants, unauthenticated like `/ui` and holding no gateway data: the
+//! shell's script reads `/ui/api` after load. A page not yet built shows a
+//! "Not built yet" state linking `/ui/classic`; `/ui` stays the classic page
+//! until the cutover. The asset files carry plain names in the source; the
+//! build script lists them and `build_set` computes each served name from
+//! the served bytes, so no hashed name is ever written by hand.
 
 use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 
-/// The shell document.
-const DOCUMENT: &str = include_str!("shell/index.html");
+/// Every asset's bytes, concatenated in the index's order (scripts/dev/test-parts-build.rs `ui_assets`). The list
+/// arrives as data, not as `include!`d code, which the crate's source pins cannot walk.
+const ASSET_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui_assets.bin"));
 
-/// Every asset by its content-hashed name: the name's hash is the first 12
-/// hex digits of the SHA-256 of its bytes (a test holds this), so an edited
-/// asset gets a new name and a cached copy can never go stale.
-pub(super) const ASSETS: &[(&str, &[u8])] = &[
-    (
-        "activity-list.3e4eec96100d.js",
-        include_bytes!("shell/activity-list.3e4eec96100d.js"),
-    ),
-    (
-        "activity.237d685089d2.css",
-        include_bytes!("shell/activity.237d685089d2.css"),
-    ),
-    (
-        "activity.67d40eafbe94.js",
-        include_bytes!("shell/activity.67d40eafbe94.js"),
-    ),
-    (
-        "chart.812bfa2e8150.css",
-        include_bytes!("shell/chart.812bfa2e8150.css"),
-    ),
-    (
-        "chart.a89801b90304.js",
-        include_bytes!("shell/chart.a89801b90304.js"),
-    ),
-    (
-        "count-words.747225320662.js",
-        include_bytes!("shell/count-words.747225320662.js"),
-    ),
-    (
-        "BigShoulders-700.5faff1f81ec2.woff2",
-        include_bytes!("shell/fonts/BigShoulders-700.5faff1f81ec2.woff2"),
-    ),
-    (
-        "BigShoulders-800.dee5cd68621c.woff2",
-        include_bytes!("shell/fonts/BigShoulders-800.dee5cd68621c.woff2"),
-    ),
-    (
-        "Overpass-400.3d4945e84023.woff2",
-        include_bytes!("shell/fonts/Overpass-400.3d4945e84023.woff2"),
-    ),
-    (
-        "OverpassMono-400.9b51e031ff0d.woff2",
-        include_bytes!("shell/fonts/OverpassMono-400.9b51e031ff0d.woff2"),
-    ),
-    (
-        "gateway.444b7bb5cc22.js",
-        include_bytes!("shell/gateway.444b7bb5cc22.js"),
-    ),
-    (
-        "gateway.896c5131000b.css",
-        include_bytes!("shell/gateway.896c5131000b.css"),
-    ),
-    (
-        "overview.13f5f76dc482.js",
-        include_bytes!("shell/overview.13f5f76dc482.js"),
-    ),
-    (
-        "overview.29422e52622e.css",
-        include_bytes!("shell/overview.29422e52622e.css"),
-    ),
-    (
-        "server-page.50b16d5bd433.js",
-        include_bytes!("shell/server-page.50b16d5bd433.js"),
-    ),
-    (
-        "server-paths.15a075bb0cb1.js",
-        include_bytes!("shell/server-paths.15a075bb0cb1.js"),
-    ),
-    (
-        "servers.6a5b5d4dc8df.css",
-        include_bytes!("shell/servers.6a5b5d4dc8df.css"),
-    ),
-    (
-        "servers.6bcdfea4ccbd.js",
-        include_bytes!("shell/servers.6bcdfea4ccbd.js"),
-    ),
-    (
-        "shell.0b737b2f3188.js",
-        include_bytes!("shell/shell.0b737b2f3188.js"),
-    ),
-    (
-        "shell.41809b035384.css",
-        include_bytes!("shell/shell.41809b035384.css"),
-    ),
-    (
-        "shell.nojs.4e34f233c1ba.css",
-        include_bytes!("shell/shell.nojs.4e34f233c1ba.css"),
-    ),
-    (
-        "tips.58aab273385b.json",
-        include_bytes!("shell/tips.58aab273385b.json"),
-    ),
-    (
-        "tools.40889524dd82.js",
-        include_bytes!("shell/tools.40889524dd82.js"),
-    ),
-    (
-        "tools.49b4ad43fcf0.css",
-        include_bytes!("shell/tools.49b4ad43fcf0.css"),
-    ),
-    (
-        "tooltip.5251c22696fd.css",
-        include_bytes!("shell/tooltip.5251c22696fd.css"),
-    ),
-    (
-        "tooltip.f6afaacd800f.js",
-        include_bytes!("shell/tooltip.f6afaacd800f.js"),
-    ),
-];
+/// One line per asset, sorted by path: `path under shell/<TAB>byte length`.
+const ASSET_INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/ui_assets.idx"));
 
-/// The frame stylesheet the document inlines (`<style id="frame">`).
-#[cfg(test)]
+/// One asset in source form: (file name, path under shell/, bytes).
+type Source<'a> = (&'a str, &'a str, &'a [u8]);
+
+/// Every asset in source form, sorted by path, each slice borrowed from
+/// the blob. A file is served by its plain name plus a hash. An index line that is not a path, a tab and a
+/// length, or lengths that do not cover the blob exactly, is an `asset-index` error.
+fn sources() -> Result<Vec<Source<'static>>, BuildError> {
+    split_assets(ASSET_INDEX, ASSET_BLOB)
+}
+
+/// [`sources`] over any index and blob, so the rows can feed it broken ones.
+fn split_assets<'a>(index: &'a str, blob: &'a [u8]) -> Result<Vec<Source<'a>>, BuildError> {
+    let mut rest = blob;
+    let mut out = Vec::new();
+    for line in index.lines() {
+        let bad = || BuildError::new("asset-index", format!("index line {line:?}"));
+        let (path, len) = line.split_once('\t').ok_or_else(bad)?;
+        let len: usize = len.parse().map_err(|_| bad())?;
+        if len > rest.len() {
+            return Err(BuildError::new(
+                "asset-index",
+                format!(
+                    "{path}: {len} bytes listed, {} left in the blob",
+                    rest.len()
+                ),
+            ));
+        }
+        let (bytes, tail) = rest.split_at(len);
+        rest = tail;
+        out.push((path.rsplit('/').next().unwrap_or(path), path, bytes));
+    }
+    if !rest.is_empty() {
+        return Err(BuildError::new(
+            "asset-index",
+            format!("{} blob bytes no index line covers", rest.len()),
+        ));
+    }
+    Ok(out)
+}
+
+/// The shell document in source form: plain asset names, an empty frame element and an empty screens element.
+const SOURCE_DOCUMENT: &str = include_str!("shell/index.html");
+
+/// The frame stylesheet the served document inlines (`<style id="frame">`).
 const FRAME_CSS: &str = include_str!("shell-src/frame.css");
+
+/// The served set, built once from the sources: every asset under its content-hashed name (the first 12 hex
+/// digits of the SHA-256 of its served bytes, so an edited asset gets a new name and a cached copy can never go
+/// stale), and the document with every reference rewritten, the frame inlined and the screens manifest derived.
+/// The inputs are compile-time constants, so a tree that cannot build fails here, when the routes are made
+/// (`html_router` forces it), never on a request; the rows build the same set in memory.
+pub(super) static BUILT: std::sync::LazyLock<ServedSet> = std::sync::LazyLock::new(|| {
+    sources()
+        .and_then(|sources| build_set(&sources, SOURCE_DOCUMENT, FRAME_CSS))
+        .unwrap_or_else(|err| {
+            // The sources are compile-time constants and html_router forces this set when the routes are made.
+            // invariant: a tree that cannot build stops the start, never a request.
+            panic!(
+                "the web UI's assets do not build ({}): {}",
+                err.kind, err.message
+            )
+        })
+});
+
+/// Every served asset as (served name, bytes): the table the asset route answers from.
+pub(super) static ASSETS: std::sync::LazyLock<Vec<(&'static str, &'static [u8])>> =
+    std::sync::LazyLock::new(|| {
+        BUILT
+            .assets
+            .iter()
+            .map(|a| (a.served.as_str(), a.bytes.as_slice()))
+            .collect()
+    });
+
+/// The served shell document.
+pub(super) static DOCUMENT: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| BUILT.document.as_str());
 
 /// The shell's policy with `{frame}` for the inlined frame's hash source:
 /// everything from this origin, nothing else inline, no framing. Fonts come
@@ -153,9 +122,10 @@ pub(super) fn csp() -> &'static str {
 /// exactly as served; empty when there is none (a shell test refuses that).
 fn inlined_frame() -> &'static str {
     let open = r#"<style id="frame">"#;
-    DOCUMENT
+    let document: &'static str = *DOCUMENT;
+    document
         .find(open)
-        .map(|i| &DOCUMENT[i + open.len()..])
+        .map(|i| &document[i + open.len()..])
         .and_then(|rest| rest.find("</style>").map(|end| &rest[..end]))
         .unwrap_or_default()
 }
@@ -176,7 +146,7 @@ pub(super) async fn document(Path(path): Path<String>) -> Response {
             // same-origin still sends no Referer off this origin.
             (header::REFERRER_POLICY, "same-origin"),
         ],
-        Html(DOCUMENT),
+        Html(*DOCUMENT),
     )
         .into_response()
 }
@@ -216,10 +186,346 @@ pub(super) async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
+/// One served asset: its plain (file) name, its served name and its served bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServedAsset {
+    plain: String,
+    served: String,
+    bytes: Vec<u8>,
+}
+
+/// The built set: the served assets, the served document, and its screens as (stem, js served, css served).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct ServedSet {
+    assets: Vec<ServedAsset>,
+    document: String,
+    manifest: Vec<(String, String, String)>,
+}
+
+/// Why a tree cannot be built. From `build_set`, `kind` is one of the eight literal kinds the node module gives
+/// too (T3 compares them); `sources` adds a ninth, `asset-index`, for the Rust side's split of the build script's
+/// blob, which has no node counterpart. `message` names the cause (the chain, the name, the two paths).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildError {
+    kind: &'static str,
+    message: String,
+}
+
+impl BuildError {
+    fn new(kind: &'static str, message: String) -> Self {
+        Self { kind, message }
+    }
+}
+
+/// Where every reference starts.
+const ASSET_PREFIX: &str = "/ui/assets/";
+
+/// The frame element's exact open tag and its close.
+const FRAME_TAGS: (&str, &str) = (r#"<style id="frame">"#, "</style>");
+
+/// The screens element's exact open tag and its close.
+const SCREENS_TAGS: (&str, &str) = (
+    r#"<script type="application/json" id="screens">"#,
+    "</script>",
+);
+
+/// Each reference in `text` as the byte range of its name: the longest run of name-class characters (letter,
+/// digit, '_', '.', '-') after "/ui/assets/", so a name ends at the end of the text or at the first character
+/// outside the class. A bare prefix is a reference to the empty name,
+/// which no asset has, so it fails at "unknown-reference": a broken src or href is never let through.
+fn references(text: &str) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(ASSET_PREFIX) {
+        let start = from + at + ASSET_PREFIX.len();
+        let end = text[start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+            .map_or(text.len(), |len| start + len);
+        found.push((start, end));
+        from = end;
+    }
+    found
+}
+
+/// `text` with each referenced name replaced by `to(name)`; a name `to` gives `None` stays as written.
+fn map_references(text: &str, to: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (start, end) in references(text) {
+        out.push_str(&text[last..start]);
+        match to(&text[start..end]) {
+            Some(name) => out.push_str(&name),
+            None => out.push_str(&text[start..end]),
+        }
+        last = end;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Refuses unless the document holds exactly one element with these tags, and it is empty (zero bytes between).
+fn empty_element(
+    document: &str,
+    (open, close): (&str, &str),
+    kinds: (&'static str, &'static str),
+) -> Result<(), BuildError> {
+    let count = document.matches(open).count();
+    let start = document.find(open).map(|at| at + open.len());
+    let Some(start) = start.filter(|_| count == 1) else {
+        return Err(BuildError::new(kinds.0, format!("{count} elements {open}")));
+    };
+    match document[start..].find(close) {
+        Some(0) => Ok(()),
+        Some(_) => Err(BuildError::new(kinds.1, format!("{open} is not empty"))),
+        None => Err(BuildError::new(kinds.0, format!("{open} is never closed"))),
+    }
+}
+
+/// `document` with `content` put into its (empty) element opened by `open`.
+fn fill(document: &str, open: &str, content: &str) -> String {
+    let at = document
+        .find(open)
+        .map_or(document.len(), |at| at + open.len());
+    format!("{}{content}{}", &document[..at], &document[at..])
+}
+
+/// Whether a module's HEADER imports `register` from the shell (delta D1): the header is the leading run of
+/// blank lines, `//` lines, `/* */` comments and import statements, ending at the first other line, so text in a
+/// string, template literal or code is never read. `register as r` counts; `el as register` does not.
+fn imports_register(text: &str) -> bool {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with("/*") {
+            let mut rest = line;
+            while !rest.contains("*/") {
+                match lines.next() {
+                    Some(next) => rest = next,
+                    None => return false,
+                }
+            }
+            continue;
+        }
+        if !line.starts_with("import") {
+            return false;
+        }
+        let mut statement = line.to_owned();
+        if line.starts_with("import {") {
+            while !statement.contains('}') {
+                match lines.next() {
+                    Some(next) => statement.push_str(next),
+                    None => return false,
+                }
+            }
+            if register_from_shell(&statement) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether one `import { ... } from '<spec>'` statement names `register` (before any `as`) from the shell.
+fn register_from_shell(statement: &str) -> bool {
+    let (Some(open), Some(close)) = (statement.find('{'), statement.find('}')) else {
+        return false;
+    };
+    let named = statement[open + 1..close]
+        .split(',')
+        .any(|name| name.split_whitespace().next() == Some("register"));
+    let spec = statement[close + 1..]
+        .trim()
+        .strip_prefix("from")
+        .map(|rest| {
+            rest.trim()
+                .trim_end_matches(';')
+                .trim_matches(|c| c == '\'' || c == '"')
+        });
+    named && spec == Some("/ui/assets/shell.js")
+}
+
+/// A served name: the plain name's stem, the first 12 hex digits of the SHA-256 of `bytes`, its extension.
+fn served_name(plain: &str, bytes: &[u8]) -> String {
+    let hex = crate::hashing::sha256_hex(bytes);
+    match plain.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}.{}.{ext}", &hex[..12]),
+        None => format!("{plain}.{}", &hex[..12]),
+    }
+}
+
+/// Whether an asset's text is scanned for references (and rewritten): css and js, as the rehash script does.
+fn is_text(name: &str) -> bool {
+    matches!(name.rsplit_once('.'), Some((_, "css" | "js")))
+}
+
+/// Puts `name` into `order` after everything it names (depth first); a name met again on `stack` is a cycle,
+/// refused with its chain.
+fn visit<'a>(
+    name: &'a str,
+    deps: &'a std::collections::BTreeMap<&'a str, Vec<String>>,
+    order: &mut Vec<&'a str>,
+    stack: &mut Vec<&'a str>,
+) -> Result<(), BuildError> {
+    if order.contains(&name) {
+        return Ok(());
+    }
+    if let Some(at) = stack.iter().position(|n| *n == name) {
+        let mut chain = stack[at..].to_vec();
+        chain.push(name);
+        return Err(BuildError::new("cycle", chain.join(" -> ")));
+    }
+    stack.push(name);
+    for dep in &deps[name] {
+        let Some((&dep, _)) = deps.get_key_value(dep.as_str()) else {
+            return Err(BuildError::new(
+                "unknown-reference",
+                format!("{name} -> {dep}"),
+            ));
+        };
+        visit(dep, deps, order, stack)?;
+    }
+    stack.pop();
+    order.push(name);
+    Ok(())
+}
+
+/// Builds the served set from source-form assets (design item 3-5, delta D1 and D8). Each source is (file name,
+/// path under shell/, bytes); the path only names a name collision. Checks run in a fixed order, so Rust and the
+/// node module (ui-tests/asset-names.mjs) fail a tree with the same kind: name-collision, frame-elements /
+/// frame-not-empty, screens-elements / screens-not-empty, unknown-reference, cycle, screen-without-css.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass in the check order node mirrors step for step"
+)]
+fn build_set(
+    sources: &[(&str, &str, &[u8])],
+    document: &str,
+    frame_css: &str,
+) -> Result<ServedSet, BuildError> {
+    use std::collections::BTreeMap;
+    let mut paths: BTreeMap<&str, &str> = BTreeMap::new();
+    for (name, path, _) in sources {
+        if let Some(first) = paths.insert(*name, *path) {
+            return Err(BuildError::new(
+                "name-collision",
+                format!("{name}: {first} and {path}"),
+            ));
+        }
+    }
+    empty_element(document, FRAME_TAGS, ("frame-elements", "frame-not-empty"))?;
+    empty_element(
+        document,
+        SCREENS_TAGS,
+        ("screens-elements", "screens-not-empty"),
+    )?;
+
+    // Each text asset's referenced names; any name outside the tree fails.
+    let bytes: BTreeMap<&str, &[u8]> = sources.iter().map(|(n, _, b)| (*n, *b)).collect();
+    let text_of = |name: &str| {
+        is_text(name)
+            .then(|| std::str::from_utf8(bytes[name]).ok())
+            .flatten()
+    };
+    let names_in = |text: &str| -> Vec<String> {
+        references(text)
+            .into_iter()
+            .map(|(start, end)| text[start..end].to_owned())
+            .collect()
+    };
+    let mut deps: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for &name in bytes.keys() {
+        deps.insert(name, text_of(name).map(names_in).unwrap_or_default());
+    }
+    let owners = deps
+        .iter()
+        .map(|(owner, names)| ((*owner).to_owned(), names.clone()))
+        .chain([
+            ("index.html".to_owned(), names_in(document)),
+            ("frame.css".to_owned(), names_in(frame_css)),
+        ]);
+    for (owner, names) in owners {
+        if let Some(name) = names.iter().find(|n| !bytes.contains_key(n.as_str())) {
+            return Err(BuildError::new(
+                "unknown-reference",
+                format!("{owner}: /ui/assets/{name} names no asset"),
+            ));
+        }
+    }
+
+    // Dependency order (each asset after everything it names), refusing a cycle with its chain.
+    let mut order: Vec<&str> = Vec::new();
+    let mut stack: Vec<&str> = Vec::new();
+    for &name in deps.keys() {
+        visit(name, &deps, &mut order, &mut stack)?;
+    }
+
+    // Served names in that order, over the rewritten bytes.
+    let mut served: BTreeMap<&str, String> = BTreeMap::new();
+    let mut assets = Vec::new();
+    for name in order {
+        let out = match text_of(name) {
+            Some(text) => map_references(text, |n| served.get(n).cloned()).into_bytes(),
+            None => bytes[name].to_vec(),
+        };
+        let served_as = served_name(name, &out);
+        served.insert(name, served_as.clone());
+        assets.push(ServedAsset {
+            plain: name.to_owned(),
+            served: served_as,
+            bytes: out,
+        });
+    }
+    assets.sort_by(|a, b| a.plain.cmp(&b.plain));
+    let rewrite = |text: &str| map_references(text, |n| served.get(n).cloned());
+
+    // The screens (D1): a .js whose header imports register from the shell, with a .css of its stem.
+    let mut screens = Vec::new();
+    for &name in bytes.keys() {
+        let Some(stem) = name.strip_suffix(".js") else {
+            continue;
+        };
+        if !text_of(name).is_some_and(imports_register) {
+            continue;
+        }
+        let Some(css) = served.get(format!("{stem}.css").as_str()) else {
+            return Err(BuildError::new(
+                "screen-without-css",
+                format!("{stem}: {name} imports register but {stem}.css is missing"),
+            ));
+        };
+        screens.push((stem.to_owned(), served[name].clone(), css.clone()));
+    }
+    screens.sort();
+
+    // The screens element holds the derived manifest, sorted by stem (D1's rule).
+    let entries: Vec<String> = screens
+        .iter()
+        .map(|(stem, js, css)| {
+            format!(r#""{stem}": {{"js": "{ASSET_PREFIX}{js}", "css": "{ASSET_PREFIX}{css}"}}"#)
+        })
+        .collect();
+    let content = format!("{{{}}}", entries.join(", "));
+    let built = fill(&rewrite(document), FRAME_TAGS.0, &rewrite(frame_css));
+    let built = fill(&built, SCREENS_TAGS.0, &content);
+    Ok(ServedSet {
+        assets,
+        document: built,
+        manifest: screens,
+    })
+}
+
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "shell_build_tests.rs"]
+mod build_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

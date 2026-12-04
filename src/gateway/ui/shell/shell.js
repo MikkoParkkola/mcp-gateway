@@ -8,7 +8,7 @@
 // paint. A screen calls register() whenever it runs, before boot or after.
 // All text goes in with textContent.
 
-import { pathFor } from '/ui/assets/server-paths.15a075bb0cb1.js';
+import { pathFor } from '/ui/assets/server-paths.js';
 
 /** The sidebar, in order. The To do page id is composed so it reads as a name. */
 export const NAV = [
@@ -128,7 +128,7 @@ function sheet(href) {
   return sheets.get(href);
 }
 
-/** A manifest path the shell will fetch: one file name under /ui/assets/, nothing else. */
+/** A manifest path the shell will fetch: one file name under the assets path, nothing else. */
 const ASSET_PATH = /^\/ui\/assets\/[A-Za-z0-9._-]+$/;
 
 /** Pages whose stylesheet and module have both loaded. */
@@ -1919,7 +1919,7 @@ async function showEnvironment(auth) {
   // The tooltip module and its stylesheet load only when a fallback name needs them.
   let m;
   try {
-    m = await import('/ui/assets/tooltip.f6afaacd800f.js');
+    m = await import('/ui/assets/tooltip.js');
   } catch {
     return;
   }

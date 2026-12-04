@@ -20,6 +20,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '../tests/base.mjs';
 import { BUILT, PAGES, shellReady, withFixturePages } from '../tests/shell.mjs';
+import { served } from '../tests/copy-check.mjs';
 import { LOADS, RESULTS, applyProfile, fulfillApi, loadContextOptions, readRows, spread, writeRow } from './profile.mjs';
 
 const DIR = `${RESULTS}perf/interaction/`;
@@ -506,8 +507,8 @@ for (const profile of ['phone', 'desktop']) {
 
   test(`I9 overview ${profile}: the route target's module held until 300 ms after the click ends the switch after the release, over 200 ms`, async ({ browser }) => {
     const target = nextBuilt('overview');
-    const name = readdirSync(SHELL_DIR).find((f) => new RegExp(`^${target}\\.[0-9a-f]{12}\\.js$`).test(f));
-    expect(name, `${target}'s module in ${SHELL_DIR}`).toBeTruthy();
+    const name = served(new RegExp(`^${target}\\.[0-9a-f]{12}\\.js$`)).name;
+    expect(name, `${target}'s served module`).toBeTruthy();
     const held = gate();
     // Held from the start of the load, so the shell's idle preload cannot spend it before the click.
     const prepare = (page) => page.route(`**/ui/assets/${name}`, async (route) => { await held.shut; await route.continue(); });
