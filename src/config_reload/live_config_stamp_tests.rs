@@ -45,7 +45,7 @@ fn record(pin: &Generation, live: &LiveConfig) -> Decision {
     Noted::default().decision(
         Decided::Fresh,
         Refused::No,
-        (Some(pin), Some(live)),
+        (Some(pin.stamp()), Some(live)),
         crate::security::audit::CredentialKind::None,
     )
 }

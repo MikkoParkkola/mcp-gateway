@@ -647,3 +647,8 @@ impl<'a> Refused<'a> {
 #[cfg(test)]
 #[path = "meta_refusal_audit_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "revision_pin_tests.rs"]
+mod revision_pin_tests;
