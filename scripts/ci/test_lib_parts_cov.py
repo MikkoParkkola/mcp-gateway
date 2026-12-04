@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,11 +23,26 @@ echo "part=${MCP_GATEWAY_TEST_PART:-unset} argv=$*" >> "$FAKE_LOG"
 while IFS= read -r executable; do
   # Cleanup may have removed a previous part's directory before the runner starts.
   if [ -f "$executable" ]; then
-    touch "$executable"
+    # A plain touch can share the start marker's clock tick (equal mtimes are not -newer), so a lib run stamps
+    # one second after the marker's own mtime. Runs without a marker (int parts) keep the plain touch.
+    marker=
+    for found in target/llvm-cov-target/debug/deps/.coverage-start.*; do
+      [ -f "$found" ] && marker="$found"
+    done
+    if [ -n "$marker" ]; then
+      "$FAKE_REAL_PYTHON" -c "$FAKE_STAMP" "$marker" "$executable"
+    else
+      touch "$executable"
+    fi
   fi
 done < "$FAKE_FRESH"
 exit "${FAKE_RC:-0}"
 """
+
+# argv: MARKER EXECUTABLE. Sets the executable's times to one second after the marker's mtime.
+STAMP = ("import os, sys\n"
+         "t = os.stat(sys.argv[1]).st_mtime_ns + 10**9\n"
+         "os.utime(sys.argv[2], ns=(t, t))\n")
 
 FAKE_GATE = """#!/bin/sh
 echo "gate argv=$*" >> "$FAKE_LOG"
@@ -81,7 +97,8 @@ class Coverage(unittest.TestCase):
         before = self.snapshot(deps)
         env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
                "FAKE_LOG": str(root / "log"), "FAKE_RC": str(runner_rc),
-               "FAKE_GATE_RC": str(gate_rc), "FAKE_FRESH": str(fresh)}
+               "FAKE_GATE_RC": str(gate_rc), "FAKE_FRESH": str(fresh), "FAKE_REAL_PYTHON": sys.executable,
+               "FAKE_STAMP": STAMP}
         env.pop("MCP_GATEWAY_TEST_PART", None)
         if inherited is not None:
             env["MCP_GATEWAY_TEST_PART"] = inherited
