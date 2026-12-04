@@ -487,7 +487,8 @@ fn left_out_values_are_named_escaped_on_stderr() {
 }
 
 /// C4c: a tool name from a backend that `completion_safe` refuses reaches no shell's script, whichever generator
-/// writes it; `left_out` names it once (it is a value of both `tool invoke` and `tool inspect`), and a good name stays.
+/// writes it; `left_out` names it once (it is a value of both `tool invoke` and `tool inspect`), and a good name stays
+/// in every shell that completes values (all but elvish).
 #[test]
 fn a_hostile_tool_name_reaches_no_script() {
     let hostile = "a'b $(touch canary)";
@@ -505,7 +506,10 @@ fn a_hostile_tool_name_reaches_no_script() {
             "{shell:?} carries the hostile name"
         );
         assert_eq!(generated.left_out, [hostile.to_owned()], "{shell:?}");
-        assert!(generated.script.contains("good_cap"), "{shell:?}");
+        // clap_complete's elvish script completes no values, so it carries no tool name at all.
+        if shell != CompletionShell::Elvish {
+            assert!(generated.script.contains("good_cap"), "{shell:?}");
+        }
     }
 }
 

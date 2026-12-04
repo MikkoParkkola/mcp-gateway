@@ -49,7 +49,7 @@ fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// C0: bash, zsh and elvish are `clap_complete`'s own output for the completion copy, byte for byte.
+/// C0: bash, zsh and elvish are `clap_complete`'s own output for the copy without hidden args, byte for byte.
 #[test]
 fn bash_and_zsh_are_clap_completes_own() {
     for (shell, clap_shell) in [
@@ -57,7 +57,7 @@ fn bash_and_zsh_are_clap_completes_own() {
         (CompletionShell::Zsh, clap_complete::Shell::Zsh),
         (CompletionShell::Elvish, clap_complete::Shell::Elvish),
     ] {
-        let mut tree = completion_tree(&tools());
+        let mut tree = super::without_hidden_args(&completion_tree(&tools()));
         let mut want = Vec::new();
         clap_complete::generate(clap_shell, &mut tree, "mcp-gateway", &mut want);
         assert!(!want.is_empty(), "{shell:?}");

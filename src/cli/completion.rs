@@ -178,11 +178,34 @@ pub fn generate(shell: CompletionShell, tree: Command) -> Generated {
         }
     };
     let mut script = Vec::new();
+    let mut tree = without_hidden_args(&tree);
     clap_complete::generate(clap_shell, &mut tree, "mcp-gateway", &mut script);
     Generated {
         script: String::from_utf8(script).expect("clap emits UTF-8"),
         left_out,
     }
+}
+
+/// `source` rebuilt without its hidden arguments, at every depth. `clap_complete` offers a hidden argument in bash,
+/// so the skip-only flags the fish and PowerShell walkers need are dropped before bash, zsh and elvish see the tree.
+fn without_hidden_args(source: &Command) -> Command {
+    let mut command = Command::new(completion_name(source.get_name()));
+    if let Some(about) = source.get_about() {
+        command = command.about(about.clone());
+    }
+    if let Some(about) = source.get_long_about() {
+        command = command.long_about(about.clone());
+    }
+    if let Some(version) = source.get_version() {
+        command = command.version(completion_name(version));
+    }
+    for arg in source.get_arguments().filter(|arg| !arg.is_hide_set()) {
+        command = command.arg(arg.clone());
+    }
+    for sub in source.get_subcommands() {
+        command = command.subcommand(without_hidden_args(sub));
+    }
+    command
 }
 
 /// `command` with every refused possible value removed, at every depth; hidden values are judged the same way.

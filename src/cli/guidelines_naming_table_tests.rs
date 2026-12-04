@@ -69,7 +69,7 @@ const RULED: &[Ruled] = &[
     },
     Ruled {
         long: "--force",
-        meaning: "Overwrite what is already there",
+        meaning: "Overwrite what is already there; a full rewrite loses comments and layout",
         signature: sig_force,
     },
     Ruled {
@@ -129,6 +129,12 @@ const RULED: &[Ruled] = &[
     },
 ];
 const EXCEPTIONS: &[Exception] = &[
+    Exception {
+        long: "--force",
+        leaf: "import apply",
+        meaning: "Overwrite what is already there",
+        ticket: "ruled 2026-12-04: replaces draft files, never rewrites the config, so no layout warning",
+    },
     Exception {
         long: "--yes",
         leaf: "remove",
