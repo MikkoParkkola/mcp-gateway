@@ -324,6 +324,7 @@ fn proven_uri(uri: &str) -> crate::mtls::CertIdentity {
 /// then asserts neither fail-closed counter moved. Every caller here resolves,
 /// so a bypassed cache or a skipped guard would pass the call counts for the
 /// wrong reason.
+#[cfg(feature = "metrics")]
 fn resolved(case: impl std::future::Future<Output = ()>) {
     let recorder = crate::metrics::builder().build_recorder();
     let handle = recorder.handle();
@@ -349,6 +350,17 @@ fn resolved(case: impl std::future::Future<Output = ()>) {
             "a resolvable caller was left unresolved ({name}):\n{rendered}"
         );
     }
+}
+
+/// [`resolved`] in a build without the metrics recorder: the call counts
+/// alone, the fail-closed check needs the `metrics` feature.
+#[cfg(not(feature = "metrics"))]
+fn resolved(case: impl std::future::Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(Box::pin(case));
 }
 
 /// Two callers proving certificates with different URI SANs send one
