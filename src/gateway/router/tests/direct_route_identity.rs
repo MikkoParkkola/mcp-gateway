@@ -263,11 +263,13 @@ async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
 
 /// A modern (2026-07-28) direct-route `tools/call` of `alpha/read`, request
 /// `id`, idempotency key `shared`, from a caller whose certificate the TLS
-/// layer proved. Asserts a served JSON-RPC result; returns the body.
+/// layer proved, optionally also naming `subject` in the identity header.
+/// Asserts a served JSON-RPC result; returns the body.
 async fn keyed_direct_call(
     fx: &crate::gateway::router::direct_guards_fixture::Fx,
     id: u32,
     cert: crate::mtls::CertIdentity,
+    subject: Option<&str>,
 ) -> Value {
     use crate::protocol::mrtr::IDEMPOTENCY_KEY_META;
     let frame = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
@@ -279,13 +281,17 @@ async fn keyed_direct_call(
             IDEMPOTENCY_KEY_META: "shared",
         },
     }});
-    let mut request = axum::http::Request::builder()
+    let mut builder = axum::http::Request::builder()
         .method("POST")
         .uri("/mcp/alpha")
         .header("content-type", "application/json")
         .header("mcp-protocol-version", "2026-07-28")
         .header("mcp-method", "tools/call")
-        .header("mcp-name", "read")
+        .header("mcp-name", "read");
+    if let Some(subject) = subject {
+        builder = builder.header("x-gateway-identity-subject", subject);
+    }
+    let mut request = builder
         .body(axum::body::Body::from(frame.to_string()))
         .unwrap();
     request.extensions_mut().insert(cert);
@@ -428,8 +434,8 @@ fn direct_route_idempotency_separates_mtls_callers() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
     resolved(async {
         let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
-        keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice")).await;
-        let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/bob")).await;
+        keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice"), None).await;
+        let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/bob"), None).await;
         assert_eq!(
             fx.calls.load(std::sync::atomic::Ordering::SeqCst),
             2,
@@ -446,12 +452,37 @@ fn direct_route_same_mtls_caller_still_deduplicates() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
     resolved(async {
         let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
-        let first = keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice")).await;
-        let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/alice")).await;
+        let first =
+            keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice"), None).await;
+        let second =
+            keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/alice"), None).await;
         assert_eq!(
             fx.calls.load(std::sync::atomic::Ordering::SeqCst),
             1,
             "the keyed repeat ran twice: {second}"
+        );
+        assert_eq!(
+            second["result"], first["result"],
+            "the repeat is the first delivery's result"
+        );
+    });
+}
+
+/// Header trust is off by default: the identity header is ignored, so two
+/// requests carrying one certificate (one URI SAN) are one caller and pool,
+/// even though they name different subjects in the header.
+#[test]
+fn direct_route_ignores_identity_headers_for_a_certificate_when_trust_is_off() {
+    use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
+    resolved(async {
+        let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
+        let cert = || proven_uri("spiffe://example.test/one");
+        let first = keyed_direct_call(&fx, 1, cert(), Some("alice")).await;
+        let second = keyed_direct_call(&fx, 2, cert(), Some("bob")).await;
+        assert_eq!(
+            fx.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "untrusted headers split one certificate caller: {second}"
         );
         assert_eq!(
             second["result"], first["result"],
