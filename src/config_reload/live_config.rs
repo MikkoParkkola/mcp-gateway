@@ -35,29 +35,8 @@ struct Published {
     recorded_revision: Option<String>,
 }
 
-impl Published {
-    /// The published revision snapshot, from the generation's stamp.
-    fn applied(&self) -> Option<&Applied> {
-        self.generation.stamp().published.as_deref()
-    }
-
-    /// Put `stamp` in place without a publish: a generation sharing every
-    /// part of the current one by reference, with `stamp`. The current
-    /// generation stays when `stamp` names the same state.
-    fn restamp(&mut self, stamp: Stamp) {
-        if !self.generation.stamp().same_as(&stamp) {
-            self.generation = Arc::new(self.generation.restamped(stamp));
-        }
-    }
-
-    /// A stamp with `published` and the current running revision.
-    fn stamp_with(&self, published: Option<Arc<Applied>>) -> Stamp {
-        Stamp {
-            published,
-            running: self.generation.stamp().running.clone(),
-        }
-    }
-}
+#[path = "live_config_stamp.rs"]
+mod stamp;
 
 /// `applied`'s revision, for [`super::history::recorded_after`].
 fn revision_of(applied: Option<&Applied>) -> Option<&str> {
@@ -79,23 +58,10 @@ impl Applied {
     pub(crate) fn capability_part(&self) -> &CapabilityPart<PartDigest> {
         &self.inputs.capabilities
     }
-
-    /// Whether `self` and `other` name the same revision state: inputs
-    /// (capability sequence included), revision and pending fields.
-    pub(crate) fn same_as(&self, other: &Self) -> bool {
-        self.inputs == other.inputs
-            && self.revision == other.revision
-            && self.pending_restart == other.pending_restart
-    }
 }
 
-/// The published revision and the running revision, taken in one read: a
-/// generation's stamp.
-///
-/// `published` is the applied snapshot a record reads. `running` is the
-/// startup revision, or after the first capability publish the startup inputs
-/// with that part. One read, so a record never pairs one moment's published
-/// revision with another moment's running revision.
+/// The published and the running revision from one read: a generation's
+/// stamp, so a record never pairs two moments' revisions.
 pub(crate) type AppliedNow = Stamp;
 
 /// Live, atomically-swappable config snapshot shared across the gateway.
@@ -135,16 +101,14 @@ pub struct LiveConfig {
     /// G5: how many generations this holder has published.
     #[cfg(test)]
     publishes: std::sync::atomic::AtomicU64,
-    /// Test count of publish-observer calls and credentials signals, each
-    /// taken beside the call it counts.
+    /// Test counts of publish-observer calls and credentials signals.
     #[cfg(test)]
     signals: [std::sync::atomic::AtomicU64; 2],
     /// Test seam: runs inside [`Self::run_record`], after the published
     /// bytes are captured and before they are handed to the history hook.
     #[cfg(test)]
     record_pause: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// Test seam: runs as a decision record is built, before it reads any
-    /// revision, so a row can publish between a request's gate and its record.
+    /// Test seam: runs as a decision record is built, before any revision read.
     #[cfg(test)]
     decision_pause: parking_lot::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -270,21 +234,6 @@ impl LiveConfig {
     #[cfg(test)]
     pub(crate) fn record_pause(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
         self.record_pause.clone()
-    }
-
-    /// Install the pause a decision record runs before it reads a revision.
-    #[cfg(test)]
-    pub(crate) fn set_decision_pause(&self, pause: Arc<dyn Fn() + Send + Sync>) {
-        *self.decision_pause.lock() = Some(pause);
-    }
-
-    /// Run the decision pause, if one is installed.
-    #[cfg(test)]
-    pub(crate) fn decision_pause(&self) {
-        let pause = self.decision_pause.lock().clone();
-        if let Some(pause) = pause {
-            pause();
-        }
     }
 
     /// The history hook, for the record task.
@@ -659,7 +608,6 @@ impl LiveConfig {
             }
             inner.capability_running_set = true;
         }
-        // A part-only change: re-stamped, not published.
         inner.restamp(Stamp {
             published: self.applied(inputs, pending),
             running,
@@ -699,7 +647,6 @@ impl LiveConfig {
         let pending = replaced.pending_restart.clone();
         change(&key, &mut inputs);
         let published = self.applied(inputs, pending)?;
-        // A part-only change: re-stamped, not published.
         let stamp = inner.stamp_with(Some(Arc::clone(&published)));
         inner.restamp(stamp);
         Some((replaced, published))
@@ -822,15 +769,6 @@ impl LiveConfig {
         self.publishes.load(Ordering::SeqCst)
     }
 
-    /// Publish-observer calls and credentials signals since construction.
-    #[cfg(test)]
-    pub(crate) fn signals(&self) -> (u64, u64) {
-        (
-            self.signals[0].load(Ordering::SeqCst),
-            self.signals[1].load(Ordering::SeqCst),
-        )
-    }
-
     /// Publish the current config with `edit` applied, as a reload of an
     /// edited file would.
     #[cfg(test)]
@@ -860,8 +798,3 @@ impl LiveConfig {
 #[cfg(test)]
 #[path = "live_config_capability_tests.rs"]
 mod capability_tests;
-
-#[cfg(tp3)]
-#[cfg(test)]
-#[path = "live_config_stamp_tests.rs"]
-mod stamp_tests;

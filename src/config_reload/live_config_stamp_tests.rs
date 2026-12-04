@@ -7,9 +7,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::LiveConfig;
 use crate::config::Config;
 use crate::config_reload::Generation;
+use crate::config_reload::LiveConfig;
 use crate::config_reload::history::Source;
 use crate::config_reload::revision::{CapabilityPart, PartDigest, RawInputs};
 use crate::security::decision_record::{Decided, Decision, Noted, Refused};
