@@ -173,6 +173,9 @@ enum Want {
     Screens(&'static [&'static str]),
     /// The build succeeds, and the built document holds this text (the prefix case).
     DocumentHolds(String),
+    /// The build succeeds, and this asset's served bytes hold the first text and not the second (the prefix case
+    /// between assets: a naive text replace of the shorter name would leave the second).
+    AssetHolds(&'static str, String, String),
 }
 
 /// One small tree: T4 checks what it must give, T3 that node gives the same outcome. One list, so the two
@@ -274,6 +277,27 @@ fn small_trees() -> Vec<Tree> {
         format!("{DOC}<link href=\"/ui/assets/a.json\">"),
         Want::DocumentHolds(format!("/ui/assets/{served}\"")),
     ));
+    // The same prefix case between assets: z.js names both a.js and a.json, so dependency order serves both before
+    // z.js. Its served bytes must name a.json's served name; a naive text replace of "/ui/assets/a.js" would turn
+    // "/ui/assets/a.json" into a.<hash of a.js>.json, a name that is not served.
+    let short = "export const a = 1;\n";
+    let naive = format!(
+        "a.{}.json",
+        &crate::hashing::sha256_hex(short.as_bytes())[..12]
+    );
+    trees.push(tree(
+        "an asset naming a shorter name and a longer one it prefixes",
+        vec![
+            ("a.js", short),
+            ("a.json", json),
+            (
+                "z.js",
+                "import '/ui/assets/a.js';\nexport const data = '/ui/assets/a.json';\n",
+            ),
+        ],
+        DOC.to_owned(),
+        Want::AssetHolds("z.js", format!("/ui/assets/{served}'"), naive),
+    ));
     let recognition: [(&str, &'static str, bool); 10] = [
         (
             "register as r",
@@ -371,6 +395,17 @@ fn t4_each_small_tree_builds_or_fails_as_it_must() {
                     tree.what,
                     set.document
                 );
+            }
+            Want::AssetHolds(plain, holds, lacks) => {
+                let set = result.unwrap_or_else(|err| panic!("{}: {err:?}", tree.what));
+                let asset = set
+                    .assets
+                    .iter()
+                    .find(|a| a.plain == *plain)
+                    .unwrap_or_else(|| panic!("{}: {plain} is served", tree.what));
+                let text = String::from_utf8_lossy(&asset.bytes);
+                assert!(text.contains(holds.as_str()), "{}: {text}", tree.what);
+                assert!(!text.contains(lacks.as_str()), "{}: {text}", tree.what);
             }
         }
     }
