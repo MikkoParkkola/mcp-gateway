@@ -331,108 +331,17 @@ fn proven_uri(uri: &str) -> crate::mtls::CertIdentity {
         .expect("names someone")
 }
 
-/// The two counters a caller that resolves to no principal moves: a bypassed
-/// response cache and a skipped idempotency guard.
-const FAIL_CLOSED_COUNTERS: [&str; 2] = [
-    "mcp_cache_bypass_total",
-    "mcp_idempotency_guard_skipped_total",
-];
-
-/// One running total shared by every fail-closed counter handle.
-#[derive(Clone, Default)]
-struct FailClosedTotal(Arc<std::sync::atomic::AtomicU64>);
-
-impl telemetry_metrics::CounterFn for FailClosedTotal {
-    fn increment(&self, value: u64) {
-        self.0.fetch_add(value, std::sync::atomic::Ordering::SeqCst);
-    }
-    fn absolute(&self, value: u64) {
-        self.0.fetch_max(value, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-/// A recorder that feeds [`FAIL_CLOSED_COUNTERS`] into one total and drops
-/// every other metric. It needs no `metrics` feature: the counters are emitted
-/// through the facade in every build.
-struct FailClosedRecorder(FailClosedTotal);
-
-impl telemetry_metrics::Recorder for FailClosedRecorder {
-    fn describe_counter(
-        &self,
-        _: telemetry_metrics::KeyName,
-        _: Option<telemetry_metrics::Unit>,
-        _: telemetry_metrics::SharedString,
-    ) {
-    }
-    fn describe_gauge(
-        &self,
-        _: telemetry_metrics::KeyName,
-        _: Option<telemetry_metrics::Unit>,
-        _: telemetry_metrics::SharedString,
-    ) {
-    }
-    fn describe_histogram(
-        &self,
-        _: telemetry_metrics::KeyName,
-        _: Option<telemetry_metrics::Unit>,
-        _: telemetry_metrics::SharedString,
-    ) {
-    }
-    fn register_counter(
-        &self,
-        key: &telemetry_metrics::Key,
-        _: &telemetry_metrics::Metadata<'_>,
-    ) -> telemetry_metrics::Counter {
-        if FAIL_CLOSED_COUNTERS.contains(&key.name()) {
-            telemetry_metrics::Counter::from_arc(Arc::new(self.0.clone()))
-        } else {
-            telemetry_metrics::Counter::noop()
-        }
-    }
-    fn register_gauge(
-        &self,
-        _: &telemetry_metrics::Key,
-        _: &telemetry_metrics::Metadata<'_>,
-    ) -> telemetry_metrics::Gauge {
-        telemetry_metrics::Gauge::noop()
-    }
-    fn register_histogram(
-        &self,
-        _: &telemetry_metrics::Key,
-        _: &telemetry_metrics::Metadata<'_>,
-    ) -> telemetry_metrics::Histogram {
-        telemetry_metrics::Histogram::noop()
-    }
-}
-
-/// Runs `case` on its own runtime under [`FailClosedRecorder`], then asserts
-/// neither fail-closed counter moved. Every caller here resolves, so a
-/// bypassed cache or a skipped guard would pass the call counts for the wrong
-/// reason.
-fn resolved(case: impl std::future::Future<Output = ()>) {
-    let total = FailClosedTotal::default();
-    let recorder = FailClosedRecorder(total.clone());
-    telemetry_metrics::with_local_recorder(&recorder, || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(Box::pin(case));
-    });
-    assert_eq!(
-        total.0.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "a resolvable caller was left unresolved (cache bypassed or guard skipped)"
-    );
-}
+#[path = "../../../test_support/fail_closed.rs"]
+mod fail_closed;
+use fail_closed::resolved;
 
 /// Two callers proving certificates with different URI SANs send one
 /// idempotency key on the modern direct route, auth off: each reaches the
 /// backend, neither is handed the other's stored result.
-#[test]
-fn direct_route_idempotency_separates_mtls_callers() {
+#[tokio::test]
+async fn direct_route_idempotency_separates_mtls_callers() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    resolved(async {
+    resolved(Box::pin(async {
         let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
         keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice"), None).await;
         let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/bob"), None).await;
@@ -441,16 +350,17 @@ fn direct_route_idempotency_separates_mtls_callers() {
             2,
             "two certificates shared one idempotency entry: {second}"
         );
-    });
+    }))
+    .await;
 }
 
 /// Control for the row above: two certificates naming the same URI SAN send
 /// the key twice, under different request ids, and the repeat is the stored
 /// result, so the separation there is not the guard skipped for everyone.
-#[test]
-fn direct_route_same_mtls_caller_still_deduplicates() {
+#[tokio::test]
+async fn direct_route_same_mtls_caller_still_deduplicates() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    resolved(async {
+    resolved(Box::pin(async {
         let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
         let first =
             keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice"), None).await;
@@ -465,16 +375,17 @@ fn direct_route_same_mtls_caller_still_deduplicates() {
             second["result"], first["result"],
             "the repeat is the first delivery's result"
         );
-    });
+    }))
+    .await;
 }
 
 /// Header trust is off by default: the identity header is ignored, so two
 /// requests carrying one certificate (one URI SAN) are one caller and pool,
 /// even though they name different subjects in the header.
-#[test]
-fn direct_route_ignores_identity_headers_for_a_certificate_when_trust_is_off() {
+#[tokio::test]
+async fn direct_route_ignores_identity_headers_for_a_certificate_when_trust_is_off() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    resolved(async {
+    resolved(Box::pin(async {
         let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
         let cert = || proven_uri("spiffe://example.test/one");
         let first = keyed_direct_call(&fx, 1, cert(), Some("alice")).await;
@@ -488,5 +399,6 @@ fn direct_route_ignores_identity_headers_for_a_certificate_when_trust_is_off() {
             second["result"], first["result"],
             "the repeat is the first delivery's result"
         );
-    });
+    }))
+    .await;
 }
