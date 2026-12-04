@@ -693,24 +693,19 @@ pub(crate) fn write_discovered_to_config(
     config_path: Option<&Path>,
     mode: crate::commands::config_write::CommentLoss,
 ) -> crate::Result<(std::path::PathBuf, usize, usize)> {
-    use crate::cli_support::{Outcome, adopt_literals, describe_skipped};
+    use crate::cli_support::{Outcome, describe_skipped, plan_adopt_literals};
 
     let path = config_path.map_or_else(
         || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
         std::path::Path::to_path_buf,
     );
 
-    let mut adoption = None;
-    let saved = commands::config_write::write(&path, mode, |config| {
-        adoption = Some(adopt_literals(&path, config, servers)?);
-        Ok(())
-    });
-    let Some(mut adoption) = adoption else {
-        return Err(crate::Error::Config(saved.err().unwrap_or_default()));
-    };
-    let outcomes = std::mem::take(&mut adoption.outcomes);
-    adoption.settle(&saved);
-    saved.map_err(crate::Error::Config)?;
+    // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
+    let outcomes = commands::config_write::write(&path, mode, |config| {
+        plan_adopt_literals(config, servers)
+    })
+    .map_err(crate::Error::Config)?
+    .outcomes;
     for skipped in outcomes
         .iter()
         .filter(|o| matches!(o, Outcome::Skipped { .. }))

@@ -52,10 +52,11 @@ pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
 ///
 /// Deprecated: it replaces the file from the caller's snapshot with no
 /// concurrency check, so a change another writer made after the snapshot
-/// was taken is lost. Use [`edit_config`]. Removal is planned for 5.0.
+/// was taken is lost. Use [`plan_config`], then [`ConfigPlan::apply`].
+/// Removal is planned for 5.0.
 #[deprecated(
     since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use edit_config"
+    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use plan_config, then ConfigPlan::apply"
 )]
 pub fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     let locked = lock_for_cli(path)?;

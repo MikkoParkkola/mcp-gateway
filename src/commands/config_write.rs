@@ -8,7 +8,8 @@ use std::path::Path;
 
 use mcp_gateway::config::Config;
 pub use mcp_gateway::config_persistence::CommentLoss;
-use mcp_gateway::config_persistence::{edit_config, edit_config_text};
+use mcp_gateway::cli_support::SecretPlan;
+use mcp_gateway::config_persistence::{Applied, edit_config_text, plan_config};
 
 use super::backend_url_keys::{UrlRewrite, rewrite_url_aliases};
 
@@ -22,19 +23,21 @@ pub fn comment_loss(force: bool) -> CommentLoss {
     }
 }
 
-/// Load `path`, apply `edit`, and write the result; the error is a message
-/// ready to print. The load, `edit` and the write share one hold of the
-/// config lock, so another writer's change is never overwritten.
+/// Plan `edit` on `path`, then apply the plan; the error is a message ready
+/// to print. The load, `edit` and the write share one hold of the config
+/// lock, so another writer's change is never overwritten. `edit` returns the
+/// literals it moves to the secret store (`SecretPlan::none()` for none).
 ///
 /// A write that keeps the file's comments but removes an entry names the
 /// comment lines that went with that entry. A write that cannot be made in
 /// place is refused, naming any comment lines, or under `--force` rewrites
 /// the file in full and names the lines it dropped.
-pub fn write<F>(path: &Path, mode: CommentLoss, edit: F) -> Result<(), String>
+pub fn write<F>(path: &Path, mode: CommentLoss, edit: F) -> Result<Applied, String>
 where
-    F: FnOnce(&mut Config) -> Result<(), String>,
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
 {
-    let dropped = edit_config(path, mode, edit)?;
+    let applied = plan_config(path, mode, edit)?.apply()?;
+    let dropped = &applied.dropped;
     if !dropped.is_empty() {
         // A removed entry, or a `--force` full rewrite, takes comments with
         // it; say which lines, never their text.
@@ -44,7 +47,7 @@ where
             dropped.join("; ")
         );
     }
-    Ok(())
+    Ok(applied)
 }
 
 /// Whether a rewrite saves the file or only reports what it would change.
@@ -155,8 +158,10 @@ mod tests {
         mcp_gateway::gateway::test_helpers::write_owner_only(&path, "backends: {}\n")
             .expect("write");
         std::fs::create_dir(dir.path().join(".gateway.yaml.lock")).expect("dir in the way");
-        let error =
-            super::write(&path, super::CommentLoss::Rewrite, |_| Ok(())).expect_err("fails");
+        let error = super::write(&path, super::CommentLoss::Rewrite, |_| {
+            Ok(super::SecretPlan::none())
+        })
+        .expect_err("fails");
         assert!(error.starts_with("Not saved: cannot lock"), "{error}");
         assert_eq!(
             std::fs::read_to_string(&path).expect("read"),
@@ -172,13 +177,15 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("gateway.yaml");
         std::fs::create_dir(&path).expect("dir in the way");
-        let error =
-            super::write(&path, super::CommentLoss::Rewrite, |_| Ok(())).expect_err("fails");
+        let error = super::write(&path, super::CommentLoss::Rewrite, |_| {
+            Ok(super::SecretPlan::none())
+        })
+        .expect_err("fails");
         assert!(error.starts_with("Failed to load"), "{error}");
     }
 
     /// MIK-8042: the CLI writes gateway.yaml only through the locked editors
-    /// (`edit_config`, `edit_config_text`), never from a snapshot.
+    /// (`plan_config`, `edit_config_text`), never from a snapshot.
     #[test]
     fn the_cli_writes_only_through_the_locked_editors() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

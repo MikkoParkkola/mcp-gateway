@@ -19,7 +19,7 @@ use super::confirm::{Consent, confirm};
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
 
 use mcp_gateway::{
-    cli_support::store_backend_literals,
+    cli_support::{SecretPlan, plan_backend_literals},
     config::TransportConfig,
     config_persistence::load_existing_or_default,
     gateway::ui::backend_ops::{
@@ -126,33 +126,20 @@ pub async fn run_add_command(
     // of adding a backend is a surprise. Saying so is not.
     let creating_config = !config.exists();
 
-    // ── Insert backend and write, under one config lock hold ───────────────
-    // A literal the shared rule stores goes to the secret store inside the
-    // same hold; the entries are settled by the write's result.
+    // ── Insert backend, plan and apply, under one config lock hold ─────────
+    // A literal the shared rule stores is planned inside the edit and moved
+    // to the secret store by `apply`, under the same hold.
     let keep: Vec<String> = values.keep_as_text.iter().map(|k| keep_field(k)).collect();
     let mut notes = Vec::new();
-    let mut store_step = None;
     let written = super::config_write::write(config, mode, |gateway_config| {
         notes = add_backend(gateway_config, name, resolved)
             .map_err(|msg| format!("{msg} (in {})", config.display()))?;
-        store_step = Some(store_backend_literals(
-            config,
-            gateway_config,
-            &[name],
-            &keep,
-        )?);
-        Ok(())
+        plan_backend_literals(gateway_config, &[name], &keep)
     });
-    let stored = match store_step {
-        Some((adoption, stored)) => {
-            adoption.settle(&written);
-            stored
-        }
-        None => Vec::new(),
+    let stored = match written {
+        Ok(applied) => applied.stored,
+        Err(e) => return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
     };
-    if let Err(e) = written {
-        return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
-    }
 
     // ── Report ─────────────────────────────────────────────────────────────
     let transport_label = match &transport {
@@ -233,7 +220,7 @@ pub fn run_remove_command(
         Consent::Ask => Consent::Ask,
     };
     let written = super::config_write::write(config, mode, |gateway_config| {
-        remove_edit(gateway_config, name, config, settled)
+        remove_edit(gateway_config, name, config, settled).map(|()| SecretPlan::none())
     });
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
