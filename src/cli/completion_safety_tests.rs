@@ -640,3 +640,24 @@ fn no_argument_takes_an_unmodelled_shape() {
     got.sort();
     assert_eq!(got, ["`s` hyphen", "`s` multi", "`s` tail", "`t n` deep"]);
 }
+
+/// C2c: the hidden aliases of a value flag (`--url` and `-u`, old spellings of `events dead-letters --gateway`) are
+/// skip rows in fish's and PowerShell's tables, so the walkers step over the value given after one.
+#[test]
+fn a_hidden_alias_of_a_value_flag_is_skipped() {
+    let fish = fish_table(&script(CompletionShell::Fish));
+    let pwsh = pwsh_table(&script(CompletionShell::Powershell));
+    for word in ["--url", "-u"] {
+        assert!(
+            fish.iter()
+                .any(|e| e.0 == "events dead-letters" && e.1 == "skip" && e.2 == word),
+            "fish skip row {word}"
+        );
+        assert!(
+            pwsh.iter().any(|e| e[0] == "mcp-gateway;events;dead-letters"
+                && e[1] == "skip"
+                && e[2] == word),
+            "PowerShell skip row {word}"
+        );
+    }
+}

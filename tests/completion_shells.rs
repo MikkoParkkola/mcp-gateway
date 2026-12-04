@@ -287,6 +287,23 @@ fn completions_bind_values_to_their_argument() {
     both("mcp-gateway tool -- in", &[]);
     both("mcp-gateway tool invoke good_cap -- --f", &[]);
     both("mcp-gateway tool invoke -- -fj", &[]);
+    // A value after a hidden alias of a value flag (`--url`, `-u` for `--gateway`) belongs to it, not to the action.
+    both(
+        "mcp-gateway events dead-letters --url https://gw.example l",
+        &["list"],
+    );
+    both(
+        "mcp-gateway events dead-letters -u https://gw.example l",
+        &["list"],
+    );
+    // After `--` and after an attached short value, the tool-name slot is still open.
+    for line in [
+        "mcp-gateway tool invoke -- g",
+        "mcp-gateway tool invoke -fjson g",
+        "mcp-gateway tool invoke -f=json g",
+    ] {
+        both(line, &["good_cap"]);
+    }
     config_paths_complete_from_the_working_folder(&s);
     flags_and_powershell_case_rules(&s);
 }
