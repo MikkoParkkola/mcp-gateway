@@ -270,7 +270,9 @@ fn line_number_of(text: &str, buffer: &str) -> Option<usize> {
 /// Scanned by logical line, not physical line. `dotenvy` joins the physical
 /// lines inside an unbalanced quote into one value, so a substitution on a
 /// continuation line is expanded like any other — and a `#` beginning such a
-/// line is part of the value rather than a comment.
+/// line is part of the value rather than a comment. The lines are cut where
+/// `dotenvy`'s own reader cuts them (`load::logical_lines`), not where this
+/// scan would guess.
 pub(crate) fn substitution_naming_defined_key(
     text: &str,
     defined: &BTreeSet<String>,
@@ -282,57 +284,39 @@ pub(crate) fn substitution_naming_defined_key(
     // key all the files own refused `A=1` followed by `B=${A}` -- a
     // configuration that resolves exactly as written.
     let mut unresolved_here = defined.clone();
-    // A value is never copied: it is a slice of `text`, from where it starts
-    // to the end of the line being read, so a value that continues onto later
-    // lines is the same slice grown. Only key names (identifiers) are owned.
-    let mut pending: Option<(Option<String>, usize)> = None;
-    for line in text.lines() {
-        // `line` is a slice of `text`, so its offset is its distance from it.
-        let line_start = line.as_ptr() as usize - text.as_ptr() as usize;
-        let line_end = line_start + line.len();
-        let (key, value_start) = if let Some(open) = pending.take() {
-            open
-        } else {
-            let line = line.trim_start();
-            if line.starts_with('#') {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            // `dotenvy` reads the key, skips whitespace, then looks for the
-            // `=` (`parse.rs:48-58`), so ANY whitespace separates the optional
-            // `export` prefix from the key it qualifies. Matching only the
-            // literal `"export "` recorded a tab-separated assignment under the
-            // key `export\tKEY`, so the `KEY` it defines still looked
-            // undefined and a later `${KEY}` in the same file was refused.
-            // `export` is also a legal key on its own, which is why the prefix
-            // only counts when whitespace follows it.
-            let key = key.trim();
-            let key = key
-                .strip_prefix("export")
-                .filter(|rest| rest.starts_with(char::is_whitespace))
-                .unwrap_or(key)
-                .trim()
-                .to_string();
-            let value = value.trim_start();
-            (Some(key), value.as_ptr() as usize - text.as_ptr() as usize)
-        };
-        let value = &text[value_start..line_end];
-        // Rescanning the whole value on each continuation keeps the quote
-        // state in one place; env-file values are short enough for that to
-        // cost nothing.
-        let (found, unbalanced) = load::first_expanded_substitution(value, &unresolved_here);
-        if found.is_some() {
-            return found;
-        }
-        if unbalanced {
-            pending = Some((key, value_start));
+    for line in load::logical_lines(text) {
+        let line = line.trim_start();
+        if line.starts_with('#') {
             continue;
         }
-        if let Some(key) = key {
-            unresolved_here.remove(&key);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        // `dotenvy` reads the key, skips whitespace, then looks for the
+        // `=` (`parse.rs:48-58`), so ANY whitespace separates the optional
+        // `export` prefix from the key it qualifies. Matching only the
+        // literal `"export "` recorded a tab-separated assignment under the
+        // key `export\tKEY`, so the `KEY` it defines still looked
+        // undefined and a later `${KEY}` in the same file was refused.
+        // `export` is also a legal key on its own, which is why the prefix
+        // only counts when whitespace follows it.
+        let key = key.trim();
+        let key = key
+            .strip_prefix("export")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .unwrap_or(key)
+            .trim()
+            .to_string();
+        // `dotenvy`'s assignment parser skips whitespace after `=` and reads a
+        // value that then begins with `#` as empty (0.15.7 `parse.rs`,
+        // `parse_line`), so nothing in it expands.
+        let value = value.trim_start();
+        if !value.starts_with('#')
+            && let Some(found) = load::first_expanded_substitution(value, &unresolved_here)
+        {
+            return Some(found);
         }
+        unresolved_here.remove(&key);
     }
     None
 }
