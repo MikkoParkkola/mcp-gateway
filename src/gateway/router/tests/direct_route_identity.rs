@@ -298,6 +298,11 @@ async fn keyed_direct_call(
         body.get("error").is_none() && body["result"].is_object(),
         "call {id} must be a served result: {body}"
     );
+    assert_eq!(
+        (&body["jsonrpc"], &body["id"]),
+        (&json!("2.0"), &json!(id)),
+        "call {id} must answer as JSON-RPC 2.0 under its own id: {body}"
+    );
     body
 }
 
@@ -320,14 +325,87 @@ fn proven_uri(uri: &str) -> crate::mtls::CertIdentity {
         .expect("names someone")
 }
 
-/// Runs `case` on its own runtime under a recorder built like production's,
-/// then asserts neither fail-closed counter moved. Every caller here resolves,
-/// so a bypassed cache or a skipped guard would pass the call counts for the
-/// wrong reason.
-#[cfg(feature = "metrics")]
+/// The two counters a caller that resolves to no principal moves: a bypassed
+/// response cache and a skipped idempotency guard.
+const FAIL_CLOSED_COUNTERS: [&str; 2] = [
+    "mcp_cache_bypass_total",
+    "mcp_idempotency_guard_skipped_total",
+];
+
+/// One running total shared by every fail-closed counter handle.
+#[derive(Clone, Default)]
+struct FailClosedTotal(Arc<std::sync::atomic::AtomicU64>);
+
+impl telemetry_metrics::CounterFn for FailClosedTotal {
+    fn increment(&self, value: u64) {
+        self.0.fetch_add(value, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn absolute(&self, value: u64) {
+        self.0.fetch_max(value, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A recorder that feeds [`FAIL_CLOSED_COUNTERS`] into one total and drops
+/// every other metric. It needs no `metrics` feature: the counters are emitted
+/// through the facade in every build.
+struct FailClosedRecorder(FailClosedTotal);
+
+impl telemetry_metrics::Recorder for FailClosedRecorder {
+    fn describe_counter(
+        &self,
+        _: telemetry_metrics::KeyName,
+        _: Option<telemetry_metrics::Unit>,
+        _: telemetry_metrics::SharedString,
+    ) {
+    }
+    fn describe_gauge(
+        &self,
+        _: telemetry_metrics::KeyName,
+        _: Option<telemetry_metrics::Unit>,
+        _: telemetry_metrics::SharedString,
+    ) {
+    }
+    fn describe_histogram(
+        &self,
+        _: telemetry_metrics::KeyName,
+        _: Option<telemetry_metrics::Unit>,
+        _: telemetry_metrics::SharedString,
+    ) {
+    }
+    fn register_counter(
+        &self,
+        key: &telemetry_metrics::Key,
+        _: &telemetry_metrics::Metadata<'_>,
+    ) -> telemetry_metrics::Counter {
+        if FAIL_CLOSED_COUNTERS.contains(&key.name()) {
+            telemetry_metrics::Counter::from_arc(Arc::new(self.0.clone()))
+        } else {
+            telemetry_metrics::Counter::noop()
+        }
+    }
+    fn register_gauge(
+        &self,
+        _: &telemetry_metrics::Key,
+        _: &telemetry_metrics::Metadata<'_>,
+    ) -> telemetry_metrics::Gauge {
+        telemetry_metrics::Gauge::noop()
+    }
+    fn register_histogram(
+        &self,
+        _: &telemetry_metrics::Key,
+        _: &telemetry_metrics::Metadata<'_>,
+    ) -> telemetry_metrics::Histogram {
+        telemetry_metrics::Histogram::noop()
+    }
+}
+
+/// Runs `case` on its own runtime under [`FailClosedRecorder`], then asserts
+/// neither fail-closed counter moved. Every caller here resolves, so a
+/// bypassed cache or a skipped guard would pass the call counts for the wrong
+/// reason.
 fn resolved(case: impl std::future::Future<Output = ()>) {
-    let recorder = crate::metrics::builder().build_recorder();
-    let handle = recorder.handle();
+    let total = FailClosedTotal::default();
+    let recorder = FailClosedRecorder(total.clone());
     telemetry_metrics::with_local_recorder(&recorder, || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -335,32 +413,11 @@ fn resolved(case: impl std::future::Future<Output = ()>) {
             .expect("runtime")
             .block_on(Box::pin(case));
     });
-    let rendered = handle.render();
-    for name in [
-        "mcp_cache_bypass_total",
-        "mcp_idempotency_guard_skipped_total",
-    ] {
-        let moved = rendered
-            .lines()
-            .filter(|line| line.starts_with(name))
-            .filter_map(|line| line.rsplit(' ').next()?.parse::<f64>().ok())
-            .any(|value| value != 0.0);
-        assert!(
-            !moved,
-            "a resolvable caller was left unresolved ({name}):\n{rendered}"
-        );
-    }
-}
-
-/// [`resolved`] in a build without the metrics recorder: the call counts
-/// alone, the fail-closed check needs the `metrics` feature.
-#[cfg(not(feature = "metrics"))]
-fn resolved(case: impl std::future::Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime")
-        .block_on(Box::pin(case));
+    assert_eq!(
+        total.0.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a resolvable caller was left unresolved (cache bypassed or guard skipped)"
+    );
 }
 
 /// Two callers proving certificates with different URI SANs send one
