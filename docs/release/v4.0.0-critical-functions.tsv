@@ -543,7 +543,7 @@ src/personal_accounts/storage.rs	connected_record	1	critical	b	connected_record	
 src/personal_accounts/storage.rs	create_directory	1	critical	d	create_directory	Refuses symlink/non-dir; creates 0700
 src/personal_accounts/storage.rs	entry_version	1	critical	d	entry_version	Validates authenticated manifest entry fields
 src/personal_accounts/storage.rs	lookup	1	critical	c/d	lookup	Exact-account resolution; tombstones authoritative
-src/personal_accounts/storage.rs	not_private	1	critical	d	not_private	Unix: non-regular or group/other-accessible file
+src/private_read.rs	not_private	1	critical	d	not_private	Unix: non-regular or group/other-accessible file
 src/personal_accounts/storage.rs	open	1	critical	b/d	open	Private authority file; AEAD-verified; instance_id must match
 src/personal_accounts/storage.rs	open_bytes	1	critical	b	open_bytes	AES-GCM open with size and schema bounds
 src/personal_accounts/storage.rs	open_token	1	critical	b	open_token	AEAD-authenticates a record and validates it
@@ -555,14 +555,14 @@ src/personal_accounts/storage.rs	validate_path	1	critical	d	validate_path	Absolu
 src/personal_accounts/storage.rs	validate_record	1	critical	d	validate_record	Refuses malformed record tokens, versions and scope order
 src/personal_accounts/storage.rs	claim_store	1	standard	borderline	claim_store	Exclusive locks on both store roots
 src/personal_accounts/storage.rs	initialize	1	standard	borderline	initialize	Orchestrates validation, private dirs, empty roots, seal
-src/personal_accounts/storage.rs	open_nofollow	1	standard	borderline	open_nofollow	O_NOFOLLOW open for store files
+src/private_read.rs	open_nofollow	1	standard	borderline	open_nofollow	O_NOFOLLOW open for store files
 src/personal_accounts/storage.rs	seal_bytes	1	standard	borderline	seal_bytes	Fresh random nonce per AES-GCM seal
 src/personal_accounts/storage.rs	seal_token	1	standard	borderline	seal_token	Seals with a header check and record validation
 src/personal_accounts/storage.rs	token_aad	1	standard	borderline	token_aad	Binds the account and store epoch into the record AAD
 src/personal_accounts/storage_windows.rs	create_directory	1	critical	d	create_directory	Windows: refuses symlink/non-dir; creates private
-src/personal_accounts/storage_windows.rs	not_private	1	critical	d	not_private	Windows: non-regular file or non-private DACL
+src/private_read.rs	not_private	2	critical	d	not_private	Windows: non-regular file or non-private DACL
 src/personal_accounts/storage_windows.rs	private_directory	1	critical	d	private_directory	Windows: directory must pass the DACL privacy judgement
-src/personal_accounts/storage_windows.rs	open_nofollow	1	standard	borderline	open_nofollow	Windows: open without following a reparse point
+src/private_read.rs	open_nofollow	2	standard	borderline	open_nofollow	Windows: open without following a reparse point
 src/personal_accounts/vault.rs	fence_changed_descriptor	1	critical	d	VaultStrategy::fence_changed_descriptor	Refuses grants stored under another descriptor revision
 src/personal_accounts/vault.rs	prepare	1	critical	b/c	VaultStrategy::prepare	Audience must equal the descriptor resource; owner key; fenced release
 src/personal_accounts/vault.rs	principal	1	critical	a	VaultStrategy::principal	Sole-operator only if asserted AND the caller established the operator

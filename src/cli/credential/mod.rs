@@ -240,7 +240,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(tp1)]
 #[cfg(test)]
 mod test_vault;
 
