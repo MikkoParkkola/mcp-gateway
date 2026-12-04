@@ -89,11 +89,14 @@ pub struct EnvOverlay {
     /// its bytes, and the bytes themselves only until the load that built the
     /// overlay is done with them ([`Self::drop_source_texts`]).
     ///
-    /// The in-load readers (the substitution scan, the line lookup, the
-    /// revision's copy) read these bytes, never the paths again: a reload is
+    /// The in-load readers (the substitution scan, the revision's copy) read
+    /// these bytes, never the paths again: a reload is
     /// triggered by a poll of exactly these paths, so a rewrite between two
     /// reads is the expected interleaving rather than an exotic one.
     sources: Vec<EnvSource>,
+    /// Where each key was first assigned, in application order: the env file
+    /// and the 1-based line dotenvy began it on, recorded as it was parsed.
+    assigned_at: BTreeMap<String, (PathBuf, usize)>,
     /// Listed env files that did not exist. Still legal; named in any
     /// unresolved-reference error so the operator sees why a variable is unset.
     absent: Vec<PathBuf>,
