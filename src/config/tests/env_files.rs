@@ -592,6 +592,144 @@ fn a_reference_to_a_key_another_file_owns_is_still_refused() {
     );
 }
 
+/// What `dotenvy` itself makes of `file`, so a row measures the parser rather
+/// than assuming it.
+fn dotenvy_pairs(file: &str) -> std::collections::HashMap<String, String> {
+    dotenvy::from_read_iter(std::io::Cursor::new(file.as_bytes()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap_or_else(|e| panic!("dotenvy must parse {file:?}: {e}"))
+        .into_iter()
+        .collect()
+}
+
+/// MIK-10927.CMT.1: an apostrophe in a trailing comment is ordinary text. The
+/// scanner once trimmed the space before the `#`, so the comment went unseen,
+/// the apostrophe opened a quote, and the next line's cross-file reference was
+/// read as quoted text. A reload then expanded it to nothing.
+#[test]
+fn an_apostrophe_in_a_trailing_comment_does_not_hide_a_cross_file_reference() {
+    const B: &str = "MCP_GW_TEST_CMT1_B";
+    const OTHER: &str = "MCP_GW_TEST_CMT1_OTHER";
+    assert_not_in_process_env(OTHER);
+    let commented = format!("MCP_GW_TEST_CMT1_A= # don't change\n{B}=${{{OTHER}}}\n");
+    assert_eq!(
+        dotenvy_pairs(&commented).get(B).map(String::as_str),
+        Some(""),
+        "dotenvy must read line 2 as its own assignment and expand the reference to \
+         nothing, or this row proves nothing"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = dir.path().join("first.env");
+    let second = dir.path().join("second.env");
+    write_owner_only(&first, &commented).expect("write first env file");
+    write_owner_only(&second, format!("{OTHER}=v\n")).expect("write second env file");
+    let config_path = dir.path().join("config.yaml");
+    write_owner_only(
+        &config_path,
+        format!(
+            "env_files:\n  - '{}'\n  - '{}'\n",
+            first.display(),
+            second.display()
+        ),
+    )
+    .expect("write config");
+
+    let recorded = ResolvedEnvFiles::new(vec![first, second], false);
+    let Err(error) = Config::load_with_overlay(Some(&config_path), &recorded) else {
+        panic!("a reload over a cross-file reference must be refused");
+    };
+    assert!(
+        error.to_string().contains(OTHER),
+        "the refusal must name {OTHER}: {error}"
+    );
+}
+
+/// MIK-10927.CMT.1, the scanner half: every way `dotenvy` splits a line
+/// around a `#` after `=`. Its line reader ends a line at a `#` only right
+/// after the first whitespace (any Unicode whitespace), so with two spaces the
+/// apostrophe still opens a quote that swallows the next line. In each case
+/// the last line's reference is expanded, and the scanner must refuse it.
+#[test]
+fn the_scanner_follows_dotenvys_line_ends_around_a_comment() {
+    const B: &str = "MCP_GW_TEST_CMT1T_B";
+    const OTHER: &str = "MCP_GW_TEST_CMT1T_OTHER";
+    assert_not_in_process_env(OTHER);
+    let defined = [OTHER.to_string()].into_iter().collect();
+    let last = format!("{B}=${{{OTHER}}}\n");
+    let cases = [
+        // A tab ends the line as a space does, and a reference inside the
+        // comment itself is inert.
+        format!("MCP_GW_TEST_CMT1T_A=\t# don't ${OTHER}\n{last}"),
+        // A no-break space is whitespace to the line reader too.
+        format!("MCP_GW_TEST_CMT1T_A=\u{a0}# don't\n{last}"),
+        // Two spaces: the reader does not see a comment, the quote runs on
+        // and swallows the assignment of OTHER, so OTHER stays undefined here.
+        format!("MCP_GW_TEST_CMT1T_A=  # don't\n{OTHER}=shadow\n'\n{last}"),
+    ];
+    for file in cases {
+        let parsed = dotenvy_pairs(&file);
+        assert!(
+            !parsed.contains_key(OTHER),
+            "dotenvy must not assign {OTHER} here, or this case proves nothing: {file:?}"
+        );
+        assert_eq!(
+            parsed.get(B).map(String::as_str),
+            Some(""),
+            "dotenvy must expand the last line's reference, or this case proves nothing: {file:?}"
+        );
+        assert_eq!(
+            super::env_overlay::substitution_naming_defined_key(&file, &defined).as_deref(),
+            Some(OTHER),
+            "a reference dotenvy expands must be refused: {file:?}"
+        );
+    }
+}
+
+/// MIK-10927.CMT.2: the control. With no whitespace before it, a `#` does not
+/// end `dotenvy`'s physical-line read, so a quote after it still runs on; only
+/// then does the assignment parser drop a value that begins with `#`. The
+/// scanner's verdicts here do not move. Both are measured against `dotenvy`.
+#[test]
+fn a_hash_with_no_whitespace_before_it_keeps_its_verdict() {
+    const B: &str = "MCP_GW_TEST_CMT2_B";
+    const OTHER: &str = "MCP_GW_TEST_CMT2_OTHER";
+    assert_not_in_process_env(OTHER);
+    let defined = [OTHER.to_string()].into_iter().collect();
+
+    // Line 1 holds no quote, so line 2 stands alone and expands: refused.
+    let plain = format!("MCP_GW_TEST_CMT2_A=#x\n{B}=${{{OTHER}}}\n");
+    let parsed = dotenvy_pairs(&plain);
+    assert_eq!(
+        parsed.get("MCP_GW_TEST_CMT2_A").map(String::as_str),
+        Some(""),
+        "dotenvy must drop a value that begins with `#`, or this case proves nothing"
+    );
+    assert_eq!(
+        parsed.get(B).map(String::as_str),
+        Some(""),
+        "dotenvy must expand line 2's reference, or this case proves nothing"
+    );
+    assert_eq!(
+        super::env_overlay::substitution_naming_defined_key(&plain, &defined).as_deref(),
+        Some(OTHER),
+        "a reference dotenvy expands must still be refused: {plain:?}"
+    );
+
+    // Here the apostrophe opens a quote that runs over line 2 and closes on
+    // line 3, so `dotenvy` never assigns B and nothing expands: not refused.
+    let quoted = format!("MCP_GW_TEST_CMT2_A=#don't\n{B}=${{{OTHER}}}\n'\n");
+    assert!(
+        !dotenvy_pairs(&quoted).contains_key(B),
+        "dotenvy must swallow line 2 into the open quote, or this case proves nothing"
+    );
+    assert_eq!(
+        super::env_overlay::substitution_naming_defined_key(&quoted, &defined),
+        None,
+        "a reference inside a quote dotenvy leaves open must not be refused: {quoted:?}"
+    );
+}
+
 // -------------------------------------------------------------------------
 // MIK-8367: a CLI-owned `MCP_GATEWAY_*` name is not a config override
 // -------------------------------------------------------------------------
