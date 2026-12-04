@@ -204,8 +204,14 @@ fn unix_new_root_is_0700_under_an_owner_stripping_umask() {
         .expect("S34: run the child");
     let stdout = String::from_utf8_lossy(&child.stdout);
     let stderr = String::from_utf8_lossy(&child.stderr);
-    assert!(child.status.success(), "S34: child failed\n{stdout}\n{stderr}");
-    assert!(stdout.contains(S34_DONE), "S34: the child ran the write\n{stdout}");
+    assert!(
+        child.status.success(),
+        "S34: child failed\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains(S34_DONE),
+        "S34: the child ran the write\n{stdout}"
+    );
     assert_eq!(mode_of(&root), 0o700, "S34: the new root is exactly 0700");
     let back = read_secret(on_disk(&root), "e").map(|k| k.expose_bytes().to_vec());
     assert_eq!(back, Ok(b"k".to_vec()), "S34: reads back");
@@ -222,6 +228,10 @@ fn umask_helper_writes_one_key() {
     };
     let _previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o277));
     let root = std::path::PathBuf::from(root);
-    assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S34 child: write");
+    assert_eq!(
+        write_secret(on_disk(&root), "e", b"k"),
+        Ok(()),
+        "S34 child: write"
+    );
     println!("{S34_DONE}");
 }
