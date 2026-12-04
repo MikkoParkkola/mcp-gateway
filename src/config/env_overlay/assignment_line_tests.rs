@@ -51,3 +51,32 @@ fn a_reserved_line_before_a_malformed_one_is_still_named() {
 fn a_comment_holding_a_quote_does_not_hide_the_next_line() {
     names_line(&format!("A= # \"\n{KEY}=x\n"), 2);
 }
+
+#[test]
+fn skipped_lines_and_a_value_longer_than_a_read_are_counted() {
+    let long = "x".repeat(20_000);
+    names_line(&format!("\n  # note\n\n{KEY}=\"{long}\nend\""), 4);
+}
+
+#[test]
+fn the_first_of_two_files_is_named() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let write = |name: &str, body: String| {
+        let at = dir.path().join(name);
+        crate::gateway::test_helpers::write_owner_only(&at, body).expect("env file");
+        format!("{:?}", at.display().to_string())
+    };
+    let first = write("first.env", format!("A=1\nB=2\n{KEY}=x\n"));
+    let second = write("second.env", format!("{KEY}=y\n"));
+    let config = dir.path().join("gateway.yaml");
+    let yaml = format!("env_files: [{first}, {second}]\n");
+    crate::gateway::test_helpers::write_owner_only(&config, yaml).expect("config");
+    let said = Config::load(Some(&config))
+        .err()
+        .expect("refused")
+        .to_string();
+    assert!(
+        said.contains("first.env line 3 assigns"),
+        "want first.env line 3: {said}"
+    );
+}

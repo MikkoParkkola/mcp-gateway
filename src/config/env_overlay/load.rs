@@ -70,10 +70,20 @@ impl EnvOverlay {
             path,
             super::super::secret_file::SecretFile::EnvFile,
         )?;
-        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.expose_str().as_bytes()));
-        for entry in iter {
-            let (key, value) =
-                entry.map_err(|e| Self::describe(path, &e, Some(text.expose_str())))?;
+        let source = text.expose_str();
+        let ended = std::rc::Rc::new(std::cell::Cell::new(0));
+        let feed = LineFeed {
+            rest: source.as_bytes(),
+            ended: std::rc::Rc::clone(&ended),
+        };
+        let mut last = 0;
+        for entry in dotenvy::from_read_iter(feed) {
+            let (key, value) = entry.map_err(|e| Self::describe(path, &e, Some(source)))?;
+            let line = first_assignment_line(source, last);
+            last = ended.get();
+            self.assigned_at
+                .entry(key.clone())
+                .or_insert_with(|| (path.to_path_buf(), line));
             self.insert(key, value);
         }
         // The owner itself moves in, with its keyed digest; nothing is copied.
@@ -89,18 +99,9 @@ impl EnvOverlay {
     }
 
     /// Where `key` is first assigned, in application order: the env file and
-    /// the 1-based line, read from the bytes the overlay was parsed from.
+    /// the 1-based line dotenvy began the assignment on.
     pub(crate) fn assignment_of(&self, key: &str) -> Option<(PathBuf, usize)> {
-        self.sources.iter().find_map(|source| {
-            // ponytail: one assignment per line; a quoted value spanning lines
-            // that itself starts `KEY=` would be named instead of its owner.
-            source.text().lines().enumerate().find_map(|(n, line)| {
-                let line = line.trim_start();
-                let line = line.strip_prefix("export ").map_or(line, str::trim_start);
-                let (name, _) = line.split_once('=')?;
-                (name.trim() == key).then(|| (source.path.clone(), n + 1))
-            })
-        })
+        self.assigned_at.get(key).cloned()
     }
 
     /// The first env file whose own bytes substitute a key these same files
@@ -150,6 +151,51 @@ impl EnvOverlay {
             _ => Error::Config(format!("Cannot load env file {where_}: malformed content.")),
         }
     }
+}
+
+/// An env file's bytes handed to dotenvy one physical line per read (or the
+/// part of one that fits its buffer), counting the lines whose end has been
+/// handed over.
+///
+/// dotenvy reads through a `BufReader` that refills only when empty
+/// (`dotenvy` 0.15.7 `iter.rs:15-21`, `:135`), so it never holds more than the
+/// line it is reading: when it yields an entry, the count is that entry's
+/// last line.
+struct LineFeed<'a> {
+    rest: &'a [u8],
+    ended: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl std::io::Read for LineFeed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let line = self
+            .rest
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(self.rest.len(), |at| at + 1);
+        let n = line.min(buf.len());
+        buf[..n].copy_from_slice(&self.rest[..n]);
+        if n > 0 && n == line {
+            self.ended.set(self.ended.get() + 1);
+        }
+        self.rest = &self.rest[n..];
+        Ok(n)
+    }
+}
+
+/// The 1-based line an entry began on, given the last line of the entry
+/// before it: the first later line dotenvy does not skip. It skips a line that
+/// is blank, or whose first non-blank character is `#` (`iter.rs:146`), one
+/// physical line at a time, and only between entries.
+fn first_assignment_line(text: &str, after: usize) -> usize {
+    text.lines()
+        .enumerate()
+        .skip(after)
+        .find(|(_, line)| {
+            let line = line.trim_start();
+            !line.is_empty() && !line.starts_with('#')
+        })
+        .map_or(after + 1, |(at, _)| at + 1)
 }
 
 /// The first `${K}` or `$K` in `value` that the parser would expand and that
