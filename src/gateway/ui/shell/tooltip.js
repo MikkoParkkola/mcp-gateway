@@ -13,7 +13,7 @@
 // on hover and focus again. Building and filling markup is not controller work
 // and goes on after that.
 
-const COPY_URL = '/ui/assets/tips.58aab273385b.json';
+const COPY_URL = '/ui/assets/tips.json';
 
 // The stylesheet comes with the module, not with the document: only pages that draw a
 // tooltip need it, and a render-blocking link would hold up every page's first paint.
@@ -21,7 +21,7 @@ const COPY_URL = '/ui/assets/tips.58aab273385b.json';
 const cssReady = new Promise((resolve, reject) => {
   const css = document.createElement('link');
   css.rel = 'stylesheet';
-  css.href = '/ui/assets/tooltip.5251c22696fd.css';
+  css.href = '/ui/assets/tooltip.css';
   css.dataset.tooltipCss = '';
   css.onload = () => resolve();
   css.onerror = () => reject(new Error('stylesheet not loaded'));

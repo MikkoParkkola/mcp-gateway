@@ -3,7 +3,7 @@
 //
 // The tooltip copy checks (C1, C2, C8, C9, S1): the real copy asset and screen
 // modules pass, and each planted fault fails. No browser needed.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test, expect } from './base.mjs';
 import { SHELL_DIR, readCopy, readScreens, readShell, scanScreens, shapeProblems, pairingProblems, rowFormProblems, orderProblems } from './copy-check.mjs';
 
@@ -47,9 +47,7 @@ test('C9b the Transport tip stays pending later, with its copy and its row', () 
 });
 
 test('S1 the tooltip module imports nothing from the shell', () => {
-  const name = readdirSync(SHELL_DIR).find((f) => /^tooltip\.[0-9a-f]{12}\.js$/.test(f));
-  expect(name, 'no tooltip module').toBeTruthy();
-  const src = readFileSync(SHELL_DIR + name, 'utf8');
+  const src = readFileSync(SHELL_DIR + 'tooltip.js', 'utf8');
   expect(src).not.toMatch(/\bimport\b[^;]*['"]\/ui\/assets\/shell/);
 });
 
