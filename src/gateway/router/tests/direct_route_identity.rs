@@ -295,7 +295,7 @@ async fn keyed_direct_call(
 #[tokio::test]
 async fn direct_route_idempotency_separates_mtls_callers() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    let fx = auth_off(fixture(Answer::Ok, |_| {})).await;
+    let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
     keyed_direct_call(&fx, proven("alice")).await;
     let second = keyed_direct_call(&fx, proven("bob")).await;
     assert_eq!(
@@ -310,7 +310,7 @@ async fn direct_route_idempotency_separates_mtls_callers() {
 #[tokio::test]
 async fn direct_route_same_mtls_caller_still_deduplicates() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    let fx = auth_off(fixture(Answer::Ok, |_| {})).await;
+    let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
     let first = keyed_direct_call(&fx, proven("alice")).await;
     let second = keyed_direct_call(&fx, proven("alice")).await;
     assert_eq!(
