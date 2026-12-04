@@ -65,7 +65,9 @@ pub(crate) enum CredentialError {
     /// A file or directory broke a custody rule: which one, never a value.
     Refused(&'static str),
     /// A directory above the root that another account could rewrite: the
-    /// directory, and why, so the user can fix the layout.
+    /// directory, and why, so the user can fix the layout. Unix only: Windows
+    /// judges the root's own access and holds it open instead.
+    #[cfg(unix)]
     Ancestry {
         path: std::path::PathBuf,
         why: &'static str,

@@ -333,7 +333,7 @@ fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> 
     // The handle goes back with the path: the caller keeps it open (no delete
     // sharing) until the store folder inside is pinned, so the judged root
     // cannot be renamed or swapped in between.
-    Ok((root.to_path_buf(), handle))
+    Ok((root.clone(), handle))
 }
 
 /// The directory judged on a handle opened without following a reparse point
