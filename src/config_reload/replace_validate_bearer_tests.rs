@@ -105,6 +105,56 @@ async fn a_bearer_against_a_key_whose_digest_cannot_be_read_is_refused_before_en
     }
 }
 
+/// Bearer bytes that are not UTF-8 text.
+const NOT_TEXT: &[u8] = &[0xff, 0xfe, b'x'];
+
+/// NONUTF8.1/.2: a bearer that is not text is refused by the
+/// shared-credential check before any entry and before gateway.yaml changes,
+/// with fixed text, never skipped to be refused by the reload after the
+/// write. Also when a key's digest is that of the same bytes.
+#[tokio::test]
+async fn a_bearer_that_is_not_text_is_refused_before_any_entry() {
+    let other = crate::hashing::sha256_hex(NOT_TEXT);
+    let cases = [
+        ("unrelated key", with_key("")),
+        (
+            "key with the bytes' digest",
+            with_key("").replace(&crate::hashing::sha256_hex(CRED), &other),
+        ),
+    ];
+    for (case, base) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("gateway.yaml");
+        write_owner_only(&path, &base).expect("write config");
+        let store = Counting::new(dir.path());
+        let text = base.replace("backends:\n", "  bearer_token: {slot}\nbackends:\n");
+
+        let refused = replace_detached(
+            context(&path),
+            save(
+                dir.path(),
+                Arc::clone(&store),
+                &["auth", "bearer_token"],
+                &text,
+                NOT_TEXT,
+            ),
+            WAIT,
+        )
+        .await
+        .expect_err("a bearer that is not text is refused");
+
+        assert_eq!(store.creates(), 0, "NONUTF8.1 {case}: an entry was created");
+        assert_eq!(read(&path), base, "NONUTF8.1 {case}: gateway.yaml changed");
+        let ReplaceError::Refused(message) = &refused else {
+            panic!("NONUTF8.1 {case}: not the writer's own refusal: {refused:?}");
+        };
+        assert_eq!(
+            message, "the new bearer token is not text; nothing was written",
+            "NONUTF8.1 {case}"
+        );
+    }
+}
+
 /// W5, control: the collision is judged on the config the save makes, not
 /// the running one. Removing key `ci` in the same save frees its credential
 /// for the bearer.
