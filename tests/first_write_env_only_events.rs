@@ -44,8 +44,10 @@ fn a_first_write_leaves_an_environment_only_store_out_of_the_file() {
     // This process never has the variable (the binary got it on its own command).
     let config = mcp_gateway::config::Config::load(Some(&path))
         .unwrap_or_else(|e| panic!("the written file loads: {e}\n{text}"));
-    assert!(
-        !config.events.is_enabled(),
+    // Off is an explicit false: an unset switch reads as on (EventsConfig::is_enabled).
+    assert_eq!(
+        config.events.enabled,
+        Some(false),
         "events on from the file alone after the variable is gone:\n{text}"
     );
 }

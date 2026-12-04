@@ -321,7 +321,11 @@ fn a_config_not_loaded_reads_an_omitted_switch_as_off() {
                 .replace("enabled: false", switch)
         };
         let cases = [
-            ("omitted", feature.configured().replace("{dir}", "/tmp"), false),
+            (
+                "omitted",
+                feature.configured().replace("{dir}", "/tmp"),
+                false,
+            ),
             ("null", with("enabled: null"), false),
             ("true", with("enabled: true"), true),
         ];
@@ -353,8 +357,14 @@ fn an_in_memory_config_records_the_switches_of_its_own_load() {
     write_owner_only(&vars, store).expect("the env file");
     let on = load();
     write_owner_only(&vars, "").expect("the variable is gone");
-    assert!(!load().events.is_enabled(), "premise: off without the variable");
-    assert!(on.events.is_enabled(), "the kept config followed the environment");
+    assert!(
+        !load().events.is_enabled(),
+        "premise: off without the variable"
+    );
+    assert!(
+        on.events.is_enabled(),
+        "the kept config followed the environment"
+    );
     assert_eq!(
         Feature::Events.serialised_switch(&on),
         None,
@@ -364,7 +374,10 @@ fn an_in_memory_config_records_the_switches_of_its_own_load() {
     let off = load();
     write_owner_only(&vars, store).expect("the variable is back");
     assert!(load().events.is_enabled(), "premise: on with the variable");
-    assert!(!off.events.is_enabled(), "the kept config followed the environment");
+    assert!(
+        !off.events.is_enabled(),
+        "the kept config followed the environment"
+    );
     assert_eq!(
         Feature::Events.serialised_switch(&off),
         Some(serde_json::json!(false)),
