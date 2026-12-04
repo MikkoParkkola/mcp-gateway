@@ -6,9 +6,13 @@
 
 use std::path::Path;
 
-use super::{Backend, Profile, read_secret, write_profile, write_secret};
+use super::{Backend, CredentialError, Profile, read_secret, write_profile, write_secret};
 use crate::private_fs::test_support::{assert_owner_only, everyone_full_dir, plant_file_with};
 use crate::secret_store::StoreKind;
+
+/// The refusal for a root that is not the user's own private folder.
+const ROOT_REFUSED: CredentialError =
+    CredentialError::Refused("root not the user's own private folder");
 
 fn files(root: &Path) -> Backend<'_> {
     Backend::Files { root }
@@ -117,7 +121,7 @@ fn windows_root_others_can_write_is_refused_untouched() {
     let row = "W4";
     let root = everyone_full_dir(row);
     let got = write_secret(files(root.path()), "e", b"k");
-    assert!(got.is_err(), "{row}: refused, got {got:?}");
+    assert_eq!(got, Err(ROOT_REFUSED), "{row}: refused as not private");
     assert_eq!(
         std::fs::read_dir(root.path()).unwrap().count(),
         0,
@@ -141,7 +145,7 @@ fn windows_junctioned_root_is_refused_untouched() {
         .status();
     assert!(made.is_ok_and(|s| s.success()), "{row}: fixture: mklink /J");
     let got = write_secret(files(&root), "e", b"k");
-    assert!(got.is_err(), "{row}: refused, got {got:?}");
+    assert_eq!(got, Err(ROOT_REFUSED), "{row}: refused as not private");
     assert_eq!(
         std::fs::read_dir(&elsewhere).unwrap().count(),
         0,
