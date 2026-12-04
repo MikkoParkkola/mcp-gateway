@@ -5,7 +5,7 @@
 
 /// The man page for `cmd`: one page for the root command, listing its visible top-level subcommands.
 /// The page's `.TH` line names the bare package version: the CLI's own version string adds the UI API version, which
-/// is not part of the page's title. clap_mangen names each subcommand as its own page (`mcp-gateway-tool(1)`); only
+/// is not part of the page's title. `clap_mangen` names each subcommand as its own page (`mcp-gateway-tool(1)`); only
 /// this page ships, so each entry names the command as typed (`mcp-gateway tool`).
 pub(crate) fn render(cmd: clap::Command) -> String {
     // Built first, so clap's own `help` subcommand is among the names renamed below.

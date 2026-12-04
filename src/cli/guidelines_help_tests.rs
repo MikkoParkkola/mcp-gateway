@@ -111,7 +111,9 @@ fn force_short_help_warns_of_the_rewrite() {
             .unwrap_or_else(|| panic!("`{path}` in the tree"));
         let short = flat(&cmd.clone().render_help().to_string());
         assert!(
-            short.contains("--force Overwrite what is already there; a full rewrite loses comments and layout"),
+            short.contains(
+                "--force Overwrite what is already there; a full rewrite loses comments and layout"
+            ),
             "`{path}` -h: {short}"
         );
     }

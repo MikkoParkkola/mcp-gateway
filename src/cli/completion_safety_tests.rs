@@ -91,7 +91,10 @@ fn zsh_carries_each_context_exactly() {
         .lines()
         .map(|l| l[..l.find("\\:").expect("value\\:help")].to_owned())
         .collect();
-    assert_eq!(shells, set(&["bash", "zsh", "fish", "powershell", "elvish"]));
+    assert_eq!(
+        shells,
+        set(&["bash", "zsh", "fish", "powershell", "elvish"])
+    );
     let blocks: Vec<&str> = zsh
         .split("_arguments \"${_arguments_options[@]}\" :")
         .skip(1)
@@ -525,12 +528,21 @@ fn a_hidden_value_flag_is_skipped_not_offered() {
             "fish skip row {word}"
         );
     }
-    assert!(!fish.iter().any(|e| e.0 == "tool invoke" && e.1 != "skip" && (e.2 == "-C" || e.3 == "--capabilities")));
+    assert!(!fish.iter().any(|e| e.0 == "tool invoke"
+        && e.1 != "skip"
+        && (e.2 == "-C" || e.3 == "--capabilities")));
     let pwsh = pwsh_table(&script(CompletionShell::Powershell));
     let at = |e: &Vec<String>| e[0] == "mcp-gateway;tool;invoke" && e[2] == "--capabilities";
-    let kinds: Vec<&str> = pwsh.iter().filter(|e| at(e)).map(|e| e[1].as_str()).collect();
+    let kinds: Vec<&str> = pwsh
+        .iter()
+        .filter(|e| at(e))
+        .map(|e| e[1].as_str())
+        .collect();
     assert_eq!(kinds, ["skip"]);
-    assert!(pwsh.iter().any(|e| at(e) && e[3] == "-C" && e[4] == "required"));
+    assert!(
+        pwsh.iter()
+            .any(|e| at(e) && e[3] == "-C" && e[4] == "required")
+    );
 }
 
 /// The arguments C8 refuses: more than one value per occurrence, hyphen-led values, trailing variadic positionals.

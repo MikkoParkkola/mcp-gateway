@@ -264,7 +264,12 @@ fn completions_bind_values_to_their_argument() {
     both("mcp-gateway tool invoke -C caps g", &["good_cap"]);
     both("mcp-gateway tool invoke -- -x g", &[]);
     assert_eq!(
-        pwsh(work.path(), &pwsh_script, "mcp-gateway tool invoke -fj", true),
+        pwsh(
+            work.path(),
+            &pwsh_script,
+            "mcp-gateway tool invoke -fj",
+            true
+        ),
         ["-fjson"],
         "PowerShell completes an attached short value"
     );

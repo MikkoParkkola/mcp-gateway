@@ -4,9 +4,8 @@
 //! PowerShell come from this module's generator, and only values `completion_safe` accepts are offered there.
 #![expect(clippy::too_many_lines, reason = "exact-set rows")]
 
-use super::{CompletionShell, completion_safe, completion_tree, generate};
-// The C4 rows name the writer as `super::write_completions`, from one level down.
-use super::write_completions;
+use super::{CompletionShell, completion_safe, completion_tree, generate, write_completions};
+use clap::ValueEnum as _;
 
 const TOOLS: [&str; 2] = ["good_cap", "other_cap"];
 
@@ -113,10 +112,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         .collect();
     assert_eq!(top.len(), 25, "the visible top-level commands: {top:?}");
     for member in ["serve", "tls", "tool", "identity", "help"] {
-        assert!(
-            top.contains(member),
-            "{member} is a visible top-level command"
-        );
+        assert!(top.contains(member), "{member} visible at the top");
     }
     assert_eq!(bash_words(&bash, ""), top, "bash root commands");
     assert!(bash_words(&bash, "cap").contains("list"));
@@ -708,13 +704,6 @@ fn no_hidden_item_reaches_a_script() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    let all = [
-        CompletionShell::Bash,
-        CompletionShell::Zsh,
-        CompletionShell::Fish,
-        CompletionShell::Powershell,
-        CompletionShell::Elvish,
-    ];
     // Skip rows are the one place a hidden flag may be named; every other line of every script is checked.
     let offered = |shell| -> String {
         script(shell)
@@ -723,7 +712,7 @@ fn no_hidden_item_reaches_a_script() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    for shell in all {
+    for &shell in CompletionShell::value_variants() {
         let t = tokens(&offered(shell));
         for (path, long, _) in &args {
             if !visible_longs.contains(long) {
@@ -733,10 +722,7 @@ fn no_hidden_item_reaches_a_script() {
                 );
             }
         }
-        assert!(
-            !t.contains("--out"),
-            "{shell:?} carries the hidden alias --out"
-        );
+        assert!(!t.contains("--out"), "{shell:?}: hidden alias --out");
     }
     // zsh: no hidden command is named as a command entry (`'name:about'`) or given its own context function.
     let zsh = script(CompletionShell::Zsh);
