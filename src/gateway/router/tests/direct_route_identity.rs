@@ -226,7 +226,7 @@ async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
         require_id: true,
         ..Default::default()
     };
-    let call = |request| {
+    let call = |request: axum::http::Request<axum::body::Body>| {
         let router = create_router(Arc::clone(&state));
         async move {
             let response = router.oneshot(request).await.unwrap();
@@ -256,4 +256,60 @@ async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
         StatusCode::FORBIDDEN,
         "a declared label satisfied require_id: an allowlist satisfied by self-declaration is not a control"
     );
+}
+
+/// A direct-route `tools/call` of `alpha/read` with idempotency key `shared`,
+/// from a caller whose certificate the TLS layer proved; returns the body.
+async fn keyed_direct_call(
+    fx: &crate::gateway::router::direct_guards_fixture::Fx,
+    cert: crate::mtls::CertIdentity,
+) -> Value {
+    use crate::protocol::mrtr::IDEMPOTENCY_KEY_META;
+    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "read", "arguments": {},
+        "_meta": {IDEMPOTENCY_KEY_META: "shared"},
+    }});
+    let mut request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/mcp/alpha")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(frame.to_string()))
+        .unwrap();
+    request.extensions_mut().insert(cert);
+    let response = fx.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "the keyed call is served");
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// Two callers proving different certificates send one idempotency key on the
+/// direct route, with auth off: each reaches the backend, neither is handed
+/// the other's stored result.
+#[tokio::test]
+async fn direct_route_idempotency_separates_mtls_callers() {
+    use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
+    let fx = auth_off(fixture(Answer::Ok, |_| {})).await;
+    keyed_direct_call(&fx, proven("alice")).await;
+    let second = keyed_direct_call(&fx, proven("bob")).await;
+    assert_eq!(
+        fx.calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "two certificates shared one idempotency entry: {second}"
+    );
+}
+
+/// Control for the row above: one certificate sending the key twice is
+/// deduplicated, so the separation there is not the guard skipped for all.
+#[tokio::test]
+async fn direct_route_same_mtls_caller_still_deduplicates() {
+    use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
+    let fx = auth_off(fixture(Answer::Ok, |_| {})).await;
+    let first = keyed_direct_call(&fx, proven("alice")).await;
+    let second = keyed_direct_call(&fx, proven("alice")).await;
+    assert_eq!(
+        fx.calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the keyed repeat ran twice: {second}"
+    );
+    assert_eq!(second["result"], first["result"], "the repeat is the stored result");
 }
