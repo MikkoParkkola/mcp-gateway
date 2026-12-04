@@ -72,8 +72,8 @@ fn the_first_of_two_files_is_named() {
     let yaml = format!("env_files: [{first}, {second}]\n");
     crate::gateway::test_helpers::write_owner_only(&config, yaml).expect("config");
     let said = Config::load(Some(&config))
-        .err()
-        .expect("refused")
+        .map(drop)
+        .expect_err("refused")
         .to_string();
     assert!(
         said.contains("first.env line 3 assigns"),
