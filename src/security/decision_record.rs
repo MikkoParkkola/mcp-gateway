@@ -427,7 +427,11 @@ impl Noted {
         noted
     }
 
-    /// The decision object for this call under the published config `live`.
+    /// The decision object for this call under `pin`, the generation the
+    /// request was pinned to: its revision, running revision and pending
+    /// fields come from that one stamp, whatever was published since. A
+    /// record with no pin (no request behind it) reads `live`'s generation
+    /// published now.
     ///
     /// A refused call that noted no check records `unrecorded`, never an
     /// allow; in a debug build that is a failure, so a refusal site that forgot to
@@ -436,7 +440,10 @@ impl Noted {
         &self,
         decided: Decided,
         refused: Refused,
-        live: Option<&crate::config_reload::LiveConfig>,
+        (pin, live): (
+            Option<&crate::config_reload::Generation>,
+            Option<&crate::config_reload::LiveConfig>,
+        ),
         credential_kind: crate::security::audit::CredentialKind,
     ) -> Decision {
         let (token, token_unavailable) = token_on_decision(credential_kind, scoped_token());
@@ -474,6 +481,9 @@ impl Noted {
                 ((DecisionKind::Unrecorded, None), None)
             }
         };
+        // RED STEP: the pin is not read yet; the record names what is
+        // published when it is written.
+        let _ = pin;
         let now = live.map(crate::config_reload::LiveConfig::applied_now);
         let config_revision = now.as_ref().and_then(|snapshot| {
             snapshot

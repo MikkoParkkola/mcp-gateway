@@ -38,6 +38,44 @@ pub struct Generation {
     /// previous generation's, never the startup's.
     #[cfg(feature = "firewall")]
     collusion: Arc<crate::security::firewall::CollusionView>,
+    /// The revision this generation was published under, with the running
+    /// revision beside it: empty until the publish sets it under the swap's
+    /// lock, so a request reads it from its pin and never from a later one.
+    stamp: Stamp,
+}
+
+/// The revision a generation was published under and the running revision
+/// at that moment.
+#[derive(Clone, Default)]
+pub(crate) struct Stamp {
+    pub(crate) published: Option<Arc<super::live_config::Applied>>,
+    pub(crate) running: Option<String>,
+}
+
+impl std::fmt::Debug for Stamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stamp")
+            .field(
+                "revision",
+                &self.published.as_ref().map(|applied| &applied.revision),
+            )
+            .field("running", &self.running)
+            .finish()
+    }
+}
+
+impl Stamp {
+    /// Whether `self` and `other` name the same revision state: the same
+    /// inputs (the capability sequence included), pending fields and running
+    /// revision.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        let applied = match (&self.published, &other.published) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same_as(b),
+            _ => false,
+        };
+        applied && self.running == other.running
+    }
 }
 
 impl Generation {
@@ -97,6 +135,7 @@ impl Generation {
             )),
             config: Arc::new(config),
             auth,
+            stamp: Stamp::default(),
         }
     }
 
@@ -132,7 +171,33 @@ impl Generation {
             )),
             config: Arc::new(config),
             auth,
+            stamp: Stamp::default(),
         }
+    }
+
+    /// This generation with `stamp`: every part shared by reference, so the
+    /// config, keys and compiled policies are the same objects.
+    pub(super) fn restamped(&self, stamp: Stamp) -> Self {
+        Self {
+            config: Arc::clone(&self.config),
+            auth: Arc::clone(&self.auth),
+            tool_policy: Arc::clone(&self.tool_policy),
+            #[cfg(feature = "firewall")]
+            firewall: Arc::clone(&self.firewall),
+            #[cfg(feature = "firewall")]
+            detector: self.detector,
+            #[cfg(feature = "firewall")]
+            collusion: Arc::clone(&self.collusion),
+            stamp,
+        }
+    }
+
+    /// The revision this generation was published under, with the running
+    /// revision of that moment. Every record of a request reads it from the
+    /// request's pin.
+    #[must_use]
+    pub(crate) fn stamp(&self) -> &Stamp {
+        &self.stamp
     }
 
     /// The published configuration.
