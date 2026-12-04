@@ -1038,6 +1038,7 @@ async function refreshDashboard(poll = false) {
   if (!shouldRender(s)) return;
   const state = authStateFrom(s.httpStatus, s.body);
   renderAuth(state);
+  if (s.httpStatus === 401) return; // M15 mutant probe: the last counts stay after a 401
   const d = (s.httpStatus === 200 && s.body) || {};
   document.getElementById('d-servers').textContent = d.server_count ?? '-';
   document.getElementById('d-tools').textContent = d.tool_count ?? '-';
