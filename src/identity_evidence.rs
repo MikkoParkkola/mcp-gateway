@@ -219,3 +219,19 @@
 //!     v
 //! }
 //! ```
+//!
+//! evidence: DER-CI
+//!
+//! ```compile_fail
+//! use mcp_gateway::mtls::CertIdentity;
+//! fn f(v: CertIdentity) -> Option<String> {
+//!     CertIdentity::from_der(&[] as &[u8]).ok().flatten().and_then(|c| c.common_name().map(String::from))
+//! }
+//! ```
+//!
+//! ```
+//! use mcp_gateway::mtls::CertIdentity;
+//! fn f(v: CertIdentity) -> Option<String> {
+//!     v.common_name().map(String::from)
+//! }
+//! ```
