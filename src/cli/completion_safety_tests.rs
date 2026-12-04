@@ -51,7 +51,7 @@ fn zsh_names(zsh: &str, path: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// C1a (zsh): each named context lists exactly its commands, the shell argument offers exactly the four shells, and
+/// C1a (zsh): each named context lists exactly its commands, the shell argument offers exactly the five shells, and
 /// every visible command's option block carries both global branches.
 #[test]
 fn zsh_carries_each_context_exactly() {
@@ -183,7 +183,7 @@ fn fish_and_powershell_lines_carry_short_and_help() {
             let help = fish_quoted(rest).0;
             fish_flags.insert((path.trim().to_owned(), short, format!("--{long}"), help));
         } else if let Some(rest) =
-            line.strip_prefix("complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at ")
+            line.strip_prefix("complete -c mcp-gateway -f -n \"__fish_mcp_gateway_sub ")
         {
             let (at, rest) = rest.split_once("\" -a '").expect("fish -a");
             if rest.starts_with('(') {

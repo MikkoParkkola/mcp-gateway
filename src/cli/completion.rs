@@ -326,7 +326,7 @@ fn fish_commands(command: &Command, path: &str, table: &mut String, lines: &mut 
         );
         let _ = writeln!(
             lines,
-            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '{name}' -d '{about}'"
+            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_sub {at}\" -a '{name}' -d '{about}'"
         );
     }
 }
@@ -370,7 +370,7 @@ const FISH_WALKER: &str = r#"function __fish_mcp_gateway_walk
     set -g __fish_mcp_gateway_path ''
     set -g __fish_mcp_gateway_waiting ''
     set -g __fish_mcp_gateway_index 0
-    set -l operands 0
+    set -g __fish_mcp_gateway_operands 0
     set -l table (__fish_mcp_gateway_table)
     set -l words (commandline -opc)
     for word in $words[2..-1]
@@ -379,15 +379,15 @@ const FISH_WALKER: &str = r#"function __fish_mcp_gateway_walk
             continue
         end
         set -l path "$__fish_mcp_gateway_path"
-        if test $__fish_mcp_gateway_index -eq 0; and test $operands -eq 0; and contains -- "$path|sub|$word|" $table
+        if test $__fish_mcp_gateway_index -eq 0; and test $__fish_mcp_gateway_operands -eq 0; and contains -- "$path|sub|$word|" $table
             set -g __fish_mcp_gateway_path (string trim -- "$path $word")
             continue
         end
-        if test $operands -eq 0; and test "$word" = --
-            set operands 1
+        if test $__fish_mcp_gateway_operands -eq 0; and test "$word" = --
+            set -g __fish_mcp_gateway_operands 1
             continue
         end
-        if test $operands -eq 0; and string match -q -- '-*' "$word"
+        if test $__fish_mcp_gateway_operands -eq 0; and string match -q -- '-*' "$word"
             if string match -rq '^--[^=]+=' -- "$word"
                 continue
             end
@@ -438,8 +438,13 @@ const FISH_PREDICATE: &str = r#"function __fish_mcp_gateway_at
         string match -q -- '-*' "$word"; and return 1
         test "$index" -eq $__fish_mcp_gateway_index
     else
+        test $__fish_mcp_gateway_operands -eq 0; or return 1
         test -n "$__fish_mcp_gateway_waiting"; or string match -q -- '-*' "$word"
     end
+end
+
+function __fish_mcp_gateway_sub
+    __fish_mcp_gateway_at $argv; and test $__fish_mcp_gateway_operands -eq 0
 end
 
 "#;
@@ -606,21 +611,22 @@ const POWERSHELL_WALKER: &str = r"    $path = 'mcp-gateway'
 
 const POWERSHELL_RESULTS: &str = r"    $attached = ''
     $option = $waiting
-    if ($option.Length -eq 0 -and $wordToComplete.StartsWith('--', [StringComparison]::Ordinal)) {
+    if ($option.Length -eq 0 -and -not $operands -and $wordToComplete.StartsWith('--', [StringComparison]::Ordinal)) {
         $equals = $wordToComplete.IndexOf('=')
         if ($equals -ge 0) {
             $option = $wordToComplete.Substring(0, $equals)
             $attached = $option + '='
         }
     }
-    # An attached short value (`-fjson`): the two-character flag must take a value.
-    if ($option.Length -eq 0 -and $wordToComplete.Length -gt 2 -and
+    # An attached short value (`-fjson`, `-f=json`): the two-character flag must take a value.
+    if ($option.Length -eq 0 -and -not $operands -and $wordToComplete.Length -gt 2 -and
         $wordToComplete.StartsWith('-', [StringComparison]::Ordinal) -and
         -not $wordToComplete.StartsWith('--', [StringComparison]::Ordinal)) {
         $short = Flag-At $path $wordToComplete.Substring(0, 2)
         if ($null -ne $short -and (Equal-Ordinal $short[4] 'required')) {
             $option = $short[2]
             $attached = $wordToComplete.Substring(0, 2)
+            if ($wordToComplete[2] -eq '=') { $attached += '=' }
         }
     }
     if ($option.Length -gt 0) {
@@ -632,7 +638,7 @@ const POWERSHELL_RESULTS: &str = r"    $attached = ''
         }
         return
     }
-    $flags = $wordToComplete.StartsWith('-', [StringComparison]::Ordinal)
+    $flags = -not $operands -and $wordToComplete.StartsWith('-', [StringComparison]::Ordinal)
     foreach ($row in $table) {
         if (-not (Equal-Ordinal $row[0] $path)) { continue }
         if ($flags) {
@@ -641,7 +647,7 @@ const POWERSHELL_RESULTS: &str = r"    $attached = ''
                 Offer $row[2] $row[2] 'ParameterName' $tip
                 if ($row[3].Length -gt 0) { Offer $row[3] $row[3] 'ParameterName' $tip }
             }
-        } elseif ($index -eq 0 -and (Equal-Ordinal $row[1] 'sub')) {
+        } elseif ($index -eq 0 -and -not $operands -and (Equal-Ordinal $row[1] 'sub')) {
             Offer $row[2] $row[2] 'Command' $row[3]
         } elseif ((Equal-Ordinal $row[1] 'pos') -and (Equal-Ordinal $row[2] ([string]$index))) {
             Offer $row[4] $row[3] 'ParameterValue' $row[3]

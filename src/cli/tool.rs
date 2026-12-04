@@ -94,9 +94,10 @@ pub enum ToolCommand {
 
     /// Generate shell completions
     ///
-    /// Outputs a completion script for the requested shell.  Tool names from
-    /// the local capabilities directory are injected as completions for the
-    /// `invoke` and `inspect` subcommands.
+    /// Outputs a completion script for the requested shell. In bash, zsh, fish
+    /// and PowerShell, tool names from the local capabilities directory complete
+    /// the tool argument of `invoke` and `inspect`; the elvish script completes
+    /// commands and flags only.
     ///
     /// # Install
     ///

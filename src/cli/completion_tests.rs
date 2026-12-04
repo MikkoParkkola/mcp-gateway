@@ -450,7 +450,7 @@ fn fish_and_powershell_carry_the_tree() {
             format!("{p} 0")
         };
         let head = format!(
-            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_at {at}\" -a '{name}' -d '"
+            "complete -c mcp-gateway -f -n \"__fish_mcp_gateway_sub {at}\" -a '{name}' -d '"
         );
         assert!(fish.contains(&head), "fish line for {p:?} {name}");
     }
@@ -483,7 +483,7 @@ fn fish_and_powershell_carry_the_tree() {
         .collect();
     assert_eq!(pwsh_flags, want_flags, "PowerShell flags");
     // Value bindings, `(path, positional index or option, value)`: the closed lists read from the visible tree plus
-    // the lists the completion copy adds (the five log levels at every path, the tool names, the four shells), equal
+    // the lists the completion copy adds (the five log levels at every path, the tool names, the five shells), equal
     // fish's printer cases and PowerShell's `pos`/`val` entries, each compared on its own.
     let mut bindings = BTreeSet::new();
     for (path, cmd) in visible_commands() {
