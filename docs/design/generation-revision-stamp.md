@@ -42,5 +42,7 @@ call that spans a config reload names a configuration its gates never read.
 
 ## What the id means
 
-The revision published when the request took its pin. Grants and capabilities
-are still read live at their gates.
+The record names the generation the request was pinned to, also when a reload
+lands mid-call. Grants and capabilities are still read live at their gates,
+and a replay runs no new decision, so the id does not name every input of an
+outcome.
