@@ -152,6 +152,29 @@ class FormulaCheck(unittest.TestCase):
         text = formula().replace(f'    sha256 "{PAGE_SHA}"', f'    sha256 "{PAGE_SHA}"\n    sha256 "{OTHER_SHA}"', 1)
         self.assert_refused(text, 'resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt')
 
+    def test_a_stage_call_only_inside_a_nested_block_is_no_install(self):
+        # FORMGAP.STAGE.1: Homebrew never runs a stage call that sits under `if false`.
+        text = formula().replace('    resource("man-page").stage { man1.install "mcp-gateway.1" }\n',
+                                 '    if false\n      resource("man-page").stage { man1.install "mcp-gateway.1" }\n    end\n')
+        self.assert_refused(text, 'no resource("man-page").stage { man1.install "mcp-gateway.1" }')
+
+    def test_a_url_and_sha256_only_as_quoted_text_are_refused(self):
+        # FORMGAP.DECL.1: a string that holds the declarations is not a declaration.
+        text = formula().replace(f'    url "{URL}"\n    sha256 "{PAGE_SHA}"\n',
+                                 f'    ohai \'url "{URL}"\'\n    ohai \'sha256 "{PAGE_SHA}"\'\n', 1)
+        done = self.run_check(text)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f'resource "man-page": url is not {URL}', done.stdout)
+        self.assertIn('resource "man-page": sha256 is not mcp-gateway.1\'s line in SHA256SUMS.txt', done.stdout)
+
+    def test_a_stage_call_after_a_nested_block_passes(self):
+        # release.yml's install: the per-OS `if` comes first, then the stage call at def install's own depth.
+        text = formula().replace('    bin.install "mcp-gateway"\n',
+                                 '    if OS.mac?\n      bin.install "mcp-gateway"\n    elsif OS.linux?\n'
+                                 '      bin.install "mcp-gateway"\n    end\n')
+        done = self.run_check(text)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
