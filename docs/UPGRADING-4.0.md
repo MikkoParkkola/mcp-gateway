@@ -1,8 +1,9 @@
 # Upgrading to 4.0.0
 
-From any 3.x release. No migration edits your `gateway.yaml`, and the gateway makes no automatic
-change to your configuration on upgrade. It starts on an unchanged configuration unless an item
-below refuses it.
+From any 3.x release. The gateway makes no automatic change to your `gateway.yaml` on upgrade.
+`mcp-gateway upgrade`, which you run yourself, deletes keys that 4.0 removed and names each line,
+or says why it cannot (items 29 and 173). The gateway starts on an unchanged configuration unless
+an item below refuses it.
 
 Each item's section begins with its startup behaviour, in one line:
 
