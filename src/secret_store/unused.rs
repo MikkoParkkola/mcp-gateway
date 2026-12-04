@@ -11,6 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+use super::inflight::{NotTaken, Probed, resolve, take};
 use super::{SecretStore, StoreError, StoreKind, UnusedEntry, Vault};
 use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
 use crate::wiped_bytes::{WipedBytes, WipedText};
@@ -338,6 +339,57 @@ pub(crate) fn delete_unused(
         })?;
     let kind = store.kind();
     let index = vault.index();
+    // One store call per name, in any process: before anything asks the store.
+    let in_flight = take(index, name).map_err(|error| match error {
+        NotTaken::Busy => DeleteRefused::Busy,
+        NotTaken::Failed(why) => {
+            DeleteRefused::Failed(format!("the in-flight lock could not be taken: {why}"))
+        }
+    })?;
+    // An earlier delete's mark is settled under the lock just taken; one the
+    // store cannot settle stays, and so does the entry.
+    let marked = index
+        .pending()
+        .map_err(|_| refuse(INDEX_UNREAD))?
+        .iter()
+        .any(|mark| mark.name == name && mark.store == kind.as_str());
+    let mut absence = Absence::Unasked;
+    if marked {
+        match resolve(index, store, name) {
+            Probed::Kept { class } => {
+                let why = class.unwrap_or_default();
+                return Err(DeleteRefused::Failed(format!(
+                    "an earlier delete of this entry could not be settled: {why}"
+                )));
+            }
+            // The probe just saw the entry gone and recorded its removal; the
+            // index checks below still run, then that answer stands.
+            Probed::Retired => absence = Absence::SeenByProbe,
+            Probed::Ended => {}
+        }
+    }
+    delete_settled(store, name, sources, index, kind, in_flight, absence)
+}
+/// Whether this delete's probe already saw the entry gone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Absence {
+    /// Seen gone and recorded by the probe just now: asking the store again
+    /// could only blur a settled answer.
+    SeenByProbe,
+    /// Not known: the store is asked.
+    Unasked,
+}
+/// The rest of [`delete_unused`], still under its vault lock and with the
+/// in-flight lock taken and any earlier mark settled.
+fn delete_settled(
+    store: &dyn SecretStore,
+    name: &str,
+    sources: &NamingSources,
+    index: &super::index::Index,
+    kind: StoreKind,
+    in_flight: super::InFlight,
+    absence: Absence,
+) -> Result<Deleted, DeleteRefused> {
     let live = index.live().map_err(|_| refuse(INDEX_UNREAD))?;
     let in_this = live
         .iter()
@@ -353,6 +405,9 @@ pub(crate) fn delete_unused(
         if !recorded {
             return Err(DeleteRefused::NotListed);
         }
+        if absence == Absence::SeenByProbe {
+            return Ok(Deleted::AlreadyGone);
+        }
         return match store.exists(name) {
             Ok(false) => Ok(Deleted::AlreadyGone),
             Ok(true) => Err(DeleteRefused::NotListed),
@@ -367,6 +422,12 @@ pub(crate) fn delete_unused(
     match store.exists(name) {
         Ok(true) => {}
         Ok(false) => {
+            // The absence is made durable before the index records it.
+            match store.settle_absent(name) {
+                Ok(()) => {}
+                Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+                Err(_) => return Err(refuse("the secret store could not be read")),
+            }
             index.append_removed_in(name, kind).map_err(unrecorded)?;
             return Ok(Deleted::AlreadyGone);
         }
@@ -384,10 +445,29 @@ pub(crate) fn delete_unused(
         Naming::NotNamed { digest } if digest != previous => return Err(DeleteRefused::Named),
         Naming::NotNamed { .. } => {}
     }
-    store.delete(name).map_err(|error| match error {
-        StoreError::TimedOut => DeleteRefused::TimedOut,
-        _ => refuse("the secret store could not delete the entry"),
-    })?;
+    // Write-ahead: the mark is durable before the store is called, so a call
+    // that outlives this delete is still known about.
+    index
+        .append_deleting(name, kind)
+        .map_err(|_| refuse("the delete could not be recorded before it started"))?;
+    let answer = store.delete_holding(name, in_flight);
+    #[cfg(test)]
+    seam::BEFORE_OUTCOME.with(|slot| {
+        if let Some(run) = slot.borrow_mut().take() {
+            run();
+        }
+    });
+    match answer {
+        Ok(()) => {}
+        // The call may still land: the mark stays for a later probe.
+        Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+        Err(_) => {
+            if let Err(error) = index.append_ended(name, kind) {
+                tracing::warn!(entry = %name, %error, "a refused delete's end was not recorded; a later probe ends it");
+            }
+            return Err(refuse("the secret store could not delete the entry"));
+        }
+    }
     #[cfg(test)]
     if seam::STOP_AFTER_STORE_DELETE.with(std::cell::Cell::get) {
         return Err(refuse("stopped at the seam"));
@@ -467,11 +547,18 @@ mod seam {
         pub(super) static STOP_AFTER_STORE_DELETE: Cell<bool> = const { Cell::new(false) };
         /// `Some` forces the keychain guard on or off for this thread; `None` follows the platform.
         pub(super) static GUARD_KEYCHAIN: Cell<Option<bool>> = const { Cell::new(None) };
+        /// Runs once the store's delete has answered, before its outcome line.
+        pub(super) static BEFORE_OUTCOME: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
     }
 }
 #[cfg(test)]
 #[path = "unused_delete_tests.rs"]
 mod delete_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "unused_late_delete_tests.rs"]
+mod late_delete_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "unused_seam_tests.rs"]

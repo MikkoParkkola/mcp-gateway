@@ -249,6 +249,7 @@ impl Limited {
 }
 
 impl SecretStore for Limited {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.touch();
         self.inner.kind()
