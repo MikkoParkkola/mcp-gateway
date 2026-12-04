@@ -84,6 +84,8 @@ impl Feature {
             }
             Self::Events => "events:\n  enabled: false\n  store_dir: '{dir}/events'\n",
             // The section is the presence key, so this is the explicit switch on its own.
+            Self::Playbooks => "playbooks:\n  enabled: false\n",
+        }
     }
 
     /// The feature's section path in a serialised config.
