@@ -241,14 +241,29 @@ enum PeerCert {
     Nameless,
 }
 
+/// Proof that a client certificate chain came from a finished TLS handshake:
+/// rustls verified it against the root store before handing it over. The
+/// field is private, so only this module can make one, and only from the live
+/// connection; [`CertIdentity::from_verified_peer`] takes nothing else.
+/// Neither Copy, Clone, Debug, Default nor Deserialize, so it cannot be copied,
+/// printed or read from data.
+pub(crate) struct PeerChainVerified<'a>(&'a [CertificateDer<'static>]);
+
+impl<'a> PeerChainVerified<'a> {
+    /// The verified chain, borrowed; leaf first.
+    pub(crate) fn chain(&self) -> &'a [CertificateDer<'static>] {
+        self.0
+    }
+}
+
 fn client_identity_from_peer_chain(
     peer_certs: Option<&[CertificateDer<'static>]>,
 ) -> io::Result<PeerCert> {
-    let Some(leaf) = peer_certs.and_then(|certs| certs.first()) else {
+    let Some(chain) = peer_certs.filter(|certs| !certs.is_empty()) else {
         return Ok(PeerCert::Absent);
     };
 
-    CertIdentity::from_der(leaf.as_ref())
+    CertIdentity::from_verified_peer(&PeerChainVerified(chain))
         .map(|identity| identity.map_or(PeerCert::Nameless, PeerCert::Named))
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
