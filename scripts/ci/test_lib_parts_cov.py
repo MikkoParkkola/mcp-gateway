@@ -30,7 +30,7 @@ while IFS= read -r executable; do
       [ -f "$found" ] && marker="$found"
     done
     if [ -n "$marker" ]; then
-      "$FAKE_REAL_PYTHON" -c "$FAKE_STAMP" "$marker" "$executable"
+      "$FAKE_REAL_PYTHON" -c "$FAKE_STAMP" "$marker" "$executable" || exit 97
     else
       touch "$executable"
     fi
@@ -160,6 +160,8 @@ class Coverage(unittest.TestCase):
                                      "the sole lib executable must move into p3/, preserving its name, contents and mode")
                 else:
                     self.assertNotEqual(done.returncode, 0, "zero or two lib executables must fail")
+                    # The count proves each case failed for its own reason, not because no fresh stamp landed.
+                    self.assertIn(f"expected one lib test executable, found {len(candidates)}", done.stderr)
                     self.assertEqual(self.snapshot(root / DEPS), before, "ambiguous candidates must not be moved")
                 self.assert_runner(root, log, "lib-3", "3")
 
