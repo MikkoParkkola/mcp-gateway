@@ -261,65 +261,132 @@ async fn control_6_a_modern_request_without_an_agent_id_is_refused() {
     );
 }
 
-/// A direct-route `tools/call` of `alpha/read` with idempotency key `shared`,
-/// from a caller whose certificate the TLS layer proved; returns the body.
+/// A modern (2026-07-28) direct-route `tools/call` of `alpha/read`, request
+/// `id`, idempotency key `shared`, from a caller whose certificate the TLS
+/// layer proved. Asserts a served JSON-RPC result; returns the body.
 async fn keyed_direct_call(
     fx: &crate::gateway::router::direct_guards_fixture::Fx,
+    id: u32,
     cert: crate::mtls::CertIdentity,
 ) -> Value {
     use crate::protocol::mrtr::IDEMPOTENCY_KEY_META;
-    let frame = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    let frame = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
         "name": "read", "arguments": {},
-        "_meta": {IDEMPOTENCY_KEY_META: "shared"},
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "ExampleClient", "version": "1.0.0"},
+            IDEMPOTENCY_KEY_META: "shared",
+        },
     }});
     let mut request = axum::http::Request::builder()
         .method("POST")
         .uri("/mcp/alpha")
         .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "read")
         .body(axum::body::Body::from(frame.to_string()))
         .unwrap();
     request.extensions_mut().insert(cert);
     let response = fx.router.clone().oneshot(request).await.unwrap();
-    assert_eq!(
-        response.status(),
-        StatusCode::OK,
-        "the keyed call is served"
-    );
+    let status = response.status();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK, "call {id}: {body}");
+    assert!(
+        body.get("error").is_none() && body["result"].is_object(),
+        "call {id} must be a served result: {body}"
+    );
+    body
 }
 
-/// Two callers proving different certificates send one idempotency key on the
-/// direct route, with auth off: each reaches the backend, neither is handed
-/// the other's stored result.
-#[tokio::test]
-async fn direct_route_idempotency_separates_mtls_callers() {
-    use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
-    keyed_direct_call(&fx, proven("alice")).await;
-    let second = keyed_direct_call(&fx, proven("bob")).await;
-    assert_eq!(
-        fx.calls.load(std::sync::atomic::Ordering::SeqCst),
-        2,
-        "two certificates shared one idempotency entry: {second}"
-    );
+/// A real client certificate named only by the URI SAN `uri`, through the
+/// parser production uses for a verified peer chain.
+fn proven_uri(uri: &str) -> crate::mtls::CertIdentity {
+    let mut params = rcgen::CertificateParams::default();
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    params.subject_alt_names = vec![rcgen::SanType::URI(
+        rcgen::string::Ia5String::try_from(uri).unwrap(),
+    )];
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test code: a throwaway certificate key"
+    )]
+    let key = rcgen::KeyPair::generate().unwrap();
+    let der = params.self_signed(&key).unwrap().der().to_vec();
+    crate::mtls::CertIdentity::from_der(&der)
+        .unwrap()
+        .expect("names someone")
 }
 
-/// Control for the row above: one certificate sending the key twice is
-/// deduplicated, so the separation there is not the guard skipped for all.
-#[tokio::test]
-async fn direct_route_same_mtls_caller_still_deduplicates() {
+/// Runs `case` on its own runtime under a recorder built like production's,
+/// then asserts neither fail-closed counter moved. Every caller here resolves,
+/// so a bypassed cache or a skipped guard would pass the call counts for the
+/// wrong reason.
+fn resolved(case: impl std::future::Future<Output = ()>) {
+    let recorder = crate::metrics::builder().build_recorder();
+    let handle = recorder.handle();
+    telemetry_metrics::with_local_recorder(&recorder, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(Box::pin(case));
+    });
+    let rendered = handle.render();
+    for name in [
+        "mcp_cache_bypass_total",
+        "mcp_idempotency_guard_skipped_total",
+    ] {
+        let moved = rendered
+            .lines()
+            .filter(|line| line.starts_with(name))
+            .filter_map(|line| line.rsplit(' ').next()?.parse::<f64>().ok())
+            .any(|value| value != 0.0);
+        assert!(
+            !moved,
+            "a resolvable caller was left unresolved ({name}):\n{rendered}"
+        );
+    }
+}
+
+/// Two callers proving certificates with different URI SANs send one
+/// idempotency key on the modern direct route, auth off: each reaches the
+/// backend, neither is handed the other's stored result.
+#[test]
+fn direct_route_idempotency_separates_mtls_callers() {
     use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
-    let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
-    let first = keyed_direct_call(&fx, proven("alice")).await;
-    let second = keyed_direct_call(&fx, proven("alice")).await;
-    assert_eq!(
-        fx.calls.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "the keyed repeat ran twice: {second}"
-    );
-    assert_eq!(
-        second["result"], first["result"],
-        "the repeat is the stored result"
-    );
+    resolved(async {
+        let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
+        keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice")).await;
+        let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/bob")).await;
+        assert_eq!(
+            fx.calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "two certificates shared one idempotency entry: {second}"
+        );
+    });
+}
+
+/// Control for the row above: two certificates naming the same URI SAN send
+/// the key twice, under different request ids, and the repeat is the stored
+/// result, so the separation there is not the guard skipped for everyone.
+#[test]
+fn direct_route_same_mtls_caller_still_deduplicates() {
+    use crate::gateway::router::direct_guards_fixture::{Answer, auth_off, fixture};
+    resolved(async {
+        let fx = Box::pin(auth_off(fixture(Answer::Ok, |_| {}))).await;
+        let first = keyed_direct_call(&fx, 1, proven_uri("spiffe://example.test/alice")).await;
+        let second = keyed_direct_call(&fx, 2, proven_uri("spiffe://example.test/alice")).await;
+        assert_eq!(
+            fx.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the keyed repeat ran twice: {second}"
+        );
+        assert_eq!(
+            second["result"], first["result"],
+            "the repeat is the first delivery's result"
+        );
+    });
 }
