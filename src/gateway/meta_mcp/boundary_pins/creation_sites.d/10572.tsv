@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/secret_store/files_other.rs	create_private	helper:create_new_private	1	helper	calls the crate's create_new_private
