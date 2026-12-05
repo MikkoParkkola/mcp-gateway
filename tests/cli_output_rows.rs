@@ -344,3 +344,53 @@ fn a_nested_typo_suggests_the_visible_command_there() {
         "{stderr}"
     );
 }
+
+/// C9a: a reader that closes before the script ends is not a failure. The bash script is larger than a pipe's
+/// buffer, so the binary is still writing when the reader goes and its write fails with a broken pipe: exit 0.
+#[test]
+fn completions_to_a_reader_that_closes_early_exit_0() {
+    let home = tempfile::tempdir().expect("home");
+    let mut child = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn() // spawn-check: waits for exit: one-shot CLI, reaped by wait_with_output
+        .expect("spawn");
+    let mut stdout = child.stdout.take().expect("stdout");
+    let mut first = [0_u8; 16];
+    stdout.read_exact(&mut first).expect("the script starts");
+    drop(stdout);
+    let out = child.wait_with_output().expect("wait");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// C9b: a standard output that cannot take the script (`/dev/full`) is a local failure: exit 1 and the shared
+/// message naming the write on stderr.
+#[cfg(target_os = "linux")]
+#[test]
+fn completions_to_a_full_stdout_fail_with_the_message() {
+    let home = tempfile::tempdir().expect("home");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(full))
+        .stderr(Stdio::piped())
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the completion script could not be written"),
+        "{stderr}"
+    );
+}
