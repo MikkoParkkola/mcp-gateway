@@ -148,6 +148,15 @@ pub(crate) fn before_mkdir(path: &Path) {
     let _ = path;
 }
 
+/// Fired just before a store takes back an entry it made, once it found the
+/// path no longer names the held directory. A no-op outside tests.
+pub(crate) fn before_take_back(path: &Path) {
+    #[cfg(test)]
+    seam::fire(path);
+    #[cfg(not(test))]
+    let _ = path;
+}
+
 /// Test builds only: one armed hook per thread, fired once at the next
 /// seam point ([`after_dir_judged`] or [`before_mkdir`]) on this thread, so a
 /// row can swap the directory between a judge and a use. Store calls run on

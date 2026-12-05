@@ -85,15 +85,85 @@ fn create_never_writes_through_the_link_and_refuses_a_stale_reference() {
 }
 
 /// A link to nowhere: the entry and its sync can only go to the held
-/// directory, and the reference is refused as above.
+/// directory, and the reference is refused as above, naming why the path no
+/// longer names the held directory; the entry existed until it was taken back.
 #[test]
 fn create_with_a_dangling_link_refuses_and_takes_its_entry_back() {
     let rig = rig();
     let name = fresh_name("swap", 18, 0x3);
-    swap_at_judge(rig.elsewhere.path().join("gone"));
-    assert!(rig.store.create(&name, b"v").is_err(), "a stale reference");
+    let target = rig.elsewhere.path().join("gone");
+    let real = rig.real.clone();
+    let entry = name.clone();
+    let seen = std::rc::Rc::new(std::cell::Cell::new(false));
+    let saw = std::rc::Rc::clone(&seen);
+    seam::arm(move |dir: &Path| {
+        std::fs::rename(dir, dir.with_extension("real")).expect("moved aside");
+        std::os::unix::fs::symlink(&target, dir).expect("the link");
+        // The next seam point is the take-back, once the re-open failed.
+        seam::arm(move |_: &Path| saw.set(real.join(&entry).exists()));
+    });
+    let got = rig.store.create(&name, b"v").map(|_| ());
+    assert!(
+        matches!(&got, Err(super::StoreError::Failed(why))
+            if why.contains("changed while a secret was saved") && why.contains("not a directory")),
+        "{got:?}"
+    );
+    assert!(seen.get(), "the entry was not in the held directory before the take-back");
     assert_swapped(&rig);
     assert!(!rig.real.join(&name).exists(), "the refused entry was left");
+}
+
+/// The take-back removes only the entry this create made: one replaced in
+/// between (another file under the same name) is left in place and reported.
+#[test]
+fn the_take_back_leaves_an_entry_it_did_not_make() {
+    let rig = rig();
+    let name = fresh_name("swap", 18, 0xc);
+    let target = rig.elsewhere.path().to_owned();
+    let entry = rig.real.join(&name);
+    seam::arm(move |dir: &Path| {
+        std::fs::rename(dir, dir.with_extension("real")).expect("moved aside");
+        std::os::unix::fs::symlink(&target, dir).expect("the link");
+        seam::arm(move |_: &Path| {
+            std::fs::remove_file(&entry).expect("the new entry");
+            std::fs::write(&entry, b"theirs\n").expect("a replacement");
+        });
+    });
+    let got = rig.store.create(&name, b"v").map(|_| ());
+    assert!(
+        matches!(&got, Err(super::StoreError::Failed(why)) if why.contains("left in place")),
+        "{got:?}"
+    );
+    assert_eq!(
+        std::fs::read(rig.real.join(&name)).expect("the replacement"),
+        b"theirs\n"
+    );
+}
+
+/// Once pinned, a directory moved away is a changed directory, not an empty
+/// store: exists, delete, settle and create are all refused, so nothing
+/// retires an index entry for a secret that still exists elsewhere.
+#[test]
+fn a_pinned_store_treats_its_moved_away_directory_as_changed_not_absent() {
+    let rig = rig();
+    let name = fresh_name("pin", 18, 0xb);
+    rig.store.create(&name, b"v").expect("created, which pins");
+    std::fs::rename(rig.store.entries_dir(), &rig.real).expect("moved away");
+    for (call, got) in [
+        ("exists", rig.store.exists(&name).map(|_| ())),
+        ("delete", rig.store.delete(&name)),
+        ("settle", rig.store.settle_absent(&name)),
+        (
+            "create",
+            rig.store.create(&fresh_name("pin", 18, 0xd), b"v").map(|_| ()),
+        ),
+    ] {
+        assert!(
+            matches!(&got, Err(super::StoreError::Failed(why)) if why.contains("changed")),
+            "{call}: {got:?}"
+        );
+    }
+    assert!(rig.real.join(&name).exists(), "the moved entry was removed");
 }
 
 #[test]

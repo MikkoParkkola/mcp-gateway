@@ -137,6 +137,8 @@ impl SecretStore for FilesStore {
         // back through the handle and the create refused.
         let still = self.open();
         if !matches!(still, Ok(Some(_))) {
+            #[cfg(unix)]
+            crate::held_dir::before_take_back(&self.dir);
             let _ = dir.unlink(name).and_then(|()| dir.sync(&self.dir));
             return Err(StoreError::Failed(
                 "the secrets directory changed while a secret was saved".into(),
