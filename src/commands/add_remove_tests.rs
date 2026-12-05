@@ -389,7 +389,9 @@ async fn list_json_returns_success_with_backends() {
 fn run_update_backend(name: &str, update: BackendUpdate, config: &Path) -> Result<(), String> {
     super::super::config_write::write(config, CommentLoss::Refuse, |gateway_config| {
         update_backend(gateway_config, name, update)
+            .map(|()| mcp_gateway::cli_support::SecretPlan::none())
     })
+    .map(drop)
 }
 
 #[tokio::test]

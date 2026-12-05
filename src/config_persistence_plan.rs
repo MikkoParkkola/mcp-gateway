@@ -1,0 +1,402 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! A config write in two steps: `plan_config` works out the change under the config lock and writes nothing;
+//! `ConfigPlan::apply` writes exactly that plan under the same hold. A dry run is a plan plus a print; a real run is a
+//! plan plus `apply`.
+
+use std::path::{Path, PathBuf};
+
+use crate::cli_support::{Opened, Outcome, SecretPlan};
+use crate::config::Config;
+
+use super::{CommentLoss, Splice, Unwritten, cli_lock, journal, lock, read_config, render};
+
+/// What a plan would do. Never holds a value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlanView {
+    /// The config file does not exist yet, and `apply` would create it.
+    pub creates: bool,
+    /// The file would change: new text, or a value moving to the secret store.
+    pub changes: bool,
+    /// The comment lines the write would drop, as `line N`.
+    pub dropped_comments: Vec<String>,
+    /// The fields bound for the secret store, never their values.
+    pub stored_fields: Vec<String>,
+}
+
+/// What an applied plan did.
+#[derive(Debug, Default)]
+pub struct Applied {
+    /// The comment lines the final write dropped, as `line N`.
+    pub dropped: Vec<String>,
+    /// Each stored field with its reference, never a value.
+    pub stored: Vec<(String, String)>,
+    /// The final adoption outcomes.
+    pub outcomes: Vec<Outcome>,
+}
+
+/// One planned write of the config file. It holds the config lock until it is applied or dropped, so what `apply`
+/// writes is exactly what was planned. Its fields are private, and its `Debug` prints the path and the view only.
+pub struct ConfigPlan {
+    path: PathBuf,
+    locked: lock::Locked,
+    /// The file as read under this lock hold, `None` when there is none: the final render's source.
+    current: Option<(Config, crate::wiped_bytes::WipedText)>,
+    /// The edited config, literals still in place.
+    config: Config,
+    mode: CommentLoss,
+    view: PlanView,
+    secrets: SecretPlan,
+    /// Row D15's seam: the substitution leaves the planned fields as they are.
+    #[cfg(test)]
+    skip_substitution: bool,
+}
+
+impl std::fmt::Debug for ConfigPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigPlan")
+            .field("path", &self.path)
+            .field("view", &self.view)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The edited config, its secret plan and its view, from the file's config and text (`None` for no file): `edit`
+/// run once, the render, and the proof that the rendered text parses. Writes nothing.
+fn core<F>(
+    path: &Path,
+    current: Option<(&Config, &str)>,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<(Config, SecretPlan, PlanView), String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    // No file: the default config, each switch decided by the environment alone, as a load of no file decides it.
+    let mut config = match current {
+        Some((config, _)) => config.clone(),
+        None => crate::config::presence::unwritten()
+            .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
+    };
+    let secrets = edit(&mut config)?;
+    let rendered = render_for_cli(path, current, &config, mode)?;
+    if let Some((text, _)) = &rendered {
+        parses(path, text)?;
+    }
+    let view = PlanView {
+        creates: current.is_none(),
+        changes: rendered.is_some() || !secrets.fields().is_empty(),
+        dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
+        stored_fields: secrets.fields().to_vec(),
+    };
+    Ok((config, secrets, view))
+}
+
+/// `render` for a CLI write, its refusal as a message ready to print.
+fn render_for_cli(
+    path: &Path,
+    current: Option<(&Config, &str)>,
+    config: &Config,
+    mode: CommentLoss,
+) -> Result<Option<(String, Vec<String>)>, String> {
+    let (before, text) = current.unzip();
+    render(path, before, text, config, mode, Splice::NoRemoval).map_err(|e| match e {
+        Unwritten::CommentLoss(message) => message,
+        Unwritten::Failed(message) => format!("Failed to write {}: {message}", path.display()),
+    })
+}
+
+/// Fail closed (GH462): text that does not parse as a config is never written.
+fn parses(path: &Path, text: &str) -> Result<Config, String> {
+    Config::from_file_text(text).map_err(|e| {
+        format!(
+            "Not saved: the new {} does not parse as a config: {e}",
+            path.display()
+        )
+    })
+}
+
+/// Entries the store step created, undecided. Dropped while still holding them (an unwind) it keeps them: a file
+/// already renamed into place may name them. Every returned error settles them explicitly first.
+struct Unsettled(Option<crate::secret_store::PendingSecrets>);
+
+impl Unsettled {
+    /// The write failed and the old file is still in place, so nothing names the entries: remove them.
+    fn discard(&mut self) {
+        if let Some(pending) = self.0.take() {
+            let kept = pending.discard();
+            if !kept.is_empty() {
+                // They stay indexed, so the unused listing shows them.
+                tracing::warn!(
+                    not_removed = kept.len(),
+                    "secret entries of a config write that was not saved could not be removed"
+                );
+            }
+        }
+    }
+
+    /// The write landed: keep them.
+    fn keep(&mut self) {
+        if let Some(pending) = self.0.take() {
+            pending.keep();
+        }
+    }
+}
+
+impl Drop for Unsettled {
+    fn drop(&mut self) {
+        if let Some(pending) = self.0.take() {
+            pending.abandon();
+        }
+    }
+}
+
+impl ConfigPlan {
+    /// What the plan would do.
+    #[must_use]
+    pub fn view(&self) -> &PlanView {
+        &self.view
+    }
+
+    /// Write exactly this plan, under the lock it holds: open the secret store when the plan moves a value to it,
+    /// store each value and put its reference in place, then write the file (nothing when its text would not change).
+    ///
+    /// # Errors
+    ///
+    /// A message ready to print: the store's refusal, a value larger than it keeps, the final render's refusal, or a
+    /// write that failed. Nothing is written and every entry this call created is removed.
+    pub fn apply(self) -> Result<Applied, String> {
+        let dir = self
+            .path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let choice = self.config.secrets.store;
+        self.apply_with(move || {
+            let refused = |e: crate::secret_store::StoreError| {
+                crate::cli_support::store_refused(choice, &e)
+            };
+            let chosen = crate::secret_store::choose_store(choice, &dir).map_err(refused)?;
+            let vault = crate::secret_store::Vault::for_config_dir(&dir).map_err(refused)?;
+            Ok((vault, chosen.store))
+        })
+    }
+
+    /// `apply` over a secret store that `open` provides, once, and only when there is a value to store.
+    pub(crate) fn apply_with(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+    ) -> Result<Applied, String> {
+        let mut entries = Unsettled(None);
+        let applied = self.store_and_write(open, &mut entries);
+        match &applied {
+            Ok(_) => entries.keep(),
+            Err(_) => entries.discard(),
+        }
+        applied
+    }
+
+    /// The body of `apply_with`; `entries` receives the store step's entries as soon as they exist.
+    fn store_and_write(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+        entries: &mut Unsettled,
+    ) -> Result<Applied, String> {
+        let Self {
+            path,
+            locked,
+            current,
+            mut config,
+            mode,
+            secrets,
+            #[cfg(test)]
+            skip_substitution,
+            ..
+        } = self;
+        let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
+        entries.0 = stored.pending;
+        // A server skipped for size goes back to what the file held under its name, or out.
+        for name in &stored.skipped {
+            match current.as_ref().and_then(|(c, _)| c.backends.get(name)) {
+                Some(original) => config.backends.insert(name.clone(), original.clone()),
+                None => config.backends.remove(name),
+            };
+        }
+        let references: Vec<String> = entries.0.as_ref().map_or_else(Vec::new, |p| p.refs().to_vec());
+        let mut references = references.into_iter();
+        let mut stored_fields = Vec::new();
+        for backend in &stored.kept {
+            for (header, key, _) in &backend.literals {
+                let Some(reference) = references.next() else {
+                    break;
+                };
+                #[cfg(test)]
+                let substitute = !skip_substitution;
+                #[cfg(not(test))]
+                let substitute = true;
+                if substitute && let Some(target) = config.backends.get_mut(&backend.name) {
+                    let map = if *header {
+                        &mut target.headers
+                    } else {
+                        &mut target.env
+                    };
+                    map.insert(key.clone(), reference.clone());
+                }
+                let place = if *header { "headers" } else { "env" };
+                stored_fields.push((format!("backends.{}.{place}.{key}", backend.name), reference));
+            }
+        }
+        // The check that cannot be skipped, by planned field: a kept field still holding its literal is refused.
+        let leaked = stored.kept.iter().any(|backend| {
+            backend.literals.iter().any(|(header, key, value)| {
+                config.backends.get(&backend.name).is_some_and(|target| {
+                    let map = if *header { &target.headers } else { &target.env };
+                    map.get(key) == Some(value)
+                })
+            })
+        });
+        if leaked {
+            return Err("Not saved: a value bound for the secret store is still in the config".to_owned());
+        }
+        // Row D14's panic point: after the entries exist, before the write.
+        #[cfg(test)]
+        if PANIC_BEFORE_WRITE.with(std::cell::Cell::get) {
+            panic!("the seam unwinds after the entries exist, before the write");
+        }
+        // Rendered again from the file's original text: the references are only known now, and a skip changes the
+        // edit, so this render decides for itself.
+        let rendered = render_for_cli(
+            &path,
+            current.as_ref().map(|(c, t)| (c, t.expose_str())),
+            &config,
+            mode,
+        )?;
+        // Checked even when nothing is written, so no apply reports on a config the path no longer names.
+        locked.may_write(&path)?;
+        let mut dropped = Vec::new();
+        if let Some((text, lines)) = rendered {
+            let parsed = parses(&path, &text)?;
+            super::write_yaml_at(&locked.target, &text)?;
+            dropped = lines;
+            // A rule the firewall-on load refuses stays as it was, and warns.
+            #[cfg(feature = "firewall")]
+            crate::security::firewall::warn_refused_rules(&parsed);
+            #[cfg(not(feature = "firewall"))]
+            let _ = parsed;
+        }
+        Ok(Applied {
+            dropped,
+            stored: stored_fields,
+            outcomes: stored.outcomes,
+        })
+    }
+
+    /// Test seam (row D14): `apply_with` with its panic point armed, so it unwinds inside `apply_with`, after the
+    /// store step and before the write.
+    #[cfg(test)]
+    pub(crate) fn apply_with_panic_before_write(
+        self,
+        open: impl FnOnce() -> Result<Opened, String>,
+    ) -> Result<Applied, String> {
+        /// Disarms the panic point however the call ends.
+        struct Disarm;
+        impl Drop for Disarm {
+            fn drop(&mut self) {
+                PANIC_BEFORE_WRITE.with(|armed| armed.set(false));
+            }
+        }
+        PANIC_BEFORE_WRITE.with(|armed| armed.set(true));
+        let _disarm = Disarm;
+        self.apply_with(open)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Row D14's panic point inside `apply_with`, armed only by `apply_with_panic_before_write`.
+    static PANIC_BEFORE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Plan an edit of the config at `path`: take the lock, load, run `edit` on a copy, and work out the write it would
+/// make, writing nothing and opening no secret store. The plan holds the lock until it is applied or dropped, so a
+/// second plan of the same file waits for it. A missing file is planned as a create.
+///
+/// `edit` must change the `Config` it is given. Replacing it with a copy loaded earlier writes that old copy back and
+/// loses what other writers saved since, which is exactly what the lock exists to prevent.
+///
+/// Takes the lock blocking, waiting up to 30 seconds; an async caller uses the reload module's write API instead.
+///
+/// # Errors
+///
+/// `edit`'s own error; the refusal, which starts with `Not saved:`; a lock that cannot be taken; an existing file
+/// that does not load; or a validation or serialisation failure. Each is a message ready to print.
+pub fn plan_config<F>(path: &Path, mode: CommentLoss, edit: F) -> Result<ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    // Advisory only: a file that does not load is refused before the lock file is made. The load under the lock is
+    // the authoritative one. Skipped while a replace journal is pending: `cli_lock` refuses that write.
+    if !journal::exists(path) {
+        super::load_existing_or_default(path)
+            .map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
+    }
+    let locked = cli_lock(path)?;
+    let current = read_config(path, &locked)?;
+    let (config, secrets, view) = core(
+        path,
+        current.as_ref().map(|(c, t)| (c, t.expose_str())),
+        mode,
+        edit,
+    )?;
+    Ok(ConfigPlan {
+        path: path.to_path_buf(),
+        locked,
+        current,
+        config,
+        mode,
+        view,
+        secrets,
+        #[cfg(test)]
+        skip_substitution: false,
+    })
+}
+
+/// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and no file
+/// access: what a plan needs that no file can tell. `path` names the file in messages only.
+#[allow(dead_code, reason = "the wizard's first-run dry run calls it")]
+pub(crate) fn plan_text<F>(
+    path: &Path,
+    current: Option<&str>,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<PlanView, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    let loaded = current
+        .map(|text| {
+            Config::load_literal_from_text(path, text)
+                .map(|config| (config, text))
+                .map_err(|e| format!("Failed to load {}: {e}", path.display()))
+        })
+        .transpose()?;
+    core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit).map(|(_, _, view)| view)
+}
+
+/// Row D15's seam: a plan whose substitution step skips its planned fields, so `apply` must catch a literal still in
+/// the config by its planned field.
+#[cfg(test)]
+pub(crate) fn plan_skipping_substitution<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    plan_config(path, mode, edit).map(|plan| ConfigPlan {
+        skip_substitution: true,
+        ..plan
+    })
+}

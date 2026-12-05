@@ -10,7 +10,12 @@ use crate::fs_lock::ExclusiveFileLock;
 
 #[path = "config_persistence_data_dir.rs"]
 mod data_dir;
+#[path = "config_persistence_plan.rs"]
+mod plan;
 pub use data_dir::gateway_data_dir;
+#[cfg(test)]
+pub(crate) use plan::plan_skipping_substitution;
+pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
 
 /// Load config from `path`, returning the default config, each switch decided
 /// by the environment alone, when the file is absent.
@@ -47,10 +52,11 @@ pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
 ///
 /// Deprecated: it replaces the file from the caller's snapshot with no
 /// concurrency check, so a change another writer made after the snapshot
-/// was taken is lost. Use [`edit_config`]. Removal is planned for 5.0.
+/// was taken is lost. Use [`plan_config`], then [`ConfigPlan::apply`].
+/// Removal is planned for 5.0.
 #[deprecated(
     since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use edit_config"
+    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use plan_config, then ConfigPlan::apply"
 )]
 pub fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     let locked = lock_for_cli(path)?;
@@ -772,6 +778,11 @@ mod tests;
 #[cfg(test)]
 #[path = "config_persistence_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_plan_tests.rs"]
+mod plan_tests;
 
 #[cfg(tp3)]
 #[cfg(all(test, feature = "firewall"))]

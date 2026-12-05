@@ -5,7 +5,11 @@
 
 #[path = "cli_support/init.rs"]
 mod init;
+#[path = "cli_support/plan.rs"]
+mod plan;
+pub use crate::secret_store::SecretPlan;
 pub(crate) use init::write_init_files;
+pub(crate) use plan::{plan_adopt_literals, plan_backend_literals};
 
 /// Whether `c` is a Unicode format character (general category Cf): bidi
 /// overrides, zero-width marks and their kin, which reorder or hide the
@@ -270,14 +274,13 @@ pub fn store_backend_literals(
     })
 }
 
-/// [`store_backend_literals`] over a store that `open` provides, once, and
-/// only when there is a value to store.
-pub(crate) fn store_backend_with(
-    config: &mut crate::config::Config,
+/// The checks [`store_backend_with`] makes before any store opens, then each named backend's literals the shared
+/// rule stores: the front half that `plan::plan_backend_literals` shares with it.
+fn backend_candidates(
+    config: &crate::config::Config,
     names: &[&str],
     keep_as_text: &[String],
-    open: impl FnOnce() -> Result<Opened, String>,
-) -> Result<(Adoption, Vec<(String, String)>), String> {
+) -> Result<Vec<Candidate>, String> {
     let mut candidates = Vec::with_capacity(names.len());
     let mut known = std::collections::HashSet::new();
     for (outcome, name) in names.iter().enumerate() {
@@ -321,6 +324,18 @@ pub(crate) fn store_backend_with(
             "--keep-as-text {missing}: no such field; nothing was written"
         ));
     }
+    Ok(candidates)
+}
+
+/// [`store_backend_literals`] over a store that `open` provides, once, and
+/// only when there is a value to store.
+pub(crate) fn store_backend_with(
+    config: &mut crate::config::Config,
+    names: &[&str],
+    keep_as_text: &[String],
+    open: impl FnOnce() -> Result<Opened, String>,
+) -> Result<(Adoption, Vec<(String, String)>), String> {
+    let mut candidates = backend_candidates(config, names, keep_as_text)?;
     let outcomes = names
         .iter()
         .map(|name| Outcome::Adopted {
@@ -342,9 +357,7 @@ pub(crate) fn store_backend_with(
             .map(|(header, key, _)| format!("backends.{}.{}", c.name, field_of(*header, key)))
     });
     if let Some(field) = over {
-        return Err(format!(
-            "{field} is larger than the secret store keeps; nothing was written"
-        ));
+        return Err(too_large(&field));
     }
     let fields: Vec<(usize, bool, String)> = candidates
         .iter()
@@ -410,12 +423,12 @@ fn stored_literals(
     literals
 }
 
-type Opened = (
+pub(crate) type Opened = (
     crate::secret_store::Vault,
     std::sync::Arc<dyn crate::secret_store::SecretStore + Send + Sync>,
 );
 
-fn store_refused(
+pub(crate) fn store_refused(
     choice: crate::config::SecretStoreChoice,
     error: &crate::secret_store::StoreError,
 ) -> String {
@@ -442,41 +455,13 @@ pub(crate) fn adopt_with(
     if let Some((_, store)) = &opened {
         // A value the store cannot keep skips its server, not the import.
         let limit = store.limit();
-        candidates.retain(|candidate| {
-            let mut over: Vec<(&'static str, String)> = candidate
-                .literals
-                .iter()
-                .filter(|(_, _, value)| value.len() > limit)
-                .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
-                .collect();
-            if over.is_empty() {
-                return true;
-            }
-            over.sort_by(|a, b| a.1.cmp(&b.1));
-            outcomes[candidate.outcome] = Outcome::Skipped {
-                name: candidate.name.clone(),
-                reasons: over,
-                skip: Skip::Refused,
-            };
-            false
-        });
+        candidates.retain(|candidate| kept_by_size(candidate, &mut outcomes, limit));
     }
-    let refused = outcomes.iter().any(|outcome| {
-        matches!(
-            outcome,
-            Outcome::Skipped {
-                skip: Skip::Refused,
-                ..
-            }
-        )
-    });
+    let refused = any_refused(&outcomes);
     // Nothing adopted fails the run only when a server was refused; a run
     // whose only finds were left out by rule writes nothing and succeeds.
     if candidates.is_empty() && refused {
-        return Err(format!(
-            "no discovered server could be adopted; nothing was written: {}",
-            describe_skipped(&outcomes)
-        ));
+        return Err(nothing_adoptable(&outcomes));
     }
 
     // Outside an `Adoption` until the end: an `Err` before then drops it
@@ -493,13 +478,7 @@ pub(crate) fn adopt_with(
     for Candidate { name, backend, .. } in &candidates {
         backend
             .check_secret_references(name, &overlay)
-            .map_err(|refused| {
-                format!(
-                    "discovered server \"{}\" has secret references that do not resolve: {}",
-                    shown(name),
-                    shown(&refused.join("; "))
-                )
-            })?;
+            .map_err(|refused| unresolved_references(name, &refused))?;
     }
     for Candidate { name, backend, .. } in candidates {
         config.backends.insert(name, backend);
@@ -632,6 +611,163 @@ fn store_literals(
     Ok(Some(pending))
 }
 
+/// What `ConfigPlan::apply`'s store step did: the entries it created (undecided), the planned backends it kept, in
+/// plan order, the names of those a value too large for the store skipped, and the final outcomes.
+pub(crate) struct Stored {
+    pub(crate) pending: Option<crate::secret_store::PendingSecrets>,
+    pub(crate) kept: Vec<crate::secret_store::PlannedBackend>,
+    pub(crate) skipped: Vec<String>,
+    pub(crate) outcomes: Vec<Outcome>,
+}
+
+/// `ConfigPlan::apply`'s store step: open the store through `open` only when the plan holds a literal, check every
+/// value against the store's limit before any entry is created (an oversized value refuses a backend from `add` or
+/// `setup`, and skips an adopted server with its reason), then create the kept backends' entries in one save. The
+/// references come back in `kept`'s literal order.
+pub(crate) fn store_planned(
+    choice: crate::config::SecretStoreChoice,
+    plan: &SecretPlan,
+    open: impl FnOnce() -> Result<Opened, String>,
+) -> Result<Stored, String> {
+    use crate::secret_store::{LOCK_WAIT, NewSecretOwned, SaveError, create_secrets};
+
+    let mut outcomes = plan.outcomes().to_vec();
+    let planned = plan.backends();
+    if planned.iter().all(|b| b.literals.is_empty()) {
+        return Ok(Stored {
+            pending: None,
+            kept: planned.to_vec(),
+            skipped: Vec::new(),
+            outcomes,
+        });
+    }
+    let (vault, store) = open()?;
+    let limit = store.limit();
+    let mut kept = Vec::with_capacity(planned.len());
+    let mut skipped = Vec::new();
+    for backend in planned {
+        let mut over: Vec<(&'static str, String)> = backend
+            .literals
+            .iter()
+            .filter(|(_, _, value)| value.len() > limit)
+            .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
+            .collect();
+        if over.is_empty() {
+            kept.push(backend.clone());
+            continue;
+        }
+        over.sort_by(|a, b| a.1.cmp(&b.1));
+        let Some(at) = backend.outcome else {
+            return Err(too_large(&format!("backends.{}.{}", backend.name, over[0].1)));
+        };
+        // A value the store cannot keep skips its server, not the import.
+        outcomes[at] = Outcome::Skipped {
+            name: backend.name.clone(),
+            reasons: over,
+            skip: Skip::Refused,
+        };
+        skipped.push(backend.name.clone());
+    }
+    if !outcomes.is_empty() && kept.is_empty() && any_refused(&outcomes) {
+        return Err(nothing_adoptable(&outcomes));
+    }
+    let literals: Vec<NewSecretOwned> = kept
+        .iter()
+        .flat_map(|b| {
+            b.literals.iter().map(|(header, key, value)| NewSecretOwned {
+                field: format!("backends.{}.{}", b.name, field_of(*header, key)),
+                value: crate::wiped_bytes::WipedBytes::new(value.clone().into_bytes()),
+            })
+        })
+        .collect();
+    let pending = if literals.is_empty() {
+        None
+    } else {
+        let pending = create_secrets(
+            vault,
+            store,
+            &literals,
+            std::time::Instant::now() + LOCK_WAIT,
+        )
+        .map_err(|error| match error {
+            SaveError::Refused(e) | SaveError::Store(e) => store_refused(choice, &e),
+            SaveError::Commit(never) => match never {},
+        })?;
+        // A short list would leave a literal as text: refuse (dropping `pending` removes the entries).
+        if pending.refs().len() != literals.len() {
+            return Err("the secret store returned fewer references than values; \
+                 nothing was written"
+                .to_owned());
+        }
+        Some(pending)
+    };
+    Ok(Stored {
+        pending,
+        kept,
+        skipped,
+        outcomes,
+    })
+}
+
+/// The refusal when no offered server is left to adopt and one was refused: one home for its words, which both the
+/// adoption that writes today and the plan-then-apply adoption print.
+fn nothing_adoptable(outcomes: &[Outcome]) -> String {
+    format!(
+        "no discovered server could be adopted; nothing was written: {}",
+        describe_skipped(outcomes)
+    )
+}
+
+/// The refusal for a discovered server whose secret references do not resolve (`refused` names them): one home for
+/// its words, shared as [`nothing_adoptable`]'s are.
+fn unresolved_references(name: &str, refused: &[String]) -> String {
+    format!(
+        "discovered server \"{}\" has secret references that do not resolve: {}",
+        shown(name),
+        shown(&refused.join("; "))
+    )
+}
+
+/// The refusal for a value the secret store cannot keep, by `field` (`backends.<name>.env.KEY`): one home for its
+/// words, shared by the write of today and `apply`.
+fn too_large(field: &str) -> String {
+    format!("{field} is larger than the secret store keeps; nothing was written")
+}
+
+/// Whether `candidate` keeps its place under a store that keeps `limit` bytes: a value over it skips the server,
+/// its outcome naming each such field (`value_too_large`), sorted by field.
+fn kept_by_size(candidate: &Candidate, outcomes: &mut [Outcome], limit: usize) -> bool {
+    let mut over: Vec<(&'static str, String)> = candidate
+        .literals
+        .iter()
+        .filter(|(_, _, value)| value.len() > limit)
+        .map(|(header, key, _)| ("value_too_large", field_of(*header, key)))
+        .collect();
+    if over.is_empty() {
+        return true;
+    }
+    over.sort_by(|a, b| a.1.cmp(&b.1));
+    outcomes[candidate.outcome] = Outcome::Skipped {
+        name: candidate.name.clone(),
+        reasons: over,
+        skip: Skip::Refused,
+    };
+    false
+}
+
+/// Whether any outcome is a refusal, not a skip by rule.
+fn any_refused(outcomes: &[Outcome]) -> bool {
+    outcomes.iter().any(|outcome| {
+        matches!(
+            outcome,
+            Outcome::Skipped {
+                skip: Skip::Refused,
+                ..
+            }
+        )
+    })
+}
+
 /// A server that passed the rule, before its literals are stored.
 struct Candidate {
     outcome: usize,
@@ -691,3 +827,8 @@ mod store_tests;
 #[cfg(test)]
 #[path = "cli_support/init_store_tests.rs"]
 mod init_store_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "cli_support/plan_tests.rs"]
+mod plan_tests;
