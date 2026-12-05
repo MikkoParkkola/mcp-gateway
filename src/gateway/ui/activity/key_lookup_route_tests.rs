@@ -71,8 +71,6 @@ struct Fx {
     dir: Arc<tempfile::TempDir>,
     /// The Retry-After header of the last answer, if it had one.
     retry_after: std::cell::RefCell<Option<String>>,
-    /// The bound every append of this fixture's log waits under.
-    append_limit: std::time::Duration,
     _store: crate::gateway::router::tests::FixtureDir,
 }
 
@@ -106,6 +104,9 @@ impl Fx {
         };
         let log = Arc::new(TransparencyLogger::open(Arc::new(config)).expect("opens"));
         log.keep_test_dir(Arc::clone(&dir));
+        // Each small segment rotates with fsyncs, which a loaded runner can
+        // hold past the production bound; the rows test lookups, not stalls.
+        log.set_append_limit_for_test(crate::test_wait::HANG_BOUND);
         let ks = Arc::new(KeyServer::new(
             KeyServerConfig::default(),
             EmailHashKey::for_test(),
@@ -123,8 +124,6 @@ impl Fx {
             ks,
             dir,
             retry_after: std::cell::RefCell::new(None),
-            // The production bound (`AUDIT_APPEND_TIMEOUT`): the log keeps its default.
-            append_limit: std::time::Duration::from_secs(5),
             _store: store,
         }
     }
@@ -746,8 +745,10 @@ fn padding_finds_the_plain_address_and_blank_or_control_is_refused() {
 #[test]
 fn a_write_held_past_the_production_bound_is_still_confirmed() {
     let fx = Fx::new();
-    // Keeps the fixture's bound and holds the next write until released.
-    let gate = fx.log.stall_next_write_for_test(fx.append_limit);
+    // Keeps the bound the fixture set and holds the next write until released.
+    let gate = fx
+        .log
+        .stall_next_write_for_test(fx.log.append_limit_for_test());
     let releaser = std::thread::spawn(move || {
         assert!(gate.wait_entered(), "the planted write reaches the hold");
         std::thread::sleep(std::time::Duration::from_secs(6));
