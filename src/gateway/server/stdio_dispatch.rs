@@ -649,7 +649,11 @@ impl Gateway {
                 let who = crate::security::audit::AuditWho::from_caller(&caller);
                 let site = (AnswerId::Present(id), SigningSite::Check);
                 let answer = crate::gateway::router::answer_stdio_signing_refusal(
-                    meta_mcp, who, request, site, error,
+                    meta_mcp,
+                    (who, generation.generation()),
+                    request,
+                    site,
+                    error,
                 );
                 break 'tool_call Box::pin(answer).await;
             }

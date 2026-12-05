@@ -415,10 +415,11 @@ pub(super) fn stdio_audit_who(
 
 /// The answer to a request [`Unprepared`] stopped: as it stands, or, for a
 /// signing refusal, recorded first by the writer `/mcp` uses, keeping its
-/// early place ahead of every gate.
+/// early place ahead of every gate. `pin` is the generation the message
+/// took on arrival, which its record names.
 pub(super) async fn answer_unprepared(
     meta_mcp: &crate::gateway::meta_mcp::MetaMcp,
-    request: &serde_json::Value,
+    (request, pin): (&serde_json::Value, &crate::config_reload::Generation),
     session_id: &str,
     stop: Unprepared,
 ) -> serde_json::Value {
@@ -429,7 +430,7 @@ pub(super) async fn answer_unprepared(
     let (called, arguments) = crate::gateway::router::call_name_and_arguments(request);
     crate::gateway::router::answer_stdio_signing_refusal(
         meta_mcp,
-        stdio_audit_who(meta_mcp.record_key()),
+        (stdio_audit_who(meta_mcp.record_key()), pin),
         (arguments, called, session_id),
         (id, crate::gateway::router::SigningSite::Intake),
         error,
