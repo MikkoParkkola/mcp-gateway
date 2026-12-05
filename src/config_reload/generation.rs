@@ -39,10 +39,17 @@ pub struct Generation {
     #[cfg(feature = "firewall")]
     collusion: Arc<crate::security::firewall::CollusionView>,
     /// The revision this generation was published under, with the running
-    /// revision beside it: empty until the publish sets it under the swap's
-    /// lock, so a request reads it from its pin and never from a later one.
-    stamp: Stamp,
+    /// revision beside it: unset until the publish sets it, once, under the
+    /// swap's lock, so a request reads it from its pin and never from a
+    /// later one.
+    stamp: std::sync::OnceLock<Stamp>,
 }
+
+/// The stamp of a generation not yet published: no revision.
+static UNSTAMPED: Stamp = Stamp {
+    published: None,
+    running: None,
+};
 
 /// The revision a generation was published under and the running revision
 /// at that moment.
@@ -135,7 +142,7 @@ impl Generation {
             )),
             config: Arc::new(config),
             auth,
-            stamp: Stamp::default(),
+            stamp: std::sync::OnceLock::new(),
         }
     }
 
@@ -171,7 +178,7 @@ impl Generation {
             )),
             config: Arc::new(config),
             auth,
-            stamp: Stamp::default(),
+            stamp: std::sync::OnceLock::new(),
         }
     }
 
@@ -188,16 +195,26 @@ impl Generation {
             detector: self.detector,
             #[cfg(feature = "firewall")]
             collusion: Arc::clone(&self.collusion),
-            stamp,
+            stamp: std::sync::OnceLock::from(stamp),
+        }
+    }
+
+    /// `generation` stamped for its publish: the same generation when it was
+    /// never published, so what the publish was handed is what is published;
+    /// a copy sharing every part when it already carries a stamp.
+    pub(super) fn stamped(generation: Arc<Self>, stamp: Stamp) -> Arc<Self> {
+        match generation.stamp.set(stamp) {
+            Ok(()) => generation,
+            Err(stamp) => Arc::new(generation.restamped(stamp)),
         }
     }
 
     /// The revision this generation was published under, with the running
-    /// revision of that moment. Every record of a request reads it from the
-    /// request's pin.
+    /// revision of that moment; no revision before its publish. Every record
+    /// of a request reads it from the request's pin.
     #[must_use]
     pub(crate) fn stamp(&self) -> &Stamp {
-        &self.stamp
+        self.stamp.get().unwrap_or(&UNSTAMPED)
     }
 
     /// The published configuration.

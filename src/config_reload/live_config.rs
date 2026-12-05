@@ -731,7 +731,7 @@ impl LiveConfig {
             );
             let served = recorded_revision.clone();
             // The revision is fixed here, under the lock that swaps it in.
-            let generation = Arc::new(generation.restamped(inner.stamp_with(applied)));
+            let generation = Generation::stamped(generation, inner.stamp_with(applied));
             let replaced = std::mem::replace(
                 &mut *inner,
                 Published {
