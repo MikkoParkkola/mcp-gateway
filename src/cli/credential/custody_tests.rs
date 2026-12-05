@@ -422,6 +422,32 @@ fn unix_link_loop_in_the_root_path_is_refused_by_the_hop_limit() {
     );
 }
 
+/// S43: a link the user owns, but in a folder others may write and that is
+/// not sticky, could be swapped between its check and its use, so the folder
+/// holding it is refused, by name, before the link is read.
+#[cfg(unix)]
+#[test]
+fn unix_link_in_a_folder_others_may_write_is_refused() {
+    let base = private_tempdir().unwrap();
+    let real = std::fs::canonicalize(base.path()).unwrap();
+    folder(&real.join("t"), 0o700);
+    let open = real.join("w");
+    folder(&open, 0o777);
+    std::os::unix::fs::symlink("../t", open.join("l")).unwrap();
+    let root = open.join("l").join("root");
+    let got = write_secret(on_disk(&root), "e", b"k");
+    assert_eq!(
+        got,
+        Err(CredentialError::Ancestry {
+            path: open.clone(),
+            why: "writable by others and not sticky",
+        }),
+        "S43"
+    );
+    let inside = std::fs::read_dir(real.join("t")).unwrap().count();
+    assert_eq!(inside, 0, "S43: nothing made behind the link");
+}
+
 /// The folders the last save synced, cleared before and after a row.
 #[cfg(unix)]
 fn synced_by(save: impl FnOnce()) -> Vec<std::path::PathBuf> {
