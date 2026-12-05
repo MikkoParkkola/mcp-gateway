@@ -199,10 +199,7 @@ pub fn generate(shell: CompletionShell, tree: Command) -> Generated {
     if shell == CompletionShell::Bash {
         script = bash_arm_labels_fixed(&script, &bin).0;
     }
-    Generated {
-        script,
-        left_out,
-    }
+    Generated { script, left_out }
 }
 
 /// `source` rebuilt without its hidden arguments, at every depth. `clap_complete` offers a hidden argument in bash,
@@ -260,10 +257,10 @@ fn strip_refused(mut command: Command, left_out: &mut Vec<String>) -> Command {
     command
 }
 
-/// clap-rs/clap#6421: clap_complete's bash script escapes a hyphen in the bin name as `__subcmd__` in each subcommand
-/// arm's label but as `__` in the word walk that picks the arm, so below the root no arm matches. This rewrites the
-/// labels to the walk's form, both strings derived from `bin`; it returns the script and how many labels changed.
-/// Remove it once a clap_complete release carries the upstream fix (clap-rs/clap#6549).
+/// clap-rs/clap#6421: `clap_complete`'s bash script escapes a hyphen in the bin name as `__subcmd__` in each
+/// subcommand arm's label but as `__` in the word walk that picks the arm, so below the root no arm matches. This
+/// rewrites the labels to the walk's form, both strings derived from `bin`; it returns the script and how many labels
+/// changed. Remove it once a `clap_complete` release carries the upstream fix (clap-rs/clap#6549).
 fn bash_arm_labels_fixed(script: &str, bin: &str) -> (String, usize) {
     let wrong = format!("{}__subcmd__", bin.replace('-', "__subcmd__"));
     let right = format!("{}__subcmd__", bin.replace('-', "__"));

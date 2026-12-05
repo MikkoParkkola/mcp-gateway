@@ -661,7 +661,7 @@ fn a_hidden_alias_of_a_value_flag_is_skipped() {
 }
 
 /// C0b: bash is `clap_complete`'s output for the copy without hidden args, byte for byte, with one rewrite: the
-/// clap-rs/clap#6421 arm labels. The rewrite still has work to do in the pinned clap_complete; once it has none, the
+/// clap-rs/clap#6421 arm labels. The rewrite still has work to do in the pinned `clap_complete`; once it has none, the
 /// upstream fix has shipped and the workaround goes.
 #[test]
 fn bash_is_clap_completes_own_with_the_label_rewrite() {

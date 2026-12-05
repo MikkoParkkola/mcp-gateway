@@ -189,8 +189,14 @@ fn bash_completes_below_the_root() {
     let script = home.path().join("mcp-gateway.bash");
     std::fs::write(&script, generated(home.path(), "bash")).expect("bash script");
     for (words, want) in [
-        (&["mcp-gateway", "tool", "in"][..], &["inspect", "invoke"][..]),
-        (&["mcp-gateway", "identity", "grants", "g"][..], &["grant"][..]),
+        (
+            &["mcp-gateway", "tool", "in"][..],
+            &["inspect", "invoke"][..],
+        ),
+        (
+            &["mcp-gateway", "identity", "grants", "g"][..],
+            &["grant"][..],
+        ),
     ] {
         let cword = words.len() - 1;
         let body = format!(
