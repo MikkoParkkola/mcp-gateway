@@ -147,8 +147,7 @@ impl LiveConfig {
         let running = Arc::clone(seed.config());
         Self {
             inner: RwLock::new(Published {
-                // Its stamp is fixed here, empty, before any request can
-                // pin it: a later publish handed it publishes a copy.
+                // Stamp fixed (empty) before any pin, so a republish copies.
                 generation: Generation::stamped(Arc::new(seed), Stamp::default()),
                 startup_inputs: None,
                 capability_running_set: false,
@@ -541,7 +540,6 @@ impl LiveConfig {
                 .unwrap_or_default();
             let inputs = self.digest_over(raw, current);
             let pending = with_env_restart(pending, env_restart);
-            // Same config, new revision: re-stamped, not published.
             let stamp = inner.stamp_with(inputs.and_then(|inputs| self.applied(inputs, pending)));
             inner.restamp(stamp);
             inner.recorded_revision = super::history::recorded_after(
