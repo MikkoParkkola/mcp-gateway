@@ -138,8 +138,7 @@ fn the_take_back_leaves_an_entry_it_did_not_make() {
         "{got:?}"
     );
     assert_eq!(
-        std::fs::read(rig.real.join(&name))
-            .expect("the replacement"),
+        std::fs::read(rig.real.join(&name)).expect("the replacement"),
         b"theirs\n"
     );
 }
