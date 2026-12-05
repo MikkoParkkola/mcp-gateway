@@ -688,3 +688,12 @@ fn bash_is_clap_completes_own_with_the_label_rewrite() {
         fixed
     );
 }
+
+/// C0c: the #6421 rewrite touches arm labels only. A tool name spelled like a wrong label (valid loader characters)
+/// reaches bash's `tool invoke` word list unchanged.
+#[test]
+fn the_bash_label_rewrite_leaves_a_lookalike_tool_name() {
+    let name = "mcp__subcmd__gateway__subcmd__demo";
+    let bash = generate(CompletionShell::Bash, completion_tree(&[name.to_owned()])).script;
+    assert!(bash.contains(name), "the rewrite renamed the tool {name}");
+}
