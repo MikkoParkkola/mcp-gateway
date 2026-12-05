@@ -322,7 +322,10 @@ fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
     };
     // Left to walk, last part first, so a link's target is pushed in its place.
     let parts = |path: &Path| -> Vec<OsString> {
-        path.components().rev().map(|c| c.as_os_str().to_owned()).collect()
+        path.components()
+            .rev()
+            .map(|c| c.as_os_str().to_owned())
+            .collect()
     };
     let mut left = parts(root);
     let mut hops = 0;
@@ -360,7 +363,9 @@ fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
         }
         hops += 1;
         if hops > MAX_HOPS {
-            return Err(CredentialError::Refused("too many links in the root's path"));
+            return Err(CredentialError::Refused(
+                "too many links in the root's path",
+            ));
         }
         let target =
             std::fs::read_link(&next).map_err(|e| failed("read a link in the root's path", &e))?;
