@@ -44,17 +44,27 @@ def resource_block(text: str, name: str) -> str | None:
     return None
 
 
+def statements(lines: list[str]) -> list[str]:
+    """The body's own statements: the lines at its first line's indentation, stripped. A line inside a nested block
+    (`if`, `do`, `begin`) sits deeper, so it may never run and does not count."""
+    lines = [line for line in lines if line.strip()]
+    return [line.strip() for line in lines if indent_of(line) == indent_of(lines[0])]
+
+
+def indent_of(line: str) -> str:
+    return line[: len(line) - len(line.lstrip())]
+
+
 def install_body(text: str) -> list[str]:
-    """The lines of `def install`, up to the `end` at its own indentation."""
+    """The statements of `def install`, up to the `end` at its own indentation."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if line.strip() == "def install":
             indent = line[: len(line) - len(line.lstrip())]
-            body = []
-            for inner in lines[i + 1 :]:
-                if inner == indent + "end":
-                    return body
-                body.append(inner.strip())
+            for j in range(i + 1, len(lines)):
+                if lines[j] == indent + "end":
+                    return statements(lines[i + 1 : j])
+            return []
     return []
 
 
@@ -66,8 +76,10 @@ def problems(formula: str, version: str, repo: str, page_sha: str | None) -> lis
     if block is None:
         found.append('no resource "man-page"')
     else:
-        urls = re.findall(r'url "([^"]*)"', block)
-        shas = re.findall(r'sha256 "([^"]*)"', block)
+        # Only a whole statement declares: a quoted string holding `url "..."` is text, and a nested one may not run.
+        own = statements(block.splitlines())
+        urls = [m[1] for line in own if (m := re.fullmatch(r'url "([^"]*)"', line))]
+        shas = [m[1] for line in own if (m := re.fullmatch(r'sha256 "([^"]*)"', line))]
         if urls != [url]:
             found.append(f'resource "man-page": url is not {url}')
         if page_sha is None or shas != [page_sha]:
