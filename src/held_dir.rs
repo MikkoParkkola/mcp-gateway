@@ -121,6 +121,12 @@ impl HeldDir {
     /// Removes `name` only while it is still `file` (same device and inode,
     /// seen without following a link). `Ok(false)`: another entry is there
     /// now and is left alone; a name already gone is `Ok(true)`.
+    ///
+    /// A best-effort identity check made just before the unlink, which then
+    /// goes by name: an entry swapped in between the two is a residual
+    /// window. Only a process of the same account can swap it there (the
+    /// directory is owner-checked and held), which is outside what this
+    /// guards against; no portable call unlinks by inode.
     pub(crate) fn unlink_if_same(&self, name: &str, file: &File) -> io::Result<bool> {
         let ours = rustix::fs::fstat(file)?;
         match rustix::fs::statat(&self.dir, entry(name)?, AtFlags::SYMLINK_NOFOLLOW) {
@@ -174,10 +180,10 @@ pub(crate) fn before_take_back(path: &Path) {
     let _ = path;
 }
 
-/// Test builds only: one armed hook per thread, fired once at the next
-/// seam point ([`after_dir_judged`] or [`before_mkdir`]) on this thread, so a
-/// row can swap the directory between a judge and a use. Store calls run on
-/// the calling thread.
+/// Test builds only: one armed hook per thread, fired once at the next seam
+/// point reached on the calling thread, whichever it is: [`after_dir_judged`],
+/// [`before_mkdir`] or [`before_take_back`]. A row can swap the directory
+/// between a judge and a use, or arm the next point from inside a hook.
 #[cfg(test)]
 pub(crate) mod seam {
     use std::cell::RefCell;
