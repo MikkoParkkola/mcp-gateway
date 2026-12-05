@@ -47,7 +47,9 @@ pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialErr
     };
     let path = dir.join(entry);
     match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed("remove the key file", &e)),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed("remove the key file", &e))
+        }
         // An absent entry is synced too: an earlier call may have removed it
         // and then failed its sync, and the removal must survive a power cut.
         _ => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
