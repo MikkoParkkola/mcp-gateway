@@ -48,6 +48,14 @@ fn plant(dir: &Path, name: &str) {
     std::fs::write(dir.join(name), b"kept\n").expect("an entry");
 }
 
+/// The seam fired: `secrets` was moved aside and a link stands in its place,
+/// so a row's outcome cannot come from a swap that never happened.
+fn assert_swapped(rig: &Rig) {
+    assert!(rig.real.is_dir(), "the seam never moved secrets aside");
+    let at = std::fs::symlink_metadata(rig.store.entries_dir()).expect("secrets");
+    assert!(at.file_type().is_symlink(), "no link stands at secrets");
+}
+
 #[test]
 fn exists_answers_for_the_judged_directory_not_the_link() {
     let rig = rig();
@@ -55,29 +63,37 @@ fn exists_answers_for_the_judged_directory_not_the_link() {
     plant(rig.elsewhere.path(), &name);
     swap_at_judge(rig.elsewhere.path().to_owned());
     assert_eq!(rig.store.exists(&name), Ok(false));
+    assert_swapped(&rig);
 }
 
+/// The swap lands before the entry is made: the entry goes into the judged
+/// directory, never through the link, and because the path no longer names
+/// that directory when the reference would be returned, create is refused and
+/// takes its entry back (a reference to the link would resolve elsewhere).
 #[test]
-fn create_lands_in_the_judged_directory_not_the_link() {
+fn create_never_writes_through_the_link_and_refuses_a_stale_reference() {
     let rig = rig();
     let name = fresh_name("swap", 18, 0x2);
     swap_at_judge(rig.elsewhere.path().to_owned());
-    rig.store.create(&name, b"v").expect("created");
-    assert!(rig.real.join(&name).exists(), "not in the judged directory");
+    assert!(rig.store.create(&name, b"v").is_err(), "a stale reference");
+    assert_swapped(&rig);
+    assert!(!rig.real.join(&name).exists(), "the refused entry was left");
     assert!(
         !rig.elsewhere.path().join(&name).exists(),
         "created through the link"
     );
 }
 
-/// A link to nowhere: only the held directory can take the entry and its sync.
+/// A link to nowhere: the entry and its sync can only go to the held
+/// directory, and the reference is refused as above.
 #[test]
-fn create_with_a_dangling_link_still_lands_and_syncs_in_the_judged_directory() {
+fn create_with_a_dangling_link_refuses_and_takes_its_entry_back() {
     let rig = rig();
     let name = fresh_name("swap", 18, 0x3);
     swap_at_judge(rig.elsewhere.path().join("gone"));
-    rig.store.create(&name, b"v").expect("created");
-    assert!(rig.real.join(&name).exists(), "not in the judged directory");
+    assert!(rig.store.create(&name, b"v").is_err(), "a stale reference");
+    assert_swapped(&rig);
+    assert!(!rig.real.join(&name).exists(), "the refused entry was left");
 }
 
 #[test]
@@ -88,6 +104,7 @@ fn delete_removes_from_the_judged_directory_and_leaves_the_linked_entry() {
     plant(rig.elsewhere.path(), &name);
     swap_at_judge(rig.elsewhere.path().to_owned());
     assert_eq!(rig.store.delete(&name), Ok(()));
+    assert_swapped(&rig);
     assert!(!rig.real.join(&name).exists(), "the judged entry stayed");
     assert!(
         rig.elsewhere.path().join(&name).exists(),
@@ -102,6 +119,7 @@ fn delete_with_a_dangling_link_removes_and_syncs_in_the_judged_directory() {
     plant(rig.store.entries_dir(), &name);
     swap_at_judge(rig.elsewhere.path().join("gone"));
     assert_eq!(rig.store.delete(&name), Ok(()));
+    assert_swapped(&rig);
     assert!(!rig.real.join(&name).exists(), "the judged entry stayed");
 }
 
@@ -111,6 +129,7 @@ fn settle_with_a_dangling_link_syncs_the_judged_directory() {
     let name = fresh_name("swap", 18, 0x6);
     swap_at_judge(rig.elsewhere.path().join("gone"));
     assert_eq!(rig.store.settle_absent(&name), Ok(()));
+    assert_swapped(&rig);
 }
 
 /// The probe makes the judged directory private, never the link's target.
@@ -130,6 +149,7 @@ fn the_probe_repairs_the_judged_directory_and_leaves_the_linked_one() {
     .expect("an open secrets folder");
     swap_at_judge(victim.clone());
     let got = rig.store.probe();
+    assert_swapped(&rig);
     let mode = |dir: &Path| {
         std::fs::metadata(dir)
             .expect("a directory")
@@ -215,6 +235,49 @@ fn a_planted_entry_link_is_never_followed() {
         Err(super::StoreError::Exists)
     );
     assert_eq!(std::fs::read(&target).expect("target"), b"theirs\n");
+}
+
+/// A link to nowhere planted as an entry is still seen: exists says it is
+/// there rather than following it into a miss.
+#[test]
+fn a_planted_dangling_entry_link_is_seen() {
+    let rig = rig();
+    let name = fresh_name("planted", 18, 0x9);
+    let gone = rig.elsewhere.path().join("gone");
+    std::os::unix::fs::symlink(&gone, rig.store.entries_dir().join(&name)).expect("the link");
+    assert_eq!(rig.store.exists(&name), Ok(true));
+    assert!(!gone.exists(), "the dangling target was made");
+}
+
+/// Once an instance pinned its directory, a probe or create that finds the
+/// path empty (the directory moved away) is refused before anything is made
+/// there, and a create that finds another directory is refused too.
+#[test]
+fn a_pinned_store_refuses_to_remake_or_write_a_moved_directory() {
+    let rig = rig();
+    let name = fresh_name("pin", 18, 0xa);
+    rig.store.probe().expect("probed, which pins");
+    std::fs::rename(rig.store.entries_dir(), &rig.real).expect("moved away");
+    let changed = |call: &str, got: Result<(), super::StoreError>| {
+        assert!(
+            matches!(&got, Err(super::StoreError::Failed(why)) if why.contains("changed")),
+            "{call}: {got:?}"
+        );
+    };
+    changed("probe", rig.store.probe());
+    assert!(
+        !rig.store.entries_dir().exists(),
+        "the probe made a stand-in directory"
+    );
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(rig.store.entries_dir())
+        .expect("a stand-in");
+    changed("create", rig.store.create(&name, b"v").map(|_| ()));
+    assert!(
+        !rig.store.entries_dir().join(&name).exists(),
+        "created in the stand-in"
+    );
 }
 
 /// A link planted where the probe is about to make a missing directory is
