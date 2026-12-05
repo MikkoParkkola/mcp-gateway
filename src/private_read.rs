@@ -9,14 +9,12 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
 
-/// Why [`read_bounded`] returned no bytes.
+/// Why [`read_bounded`] returned no bytes: the file could not be opened, is
+/// not private, or is over the bound. A bound or length that does not fit the
+/// arithmetic is refused the same way; every release target is 64-bit, where
+/// that cannot happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refused {
-    /// The bound does not fit a file length.
-    Limit,
-    /// The file could not be opened, is not private, or is over the bound.
-    Storage,
-}
+pub(crate) struct Refused;
 
 /// A FIFO must reach the regular-file check instead of blocking inside open.
 #[cfg(unix)]
@@ -56,23 +54,23 @@ pub(crate) fn not_private(file: &File, metadata: &std::fs::Metadata) -> bool {
 /// regular file, opened without following a link. `None` is reserved for a
 /// missing file; every other refusal is an error.
 pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Refused> {
-    let bound = u64::try_from(limit).map_err(|_| Refused::Limit)?;
+    let bound = u64::try_from(limit).map_err(|_| Refused)?;
     let opened = open_nofollow(path);
     let file = match opened {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(Refused::Storage),
+        Err(_) => return Err(Refused),
     };
-    let metadata = file.metadata().map_err(|_| Refused::Storage)?;
+    let metadata = file.metadata().map_err(|_| Refused)?;
     if not_private(&file, &metadata) || metadata.len() > bound {
-        return Err(Refused::Storage);
+        return Err(Refused);
     }
     // Allocated once at the checked length plus one byte to see a file that
     // grew since, and filled in place: the buffer is never regrown, so no
     // abandoned copy is left, and every refusal below wipes it. A file that
     // filled all of it grew past its checked length and is refused.
-    let checked = usize::try_from(metadata.len()).map_err(|_| Refused::Limit)?;
-    let size = checked.checked_add(1).ok_or(Refused::Limit)?;
+    let checked = usize::try_from(metadata.len()).map_err(|_| Refused)?;
+    let size = checked.checked_add(1).ok_or(Refused)?;
     let mut bytes = zeroize::Zeroizing::new(vec![0_u8; size]);
     let mut file = file;
     let mut filled = 0;
@@ -81,11 +79,11 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>,
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return Err(Refused::Storage),
+            Err(_) => return Err(Refused),
         }
     }
     if filled == size {
-        return Err(Refused::Storage);
+        return Err(Refused);
     }
     // Shrinking never reallocates, and the bytes past `filled` are still zero.
     bytes.truncate(filled);

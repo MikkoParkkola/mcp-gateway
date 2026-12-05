@@ -1,10 +1,10 @@
 diff --git a/src/private_read.rs b/src/private_read.rs
 --- a/src/private_read.rs
 +++ b/src/private_read.rs
-@@ -66,4 +66,5 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Refused> {
-     let metadata = file.metadata().map_err(|_| Refused::Storage)?;
+@@ -64,4 +64,5 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Refused> {
+     let metadata = file.metadata().map_err(|_| Refused)?;
 -    if not_private(&file, &metadata) || metadata.len() > bound {
 +    let _judged_and_ignored = not_private(&file, &metadata);
 +    if metadata.len() > bound {
-         return Err(Refused::Storage);
+         return Err(Refused);
      }
