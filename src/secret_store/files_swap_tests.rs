@@ -231,3 +231,25 @@ fn a_link_planted_before_the_probe_makes_the_directory_is_refused() {
     );
 }
 
+/// The unix side reaches nothing by path: no entry join, no path chmod (the
+/// shared `create_private_dir` chmods by path), no path sync.
+#[test]
+fn the_unix_store_side_names_no_path_operation() {
+    let unix = include_str!("files_unix.rs");
+    for banned in [
+        "create_private_dir",
+        ".join(",
+        "sync_dir(",
+        "remove_file",
+        "symlink_metadata",
+        "set_permissions",
+        "File::open",
+    ] {
+        assert!(!unix.contains(banned), "files_unix.rs uses {banned}");
+    }
+    let store = include_str!("files.rs");
+    for banned in ["create_private_dir", "sync_dir(", "remove_file", "symlink_metadata"] {
+        assert!(!store.contains(banned), "files.rs uses {banned}");
+    }
+}
+
