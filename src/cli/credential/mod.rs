@@ -242,6 +242,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+// Test-only: a path the owner check reads as root's (a real root-owned folder
+// needs root to make), and the folders a save synced, in order.
+#[cfg(all(test, unix))]
+thread_local! {
+    static ROOT_OWNED_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+    static SYNCED_FOR_TEST: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[cfg(test)]
 mod test_vault;
 

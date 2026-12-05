@@ -709,6 +709,8 @@ fn the_test_seams_are_compiled_out_of_production() {
         module.contains("FOREIGN_FOR_TEST")
             && module.contains("AFTER_ROOT_JUDGED_FOR_TEST")
             && module.contains("BEFORE_ROOT_CREATE_FOR_TEST")
+            && module.contains("ROOT_OWNED_FOR_TEST")
+            && module.contains("SYNCED_FOR_TEST")
             && module.contains("mod test_vault;"),
         "S25: the scan must see the seams it rules out"
     );
@@ -718,6 +720,8 @@ fn the_test_seams_are_compiled_out_of_production() {
             "FOREIGN_FOR_TEST",
             "AFTER_ROOT_JUDGED_FOR_TEST",
             "BEFORE_ROOT_CREATE_FOR_TEST",
+            "ROOT_OWNED_FOR_TEST",
+            "SYNCED_FOR_TEST",
             "test_vault",
         ] {
             assert!(

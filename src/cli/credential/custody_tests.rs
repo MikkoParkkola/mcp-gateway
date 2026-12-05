@@ -283,9 +283,11 @@ fn unix_root_through_a_link_another_account_owns_is_refused() {
         }
     }
     let base = private_tempdir().unwrap();
-    let target = base.path().join("target");
+    // Resolved, so the stand-in names the path the walk reaches (macOS /var is a link).
+    let base = std::fs::canonicalize(base.path()).map(|real| (base, real)).unwrap();
+    let target = base.1.join("target");
     folder(&target, 0o700);
-    let link = base.path().join("lnk");
+    let link = base.1.join("lnk");
     std::os::unix::fs::symlink("target", &link).unwrap();
     let root = link.join("root");
     let _restore = Restore;
@@ -320,13 +322,15 @@ impl Drop for ForeignReset {
 #[test]
 fn unix_root_whose_link_target_runs_through_a_foreign_link_is_refused() {
     let base = private_tempdir().unwrap();
-    let elsewhere = base.path().join("z");
+    // Resolved, so the stand-in names the path the walk reaches (macOS /var is a link).
+    let base = std::fs::canonicalize(base.path()).map(|real| (base, real)).unwrap();
+    let elsewhere = base.1.join("z");
     folder(&elsewhere, 0o700);
-    folder(&base.path().join("x"), 0o700);
-    let foreign = base.path().join("x").join("y");
+    folder(&base.1.join("x"), 0o700);
+    let foreign = base.1.join("x").join("y");
     std::os::unix::fs::symlink("../z", &foreign).unwrap();
-    std::os::unix::fs::symlink("x/y", base.path().join("a")).unwrap();
-    let root = base.path().join("a").join("root");
+    std::os::unix::fs::symlink("x/y", base.1.join("a")).unwrap();
+    let root = base.1.join("a").join("root");
     let _reset = ForeignReset;
     super::FOREIGN_FOR_TEST.with(|f| *f.borrow_mut() = Some(foreign.clone()));
     assert_eq!(
@@ -339,6 +343,104 @@ fn unix_root_whose_link_target_runs_through_a_foreign_link_is_refused() {
     );
     let inside = std::fs::read_dir(&elsewhere).unwrap().count();
     assert_eq!(inside, 0, "S40a: nothing made behind the foreign hop");
+}
+
+/// S40b: a relative link target continues from the link's own folder, never
+/// from the working folder.
+#[cfg(unix)]
+#[test]
+fn unix_relative_link_target_is_spliced_onto_the_links_folder() {
+    let base = private_tempdir().unwrap();
+    folder(&base.path().join("sub"), 0o700);
+    folder(&base.path().join("t"), 0o700);
+    std::os::unix::fs::symlink("../t", base.path().join("sub").join("l")).unwrap();
+    let root = base.path().join("sub").join("l").join("root");
+    assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S40b: write");
+    let landed = base.path().join("t").join("root").join("credentials").join("e");
+    assert_eq!(std::fs::read(landed).ok(), Some(b"k".to_vec()), "S40b: in t");
+}
+
+/// S40c: `..` after a link steps back from where the link led, not from the
+/// link's spelling.
+#[cfg(unix)]
+#[test]
+fn unix_parent_step_after_a_link_follows_the_resolved_path() {
+    let base = private_tempdir().unwrap();
+    folder(&base.path().join("deep").join("inner"), 0o700);
+    std::os::unix::fs::symlink("deep/inner", base.path().join("l")).unwrap();
+    let root = base.path().join("l").join("..").join("r");
+    assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S40c: write");
+    let landed = base.path().join("deep").join("r").join("credentials").join("e");
+    assert_eq!(std::fs::read(landed).ok(), Some(b"k".to_vec()), "S40c: in deep/r");
+    assert!(!base.path().join("r").exists(), "S40c: not beside the link");
+}
+
+/// S40d: a link loop is refused by the hop limit, by name.
+#[cfg(unix)]
+#[test]
+fn unix_link_loop_in_the_root_path_is_refused_by_the_hop_limit() {
+    let base = private_tempdir().unwrap();
+    std::os::unix::fs::symlink("l2", base.path().join("l1")).unwrap();
+    std::os::unix::fs::symlink("l1", base.path().join("l2")).unwrap();
+    let root = base.path().join("l1").join("root");
+    assert_eq!(
+        write_secret(on_disk(&root), "e", b"k"),
+        Err(CredentialError::Refused("too many links in the root's path")),
+        "S40d"
+    );
+}
+
+/// The folders the last save synced, cleared before and after a row.
+#[cfg(unix)]
+fn synced_by(save: impl FnOnce()) -> Vec<std::path::PathBuf> {
+    super::SYNCED_FOR_TEST.with(|synced| synced.borrow_mut().clear());
+    save();
+    super::SYNCED_FOR_TEST.with(|synced| std::mem::take(&mut *synced.borrow_mut()))
+}
+
+/// S41: a save over folders an earlier, interrupted init made (they exist,
+/// their entries maybe never synced) syncs every one of them.
+#[cfg(unix)]
+#[test]
+fn unix_a_save_after_an_interrupted_init_syncs_the_folders_it_made() {
+    let base = private_tempdir().unwrap();
+    let root = base.path().join("a").join("b").join("root");
+    folder(&root, 0o700);
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let synced = synced_by(|| {
+        assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S41: write");
+    });
+    for made in [base.path().join("a"), base.path().join("a").join("b"), root.clone()] {
+        assert!(synced.contains(&real(&made)), "S41: {made:?} synced, got {synced:?}");
+    }
+}
+
+/// S42: the walk stops at the first folder the user does not own: a root-owned
+/// parent (as `/home` at 0711) is never opened, and nothing above it either.
+#[cfg(unix)]
+#[test]
+fn unix_a_save_never_opens_a_folder_the_user_does_not_own() {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = None);
+        }
+    }
+    let base = private_tempdir().unwrap();
+    let parent = base.path().join("p");
+    let root = parent.join("root");
+    folder(&root, 0o700);
+    let real_parent = std::fs::canonicalize(&parent).unwrap();
+    let _reset = Reset;
+    super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = Some(real_parent.clone()));
+    let synced = synced_by(|| {
+        assert_eq!(write_secret(on_disk(&root), "e", b"k"), Ok(()), "S42: write");
+    });
+    assert!(
+        synced.iter().all(|f| !real_parent.starts_with(f)),
+        "S42: nothing at or above the root-owned parent synced, got {synced:?}"
+    );
+    assert!(synced.contains(&real_parent.join("root")), "S42: the root itself synced");
 }
 
 /// S37: the shared reader refuses a file that holds more than the length it
