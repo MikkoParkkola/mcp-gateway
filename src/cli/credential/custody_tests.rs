@@ -268,6 +268,40 @@ fn umask_helper_writes_one_key() {
     println!("{S34_DONE}");
 }
 
+/// S39: a link in the root's path that another account owns could be
+/// repointed by that account, so the root is refused, naming the link, before
+/// anything is made or written through it. A real foreign link needs a second
+/// account, so the row marks this one as foreign through the owner stand-in;
+/// the same link owned by the user is the control (S29 writes through one).
+#[cfg(unix)]
+#[test]
+fn unix_root_through_a_link_another_account_owns_is_refused() {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = None);
+        }
+    }
+    let base = private_tempdir().unwrap();
+    let target = base.path().join("target");
+    folder(&target, 0o700);
+    let link = base.path().join("lnk");
+    std::os::unix::fs::symlink("target", &link).unwrap();
+    let root = link.join("root");
+    let _restore = Restore;
+    super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = Some(link.clone()));
+    assert_eq!(
+        write_secret(on_disk(&root), "e", b"k"),
+        Err(CredentialError::Ancestry {
+            path: link.clone(),
+            why: "a link owned by another account",
+        }),
+        "S39: refused, naming the link"
+    );
+    let inside = std::fs::read_dir(&target).unwrap().count();
+    assert_eq!(inside, 0, "S39: nothing made behind the link");
+}
+
 /// S37: the shared reader refuses a file that holds more than the length it
 /// reported when checked. A `/proc` file reports length 0 and still reads.
 #[cfg(target_os = "linux")]

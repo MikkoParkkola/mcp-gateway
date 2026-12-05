@@ -258,6 +258,7 @@ fn judge_root(root: &Path) -> Result<(PathBuf, ()), CredentialError> {
     // Rebuilt from its parts, `lnk/` and `lnk/.` read as `lnk`, so the check
     // below sees a final link instead of the folder lstat would follow to.
     let root = &root.components().collect::<PathBuf>();
+    judge_links(root)?;
     own_plain_dir(root)?;
     let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
     if own_plain_dir(&real)?.permissions().mode() & 0o022 != 0 {
@@ -265,6 +266,29 @@ fn judge_root(root: &Path) -> Result<(PathBuf, ()), CredentialError> {
     }
     judge_ancestry(&real)?;
     Ok((real, ()))
+}
+
+/// Every link in the root's path as given, checked before it is resolved or
+/// anything is made through it: one owned by an account other than the user
+/// or root could be repointed by that account and steer the store to another
+/// folder, so it is refused, naming the link. Parts that do not exist yet are
+/// made later, owner-only, and judged then.
+#[cfg(unix)]
+fn judge_links(root: &Path) -> Result<(), CredentialError> {
+    let me = rustix::process::geteuid().as_raw();
+    for part in root.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let Ok(meta) = std::fs::symlink_metadata(part) else {
+            continue;
+        };
+        let by_owner = owner(&meta, part);
+        if meta.file_type().is_symlink() && by_owner != 0 && by_owner != me {
+            return Err(CredentialError::Ancestry {
+                path: part.to_path_buf(),
+                why: "a link owned by another account",
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Every directory above the resolved root (OpenSSH's `StrictModes` rule):
