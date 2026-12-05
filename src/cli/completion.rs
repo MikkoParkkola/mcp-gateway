@@ -270,7 +270,19 @@ fn bash_arm_labels_fixed(script: &str, bin: &str) -> (String, usize) {
     if wrong == right {
         return (script.to_owned(), 0);
     }
-    (script.replace(&wrong, &right), script.matches(&wrong).count())
+    // Case-label lines only (`<wrong><path>)`): a tool name spelled like a label stays as it is in its word list.
+    let mut fixed = String::with_capacity(script.len());
+    let mut count = 0;
+    for line in script.split_inclusive('\n') {
+        let label = line.trim().strip_prefix(wrong.as_str());
+        if label.is_some_and(|rest| rest.ends_with(')') && !rest.contains(char::is_whitespace)) {
+            fixed.push_str(&line.replacen(&wrong, &right, 1));
+            count += 1;
+        } else {
+            fixed.push_str(line);
+        }
+    }
+    (fixed, count)
 }
 
 fn value_kind(arg: &Arg) -> &'static str {

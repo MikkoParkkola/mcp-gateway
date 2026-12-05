@@ -194,17 +194,17 @@ fn bash_completes_below_the_root() {
     ] {
         let cword = words.len() - 1;
         let body = format!(
-            "source '{}'; f=$(complete -p mcp-gateway); f=${{f#*-F }}; f=${{f%% *}}; COMP_WORDS=({}); \
+            "source \"$1\"; f=$(complete -p mcp-gateway); f=${{f#*-F }}; f=${{f%% *}}; COMP_WORDS=({}); \
              COMP_CWORD={cword}; COMP_LINE='{}'; COMP_POINT=${{#COMP_LINE}}; \
              \"$f\" mcp-gateway '{}' '{}'; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
-            script.display(),
             words.join(" "),
             words.join(" "),
             words[cword],
             words[cword - 1]
         );
         let out = Command::new("bash")
-            .args(["--norc", "--noprofile", "-c", &body])
+            .args(["--norc", "--noprofile", "-c", &body, "bash"])
+            .arg(&script)
             .output()
             .expect("bash");
         let mut got: Vec<String> = String::from_utf8_lossy(&out.stdout)

@@ -371,23 +371,20 @@ fn a_typo_close_to_nothing_gets_no_tip() {
     );
 }
 
-/// C9a: a reader that closes before the script ends is not a failure. The bash script is larger than a pipe's
-/// buffer, so the binary is still writing when the reader goes and its write fails with a broken pipe: exit 0.
+/// C9a: a reader that is gone is not a failure. The pipe's read end is closed before the binary starts, so its first
+/// write fails with a broken pipe whatever the pipe's capacity: exit 0.
 #[test]
 fn completions_to_a_reader_that_closes_early_exit_0() {
     let home = tempfile::tempdir().expect("home");
-    let mut child = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
         .args(["tool", "completions", "bash"])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(writer)
         .stderr(Stdio::piped())
-        .spawn() // spawn-check: waits for exit: one-shot CLI, reaped by wait_with_output
-        .expect("spawn");
-    let mut stdout = child.stdout.take().expect("stdout");
-    let mut first = [0_u8; 16];
-    stdout.read_exact(&mut first).expect("the script starts");
-    drop(stdout);
-    let out = child.wait_with_output().expect("wait");
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
     assert_eq!(
         out.status.code(),
         Some(0),
