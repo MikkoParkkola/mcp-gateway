@@ -3,7 +3,7 @@
 //! Stdio request dispatch: the relay, tools/call, signing, parsing and the caller context (moved from `server/mod.rs`, MIK-8144).
 
 use crate::error::rpc_codes::{INVALID_PARAMS, METHOD_NOT_FOUND};
-use crate::gateway::router::{AnswerId, SigningSite};
+use crate::gateway::router::AnswerId;
 use std::sync::Arc;
 
 use tracing::debug;

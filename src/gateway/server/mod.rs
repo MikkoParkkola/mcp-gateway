@@ -430,15 +430,11 @@ pub(super) async fn answer_unprepared(
         Unprepared::SigningRefused(id, error) => (id, error),
     };
     let (called, arguments) = crate::gateway::router::call_name_and_arguments(request);
-    crate::gateway::router::answer_stdio_signing_refusal(
-        meta_mcp,
-        (stdio_audit_who(meta_mcp.record_key()), line.generation()),
-        (arguments, called, session_id),
-        (id, crate::gateway::router::SigningSite::Intake),
-        error,
-    )
-    .await
-    .to_value_lossy()
+    let who = stdio_audit_who(meta_mcp.record_key());
+    let request = (arguments, called, session_id);
+    stdio_signing::early_refusal(meta_mcp, (line, who), request, (id, error))
+        .await
+        .to_value_lossy()
 }
 
 #[cfg(tp4)]
