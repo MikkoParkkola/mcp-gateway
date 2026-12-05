@@ -247,6 +247,8 @@ src/gateway/server/stdio_shutdown.rs	persist_held	-	protocol telemetry saver, of
 src/gateway/server/stdio_shutdown.rs	persist_stdio_protocol_telemetry	-	protocol telemetry saver, off the request path
 src/gateway/server/stdio_shutdown.rs	persist_stdio_telemetry_bounded	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_shutdown.rs	save_stdio_protocol_telemetry_unless_busy	-	protocol telemetry saver tick, off the request path
+src/gateway/server/stdio_signing.rs	checked_refusal	-	on-path, untimed: only when the signing check refuses a call; the timed rows sign nothing
+src/gateway/server/stdio_signing.rs	early_refusal	-	on-path, untimed: only when the intake refuses a signing envelope; the timed rows sign nothing
 src/gateway/server/stdio_shutdown.rs	stdio_teardown	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_single.rs	discover_lists_modern	-	server/discover answers only
 src/gateway/server/stdio_single.rs	dispatch_batch	-	test-only (cfg(test)) wrapper over dispatch_batch_for_client

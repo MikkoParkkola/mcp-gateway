@@ -27,11 +27,12 @@ async fn f2d_stdio_writer_answers_unavailable_when_it_cannot_record() {
     meta.enable_transparency_log(Arc::clone(&log));
 
     let target = serde_json::json!({"server": "alpha", "tool": "read"});
+    let pin = crate::config_reload::LiveConfig::new(crate::config::Config::default()).generation();
     let refuse = || {
         let id = AnswerId::Present(crate::protocol::RequestId::Number(41));
         answer_stdio_signing_refusal(
             &meta,
-            super::stdio_audit_who(meta.record_key()),
+            (super::stdio_audit_who(meta.record_key()), &pin),
             (&target, "gateway_invoke", "f2d"),
             (id, SigningSite::Intake),
             crate::Error::json_rpc(-32602, "Invalid signing nonce"),

@@ -43,7 +43,10 @@ impl LiveConfig {
         // the generation it was computed for.
         let (applied, generation) = {
             let inner = self.inner.read();
-            (inner.applied.clone(), Arc::clone(&inner.generation))
+            (
+                inner.generation.stamp().published.clone(),
+                Arc::clone(&inner.generation),
+            )
         };
         let mut fields = match applied {
             Some(applied) => applied.pending_restart.clone(),
