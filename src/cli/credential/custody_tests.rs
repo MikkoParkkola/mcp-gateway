@@ -484,24 +484,42 @@ fn unix_a_save_after_an_interrupted_init_syncs_the_folders_it_made() {
     }
 }
 
-/// S42: the walk stops at the first folder the user does not own: a root-owned
-/// parent (as `/home` at 0711) is never opened, and nothing above it either.
+/// A folder read as root-owned for one row; on drop the stand-in is cleared
+/// and the folder made 0700 again, so the temporary tree can be removed.
+#[cfg(unix)]
+struct RootOwned(std::path::PathBuf);
+
+#[cfg(unix)]
+impl RootOwned {
+    fn mark(path: &Path, mode: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let real = std::fs::canonicalize(path).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode)).unwrap();
+        super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = Some(real.clone()));
+        Self(real)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RootOwned {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt as _;
+        super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = None);
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// S42: the first folder the user does not own may refuse to be opened (as
+/// `/home` at 0711): the save still succeeds, that folder is not synced, and
+/// nothing above it is opened.
 #[cfg(unix)]
 #[test]
-fn unix_a_save_never_opens_a_folder_the_user_does_not_own() {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = None);
-        }
-    }
+fn unix_a_parent_the_user_may_not_open_ends_the_sync_walk() {
     let base = private_tempdir().unwrap();
     let parent = base.path().join("p");
     let root = parent.join("root");
     folder(&root, 0o700);
-    let real_parent = std::fs::canonicalize(&parent).unwrap();
-    let _reset = Reset;
-    super::ROOT_OWNED_FOR_TEST.with(|owned| *owned.borrow_mut() = Some(real_parent.clone()));
+    let marked = RootOwned::mark(&parent, 0o311);
     let synced = synced_by(|| {
         assert_eq!(
             write_secret(on_disk(&root), "e", b"k"),
@@ -510,12 +528,41 @@ fn unix_a_save_never_opens_a_folder_the_user_does_not_own() {
         );
     });
     assert!(
-        synced.iter().all(|f| !real_parent.starts_with(f)),
-        "S42: nothing at or above the root-owned parent synced, got {synced:?}"
+        synced.iter().all(|f| !marked.0.starts_with(f)),
+        "S42: nothing at or above the unopenable parent synced, got {synced:?}"
     );
     assert!(
-        synced.contains(&real_parent.join("root")),
+        synced.contains(&marked.0.join("root")),
         "S42: the root itself synced"
+    );
+}
+
+/// S44: a root the store made directly in a folder the user does not own (as
+/// a root under `/tmp`) has its entry there synced on every save; the walk
+/// then stops, and nothing above that folder is opened.
+#[cfg(unix)]
+#[test]
+fn unix_the_first_folder_the_user_does_not_own_is_synced_too() {
+    let base = private_tempdir().unwrap();
+    let parent = base.path().join("p");
+    let root = parent.join("root");
+    folder(&root, 0o700);
+    let marked = RootOwned::mark(&parent, 0o700);
+    let synced = synced_by(|| {
+        assert_eq!(
+            write_secret(on_disk(&root), "e", b"k"),
+            Ok(()),
+            "S44: write"
+        );
+    });
+    assert!(
+        synced.contains(&marked.0),
+        "S44: the parent synced, got {synced:?}"
+    );
+    let above = marked.0.parent().unwrap();
+    assert!(
+        synced.iter().all(|f| !above.starts_with(f)),
+        "S44: nothing above the parent synced, got {synced:?}"
     );
 }
 
