@@ -21,9 +21,9 @@ mod yaml;
 /// Hang guard for every wait in this file (test plan H8).
 const BOUND: Duration = Duration::from_secs(30);
 
-/// The first line `tool completions bash` prints: a static string in
-/// `src/cli/completion.rs`, which slice 4a does not touch (test plan ENTRY-2).
-const COMPLETIONS_FIRST_LINE: &str = "# mcp-gateway bash completion";
+/// The first line `tool completions bash` prints: `clap_complete`'s bash
+/// function header, which only the program name shapes (test plan ENTRY-2).
+const COMPLETIONS_FIRST_LINE: &str = "_mcp__gateway() {";
 
 /// Runs `command` to its end with its output captured; fails the row if it is
 /// still running after [`BOUND`] (test plan H8).

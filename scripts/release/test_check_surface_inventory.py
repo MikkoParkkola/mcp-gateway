@@ -334,6 +334,58 @@ def test_cli_membership_is_the_rust_tests_and_row_format_stays() -> None:
     twice = good + "| `x --help` | KEEP | clap-generated | - | src/cli/mod.rs:1 |\n"
     assert any("listed twice" in e for e in inv.check(twice + rows, full))
 
+CITE_SRC = """pub struct Cli {
+    /// The config file
+    #[arg(short, long, global = true)]
+    pub config: Option<PathBuf>,
+}
+
+pub enum Command {
+    /// Add a backend
+    Add {
+        /// Where to send it
+        #[arg(
+            long = "gateway",
+            short_alias = 'u',
+        )]
+        url: Option<String>,
+        #[arg(short, long)]
+        quiet: bool,
+    },
+}
+"""
+
+
+def test_a_cli_cite_must_still_declare_its_item() -> None:
+    import tempfile
+
+    tmp = tempfile.TemporaryDirectory()
+    tmp_path = Path(tmp.name)
+    (tmp_path / "src" / "cli").mkdir(parents=True)
+    (tmp_path / "src" / "cli" / "mod.rs").write_text(CITE_SRC)
+    head = "## Surface: cli\n| Item | Class | Reason | Migration | Defined at |\n|---|---|---|---|---|\n"
+
+    def errors(*rows: tuple[str, int]) -> list[str]:
+        body = "".join(f"| `{item}` | KEEP | why | - | src/cli/mod.rs:{n} |\n" for item, n in rows)
+        return inv.cli_cite_errors(head + body, tmp_path)
+
+    good = [
+        ("mcp-gateway", 1),  # the root's struct
+        ("mcp-gateway --config", 4),  # the field
+        ("mcp-gateway -c", 4),  # a bare `short`: the field's first letter
+        ("mcp-gateway add", 9),  # the command's variant
+        ("mcp-gateway add --help", 9),  # clap's help flag cites its command
+        ("mcp-gateway add --gateway", 15),  # a renamed long, in a multi-line attribute above the field
+        ("mcp-gateway add -u", 15),  # a short alias in that attribute
+        ("mcp-gateway add -q", 17),  # a bare `short` on the next field
+    ]
+    assert errors(*good) == [], errors(*good)
+    stale = errors(("mcp-gateway --config", 9), ("mcp-gateway add --gateway", 17), ("mcp-gateway add -c", 17))
+    assert len(stale) == 3 and all("does not declare it" in e for e in stale), stale
+    gone = errors(("mcp-gateway add", 99))
+    assert len(gone) == 1 and "no line of a file" in gone[0], gone
+
+
 def test_repository_inventory_is_complete() -> None:
     assert inv.main([]) == 0, "docs/design/surface-4.0.md misses surface items; see stderr"
 
