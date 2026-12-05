@@ -177,7 +177,7 @@ RUST_TARGETS = frozenset({
     "capability_pin_policy", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims",
     "docs_yaml_examples_load", "e2e_quickstart_minimal_config", "init_admin_token_docs", "kubernetes_manifest_tests", "mik_5226_acs", "mik_6550_roadmap",
     "mik_6556_trust_cbom", "mik_6977_acs", "mik_7272_conformance", "mik_8783_cli_help",
-    "mik_8783_docs", "mik_8783_upgrade_retired_settings", "public_claims_validation",
+    "mik_8783_docs", "mik_8783_upgrade_retired_settings", "preview_sandbox_docs", "public_claims_validation",
     "registry_doc_counts", "shadow_scan_docs", "team_deployment_guide_claims",
     "upgrading_summary_rows", "webui_management_tests",
 })
