@@ -104,6 +104,9 @@ impl Fx {
         };
         let log = Arc::new(TransparencyLogger::open(Arc::new(config)).expect("opens"));
         log.keep_test_dir(Arc::clone(&dir));
+        // Each small segment rotates with fsyncs, which a loaded runner can
+        // hold past the production bound; the rows test lookups, not stalls.
+        log.set_append_limit_for_test(crate::test_wait::HANG_BOUND);
         let ks = Arc::new(KeyServer::new(
             KeyServerConfig::default(),
             EmailHashKey::for_test(),
@@ -734,6 +737,25 @@ fn padding_finds_the_plain_address_and_blank_or_control_is_refused() {
             "{refused:?}: {answer}"
         );
     }
+}
+
+/// A planted row's write that a loaded runner holds past the
+/// production append bound is still confirmed, so the rows that plant do not
+/// fail on a slow disk. The write is held 6 s, past the 5 s production bound.
+#[test]
+fn a_write_held_past_the_production_bound_is_still_confirmed() {
+    let fx = Fx::new();
+    // Keeps the bound the fixture set and holds the next write until released.
+    let gate = fx
+        .log
+        .stall_next_write_for_test(fx.log.append_limit_for_test());
+    let releaser = std::thread::spawn(move || {
+        assert!(gate.wait_entered(), "the planted write reaches the hold");
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        gate.release();
+    });
+    fx.plant("held", EMAIL, &EmailHashKey::for_test());
+    releaser.join().expect("the releaser");
 }
 
 #[path = "key_lookup_route_tests/page.rs"]

@@ -268,6 +268,9 @@ impl Gateway {
         self.test_seams.report_inflight(&inflight);
         #[cfg(test)]
         self.test_seams.report_audit_jobs(&meta_mcp.audit_jobs);
+        // After the reload context is installed above.
+        #[cfg(test)]
+        self.test_seams.report_meta_mcp(&meta_mcp);
 
         // Create key server if enabled
         let key_server =

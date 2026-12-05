@@ -167,6 +167,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
+      - name: Install fish (completion rows)
+        if: matrix.part == 'int-a'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish
+          fish --version
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - name: Run the part
         env:
           PART: ${{ matrix.part }}

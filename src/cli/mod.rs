@@ -38,21 +38,36 @@ pub(crate) mod credential;
 pub mod dashboard_link;
 pub(crate) mod entry;
 pub mod events;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(all(
+    feature = "runtime-substrate",
+    feature = "config-export",
+    feature = "discovery"
+))]
+#[path = "guidelines_tests.rs"]
+mod guidelines_tests;
 pub mod identity;
 pub mod invoke;
+// The man page renderer: used by the release example (through `#[path]`) and by its row, never by the binary.
+#[cfg(test)]
+#[cfg(all(
+    feature = "runtime-substrate",
+    feature = "config-export",
+    feature = "discovery"
+))]
+mod man_page_render;
 pub mod output;
 pub mod redact;
 mod setup;
 pub mod skills;
 pub(crate) mod stdout;
 pub mod subcommands;
+mod tool;
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use clap_complete::Shell;
-
-use crate::cli::output::OutputFormat;
 
 pub(crate) use command::Command;
 pub use entry::run;
@@ -64,6 +79,7 @@ pub use subcommands::{
     ProvenanceCommand, RankingCommand, RuntimeProviderArg, TlsCommand, TrustCommand,
     TrustLabCommand,
 };
+pub use tool::ToolCommand;
 
 // ── Config-export CLI types ───────────────────────────────────────────────────
 // Shared by the CLI parser and `commands/config_export.rs`.
@@ -132,7 +148,12 @@ impl std::fmt::Display for InitProfile {
 /// Run without a subcommand to start the gateway server.
 #[derive(Parser, Debug)]
 #[command(name = "mcp-gateway")]
-#[command(version, about, long_about = None)]
+#[command(
+    version = concat!(env!("CARGO_PKG_VERSION"), " (UI API ", crate::ui_api_version::ui_api_version!(), ")"),
+    about,
+    long_about = None,
+    after_help = "Examples:\n  mcp-gateway serve --config ./gateway.yaml\n"
+)]
 pub struct Cli {
     /// Path to the gateway configuration file (YAML)
     #[arg(short, long, env = "MCP_GATEWAY_CONFIG", global = true)]
@@ -189,7 +210,7 @@ pub struct Cli {
 /// duplicate flag could name one file here and another there.
 #[derive(Subcommand, Debug)]
 pub enum AccountsCommand {
-    /// Create a fresh empty account authority for the configured roots.
+    /// Create an empty personal-account store from --config (offline)
     ///
     /// Requires `accounts` in the selected config, requires both configured
     /// roots to be empty, and refuses rather than replacing, merging or
@@ -197,10 +218,11 @@ pub enum AccountsCommand {
     /// by construction.
     #[command(
         name = "init-store",
-        about = "Create an empty personal-account store from --config (offline)"
+        about = "Create an empty personal-account store from --config (offline)",
+        after_help = "Examples:\n  mcp-gateway accounts init-store --config ./gateway.yaml\n"
     )]
     InitStore,
-    /// Migrate one 3.x OAuth credential into the per-principal store.
+    /// Migrate one 3.x OAuth credential into the account store (offline)
     ///
     /// Offline and explicit. It opens an EXISTING store and never creates one,
     /// reads one 3.x credential file, and performs one guarded write. The 3.x
@@ -212,7 +234,8 @@ pub enum AccountsCommand {
     /// for something that has already happened.
     #[command(
         name = "migrate-credentials",
-        about = "Migrate one 3.x OAuth credential into the account store (offline)"
+        about = "Migrate one 3.x OAuth credential into the account store (offline)",
+        after_help = "Examples:\n  mcp-gateway accounts migrate-credentials --descriptor-id gh --legacy-issuer https://gh.io\n"
     )]
     MigrateCredentials {
         /// The `accounts.descriptors` map key to migrate into.
@@ -243,7 +266,10 @@ pub enum AccountsCommand {
 pub enum RuntimeCommand {
     /// Compile a sandbox descriptor to its substrate bundle (gVisor OCI or
     /// Apple VM-spec), running schema + security preflight first.
-    #[command(about = "Compile a sandbox descriptor (YAML/JSON) to a substrate bundle")]
+    #[command(
+        about = "Compile a sandbox descriptor (YAML/JSON) to a substrate bundle",
+        after_help = "Examples:\n  mcp-gateway runtime compile ./sandbox.yaml\n"
+    )]
     Compile {
         /// Path to the descriptor file (YAML or JSON).
         #[arg(value_name = "DESCRIPTOR")]
@@ -252,103 +278,5 @@ pub enum RuntimeCommand {
         /// Compile for BOTH substrates and report cross-substrate divergence.
         #[arg(long, default_value_t = false)]
         both: bool,
-    },
-}
-
-/// Tool CLI subcommands
-///
-/// All subcommands support `--format json|table|plain` for pipe-friendly output.
-#[derive(Subcommand, Debug)]
-pub enum ToolCommand {
-    /// Call a registered tool with JSON arguments
-    ///
-    /// Arguments can be supplied as:
-    /// - Individual `key=value` pairs: `invoke weather_current location=London`
-    /// - JSON piped on stdin: `echo '{"location":"London"}' | mcp-gateway tool invoke weather_current`
-    ///
-    /// Multiple sources are merged; command-line keys override stdin.
-    #[command(about = "Call a tool with JSON arguments")]
-    Invoke {
-        /// Tool name to invoke
-        #[arg(required = true)]
-        tool: String,
-
-        /// Directory containing capability YAML definitions
-        #[arg(short = 'C', hide = true, long, env = "MCP_GATEWAY_CAPABILITIES")]
-        capabilities: Option<PathBuf>,
-
-        /// JSON argument blob (merged with key=value pairs)
-        #[arg(hide = true, short, long)]
-        args: Option<String>,
-
-        /// Additional key=value argument pairs (may be repeated)
-        ///
-        /// Values that look like JSON scalars (numbers, booleans, null,
-        /// arrays, objects) are parsed as JSON; everything else is a string.
-        #[arg(value_name = "KEY=VALUE")]
-        kv_args: Vec<String>,
-
-        /// Output format
-        #[arg(short, long, default_value = "json", value_enum)]
-        format: OutputFormat,
-    },
-
-    /// List tools from a local capability catalogue
-    ///
-    /// Reads the capability YAML files of the directories your gateway serves
-    /// (the config's `capabilities.directories`; `./capabilities` with no
-    /// config) and prints each tool with its description and authentication
-    /// requirement. `-C` or `MCP_GATEWAY_CAPABILITIES` names another
-    /// directory. `capabilities.enabled` does not change what is read.
-    #[command(about = "List tools from a local capability catalogue")]
-    List {
-        /// Directory containing capability YAML definitions
-        #[arg(short = 'C', hide = true, long, env = "MCP_GATEWAY_CAPABILITIES")]
-        capabilities: Option<PathBuf>,
-
-        /// Output format
-        #[arg(short, long, default_value = "table", value_enum)]
-        format: OutputFormat,
-    },
-
-    /// Show the input schema for a specific tool
-    ///
-    /// Prints the tool's description and its JSON Schema input definition,
-    /// useful for discovering required/optional parameters before invoking.
-    #[command(about = "Show a tool's input schema")]
-    Inspect {
-        /// Tool name to inspect
-        #[arg(required = true)]
-        tool: String,
-
-        /// Directory containing capability YAML definitions
-        #[arg(short = 'C', hide = true, long, env = "MCP_GATEWAY_CAPABILITIES")]
-        capabilities: Option<PathBuf>,
-
-        /// Output format
-        #[arg(short, long, default_value = "table", value_enum)]
-        format: OutputFormat,
-    },
-
-    /// Generate shell tab-completion scripts
-    ///
-    /// Outputs a completion script for the requested shell.  Tool names from
-    /// the local capabilities directory are injected as completions for the
-    /// `invoke` and `inspect` subcommands.
-    ///
-    /// # Install
-    ///
-    ///   mcp-gateway tool completions zsh > ~/.zsh/completions/_mcp-gateway
-    ///   mcp-gateway tool completions bash >> ~/.bashrc
-    ///   mcp-gateway tool completions fish > ~/.config/fish/completions/mcp-gateway.fish
-    #[command(about = "Generate shell completions")]
-    Completions {
-        /// Target shell
-        #[arg(required = true, value_enum)]
-        shell: Shell,
-
-        /// Directory containing capability YAML definitions
-        #[arg(short = 'C', hide = true, long, env = "MCP_GATEWAY_CAPABILITIES")]
-        capabilities: Option<PathBuf>,
     },
 }
