@@ -47,9 +47,12 @@ pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialErr
     };
     let path = dir.join(entry);
     match std::fs::remove_file(&path) {
-        Ok(()) => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(failed("remove the key file", &e)),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed("remove the key file", &e))
+        }
+        // An absent entry is synced too: an earlier call may have removed it
+        // and then failed its sync, and the removal must survive a power cut.
+        _ => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
     }
 }
 
@@ -105,6 +108,8 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
 /// then the directory judged and, when it is the user's own, created or
 /// narrowed. The pin holds it for the caller's whole operation.
 fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    // One spelling for the judge and the create: a missing `new/.` is made as `new`.
+    let root = &root.components().collect::<PathBuf>();
     let (judged, _root_held) = match judge_root(root) {
         Err(CredentialError::Missing) => {
             #[cfg(all(test, unix))]
@@ -122,7 +127,38 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
     });
     let dir = judged.join(sub);
     let pin = ensure_dir(&dir)?;
+    sync_path_to(&dir)?;
     Ok((dir, pin))
+}
+
+/// Every save makes the path to its file durable, not only the folders it made
+/// itself: an earlier call may have made them and failed its sync, or another
+/// writer may have made them a moment ago. Each folder from the store folder
+/// up is synced while the user owns it; the walk stops at the first folder the
+/// user does not own, which this store never makes and may not be able to open.
+#[cfg(unix)]
+fn sync_path_to(dir: &Path) -> Result<(), CredentialError> {
+    let me = rustix::process::geteuid().as_raw();
+    for folder in dir.ancestors() {
+        let owned = std::fs::symlink_metadata(folder).is_ok_and(|meta| owner(&meta, folder) == me);
+        if !owned {
+            break;
+        }
+        // `sync_dir_of` flushes the folder that holds its argument.
+        sync_dir_of(&folder.join("entry"))
+            .map_err(|e| failed("sync a folder on the store's path", &e))?;
+        #[cfg(test)]
+        super::SYNCED_FOR_TEST.with(|synced| synced.borrow_mut().push(folder.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// On Windows the store folder's and the root's entries are flushed.
+#[cfg(windows)]
+fn sync_path_to(dir: &Path) -> Result<(), CredentialError> {
+    sync_dir_of(dir).map_err(|e| failed("sync the store root", &e))?;
+    let root = dir.parent().unwrap_or(dir);
+    sync_dir_of(root).map_err(|e| failed("sync the folder above the store root", &e))
 }
 
 /// `root/sub` for a read or a delete: the root and the directory judged as
@@ -174,6 +210,10 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
     if super::FOREIGN_FOR_TEST.with(|foreign| foreign.borrow().as_deref() == Some(path)) {
         return meta.uid().wrapping_add(1);
     }
+    #[cfg(test)]
+    if super::ROOT_OWNED_FOR_TEST.with(|owned| owned.borrow().as_deref() == Some(path)) {
+        return 0;
+    }
     #[cfg(not(test))]
     let _ = path;
     meta.uid()
@@ -184,7 +224,8 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
 /// since the check (a link, say) makes that mkdir fail instead of being
 /// adopted, and is then left as it is for `judge_root` to refuse. A root this
 /// call did make gets exactly 0700 through a handle that will not follow a
-/// link, whatever the umask took away.
+/// link, whatever the umask took away; the save fails if the new root cannot
+/// be opened.
 #[cfg(unix)]
 fn create_root(root: &Path) -> Result<(), CredentialError> {
     use rustix::fs::{Mode, OFlags};
@@ -256,13 +297,83 @@ fn judge_root(root: &Path) -> Result<(PathBuf, ()), CredentialError> {
     // Rebuilt from its parts, `lnk/` and `lnk/.` read as `lnk`, so the check
     // below sees a final link instead of the folder lstat would follow to.
     let root = &root.components().collect::<PathBuf>();
+    // Every hop judged first; the resolved path is the one every later step uses.
+    let real = resolve(root)?;
     own_plain_dir(root)?;
-    let real = std::fs::canonicalize(root).map_err(|e| failed("resolve the store root", &e))?;
     if own_plain_dir(&real)?.permissions().mode() & 0o022 != 0 {
         return Err(CredentialError::Refused("root writable by others"));
     }
     judge_ancestry(&real)?;
     Ok((real, ()))
+}
+
+/// The most links one root's path may pass through, as Linux's own limit.
+#[cfg(unix)]
+const MAX_HOPS: usize = 40;
+
+/// The root's path resolved by hand, one component at a time, judging every
+/// link on the way, including links inside another link's target: one owned
+/// by an account other than the user or root could be repointed by that
+/// account and steer the store to another folder, so it is refused, naming
+/// it. A relative target continues from the link's own folder, and `..` steps
+/// back from the folder reached so far, as the kernel resolves them. Parts that
+/// do not exist yet are kept as given; nothing is made here.
+#[cfg(unix)]
+fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
+    use std::ffi::OsString;
+    let me = rustix::process::geteuid().as_raw();
+    let mut reached = if root.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::env::current_dir().map_err(|e| failed("read the working folder", &e))?
+    };
+    // Left to walk, last part first, so a link's target is pushed in its place.
+    let parts = |path: &Path| -> Vec<OsString> {
+        path.components().rev().map(|c| c.as_os_str().to_owned()).collect()
+    };
+    let mut left = parts(root);
+    let mut hops = 0;
+    while let Some(part) = left.pop() {
+        if part == "/" {
+            reached = PathBuf::from("/");
+            continue;
+        }
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            reached.pop();
+            continue;
+        }
+        let next = reached.join(&part);
+        let meta = match std::fs::symlink_metadata(&next) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                reached = next;
+                continue;
+            }
+            Err(e) => return Err(failed("inspect a folder in the store root's path", &e)),
+        };
+        if !meta.file_type().is_symlink() {
+            reached = next;
+            continue;
+        }
+        let by_owner = owner(&meta, &next);
+        if by_owner != 0 && by_owner != me {
+            return Err(CredentialError::Ancestry {
+                path: next,
+                why: "a link owned by another account",
+            });
+        }
+        hops += 1;
+        if hops > MAX_HOPS {
+            return Err(CredentialError::Refused("too many links in the root's path"));
+        }
+        let target =
+            std::fs::read_link(&next).map_err(|e| failed("read a link in the root's path", &e))?;
+        left.extend(parts(&target));
+    }
+    Ok(reached)
 }
 
 /// Every directory above the resolved root (OpenSSH's `StrictModes` rule):

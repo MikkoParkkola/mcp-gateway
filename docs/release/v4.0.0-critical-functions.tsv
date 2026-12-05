@@ -549,6 +549,7 @@ src/personal_accounts/storage.rs	open_bytes	1	critical	b	open_bytes	AES-GCM open
 src/personal_accounts/storage.rs	open_token	1	critical	b	open_token	AEAD-authenticates a record and validates it
 src/personal_accounts/storage.rs	private_directory	1	critical	d	private_directory	Unix: refuses symlinked or group/other-accessible directories
 src/personal_accounts/storage.rs	read_bounded	1	critical	d	read_bounded	Refuses non-private, oversized or unsafe files (nofollow)
+src/private_read.rs	read_bounded	1	critical	d	read_bounded	The shared owner-only reader: refuses a non-private, oversized, grown or unreadable file (nofollow)
 src/personal_accounts/storage.rs	require_empty	1	critical	d	require_empty	Initialize refuses non-empty roots (never replaces state)
 src/personal_accounts/storage.rs	validate_config	1	critical	d	validate_config	Key sizes, current key present, store/authority dirs disjoint
 src/personal_accounts/storage.rs	validate_path	1	critical	d	validate_path	Absolute paths, no symlinks or dot components

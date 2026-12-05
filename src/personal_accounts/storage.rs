@@ -614,8 +614,7 @@ fn read_record(config: &StoreConfig, path: &Path) -> Result<Vec<u8>, AccountErro
 /// The bounded private-file reader behind `read_record` and `journeys.json`.
 /// `None` is reserved for a missing file; every other refusal is an error.
 fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, AccountError> {
-    crate::private_read::read_bounded(path, limit)
-        .map_err(|_| AccountError::StorageUnavailable)
+    crate::private_read::read_bounded(path, limit).map_err(|_| AccountError::StorageUnavailable)
 }
 
 /// Open the one accepted candidate this entry names, and no other file. The

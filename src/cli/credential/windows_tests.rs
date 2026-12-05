@@ -150,3 +150,24 @@ fn windows_junctioned_root_is_refused_untouched() {
         "{row}: its target stays empty"
     );
 }
+
+/// W3b: a read through a store folder that is a junction is refused and never
+/// returns the bytes of the file the junction leads to.
+#[test]
+fn windows_read_through_a_junctioned_store_dir_is_refused() {
+    let row = "W3b";
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let planted = elsewhere.join("e");
+    std::fs::write(&planted, b"planted").unwrap();
+    plant_file_with(row, &planted, "");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(root.path().join("credentials"))
+        .arg(&elsewhere)
+        .status();
+    assert!(made.is_ok_and(|s| s.success()), "{row}: fixture: mklink /J");
+    let got = read_secret(files(root.path()), "e").map(|k| k.expose_bytes().to_vec());
+    assert!(got.is_err(), "{row}: refused, got {got:?}");
+}

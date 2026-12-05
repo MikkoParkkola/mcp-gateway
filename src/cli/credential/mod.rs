@@ -53,7 +53,9 @@ pub(crate) enum Backend<'a> {
     },
 }
 
-/// Why a store call did nothing. Names a reason, never a key.
+/// Why a store call failed. Names a reason, never a key. A failure after the
+/// change on disk (a folder sync after the replace or the remove) can leave
+/// that change in place with its durability unknown; see [`write_secret`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CredentialError {
     /// No such entry or profile.
@@ -238,6 +240,16 @@ thread_local! {
 thread_local! {
     static AFTER_ROOT_JUDGED_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+// Test-only: a path the owner check reads as root's (a real root-owned folder
+// needs root to make), and the folders a save synced, in order.
+#[cfg(all(test, unix))]
+thread_local! {
+    static ROOT_OWNED_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+    static SYNCED_FOR_TEST: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
