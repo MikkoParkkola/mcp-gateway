@@ -8,6 +8,7 @@
 # Limits, stated: W6 counts borrow SITES, not what a site does with the bytes; a row's class is its
 # reviewer's judgement. A borrow lent on (an accessor returning &str, a helper taking the slice) is
 # seen at the lending site only: what a caller or helper then makes of it is outside this row.
+src/cli/credential/mod.rs	read_secret	BORROW:1	a length check against the read bound (:163)
 src/commands/doctor.rs	run_doctor_command	BORROW:1	the guarded config text parsed in place for the custody line (:209)
 src/config/config_file.rs	ConfigFile::of_text	BORROW:1	the reserved-name scan reads the text in place (:71)
 src/config/config_file.rs	ConfigFile::text	BORROW:1	ConfigFile::text lends &str to the loader's readers, which keep nothing (delta :78) (:87)
