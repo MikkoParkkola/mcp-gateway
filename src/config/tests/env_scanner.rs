@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Env-file substitution scanning, each row measured against dotenvy.
+//! Env-file substitution scanning; most rows are measured against dotenvy.
 
 use super::*;
 
