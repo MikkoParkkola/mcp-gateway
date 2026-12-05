@@ -75,8 +75,8 @@ fn k3_a_reload_mid_call_leaves_the_record_on_the_pinned_revision() {
     assert_eq!(written.config_revision.as_deref(), Some(pinned.as_str()));
 }
 
-/// K5: running_revision, coverage and pending_restart come from the same pin
-/// as the revision. The pin is taken after a reload (published and running
+/// K5: `running_revision`, coverage and `pending_restart` come from the same
+/// pin as the revision. The pin is taken after a reload (published and running
 /// differ) and before the first capability publish; then the live running
 /// revision, coverage and pending fields all move.
 #[test]
