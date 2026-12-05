@@ -317,13 +317,15 @@ impl TransparencyLogger {
     /// Bound every append at `limit` on a log that is not stalled: a fixture
     /// on a loaded runner lifts the production bound so a slow rotation is
     /// not reported as a stall. Its only caller is the key lookup fixture.
-    #[cfg(all(feature = "webui", tp5))]
+    #[cfg(feature = "webui")]
+    #[cfg(tp5)]
     pub(crate) fn set_append_limit_for_test(&self, limit: Duration) {
         *self.bound.limit.lock().expect("limit lock") = limit;
     }
 
     /// The bound every append currently waits under.
-    #[cfg(all(feature = "webui", tp5))]
+    #[cfg(feature = "webui")]
+    #[cfg(tp5)]
     pub(crate) fn append_limit_for_test(&self) -> Duration {
         *self.bound.limit.lock().expect("limit lock")
     }
