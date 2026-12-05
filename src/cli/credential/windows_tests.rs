@@ -192,6 +192,10 @@ fn windows_read_through_a_junction_to_an_owner_only_folder_is_refused() {
         .status();
     assert!(made.is_ok_and(|s| s.success()), "{row}: fixture: mklink /J");
     let got = read_secret(files(root.path()), "e").map(|k| k.expose_bytes().to_vec());
-    assert_ne!(got, Ok(b"planted".to_vec()), "{row}: the target is never read");
+    assert_ne!(
+        got,
+        Ok(b"planted".to_vec()),
+        "{row}: the target is never read"
+    );
     assert!(got.is_err(), "{row}: refused, got {got:?}");
 }
