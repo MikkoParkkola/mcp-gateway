@@ -377,10 +377,11 @@ test('the moved profile helpers send, write and fold exactly what they did befor
   // On phone the answer waits its Fast 4G transfer time first.
   const slow = [];
   await signedOut({ route: async (pattern, handler) => slow.push(handler) }, { profile: 'phone' });
-  const started = Date.now();
+  const started = performance.now();
   await slow[0]({ fulfill: async () => {} });
   const body = '{"version":"4.0.0","auth":{"enabled":true,"signed_in":false,"admin":false}}';
-  expect(Date.now() - started).toBeGreaterThanOrEqual(Math.floor(fast4gTransferMs(Buffer.byteLength(body))));
+  // A Node setTimeout can fire just under 1 ms before its delay, on this clock as on Date.now(), so the bar allows 1 ms.
+  expect(performance.now() - started).toBeGreaterThanOrEqual(Math.floor(fast4gTransferMs(Buffer.byteLength(body))) - 1);
 });
 
 test('tools status held 3s reports lcp over 2500', async ({ page }) => {
