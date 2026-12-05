@@ -47,8 +47,10 @@ fn an_environment_only_backend_oauth_block_is_not_written_by_a_rewrite() {
         "the row needs the full rewrite, but the file was spliced:\n{text}"
     );
     let tree: serde_json::Value = crate::yaml::from_str(&text).expect("the written YAML");
+    // The full rewrite serialises every field, so an absent block is written as `oauth: null`.
     assert!(
-        tree.pointer("/backends/remote/oauth").is_none(),
+        tree.pointer("/backends/remote/oauth")
+            .is_none_or(serde_json::Value::is_null),
         "the rewrite wrote the environment's oauth block into the file:\n{text}"
     );
 
