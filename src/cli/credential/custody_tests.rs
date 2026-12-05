@@ -583,3 +583,78 @@ fn linux_a_file_whose_read_fails_is_refused() {
     let got = crate::private_read::read_bounded(Path::new("/proc/self/mem"), 4096);
     assert_eq!(got, Err(crate::private_read::Refused), "S38");
 }
+
+/// S45: an empty key is refused before any store is touched.
+#[test]
+fn an_empty_key_is_refused() {
+    let root = private_tempdir().unwrap();
+    assert_eq!(
+        write_secret(on_disk(root.path()), "e", b""),
+        Err(CredentialError::Store(crate::secret_store::StoreError::Empty)),
+        "S45"
+    );
+    let made = std::fs::read_dir(root.path()).unwrap().count();
+    assert_eq!(made, 0, "S45: nothing made");
+}
+
+/// S46: a profile file naming a store kind the CLI does not know is an error,
+/// never read as a profile.
+#[test]
+fn a_profile_naming_an_unknown_store_is_refused() {
+    let root = private_tempdir().unwrap();
+    assert_eq!(
+        write_profile(root.path(), "p", &some_profile()),
+        Ok(()),
+        "S46: control"
+    );
+    let path = root.path().join("profiles").join("p.json");
+    std::fs::write(
+        &path,
+        br#"{"origin":"https://gw.test","entry":"e","backend":"cloud"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        super::read_profile(root.path(), "p"),
+        Err(CredentialError::Refused("not a profile")),
+        "S46"
+    );
+}
+
+/// S47: a delete whose remove fails (the entry is a folder) reports the
+/// operating system's error, naming the step.
+#[cfg(unix)]
+#[test]
+fn a_delete_whose_remove_fails_reports_the_os_error() {
+    let root = private_tempdir().unwrap();
+    assert_eq!(
+        write_secret(on_disk(root.path()), "e", b"k"),
+        Ok(()),
+        "S47: control"
+    );
+    let entry = root.path().join("credentials").join("e");
+    std::fs::remove_file(&entry).unwrap();
+    folder(&entry, 0o700);
+    let got = super::delete_secret(on_disk(root.path()), "e");
+    let Err(CredentialError::Failed(why)) = &got else {
+        panic!("S47: {got:?}");
+    };
+    assert!(why.starts_with("remove the key file"), "S47: {why}");
+}
+
+/// S48: a root whose path runs through a plain file reports the operating
+/// system's error from the walk, naming the step.
+#[cfg(unix)]
+#[test]
+fn a_root_path_through_a_plain_file_reports_the_os_error() {
+    let base = private_tempdir().unwrap();
+    let file = base.path().join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let got = write_secret(on_disk(&file.join("root")), "e", b"k");
+    let Err(CredentialError::Failed(why)) = &got else {
+        panic!("S48: {got:?}");
+    };
+    assert!(
+        why.starts_with("inspect a folder in the store root's path"),
+        "S48: {why}"
+    );
+}
