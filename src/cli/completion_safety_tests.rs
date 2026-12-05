@@ -654,9 +654,10 @@ fn a_hidden_alias_of_a_value_flag_is_skipped() {
             "fish skip row {word}"
         );
         assert!(
-            pwsh.iter().any(|e| e[0] == "mcp-gateway;events;dead-letters"
-                && e[1] == "skip"
-                && e[2] == word),
+            pwsh.iter()
+                .any(|e| e[0] == "mcp-gateway;events;dead-letters"
+                    && e[1] == "skip"
+                    && e[2] == word),
             "PowerShell skip row {word}"
         );
     }
