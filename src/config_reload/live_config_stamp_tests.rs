@@ -329,14 +329,8 @@ fn a_stamp_debugs_as_its_revisions() {
         published, running,
         "premise: the reload moved the published revision"
     );
-    let shown = format!("{:?}", live.generation().stamp());
-    assert!(shown.starts_with("Stamp"), "{shown}");
-    assert!(
-        shown.contains(&format!("revision: Some({published:?})")),
-        "{shown}"
-    );
-    assert!(
-        shown.contains(&format!("running: Some({running:?})")),
-        "{shown}"
+    assert_eq!(
+        format!("{:?}", live.generation().stamp()),
+        format!("Stamp {{ revision: Some({published:?}), running: Some({running:?}) }}")
     );
 }
