@@ -173,6 +173,50 @@ fn both(s: &Shells, line: &str, want: &[&str]) {
     assert_eq!(pwsh_got, sorted(want), "pwsh: {line:?}");
 }
 
+/// C5b: the binary's bash script, loaded in bash and asked through the completer it registers, completes below the
+/// root: `tool in` offers invoke and inspect, and `identity grants g` offers grant.
+#[test]
+fn bash_completes_below_the_root() {
+    if !Command::new("bash")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+    {
+        required::skip_or_fail("bash is not installed on this host");
+        return;
+    }
+    let home = tempfile::tempdir().expect("home");
+    let script = home.path().join("mcp-gateway.bash");
+    std::fs::write(&script, generated(home.path(), "bash")).expect("bash script");
+    for (words, want) in [
+        (&["mcp-gateway", "tool", "in"][..], &["inspect", "invoke"][..]),
+        (&["mcp-gateway", "identity", "grants", "g"][..], &["grant"][..]),
+    ] {
+        let cword = words.len() - 1;
+        let body = format!(
+            "source '{}'; f=$(complete -p mcp-gateway); f=${{f#*-F }}; f=${{f%% *}}; COMP_WORDS=({}); \
+             COMP_CWORD={cword}; COMP_LINE='{}'; COMP_POINT=${{#COMP_LINE}}; \
+             \"$f\" mcp-gateway '{}' '{}'; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
+            script.display(),
+            words.join(" "),
+            words.join(" "),
+            words[cword],
+            words[cword - 1]
+        );
+        let out = Command::new("bash")
+            .args(["--norc", "--noprofile", "-c", &body])
+            .output()
+            .expect("bash");
+        let mut got: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        got.sort();
+        assert_eq!(got, sorted(want), "bash: {words:?}");
+    }
+}
+
 /// The install line the module documents (`... | Out-String | Invoke-Expression` in `$PROFILE`) registers the same
 /// completer as loading the file: the script's lines go through `Out-String`, as a native command's output does,
 /// in an 80-column host, and the first word still completes to the two tools.
