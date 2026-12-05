@@ -206,3 +206,34 @@ fn an_unchanged_stamp_keeps_the_generation() {
     live.set_grants(Some(b"grants: []\n"));
     assert!(Arc::ptr_eq(&once, &live.generation()), "the same generation");
 }
+
+/// K1: the startup generation's stamp is fixed when it is installed: a
+/// publish later handed that very generation publishes a copy, and a request
+/// pinned to it before keeps naming no revision.
+#[test]
+fn k1_a_pinned_startup_generation_keeps_its_stamp_when_republished() {
+    let live = LiveConfig::new(Config::default())
+        .with_revision_key(crate::gateway::record_principal::test_record_key().config_revision_key());
+    let pin = live.generation();
+    assert!(pin.stamp().published.is_none(), "premise: no revision at startup");
+    let _ = live.set_applied(Arc::clone(&pin), raw(YAML), &[], Source::File);
+    assert!(
+        live.applied_now().published.is_some(),
+        "premise: the publish named a revision"
+    );
+    assert!(pin.stamp().published.is_none(), "the pinned startup generation stays unstamped");
+    assert!(!Arc::ptr_eq(&pin, &live.generation()), "a copy was published");
+}
+
+/// A full publish of a fresh generation publishes that very generation.
+#[test]
+fn k1_a_full_publish_publishes_the_generation_it_was_handed() {
+    let live = started();
+    let fresh = Arc::new(
+        live.prepare(Config::default(), &crate::config::EnvOverlay::none())
+            .expect("the config prepares"),
+    );
+    let _ = live.set_applied(Arc::clone(&fresh), raw(RELOADED), &[], Source::File);
+    assert!(Arc::ptr_eq(&fresh, &live.generation()), "the handed generation");
+    assert_eq!(revision(&fresh), revision(&live.generation()));
+}
