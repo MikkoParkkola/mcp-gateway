@@ -590,7 +590,9 @@ fn an_empty_key_is_refused() {
     let root = private_tempdir().unwrap();
     assert_eq!(
         write_secret(on_disk(root.path()), "e", b""),
-        Err(CredentialError::Store(crate::secret_store::StoreError::Empty)),
+        Err(CredentialError::Store(
+            crate::secret_store::StoreError::Empty
+        )),
         "S45"
     );
     let made = std::fs::read_dir(root.path()).unwrap().count();
