@@ -316,3 +316,12 @@ fn k1_a_full_publish_publishes_the_generation_it_was_handed() {
     );
     assert_eq!(revision(&fresh), revision(&live.generation()));
 }
+
+/// A stamp's debug form names the revision and the running revision.
+#[test]
+fn a_stamp_debugs_as_its_revisions() {
+    let live = started();
+    let shown = format!("{:?}", live.generation().stamp());
+    assert!(shown.starts_with("Stamp"), "{shown}");
+    assert!(shown.contains(&revision(&live.generation())), "{shown}");
+}

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! A keyed replay's record names the revision of the generation its request
-//! was pinned to, when a publish lands before the replay is recorded.
+//! A dispatch or replay record names the revision of the generation its
+//! request was pinned to, when a publish lands before the record is built.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +14,64 @@ use crate::config_reload::revision::RawInputs;
 use crate::gateway::authz::AllowAll;
 use crate::idempotency::IdempotencyCache;
 use crate::protocol::mrtr::RetryFields;
+
+/// K2/K3, dispatch writer, fresh call: the call is pinned to G1 and
+/// dispatched; as its record is built a grants change publishes G2; the
+/// record (`decided: fresh`) names G1's revision.
+#[tokio::test]
+async fn k3_a_fresh_dispatch_record_names_the_pinned_revision() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let gateway = meta(Ok(ok_result()), &dir);
+    let live = Arc::new(
+        LiveConfig::new(crate::config::Config::default())
+            .with_revision_key(
+                crate::gateway::record_principal::test_record_key().config_revision_key(),
+            )
+            .with_applied(RawInputs {
+                gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
+                ..RawInputs::default()
+            }),
+    );
+    gateway.set_live_config(Arc::clone(&live));
+    let pin = live.generation();
+    let pinned = pin
+        .stamp()
+        .published
+        .as_ref()
+        .expect("a revision is stamped")
+        .revision
+        .clone();
+    let weak = Arc::downgrade(&live);
+    live.set_decision_pause(Arc::new(move || {
+        if let Some(live) = weak.upgrade() {
+            live.set_grants(Some(b"grants: []\n"));
+        }
+    }));
+    let who = api_key_caller();
+    let mut caller = context(&AllowAll, &who);
+    caller.generation = Some(&pin);
+    gateway
+        .invoke_tool(&args(), None, &caller)
+        .await
+        .expect("the call executes");
+    let now = live
+        .applied_now()
+        .published
+        .expect("published")
+        .revision
+        .clone();
+    assert_ne!(now, pinned, "premise: the pause published a new revision");
+    let all = records(&dir);
+    let fresh = all
+        .iter()
+        .find(|record| record["decision"]["decided"] == json!("fresh"))
+        .unwrap_or_else(|| panic!("a fresh dispatch record: {all:?}"));
+    assert_eq!(
+        fresh["decision"]["config_revision"],
+        json!(pinned),
+        "{fresh}"
+    );
+}
 
 /// K2/K3, replay writer: the first call executes under pin G1; before the
 /// keyed replay is recorded a grants change publishes G2; the replay's

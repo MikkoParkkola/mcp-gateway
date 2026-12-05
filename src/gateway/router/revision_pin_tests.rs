@@ -142,10 +142,12 @@ async fn k3_router_refusal_names_the_pinned_revision() {
     assert_records_name(&fx, &pinned);
 }
 
-/// K2/K3, meta dispatch: an admin call the meta layer answers is recorded
-/// by the dispatch writer, naming the pinned revision.
+/// K2/K3, an admin's `/mcp` call naming a server nothing serves: refused by
+/// tool scope before any dispatch, so not the dispatch writer's (its rows are
+/// `audit_record_tests::pin_replay`); the refusal's record names the pinned
+/// revision.
 #[tokio::test]
-async fn k3_meta_dispatch_record_names_the_pinned_revision() {
+async fn k3_a_scope_refusal_on_mcp_names_the_pinned_revision() {
     let fx = fixture(full_admin_auth_config()).await;
     let pinned = revision(&fx.live);
     post(&fx, "/mcp", invoke("missing")).await;
