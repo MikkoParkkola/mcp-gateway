@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/server/stdio_dispatch.rs	dispatch_tools_call	checked_refusal	1	recorded	the late stdio signing check: the callee records it, and this site delivers its frame
+src/gateway/server/stdio_signing.rs	checked_refusal	answer_stdio_signing_refusal	1	recorded	the late stdio signing check under the line's pin: the callee records it, and this site returns its frame
