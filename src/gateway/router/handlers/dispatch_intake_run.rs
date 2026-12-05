@@ -364,8 +364,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // with no id, as before: the id was not accepted, or the origin it
         // came with is not the one the request now has.
         let who = (client.as_ref(), grant_subject.as_ref());
-        let (refused, called, _) =
-            intake_refused(state, (&request, &generation), who, &session_id);
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
         let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
         let no_id = crate::gateway::router::AnswerId::Absent;
         return Err(refused
@@ -379,8 +378,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // Recorded before it is answered, by the one router writer; it keeps
         // its early place, ahead of every gate.
         let who = (client.as_ref(), grant_subject.as_ref());
-        let (refused, called, _) =
-            intake_refused(state, (&request, &generation), who, &session_id);
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
         let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
         return Err(refused
             .answer_signing(state, called, (answer_id, site), error)
@@ -774,8 +772,7 @@ async fn answer_intake(
 }
 
 /// The refusal an intake answer records, built from the request as sent
-/// (it is not parsed yet), with the called name and its arguments, pinned
-/// to the generation the request took on arrival.
+/// (it is not parsed yet), with the called name and its arguments.
 fn intake_refused<'r>(
     state: &AppState,
     (request, pin): (&'r Value, &'r crate::config_reload::Generation),
