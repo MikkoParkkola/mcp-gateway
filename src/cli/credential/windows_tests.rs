@@ -171,3 +171,27 @@ fn windows_read_through_a_junctioned_store_dir_is_refused() {
     let got = read_secret(files(root.path()), "e").map(|k| k.expose_bytes().to_vec());
     assert!(got.is_err(), "{row}: refused, got {got:?}");
 }
+
+/// W3c: as W3b, but the folder the junction leads to is owner-only too, so the
+/// store folder's judge alone would accept it: only opening the store folder
+/// without following the junction refuses the read.
+#[test]
+fn windows_read_through_a_junction_to_an_owner_only_folder_is_refused() {
+    let row = "W3c";
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    plant_file_with(row, &elsewhere, "");
+    let planted = elsewhere.join("e");
+    std::fs::write(&planted, b"planted").unwrap();
+    plant_file_with(row, &planted, "");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(root.path().join("credentials"))
+        .arg(&elsewhere)
+        .status();
+    assert!(made.is_ok_and(|s| s.success()), "{row}: fixture: mklink /J");
+    let got = read_secret(files(root.path()), "e").map(|k| k.expose_bytes().to_vec());
+    assert_ne!(got, Ok(b"planted".to_vec()), "{row}: the target is never read");
+    assert!(got.is_err(), "{row}: refused, got {got:?}");
+}

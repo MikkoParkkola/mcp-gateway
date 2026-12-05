@@ -134,21 +134,30 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
 /// Every save makes the path to its file durable, not only the folders it made
 /// itself: an earlier call may have made them and failed its sync, or another
 /// writer may have made them a moment ago. Each folder from the store folder
-/// up is synced while the user owns it; the walk stops at the first folder the
-/// user does not own, which this store never makes and may not be able to open.
+/// up is synced while the user owns it, and then the first folder the user
+/// does not own, which holds the entry of the topmost folder the store may
+/// have made. That one may refuse to open (as `/home` at 0711): its refusal
+/// ends the walk; any other failure, and any failed sync, is the save's error.
 #[cfg(unix)]
 fn sync_path_to(dir: &Path) -> Result<(), CredentialError> {
     let me = rustix::process::geteuid().as_raw();
     for folder in dir.ancestors() {
-        let owned = std::fs::symlink_metadata(folder).is_ok_and(|meta| owner(&meta, folder) == me);
-        if !owned {
-            break;
-        }
-        // `sync_dir_of` flushes the folder that holds its argument.
-        sync_dir_of(&folder.join("entry"))
+        let meta = std::fs::symlink_metadata(folder)
+            .map_err(|e| failed("inspect a folder on the store's path", &e))?;
+        let owned = owner(&meta, folder) == me;
+        let handle = match std::fs::File::open(folder) {
+            Ok(handle) => handle,
+            Err(e) if !owned && e.kind() == std::io::ErrorKind::PermissionDenied => break,
+            Err(e) => return Err(failed("open a folder on the store's path", &e)),
+        };
+        handle
+            .sync_all()
             .map_err(|e| failed("sync a folder on the store's path", &e))?;
         #[cfg(test)]
         super::SYNCED_FOR_TEST.with(|synced| synced.borrow_mut().push(folder.to_path_buf()));
+        if !owned {
+            break;
+        }
     }
     Ok(())
 }
@@ -322,7 +331,10 @@ fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
     };
     // Left to walk, last part first, so a link's target is pushed in its place.
     let parts = |path: &Path| -> Vec<OsString> {
-        path.components().rev().map(|c| c.as_os_str().to_owned()).collect()
+        path.components()
+            .rev()
+            .map(|c| c.as_os_str().to_owned())
+            .collect()
     };
     let mut left = parts(root);
     let mut hops = 0;
@@ -358,9 +370,14 @@ fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
                 why: "a link owned by another account",
             });
         }
+        // The folder holding the link must be one no other account can
+        // rewrite, or the link could be swapped between this check and its use.
+        judge_folder(&reached, me)?;
         hops += 1;
         if hops > MAX_HOPS {
-            return Err(CredentialError::Refused("too many links in the root's path"));
+            return Err(CredentialError::Refused(
+                "too many links in the root's path",
+            ));
         }
         let target =
             std::fs::read_link(&next).map_err(|e| failed("read a link in the root's path", &e))?;
@@ -375,26 +392,33 @@ fn resolve(root: &Path) -> Result<PathBuf, CredentialError> {
 /// and the reason, so a user on an unusual layout can fix it.
 #[cfg(unix)]
 fn judge_ancestry(real: &Path) -> Result<(), CredentialError> {
-    use std::os::unix::fs::PermissionsExt as _;
     let me = rustix::process::geteuid().as_raw();
     for dir in real.ancestors().skip(1) {
-        let meta = std::fs::symlink_metadata(dir)
-            .map_err(|e| failed("inspect a directory above the store root", &e))?;
-        let mode = meta.permissions().mode();
-        let by_owner = owner(&meta, dir);
-        let why = if by_owner != 0 && by_owner != me {
-            "owned by another account"
-        } else if mode & 0o022 != 0 && mode & 0o1000 == 0 {
-            "writable by others and not sticky"
-        } else {
-            continue;
-        };
-        return Err(CredentialError::Ancestry {
-            path: dir.to_path_buf(),
-            why,
-        });
+        judge_folder(dir, me)?;
     }
     Ok(())
+}
+
+/// One folder under the ancestry rule: owned by root or the user, and writable
+/// by no one else unless sticky, where only an entry's owner can rename it.
+#[cfg(unix)]
+fn judge_folder(dir: &Path, me: u32) -> Result<(), CredentialError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| failed("inspect a directory above the store root", &e))?;
+    let mode = meta.permissions().mode();
+    let by_owner = owner(&meta, dir);
+    let why = if by_owner != 0 && by_owner != me {
+        "owned by another account"
+    } else if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        "writable by others and not sticky"
+    } else {
+        return Ok(());
+    };
+    Err(CredentialError::Ancestry {
+        path: dir.to_path_buf(),
+        why,
+    })
 }
 
 /// The user's own plain directory, reachable by no one else.
