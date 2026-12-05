@@ -78,8 +78,8 @@ fn refuse_shared_credentials(
     let Some(bearer) = step.values.iter().find(|v| v.field == "auth.bearer_token") else {
         return Ok(());
     };
-    // Not text: refused here, before any entry or write; skipping it would
-    // leave the reload to refuse it after both. Fixed text: nothing of the value.
+    // Not text: refused here, before the write intent is recorded, so the
+    // check never passes a bearer it did not compare. Fixed text: nothing of the value.
     let Ok(bearer) = std::str::from_utf8(bearer.value.expose_bytes()) else {
         return Err(ReplaceError::Refused(
             "the new bearer token is not text; nothing was written".to_owned(),

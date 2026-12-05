@@ -109,9 +109,9 @@ async fn a_bearer_against_a_key_whose_digest_cannot_be_read_is_refused_before_en
 const NOT_TEXT: &[u8] = &[0xff, 0xfe, b'x'];
 
 /// NONUTF8.1/.2: a bearer that is not text is refused by the
-/// shared-credential check before any entry and before gateway.yaml changes,
-/// with fixed text, never skipped to be refused by the reload after the
-/// write. Also when a key's digest is that of the same bytes.
+/// shared-credential check itself, with fixed text, never passed on to the
+/// secret step's own refusal; no entry exists and gateway.yaml is unchanged.
+/// Also when a key's digest is that of the same bytes.
 #[tokio::test]
 async fn a_bearer_that_is_not_text_is_refused_before_any_entry() {
     let other = crate::hashing::sha256_hex(NOT_TEXT);
