@@ -474,6 +474,13 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
 /// loads as writes nothing under [`CommentLoss::Refuse`]. A missing file is
 /// created.
 ///
+/// A full rewrite adds no presence key (`control_plane.export.sink_path`,
+/// `cost_governance.budgets` or `tool_costs`, `events.store_dir` or `sources`,
+/// `playbooks`) at its default value unless the file already held it, so a
+/// feature on only through the environment is off once the variable is gone.
+/// A presence key the file holds is written, and so is one `edit` sets to
+/// another value; one `edit` sets to its default is not.
+///
 /// Returns the comment lines (as `line N`, never their text) the write
 /// dropped: those inside a removed entry, or under
 /// [`CommentLoss::Rewrite`] every comment a full rewrite lost.
