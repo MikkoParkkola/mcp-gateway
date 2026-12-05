@@ -282,7 +282,11 @@ fn a_raw_create_flag_is_a_creation_site() {
     });
     let mut sites = Sites::default();
     sites.function("a.rs", "f", &body);
-    let key = ("a.rs".to_owned(), "f".to_owned(), "oflags-create".to_owned());
+    let key = (
+        "a.rs".to_owned(),
+        "f".to_owned(),
+        "oflags-create".to_owned(),
+    );
     assert_eq!(sites.counts.get(&key), Some(&1));
 }
 

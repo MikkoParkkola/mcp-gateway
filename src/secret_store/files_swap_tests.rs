@@ -108,7 +108,10 @@ fn create_with_a_dangling_link_refuses_and_takes_its_entry_back() {
             if why.contains("changed while a secret was saved") && why.contains("not a directory")),
         "{got:?}"
     );
-    assert!(seen.get(), "the entry was not in the held directory before the take-back");
+    assert!(
+        seen.get(),
+        "the entry was not in the held directory before the take-back"
+    );
     assert_swapped(&rig);
     assert!(!rig.real.join(&name).exists(), "the refused entry was left");
 }
@@ -135,7 +138,8 @@ fn the_take_back_leaves_an_entry_it_did_not_make() {
         "{got:?}"
     );
     assert_eq!(
-        std::fs::read(rig.real.join(&name)).expect("the replacement"),
+        std::fs::read(rig.real.join(&name))
+            .expect("the replacement"),
         b"theirs\n"
     );
 }
@@ -155,7 +159,9 @@ fn a_pinned_store_treats_its_moved_away_directory_as_changed_not_absent() {
         ("settle", rig.store.settle_absent(&name)),
         (
             "create",
-            rig.store.create(&fresh_name("pin", 18, 0xd), b"v").map(|_| ()),
+            rig.store
+                .create(&fresh_name("pin", 18, 0xd), b"v")
+                .map(|_| ()),
         ),
     ] {
         assert!(
