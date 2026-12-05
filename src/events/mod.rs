@@ -79,7 +79,7 @@ pub(crate) use records::ReadFromOwnStore;
 pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).
-pub(crate) use records::{create_private_dir, sync_dir};
+pub(crate) use records::{create_private_dir, sync_dir, sync_with};
 // Test seam only: the secret store's unix settle rows count its folder syncs.
 #[cfg(all(test, unix))]
 pub(crate) use records::sync_fault;
