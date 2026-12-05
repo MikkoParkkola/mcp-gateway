@@ -209,3 +209,25 @@ fn a_planted_entry_link_is_never_followed() {
     );
     assert_eq!(std::fs::read(&target).expect("target"), b"theirs\n");
 }
+
+/// A link planted where the probe is about to make a missing directory is
+/// refused, and the directory it points at keeps its mode.
+#[test]
+fn a_link_planted_before_the_probe_makes_the_directory_is_refused() {
+    let home = tempfile::tempdir().expect("home");
+    let store = FilesStore::new(home.path());
+    let victim = tempfile::tempdir().expect("a victim");
+    std::fs::set_permissions(victim.path(), std::fs::Permissions::from_mode(0o755)).expect("0755");
+    let target = victim.path().to_owned();
+    seam::arm(move |dir: &Path| {
+        std::os::unix::fs::symlink(&target, dir).expect("the link");
+    });
+    let got = store.probe();
+    let mode = std::fs::metadata(victim.path()).expect("victim").permissions().mode();
+    assert_eq!(mode & 0o777, 0o755, "the probe chmodded through the link");
+    assert!(
+        matches!(&got, Err(super::StoreError::Failed(why)) if why.contains("not a directory")),
+        "{got:?}"
+    );
+}
+
