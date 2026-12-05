@@ -487,3 +487,48 @@ fn a_hash_with_no_whitespace_before_it_keeps_its_verdict() {
         "a reference inside a quote dotenvy leaves open must not be refused: {quoted:?}"
     );
 }
+
+/// The two line readers agree on the same bytes: the load's (which names a
+/// reserved assignment's line) and the substitution scan's. A multi-line
+/// value closes before a trailing comment holding an apostrophe; dotenvy ends
+/// the entry at the comment, so line 3 is its own assignment. The scan must
+/// find line 3's reference and the reserved-name refusal must name line 3.
+#[test]
+fn both_line_readers_end_a_multi_line_value_at_its_trailing_comment() {
+    const RESERVED: &str = "MCPGW_PENDING_SLOT_1";
+    const OTHER: &str = "MCP_GW_TEST_READERS_OTHER";
+    assert_not_in_process_env(OTHER);
+    let file = format!("MCP_GW_TEST_READERS_A=\"one\ntwo\" # don't\n{RESERVED}=${{{OTHER}}}\n");
+    let parsed = dotenvy_pairs(&file);
+    assert_eq!(
+        parsed.get("MCP_GW_TEST_READERS_A").map(String::as_str),
+        Some("one\ntwo"),
+        "dotenvy must close the value on line 2 and drop the comment, or this row proves nothing"
+    );
+    assert_eq!(
+        parsed.get(RESERVED).map(String::as_str),
+        Some(""),
+        "dotenvy must read line 3 as its own assignment, or this row proves nothing"
+    );
+
+    let defined = [OTHER.to_string()].into_iter().collect();
+    assert_eq!(
+        super::env_overlay::substitution_naming_defined_key(&file, &defined).as_deref(),
+        Some(OTHER),
+        "the scan must find the reference dotenvy expands on line 3: {file:?}"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env_path = dir.path().join("readers.env");
+    write_owner_only(&env_path, &file).expect("write env file");
+    let config_path = dir.path().join("config.yaml");
+    write_owner_only(&config_path, format!("env_files:\n  - '{}'\n", env_path.display()))
+        .expect("write config");
+    let Err(error) = Config::load(Some(&config_path)) else {
+        panic!("a config whose env file assigns {RESERVED} must be refused");
+    };
+    assert!(
+        error.to_string().contains(&format!("line 3 assigns {RESERVED}")),
+        "the refusal must name line 3: {error}"
+    );
+}
