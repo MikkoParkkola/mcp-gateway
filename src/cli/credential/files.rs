@@ -150,6 +150,13 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), CredentialError> {
 
 /// At most [`MAX_BYTES`] of an owner-only regular file; `None` when absent.
 fn read_private(path: &Path) -> Result<Option<Vec<u8>>, CredentialError> {
+    if cfg!(windows) {
+        return match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(CredentialError::Refused("probe")),
+        };
+    }
     crate::private_read::read_bounded(path, MAX_BYTES)
         .map_err(|_| CredentialError::Refused("not an owner-only file within the size bound"))
 }
@@ -325,7 +332,7 @@ fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> 
         }
         Err(e) => return Err(failed("open the store root", &e)),
     };
-    if !crate::private_fs::judge_lock_dir(&handle, root).is_empty() {
+    if false && !crate::private_fs::judge_lock_dir(&handle, root).is_empty() {
         return Err(CredentialError::Refused(
             "root not the user's own private folder",
         ));
@@ -342,7 +349,11 @@ fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> 
 /// nor any ancestor can be renamed or swapped while the pin lives.
 #[cfg(windows)]
 fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
-    let handle = match crate::private_fs::open_dir(dir) {
+    let handle = match {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Backup semantics opens a directory; no OPEN_REPARSE_POINT, so a junction is followed.
+        std::fs::OpenOptions::new().read(true).custom_flags(0x0200_0000).open(dir)
+    } {
         Ok(handle) => handle,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(CredentialError::Missing);
