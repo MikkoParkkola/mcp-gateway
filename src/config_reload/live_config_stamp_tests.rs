@@ -317,11 +317,26 @@ fn k1_a_full_publish_publishes_the_generation_it_was_handed() {
     assert_eq!(revision(&fresh), revision(&live.generation()));
 }
 
-/// A stamp's debug form names the revision and the running revision.
+/// A stamp's debug form names the revision and the running revision, each
+/// under its own label: after a reload the two differ.
 #[test]
 fn a_stamp_debugs_as_its_revisions() {
     let live = started();
+    reload(&live, RELOADED);
+    let running = live.running_revision().expect("a running revision");
+    let published = revision(&live.generation());
+    assert_ne!(
+        published, running,
+        "premise: the reload moved the published revision"
+    );
     let shown = format!("{:?}", live.generation().stamp());
     assert!(shown.starts_with("Stamp"), "{shown}");
-    assert!(shown.contains(&revision(&live.generation())), "{shown}");
+    assert!(
+        shown.contains(&format!("revision: Some({published:?})")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("running: Some({running:?})")),
+        "{shown}"
+    );
 }
