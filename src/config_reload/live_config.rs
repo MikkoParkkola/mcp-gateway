@@ -147,7 +147,9 @@ impl LiveConfig {
         let running = Arc::clone(seed.config());
         Self {
             inner: RwLock::new(Published {
-                generation: Arc::new(seed),
+                // Its stamp is fixed here, empty, before any request can
+                // pin it: a later publish handed it publishes a copy.
+                generation: Generation::stamped(Arc::new(seed), Stamp::default()),
                 startup_inputs: None,
                 capability_running_set: false,
                 recorded_revision: None,
