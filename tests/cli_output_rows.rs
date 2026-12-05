@@ -344,3 +344,76 @@ fn a_nested_typo_suggests_the_visible_command_there() {
         "{stderr}"
     );
 }
+
+/// H3d: a parse error that is not an unknown subcommand passes through as clap wrote it.
+#[test]
+fn a_non_subcommand_parse_error_is_unchanged() {
+    let (code, stdout, stderr) = run(&["--bogus"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unexpected argument '--bogus' found\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
+/// H3e: an unknown subcommand close to no command gets no tip at all.
+#[test]
+fn a_typo_close_to_nothing_gets_no_tip() {
+    let (code, stdout, stderr) = run(&["zzzzqqq"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unrecognized subcommand 'zzzzqqq'\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
+/// C9a: a reader that is gone is not a failure. The pipe's read end is closed before the binary starts, so its first
+/// write fails with a broken pipe whatever the pipe's capacity: exit 0.
+#[test]
+fn completions_to_a_reader_that_closes_early_exit_0() {
+    let home = tempfile::tempdir().expect("home");
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// C9b: a standard output that cannot take the script (`/dev/full`) is a local failure: exit 1 and the shared
+/// message naming the write on stderr.
+#[cfg(target_os = "linux")]
+#[test]
+fn completions_to_a_full_stdout_fail_with_the_message() {
+    let home = tempfile::tempdir().expect("home");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
+        .args(["tool", "completions", "bash"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(full))
+        .stderr(Stdio::piped())
+        .output() // spawn-check: waits for exit: one-shot CLI, reaped by output
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the completion script could not be written"),
+        "{stderr}"
+    );
+}

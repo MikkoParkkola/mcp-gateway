@@ -15,10 +15,7 @@ fn bash_branch<'a>(bash: &'a str, path: &str) -> &'a str {
         let set = arm.split("cmd=\"").nth(1).expect("bash root cmd");
         set[..set.find('"').expect("cmd quote")].to_owned()
     } else {
-        format!(
-            "mcp__subcmd__gateway__subcmd__{}",
-            path.replace(' ', "__subcmd__")
-        )
+        format!("mcp__gateway__subcmd__{}", path.replace(' ', "__subcmd__"))
     };
     let arm = format!("        {label})\n");
     let start = bash
@@ -313,7 +310,7 @@ fn no_hidden_short_or_descendant_reaches_a_script() {
     for command in &commands {
         let joined = command.replace(' ', "__subcmd__");
         assert!(
-            !bash.contains(&format!("mcp__subcmd__gateway__subcmd__{joined}__subcmd__")),
+            !bash.contains(&format!("mcp__gateway__subcmd__{joined}__subcmd__")),
             "bash under {command}"
         );
         assert!(
@@ -654,10 +651,49 @@ fn a_hidden_alias_of_a_value_flag_is_skipped() {
             "fish skip row {word}"
         );
         assert!(
-            pwsh.iter().any(|e| e[0] == "mcp-gateway;events;dead-letters"
-                && e[1] == "skip"
-                && e[2] == word),
+            pwsh.iter()
+                .any(|e| e[0] == "mcp-gateway;events;dead-letters"
+                    && e[1] == "skip"
+                    && e[2] == word),
             "PowerShell skip row {word}"
         );
     }
+}
+
+/// C0b: bash is `clap_complete`'s output for the copy without hidden args, byte for byte, with one rewrite: the
+/// clap-rs/clap#6421 arm labels. The rewrite still has work to do in the pinned `clap_complete`; once it has none, the
+/// upstream fix has shipped and the workaround goes.
+#[test]
+fn bash_is_clap_completes_own_with_the_label_rewrite() {
+    let mut tree = crate::cli::completion::without_hidden_args(&completion_tree(&[]));
+    let mut raw = Vec::new();
+    clap_complete::generate(
+        clap_complete::Shell::Bash,
+        &mut tree,
+        "mcp-gateway",
+        &mut raw,
+    );
+    let raw = String::from_utf8(raw).expect("utf-8");
+    let (fixed, count) = crate::cli::completion::bash_arm_labels_fixed(&raw, "mcp-gateway");
+    assert!(
+        count > 0,
+        "clap_complete no longer writes the clap-rs/clap#6421 labels: remove bash_arm_labels_fixed and this row"
+    );
+    assert!(
+        !fixed.contains("mcp__subcmd__gateway"),
+        "a label kept the wrong form"
+    );
+    assert_eq!(
+        generate(CompletionShell::Bash, completion_tree(&[])).script,
+        fixed
+    );
+}
+
+/// C0c: the #6421 rewrite touches arm labels only. A tool name spelled like a wrong label (valid loader characters)
+/// reaches bash's `tool invoke` word list unchanged.
+#[test]
+fn the_bash_label_rewrite_leaves_a_lookalike_tool_name() {
+    let name = "mcp__subcmd__gateway__subcmd__demo";
+    let bash = generate(CompletionShell::Bash, completion_tree(&[name.to_owned()])).script;
+    assert!(bash.contains(name), "the rewrite renamed the tool {name}");
 }

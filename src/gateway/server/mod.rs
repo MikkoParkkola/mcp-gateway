@@ -108,6 +108,7 @@ mod stdio_route_stage;
 #[cfg(test)]
 pub(crate) mod stdio_seams;
 mod stdio_shutdown;
+mod stdio_signing;
 mod stdio_single;
 mod stdio_startup;
 mod stdio_tasks;
@@ -124,6 +125,7 @@ mod test_seams;
 mod tilde_tests;
 pub(crate) use stdio_nonce::StdioNonce;
 mod support;
+pub(crate) use support::PeerChainVerified;
 mod tools_changed;
 // Two questions leave this module, both to `config_reload`, and each is
 // exported under the question it answers. A reload asks about the config that
@@ -415,9 +417,11 @@ pub(super) fn stdio_audit_who(
 
 /// The answer to a request [`Unprepared`] stopped: as it stands, or, for a
 /// signing refusal, recorded first by the writer `/mcp` uses, keeping its
-/// early place ahead of every gate.
+/// early place ahead of every gate. Its record names the revision of `line`'s
+/// pinned generation.
 pub(super) async fn answer_unprepared(
     meta_mcp: &crate::gateway::meta_mcp::MetaMcp,
+    line: &dyn crate::gateway::authz::StdioLine,
     request: &serde_json::Value,
     session_id: &str,
     stop: Unprepared,
@@ -427,15 +431,11 @@ pub(super) async fn answer_unprepared(
         Unprepared::SigningRefused(id, error) => (id, error),
     };
     let (called, arguments) = crate::gateway::router::call_name_and_arguments(request);
-    crate::gateway::router::answer_stdio_signing_refusal(
-        meta_mcp,
-        stdio_audit_who(meta_mcp.record_key()),
-        (arguments, called, session_id),
-        (id, crate::gateway::router::SigningSite::Intake),
-        error,
-    )
-    .await
-    .to_value_lossy()
+    let who = stdio_audit_who(meta_mcp.record_key());
+    let request = (arguments, called, session_id);
+    stdio_signing::early_refusal(meta_mcp, (line, who), request, (id, error))
+        .await
+        .to_value_lossy()
 }
 
 #[cfg(tp4)]

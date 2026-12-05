@@ -54,6 +54,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+/// The revision a generation was published under; a record reads its
+/// request's pin.
+pub(crate) use generation::Stamp;
+
 #[cfg(test)]
 use crate::config::Config;
 

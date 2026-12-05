@@ -95,12 +95,19 @@ impl MetaMcp {
         if let Some((effect, source)) = effect {
             noted.note_effect(effect, source);
         }
-        let decision = Box::new(noted.decision(
-            crate::security::decision_record::Decided::Replayed,
-            crate::security::decision_record::Refused::No,
-            self.live_config().as_deref(),
-            caller.credential_kind,
-        ));
+        let decision = Box::new(
+            noted.decision(
+                crate::security::decision_record::Decided::Replayed,
+                crate::security::decision_record::Refused::No,
+                (
+                    caller
+                        .generation
+                        .map(crate::config_reload::Generation::stamp),
+                    self.live_config().as_deref(),
+                ),
+                caller.credential_kind,
+            ),
+        );
         // The envelope's parts the entry reads; its hash only when the stored
         // facts carry none.
         let hash = if facts.request_hash().is_some() {

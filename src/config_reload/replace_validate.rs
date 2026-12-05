@@ -78,9 +78,12 @@ fn refuse_shared_credentials(
     let Some(bearer) = step.values.iter().find(|v| v.field == "auth.bearer_token") else {
         return Ok(());
     };
-    // Not text: the loader refuses it after the write, with its own message.
+    // Not text: refused here, before the write intent is recorded, so the
+    // check never passes a bearer it did not compare. Fixed text: nothing of the value.
     let Ok(bearer) = std::str::from_utf8(bearer.value.expose_bytes()) else {
-        return Ok(());
+        return Err(ReplaceError::Refused(
+            "the new bearer token is not text; nothing was written".to_owned(),
+        ));
     };
     // A key that cannot be compared refuses the bearer, never drops out of
     // the comparison. Fixed text: the resolver's error is not quoted.
