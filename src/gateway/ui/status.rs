@@ -102,7 +102,7 @@ pub(super) fn status_body(
             "version": env!("CARGO_PKG_VERSION"),
         });
         add_restart(&mut body, view, state.meta_mcp.restart_board().status());
-        return body;
+        return with_ui_api_version(body);
     }
 
     // Full admin view
@@ -184,6 +184,12 @@ pub(super) fn status_body(
         "counts_since": counts_since,
     });
     add_restart(&mut body, view, state.meta_mcp.restart_board().status());
+    with_ui_api_version(body)
+}
+
+/// D6: the one place both status views get `ui_api_version`, added to the body each has already built.
+fn with_ui_api_version(mut body: Value) -> Value {
+    body["ui_api_version"] = crate::ui_api_version::UI_API_VERSION.into();
     body
 }
 
