@@ -118,15 +118,16 @@ impl HeldDir {
         self.dir.sync_all()
     }
 
-    /// Removes `name` only while it is still `file` (same device and inode,
-    /// seen without following a link). `Ok(false)`: another entry is there
-    /// now and is left alone; a name already gone is `Ok(true)`.
+    /// Tries to take back `name` while it is still `file`, in two steps:
+    /// compare the entry's device and inode (seen without following a link)
+    /// with `file`'s, then unlink it by name. `Ok(false)`: another entry was
+    /// there and is left alone; a name already gone is `Ok(true)`; an error
+    /// means the entry may remain.
     ///
-    /// A best-effort identity check made just before the unlink, which then
-    /// goes by name: an entry swapped in between the two is a residual
-    /// window. Only a process of the same account can swap it there (the
-    /// directory is owner-checked and held), which is outside what this
-    /// guards against; no portable call unlinks by inode.
+    /// An entry swapped in between the two steps is a residual window: it
+    /// needs permission to replace an entry in the held directory. The store
+    /// assumes a private (owner-only) directory, which the owner check at
+    /// open supports but does not prove. No portable call unlinks by inode.
     pub(crate) fn unlink_if_same(&self, name: &str, file: &File) -> io::Result<bool> {
         let ours = rustix::fs::fstat(file)?;
         match rustix::fs::statat(&self.dir, entry(name)?, AtFlags::SYMLINK_NOFOLLOW) {
@@ -194,7 +195,8 @@ pub(crate) mod seam {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
-    /// Arm `hook` for the next judge on this thread.
+    /// Arm `hook` for the next seam point reached on the calling thread (any
+    /// of the three).
     pub(crate) fn arm(hook: impl FnOnce(&Path) + 'static) {
         HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
     }

@@ -135,11 +135,11 @@ impl SecretStore for FilesStore {
         // The reference is a path, checked here once, at return: it must
         // still name the directory the entry went into, or it would resolve
         // elsewhere. Whoever reads the `file:` reference later resolves it by
-        // path again; only a pinned store open checks it (a stated limit). If
-        // the check fails, the entry is taken back and the create refused. On
-        // unix the take-back goes through the handle and only while the entry
-        // is still the one this call made; elsewhere it unlinks by path,
-        // without that identity check.
+        // path again; only a pinned store open checks it (a stated limit).
+        // Unix only (elsewhere `open` always finds the directory): if the
+        // check fails, the create is refused and tries to take its entry
+        // back through the handle, in two steps (compare its identity, then
+        // unlink by name); the error says if an entry was left or may remain.
         let still = self.open();
         if !matches!(still, Ok(Some(_))) {
             #[cfg(unix)]
