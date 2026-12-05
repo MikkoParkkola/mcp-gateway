@@ -98,7 +98,11 @@ impl HeldDir {
 
     /// Removes `name` from the held directory.
     pub(crate) fn unlink(&self, name: &str) -> io::Result<()> {
-        Ok(rustix::fs::unlinkat(&self.dir, entry(name)?, AtFlags::empty())?)
+        Ok(rustix::fs::unlinkat(
+            &self.dir,
+            entry(name)?,
+            AtFlags::empty(),
+        )?)
     }
 
     /// fsync of the held directory.

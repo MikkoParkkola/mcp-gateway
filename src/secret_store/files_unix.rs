@@ -96,6 +96,11 @@ pub(super) fn probe(dir: &Path, pin: &Pin) -> Result<(), StoreError> {
         .0
         .stat()
         .map_err(|e| failed("cannot inspect the secrets directory", &e))?;
-    judge_owner_only(stat.mode, stat.uid, expected_owner(), "the secrets directory")
-        .map_err(StoreError::Failed)
+    judge_owner_only(
+        stat.mode,
+        stat.uid,
+        expected_owner(),
+        "the secrets directory",
+    )
+    .map_err(StoreError::Failed)
 }

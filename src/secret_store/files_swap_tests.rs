@@ -139,7 +139,11 @@ fn the_probe_repairs_the_judged_directory_and_leaves_the_linked_one() {
     };
     assert_eq!(mode(&victim), 0o755, "the probe chmodded through the link");
     assert_eq!(got, Ok(()));
-    assert_eq!(mode(&rig.real), 0o700, "the judged directory was not repaired");
+    assert_eq!(
+        mode(&rig.real),
+        0o700,
+        "the judged directory was not repaired"
+    );
 }
 
 /// One store instance pins the directory it first opened: a later call that
@@ -165,7 +169,10 @@ fn a_later_call_refuses_a_directory_moved_in_since_the_first() {
     changed("exists", rig.store.exists(&name).map(|_| ()));
     changed("delete", rig.store.delete(&name));
     changed("settle", rig.store.settle_absent(&name));
-    assert!(rig.real.join(&name).exists(), "the pinned entry was removed");
+    assert!(
+        rig.real.join(&name).exists(),
+        "the pinned entry was removed"
+    );
     assert!(
         rig.store.entries_dir().join(&name).exists(),
         "the stand-in entry was removed"
@@ -223,7 +230,10 @@ fn a_link_planted_before_the_probe_makes_the_directory_is_refused() {
         std::os::unix::fs::symlink(&target, dir).expect("the link");
     });
     let got = store.probe();
-    let mode = std::fs::metadata(victim.path()).expect("victim").permissions().mode();
+    let mode = std::fs::metadata(victim.path())
+        .expect("victim")
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o755, "the probe chmodded through the link");
     assert!(
         matches!(&got, Err(super::StoreError::Failed(why)) if why.contains("not a directory")),
@@ -248,8 +258,12 @@ fn the_unix_store_side_names_no_path_operation() {
         assert!(!unix.contains(banned), "files_unix.rs uses {banned}");
     }
     let store = include_str!("files.rs");
-    for banned in ["create_private_dir", "sync_dir(", "remove_file", "symlink_metadata"] {
+    for banned in [
+        "create_private_dir",
+        "sync_dir(",
+        "remove_file",
+        "symlink_metadata",
+    ] {
         assert!(!store.contains(banned), "files.rs uses {banned}");
     }
 }
-

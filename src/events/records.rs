@@ -614,6 +614,8 @@ pub(crate) fn sync_with(
     if synced.is_ok() {
         sync_fault::count(dir);
     }
+    #[cfg(not(test))]
+    let _ = dir;
     synced
 }
 

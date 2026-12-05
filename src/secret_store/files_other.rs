@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use crate::secret_store::{StoreError, failed};
 
 /// Unused here: only the unix side pins the directory it first held.
-pub(super) type Pin = ();
+#[derive(Default)]
+pub(super) struct Pin;
 
 /// The secrets directory, by path.
 pub(super) struct Dir(PathBuf);
