@@ -54,7 +54,7 @@ fn building_a_key_server_decision_outside_a_token_scope_fails_in_tests() {
     Noted::default().decision(
         Decided::Fresh,
         Refused::No,
-        None,
+        (None, None),
         CredentialKind::KeyServerToken,
     );
 }

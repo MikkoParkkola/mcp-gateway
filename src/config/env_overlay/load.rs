@@ -70,10 +70,22 @@ impl EnvOverlay {
             path,
             super::super::secret_file::SecretFile::EnvFile,
         )?;
-        let iter = dotenvy::from_read_iter(std::io::Cursor::new(text.expose_str().as_bytes()));
-        for entry in iter {
-            let (key, value) =
-                entry.map_err(|e| Self::describe(path, &e, Some(text.expose_str())))?;
+        let source = text.expose_str();
+        let start = std::rc::Rc::new(std::cell::Cell::new(None));
+        let feed = LineFeed {
+            rest: source.as_bytes(),
+            left_in_line: 0,
+            begun: 0,
+            start: std::rc::Rc::clone(&start),
+        };
+        for entry in dotenvy::from_read_iter(feed) {
+            let (key, value) = entry.map_err(|e| Self::describe(path, &e, Some(source)))?;
+            // Taken, so the next entry's lines start counting afresh.
+            if let Some(line) = start.take() {
+                self.assigned_at
+                    .entry(key.clone())
+                    .or_insert_with(|| (path.to_path_buf(), line));
+            }
             self.insert(key, value);
         }
         // The owner itself moves in, with its keyed digest; nothing is copied.
@@ -89,18 +101,9 @@ impl EnvOverlay {
     }
 
     /// Where `key` is first assigned, in application order: the env file and
-    /// the 1-based line, read from the bytes the overlay was parsed from.
+    /// the 1-based line dotenvy began the assignment on.
     pub(crate) fn assignment_of(&self, key: &str) -> Option<(PathBuf, usize)> {
-        self.sources.iter().find_map(|source| {
-            // ponytail: one assignment per line; a quoted value spanning lines
-            // that itself starts `KEY=` would be named instead of its owner.
-            source.text().lines().enumerate().find_map(|(n, line)| {
-                let line = line.trim_start();
-                let line = line.strip_prefix("export ").map_or(line, str::trim_start);
-                let (name, _) = line.split_once('=')?;
-                (name.trim() == key).then(|| (source.path.clone(), n + 1))
-            })
-        })
+        self.assigned_at.get(key).cloned()
     }
 
     /// The first env file whose own bytes substitute a key these same files
@@ -149,6 +152,53 @@ impl EnvOverlay {
             }
             _ => Error::Config(format!("Cannot load env file {where_}: malformed content.")),
         }
+    }
+}
+
+/// An env file's bytes handed to dotenvy one physical line per read (or the
+/// part of one that fits its buffer), noting the first line since the last
+/// entry that dotenvy does not skip.
+///
+/// dotenvy reads through a `BufReader` that refills only when empty
+/// (`dotenvy` 0.15.7 `iter.rs:15-21`, `:135`), so it never holds more than the
+/// line it is reading: every line handed over between two entries belongs to
+/// the second. dotenvy skips a line that is blank or whose first non-blank
+/// character is `#` (`iter.rs:146`), one physical line at a time and only
+/// between entries, so the first line it does not skip is where the entry
+/// begins.
+struct LineFeed<'a> {
+    rest: &'a [u8],
+    /// Bytes of the current physical line not yet handed over; 0 at a line start.
+    left_in_line: usize,
+    /// Physical lines begun so far.
+    begun: usize,
+    /// The first line dotenvy does not skip since the caller last took it.
+    start: std::rc::Rc<std::cell::Cell<Option<usize>>>,
+}
+
+impl std::io::Read for LineFeed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.left_in_line == 0 && !self.rest.is_empty() {
+            let len = self
+                .rest
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(self.rest.len(), |at| at + 1);
+            self.begun += 1;
+            // Whole lines of a UTF-8 text are UTF-8.
+            let skipped = std::str::from_utf8(&self.rest[..len])
+                .map(str::trim_start)
+                .is_ok_and(|line| line.is_empty() || line.starts_with('#'));
+            if !skipped && self.start.get().is_none() {
+                self.start.set(Some(self.begun));
+            }
+            self.left_in_line = len;
+        }
+        let n = self.left_in_line.min(buf.len());
+        buf[..n].copy_from_slice(&self.rest[..n]);
+        self.rest = &self.rest[n..];
+        self.left_in_line -= n;
+        Ok(n)
     }
 }
 
@@ -379,3 +429,8 @@ mod digest_tests;
 #[cfg(test)]
 #[path = "logical_lines_tests.rs"]
 mod logical_lines_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "assignment_line_tests.rs"]
+mod assignment_line_tests;

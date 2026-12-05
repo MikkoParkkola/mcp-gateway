@@ -35,7 +35,7 @@ async fn d2_1_a_withheld_direct_call_whose_answer_the_scan_refuses_records_the_f
     state.meta_mcp.set_counters(Arc::clone(&store));
     let sent = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                       "params": {"name": "t", "arguments": {}}});
-    let call = DirectCall::of(&sent, None, None, &state.record_key()).expect("a tools/call");
+    let call = DirectCall::of(&sent, None, None, &state.record_key(), None).expect("a tools/call");
     let ((), notes) = crate::gateway::meta_mcp::invoke::audit::with_dispatch_scope(async {
         crate::gateway::meta_mcp::invoke::audit::note_response_refused();
     })

@@ -87,6 +87,27 @@ impl Feature {
             Self::Playbooks => "playbooks:\n  enabled: false\n",
         }
     }
+
+    /// The feature's section path in a serialised config.
+    fn section(self) -> &'static [&'static str] {
+        match self {
+            Self::Export => &["control_plane", "export"],
+            #[cfg(feature = "cost-governance")]
+            Self::CostGovernance => &["cost_governance"],
+            Self::Events => &["events"],
+            Self::Playbooks => &["playbooks"],
+        }
+    }
+
+    /// The `enabled` a serialised `config` holds in this feature's section, if any.
+    fn serialised_switch(self, config: &Config) -> Option<serde_json::Value> {
+        let tree = serde_json::to_value(config).expect("JSON");
+        self.section()
+            .iter()
+            .fold(&tree, |node, key| &node[*key])
+            .get("enabled")
+            .cloned()
+    }
 }
 
 /// `path` as the text of a single-quoted YAML scalar: the rows quote their paths in single quotes, where a Windows
@@ -221,13 +242,7 @@ fn w6_the_presence_bit_never_reaches_a_serialised_config() {
             feature.is_on(&config),
             "{feature:?}: the premise, on by presence"
         );
-        let section: &[&str] = match feature {
-            Feature::Export => &["control_plane", "export"],
-            #[cfg(feature = "cost-governance")]
-            Feature::CostGovernance => &["cost_governance"],
-            Feature::Events => &["events"],
-            Feature::Playbooks => &["playbooks"],
-        };
+        let section = feature.section();
         let json = serde_json::to_value(&config).expect("JSON");
         let yaml =
             serde_json::to_value(crate::yaml::to_value(&config).expect("YAML")).expect("as JSON");
@@ -283,4 +298,89 @@ fn a_backend_oauth_block_follows_the_same_rule() {
         let got = config.backends["remote"].oauth.as_ref().map(|o| o.enabled);
         assert_eq!(got, want, "{block:?}");
     }
+}
+
+/// Library callers (b), upgrade note 9642: a `Config` built in code, or
+/// deserialised with serde rather than loaded, reads an omitted (or `null`)
+/// switch as off and writes `enabled: false`; an explicit `enabled: true`
+/// stays on.
+#[test]
+fn a_config_not_loaded_reads_an_omitted_switch_as_off() {
+    let built = Config::default();
+    for &feature in ALL {
+        assert!(!feature.is_on(&built), "{feature:?}: on when built in code");
+        assert_eq!(
+            feature.serialised_switch(&built),
+            Some(serde_json::json!(false)),
+            "{feature:?}: built in code"
+        );
+        let with = |switch: &str| {
+            feature
+                .configured_but_off()
+                .replace("{dir}", "/tmp")
+                .replace("enabled: false", switch)
+        };
+        let cases = [
+            (
+                "omitted",
+                feature.configured().replace("{dir}", "/tmp"),
+                false,
+            ),
+            ("null", with("enabled: null"), false),
+            ("true", with("enabled: true"), true),
+        ];
+        for (case, yaml, on) in cases {
+            let config: Config = crate::yaml::from_str(&yaml)
+                .unwrap_or_else(|e| panic!("{feature:?} {case}: {e}\n{yaml}"));
+            assert_eq!(feature.is_on(&config), on, "{feature:?} {case}:\n{yaml}");
+            assert_eq!(
+                feature.serialised_switch(&config),
+                Some(serde_json::json!(on)),
+                "{feature:?} {case}:\n{yaml}"
+            );
+        }
+    }
+}
+
+/// Library callers (c), upgrade note 9642: a `Config` kept in memory while the
+/// environment changes, then serialised, records the switches of its own load.
+#[test]
+fn an_in_memory_config_records_the_switches_of_its_own_load() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let vars = scratch.path().join("vars.env");
+    let file = scratch.path().join("gateway.yaml");
+    write_owner_only(&file, format!("env_files:\n  - '{}'\n", quoted_path(&vars)))
+        .expect("the config file");
+    let load = || Config::load(Some(&file)).unwrap_or_else(|e| panic!("does not load: {e}"));
+    let store = "MCP_GATEWAY_EVENTS__STORE_DIR=/tmp/e\n";
+
+    write_owner_only(&vars, store).expect("the env file");
+    let on = load();
+    write_owner_only(&vars, "").expect("the variable is gone");
+    assert!(
+        !load().events.is_enabled(),
+        "premise: off without the variable"
+    );
+    assert!(
+        on.events.is_enabled(),
+        "the kept config followed the environment"
+    );
+    assert_eq!(
+        Feature::Events.serialised_switch(&on),
+        None,
+        "a load that ran events by presence writes no switch"
+    );
+
+    let off = load();
+    write_owner_only(&vars, store).expect("the variable is back");
+    assert!(load().events.is_enabled(), "premise: on with the variable");
+    assert!(
+        !off.events.is_enabled(),
+        "the kept config followed the environment"
+    );
+    assert_eq!(
+        Feature::Events.serialised_switch(&off),
+        Some(serde_json::json!(false)),
+        "a load that left events off writes enabled: false"
+    );
 }

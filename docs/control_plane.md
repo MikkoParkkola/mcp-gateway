@@ -127,6 +127,13 @@ control_plane:
     sink_path: ~/.mcp-gateway/export/siem.ndjson   # the default
 ```
 
+When the gateway writes the whole config file out again (a CLI write given
+`--force`, or a first write that creates the file), a `sink_path` set only
+through the environment (`MCP_GATEWAY_CONTROL_PLANE__EXPORT__SINK_PATH`) is not
+written into the file: the export stays on while the variable is set and is off
+once it is gone. A `sink_path` the file holds is written as it is, and so is
+one the write itself sets to another value.
+
 - Delivery is at least once. The export saves its place only after the file
   write succeeds, so a crash can resend entries: deduplicate on each entry's
   `entry_hash`. The saved place sits beside each log, in a file named like the
