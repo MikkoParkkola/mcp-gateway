@@ -345,6 +345,32 @@ fn a_nested_typo_suggests_the_visible_command_there() {
     );
 }
 
+/// H3d: a parse error that is not an unknown subcommand passes through as clap wrote it.
+#[test]
+fn a_non_subcommand_parse_error_is_unchanged() {
+    let (code, stdout, stderr) = run(&["--bogus"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unexpected argument '--bogus' found\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
+/// H3e: an unknown subcommand close to no command gets no tip at all.
+#[test]
+fn a_typo_close_to_nothing_gets_no_tip() {
+    let (code, stdout, stderr) = run(&["zzzzqqq"], None, b"");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "error: unrecognized subcommand 'zzzzqqq'\n\nUsage: mcp-gateway [OPTIONS] [COMMAND]\n\n\
+         For more information, try '--help'.\n"
+    );
+}
+
 /// C9a: a reader that closes before the script ends is not a failure. The bash script is larger than a pipe's
 /// buffer, so the binary is still writing when the reader goes and its write fails with a broken pipe: exit 0.
 #[test]
