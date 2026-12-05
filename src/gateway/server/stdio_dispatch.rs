@@ -12,6 +12,7 @@ use super::Gateway;
 use super::StdioNonce;
 use super::first_list_wait;
 use super::stdio_route_stage::RouteStage;
+use super::stdio_signing::checked_refusal;
 use super::{
     STDIO_CREDENTIAL_PRINCIPAL, StdioClient, Unprepared, answer_unprepared, stdio_catalogue,
     stdio_delivery, stdio_routing_keys_only, stdio_take_merged_client_meta, stdio_tasks,
@@ -57,8 +58,7 @@ impl Gateway {
         let (mut signing_context, chain_nonce) = match prepared {
             Ok(prepared) => prepared,
             Err(stop) => {
-                let line = (&request, generation.generation());
-                let answered = answer_unprepared(meta_mcp, line, session_id, stop);
+                let answered = answer_unprepared(meta_mcp, generation, &request, session_id, stop);
                 return Some(stdio_delivery::StdioAnswer::Built(Box::pin(answered).await));
             }
         };
@@ -647,12 +647,7 @@ impl Gateway {
                 crate::gateway::delivery_facts::outlet(&error);
                 // Recorded before it is answered, as on `/mcp`.
                 let request = (arguments.as_ref(), tool_name.as_str(), session_id);
-                let who = crate::security::audit::AuditWho::from_caller(&caller);
-                let who = (who, generation.generation());
-                let site = (AnswerId::Present(id), SigningSite::Check);
-                let answer = crate::gateway::router::answer_stdio_signing_refusal(
-                    meta_mcp, who, request, site, error,
-                );
+                let answer = checked_refusal(meta_mcp, (generation, &caller), request, (id, error));
                 break 'tool_call Box::pin(answer).await;
             }
             caller.signing = signing_context.as_ref();

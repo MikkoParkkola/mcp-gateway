@@ -81,6 +81,7 @@ mod capability_publish_tests;
 mod capability_snapshot_tests;
 mod run_wiring;
 mod serving_audit;
+mod stdio_signing;
 #[cfg(tp4)]
 #[cfg(test)]
 mod serving_log_tests;
@@ -415,11 +416,12 @@ pub(super) fn stdio_audit_who(
 
 /// The answer to a request [`Unprepared`] stopped: as it stands, or, for a
 /// signing refusal, recorded first by the writer `/mcp` uses, keeping its
-/// early place ahead of every gate. `pin` is the generation the message
-/// took on arrival, which its record names.
+/// early place ahead of every gate. Its record names the revision of `line`'s
+/// pinned generation.
 pub(super) async fn answer_unprepared(
     meta_mcp: &crate::gateway::meta_mcp::MetaMcp,
-    (request, pin): (&serde_json::Value, &crate::config_reload::Generation),
+    line: &dyn crate::gateway::authz::StdioLine,
+    request: &serde_json::Value,
     session_id: &str,
     stop: Unprepared,
 ) -> serde_json::Value {
@@ -430,7 +432,7 @@ pub(super) async fn answer_unprepared(
     let (called, arguments) = crate::gateway::router::call_name_and_arguments(request);
     crate::gateway::router::answer_stdio_signing_refusal(
         meta_mcp,
-        (stdio_audit_who(meta_mcp.record_key()), pin),
+        (stdio_audit_who(meta_mcp.record_key()), line.generation()),
         (arguments, called, session_id),
         (id, crate::gateway::router::SigningSite::Intake),
         error,
