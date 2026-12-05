@@ -286,9 +286,7 @@ impl MetaMcp {
             recorded: super::super::super::grant_audit::open_slot_recorded(),
             reading,
             notes,
-            pin: caller
-                .generation
-                .map(|pinned| pinned.stamp().clone()),
+            pin: caller.generation.map(|pinned| pinned.stamp().clone()),
         };
         let Some(record) = super::super::audit_owner::defer(record) else {
             return result;

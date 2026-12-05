@@ -19,7 +19,9 @@ const RELOADED: &[u8] = b"server:\n  port: 2\n";
 
 fn started() -> LiveConfig {
     LiveConfig::new(Config::default())
-        .with_revision_key(crate::gateway::record_principal::test_record_key().config_revision_key())
+        .with_revision_key(
+            crate::gateway::record_principal::test_record_key().config_revision_key(),
+        )
         .with_applied(raw(YAML))
 }
 
@@ -70,7 +72,11 @@ fn k3_a_reload_mid_call_leaves_the_record_on_the_pinned_revision() {
     let pin = live.generation();
     let pinned = revision(&pin);
     reload(&live, RELOADED);
-    assert_ne!(revision(&live.generation()), pinned, "the reload moved the revision");
+    assert_ne!(
+        revision(&live.generation()),
+        pinned,
+        "the reload moved the revision"
+    );
     let written = record(&pin, &live);
     assert_eq!(written.config_revision.as_deref(), Some(pinned.as_str()));
 }
@@ -82,7 +88,9 @@ fn k3_a_reload_mid_call_leaves_the_record_on_the_pinned_revision() {
 #[test]
 fn k5_every_revision_field_is_read_from_the_pin() {
     let live = LiveConfig::new(Config::default())
-        .with_revision_key(crate::gateway::record_principal::test_record_key().config_revision_key())
+        .with_revision_key(
+            crate::gateway::record_principal::test_record_key().config_revision_key(),
+        )
         .with_applied(RawInputs {
             capabilities: CapabilityPart::NotLoaded,
             ..raw(YAML)
@@ -91,15 +99,31 @@ fn k5_every_revision_field_is_read_from_the_pin() {
     let pin = live.generation();
     let pinned = record(&pin, &live);
     let pinned_running = live.running_revision();
-    assert!(pinned.running_revision.is_some(), "published and running differ at the pin");
+    assert!(
+        pinned.running_revision.is_some(),
+        "published and running differ at the pin"
+    );
     live.set_capabilities(1, part_a());
     live.set_inputs(raw(RELOADED), &["MCP_GATEWAY_PORT".to_owned()]);
     let now = record(&live.generation(), &live);
-    assert_ne!(live.running_revision(), pinned_running, "the live running revision moved");
-    assert_ne!(now.config_revision_capabilities, pinned.config_revision_capabilities);
-    assert_ne!(now.pending_restart, pinned.pending_restart, "the live pending fields moved");
+    assert_ne!(
+        live.running_revision(),
+        pinned_running,
+        "the live running revision moved"
+    );
+    assert_ne!(
+        now.config_revision_capabilities,
+        pinned.config_revision_capabilities
+    );
+    assert_ne!(
+        now.pending_restart, pinned.pending_restart,
+        "the live pending fields moved"
+    );
     let written = record(&pin, &live);
-    assert_eq!(written.config_revision.as_deref(), Some(revision(&pin).as_str()));
+    assert_eq!(
+        written.config_revision.as_deref(),
+        Some(revision(&pin).as_str())
+    );
     assert_eq!(written.running_revision, pinned_running);
     assert_eq!(
         written.config_revision_capabilities,
@@ -115,7 +139,8 @@ fn k4_grants_while_a_reload_is_refused() {
     let live = started();
     let fired = crate::config_reload::generation::refuse_hook::arm("refused for the test");
     assert!(
-        live.prepare(Config::default(), &crate::config::EnvOverlay::none()).is_err(),
+        live.prepare(Config::default(), &crate::config::EnvOverlay::none())
+            .is_err(),
         "the reload is refused"
     );
     assert!(fired.load(Ordering::SeqCst), "the refusal fired");
@@ -125,7 +150,13 @@ fn k4_grants_while_a_reload_is_refused() {
     assert_ne!(revision(&pin), before, "a new id");
     assert_eq!(
         record(&pin, &live).config_revision.as_deref(),
-        Some(live.applied_now().published.expect("published").revision.as_str())
+        Some(
+            live.applied_now()
+                .published
+                .expect("published")
+                .revision
+                .as_str()
+        )
     );
 }
 
@@ -136,16 +167,30 @@ fn k1_a_generation_is_stamped_at_publish() {
     let prepared = live
         .prepare(Config::default(), &crate::config::EnvOverlay::none())
         .expect("the config prepares");
-    assert!(prepared.stamp().published.is_none(), "no revision before the publish");
+    assert!(
+        prepared.stamp().published.is_none(),
+        "no revision before the publish"
+    );
     reload(&live, RELOADED);
-    let published = live.applied_now().published.expect("published").revision.clone();
+    let published = live
+        .applied_now()
+        .published
+        .expect("published")
+        .revision
+        .clone();
     assert_eq!(revision(&live.generation()), published);
 }
 
+/// One named step that changes the revision without a new config.
+type RevisionOnlyChange = (&'static str, Box<dyn Fn(&LiveConfig)>);
+
 /// The steps that change the revision without a new config.
-fn revision_only_changes() -> Vec<(&'static str, Box<dyn Fn(&LiveConfig)>)> {
+fn revision_only_changes() -> Vec<RevisionOnlyChange> {
     vec![
-        ("grants", Box::new(|live| live.set_grants(Some(b"grants: []\n")))),
+        (
+            "grants",
+            Box::new(|live| live.set_grants(Some(b"grants: []\n"))),
+        ),
         (
             "env file",
             Box::new(|live| {
@@ -154,7 +199,10 @@ fn revision_only_changes() -> Vec<(&'static str, Box<dyn Fn(&LiveConfig)>)> {
                 live.set_inputs(inputs, &[]);
             }),
         ),
-        ("capabilities", Box::new(|live| live.set_capabilities(1, part_a()))),
+        (
+            "capabilities",
+            Box::new(|live| live.set_capabilities(1, part_a())),
+        ),
     ]
 }
 
@@ -169,7 +217,10 @@ fn k4_a_revision_only_change_restamps_the_same_config() {
         change(&live);
         let after = live.generation();
         assert_ne!(revision(&after), revision(&before), "{name}: a new id");
-        assert!(Arc::ptr_eq(after.config(), before.config()), "{name}: the same config");
+        assert!(
+            Arc::ptr_eq(after.config(), before.config()),
+            "{name}: the same config"
+        );
         assert_eq!(
             record(&after, &live).config_revision.as_deref(),
             Some(revision(&after).as_str()),
@@ -186,14 +237,26 @@ fn a_revision_only_change_is_not_a_publish() {
     let epoch = Arc::new(AtomicU64::new(0));
     let control = started().with_policy_epoch(Arc::clone(&epoch));
     reload(&control, RELOADED);
-    assert_eq!(control.signals(), (1, 1), "a reload calls the observer and signals");
+    assert_eq!(
+        control.signals(),
+        (1, 1),
+        "a reload calls the observer and signals"
+    );
     assert_eq!(epoch.load(Ordering::SeqCst), 1, "a reload moves the epoch");
     for (name, change) in revision_only_changes() {
         let epoch = Arc::new(AtomicU64::new(0));
         let live = started().with_policy_epoch(Arc::clone(&epoch));
         change(&live);
-        assert_eq!(live.signals(), (0, 0), "{name}: no observer call, no credentials signal");
-        assert_eq!(epoch.load(Ordering::SeqCst), 0, "{name}: the policy epoch stays");
+        assert_eq!(
+            live.signals(),
+            (0, 0),
+            "{name}: no observer call, no credentials signal"
+        );
+        assert_eq!(
+            epoch.load(Ordering::SeqCst),
+            0,
+            "{name}: the policy epoch stays"
+        );
     }
 }
 
@@ -204,7 +267,10 @@ fn an_unchanged_stamp_keeps_the_generation() {
     live.set_grants(Some(b"grants: []\n"));
     let once = live.generation();
     live.set_grants(Some(b"grants: []\n"));
-    assert!(Arc::ptr_eq(&once, &live.generation()), "the same generation");
+    assert!(
+        Arc::ptr_eq(&once, &live.generation()),
+        "the same generation"
+    );
 }
 
 /// K1: the startup generation's stamp is fixed when it is installed: a
@@ -212,17 +278,27 @@ fn an_unchanged_stamp_keeps_the_generation() {
 /// pinned to it before keeps naming no revision.
 #[test]
 fn k1_a_pinned_startup_generation_keeps_its_stamp_when_republished() {
-    let live = LiveConfig::new(Config::default())
-        .with_revision_key(crate::gateway::record_principal::test_record_key().config_revision_key());
+    let live = LiveConfig::new(Config::default()).with_revision_key(
+        crate::gateway::record_principal::test_record_key().config_revision_key(),
+    );
     let pin = live.generation();
-    assert!(pin.stamp().published.is_none(), "premise: no revision at startup");
+    assert!(
+        pin.stamp().published.is_none(),
+        "premise: no revision at startup"
+    );
     let _ = live.set_applied(Arc::clone(&pin), raw(YAML), &[], Source::File);
     assert!(
         live.applied_now().published.is_some(),
         "premise: the publish named a revision"
     );
-    assert!(pin.stamp().published.is_none(), "the pinned startup generation stays unstamped");
-    assert!(!Arc::ptr_eq(&pin, &live.generation()), "a copy was published");
+    assert!(
+        pin.stamp().published.is_none(),
+        "the pinned startup generation stays unstamped"
+    );
+    assert!(
+        !Arc::ptr_eq(&pin, &live.generation()),
+        "a copy was published"
+    );
 }
 
 /// A full publish of a fresh generation publishes that very generation.
@@ -234,6 +310,9 @@ fn k1_a_full_publish_publishes_the_generation_it_was_handed() {
             .expect("the config prepares"),
     );
     let _ = live.set_applied(Arc::clone(&fresh), raw(RELOADED), &[], Source::File);
-    assert!(Arc::ptr_eq(&fresh, &live.generation()), "the handed generation");
+    assert!(
+        Arc::ptr_eq(&fresh, &live.generation()),
+        "the handed generation"
+    );
     assert_eq!(revision(&fresh), revision(&live.generation()));
 }

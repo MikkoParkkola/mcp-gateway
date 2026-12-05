@@ -78,7 +78,11 @@ async fn k3_a_replay_record_names_the_pinned_revision() {
         .iter()
         .find(|record| record["decision"]["decided"] == json!("replayed"))
         .unwrap_or_else(|| panic!("a replay record: {all:?}"));
-    assert_eq!(replayed["decision"]["config_revision"], json!(pinned), "{replayed}");
+    assert_eq!(
+        replayed["decision"]["config_revision"],
+        json!(pinned),
+        "{replayed}"
+    );
 }
 
 /// K2/K3, completed-execution replay writer (`audit_replay`): the caller is
@@ -130,7 +134,10 @@ async fn k3_a_completed_execution_replay_names_the_pinned_revision() {
             crate::gateway::meta_mcp::admission::ReplayFacts::default(),
         )
         .await;
-    assert!(answer.result.is_some(), "the replay is delivered: {answer:?}");
+    assert!(
+        answer.result.is_some(),
+        "the replay is delivered: {answer:?}"
+    );
     let now = live
         .applied_now()
         .published
@@ -143,5 +150,9 @@ async fn k3_a_completed_execution_replay_names_the_pinned_revision() {
         .iter()
         .find(|record| record["decision"]["decided"] == json!("replayed"))
         .unwrap_or_else(|| panic!("a replay record: {all:?}"));
-    assert_eq!(replayed["decision"]["config_revision"], json!(pinned), "{replayed}");
+    assert_eq!(
+        replayed["decision"]["config_revision"],
+        json!(pinned),
+        "{replayed}"
+    );
 }

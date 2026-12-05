@@ -81,7 +81,6 @@ mod capability_publish_tests;
 mod capability_snapshot_tests;
 mod run_wiring;
 mod serving_audit;
-mod stdio_signing;
 #[cfg(tp4)]
 #[cfg(test)]
 mod serving_log_tests;
@@ -109,6 +108,7 @@ mod stdio_route_stage;
 #[cfg(test)]
 pub(crate) mod stdio_seams;
 mod stdio_shutdown;
+mod stdio_signing;
 mod stdio_single;
 mod stdio_startup;
 mod stdio_tasks;

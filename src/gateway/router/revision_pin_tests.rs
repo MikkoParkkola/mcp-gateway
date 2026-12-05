@@ -47,7 +47,8 @@ async fn fixture(auth: crate::config::AuthConfig) -> Fixture {
         .expect("open log"),
     );
     let config = crate::config::Config::default();
-    let (mut state, store) = test_router_app_state_with_auth_and_config(&auth, config.clone()).await;
+    let (mut state, store) =
+        test_router_app_state_with_auth_and_config(&auth, config.clone()).await;
     let live = Arc::new(
         LiveConfig::with_auth(
             crate::config_reload::flags_off(config),
