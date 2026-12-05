@@ -53,7 +53,9 @@ pub(crate) enum Backend<'a> {
     },
 }
 
-/// Why a store call did nothing. Names a reason, never a key.
+/// Why a store call failed. Names a reason, never a key. A failure after the
+/// change on disk (a folder sync after the replace or the remove) can leave
+/// that change in place with its durability unknown; see [`write_secret`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CredentialError {
     /// No such entry or profile.

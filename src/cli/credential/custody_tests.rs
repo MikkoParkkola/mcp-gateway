@@ -267,3 +267,21 @@ fn umask_helper_writes_one_key() {
     );
     println!("{S34_DONE}");
 }
+
+/// S37: the shared reader refuses a file that holds more than the length it
+/// reported when checked. A `/proc` file reports length 0 and still reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_a_file_longer_than_its_checked_length_is_refused() {
+    let got = crate::private_read::read_bounded(Path::new("/proc/self/environ"), 4096);
+    assert_eq!(got, Err(crate::private_read::Refused), "S37");
+}
+
+/// S38: the shared reader refuses a file whose read fails. Reading
+/// `/proc/self/mem` at offset 0 fails: that address is never mapped.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_a_file_whose_read_fails_is_refused() {
+    let got = crate::private_read::read_bounded(Path::new("/proc/self/mem"), 4096);
+    assert_eq!(got, Err(crate::private_read::Refused), "S38");
+}

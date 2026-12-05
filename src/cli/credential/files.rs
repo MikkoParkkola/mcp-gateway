@@ -47,9 +47,10 @@ pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialErr
     };
     let path = dir.join(entry);
     match std::fs::remove_file(&path) {
-        Ok(()) => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(failed("remove the key file", &e)),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed("remove the key file", &e)),
+        // An absent entry is synced too: an earlier call may have removed it
+        // and then failed its sync, and the removal must survive a power cut.
+        _ => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
     }
 }
 
@@ -105,6 +106,8 @@ fn one_name(name: &str) -> Result<(), CredentialError> {
 /// then the directory judged and, when it is the user's own, created or
 /// narrowed. The pin holds it for the caller's whole operation.
 fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    // One spelling for the judge and the create: a missing `new/.` is made as `new`.
+    let root = &root.components().collect::<PathBuf>();
     let (judged, _root_held) = match judge_root(root) {
         Err(CredentialError::Missing) => {
             #[cfg(all(test, unix))]
@@ -122,6 +125,11 @@ fn writable_dir(root: &Path, sub: &str) -> Result<(PathBuf, DirPin), CredentialE
     });
     let dir = judged.join(sub);
     let pin = ensure_dir(&dir)?;
+    // Every save makes the path to its file durable, not only the folders it
+    // made itself: an earlier call may have made them and failed its sync, or
+    // another writer may have made them a moment ago.
+    sync_dir_of(&dir).map_err(|e| failed("sync the store root", &e))?;
+    sync_dir_of(&judged).map_err(|e| failed("sync the folder above the store root", &e))?;
     Ok((dir, pin))
 }
 
@@ -177,7 +185,8 @@ fn owner(meta: &std::fs::Metadata, path: &Path) -> u32 {
 /// since the check (a link, say) makes that mkdir fail instead of being
 /// adopted, and is then left as it is for `judge_root` to refuse. A root this
 /// call did make gets exactly 0700 through a handle that will not follow a
-/// link, whatever the umask took away.
+/// link, whatever the umask took away, as long as the umask left the owner
+/// able to open it; a umask that strips the owner's read bit fails the save.
 #[cfg(unix)]
 fn create_root(root: &Path) -> Result<(), CredentialError> {
     use rustix::fs::{Mode, OFlags};
