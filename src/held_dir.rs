@@ -117,6 +117,23 @@ impl HeldDir {
     pub(crate) fn sync(&self) -> io::Result<()> {
         self.dir.sync_all()
     }
+
+    /// Removes `name` only while it is still `file` (same device and inode,
+    /// seen without following a link). `Ok(false)`: another entry is there
+    /// now and is left alone; a name already gone is `Ok(true)`.
+    pub(crate) fn unlink_if_same(&self, name: &str, file: &File) -> io::Result<bool> {
+        let ours = rustix::fs::fstat(file)?;
+        match rustix::fs::statat(&self.dir, entry(name)?, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(now) if now.st_dev == ours.st_dev && now.st_ino == ours.st_ino => {}
+            Ok(_) => return Ok(false),
+            Err(e) if e == Errno::NOENT => return Ok(true),
+            Err(e) => return Err(e.into()),
+        }
+        match self.unlink(name) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+            done => done.map(|()| true),
+        }
+    }
 }
 
 /// `name` as one entry of the held directory: never a path, `.` or `..`.

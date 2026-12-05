@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Unix side of the `files` store: the secrets directory is opened once per
-//! call, judged through that handle, and every entry operation goes through
-//! the same handle. No entry path is ever joined here.
+//! Unix side of the `files` store: each call opens the secrets directory,
+//! judges it through that handle, and does every entry operation through the
+//! same handle (create also re-opens it once to check the path still names
+//! it). No entry path is ever joined here.
 
 use std::fs::File;
 use std::io;
@@ -33,10 +34,12 @@ pub(super) struct Dir(HeldDir);
 
 /// Opens and judges `dir`: a real directory (a link is refused, never
 /// followed), this account's own, and the one this instance pinned.
-/// `Ok(None)`: there is no directory, so nothing to protect.
+/// `Ok(None)`: there is no directory and none was pinned, so nothing to
+/// protect; a pinned directory that is gone has moved, which is refused.
 pub(super) fn open(dir: &Path, pin: &Pin) -> Result<Option<Dir>, StoreError> {
     let held = match HeldDir::open_owned(dir, expected_owner()) {
         Ok(Some(held)) => held,
+        Ok(None) if pin.get().is_some() => return Err(changed()),
         Ok(None) => return Ok(None),
         Err(Refused::NotDir) => {
             return Err(StoreError::Failed(
@@ -80,6 +83,12 @@ impl Dir {
         self.0.unlink(name)
     }
 
+    /// Takes back `name` only while it is still `file`; `Ok(false)`: another
+    /// entry is there now and is left in place.
+    pub(super) fn take_back(&self, name: &str, file: &File) -> io::Result<bool> {
+        self.0.unlink_if_same(name, file)
+    }
+
     /// fsync through the handle, behind the path-keyed test fault seam.
     pub(super) fn sync(&self, dir: &Path) -> io::Result<()> {
         crate::events::sync_with(dir, || self.0.sync())
@@ -93,10 +102,6 @@ pub(super) fn probe(dir: &Path, pin: &Pin) -> Result<(), StoreError> {
     let held = if let Some(held) = open(dir, pin)? {
         held
     } else {
-        // A pinned directory that is gone has moved: never make another.
-        if pin.get().is_some() {
-            return Err(changed());
-        }
         crate::held_dir::before_mkdir(dir);
         std::fs::DirBuilder::new()
             .recursive(true)

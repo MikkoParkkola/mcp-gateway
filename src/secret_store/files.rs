@@ -132,17 +132,31 @@ impl SecretStore for FilesStore {
             .map_err(|e| failed("cannot write a secret file", &e))?;
         dir.sync(&self.dir)
             .map_err(|e| failed("cannot sync the secrets directory", &e))?;
-        // The reference is a path: it must still name the directory the entry
-        // went into, or it would resolve elsewhere. If not, the entry is taken
-        // back through the handle and the create refused.
+        // The reference is a path, checked here once, at return: it must
+        // still name the directory the entry went into, or it would resolve
+        // elsewhere. Whoever reads the `file:` reference later resolves it by
+        // path again; only a pinned store open checks it (a stated limit). If
+        // the check fails, the entry is taken back through the handle, only
+        // while it is still the one this call made, and the create refused.
         let still = self.open();
         if !matches!(still, Ok(Some(_))) {
             #[cfg(unix)]
             crate::held_dir::before_take_back(&self.dir);
-            let _ = dir.unlink(name).and_then(|()| dir.sync(&self.dir));
-            return Err(StoreError::Failed(
-                "the secrets directory changed while a secret was saved".into(),
-            ));
+            let why = match still {
+                Err(e) => e.reason(),
+                Ok(_) => "it is gone".to_owned(),
+            };
+            let taken = dir
+                .take_back(name, &file)
+                .and_then(|taken| dir.sync(&self.dir).map(|()| taken));
+            let left = match taken {
+                Ok(true) => String::new(),
+                Ok(false) => "; another entry under that name is left in place".to_owned(),
+                Err(e) => format!("; the new entry may remain: {e}"),
+            };
+            return Err(StoreError::Failed(format!(
+                "the secrets directory changed while a secret was saved ({why}){left}"
+            )));
         }
         Ok(format!("file:{shown}"))
     }

@@ -12,7 +12,7 @@ use crate::secret_store::{StoreError, failed};
 
 /// Unused here: only the unix side pins the directory it first held.
 #[derive(Default)]
-pub(super) struct Pin;
+pub(super) struct Pin {}
 
 /// The secrets directory, by path.
 pub(super) struct Dir(PathBuf);
@@ -37,6 +37,15 @@ impl Dir {
 
     pub(super) fn unlink(&self, name: &str) -> io::Result<()> {
         std::fs::remove_file(self.0.join(name))
+    }
+
+    /// Takes back `name` by path (no handle to compare it with here); a name
+    /// already gone is taken.
+    pub(super) fn take_back(&self, name: &str, _file: &File) -> io::Result<bool> {
+        match self.unlink(name) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+            done => done.map(|()| true),
+        }
     }
 
     pub(super) fn sync(&self, _dir: &Path) -> io::Result<()> {
