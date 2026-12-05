@@ -302,6 +302,45 @@ fn unix_root_through_a_link_another_account_owns_is_refused() {
     assert_eq!(inside, 0, "S39: nothing made behind the link");
 }
 
+/// Clears the foreign-owner stand-in when a row ends, pass or fail.
+#[cfg(unix)]
+struct ForeignReset;
+
+#[cfg(unix)]
+impl Drop for ForeignReset {
+    fn drop(&mut self) {
+        super::FOREIGN_FOR_TEST.with(|foreign| *foreign.borrow_mut() = None);
+    }
+}
+
+/// S40a: a link the user owns whose target runs through a link another
+/// account owns is refused, naming the foreign link: every hop of the
+/// resolution is judged, not only the components of the path as given.
+#[cfg(unix)]
+#[test]
+fn unix_root_whose_link_target_runs_through_a_foreign_link_is_refused() {
+    let base = private_tempdir().unwrap();
+    let elsewhere = base.path().join("z");
+    folder(&elsewhere, 0o700);
+    folder(&base.path().join("x"), 0o700);
+    let foreign = base.path().join("x").join("y");
+    std::os::unix::fs::symlink("../z", &foreign).unwrap();
+    std::os::unix::fs::symlink("x/y", base.path().join("a")).unwrap();
+    let root = base.path().join("a").join("root");
+    let _reset = ForeignReset;
+    super::FOREIGN_FOR_TEST.with(|f| *f.borrow_mut() = Some(foreign.clone()));
+    assert_eq!(
+        write_secret(on_disk(&root), "e", b"k"),
+        Err(CredentialError::Ancestry {
+            path: foreign.clone(),
+            why: "a link owned by another account",
+        }),
+        "S40a: refused, naming the foreign hop"
+    );
+    let inside = std::fs::read_dir(&elsewhere).unwrap().count();
+    assert_eq!(inside, 0, "S40a: nothing made behind the foreign hop");
+}
+
 /// S37: the shared reader refuses a file that holds more than the length it
 /// reported when checked. A `/proc` file reports length 0 and still reads.
 #[cfg(target_os = "linux")]
