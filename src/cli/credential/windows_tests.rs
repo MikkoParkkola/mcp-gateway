@@ -63,11 +63,9 @@ fn windows_foreign_ace_entry_is_refused() {
         read_secret(files(root.path()), "e").is_ok(),
         "{row}: control read"
     );
-    plant_file_with(
-        row,
-        &root.path().join("credentials").join("readable"),
-        "(A;;FR;;;WD)",
-    );
+    let readable = root.path().join("credentials").join("readable");
+    std::fs::write(&readable, b"k").unwrap();
+    plant_file_with(row, &readable, "(A;;FR;;;WD)");
     let got = read_secret(files(root.path()), "readable");
     assert!(got.is_err(), "{row}: an entry Everyone can read is refused");
 }
