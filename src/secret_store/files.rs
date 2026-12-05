@@ -80,6 +80,7 @@ fn owned_dir(dir: &Path) -> Result<(), StoreError> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(failed("cannot inspect the secrets directory", &e)),
         }
+        crate::held_dir::after_dir_judged(dir);
     }
     #[cfg(not(unix))]
     let _ = dir;
