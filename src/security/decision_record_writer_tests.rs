@@ -10,7 +10,7 @@ fn allowed(noted: &Noted) -> super::Decision {
     noted.decision(
         Decided::Fresh,
         Refused::No,
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     )
 }
@@ -26,19 +26,19 @@ fn every_decision_this_version_writes_is_v_2() {
         refused.decision(
             Decided::Fresh,
             Refused::of(denied),
-            None,
+            (None, None),
             crate::security::audit::CredentialKind::None,
         ),
         Noted::not_redecided().decision(
             Decided::CacheHitNotRedecided,
             Refused::No,
-            None,
+            (None, None),
             crate::security::audit::CredentialKind::None,
         ),
         Noted::not_redecided().decision(
             Decided::Replayed,
             Refused::No,
-            None,
+            (None, None),
             crate::security::audit::CredentialKind::None,
         ),
     ];
@@ -54,7 +54,7 @@ fn a_refusal_before_the_effect_is_read_omits_it() {
     let d = noted.decision(
         Decided::Fresh,
         Refused::of(AuditOutcome::Invalid(-32602)),
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(d.declared_effect, None);
@@ -69,7 +69,7 @@ fn the_effect_is_kept_whichever_check_wins() {
     let refused = noted.decision(
         Decided::Fresh,
         Refused::of(AuditOutcome::Denied(-32003)),
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(refused.declared_effect, Some(Effect::MayWrite));
@@ -88,7 +88,7 @@ fn a_cache_hit_keeps_the_effect_its_admission_noted() {
     let d = noted.as_not_redecided().decision(
         Decided::CacheHitNotRedecided,
         Refused::No,
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(d.kind, DecisionKind::NotRedecided);
