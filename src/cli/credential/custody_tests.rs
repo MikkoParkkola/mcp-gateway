@@ -612,6 +612,15 @@ fn a_profile_naming_an_unknown_store_is_refused() {
     let path = root.path().join("profiles").join("p.json");
     std::fs::write(
         &path,
+        br#"{"origin":"https://gw.test","entry":"e","backend":"files"}"#,
+    )
+    .unwrap();
+    assert!(
+        matches!(super::read_profile(root.path(), "p"), Ok(Some(_))),
+        "S46: the same fixture with a known kind reads"
+    );
+    std::fs::write(
+        &path,
         br#"{"origin":"https://gw.test","entry":"e","backend":"cloud"}"#,
     )
     .unwrap();

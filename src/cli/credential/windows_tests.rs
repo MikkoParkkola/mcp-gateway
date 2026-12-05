@@ -172,9 +172,9 @@ fn windows_read_through_a_junctioned_store_dir_is_refused() {
     assert!(got.is_err(), "{row}: refused, got {got:?}");
 }
 
-/// W3c: as W3b, but the folder the junction leads to is owner-only too, so the
-/// store folder's judge alone would accept it: only opening the store folder
-/// without following the junction refuses the read.
+/// W3c: as W3b, but the folder the junction leads to is owner-only too, so
+/// its access alone would pass: the read is refused because the store folder
+/// is a junction (the folder judge's path recheck refuses it as well).
 #[test]
 fn windows_read_through_a_junction_to_an_owner_only_folder_is_refused() {
     let row = "W3c";
