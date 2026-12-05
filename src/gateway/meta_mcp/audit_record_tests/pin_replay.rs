@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{api_key_caller, context, meta, ok_result, records};
+use super::{api_key_caller, args, context, meta, ok_result, records};
 use crate::config_reload::LiveConfig;
 use crate::config_reload::revision::RawInputs;
 use crate::gateway::authz::AllowAll;
@@ -66,6 +66,71 @@ async fn k3_a_replay_record_names_the_pinned_revision() {
         .invoke_tool(&args, None, &caller)
         .await
         .expect("the replay answers");
+    let now = live
+        .applied_now()
+        .published
+        .expect("published")
+        .revision
+        .clone();
+    assert_ne!(now, pinned, "premise: the pause published a new revision");
+    let all = records(&dir);
+    let replayed = all
+        .iter()
+        .find(|record| record["decision"]["decided"] == json!("replayed"))
+        .unwrap_or_else(|| panic!("a replay record: {all:?}"));
+    assert_eq!(replayed["decision"]["config_revision"], json!(pinned), "{replayed}");
+}
+
+/// K2/K3, completed-execution replay writer (`audit_replay`): the caller is
+/// pinned to G1; a grants change publishes G2 as the record is built; the
+/// replay's record names G1's revision.
+#[tokio::test]
+async fn k3_a_completed_execution_replay_names_the_pinned_revision() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let gateway = meta(Ok(ok_result()), &dir);
+    let live = Arc::new(
+        LiveConfig::new(crate::config::Config::default())
+            .with_revision_key(
+                crate::gateway::record_principal::test_record_key().config_revision_key(),
+            )
+            .with_applied(RawInputs {
+                gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
+                ..RawInputs::default()
+            }),
+    );
+    gateway.set_live_config(Arc::clone(&live));
+    let pin = live.generation();
+    let pinned = pin
+        .stamp()
+        .published
+        .as_ref()
+        .expect("a revision is stamped")
+        .revision
+        .clone();
+    let weak = Arc::downgrade(&live);
+    live.set_decision_pause(Arc::new(move || {
+        if let Some(live) = weak.upgrade() {
+            live.set_grants(Some(b"grants: []\n"));
+        }
+    }));
+    let who = api_key_caller();
+    let mut caller = context(&AllowAll, &who);
+    caller.generation = Some(&pin);
+    let replay = crate::protocol::JsonRpcResponse::success(
+        crate::protocol::RequestId::Number(7),
+        ok_result(),
+    );
+    let answer = gateway
+        .audit_replay(
+            "gateway_invoke",
+            &args(),
+            None,
+            &caller,
+            replay,
+            crate::gateway::meta_mcp::admission::ReplayFacts::default(),
+        )
+        .await;
+    assert!(answer.result.is_some(), "the replay is delivered: {answer:?}");
     let now = live
         .applied_now()
         .published
