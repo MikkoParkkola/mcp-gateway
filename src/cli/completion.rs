@@ -193,9 +193,14 @@ pub fn generate(shell: CompletionShell, tree: Command) -> Generated {
     };
     let mut script = Vec::new();
     let mut tree = without_hidden_args(&tree);
-    clap_complete::generate(clap_shell, &mut tree, "mcp-gateway", &mut script);
+    let bin = tree.get_name().to_owned();
+    clap_complete::generate(clap_shell, &mut tree, bin.as_str(), &mut script);
+    let mut script = String::from_utf8(script).expect("clap emits UTF-8");
+    if shell == CompletionShell::Bash {
+        script = bash_arm_labels_fixed(&script, &bin).0;
+    }
     Generated {
-        script: String::from_utf8(script).expect("clap emits UTF-8"),
+        script,
         left_out,
     }
 }
@@ -253,6 +258,19 @@ fn strip_refused(mut command: Command, left_out: &mut Vec<String>) -> Command {
         command = command.mut_subcommand(name, |sub| strip_refused(sub, left_out));
     }
     command
+}
+
+/// clap-rs/clap#6421: clap_complete's bash script escapes a hyphen in the bin name as `__subcmd__` in each subcommand
+/// arm's label but as `__` in the word walk that picks the arm, so below the root no arm matches. This rewrites the
+/// labels to the walk's form, both strings derived from `bin`; it returns the script and how many labels changed.
+/// Remove it once a clap_complete release carries the upstream fix (clap-rs/clap#6549).
+fn bash_arm_labels_fixed(script: &str, bin: &str) -> (String, usize) {
+    let wrong = format!("{}__subcmd__", bin.replace('-', "__subcmd__"));
+    let right = format!("{}__subcmd__", bin.replace('-', "__"));
+    if wrong == right {
+        return (script.to_owned(), 0);
+    }
+    (script.replace(&wrong, &right), script.matches(&wrong).count())
 }
 
 fn value_kind(arg: &Arg) -> &'static str {

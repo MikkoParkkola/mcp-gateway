@@ -27,7 +27,7 @@ fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
         let start = after.find("cmd=\"").expect("the root cmd") + "cmd=\"".len();
         after[start..start + after[start..].find('"').expect("closing quote")].to_owned()
     } else {
-        std::iter::once("mcp__subcmd__gateway")
+        std::iter::once("mcp__gateway")
             .chain(path.split_whitespace())
             .collect::<Vec<_>>()
             .join("__subcmd__")
@@ -48,11 +48,10 @@ fn bash_words(bash: &str, path: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// C0: bash, zsh and elvish are `clap_complete`'s own output for the copy without hidden args, byte for byte.
+/// C0: zsh and elvish are `clap_complete`'s own output for the copy without hidden args, byte for byte (bash: C0b).
 #[test]
 fn bash_and_zsh_are_clap_completes_own() {
     for (shell, clap_shell) in [
-        (CompletionShell::Bash, clap_complete::Shell::Bash),
         (CompletionShell::Zsh, clap_complete::Shell::Zsh),
         (CompletionShell::Elvish, clap_complete::Shell::Elvish),
     ] {
@@ -90,7 +89,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         assert_eq!(bash_words(&bash, leaf), want, "{leaf}");
     }
     let grant = &bash[bash
-        .find("        mcp__subcmd__gateway__subcmd__identity__subcmd__grants__subcmd__grant)\n")
+        .find("        mcp__gateway__subcmd__identity__subcmd__grants__subcmd__grant)\n")
         .expect("the bash grant case")..];
     let grant = &grant[..grant.find("\n            ;;\n").unwrap_or(grant.len())];
     assert!(
@@ -682,7 +681,7 @@ fn no_hidden_item_reaches_a_script() {
     let bash = script(CompletionShell::Bash);
     for hidden in &commands {
         let label = format!(
-            "mcp__subcmd__gateway__subcmd__{})",
+            "mcp__gateway__subcmd__{})",
             hidden.replace(' ', "__subcmd__")
         );
         assert!(!bash.contains(&label), "bash case for {hidden}");
