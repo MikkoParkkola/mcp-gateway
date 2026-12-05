@@ -233,12 +233,16 @@ def workflow_problems(jobs: dict, st) -> list[str]:
             out.append(f"{agg_key}: name {agg.get('name')!r} must stay {agg_name!r}")
         needs = agg.get("needs") or []
         needs = [needs] if isinstance(needs, str) else needs
+        # scope: the macOS jobs read its line_push_docs_only; it is a routing input, not a shard.
+        needs = [n for n in needs if n != "scope"]
         want = [shard_key, *EXTRA_NEEDS.get(agg_key, [])]
         if sorted(needs) != sorted(want):
             out.append(f"{agg_key}: needs {needs}, want {want}")
         guard = str(shard.get("if", "")).strip()
         if guard.startswith("${{") and guard.endswith("}}"):
             guard = guard[3:-2].strip()
+        # A shard job that needs scope carries !cancelled() itself; its aggregates add their own.
+        guard = guard.removeprefix("!cancelled() && ")
         if str(agg.get("if", "")).replace(" ", "") != ("${{ !cancelled() && " + guard + " && " + TRAIN_SKIP + " }}").replace(" ", ""):
             out.append(f"{agg_key}: if must be !cancelled(), the shards' own guard and the merge-train skip, exactly")
         for extra in EXTRA_NEEDS.get(agg_key, []):
@@ -347,7 +351,7 @@ def self_test(jobs: dict, st) -> None:
     # alternative sits inside those parentheses.
     alt = (" || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
            " && " + LABELLED + ")")
-    train_guard = bare(jobs["macos-shards"]["if"]).replace(alt, "")
+    train_guard = bare(jobs["macos-shards"]["if"]).removeprefix("!cancelled() && ").replace(alt, "")
     labelled_guard = train_guard[:-1] + alt + ")"
 
     def labelled_form(j, a='["lib-b"]', b=None, clause_on=("macos-shards", "macos-check")):
