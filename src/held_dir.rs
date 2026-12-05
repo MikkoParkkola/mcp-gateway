@@ -62,6 +62,14 @@ impl HeldDir {
         Ok(Some(held))
     }
 
+    /// A second handle to the same directory (dup): holding one keeps the
+    /// directory's inode alive, so its (`st_dev`, `st_ino`) cannot be reused.
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            dir: self.dir.try_clone()?,
+        })
+    }
+
     /// One fstat of the held directory.
     pub(crate) fn stat(&self) -> io::Result<DirStat> {
         let meta = self.dir.metadata()?;

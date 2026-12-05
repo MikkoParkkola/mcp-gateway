@@ -79,7 +79,10 @@ pub(crate) use records::ReadFromOwnStore;
 pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).
-pub(crate) use records::{create_private_dir, sync_dir};
+pub(crate) use records::sync_dir;
+// The non-unix files store makes its directory by path; unix holds it.
+#[cfg(not(unix))]
+pub(crate) use records::create_private_dir;
 // The files store's handle sync, unix only.
 #[cfg(unix)]
 pub(crate) use records::sync_with;

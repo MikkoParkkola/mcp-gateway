@@ -33,7 +33,7 @@ impl FilesStore {
     pub(crate) fn new(config_dir: &Path) -> Self {
         Self {
             dir: config_dir.join("secrets"),
-            pin: Default::default(),
+            pin: sys::Pin::default(),
         }
     }
 
@@ -132,6 +132,16 @@ impl SecretStore for FilesStore {
             .map_err(|e| failed("cannot write a secret file", &e))?;
         dir.sync(&self.dir)
             .map_err(|e| failed("cannot sync the secrets directory", &e))?;
+        // The reference is a path: it must still name the directory the entry
+        // went into, or it would resolve elsewhere. If not, the entry is taken
+        // back through the handle and the create refused.
+        let still = self.open();
+        if !matches!(still, Ok(Some(_))) {
+            let _ = dir.unlink(name).and_then(|()| dir.sync(&self.dir));
+            return Err(StoreError::Failed(
+                "the secrets directory changed while a secret was saved".into(),
+            ));
+        }
         Ok(format!("file:{shown}"))
     }
 

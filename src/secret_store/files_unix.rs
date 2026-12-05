@@ -14,9 +14,19 @@ use crate::held_dir::{HeldDir, Refused};
 use crate::secret_store::inflight::{expected_owner, judge_owner_only};
 use crate::secret_store::{StoreError, failed};
 
-/// Which directory (`st_dev`, `st_ino`) a store instance first held; every
-/// later open on that instance must find the same one.
-pub(super) type Pin = OnceLock<(u64, u64)>;
+/// The directory a store instance first held, kept open for the instance's
+/// life (so its `st_dev`/`st_ino` cannot be reused by another directory);
+/// every later open must find the same one.
+pub(super) type Pin = OnceLock<Pinned>;
+
+pub(super) struct Pinned {
+    _held: HeldDir,
+    id: (u64, u64),
+}
+
+fn changed() -> StoreError {
+    StoreError::Failed("the secrets directory changed since this store first opened it".into())
+}
 
 /// The secrets directory, held for one call.
 pub(super) struct Dir(HeldDir);
@@ -44,10 +54,15 @@ pub(super) fn open(dir: &Path, pin: &Pin) -> Result<Option<Dir>, StoreError> {
         .stat()
         .map_err(|e| failed("cannot inspect the secrets directory", &e))?
         .id;
-    if *pin.get_or_init(|| id) != id {
-        return Err(StoreError::Failed(
-            "the secrets directory changed since this store first opened it".into(),
-        ));
+    if pin.get().is_none() {
+        let kept = held
+            .try_clone()
+            .map_err(|e| failed("cannot hold the secrets directory", &e))?;
+        // A racing first open may set it first; the comparison below decides.
+        let _ = pin.set(Pinned { _held: kept, id });
+    }
+    if pin.get().map(|p| p.id) != Some(id) {
+        return Err(changed());
     }
     Ok(Some(Dir(held)))
 }
@@ -75,19 +90,22 @@ impl Dir {
 /// path), then judges and repairs it through the handle: owner first, mode
 /// 0700 by fchmod, and the re-read mode and owner judged owner-only.
 pub(super) fn probe(dir: &Path, pin: &Pin) -> Result<(), StoreError> {
-    let held = match open(dir, pin)? {
-        Some(held) => held,
-        None => {
-            crate::held_dir::before_mkdir(dir);
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .map_err(|e| failed("cannot create the secrets directory", &e))?;
-            open(dir, pin)?.ok_or_else(|| {
-                StoreError::Failed("the secrets directory vanished as it was made".into())
-            })?
+    let held = if let Some(held) = open(dir, pin)? {
+        held
+    } else {
+        // A pinned directory that is gone has moved: never make another.
+        if pin.get().is_some() {
+            return Err(changed());
         }
+        crate::held_dir::before_mkdir(dir);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| failed("cannot create the secrets directory", &e))?;
+        open(dir, pin)?.ok_or_else(|| {
+            StoreError::Failed("the secrets directory vanished as it was made".into())
+        })?
     };
     held.0
         .set_mode(0o700)

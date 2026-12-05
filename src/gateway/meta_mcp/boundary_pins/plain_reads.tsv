@@ -126,7 +126,7 @@ src/protocol_revision_telemetry/durable.rs	sync_parent_directory	File::open	1	no
 src/protocol_revision_telemetry/window.rs	read_window_v2	fs::read	1	not-config	telemetry window counters
 src/ranking/ranker.rs	load	fs::read_to_string	1	not-config	tool usage counts JSON
 src/runtime/provision.rs	compile_descriptor_file	fs::read_to_string	1	not-config	runtime provisioning descriptor; public
-src/secret_store/files.rs	create	.open	1	no-content	the files store's own open of its secrets directory (unix: held by handle and judged, O_DIRECTORY|O_NOFOLLOW); no bytes are read
+src/secret_store/files.rs	create	.open	2	no-content	the files store's own opens of its secrets directory (unix: held by handle and judged, O_DIRECTORY|O_NOFOLLOW; the second checks the path still names it before the reference is returned); no bytes are read
 src/secret_store/files.rs	delete	.open	1	no-content	the files store's own open of its secrets directory (unix: held by handle and judged, O_DIRECTORY|O_NOFOLLOW); no bytes are read
 src/secret_store/files.rs	exists	.open	1	no-content	the files store's own open of its secrets directory (unix: held by handle and judged, O_DIRECTORY|O_NOFOLLOW); no bytes are read
 src/secret_store/files.rs	settle_absent	.open	1	no-content	the files store's own open of its secrets directory (unix: held by handle and judged, O_DIRECTORY|O_NOFOLLOW); no bytes are read
