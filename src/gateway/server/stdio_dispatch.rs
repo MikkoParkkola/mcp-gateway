@@ -57,7 +57,12 @@ impl Gateway {
         let (mut signing_context, chain_nonce) = match prepared {
             Ok(prepared) => prepared,
             Err(stop) => {
-                let answered = answer_unprepared(meta_mcp, &request, session_id, stop);
+                let answered = answer_unprepared(
+                    meta_mcp,
+                    (&request, generation.generation()),
+                    session_id,
+                    stop,
+                );
                 return Some(stdio_delivery::StdioAnswer::Built(Box::pin(answered).await));
             }
         };
