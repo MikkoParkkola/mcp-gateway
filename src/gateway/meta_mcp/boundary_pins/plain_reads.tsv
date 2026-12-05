@@ -11,6 +11,7 @@ src/capability/parser.rs	parse_capability_file	fs::read_to_string	1	not-config	c
 src/capability/pin_file.rs	pin_file_until	fs::read_to_string	1	not-config	capability YAML under the directory lock; public definitions
 src/chains/checkpoint.rs	append	.open	1	write-only	appends a chain checkpoint; reads nothing
 src/chains/checkpoint.rs	load	fs::read_to_string	1	not-config	chain checkpoint JSON
+src/cli/credential/files.rs	sync_path_to	File::open	1	not-config	folder opened for fsync only; reads no file content
 src/commands/add_remove.rs	read_env_file	File::open	1	not-config	operator-named --env-file JSON of env values for one add, read bounded; never gateway.yaml
 src/commands/api.rs	read_data	File::open	1	not-config	operator-named request body for one api call (--data @FILE), size-capped
 src/commands/config_export/mod.rs	merge_into_config	fs::read_to_string	1	not-config	a third-party MCP client config JSON or its backup, never gateway.yaml
@@ -104,7 +105,7 @@ src/open_nonblocking.rs	open_nonblocking	.open	1	no-content	the opener itself (i
 src/open_nonblocking.rs	open_nonblocking	File::open	1	no-content	the opener itself (its non-Unix form); each read through it is a row of its own
 src/personal_accounts/commit.rs	open_private	.open	1	write-only	creates a commit's owner-only scratch file; reads nothing
 src/personal_accounts/migration_source.rs	read_legacy_source	File::open	1	not-config	personal-accounts legacy source; its own stricter check (exactly 0600)
-src/personal_accounts/storage.rs	open_nofollow	.open	1	not-config	personal-accounts storage; its own stricter check (O_NOFOLLOW, no group or world bits)
+src/private_read.rs	open_nofollow	.open	1	not-config	the owner-only reader shared by the personal-account and CLI credential stores; its own stricter check (O_NOFOLLOW, no group or world bits, bounded)
 src/personal_accounts/storage.rs	sync_directory	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/playbook/engine/mod.rs	load_from_directory	fs::read_to_string	1	not-config	playbook YAML definitions; public
 src/preview_sandbox/install.rs	read_metadata	open_nonblocking	1	not-config	a fetched package's package.json or entry_points.txt, read as a regular file by its opened handle and capped at 1 MiB; never gateway config
