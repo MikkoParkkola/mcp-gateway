@@ -349,7 +349,11 @@ fn judge_root(root: &Path) -> Result<(PathBuf, std::fs::File), CredentialError> 
 /// nor any ancestor can be renamed or swapped while the pin lives.
 #[cfg(windows)]
 fn check_dir(dir: &Path) -> Result<DirPin, CredentialError> {
-    let handle = match std::fs::File::open(dir) {
+    let handle = match {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Backup semantics opens a directory; no OPEN_REPARSE_POINT, so a junction is followed.
+        std::fs::OpenOptions::new().read(true).custom_flags(0x0200_0000).open(dir)
+    } {
         Ok(handle) => handle,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(CredentialError::Missing);
