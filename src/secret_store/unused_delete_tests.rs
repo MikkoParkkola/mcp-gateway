@@ -223,9 +223,12 @@ pub(super) fn delete_now(
     delete_unused(vault, store, name, sources, soon())
 }
 
-/// Whether a delete was refused as a plain failure.
+/// Whether a delete was refused as a plain failure, on either side of the store call.
 pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
-    matches!(got, Err(DeleteRefused::Failed(_)))
+    matches!(
+        got,
+        Err(DeleteRefused::NotAttempted(_) | DeleteRefused::Unconfirmed(_))
+    )
 }
 
 /// The ops of the lines a delete appended after `before` ("other" for a
@@ -525,7 +528,7 @@ fn exists_error_writes_no_line() {
         store.calls()
     );
     assert!(
-        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::NotAttempted(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
@@ -628,7 +631,7 @@ fn files_delete_refused_off_unix() {
         soon(),
     );
     let text = match &got {
-        Err(DeleteRefused::Failed(text)) => text.as_str(),
+        Err(DeleteRefused::NotAttempted(text)) => text.as_str(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(text.contains("links"), "{ROW}: {text}");

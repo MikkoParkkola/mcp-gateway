@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for listing unused secret entries and deleting one at a time.
 
-use super::super::settings_unused::{StoreQuery, delete_unused_entry, list_unused, refusal_status};
+use super::super::settings_unused::{
+    StoreQuery, delete_unused_entry, list_unused, lost_task, refusal_status,
+};
 #[cfg(unix)]
 use super::test_support::set;
 use super::test_support::{BASE, Route, client, decode, secret};
@@ -400,10 +402,6 @@ fn refusal_statuses() {
         (DeleteRefused::KeychainUnavailable, StatusCode::CONFLICT),
         (DeleteRefused::TimedOut, StatusCode::SERVICE_UNAVAILABLE),
         (
-            DeleteRefused::Failed("store-canary".into()),
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
             DeleteRefused::NotAttempted("nothing sent".into()),
             StatusCode::CONFLICT,
         ),
@@ -414,6 +412,21 @@ fn refusal_statuses() {
     ] {
         assert_eq!(refusal_status(&refused), status, "{ROW}: {refused:?}");
     }
+}
+
+#[test]
+fn a_lost_delete_task_is_unconfirmed() {
+    const ROW: &str = "a_lost_delete_task_is_unconfirmed";
+    let refused = lost_task();
+    assert!(
+        matches!(refused, DeleteRefused::Unconfirmed(_)),
+        "{ROW}: {refused:?}"
+    );
+    assert_eq!(
+        refusal_status(&refused),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{ROW}"
+    );
 }
 
 /// Only a capability file under a directory the on-disk config lists names the

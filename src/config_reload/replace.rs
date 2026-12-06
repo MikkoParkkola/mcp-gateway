@@ -29,7 +29,7 @@ use crate::config_persistence::{FileMode, Symlink, write_atomic};
 use crate::config_reload::ConfigWriteError;
 pub(crate) use crate::config_reload::first_key::{ReplaceReload, StatusChange};
 use crate::config_reload::history::Source;
-use crate::secret_store::{PendingSecrets, create_secrets};
+use crate::secret_store::{PendingSecrets, create_secrets, pending_named_at};
 
 use super::ReloadContext;
 pub(crate) use super::replace_refusal::RefusalClass;
@@ -347,6 +347,20 @@ impl ReloadContext {
         // gateway.yaml deleted while the bytes were computed or checked: the
         // missing file, before any intent or entry exists.
         Self::still_there(&locked, &self.config_path)?;
+        // A candidate naming an entry whose delete may still be running is
+        // refused before any intent. Lock order: reload, sidecar, then the
+        // vault, which the check releases before it returns (fill_secrets
+        // takes it again).
+        let config_path = self.config_path.clone();
+        let candidate = template.bytes().to_vec();
+        tokio::task::spawn_blocking(move || {
+            pending_named_at(&config_path, &candidate, deadline)
+                .map_err(|refused| ReplaceError::EntryPending { class: refused.class })
+        })
+        .await
+        .unwrap_or(Err(ReplaceError::EntryPending {
+            class: Some("failed"),
+        }))?;
         // The operation's own intent, once its checks pass and before any
         // entry or byte changes. Unchanged bytes write nothing but still
         // reload, which applies whatever the disk holds that the running

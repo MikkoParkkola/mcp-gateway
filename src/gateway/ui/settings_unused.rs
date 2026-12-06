@@ -46,8 +46,9 @@ pub(super) struct StoreQuery {
     pub(super) store: String,
 }
 
-/// `BadName` 400, `NotListed` 404, `StoreMismatch`/`Named`/`Pending`/`Busy` 409 (refused,
-/// nothing attempted), `TimedOut`/`Failed` 503 (the outcome is not confirmed).
+/// `BadName` 400, `NotListed` 404, `StoreMismatch`/`Named`/`Pending`/`Busy`/`NotAttempted`
+/// 409 (refused, nothing attempted), `TimedOut`/`Unconfirmed` 503 (the outcome is not
+/// confirmed).
 pub(super) fn refusal_status(refused: &DeleteRefused) -> StatusCode {
     match refused {
         DeleteRefused::BadName => StatusCode::BAD_REQUEST,
@@ -58,9 +59,7 @@ pub(super) fn refusal_status(refused: &DeleteRefused) -> StatusCode {
         | DeleteRefused::Busy
         | DeleteRefused::NotAttempted(_)
         | DeleteRefused::KeychainUnavailable => StatusCode::CONFLICT,
-        DeleteRefused::TimedOut | DeleteRefused::Failed(_) | DeleteRefused::Unconfirmed(_) => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        DeleteRefused::TimedOut | DeleteRefused::Unconfirmed(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 
@@ -151,15 +150,30 @@ fn read_unused(ctx: &ReloadContext) -> Result<Listing, &'static str> {
     Ok(listing(&vault, &stores, &sources))
 }
 
-/// `entries` of name, store kind, and RFC 3339 `written_at` (`null` at 0 ms).
+/// `entries` of name, store kind, and RFC 3339 `written_at` (`null` at 0 ms),
+/// then each entry whose delete may still be running, with `"pending": true`,
+/// its age in `pending_for_ms` and the probe's fixed `error_class` word.
 /// `errors` of store kind and why. No secret value.
 fn list_body(listed: &Listing) -> Value {
-    json!({
-        "entries": listed.entries.iter().map(|entry| json!({
+    let now = crate::clock::unix_millis().ok();
+    let unused = listed.entries.iter().map(|entry| {
+        json!({
             "name": entry.name,
             "store": entry.store.as_str(),
             "written_at": written_at(entry.created_at_ms),
-        })).collect::<Vec<_>>(),
+        })
+    });
+    let pending = listed.pending.iter().map(|entry| {
+        json!({
+            "name": entry.name,
+            "store": entry.store.as_str(),
+            "pending": true,
+            "pending_for_ms": now.map(|now| now.saturating_sub(entry.since_ms)),
+            "error_class": entry.class,
+        })
+    });
+    json!({
+        "entries": unused.chain(pending).collect::<Vec<_>>(),
         "errors": listed.errors.iter().map(|(kind, why)| json!({
             "store": kind.as_str(),
             "why": why,
@@ -213,7 +227,7 @@ pub(super) async fn delete_unused_entry(
             return audited(
                 &name,
                 &store,
-                &DeleteRefused::Failed(LOCK_FAILED.to_owned()),
+                &DeleteRefused::NotAttempted(LOCK_FAILED.to_owned()),
             );
         }
     };
@@ -247,9 +261,9 @@ pub(super) async fn delete_unused_entry(
     let worker = Arc::clone(&ctx);
     let entry = name.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::Failed)?;
+        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::NotAttempted)?;
         let vault = ui_vault(config_dir(&worker.config_path), configured, target_store)
-            .map_err(|_| DeleteRefused::Failed(VAULT_FAILED.to_owned()))?;
+            .map_err(|_| DeleteRefused::NotAttempted(VAULT_FAILED.to_owned()))?;
         delete_unused(
             &vault,
             opened.as_ref(),
@@ -260,17 +274,19 @@ pub(super) async fn delete_unused_entry(
     })
     .await;
     let Ok(outcome) = joined else {
-        return audited(
-            &name,
-            &store,
-            &DeleteRefused::Failed(DELETE_FAILED.to_owned()),
-        );
+        return audited(&name, &store, &lost_task());
     };
     match outcome {
         Ok(Deleted::Removed) => deleted(&name, &store, false),
         Ok(Deleted::AlreadyGone) => deleted(&name, &store, true),
         Err(refused) => audited(&name, &store, &refused),
     }
+}
+
+/// The refusal when the delete's task did not come back: it may have died
+/// after the store call, so the outcome is not known.
+pub(super) fn lost_task() -> DeleteRefused {
+    DeleteRefused::Unconfirmed(DELETE_FAILED.to_owned())
 }
 
 /// 200 `{"deleted","already_gone"}`, audited as `removed` or `already_gone`.
@@ -313,7 +329,8 @@ fn with_audit(mut response: Response, name: &str, store: &str, result: &str) -> 
     response
 }
 
-/// The refusal's code word and its fixed sentence (`Failed` keeps the store's text).
+/// The refusal's code word and its fixed sentence (`NotAttempted` and
+/// `Unconfirmed` keep their own text).
 fn refusal_parts(refused: &DeleteRefused) -> (&'static str, &str) {
     match refused {
         DeleteRefused::BadName => (
@@ -327,7 +344,6 @@ fn refusal_parts(refused: &DeleteRefused) -> (&'static str, &str) {
         DeleteRefused::Busy => ("busy", "a lock this delete needs is held"),
         DeleteRefused::KeychainUnavailable => ("keychain_delete_unavailable", KEYCHAIN_GUARDED),
         DeleteRefused::TimedOut => ("timed_out", "the secret store did not answer in time"),
-        DeleteRefused::Failed(text) => ("failed", text),
         DeleteRefused::NotAttempted(text) => ("not_attempted", text),
         DeleteRefused::Unconfirmed(text) => ("failed", text),
     }

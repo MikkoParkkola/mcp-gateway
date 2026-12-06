@@ -62,7 +62,6 @@ pub(crate) enum DeleteRefused {
     /// bound and after the locks are released, so it is refused for now.
     KeychainUnavailable,
     TimedOut,
-    Failed(String),
     /// Nothing was sent to the store: a lock, the index or a read refused first.
     NotAttempted(String),
     /// The store was asked to delete, and how that ended is not confirmed.
@@ -148,10 +147,7 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     let root = sources.config.as_os_str().as_encoded_bytes();
     absorb(&mut hasher, 1, root);
     absorb(&mut hasher, 2, config.expose_str().as_bytes());
-    texts.push(ascii_lower(config.expose_str().as_bytes()));
-    let parsed =
-        crate::yaml::from_str::<Value>(config.expose_str()).map_err(|_| CONFIG_PARSE.to_owned())?;
-    take_strings(parsed, &mut scalars);
+    config_texts(config.expose_str(), &mut texts, &mut scalars)?;
     for path in &sources.env_files {
         let bytes = read_regular(path, "an env file could not be read")?;
         absorb(&mut hasher, 3, path.as_os_str().as_encoded_bytes());
@@ -173,19 +169,55 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     for dir in &sources.capability_dirs {
         read_caps(dir, &mut hasher, &mut texts, &mut scalars)?;
     }
+    let files = scalar_texts(&scalars, &mut texts)?;
+    Ok(Corpus {
+        texts,
+        files,
+        digest: hex::encode(hasher.finalize()),
+        entries_dir: sources.entries_dir.clone(),
+    })
+}
+/// A config's own text, lower-cased, into `texts`, and its parsed scalars
+/// and keys into `scalars`. A config that does not parse is an error.
+fn config_texts(
+    text: &str,
+    texts: &mut Vec<WipedText>,
+    scalars: &mut Vec<WipedText>,
+) -> Result<(), String> {
+    texts.push(ascii_lower(text.as_bytes()));
+    let parsed = crate::yaml::from_str::<Value>(text).map_err(|_| CONFIG_PARSE.to_owned())?;
+    take_strings(parsed, scalars);
+    Ok(())
+}
+/// Each scalar, lower-cased, into `texts`; the identities its `file:` values
+/// resolve to are returned.
+fn scalar_texts(
+    scalars: &[WipedText],
+    texts: &mut Vec<WipedText>,
+) -> Result<BTreeSet<FileId>, String> {
     let mut files = BTreeSet::new();
-    for scalar in &scalars {
+    for scalar in scalars {
         let scalar = scalar.expose_str();
         texts.push(lowered(scalar));
         if let Some(rest) = scalar.strip_prefix("file:").filter(|rest| !rest.is_empty()) {
             record_file(Path::new(rest), &mut files)?;
         }
     }
+    Ok(files)
+}
+/// The corpus of one candidate config alone, by the same rule as [`corpus`]:
+/// what a config about to be written names.
+fn candidate_corpus(candidate: &[u8], entries_dir: &Path) -> Result<Corpus, String> {
+    let text = std::str::from_utf8(candidate).map_err(|_| CONFIG_PARSE.to_owned())?;
+    let mut texts = Vec::new();
+    let mut scalars = Vec::new();
+    config_texts(text, &mut texts, &mut scalars)?;
+    let files = scalar_texts(&scalars, &mut texts)?;
     Ok(Corpus {
         texts,
         files,
-        digest: hex::encode(hasher.finalize()),
-        entries_dir: sources.entries_dir.clone(),
+        digest: String::new(),
+        entries_dir: entries_dir.to_path_buf(),
     })
 }
 /// `path`'s bytes through the zeroing read, when it is a regular file.
@@ -310,8 +342,13 @@ fn owned_exactly<I: Iterator<Item = char> + Clone>(chars: I) -> WipedText {
     text.extend(chars);
     WipedText::from(text)
 }
+/// A refusal before the store's delete is called: nothing was attempted.
 fn refuse(sentence: &str) -> DeleteRefused {
-    DeleteRefused::Failed(sentence.to_owned())
+    DeleteRefused::NotAttempted(sentence.to_owned())
+}
+/// The store's delete was called and what it did is not confirmed.
+fn unconfirmed(sentence: &str) -> DeleteRefused {
+    DeleteRefused::Unconfirmed(sentence.to_owned())
 }
 fn unrecorded(_: StoreError) -> DeleteRefused {
     refuse("the removal could not be recorded")
@@ -347,7 +384,7 @@ pub(crate) fn delete_unused(
     let in_flight = take(index, name).map_err(|error| match error {
         NotTaken::Busy => DeleteRefused::Busy,
         NotTaken::Failed(why) => {
-            DeleteRefused::Failed(format!("the in-flight lock could not be taken: {why}"))
+            DeleteRefused::NotAttempted(format!("the in-flight lock could not be taken: {why}"))
         }
     })?;
     // An earlier delete's mark is settled under the lock just taken; one the
@@ -362,7 +399,7 @@ pub(crate) fn delete_unused(
         match resolve(index, store, name) {
             Probed::Kept { class } => {
                 let why = class.map(|class| class.text).unwrap_or_default();
-                return Err(DeleteRefused::Failed(format!(
+                return Err(DeleteRefused::NotAttempted(format!(
                     "an earlier delete of this entry could not be settled: {why}"
                 )));
             }
@@ -419,7 +456,7 @@ fn delete_settled(
             Err(_) => Err(refuse("the secret store could not be read")),
         };
     }
-    let previous = match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    let previous = match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } => digest,
     };
@@ -444,7 +481,7 @@ fn delete_settled(
             run();
         }
     });
-    match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } if digest != previous => return Err(DeleteRefused::Named),
         Naming::NotNamed { .. } => {}
@@ -469,14 +506,16 @@ fn delete_settled(
             if let Err(error) = index.append_ended(name, kind) {
                 tracing::warn!(entry = %name, %error, "a refused delete's end was not recorded; a later probe ends it");
             }
-            return Err(refuse("the secret store could not delete the entry"));
+            return Err(unconfirmed("the secret store could not delete the entry"));
         }
     }
     #[cfg(test)]
     if seam::STOP_AFTER_STORE_DELETE.with(std::cell::Cell::get) {
-        return Err(refuse("stopped at the seam"));
+        return Err(unconfirmed("stopped at the seam"));
     }
-    index.append_removed_in(name, kind).map_err(unrecorded)?;
+    index
+        .append_removed_in(name, kind)
+        .map_err(|_| unconfirmed("the removal could not be recorded"))?;
     Ok(Deleted::Removed)
 }
 /// Why a config write is refused: a candidate that names an entry whose
@@ -487,9 +526,10 @@ pub(crate) struct NamesPending {
 }
 
 /// Refuses `candidate`, a config about to be written, when it names an entry
-/// whose delete is still pending (red stage: accepts everything). The marks
-/// are read from `config_dir`'s index without a lock; `open_vault` runs only
-/// when one is named.
+/// whose delete is still pending, by the unused check's naming rule. The marks
+/// are read from `config_dir`'s index without a lock; only when one is named
+/// is the vault opened and locked, every mark probed, and the index read
+/// again. The vault lock is released on return.
 pub(crate) fn pending_named(
     config_dir: &Path,
     open_vault: impl FnOnce() -> Result<Vault, StoreError>,
@@ -497,8 +537,79 @@ pub(crate) fn pending_named(
     candidate: &[u8],
     deadline: Instant,
 ) -> Result<(), NamesPending> {
-    let _ = (config_dir, open_vault, stores, candidate, deadline);
+    const FAILED: NamesPending = NamesPending {
+        class: Some("failed"),
+    };
+    const LOCK: NamesPending = NamesPending {
+        class: Some("lock"),
+    };
+    let marks = super::index::Index::at(config_dir)
+        .pending()
+        .map_err(|_| FAILED)?;
+    if marks.is_empty() {
+        return Ok(());
+    }
+    // Unparseable, or a `file:` value that cannot be stat'ed: refused.
+    let corpus = candidate_corpus(candidate, config_dir).map_err(|_| FAILED)?;
+    let named = |name: &str| -> Result<bool, NamesPending> {
+        match corpus.naming(name) {
+            Ok(Naming::Named) => Ok(true),
+            Ok(Naming::NotNamed { .. }) => Ok(false),
+            Err(_) => Err(FAILED),
+        }
+    };
+    let mut any = false;
+    for mark in &marks {
+        any |= named(&mark.name)?;
+    }
+    if !any {
+        return Ok(());
+    }
+    let vault = open_vault().map_err(|_| FAILED)?;
+    let _held = lock_file_blocking(vault.lock_path(), "the secret vault", deadline)
+        .map_err(|_| LOCK)?;
+    let probed = super::inflight::probe_all(vault.index(), stores);
+    // Decided by a fresh read, never by what the probe returned: an index the
+    // probe could not read returns no marks.
+    for mark in vault.index().pending().map_err(|_| FAILED)? {
+        if !named(&mark.name)? {
+            continue;
+        }
+        let class = probed.iter().find_map(|(seen, _, outcome)| match outcome {
+            Probed::Kept { class } if seen.name == mark.name && seen.store == mark.store => {
+                Some(class.as_ref().map(|class| class.word))
+            }
+            _ => None,
+        });
+        return Err(NamesPending {
+            class: class.flatten(),
+        });
+    }
     Ok(())
+}
+/// [`pending_named`] for the config at `config_path`, over the vault, the
+/// files store beside it and the OS keychain: the ones a delete from the admin
+/// route uses.
+pub(crate) fn pending_named_at(
+    config_path: &Path,
+    candidate: &[u8],
+    deadline: Instant,
+) -> Result<(), NamesPending> {
+    let dir = config_path.parent().unwrap_or(Path::new("."));
+    let files = super::FilesStore::new(dir);
+    let keychain = crate::config::keychain::os_secret_store();
+    let mut stores: Vec<&dyn SecretStore> = vec![&files];
+    if let Some(store) = &keychain {
+        let store: &dyn SecretStore = store.as_ref();
+        stores.push(store);
+    }
+    pending_named(
+        dir,
+        || Vault::for_config_dir(dir),
+        &stores,
+        candidate,
+        deadline,
+    )
 }
 /// What [`listing`] found: unused entries, entries whose delete is still
 /// pending, and each store that could not be read.

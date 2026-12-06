@@ -471,12 +471,12 @@ fn l10b_a_non_busy_lock_error_fails_the_delete_with_its_class() {
     block_lock(rig.dir.path(), &rig.name);
     let got = rig.delete();
     let why = match &got {
-        Err(DeleteRefused::Failed(why)) => why.clone(),
+        Err(DeleteRefused::NotAttempted(why)) => why.clone(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(
         // Matched by text: the lock error has no kind of its own to match
-        // (`NotLocked::Failed` and `DeleteRefused::Failed` both carry a String).
+        // (`NotLocked::Failed` and `DeleteRefused::NotAttempted` both carry a String).
         why.contains("the in-flight lock could not be taken: "),
         "{ROW}: the lock error is not named: {why}"
     );
@@ -579,7 +579,7 @@ fn l17_a_delete_refuses_when_its_earlier_mark_cannot_be_settled() {
     let got = rig.delete();
     // The mark's own refusal, not the ordinary read failure further on.
     assert!(
-        matches!(&got, Err(DeleteRefused::Failed(why)) if why.contains("could not be settled")),
+        matches!(&got, Err(DeleteRefused::NotAttempted(why)) if why.contains("could not be settled")),
         "{ROW}: {got:?}"
     );
     assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());

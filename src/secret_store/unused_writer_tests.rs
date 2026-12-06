@@ -159,6 +159,21 @@ fn w8_no_mark_at_all_accepts() {
 }
 
 #[test]
+fn w9_an_unparseable_candidate_is_refused_while_a_mark_exists() {
+    const ROW: &str = "W9 an_unparseable_candidate_is_refused_while_a_mark_exists";
+    let (rig, _) = marked_rig();
+    let got = check(&rig.vault, &rig.store, b"k: [unclosed\n");
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("failed")
+        }),
+        "{ROW}"
+    );
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
+}
+
+#[test]
 fn d1_a_failure_before_the_store_call_is_not_attempted() {
     const ROW: &str = "D1 a_failure_before_the_store_call_is_not_attempted";
     let rig = fault_rig();

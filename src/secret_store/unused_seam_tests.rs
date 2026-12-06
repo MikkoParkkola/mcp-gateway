@@ -136,7 +136,7 @@ fn delete_crash_between_delete_and_line() {
     STOP_AFTER_STORE_DELETE.with(|cell| cell.set(true));
     let got = delete_unused(&vault, &store, &name, &sources, soon());
     assert!(
-        matches!(got, Err(DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::Unconfirmed(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn vault_lock_released_after_refusals() {
         store.set_delete(StoreError::Failed("injected delete failure".to_owned()));
         let got = delete_unused(&vault, &store, &name, &sources, soon());
         assert!(
-            matches!(got, Err(DeleteRefused::Failed(_))),
+            matches!(got, Err(DeleteRefused::Unconfirmed(_))),
             "{ROW}: failed {got:?}"
         );
         hold_vault(vault.lock_path().to_path_buf()).release();

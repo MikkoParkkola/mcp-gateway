@@ -185,7 +185,7 @@ fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
         (StoreError::TimedOut, Err(DeleteRefused::TimedOut)),
         (
             StoreError::Failed("injected settle failure".to_owned()),
-            Err(DeleteRefused::Failed(
+            Err(DeleteRefused::NotAttempted(
                 "the secret store could not be read".to_owned(),
             )),
         ),
@@ -284,7 +284,7 @@ fn a_delete_refuses_a_lock_directory_of_another_account() {
     let rig = fault_rig();
     let got = as_another_account(|| rig.delete());
     assert!(
-        matches!(&got, Err(DeleteRefused::Failed(why)) if why.contains("belongs to another account")),
+        matches!(&got, Err(DeleteRefused::NotAttempted(why)) if why.contains("belongs to another account")),
         "{got:?}"
     );
     assert!(!rig.store.saw("delete "), "{:?}", rig.store.calls());
