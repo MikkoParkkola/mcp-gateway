@@ -248,6 +248,10 @@ fn a_failed_previous_delete_in_a_login_keeps_the_intent() {
     assert!(got.is_err(), "{got:?}");
     assert_eq!(read_profile(root.path(), NAME), Ok(Some(as_chain("e1"))), "activated");
     assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "the intent is kept");
+    vault.allow_deletes();
+    assert_eq!(recover(root.path(), chain, NAME), Ok(()), "the next run");
+    assert_eq!(vault.names(), vec!["e1"], "the previous key deleted");
+    assert!(listed(root.path(), "intents").is_empty(), "the intent cleared");
 }
 
 /// A secret write that timed out may still land, so its intent is kept and

@@ -65,6 +65,12 @@ impl TestVault {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Deletes work again.
+    pub(super) fn allow_deletes(&self) {
+        self.fail_deletes
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The names the vault holds now, in order.
     pub(super) fn names(&self) -> Vec<String> {
         self.entries.lock().unwrap().keys().cloned().collect()
