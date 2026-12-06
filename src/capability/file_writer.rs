@@ -649,11 +649,13 @@ async fn commit_with(
         errors,
         patch: Some(patch()),
     })?;
-    // Windows `Inherit` takes the directory's ACL and could widen a private
-    // file; Private never widens (lead ruling (A); the shared writer's cause
-    // is tracked on its own). On Unix a file read as private is written
-    // private, so a file swapped or removed before the rename never falls
-    // back to the umask.
+    // `Private` is owner-only whatever the file had; `Inherit` is never wider
+    // than the file it replaces. Windows always saves `Private` here. On Unix
+    // a file read as private is written private, so a file swapped or removed
+    // before the rename never falls back to the umask. Either mode keeps the
+    // replaced file's owner or the save is refused (`foreign-owner`,
+    // `target-changed`; see `write_atomic`), and `unwritable` shows the
+    // refusal's message to the user.
     let mode = if cfg!(windows) || private {
         FileMode::Private
     } else {
