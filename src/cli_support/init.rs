@@ -124,6 +124,29 @@ pub(crate) fn write_init_files_with(
     Err(error)
 }
 
+/// The init template with its admin credential's slot filled by `reference`, made as `write_init_files` makes the
+/// text it writes: for a dry run, which has no store to issue the reference and passes a placeholder.
+///
+/// # Errors
+///
+/// `write_init_files`'s own refusals of a template it cannot slot or fill.
+pub(crate) fn filled_init_template(template: &str, reference: &str) -> Result<String, String> {
+    let field = FieldPath(vec![
+        Segment::Key("auth".into()),
+        Segment::Key("bearer_token".into()),
+    ]);
+    let slot = field.slot();
+    let template = keyedit::edit_in_place(template, &[(field, Change::Secret(slot.clone()))])
+        .map_err(|_| "cannot prepare init bearer slot".to_owned())?;
+    let bytes = template
+        .fill(&std::collections::BTreeMap::from([(
+            slot,
+            reference.to_owned(),
+        )]))
+        .map_err(|_| "cannot fill init bearer slot".to_owned())?;
+    String::from_utf8(bytes).map_err(|_| "invalid init text".to_owned())
+}
+
 /// The store-setting check `write_init_files` makes before it creates anything, made alone: the template's
 /// `secrets.store` and `MCP_GATEWAY_SECRETS__STORE` must name a store. Reads nothing on disk, so a dry run can make it.
 ///

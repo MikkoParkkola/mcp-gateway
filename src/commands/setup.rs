@@ -384,6 +384,17 @@ async fn preview_import(
     if let Err(e) = mcp_gateway::cli_support::check_init_store(&template) {
         return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
     }
+    // init fills the admin credential's slot with the store's reference when it writes; the plan gets a
+    // placeholder in the same place, so the template loads as the written file would.
+    let template = match mcp_gateway::cli_support::filled_init_template(
+        &template,
+        mcp_gateway::config_persistence::STORED_PLACEHOLDER,
+    ) {
+        Ok(template) => template,
+        Err(e) => {
+            return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
+        }
+    };
     // A config that appeared since the first look is the existing-file case, as the real run would find it.
     if output.exists() {
         return preview_existing(output, mode, selected, configure_client).await;

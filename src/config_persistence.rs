@@ -15,7 +15,7 @@ mod plan;
 pub use data_dir::gateway_data_dir;
 #[cfg(test)]
 pub(crate) use plan::plan_skipping_substitution;
-pub(crate) use plan::plan_text;
+pub(crate) use plan::{STORED_PLACEHOLDER, plan_text};
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
 
 /// Load config from `path`, returning the default config, each switch decided
