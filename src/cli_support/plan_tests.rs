@@ -470,7 +470,11 @@ fn d12_a_refusal_only_a_skipped_server_causes_waits_for_the_final_render() {
         super::plan::plan_adopt_literals(config, &servers)
     })
     .expect("the refusal waits for apply's final render");
-    assert!(plan.view().changes, "{:?}", plan.view());
+    assert!(
+        plan.view().changes && plan.view().decided_at_apply,
+        "the view says the preview is settled only at apply: {:?}",
+        plan.view()
+    );
     plan.apply_with(home.store(30))
         .expect("skipped is left out at apply, and kept splices in");
     let written = home.text();
@@ -579,6 +583,10 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
         [format!("line {owner_line}")],
         "the plan's replace removes the commented owner line: {:?}",
         plan.view()
+    );
+    assert!(
+        !plan.view().decided_at_apply,
+        "a preview that rendered is not deferred"
     );
     let applied = plan
         .apply_with(home.store(30))

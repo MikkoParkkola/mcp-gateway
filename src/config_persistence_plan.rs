@@ -22,6 +22,10 @@ pub struct PlanView {
     pub dropped_comments: Vec<String>,
     /// The fields bound for the secret store, never their values.
     pub stored_fields: Vec<String>,
+    /// This preview could not render the write: an adoption whose layout only `apply` can settle, once the store has
+    /// said which servers it keeps. `dropped_comments` is then empty without meaning "nothing dropped", and `apply`'s
+    /// final render may still refuse; `Applied::dropped` reports what it dropped.
+    pub decided_at_apply: bool,
 }
 
 /// What an applied plan did.
@@ -96,6 +100,7 @@ where
         changes: rendered.is_some() || deferred || !secrets.fields().is_empty(),
         dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
         stored_fields: secrets.fields().to_vec(),
+        decided_at_apply: deferred,
     };
     Ok((config, secrets, view))
 }
