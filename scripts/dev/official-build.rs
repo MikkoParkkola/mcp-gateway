@@ -17,7 +17,13 @@ pub const CFG: &str = "mcp_gateway_official";
 pub fn is_official(marker: Option<&str>, manifest_dir: &Path) -> bool {
     marker == Some("1")
         || (manifest_dir.join(".cargo_vcs_info.json").is_file()
-            && std::fs::symlink_metadata(manifest_dir.join(".git")).is_err())
+            && git_absent(&std::fs::symlink_metadata(manifest_dir.join(".git"))))
+}
+
+/// `.git` is absent only when the probe says not found; any other error counts as present, so a probe
+/// that cannot answer leaves the build unofficial (it sends nothing).
+pub fn git_absent(probe: &std::io::Result<std::fs::Metadata>) -> bool {
+    matches!(probe, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Declare the cfg, track what decides it, and set it when this build is official.

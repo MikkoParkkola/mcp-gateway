@@ -83,14 +83,15 @@ official release build: the binaries on the GitHub release page, plus the
 Homebrew and npm packages that install them; the release container image; and a
 build of a packaged crate, which is what `cargo install mcp-gateway` does;
 a build from any packaged .crate counts, not only the published one.
-A build from a git checkout, `cargo build --release` included, sends nothing,
+A build from a git checkout, `cargo build --release` included, sends nothing
+unless the release workflows' marker is set (only those workflows set it),
 and builds with debug assertions send nothing either. The JSON has at most six fields and no
 others: `project`, always `mcp-gateway`; `event`, always `heartbeat`; the
 mcp-gateway version; the operating system and processor architecture, such as
 `linux/x86_64`; `install_id`, a random value stored in
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
-you set it); and `install_date`, the UTC day that id was created (for an install
+you set it); and `install_date`, the UTC day first recorded for that install id (for an install
 older than this version, the first day this version checked), kept beside it in
 `heartbeat/install-date`. A missing date is filled in; the field is left out only
 when the date file cannot be read safely, cannot be created, or fails the format

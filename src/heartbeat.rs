@@ -208,27 +208,19 @@ fn state_dir(data_dir: &Path) -> std::io::Result<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    require_private(&dir, Kind::Dir)?;
+    require_private_dir(&dir)?;
     Ok(dir)
 }
 
-/// What an existing entry must be.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Dir,
-    File,
+/// The refusal a private check gives.
+fn refused(why: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::PermissionDenied, why.to_owned())
 }
 
-/// `path` is a real `kind` (not a link) that only this account can reach.
-fn require_private(path: &Path, kind: Kind) -> std::io::Result<()> {
-    let refused =
-        |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why.to_owned());
+/// `path` is a real dir (not a link) that only this account can reach.
+fn require_private_dir(path: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
-    let right_kind = match kind {
-        Kind::Dir => meta.is_dir(),
-        Kind::File => meta.is_file(),
-    };
-    if !right_kind {
+    if !meta.is_dir() {
         return Err(refused("not the expected kind of entry"));
     }
     #[cfg(unix)]
@@ -239,17 +231,9 @@ fn require_private(path: &Path, kind: Kind) -> std::io::Result<()> {
         }
     }
     #[cfg(windows)]
-    {
-        let judged = match kind {
-            Kind::Dir => crate::private_fs::open_dir(path).and_then(|f| {
-                crate::private_fs::judge_dir(&f, path).map_err(|_| refused("not owner-only"))
-            }),
-            Kind::File => crate::private_fs::open_file_read(path).and_then(|f| {
-                crate::private_fs::judge_file(&f).map_err(|_| refused("not owner-only"))
-            }),
-        };
-        judged?;
-    }
+    crate::private_fs::open_dir(path).and_then(|f| {
+        crate::private_fs::judge_dir(&f, path).map_err(|_| refused("not owner-only"))
+    })?;
     Ok(())
 }
 
@@ -258,27 +242,88 @@ fn is_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The most a private file may hold: longer than any valid entry (an
+/// install-date line is 43 bytes), so anything longer is refused unread.
+const MAX_PRIVATE: u64 = 64;
+
 /// The bytes of the private file at `path`, `None` when there is no entry.
-/// An entry that is not a private file is an error. The caller validates.
+/// Opened once without following a link; the checks judge the open handle and
+/// the bytes come through it, so nothing swapped in after the check is read.
+/// Not a private regular file, or longer than [`MAX_PRIVATE`]: an error. The
+/// caller validates the content.
 fn read_private(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(None);
+    use std::io::Read as _;
+    // Non-blocking, so a FIFO reaches the regular-file check instead of
+    // blocking inside the open.
+    #[cfg(unix)]
+    let opened = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
+                    .bits()
+                    .cast_signed(),
+            )
+            .open(path)
+    };
+    #[cfg(windows)]
+    let opened = crate::private_fs::open_file_read(path);
+    let file = match opened {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(refused("not the expected kind of entry"));
     }
-    require_private(path, Kind::File)?;
-    std::fs::read(path).map(Some)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(refused("group or world access"));
+        }
+    }
+    #[cfg(windows)]
+    crate::private_fs::judge_file(&file).map_err(|_| refused("not owner-only"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PRIVATE + 1).read_to_end(&mut bytes)?;
+    if !u64::try_from(bytes.len()).is_ok_and(|n| n <= MAX_PRIVATE) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "longer than any valid entry",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
+/// What a publish does when the name already exists.
+#[derive(Clone, Copy)]
+enum Publish {
+    /// Keep the existing entry: a hard link never replaces a name, so the
+    /// publish fails with `AlreadyExists`.
+    New,
+    /// Replace the entry whole with one rename: the name is never absent, so
+    /// no other process can delete what this one wrote.
+    Replace,
 }
 
 /// Publish `contents` whole as `dir/name`: a private scratch file, synced,
-/// hard-linked to the name (a link never replaces a name), the dir synced.
-/// `AlreadyExists` when another process won the name first.
-fn publish_private(dir: &Path, name: &str, contents: &str) -> std::io::Result<()> {
+/// placed at the name as `how` says, the dir synced. `AlreadyExists` when a
+/// [`Publish::New`] lost the name to another process.
+fn publish_private(dir: &Path, name: &str, contents: &str, how: Publish) -> std::io::Result<()> {
     use std::io::Write as _;
     let scratch = dir.join(format!("scratch-{}", crate::ids::new_v4().simple()));
     let written = crate::config_persistence::create_new_private(&scratch).and_then(|mut f| {
         f.write_all(contents.as_bytes())?;
         f.sync_all()
     });
-    let linked = written.and_then(|()| std::fs::hard_link(&scratch, dir.join(name)));
+    let linked = written.and_then(|()| match how {
+        Publish::New => std::fs::hard_link(&scratch, dir.join(name)),
+        Publish::Replace => std::fs::rename(&scratch, dir.join(name)),
+    });
+    // After a rename the scratch name is already gone; this then fails harmlessly.
     let _ = std::fs::remove_file(&scratch);
     linked?;
     crate::config_persistence::sync_dir_of(&dir.join(name))
@@ -304,7 +349,7 @@ fn read_install_id(dir: &Path) -> std::io::Result<Option<String>> {
 /// one used.
 fn publish_id(dir: &Path) -> std::io::Result<String> {
     let id = crate::ids::new_v4().simple().to_string();
-    match publish_private(dir, "install-id", &id) {
+    match publish_private(dir, "install-id", &id, Publish::New) {
         Ok(()) => Ok(id),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_install_id(dir)?
             .ok_or_else(|| {
@@ -356,19 +401,19 @@ fn install_date(dir: &Path, id: &str, today: chrono::NaiveDate) -> Option<String
         let (file_id, date) = parse_install_date(&text).ok_or(())?;
         Ok((file_id == id).then(|| date.to_owned()))
     };
-    match read_private(&path) {
-        Ok(None) => {}
+    let how = match read_private(&path) {
+        Ok(None) => Publish::New,
         Ok(Some(bytes)) => match date_for(bytes) {
             Ok(Some(date)) => return Some(date),
             // Another id's date: the id was reset, so the file is replaced.
-            Ok(None) => std::fs::remove_file(&path).ok()?,
+            Ok(None) => Publish::Replace,
             Err(()) => return None,
         },
         Err(_) => return None,
-    }
+    };
     let line = format!("{id} {today}");
     parse_install_date(&line)?;
-    match publish_private(dir, NAME, &line) {
+    match publish_private(dir, NAME, &line, how) {
         Ok(()) => Some(today.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             date_for(read_private(&path).ok()??).ok()?
