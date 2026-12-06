@@ -447,7 +447,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
     ),
     site(
         "src/commands/upgrade_url_keys.rs",
-        "run_upgrade_with_config",
+        "upgrade_with_config",
         REWRITE,
         PartB(8, UPGRADE),
     ),

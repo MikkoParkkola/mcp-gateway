@@ -1,3 +1,4 @@
 # file	function	kind	count	class	reason
 src/config_persistence_plan.rs	store_and_write	persist:write_yaml_at	1	stores	ConfigPlan::apply: each planned literal goes to the secret store and only its reference is rendered before this write
 src/config_persistence_plan.rs	store_and_write	backends.insert	1	stores	puts back the backend the file held under a name apply skipped for size: the file's own values; every kept literal is stored first
+src/commands/config_write.rs	plan_for_preview	persist:plan_config	1	not-written	a dry run: the plan is printed by name and dropped, never applied, so nothing reaches the file or the store
