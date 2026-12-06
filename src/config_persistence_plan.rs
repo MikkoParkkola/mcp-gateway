@@ -18,7 +18,8 @@ pub struct PlanView {
     pub creates: bool,
     /// The file would change: new text, or a value moving to the secret store.
     pub changes: bool,
-    /// The comment lines the write would drop, as `line N`.
+    /// The comment lines the preview render dropped, as `line N`. `Applied::dropped` is the authority once `apply`
+    /// has run: its final render can differ.
     pub dropped_comments: Vec<String>,
     /// The fields bound for the secret store, never their values.
     pub stored_fields: Vec<String>,
