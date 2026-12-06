@@ -27,6 +27,16 @@ pub struct PlanView {
     /// said which servers it keeps. `dropped_comments` is then empty without meaning "nothing dropped", and `apply`'s
     /// final render may still refuse; `Applied::dropped` reports what it dropped.
     pub decided_at_apply: bool,
+    /// Backends the write would add, by name.
+    pub added: Vec<String>,
+    /// Backends the write would remove, by name.
+    pub removed: Vec<String>,
+    /// Adoption candidates, by name: added unless the store skips them for size when the plan is applied.
+    pub adopting: Vec<String>,
+    /// Servers left out at plan time, with their reason codes and fields, never a value.
+    pub skipped: Vec<Outcome>,
+    /// Paths besides the config the real run would create (the wizard's first run).
+    pub also_creates: Vec<PathBuf>,
 }
 
 /// What an applied plan did.
@@ -102,6 +112,7 @@ where
         dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
         stored_fields: secrets.fields().to_vec(),
         decided_at_apply: deferred,
+        ..PlanView::default()
     };
     Ok((config, secrets, view))
 }

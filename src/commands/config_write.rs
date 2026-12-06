@@ -50,6 +50,24 @@ where
     Ok(applied)
 }
 
+/// Plan `edit` on `path` as `write` does and print, on `out`, what it would change; nothing is written. The plan is
+/// returned still holding the config lock, for a caller that reads the planned config before dropping it. A refusal
+/// is `write`'s own, message for message.
+///
+/// Red stage: a stub that refuses everything.
+pub(crate) fn preview<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+    out: &mut dyn std::io::Write,
+) -> Result<mcp_gateway::config_persistence::ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    let _ = (path, mode, edit, out);
+    Err("the dry run is not built yet".to_owned())
+}
+
 /// Whether a rewrite saves the file or only reports what it would change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RewriteMode {

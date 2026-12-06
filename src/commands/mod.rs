@@ -31,6 +31,7 @@ pub(crate) mod color;
 mod config_export;
 pub mod config_write;
 pub(crate) mod confirm;
+pub(crate) mod dry_run;
 #[cfg(feature = "webui")]
 mod dashboard_link;
 #[cfg(feature = "discovery")]
