@@ -24,22 +24,38 @@ The measured 14.04 GiB peak shows that assumption is wrong.
 `scripts/ci/lib-parts.sh clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...]` lints what
 `cargo clippy CARGO_FLAGS --all-targets -- CLIPPY_ARGS` lints, as three phases, like `run`:
 
-1. For each part K in 1..N (N read from the build script): `MCP_GATEWAY_TEST_PART=K cargo clippy FLAGS --lib --profile test -- ARGS`.
-   This lints the lib test target only.
-2. `env -u MCP_GATEWAY_TEST_PART cargo clippy FLAGS --lib --bins --examples --test '*' --bench '*' -- ARGS`.
-   This lints every non-test target and the integration tests. `--bench '*'` and `--test '*'` pick only
-   the `[[bench]]` and `[[test]]` targets, never the lib's own bench or test build.
-3. `env -u MCP_GATEWAY_TEST_PART cargo clippy FLAGS --bins --profile test -- ARGS`. This lints the binary's
-   unit tests (`src/main.rs` has a `#[cfg(test)]` module).
+1. For each part K in 1..N (N read from the crate's build script, `./scripts/dev/test-parts-build.rs`):
+   `MCP_GATEWAY_TEST_PART=K cargo clippy FLAGS --lib --profile test -- ARGS`. This lints the lib test target
+   only, with part K's test modules.
+2. `MCP_GATEWAY_TEST_PART=0 cargo clippy FLAGS --all-targets -- ARGS`. This lints every other target (binaries
+   and their unit tests, integration tests, examples, benches) plus the lib test target at the shared floor (no
+   test module). `--all-targets` keeps cargo's own rule for targets with unmet `required-features`: skip them.
+   (Named globs such as `--test '*'` would make them an error; `tests/cli_surface_inventory.rs` and
+   `tests/task_upstream_recovery_sdk.rs` carry `required-features`, so the no-default-features shards would
+   fail.)
+3. `env -u MCP_GATEWAY_TEST_PART cargo clippy FLAGS --lib --bins -- ARGS`. The production code with the part
+   unset, so `tp_partial`'s allowances never reach it.
 
-Every phase runs even after an earlier one fails. The exit status is 1 if any phase failed. The mode needs no
-python, so it runs under Git Bash on Windows. Variable names are kept out of the workflow files, as before
-(`scripts/release/test_grep_no_test_hook.py`).
+The command is `${CARGO:-cargo}`, as in `check_clock_lint.sh` (see 3). Every phase runs even after an earlier
+one fails. The exit status is 1 if any phase failed. The mode needs no python, so it runs under Git Bash on
+Windows. Variable names stay out of the workflow files, as before (`scripts/release/test_grep_no_test_hook.py`).
+
+The helper refuses target and profile selectors in FLAGS: `--all-targets`, `--lib`, `--bins`, `--bin`,
+`--tests`, `--test`, `--benches`, `--bench`, `--examples`, `--example`, `--profile`, `--release`, and their
+`=` forms. It exits 2 before cargo runs. Otherwise a caller could pass `--all-targets` into phase 3 and bring
+back the whole compile behind a helper call the census accepts.
+
+Cargo 1.99 semantics this relies on, so a later edit does not fold phases together:
+- `--lib --profile test` is the lib `--test` harness. `[profile.test]` inherits `[profile.dev]`, so lints match.
+- `--all-targets` = `--lib --bins --tests --benches --examples`. It includes the lib test and bench harnesses,
+  which is why phase 2 runs at part 0 and phase 3 never takes `--all-targets`.
+- `--benches` also builds the lib's own bench harness (cfg(test)), so it counts as selecting the lib test
+  target.
 
 Known coverage cost, stated rather than hidden: under `tp_partial` the crate root allows `unused` and
 `unfulfilled_lint_expectations` (src/lib.rs:12). That is what lets a part build compile on its own. So in
 **test code**, an unused helper or a stale `#[expect]` no longer fails clippy. Production code keeps both
-lints, because phase 2 lints the non-test lib with the variable unset. Getting them back for test code would
+lints, because phase 3 lints it with the variable unset. Getting them back for test code would
 need a whole-target compile, which is the thing being removed.
 
 ### 2. The three jobs call it
@@ -48,7 +64,12 @@ need a whole-target compile, which is the thing being removed.
 - ci.yml:796 becomes the same command with `shell: bash`. It is pwsh today, but no runtime ACL behaviour is
   involved, so the Git Bash caveat at ci.yml:749 does not apply.
 - feature-combos.yml:192 becomes `scripts/ci/lib-parts.sh clippy $combo -- -D warnings`. The windows-gnu
-  shard's `--target` arrives inside `$combo` and goes through unchanged.
+  shard's `--target` arrives inside `$combo` and goes through unchanged. The group title at :189 becomes
+  `::group::clippy $combo`, so the echo spells no clippy command for the census to read.
+- feature-combos splits `defaults on` (4 combos) and `no defaults 1/3` (5 combos) into two rows each: 5 shards
+  become 7. They took 23m and 24m on a train PR, and sequential parts multiply that. The union check
+  (scripts/ci/test_feature_shards.py) keeps every combination in exactly one shard. The step prints each
+  combo's time, and the PR's own CI must show the longest shard at 30 min or less (cap 45).
 
 The other clippy lines (registry ban, release clippy, `--lib --bins`) do not compile the lib test target, so
 they stay as they are.
@@ -62,20 +83,35 @@ they stay as they are.
   target dir, so a per-part matrix would recompile dependencies on every leg.
 - Wall time (CI run 47621499305 on a train PR): the lint step takes 4m46 on Linux, 11m03 on Windows, and up to
   23m in the feature-combos shards (cap 45 min). Each part re-lints the shared lib code, so sequential costs
-  roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The feature-combos
-  `defaults on` and `no defaults 1/3` shards may pass 45 min.
-  **Fail-fast:** if a shard's measured time on this PR's own CI goes over 35 min, split it into two matrix rows.
-  The 45-minute cap is not raised. The union check (scripts/ci/test_feature_shards.py) already keeps the split
-  honest.
+  roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The two longest
+  feature-combos shards are split now (above).
+  **Fail-fast:** if a shard's measured time on this PR's own CI goes over 30 min, split it further. The 45-minute
+  cap is not raised.
 
 ### 3. The clock-lint self-test (in the same job)
 
-`scripts/dev/check_clock_lint.sh` (ci.yml:637) runs `cargo clippy --lib --tests --all-features` on a scratch
-tree (line 202). That is another whole lib test target compile in the Clippy (pedantic) job. Its plants sit in
-a module outside every part. Proposal: run it with `MCP_GATEWAY_TEST_PART=0`, set in the script on that one
-command (0 = shared code only, as the build script defines it). The plants and their clean control still
-compile, and the disallowed_methods lint is not touched by `tp_partial`. **Ruling asked:** in scope or not. If
-it stays out, the job's peak stays at the whole-target figure, and the "peak re-measured" number would mislead.
+`scripts/dev/check_clock_lint.sh` (ci.yml:637) runs `${CARGO:-cargo} clippy --lib --tests --all-features
+--message-format=json` on a scratch tree (line 202). That is another whole lib test target compile in the
+Clippy (pedantic) job.
+
+**What it lints for, and whether test code is in scope:** yes, test code is in scope.
+- The plants (:145-176) are non-test functions in a new module outside every part.
+- The test-scope boundary (:178-184) is a `#[cfg(test)]` module in the plant file, also outside every part.
+- The clean control (:79-80, :95-96) fails on any `clippy::disallowed_methods` hit outside the plant file. With
+  `--tests`, that covers every test module of every part.
+
+Part 0 would drop parts 1..N's test modules from that control. So the self-test lints **every part through the
+helper's `clippy` mode**, not at part 0. It calls the scratch tree's own `scripts/ci/lib-parts.sh clippy
+--all-features --message-format=json -- -D warnings -W clippy::disallowed_methods --cap-lints warn`, with
+`CARGO` passed through. That is a superset of today's `--lib --tests`.
+
+Its JSON checker changes with it. Today `finished` keeps only the last `build-finished` line (:63-64), so an
+early part's failed build would be hidden by a later success. It must require at least one `build-finished` and
+every one of them `success: true`. New proof rows: "two builds, the first failed" fails, and "two builds, both
+succeeded" passes.
+
+The helper now sets the variable in this route too, so the census's one-setter rule holds. No `clippy-shared`
+mode is needed.
 
 ### 4. Guard: the census learns clippy
 
