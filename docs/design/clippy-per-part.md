@@ -68,13 +68,15 @@ need a whole-target compile, which is the thing being removed.
 - feature-combos.yml:192 becomes `scripts/ci/lib-parts.sh clippy $combo -- -D warnings`. The windows-gnu
   shard's `--target` arrives inside `$combo` and goes through unchanged. The group title at :189 becomes
   `::group::clippy $combo`, so the echo spells no clippy command for the census to read.
-- feature-combos splits `defaults on` (4 combos) and `no defaults 1/3` (5 combos) into two rows each: 5 shards
-  become 7. They took 23m and 24m on a train PR, and sequential parts multiply that. The union check
-  (scripts/ci/test_feature_shards.py) keeps every combination in exactly one shard. The step prints each
-  combo's time, and the PR's own CI must show the longest shard at 30 min or less (cap 45).
-  The firewall smoke step (feature-combos.yml:207, `if: matrix.shard == 'no defaults 1/3'`) needs a
-  plain `--no-default-features` build. Its condition moves to the new row that holds that combination, and the
-  PR's CI must show it ran exactly once.
+- feature-combos runs at most two combinations per shard: 11 shards. The first split (5 shards to 7) ran 21-45
+  min on this PR's CI (run 47658588233; two shards hit the 45-min cap), at 11-18 min per combination (7 phases
+  each). The two defaults-on combinations at 17-18 min run alone. The union check
+  (scripts/ci/test_feature_shards.py) keeps every combination in exactly one shard and refuses a shard of more
+  than two (`MAX_PER_SHARD`). The step prints each combo's time, and the PR's own CI must show the longest shard
+  at 30 min or less (cap 45).
+  The firewall smoke step (`if: matrix.shard == 'no defaults 1/7'`) needs a plain `--no-default-features`
+  build. Its condition follows the row that holds that combination, and the PR's CI must show it ran exactly
+  once.
 
 The other clippy lines (registry ban, release clippy, `--lib --bins`) do not compile the lib test target, so
 they stay as they are.
@@ -88,8 +90,8 @@ they stay as they are.
   target dir, so a per-part matrix would recompile dependencies on every leg.
 - Wall time (CI run 47621499305 on a train PR): the lint step takes 4m46 on Linux, 11m03 on Windows, and up to
   23m in the feature-combos shards (cap 45 min). Each part re-lints the shared lib code, so sequential costs
-  roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The two longest
-  feature-combos shards are split now (above).
+  roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The feature-combos shards
+  are split to two combinations at most (above).
   **Fail-fast:** if a shard's measured time on this PR's own CI goes over 30 min, split it further. The 45-minute
   cap is not raised.
 
@@ -204,7 +206,7 @@ Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 1
 | Part count N | AUTOMATE | Read from the build script, as the other modes do |
 | Parts per job vs per-part jobs | AUTOMATE (fixed: sequential) | Memory and slots decide it; no flag |
 | Swap/tripwire on clippy jobs | CUT | Not needed once the per-part peak is measured under the runner's RAM; can be added if it is not |
-| feature-combos shard split | AUTOMATE | Two shards split now; any shard over 30 min on the PR's CI splits further |
+| feature-combos shard split | AUTOMATE | At most two combos per shard, enforced by the union check; any shard over 30 min splits further |
 | Clock self-test through the helper | KEEP | Otherwise the job keeps a whole-target compile; all parts, since its clean control covers test code |
 | Refused selectors in FLAGS | KEEP | The helper decides targets; a caller-passed `--all-targets` would undo the split |
 | `CARGO` in the helper | KEEP | The clock self-test's documented Spark route (`CARGO=spark-cargo`) |
