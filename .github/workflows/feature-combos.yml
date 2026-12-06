@@ -68,42 +68,48 @@ jobs:
           - shard: defaults on 3/3
             combos: |
               --features runtime-substrate
-          - shard: no defaults 1/7
+          - shard: no defaults 1/8
             combos: |
               --no-default-features
               --no-default-features --features a2a
-          - shard: no defaults 2/7
+          - shard: no defaults 2/8
             combos: |
               --no-default-features --features config-export
               --no-default-features --features cost-governance
-          - shard: no defaults 3/7
+          - shard: no defaults 3/8
             combos: |
               --no-default-features --features discovery
               --no-default-features --features firewall
-          - shard: no defaults 4/7
+          - shard: no defaults 4/8
             combos: |
               --no-default-features --features metrics
+          - shard: no defaults 5/8
+            combos: |
               --no-default-features --features semantic-search
-          - shard: no defaults 5/7
+          - shard: no defaults 6/8
             combos: |
               --no-default-features --features spec-preview
               --no-default-features --features task-sdk-recovery
-          - shard: no defaults 6/7
+          - shard: no defaults 7/8
             combos: |
               --no-default-features --features tool-profiles
               --no-default-features --features runtime-substrate
-          - shard: no defaults 7/7
+          - shard: no defaults 8/8
             combos: |
               --no-default-features --features webui
           # Windows target, cross-linted on ubuntu (MIK-8223): code under
           # cfg(windows) / cfg(not(unix)) is linted here as well as by the
           # per-PR windows-check. Both ends of the feature range, not the
           # full product: a Windows-only break that depends on a feature
-          # combination adds rows here when one is found.
-          - shard: windows target
+          # combination adds rows here when one is found. One end per shard:
+          # the pair ran past 30 min.
+          - shard: windows target 1/2
             target: x86_64-pc-windows-gnu
             combos: |
               --all-features --target x86_64-pc-windows-gnu
+          - shard: windows target 2/2
+            target: x86_64-pc-windows-gnu
+            combos: |
               --no-default-features --target x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -233,7 +239,7 @@ jobs:
       # strict_keys.rs covers the table in the default build; this runs the
       # real binary. One shard only: it is a link, not a clippy pass.
       - name: A firewall key names the missing feature
-        if: matrix.shard == 'no defaults 1/7'
+        if: matrix.shard == 'no defaults 1/8'
         run: |
           set -uo pipefail
           cargo build --no-default-features --bin mcp-gateway
