@@ -367,7 +367,10 @@ pub(crate) fn store_planned(
         }
         over.sort_by(|a, b| a.1.cmp(&b.1));
         let Some(at) = backend.outcome else {
-            return Err(too_large(&format!("backends.{}.{}", backend.name, over[0].1)));
+            return Err(too_large(&format!(
+                "backends.{}.{}",
+                backend.name, over[0].1
+            )));
         };
         // A value the store cannot keep skips its server, not the import.
         outcomes[at] = Outcome::Skipped {
@@ -383,10 +386,12 @@ pub(crate) fn store_planned(
     let literals: Vec<NewSecretOwned> = kept
         .iter()
         .flat_map(|b| {
-            b.literals.iter().map(|(header, key, value)| NewSecretOwned {
-                field: format!("backends.{}.{}", b.name, field_of(*header, key)),
-                value: crate::wiped_bytes::WipedBytes::new(value.clone().into_bytes()),
-            })
+            b.literals
+                .iter()
+                .map(|(header, key, value)| NewSecretOwned {
+                    field: format!("backends.{}.{}", b.name, field_of(*header, key)),
+                    value: crate::wiped_bytes::WipedBytes::new(value.clone().into_bytes()),
+                })
         })
         .collect();
     let pending = if literals.is_empty() {

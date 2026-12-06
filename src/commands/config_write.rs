@@ -6,9 +6,9 @@
 
 use std::path::Path;
 
+use mcp_gateway::cli_support::SecretPlan;
 use mcp_gateway::config::Config;
 pub use mcp_gateway::config_persistence::CommentLoss;
-use mcp_gateway::cli_support::SecretPlan;
 use mcp_gateway::config_persistence::{Applied, edit_config_text, plan_config};
 
 use super::backend_url_keys::{UrlRewrite, rewrite_url_aliases};

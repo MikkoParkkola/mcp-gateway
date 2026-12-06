@@ -326,7 +326,11 @@ fn w1_the_walk_finds_the_known_writers() {
             "import_servers",
             "persist:config_write",
         ),
-        ("src/cli_support/plan.rs", "plan_adopt_literals", "backends.insert"),
+        (
+            "src/cli_support/plan.rs",
+            "plan_adopt_literals",
+            "backends.insert",
+        ),
     ] {
         let key = (file.to_owned(), func.to_owned(), kind.to_owned());
         assert!(found.contains_key(&key), "{key:?} not found");

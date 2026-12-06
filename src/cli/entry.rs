@@ -701,11 +701,10 @@ pub(crate) fn write_discovered_to_config(
     );
 
     // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
-    let outcomes = commands::config_write::write(&path, mode, |config| {
-        plan_adopt_literals(config, servers)
-    })
-    .map_err(crate::Error::Config)?
-    .outcomes;
+    let outcomes =
+        commands::config_write::write(&path, mode, |config| plan_adopt_literals(config, servers))
+            .map_err(crate::Error::Config)?
+            .outcomes;
     for skipped in outcomes
         .iter()
         .filter(|o| matches!(o, Outcome::Skipped { .. }))
