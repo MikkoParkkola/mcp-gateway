@@ -169,13 +169,19 @@ on developer machines, outside this criterion.
 
 ### 6. Measuring the peak on Spark
 
-For each part K=1..5:
-`spark-slot run short lane-9522s8 clippy-pK -- spark-cargo clippy --lib --profile test --all-features -- -D warnings`
-with the part set. Also run phase 2 and phase 3 unset, and the same set with
-`--target x86_64-pc-windows-gnu`. The way the variable reaches Spark is checked against `spark-cargo --help`
-when the measurement runs. The result is recorded per part in the PR body and the report, next to the
-whole-target baselines (14.04 / 13.52 GiB). **Fail-fast:** a part whose peak is not clearly below the whole
-target stops the work.
+Same method as the whole-target baseline (2026-11-28, d0015399eb): a Spark mirror of the tip, `-j 4`,
+`CARGO_INCREMENTAL=0`, dependencies warm, the gateway crate re-linted, `-D warnings`, the run inside a systemd
+scope whose `memory.peak` is the figure (PEAK_TREE_BYTES), plus the largest single process (PEAK_PROCESS_KB) and
+the wall time. Each phase is one measured run:
+- Linux `--all-features`: parts 1..5, phase 2 (part 0 `--all-targets`), phase 3 (unset `--lib --bins`).
+- The same with `--target x86_64-pc-windows-gnu`.
+
+Recorded per phase in the PR body and the report, next to the baselines: 14.04 GiB Linux, 13.52 GiB
+windows-gnu. The worst phase is the job's new peak. Spark is aarch64 and the hosted runners are x86_64, as for
+the baseline. Native Windows memory is not measured: the evidence there is the PR's own Windows clippy passing.
+**Fail-fast:** a phase whose peak is not clearly below the whole-target figure stops the work. The lead decides
+how the part variable reaches Spark if the runner does not carry it; spark-cargo is not changed without that
+ruling.
 
 ## Knobs
 
@@ -185,6 +191,13 @@ target stops the work.
 | Part count N | AUTOMATE | Read from the build script, as the other modes do |
 | Parts per job vs per-part jobs | AUTOMATE (fixed: sequential) | Memory and slots decide it; no flag |
 | Swap/tripwire on clippy jobs | CUT | Not needed once the per-part peak is measured under the runner's RAM; can be added if it is not |
-| feature-combos shard split | AUTOMATE | Only if the measured time is over 35 min |
-| Clock self-test part 0 | KEEP (pending ruling) | Otherwise the job keeps a whole-target compile |
-| `LINT_EXPECTED` | KEEP | A job that starts or stops linting the target is named on purpose |
+| feature-combos shard split | AUTOMATE | Two shards split now; any shard over 30 min on the PR's CI splits further |
+| Clock self-test through the helper | KEEP | Otherwise the job keeps a whole-target compile; all parts, since its clean control covers test code |
+| Refused selectors in FLAGS | KEEP | The helper decides targets; a caller-passed `--all-targets` would undo the split |
+| `CARGO` in the helper | KEEP | The clock self-test's documented Spark route (`CARGO=spark-cargo`) |
+| `LINT_EXPECTED`, `LINT_SCRIPTS` | KEEP | A job or script that starts or stops linting the target is named on purpose |
+
+## Follow-ups
+
+- Share the clippy command recognition between this census and `scripts/dev/test_prepush_ci_checks.py`
+  (`_clippy_words`). Declined here: they are two modules with their own shell splitters.
