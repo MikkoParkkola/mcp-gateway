@@ -441,12 +441,13 @@ impl ChildTree {
             );
             return;
         };
-        let report = sweep.run(
+        // The last verified view goes to the stop's kill at its return.
+        let report = super::tree_end::run_sweep_into(
+            &mut sweep,
             &mut super::sweep::PlatformTable::new(),
             super::sweep::process_budget(),
+            self.end.as_deref(),
         );
-        // The last verified view, for the stop's kill at its return.
-        self.publish_members(&sweep);
         // Test record only: the sweep's own SIGKILL of the root, so no ending
         // is silent (the group kill that follows is recorded by its sender).
         #[cfg(test)]

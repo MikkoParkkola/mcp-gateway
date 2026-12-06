@@ -193,6 +193,41 @@ async fn the_warn_line_names_a_tree_signalled_before_the_return_and_not_yet_reap
     );
 }
 
+/// R-report, the real busy case: a tree whose lock another thread holds through the whole return is named under
+/// `busy` in the warn line the return logs, as UNCONFIRMED, never left out. Red when the line drops a held tree.
+#[tokio::test]
+async fn the_warn_line_names_a_tree_held_through_the_return_as_busy() {
+    let leader = alone();
+    let pid = pid_of(&leader);
+    let published = parking_lot::Mutex::new(Published::default());
+    let end = published_landed(&published, pid);
+    let (locked, is_locked) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _held = end.lock().expect("lock");
+        locked.send(()).expect("the row waits for the hold");
+        let _ = released.recv();
+    });
+    is_locked.recv().expect("premise: the ending's lock is held");
+    let named: &'static str =
+        Box::leak(format!("busy=[{}]", pid.as_raw_nonzero().get()).into_boxed_str());
+    let (capture, seen) = crate::test_log_capture::live_count(named);
+    super::tree_end::end_at_return(
+        &published,
+        tokio::time::Instant::now() + Duration::from_secs(1),
+    )
+    .await;
+    drop(capture);
+    drop(release);
+    holder.join().expect("the holder ends");
+    reap(&mut [leader]);
+    assert_eq!(
+        *seen.borrow(),
+        1,
+        "the warn line names the held tree busy"
+    );
+}
+
 /// F6: on a paused clock the return ends exactly at its deadline, its waits
 /// never sleeping past their own ends. The deadline is no whole number of the
 /// 10 ms look-again tick from the start, so a full tick past it shows. Red when

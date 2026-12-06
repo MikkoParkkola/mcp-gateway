@@ -96,13 +96,7 @@ impl ChildTree {
         };
         let members = sweep
             .members()
-            .filter_map(|who| {
-                let pid = rustix::process::Pid::from_raw(i32::try_from(who.pid).ok()?)?;
-                Some(super::super::tree_end::Member {
-                    pid,
-                    start_time: who.start,
-                })
-            })
+            .filter_map(super::super::tree_end::Member::of)
             .collect();
         Self::locked(end).members = members;
     }

@@ -313,3 +313,65 @@ fn z2_the_real_table_answers_ok_for_a_zombie() {
     child.wait().expect("reap");
     assert_eq!(answer, Ok(Handle::ByPid));
 }
+
+/// R-member-fresh: a member first found by the freeze loop's collect, never by a snapshot, survives the sweep;
+/// its tree is then held before its group kill, so K sees it pending and must kill the member itself. K kills it
+/// by identity. Sabotage: the ending updated only at the snapshot -> K never sees the member -> red.
+#[test]
+fn r_member_fresh_k_kills_a_member_only_the_freeze_loop_found() {
+    use crate::transport::stdio::tree_end::{
+        Member, MemberRefused, Ports, Probe, TreeEnd, kill_published, run_sweep_into,
+    };
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    /// K's calls, with every member kill recorded and none sent.
+    struct Witness(std::cell::RefCell<Vec<Member>>);
+    impl Ports for Witness {
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+        fn probe(&self, _: rustix::process::Pid) -> Probe {
+            Probe::Running
+        }
+        fn kill_group(&self, _: rustix::process::Pid) -> Result<(), i32> {
+            Ok(())
+        }
+        fn kill_member(&self, member: Member, _: Instant) -> Result<(), MemberRefused> {
+            self.0.borrow_mut().push(member);
+            Ok(())
+        }
+    }
+
+    let mut table = Fake::new(&[(10, 1)]);
+    let mut sweep = Sweep::new(id(10), cfg());
+    sweep.snapshot(&mut table);
+    assert_eq!(sweep.members().count(), 0, "premise: no snapshot saw a member");
+    // The root forks at the sweep's first look, before its stop: only the freeze loop's collect can find 1001.
+    let first_look = table.ops + 1;
+    table.proc(10).fork_at = Some(first_look);
+    table.fail = Some((1001, Sig::Kill, SignalError::Denied));
+    let leader = rustix::process::Pid::from_raw(10).expect("non-zero pid");
+    let end = Arc::new(Mutex::new(TreeEnd::new(leader)));
+    run_sweep_into(&mut sweep, &mut table, &PidfdBudget::new(4), Some(&end));
+    assert_eq!(
+        table.state_of(1001),
+        ProcState::Running,
+        "premise: the fresh member survived the sweep"
+    );
+    let witness = Witness(std::cell::RefCell::new(Vec::new()));
+    let far = Instant::now() + Duration::from_secs(60);
+    let report = kill_published(&[(leader, end)], &witness, far);
+    assert_eq!(report.signalled, [leader], "premise: K signalled the held tree");
+    let killed: Vec<(i32, u64)> = witness
+        .0
+        .borrow()
+        .iter()
+        .map(|member| (member.pid.as_raw_nonzero().get(), member.start_time))
+        .collect();
+    assert_eq!(
+        killed,
+        [(1001, id(1001).start)],
+        "K did not kill the member only the freeze loop found"
+    );
+}
