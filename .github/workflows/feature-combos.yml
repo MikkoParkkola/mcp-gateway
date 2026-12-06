@@ -199,9 +199,12 @@ jobs:
             [ -n "$combo" ] || continue
             echo "::group::clippy $combo"
             start=$SECONDS
-            # Word splitting of $combo is intended: it holds cargo flags.
+            # Word splitting of $combo is intended: it holds cargo flags. Its
+            # own line (no -e here), so the workflow script scan can read it.
             # shellcheck disable=SC2086
-            if ! scripts/ci/lib-parts.sh clippy $combo -- -D warnings; then
+            scripts/ci/lib-parts.sh clippy $combo -- -D warnings
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
               failed+=("$combo")
               echo "::error::clippy failed: $combo"
             fi
