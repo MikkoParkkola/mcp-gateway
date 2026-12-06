@@ -802,15 +802,21 @@ fn rewrite_still_rewrites_a_file_it_cannot_edit_in_place() {
 /// public function or as a public re-export, however the source spells it.
 #[test]
 fn the_snapshot_writers_stay_removed_from_the_public_api() {
+    use syn::ext::IdentExt;
     use syn::visit::Visit;
 
     const REMOVED: [&str; 2] = ["write_config", "write_config_text"];
 
+    // `r#write_config` is the same name.
+    fn removed(ident: &syn::Ident) -> bool {
+        REMOVED.contains(&ident.unraw().to_string().as_str())
+    }
+
     fn names_removed(tree: &syn::UseTree) -> bool {
         match tree {
             syn::UseTree::Path(p) => names_removed(&p.tree),
-            syn::UseTree::Name(n) => REMOVED.contains(&n.ident.to_string().as_str()),
-            syn::UseTree::Rename(r) => REMOVED.contains(&r.ident.to_string().as_str()),
+            syn::UseTree::Name(n) => removed(&n.ident),
+            syn::UseTree::Rename(r) => removed(&r.ident),
             syn::UseTree::Group(g) => g.items.iter().any(names_removed),
             syn::UseTree::Glob(_) => false,
         }
@@ -819,11 +825,17 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
     struct Public(Vec<String>);
     impl<'ast> Visit<'ast> for Public {
         fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-            let name = f.sig.ident.to_string();
-            if matches!(f.vis, syn::Visibility::Public(_)) && REMOVED.contains(&name.as_str()) {
-                self.0.push(format!("pub fn {name}"));
+            if matches!(f.vis, syn::Visibility::Public(_)) && removed(&f.sig.ident) {
+                self.0.push(format!("pub fn {}", f.sig.ident));
             }
             syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            // A function in a private inline module is not public API; a
+            // `pub use` of it is caught where it is written.
+            if matches!(m.vis, syn::Visibility::Public(_)) {
+                syn::visit::visit_item_mod(self, m);
+            }
         }
         fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
             if matches!(u.vis, syn::Visibility::Public(_)) && names_removed(&u.tree) {
