@@ -770,6 +770,39 @@ impl Services {
     }
 }
 
+/// Test-only: this thread's access checks answer a fixed verdict, so a
+/// caller's handling of each [`AccessVerdict`] is tested on its own.
+#[cfg(test)]
+pub(crate) mod forced_verdict {
+    use std::cell::Cell;
+
+    use super::AccessVerdict;
+
+    thread_local! {
+        static FORCED: Cell<Option<AccessVerdict>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn forced() -> Option<AccessVerdict> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Restores the real check when dropped.
+    #[must_use]
+    pub(crate) struct Forced(());
+
+    impl Drop for Forced {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
+
+    /// Every access check on this thread answers `verdict` until the guard drops.
+    pub(crate) fn answer(verdict: AccessVerdict) -> Forced {
+        FORCED.with(|f| f.set(Some(verdict)));
+        Forced(())
+    }
+}
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "services_tests.rs"]
