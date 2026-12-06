@@ -41,8 +41,8 @@ one fails. The exit status is 1 if any phase failed. The mode needs no python, s
 Windows. Variable names stay out of the workflow files, as before (`scripts/release/test_grep_no_test_hook.py`).
 
 The helper refuses target and profile selectors in FLAGS: `--all-targets`, `--lib`, `--bins`, `--bin`,
-`--tests`, `--test`, `--benches`, `--bench`, `--examples`, `--example`, `--profile`, `--release`, and their
-`=` forms. It exits 2 before cargo runs. Otherwise a caller could pass `--all-targets` into phase 3 and bring
+`--tests`, `--test`, `--benches`, `--bench`, `--examples`, `--example`, `--profile`, `--release`, `-r`, and
+their `=` forms. It exits 2 before cargo runs. Otherwise a caller could pass `--all-targets` into phase 3 and bring
 back the whole compile behind a helper call the census accepts.
 
 Cargo 1.99 semantics this relies on, so a later edit does not fold phases together:
@@ -54,8 +54,10 @@ Cargo 1.99 semantics this relies on, so a later edit does not fold phases togeth
 
 Known coverage cost, stated rather than hidden: under `tp_partial` the crate root allows `unused` and
 `unfulfilled_lint_expectations` (src/lib.rs:12). That is what lets a part build compile on its own. So in
-**test code**, an unused helper or a stale `#[expect]` no longer fails clippy. Production code keeps both
-lints, because phase 3 lints it with the variable unset. Getting them back for test code would
+**test code**, an unused helper or a stale `#[expect]` no longer fails clippy. More precisely: the allowances
+hold for the whole crate in every build with the variable set, which here means phases 1 and 2 (and the
+integration tests' view of the lib in phase 2). Only phase 3, the plain lib and bin builds with the variable
+unset, applies both lint groups, so production code keeps them. Getting them back for test code would
 need a whole-target compile, which is the thing being removed.
 
 ### 2. The three jobs call it
@@ -70,6 +72,9 @@ need a whole-target compile, which is the thing being removed.
   become 7. They took 23m and 24m on a train PR, and sequential parts multiply that. The union check
   (scripts/ci/test_feature_shards.py) keeps every combination in exactly one shard. The step prints each
   combo's time, and the PR's own CI must show the longest shard at 30 min or less (cap 45).
+  The firewall smoke step (feature-combos.yml:207, `if: matrix.shard == 'no defaults 1/3'`) needs a
+  plain `--no-default-features` build. Its condition moves to the new row that holds that combination, and the
+  PR's CI must show it ran exactly once.
 
 The other clippy lines (registry ban, release clippy, `--lib --bins`) do not compile the lib test target, so
 they stay as they are.
@@ -106,9 +111,11 @@ helper's `clippy` mode**, not at part 0. It calls the scratch tree's own `script
 `CARGO` passed through. That is a superset of today's `--lib --tests`.
 
 Its JSON checker changes with it. Today `finished` keeps only the last `build-finished` line (:63-64), so an
-early part's failed build would be hidden by a later success. It must require at least one `build-finished` and
-every one of them `success: true`. New proof rows: "two builds, the first failed" fails, and "two builds, both
-succeeded" passes.
+early part's failed build would be hidden by a later success. It must count exactly N+2 `build-finished`
+records (N read from the scratch tree's build script, one per helper phase), every one with `success: true`.
+New proof rows: "two builds, the first failed" fails; "one build fewer than N+2" fails; "N+2 builds, all
+succeeded" passes. Plant hits are pooled across phases. That is fine, because every plant is outside the parts
+and compiled in every phase. The per-phase count is what proves no phase went missing.
 
 The helper now sets the variable in this route too, so the census's one-setter rule holds. No `clippy-shared`
 mode is needed.
@@ -164,7 +171,11 @@ removing the part assignment in the helper is shown to fail that step.
 and requires `pre-push.sh` to cover each one. Once the job calls the helper, the checker would see no clippy
 there and fall silent. Change: read a `lib-parts.sh clippy FLAGS -- ARGS` call as
 `cargo clippy FLAGS --all-targets -- ARGS`, the union it lints. pre-push's existing `--all-targets --all-features`
-step still covers it. Add one row: the helper call is read and covered. pre-push itself is not changed: it runs
+step still covers it. Add one row: the helper call is read and covered. The same file's script inventory
+(the table of workflow script calls pre-push does not replay, `test_prepush_ci_checks.py:~143-171`) gets one
+entry per new helper call shape (`lib-parts.sh clippy --all-features -- -D warnings` and the feature-combos
+`$combo` form), each `cargo: lints the lib test target one part at a time`. The full scanner suite is then run
+against the revised workflows. pre-push itself is not changed: it runs
 on developer machines, outside this criterion.
 
 ### 6. Measuring the peak on Spark
@@ -201,3 +212,6 @@ ruling.
 
 - Share the clippy command recognition between this census and `scripts/dev/test_prepush_ci_checks.py`
   (`_clippy_words`). Declined here: they are two modules with their own shell splitters.
+- A real-cargo fixture on the pinned toolchain (a test-only lint canary in each part, an integration target
+  with unmet required features). Not here: the PR's own CI runs the real phases on every shard, and a planted
+  canary per part is what the clock self-test already does for one lint.
