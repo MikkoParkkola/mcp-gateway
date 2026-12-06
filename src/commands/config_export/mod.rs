@@ -550,11 +550,25 @@ pub async fn run_config_export(
             );
         }
     };
+    export_config(&config, target, mode, name, watch, dry_run, config_path).await
+}
 
-    let resolved = resolve_mode(mode, &config);
+/// The export of a loaded `config` (`config_path` names it and is watched under `watch`): `run_config_export` after
+/// its load, and the setup wizard's dry run, which hands it the planned config.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn export_config(
+    config: &Config,
+    target: ExportTarget,
+    mode: ConnectionMode,
+    name: &str,
+    watch: bool,
+    dry_run: bool,
+    config_path: &Path,
+) -> ExitCode {
+    let resolved = resolve_mode(mode, config);
     // Decided before anything is printed or written: a URL no client can use
     // stops the export here.
-    let gateway = match build_gateway_entry(&config, Some(config_path), resolved) {
+    let gateway = match build_gateway_entry(config, Some(config_path), resolved) {
         Ok(gateway) => gateway,
         Err(e) => {
             return fail(
@@ -566,7 +580,7 @@ pub async fn run_config_export(
     };
 
     if dry_run {
-        println!("Dry-run mode — no files will be written.");
+        super::dry_run::header(&mut std::io::stdout(), "export the gateway entry to AI clients");
         println!();
     }
     let mode_label = match resolved {
@@ -584,6 +598,9 @@ pub async fn run_config_export(
             "{}",
             serde_json::to_string_pretty(&wrapper).unwrap_or_default()
         );
+        if dry_run {
+            super::dry_run::footer(&mut std::io::stdout(), "export it");
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -625,15 +642,20 @@ pub async fn run_config_export(
     }
 
     println!();
-    if dry_run {
-        println!("Would export to {written} client(s) ({mode_label} mode).");
-    } else {
+    // A dry run's count is in its footer.
+    if !dry_run {
         println!("Exported to {written} client(s) ({mode_label} mode).");
     }
     println!();
     println!("Entry name: \"{name}\"");
     let endpoint = gateway.url.as_deref().unwrap_or("none (stdio entry)");
     println!("Gateway endpoint: {endpoint}");
+    if dry_run {
+        super::dry_run::footer(
+            &mut std::io::stdout(),
+            &format!("export to {written} client(s) ({mode_label} mode)"),
+        );
+    }
 
     if watch {
         watch::run_watch_loop(target, mode, name, config_path).await;
