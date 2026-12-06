@@ -806,7 +806,8 @@ Router guards: the direct-route response firewall reads the tool name from the v
   re-export: each replaced the file from the caller's copy with no concurrency check. Before:
   `write_config(path, &config)`; after: `plan_config(path, CommentLoss::Rewrite, |c| { /* edit c */ Ok(SecretPlan::none()) })?.apply()`
   (`Rewrite` is what `write_config` did). Before: `write_config_text(path, text)`; after:
-  `edit_config_text(path, |current| Ok(Some(change(current))))`, which keeps what another writer
+  `edit_config_text(path, |current| Ok(Some(change(current))))` (`current` is an `Option<&str>`, `None`
+  when the file is absent), which keeps what another writer
   saved (to create a file that must not exist, write only on `None` and refuse `Some`). `config_reload::write_config_and_reload[_outcome]` stay deprecated (removal in 5.0). See UPGRADING.
 - CI guard `timing-asserts`: the last tests that told outcomes apart by a short wall-clock window now read an event or outcome, and the guard's allowlist shrinks from 15 rows to 3. Contributor-facing only; no runtime change. (#3694)
 - **With auth on, the audit log is on by default.** An authenticated config no longer needs

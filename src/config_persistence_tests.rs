@@ -816,7 +816,7 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
         match tree {
             syn::UseTree::Path(p) => names_removed(&p.tree),
             syn::UseTree::Name(n) => removed(&n.ident),
-            syn::UseTree::Rename(r) => removed(&r.ident),
+            syn::UseTree::Rename(r) => removed(&r.ident) || removed(&r.rename),
             syn::UseTree::Group(g) => g.items.iter().any(names_removed),
             syn::UseTree::Glob(_) => false,
         }
@@ -829,6 +829,12 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
                 self.0.push(format!("pub fn {}", f.sig.ident));
             }
             syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if matches!(f.vis, syn::Visibility::Public(_)) && removed(&f.sig.ident) {
+                self.0.push(format!("pub method {}", f.sig.ident));
+            }
+            syn::visit::visit_impl_item_fn(self, f);
         }
         fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
             // A function in a private inline module is not public API; a

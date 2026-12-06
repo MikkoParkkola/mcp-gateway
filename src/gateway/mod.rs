@@ -315,8 +315,8 @@ pub mod test_helpers {
     }
 
     /// Writes a whole `config` to `path` for a test fixture, through the
-    /// locked plan-then-apply route with `CommentLoss::Rewrite` (it splices a
-    /// one-backend change and otherwise rewrites the file): a fixture sets up
+    /// locked plan-then-apply route with `CommentLoss::Rewrite` (it keeps the
+    /// file's text where it can and otherwise rewrites the file): a fixture sets up
     /// a file, it does not race another writer.
     ///
     /// # Errors
