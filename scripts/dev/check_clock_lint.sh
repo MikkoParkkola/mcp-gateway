@@ -11,11 +11,13 @@
 #
 # It checks HEAD out into a scratch worktree, plants one violation per
 # entry plus an alias, a function-pointer use and a test-scope boundary in a
-# new module, runs clippy once (lib and lib tests, all features) and checks
+# new module, lints every target through scripts/ci/lib-parts.sh clippy (the
+# lib test target one part at a time, all features) and checks
 # the JSON diagnostics: every plant is reported as clippy::disallowed_methods
 # at its own file and line, the read inside the allowed test module is not,
-# and nothing outside the plant file is (the clean control). It fails closed:
-# clippy must exit 0, the build must finish with success, and any error-level
+# and nothing outside the plant file is (the clean control, over every part's
+# test code). It fails closed: the lint must exit 0, every one of its builds
+# must finish with success and none may be missing, and any error-level
 # diagnostic fails the check, so a broken build can never pass as "the lint
 # bites". Before any cargo run the checker is itself proven on synthetic
 # diagnostics (a clean run passes; an unrelated error, a failed build, a
@@ -41,12 +43,13 @@ cleanup() {
 trap cleanup EXIT
 
 # The checker. Arguments: clippy JSON, plant file, plant path as clippy names
-# it, clippy's exit status, clippy's stderr.
+# it, clippy's exit status, clippy's stderr, the number of builds the lint runs.
 checker="$tmp/check.py"
 cat > "$checker" <<'PY'
 import json, re, sys
 
-out, plant_path, plant, rc, stderr = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+out, plant_path, plant, rc, stderr, builds = (sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5],
+                                              int(sys.argv[6]))
 want, allowed = {}, {}
 for number, line in enumerate(open(plant_path), 1):
     if m := re.search(r"// PLANT (\w+)", line):
@@ -54,14 +57,14 @@ for number, line in enumerate(open(plant_path), 1):
     if m := re.search(r"// ALLOWED (\w+)", line):
         allowed[m.group(1)] = number
 
-hits, elsewhere, errors, finished = set(), [], [], None
+hits, elsewhere, errors, finished = set(), [], [], []
 for raw in open(out):
     try:
         msg = json.loads(raw)
     except ValueError:
         continue
     if msg.get("reason") == "build-finished":
-        finished = bool(msg.get("success"))
+        finished.append(bool(msg.get("success")))
         continue
     if msg.get("reason") != "compiler-message":
         continue
@@ -82,8 +85,12 @@ for raw in open(out):
 failed = []
 if rc != 0:
     failed.append(f"clippy exited {rc}: the plants were not linted by a clean build")
-if finished is not True:
-    failed.append("the build did not finish with success" if finished is False else "no build completion was reported")
+if not finished:
+    failed.append("no build completion was reported")
+elif not all(finished):
+    failed.append(f"{finished.count(False)} of {len(finished)} builds did not finish with success")
+if finished and len(finished) != builds:
+    failed.append(f"{len(finished)} builds finished, not the {builds} the lint's phases run: a phase went missing")
 if errors:
     failed.append("error-level diagnostics:\n  " + "\n  ".join(e.strip() for e in errors[:5]))
 for name, line in want.items():
@@ -200,12 +207,18 @@ printf '\nmod clock_lint_plants;\n' >> "$scratch/src/lib.rs"
 # They are rustc arguments, not RUSTFLAGS, so CI's compiled dependencies stay
 # valid.
 out="$scratch/clippy.json"
+# One build per helper phase: parts 1..N, the other targets at part 0, the production code unset. N is the build
+# script's, the same line the helper reads.
+n="$(sed -nE 's/.*const[[:space:]]+N[[:space:]]*:[[:space:]]*u32[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*;.*/\1/p' \
+  "$scratch/scripts/dev/test-parts-build.rs")"
+builds=$((n + 2))
 rc=0
 (
   cd "$scratch"
+  # The scratch tree's own helper; it runs ${CARGO:-cargo}, so CARGO=spark-cargo still reaches the lint.
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" \
-    ${CARGO:-cargo} clippy --lib --tests --all-features --message-format=json -- \
+    ./scripts/ci/lib-parts.sh clippy --all-features --message-format=json -- \
     -D warnings -W clippy::disallowed_methods --cap-lints warn
 ) > "$out" 2> "$scratch/clippy.stderr" || rc=$?
 
-python3 -I "$checker" "$out" "$scratch/$plant" "$plant" "$rc" "$scratch/clippy.stderr"
+python3 -I "$checker" "$out" "$scratch/$plant" "$plant" "$rc" "$scratch/clippy.stderr" "$builds"
