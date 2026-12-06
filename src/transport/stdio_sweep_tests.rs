@@ -58,10 +58,10 @@ struct Proc {
 
 impl Proc {
     /// A plain running process leading its own group, with no staged behaviour.
-    fn running(pid: u32, ppid: u32) -> Self {
+    fn running(pid: u32, parent: u32) -> Self {
         Self {
             id: id(pid),
-            ppid,
+            ppid: parent,
             pgid: pid,
             state: ProcState::Running,
             churns: false,
