@@ -323,6 +323,28 @@ async fn config_show_says_it_is_a_snapshot() {
 }
 
 #[tokio::test]
+async fn a_name_stays_one_path_segment() {
+    // Unencoded, `?` and `#` would end the path: the request would go to
+    // another backend's route with the rest as a query or fragment.
+    for (name, path) in [
+        ("a?x=1", "/ui/api/backends/a%3Fx=1/revive"),
+        ("a#b", "/ui/api/backends/a%23b/revive"),
+        ("a b", "/ui/api/backends/a%20b/revive"),
+    ] {
+        let (sent, outcome) = drive(&["backends", "revive", name, "--gateway", GW], || {
+            answer(StatusCode::OK, &json!({"status": "revived", "transport_rebuilt": true}))
+        })
+        .await;
+        assert_eq!(
+            sent,
+            [("POST".to_owned(), path.to_owned(), None)],
+            "{name:?}: one request, its name one segment"
+        );
+        assert_eq!(outcome.exit(), CliExit::Ok);
+    }
+}
+
+#[tokio::test]
 async fn a_name_that_would_leave_its_segment_is_refused_unsent() {
     let (sent, outcome) =
         drive(&["backends", "revive", "a/../../keys", "--gateway", GW], || {
