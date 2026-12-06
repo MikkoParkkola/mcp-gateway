@@ -850,5 +850,8 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
             }
         }
     }
-    assert!(back.is_empty(), "removed writers are public again: {back:?}");
+    assert!(
+        back.is_empty(),
+        "removed writers are public again: {back:?}"
+    );
 }
