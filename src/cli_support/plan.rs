@@ -44,9 +44,17 @@ pub(crate) fn plan_adopt_literals(
     }
     let overlay = config.env_overlay();
     for candidate in &candidates {
-        candidate
-            .backend
-            .check_secret_references(&candidate.name, &overlay)
+        // A field bound for the store becomes a fresh reference at apply, so only the rest is checked here: a stored
+        // value that merely looks like a reference (`file:...`) is bytes to store, never a reference to resolve.
+        let mut rest = candidate.backend.clone();
+        for (header, key, _) in &candidate.literals {
+            if *header {
+                rest.headers.remove(key);
+            } else {
+                rest.env.remove(key);
+            }
+        }
+        rest.check_secret_references(&candidate.name, &overlay)
             .map_err(|refused| super::unresolved_references(&candidate.name, &refused))?;
     }
     let mut planned = Vec::with_capacity(candidates.len());
