@@ -844,7 +844,9 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
                 let file = syn::parse_file(&text).expect("a source file parses");
                 let mut found = Public(Vec::new());
                 found.visit_file(&file);
-                back.extend(found.0.into_iter().map(|f| format!("{}: {f}", path.display())));
+                for hit in found.0 {
+                    back.push(format!("{}: {hit}", path.display()));
+                }
             }
         }
     }
