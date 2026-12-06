@@ -159,7 +159,8 @@ fn an_invalid_config_is_refused_and_left_unwritten() {
     );
 }
 
-/// The web UI and admin write through `backend_ops::write_config`.
+/// The web UI and admin change one backend at a time; the fixture's
+/// plan-then-apply write stands in for them.
 #[cfg(feature = "webui")]
 fn ui_write(path: &Path, change: impl FnOnce(&mut mcp_gateway::config::Config)) -> String {
     use mcp_gateway::config_persistence::load_existing_or_default;
