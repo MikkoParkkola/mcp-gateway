@@ -102,6 +102,8 @@ fn d5_the_view_names_what_the_write_would_do() {
             dropped_comments: vec!["line 5".to_owned()],
             stored_fields: Vec::new(),
             decided_at_apply: false,
+            removed: vec!["b".to_owned()],
+            ..super::PlanView::default()
         },
         "the removal's view"
     );
