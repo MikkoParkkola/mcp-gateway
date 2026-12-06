@@ -48,10 +48,11 @@ fn pin_file_until(file: &Path, deadline: Instant) -> Result<String, String> {
         .map_err(|e| format!("not a valid YAML file ({}): {e}", real.display()))?;
     let hash = compute_capability_hash(&content);
     let pinned = super::rewrite_with_pin(&content, &hash);
-    // `Inherit` keeps the file never wider than it was; Windows saves
-    // `Private`. Both keep the file's owner or refuse (`foreign-owner`,
-    // `target-changed`; see `write_atomic`), and the refusal's message
-    // reaches the caller through the error below.
+    // `Inherit` is never wider than the writer's own snapshot of the file
+    // (and takes the creation default if that snapshot finds no file);
+    // Windows saves `Private`. A regular file's owner is kept or the save is
+    // refused (`foreign-owner`, `target-changed`; see `write_atomic`), and
+    // the refusal's message reaches the caller through the error below.
     let mode = if cfg!(windows) {
         FileMode::Private
     } else {

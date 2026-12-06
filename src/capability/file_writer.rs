@@ -650,12 +650,12 @@ async fn commit_with(
         patch: Some(patch()),
     })?;
     // `Private` is owner-only whatever the file had; `Inherit` is never wider
-    // than the file it replaces. Windows always saves `Private` here. On Unix
-    // a file read as private is written private, so a file swapped or removed
-    // before the rename never falls back to the umask. Either mode keeps the
-    // replaced file's owner or the save is refused (`foreign-owner`,
-    // `target-changed`; see `write_atomic`), and `unwritable` shows the
-    // refusal's message to the user.
+    // than the writer's own snapshot of the file it replaces. Windows always
+    // saves `Private` here. On Unix a file read as private is written
+    // private, so a file swapped or removed before the rename never falls
+    // back to the umask. A regular file's owner is kept or the save is
+    // refused (`foreign-owner`, `target-changed`; see `write_atomic`), and
+    // `unwritable` shows the refusal's message to the user.
     let mode = if cfg!(windows) || private {
         FileMode::Private
     } else {
