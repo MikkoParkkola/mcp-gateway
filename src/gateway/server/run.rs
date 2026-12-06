@@ -693,6 +693,9 @@ impl Gateway {
         // Each drain waits at most DRAIN_CAP and never past Dp less the last
         // pass's slice; time an earlier stage left over is available to the next.
         let drain_window = || stop_checkpoints::drain_window(&budget, tokio::time::Instant::now());
+        // A row's hand-off inside the drain, before its window is read.
+        #[cfg(test)]
+        self.test_seams.run_inflight_drain_hook();
         Self::drain_inflight(&inflight, drain_window()).await;
         // After the requests: a request dropped at the listener's deadline
         // hands its records off as it drops (D2.5).

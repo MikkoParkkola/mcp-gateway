@@ -109,6 +109,11 @@ pub(super) struct TestSeams {
     /// the only one.
     #[cfg(test)]
     pub(super) no_config_watcher: bool,
+    /// Run once as the in-flight drain starts, before it reads what is left
+    /// of the stop budget, so a row acts inside the drain however late a
+    /// slow runner reaches it.
+    #[cfg(test)]
+    inflight_drain_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl TestSeams {
@@ -206,6 +211,19 @@ impl TestSeams {
     ) {
         if let Some(sender) = self.audit_jobs.take() {
             sender.send(std::sync::Arc::clone(jobs)).ok();
+        }
+    }
+
+    /// Run the hook a row set for the in-flight drain's start, if any.
+    #[cfg(test)]
+    pub(super) fn run_inflight_drain_hook(&self) {
+        let hook = self
+            .inflight_drain_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
         }
     }
 }
@@ -326,6 +344,17 @@ impl super::Gateway {
         let (sender, receiver) = oneshot::channel();
         self.test_seams.audit_jobs = Some(sender);
         receiver
+    }
+
+    /// Run `hook` once as `run`'s in-flight drain starts, before the drain
+    /// reads its deadline.
+    #[cfg(test)]
+    pub(super) fn on_inflight_drain_for_test(&mut self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .test_seams
+            .inflight_drain_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// The serving session's Meta-MCP, sent once `run_stdio_on` or `run`
