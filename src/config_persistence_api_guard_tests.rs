@@ -58,6 +58,9 @@ impl<'ast> Visit<'ast> for Public {
 /// `plan_config(..)?.apply()` or `edit_config_text` (or, from async code, the
 /// reload module's locked mutation API). Neither name may come back as a
 /// public function or as a public re-export, however the source spells it.
+/// Known limit: a glob re-export from a private inline module is not chased; a
+/// source-text guard cannot match the compiler's export resolution, and the
+/// public-API snapshot gate is the compiler-resolved check that supersedes it.
 #[test]
 fn the_snapshot_writers_stay_removed_from_the_public_api() {
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
