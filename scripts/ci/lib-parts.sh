@@ -101,8 +101,8 @@ if [ "$mode" = clippy ]; then
   shift
   cargo="${CARGO:-cargo}"
   n="$(part_count ./scripts/dev/test-parts-build.rs)"
-  # Each phase's peak, for the log only: GNU time's maximum resident set is the largest single process's (that is
-  # clippy-driver), the quantity the clippy memory baseline recorded. It goes to stderr (a caller may parse stdout
+  # Each phase's peak, for the log only: GNU time's maximum resident set of the largest process in the phase (it names
+  # none), the quantity the clippy memory baseline recorded. It goes to stderr (a caller may parse stdout
   # as JSON) and never changes a phase's status. Without GNU time (macOS, Windows) nothing is added.
   # LIB_PARTS_GNU_TIME is the rows' seam.
   gnu_time="${LIB_PARTS_GNU_TIME:-/usr/bin/time}"
