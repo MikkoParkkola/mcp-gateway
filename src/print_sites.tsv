@@ -134,6 +134,7 @@ T	src/commands/trust/output.rs	print_json	-	CLI subcommand output (trust/output.
 T	src/commands/trust/output.rs	print_lab_evaluations	-	CLI subcommand output (trust/output.rs)
 T	src/commands/trust/output.rs	print_lab_table	-	CLI subcommand output (trust/output.rs)
 T	src/commands/trust/output.rs	print_validation_report	-	CLI subcommand output (trust/output.rs)
+T	src/commands/upgrade_url_keys.rs	run_upgrade_with_config	-	CLI subcommand output (upgrade_url_keys.rs)
 T	src/commands/upgrade_url_keys.rs	upgrade_with_config	-	CLI subcommand output (upgrade_url_keys.rs)
 T	src/commands/upgrade.rs	print_upgrade_summary	-	CLI subcommand output (upgrade.rs)
 T	src/commands/upgrade.rs	run_upgrade_command	-	CLI subcommand output (upgrade.rs)
