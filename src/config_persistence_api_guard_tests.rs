@@ -58,7 +58,8 @@ impl<'ast> Visit<'ast> for Public {
 /// `plan_config(..)?.apply()` or `edit_config_text` (or, from async code, the
 /// reload module's locked mutation API). Neither name may come back as a
 /// public function or as a public re-export. Covered: a `pub fn` or a public
-/// method of that name, and a `pub use` naming it (raw name, rename, group).
+/// method of that name, and a `pub use` naming it (raw name, rename, group),
+/// anywhere except inside a private inline module, which is skipped whole.
 /// Not covered: a glob re-export, a trait method, and a method on a type
 /// re-exported from a private inline module. A source-text guard cannot match
 /// the compiler's export resolution; the public-API snapshot gate is the
