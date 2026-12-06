@@ -503,6 +503,7 @@ fn answer_for(refusal: UiRefused, fields: &[&str], asked: Asked) -> Response {
         UiRefused::Busy(_) => "busy",
         UiRefused::Down(_) => "down",
         UiRefused::SecretsRefused { .. } => "secrets_refused",
+        UiRefused::EntryPending { .. } => "entry_pending",
         // A writer refusal keeps the failed write's audit code, as before.
         UiRefused::WriterRefused | UiRefused::Failed(_) => "failed",
     };
@@ -575,7 +576,7 @@ fn save_class(refusal: &UiRefused, asked: Asked) -> Option<Retry> {
     match (refusal, asked) {
         (UiRefused::Busy(_) | UiRefused::StaleUnpreviewable(_), _)
         | (UiRefused::Preview(PreviewRefused::Recovering), Asked::Save) => Some(Retry::Now),
-        (UiRefused::NoAuditLog | UiRefused::WriterRefused, _)
+        (UiRefused::NoAuditLog | UiRefused::WriterRefused | UiRefused::EntryPending { .. }, _)
         | (
             UiRefused::Preview(PreviewRefused::Untrusted(_) | PreviewRefused::Unread(_)),
             Asked::Save,
@@ -657,6 +658,7 @@ pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
         // The writer refused before the target changed: the failed write's
         // body, unchanged, at the refusal's 409.
         UiRefused::WriterRefused => error(StatusCode::CONFLICT, "failed", FAILED),
+        UiRefused::EntryPending { class } => super::errors::entry_pending(class).into_response(),
         UiRefused::Unprovable(patch) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({"error": "not_in_place", "patch": patch_steps(patch)})),

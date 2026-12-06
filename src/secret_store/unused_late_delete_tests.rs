@@ -665,6 +665,10 @@ fn l15a_sync_holding_keeps_the_lock_until_the_delete_returns() {
 #[path = "unused_held_tests.rs"]
 mod held_tests;
 
+// The config writer's pending-delete check, and the delete's failure split.
+#[path = "unused_writer_tests.rs"]
+mod writer_tests;
+
 /// Set in a child this file starts: which child row to run.
 #[cfg(unix)]
 const CHILD: &str = "MCP_GW_TEST_LATE_DELETE_CHILD";

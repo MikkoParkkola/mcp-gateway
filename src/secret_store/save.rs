@@ -390,12 +390,44 @@ pub(crate) fn unused_entries_until(
     referenced: &BTreeSet<String>,
     deadline: Instant,
 ) -> Result<Vec<UnusedEntry>, StoreError> {
+    unused_and_pending_until(vault, stores, referenced, deadline).map(|(unused, _)| unused)
+}
+
+/// An entry whose delete may still be running: the probe kept its mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingEntry {
+    pub(crate) name: String,
+    pub(crate) store: StoreKind,
+    /// When the delete's intent line was written.
+    pub(crate) since_ms: u64,
+    /// The fixed word for the error that kept the mark, when one did.
+    pub(crate) class: Option<&'static str>,
+}
+
+/// [`unused_entries_until`], plus every entry the probe left pending. A
+/// pending entry is neither surely there nor surely gone, so its store is not
+/// asked: it is listed as pending, never as unused.
+pub(crate) fn unused_and_pending_until(
+    vault: &Vault,
+    stores: &[&dyn SecretStore],
+    referenced: &BTreeSet<String>,
+    deadline: Instant,
+) -> Result<(Vec<UnusedEntry>, Vec<PendingEntry>), StoreError> {
     // A save holding the lock may have created entries it has not committed.
     let _lock = take_lock(&vault.lock_path, deadline)?;
     // A delete's mark is settled first where no call can still be running, so
     // an entry whose late delete landed is not listed again.
-    for (name, store, probed) in super::inflight::probe_all(&vault.index, stores) {
-        tracing::debug!(entry = %name, store = store.as_str(), ?probed, "a pending delete was probed");
+    let mut pending = Vec::new();
+    for (mark, store, probed) in super::inflight::probe_all(&vault.index, stores) {
+        tracing::debug!(entry = %mark.name, store = store.as_str(), ?probed, "a pending delete was probed");
+        if let super::inflight::Probed::Kept { class } = probed {
+            pending.push(PendingEntry {
+                name: mark.name,
+                store,
+                since_ms: mark.at_ms,
+                class: class.map(|class| class.word),
+            });
+        }
     }
     let mut unused = Vec::new();
     for live in vault.index.live()? {
@@ -406,6 +438,12 @@ pub(crate) fn unused_entries_until(
         let Some(store) = stores.iter().find(|s| s.kind().as_str() == live.store) else {
             continue;
         };
+        if pending
+            .iter()
+            .any(|mark| mark.name == live.name && mark.store == store.kind())
+        {
+            continue;
+        }
         if store.exists(&live.name)? {
             unused.push(UnusedEntry {
                 name: live.name,
@@ -414,5 +452,5 @@ pub(crate) fn unused_entries_until(
             });
         }
     }
-    Ok(unused)
+    Ok((unused, pending))
 }

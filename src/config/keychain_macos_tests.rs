@@ -189,3 +189,58 @@ fn a_probe_that_times_out_is_unavailable() {
     );
     assert!(matches!(store.probe(), Err(StoreError::Unavailable(_))));
 }
+
+/// One try of `lock`, no wait.
+fn try_lock(
+    lock: &std::path::Path,
+) -> Result<crate::secret_store::InFlight, crate::config_persistence::lock::NotLocked> {
+    crate::config_persistence::lock::lock_file_blocking(lock, "the in-flight lock", Instant::now())
+}
+
+/// Whether a try of `lock` from another thread finds it held.
+fn held_elsewhere(lock: &std::path::Path) -> bool {
+    let lock = lock.to_path_buf();
+    std::thread::spawn(move || {
+        matches!(
+            try_lock(&lock),
+            Err(crate::config_persistence::lock::NotLocked::Busy)
+        )
+    })
+    .join()
+    .expect("lock try")
+}
+
+/// The store's own `delete_holding` (the macro every macOS delete goes
+/// through) keeps the name's in-flight lock with a parked native call after
+/// the caller gave up at its bound, and frees it only once that call ends.
+#[test]
+fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
+    const ROW: &str = "macos delete_holding_keeps_the_lock_after_the_caller_times_out (guard)";
+    use crate::secret_store::{SecretStore, StoreError};
+    /// The call parks this long before it starts: far past the caller's bound.
+    const PARKED: Duration = Duration::from_millis(1_500);
+    /// The caller's wait: far shorter than the parked call.
+    // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
+    const WAIT: Duration = Duration::from_millis(50);
+    let (dir, keychain) = temporary_keychain(&[("gw-parked", b"x")]);
+    let lock = dir.path().join("parked.lock");
+    let held = try_lock(&lock).expect("take the lock");
+    let store = backend(&keychain, WAIT, PARKED);
+    let started = Instant::now();
+    let got = store.delete_holding("gw-parked", held);
+    assert_eq!(got, Err(StoreError::TimedOut), "{ROW}");
+    assert!(
+        started.elapsed() < PARKED,
+        "{ROW}: the caller waited for the call"
+    );
+    assert!(held_elsewhere(&lock), "{ROW}: the lock went with the caller");
+    let freed = Instant::now() + Duration::from_secs(10);
+    while held_elsewhere(&lock) {
+        assert!(Instant::now() < freed, "{ROW}: the lock outlived the call");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        started.elapsed() >= PARKED,
+        "{ROW}: freed before the call ended"
+    );
+}

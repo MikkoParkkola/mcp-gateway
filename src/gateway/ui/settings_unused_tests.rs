@@ -403,6 +403,14 @@ fn refusal_statuses() {
             DeleteRefused::Failed("store-canary".into()),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
+        (
+            DeleteRefused::NotAttempted("nothing sent".into()),
+            StatusCode::CONFLICT,
+        ),
+        (
+            DeleteRefused::Unconfirmed("store-canary".into()),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
     ] {
         assert_eq!(refusal_status(&refused), status, "{ROW}: {refused:?}");
     }
@@ -563,3 +571,7 @@ async fn delete_without_reload_answers_409() {
     );
     assert_eq!(route.text(), before, "{ROW}: gateway.yaml unchanged");
 }
+
+// An entry whose delete may still be running: the writer refuses it, the listing shows it.
+#[path = "settings_unused_pending_tests.rs"]
+mod pending_tests;

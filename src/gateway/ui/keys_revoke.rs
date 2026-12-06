@@ -338,6 +338,9 @@ fn refused_answer(name: &str, error: ReplaceError) -> Response {
         ReplaceError::AuditRefused(_) => (StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable"),
         ReplaceError::NoConfigFile => (StatusCode::CONFLICT, "no_config_file"),
         ReplaceError::ConfigRefused(_) => return super::errors::config_refusal().into_response(),
+        ReplaceError::EntryPending { class } => {
+            return super::errors::entry_pending(class).into_response();
+        }
         ReplaceError::Refused(error) => {
             return (
                 StatusCode::CONFLICT,

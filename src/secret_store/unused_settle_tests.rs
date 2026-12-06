@@ -64,7 +64,7 @@ fn l18b_a_failed_settle_keeps_the_mark() {
     let outcomes = probe_rig(&rig);
     assert!(rig.store.saw("settle "), "{ROW}: settle was not asked");
     assert!(
-        matches!(outcomes.as_slice(), [Probed::Kept { class: Some(why) }] if why.contains("injected settle failure")),
+        matches!(outcomes.as_slice(), [Probed::Kept { class: Some(why) }] if why.text.contains("injected settle failure") && why.word == "failed"),
         "{ROW}: {outcomes:?}"
     );
     assert_eq!(

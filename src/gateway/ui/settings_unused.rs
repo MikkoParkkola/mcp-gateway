@@ -56,8 +56,11 @@ pub(super) fn refusal_status(refused: &DeleteRefused) -> StatusCode {
         | DeleteRefused::Named
         | DeleteRefused::Pending
         | DeleteRefused::Busy
+        | DeleteRefused::NotAttempted(_)
         | DeleteRefused::KeychainUnavailable => StatusCode::CONFLICT,
-        DeleteRefused::TimedOut | DeleteRefused::Failed(_) => StatusCode::SERVICE_UNAVAILABLE,
+        DeleteRefused::TimedOut | DeleteRefused::Failed(_) | DeleteRefused::Unconfirmed(_) => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
     }
 }
 
@@ -325,5 +328,7 @@ fn refusal_parts(refused: &DeleteRefused) -> (&'static str, &str) {
         DeleteRefused::KeychainUnavailable => ("keychain_delete_unavailable", KEYCHAIN_GUARDED),
         DeleteRefused::TimedOut => ("timed_out", "the secret store did not answer in time"),
         DeleteRefused::Failed(text) => ("failed", text),
+        DeleteRefused::NotAttempted(text) => ("not_attempted", text),
+        DeleteRefused::Unconfirmed(text) => ("failed", text),
     }
 }

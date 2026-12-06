@@ -1,0 +1,179 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The config writer's check: a candidate naming an entry whose delete is
+//! still pending is refused after the probe, under the vault lock, which is
+//! taken only when a mark is named. And the delete's failure split at the
+//! store call.
+
+use super::super::delete_tests::{LockHold, fault_rig, hold_vault};
+use super::super::tests::soon;
+use super::super::{DeleteRefused, NamesPending, pending_named};
+use super::{block_lock, index_text, lock_of, mark_of, marked_rig, pending};
+use crate::secret_store::index::sync_seam;
+use crate::secret_store::{SecretStore, StoreError, Vault, fresh_name};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+/// A config that names `name` by reference.
+fn naming(name: &str) -> Vec<u8> {
+    format!("auth:\n  bearer_token: \"keychain:{name}\"\n").into_bytes()
+}
+
+/// A config that names no entry.
+const QUIET: &[u8] = b"auth:\n  enabled: false\n";
+
+/// The check as the writer runs it, over `rig`'s vault and store.
+fn check(vault: &Vault, store: &dyn SecretStore, candidate: &[u8]) -> Result<(), NamesPending> {
+    pending_named(|| Ok(vault.clone()), &[store], candidate, soon())
+}
+
+#[test]
+fn w1_writer_probes_before_refusing() {
+    const ROW: &str = "W1 writer_probes_before_refusing";
+    let (rig, _) = marked_rig();
+    rig.store.set_exists(StoreError::TimedOut);
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("timed_out")
+        }),
+        "{ROW}"
+    );
+    assert!(
+        rig.store.saw("exists "),
+        "{ROW}: the probe did not ask the store: {:?}",
+        rig.store.calls()
+    );
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
+}
+
+#[test]
+fn w2_writer_stays_refused_while_the_call_holds_its_lock() {
+    const ROW: &str = "W2 writer_stays_refused_while_the_call_holds_its_lock";
+    let (rig, _) = marked_rig();
+    let hold: LockHold = hold_vault(lock_of(rig.dir.path(), &rig.name));
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    hold.release();
+    assert_eq!(got, Err(NamesPending { class: None }), "{ROW}");
+    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
+}
+
+#[test]
+fn w3_writer_accepts_once_the_probe_ends_the_mark() {
+    const ROW: &str = "W3 writer_accepts_once_the_probe_ends_the_mark";
+    let (rig, _) = marked_rig();
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    assert_eq!(got, Ok(()), "{ROW}");
+    assert!(pending(rig.dir.path()).is_empty(), "{ROW}: still marked");
+    assert!(
+        index_text(rig.dir.path()).contains(r#""op":"delete_ended""#),
+        "{ROW}: the probe wrote no end line"
+    );
+}
+
+#[test]
+fn w4_a_non_busy_lock_error_keeps_the_writer_refused() {
+    const ROW: &str = "W4 a_non_busy_lock_error_keeps_the_writer_refused";
+    let (rig, _) = marked_rig();
+    block_lock(rig.dir.path(), &rig.name);
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    assert_eq!(got, Err(NamesPending { class: Some("lock") }), "{ROW}");
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
+}
+
+#[test]
+fn w5_an_unnamed_mark_takes_no_vault_lock() {
+    const ROW: &str = "W5 an_unnamed_mark_takes_no_vault_lock";
+    let (rig, _) = marked_rig();
+    let opened = Cell::new(false);
+    let got = pending_named(
+        || {
+            opened.set(true);
+            Ok(rig.vault.clone())
+        },
+        &[&rig.store],
+        QUIET,
+        soon(),
+    );
+    assert_eq!(got, Ok(()), "{ROW}");
+    assert!(!opened.get(), "{ROW}: the vault was opened");
+    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: probed");
+}
+
+#[test]
+fn w6_a_vault_held_past_the_deadline_keeps_the_writer_refused() {
+    const ROW: &str = "W6 a_vault_held_past_the_deadline_keeps_the_writer_refused";
+    let (rig, _) = marked_rig();
+    let hold = hold_vault(rig.dir.path().join("vault.lock"));
+    let got = pending_named(
+        || Ok(rig.vault.clone()),
+        &[&rig.store],
+        &naming(&rig.name),
+        Instant::now() + Duration::from_millis(50),
+    );
+    hold.release();
+    assert_eq!(got, Err(NamesPending { class: Some("lock") }), "{ROW}");
+    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+}
+
+#[test]
+fn w7_the_naming_rule_is_the_unused_checks() {
+    const ROW: &str = "W7 the_naming_rule_is_the_unused_checks";
+    let (rig, _) = marked_rig();
+    let hold = hold_vault(lock_of(rig.dir.path(), &rig.name));
+    let suffix = rig.name.rsplit('.').next().expect("suffix").to_owned();
+    let escaped: String = suffix.bytes().map(|b| format!("\\x{b:02x}")).collect();
+    for (form, candidate) in [
+        ("raw", format!("k: {suffix}\n")),
+        ("upper", format!("k: {}\n", suffix.to_ascii_uppercase())),
+        ("escaped", format!("k: \"{escaped}\"\n")),
+        ("key", format!("\"{escaped}\": v\n")),
+    ] {
+        let got = check(&rig.vault, &rig.store, candidate.as_bytes());
+        assert_eq!(got, Err(NamesPending { class: None }), "{ROW} {form}");
+    }
+    let other = fresh_name("other", 1, 0xfeed);
+    let got = check(&rig.vault, &rig.store, &naming(&other));
+    hold.release();
+    assert_eq!(got, Ok(()), "{ROW}: another name");
+}
+
+#[test]
+fn w8_no_mark_at_all_accepts() {
+    const ROW: &str = "W8 no_mark_at_all_accepts (control)";
+    let rig = fault_rig();
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    assert_eq!(got, Ok(()), "{ROW}");
+    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+}
+
+#[test]
+fn d1_a_failure_before_the_store_call_is_not_attempted() {
+    const ROW: &str = "D1 a_failure_before_the_store_call_is_not_attempted";
+    let rig = fault_rig();
+    sync_seam::FAIL.with(|fail| fail.set(true));
+    let got = rig.delete();
+    sync_seam::FAIL.with(|fail| fail.set(false));
+    assert!(
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
+        "{ROW}: {got:?}"
+    );
+    assert!(!rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
+}
+
+#[test]
+fn d2_a_failure_after_the_store_call_is_unconfirmed() {
+    const ROW: &str = "D2 a_failure_after_the_store_call_is_unconfirmed";
+    let rig = fault_rig();
+    rig.store
+        .set_delete(StoreError::Failed("injected".to_owned()));
+    let got = rig.delete();
+    assert!(
+        matches!(got, Err(DeleteRefused::Unconfirmed(_))),
+        "{ROW}: {got:?}"
+    );
+    assert!(rig.store.saw("delete "), "{ROW}: {:?}", rig.store.calls());
+}

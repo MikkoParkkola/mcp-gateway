@@ -63,6 +63,10 @@ pub(crate) enum DeleteRefused {
     KeychainUnavailable,
     TimedOut,
     Failed(String),
+    /// Nothing was sent to the store: a lock, the index or a read refused first.
+    NotAttempted(String),
+    /// The store was asked to delete, and how that ended is not confirmed.
+    Unconfirmed(String),
 }
 /// What a delete did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,7 +361,7 @@ pub(crate) fn delete_unused(
     if marked {
         match resolve(index, store, name) {
             Probed::Kept { class } => {
-                let why = class.unwrap_or_default();
+                let why = class.map(|class| class.text).unwrap_or_default();
                 return Err(DeleteRefused::Failed(format!(
                     "an earlier delete of this entry could not be settled: {why}"
                 )));
@@ -475,10 +479,30 @@ fn delete_settled(
     index.append_removed_in(name, kind).map_err(unrecorded)?;
     Ok(Deleted::Removed)
 }
-/// What [`listing`] found: unused entries, and each store that could not be read.
+/// Why a config write is refused: a candidate that names an entry whose
+/// delete is still pending, with the probe's error word when one kept it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamesPending {
+    pub(crate) class: Option<&'static str>,
+}
+
+/// Refuses `candidate`, a config about to be written, when it names an entry
+/// whose delete is still pending (red stage: accepts everything).
+pub(crate) fn pending_named(
+    open_vault: impl FnOnce() -> Result<Vault, StoreError>,
+    stores: &[&dyn SecretStore],
+    candidate: &[u8],
+    deadline: Instant,
+) -> Result<(), NamesPending> {
+    let _ = (open_vault, stores, candidate, deadline);
+    Ok(())
+}
+/// What [`listing`] found: unused entries, entries whose delete is still
+/// pending, and each store that could not be read.
 #[derive(Debug, Default)]
 pub(crate) struct Listing {
     pub(crate) entries: Vec<UnusedEntry>,
+    pub(crate) pending: Vec<super::PendingEntry>,
     pub(crate) errors: Vec<(StoreKind, String)>,
 }
 /// Unused entries per store, each filtered by one read of every naming source. A
@@ -512,9 +536,9 @@ pub(crate) fn listing_within(
     };
     let deadline = Instant::now() + wait;
     for store in stores {
-        match super::unused_entries_until(vault, &[*store], &BTreeSet::new(), deadline) {
+        match super::unused_and_pending_until(vault, &[*store], &BTreeSet::new(), deadline) {
             Err(error) => listed.errors.push((store.kind(), error.reason())),
-            Ok(entries) => {
+            Ok((entries, pending)) => {
                 for entry in entries {
                     match built.naming(&entry.name) {
                         Ok(Naming::NotNamed { .. }) => listed.entries.push(entry),
@@ -522,6 +546,7 @@ pub(crate) fn listing_within(
                         Err(reason) => listed.errors.push((store.kind(), reason)),
                     }
                 }
+                listed.pending.extend(pending);
             }
         }
     }

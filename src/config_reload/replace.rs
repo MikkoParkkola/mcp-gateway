@@ -191,6 +191,7 @@ pub(crate) fn settle_for(result: &Result<ReplaceOutcome, ReplaceError>) -> Settl
         | ReplaceError::Secrets(_)
         | ReplaceError::NoConfigFile
         | ReplaceError::ConfigRefused(_)
+        | ReplaceError::EntryPending { .. }
         // The rollback came back: a failed one is `RollbackFailed`.
         | ReplaceError::Unsupported(_)
         | ReplaceError::Write(_)

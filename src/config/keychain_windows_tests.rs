@@ -182,3 +182,46 @@ fn the_store_delete_succeeds_once_the_entry_is_gone() {
         .delete("call-site")
         .expect("an entry already absent");
 }
+
+/// Whether a try of `lock` from another thread finds it held.
+fn held_elsewhere(lock: &std::path::Path) -> bool {
+    let lock = lock.to_path_buf();
+    std::thread::spawn(move || {
+        matches!(
+            crate::config_persistence::lock::lock_file_blocking(&lock, "the in-flight lock", Instant::now()),
+            Err(crate::config_persistence::lock::NotLocked::Busy)
+        )
+    })
+    .join()
+    .expect("lock try")
+}
+
+/// The store's own `delete_holding` (the macro every Windows delete goes
+/// through) keeps the name's in-flight lock with a parked native call after
+/// the caller gave up at its bound, and frees it only once that call ends.
+#[test]
+fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
+    const ROW: &str = "windows delete_holding_keeps_the_lock_after_the_caller_times_out (guard)";
+    use crate::secret_store::{SecretStore, StoreError};
+    /// The call parks this long before it starts: far past the caller's bound.
+    const PARKED: Duration = Duration::from_millis(1_500);
+    /// The caller's wait: far shorter than the parked call.
+    // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
+    const WAIT: Duration = Duration::from_millis(50);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lock = dir.path().join("parked.lock");
+    let held = crate::config_persistence::lock::lock_file_blocking(&lock, "the in-flight lock", Instant::now())
+        .expect("take the lock");
+    let store = WindowsKeychain::with_timing(WAIT, PARKED);
+    let started = Instant::now();
+    let got = store.delete_holding(&fresh("parked"), held);
+    assert_eq!(got, Err(StoreError::TimedOut), "{ROW}");
+    assert!(started.elapsed() < PARKED, "{ROW}: the caller waited for the call");
+    assert!(held_elsewhere(&lock), "{ROW}: the lock went with the caller");
+    let freed = Instant::now() + Duration::from_secs(10);
+    while held_elsewhere(&lock) {
+        assert!(Instant::now() < freed, "{ROW}: the lock outlived the call");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(started.elapsed() >= PARKED, "{ROW}: freed before the call ended");
+}

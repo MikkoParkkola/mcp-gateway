@@ -7,9 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::index::Index;
+use super::index::{Index, Pending};
 use super::unused::suffix_of;
-use super::{InFlight, SecretStore, StoreKind};
+use super::{InFlight, SecretStore, StoreError, StoreKind};
 use crate::config_persistence::lock::{NotLocked, lock_file_blocking};
 
 /// The directory of in-flight locks, beside the index.
@@ -26,7 +26,35 @@ pub(crate) enum Probed {
     /// Still pending: a call may be running, nothing could be read, or the
     /// entry is gone but its absence could not be made durable. `class` is the
     /// error that kept it, when there was one.
-    Kept { class: Option<String> },
+    Kept { class: Option<Class> },
+}
+
+/// The error that kept a mark: a fixed word a response may carry, and the
+/// store's own text, which stays in logs and in the delete's own refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Class {
+    pub(crate) word: &'static str,
+    pub(crate) text: String,
+}
+
+impl Class {
+    fn of_store(error: &StoreError) -> Self {
+        let word = match error {
+            StoreError::TimedOut => "timed_out",
+            StoreError::Unavailable(_) => "unavailable",
+            StoreError::Busy => "lock",
+            _ => "failed",
+        };
+        Self {
+            word,
+            text: error.reason(),
+        }
+    }
+
+    /// A lock that could not be taken at all (not `Busy`).
+    pub(super) fn lock(text: String) -> Self {
+        Self { word: "lock", text }
+    }
 }
 
 /// Why a name's in-flight lock was not taken.
@@ -156,7 +184,7 @@ pub(super) fn resolve(index: &Index, store: &dyn SecretStore, name: &str) -> Pro
         Err(error) => Err(error),
     };
     written.unwrap_or_else(|error| Probed::Kept {
-        class: Some(error.reason()),
+        class: Some(Class::of_store(&error)),
     })
 }
 
@@ -165,7 +193,7 @@ pub(super) fn resolve(index: &Index, store: &dyn SecretStore, name: &str) -> Pro
 pub(super) fn probe_all(
     index: &Index,
     stores: &[&dyn SecretStore],
-) -> Vec<(String, StoreKind, Probed)> {
+) -> Vec<(Pending, StoreKind, Probed)> {
     // An unreadable index fails the listing that reads it next.
     let Ok(marks) = index.pending() else {
         return Vec::new();
@@ -178,9 +206,11 @@ pub(super) fn probe_all(
         let outcome = match take(index, &mark.name) {
             Ok(_held) => resolve(index, *store, &mark.name),
             Err(NotTaken::Busy) => Probed::Kept { class: None },
-            Err(NotTaken::Failed(why)) => Probed::Kept { class: Some(why) },
+            Err(NotTaken::Failed(why)) => Probed::Kept {
+                class: Some(Class::lock(why)),
+            },
         };
-        probed.push((mark.name, store.kind(), outcome));
+        probed.push((mark, store.kind(), outcome));
     }
     probed
 }
