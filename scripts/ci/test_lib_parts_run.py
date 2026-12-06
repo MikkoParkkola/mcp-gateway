@@ -309,6 +309,17 @@ class Clippy(unittest.TestCase):
                 self.assert_sequence(calls, clippy_expected(3, [], []), work)
                 self.assertNotIn("max_rss_kb", done.stderr)
 
+    def test_c9_count_prints_the_crates_n_and_refuses_what_every_mode_refuses(self):
+        # The clock self-test counts its builds with this; it must agree with the phases the clippy mode runs.
+        for n, rc, out in ((3, 0, "3\n"), (None, 1, ""), (0, 1, "")):
+            with self.subTest(n=n):
+                tmp = TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                work = crate(Path(tmp.name) / "crate", n)
+                done = subprocess.run(["bash", str(HELPER), "count"], cwd=work, capture_output=True,
+                                      text=True)
+                self.assertEqual((done.returncode, done.stdout), (rc, out), done.stderr)
+
 
 PACKAGED = ROOT / "scripts" / "ci" / "packaged-tests.sh"
 SKIPS = ["--skip", "a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result", "--skip", "mik_7479_full_burst"]

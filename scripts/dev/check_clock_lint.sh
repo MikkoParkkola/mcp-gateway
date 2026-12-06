@@ -207,10 +207,9 @@ printf '\nmod clock_lint_plants;\n' >> "$scratch/src/lib.rs"
 # They are rustc arguments, not RUSTFLAGS, so CI's compiled dependencies stay
 # valid.
 out="$scratch/clippy.json"
-# One build per helper phase: parts 1..N, the other targets at part 0, the production code unset. N is the build
-# script's, the same line the helper reads.
-n="$(sed -nE 's/.*const[[:space:]]+N[[:space:]]*:[[:space:]]*u32[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*;.*/\1/p' \
-  "$scratch/scripts/dev/test-parts-build.rs")"
+# One build per helper phase: parts 1..N, the other targets at part 0, the production code unset. N is the scratch
+# tree's, counted by its own helper as the lint's phases are.
+n="$(cd "$scratch" && ./scripts/ci/lib-parts.sh count)"
 builds=$((n + 2))
 rc=0
 (
@@ -220,5 +219,7 @@ rc=0
     ./scripts/ci/lib-parts.sh clippy --all-features --message-format=json -- \
     -D warnings -W clippy::disallowed_methods --cap-lints warn
 ) > "$out" 2> "$scratch/clippy.stderr" || rc=$?
+# The helper's per-phase peak lines (printed where GNU time exists) would go with the scratch tree: log them.
+grep '^lib-parts: clippy phase ' "$scratch/clippy.stderr" >&2 || true
 
 python3 -I "$checker" "$out" "$scratch/$plant" "$plant" "$rc" "$scratch/clippy.stderr" "$builds"

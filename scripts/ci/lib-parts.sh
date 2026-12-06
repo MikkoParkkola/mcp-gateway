@@ -28,7 +28,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...] | clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...]" >&2
+  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...] | clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...] | count" >&2
   exit 2
 }
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -50,6 +50,11 @@ part_count() {
 }
 
 mode="${1:-}"
+# lib-parts.sh count: print N for the crate in the current directory, read and checked as every mode reads it.
+if [ "$mode" = count ] && [ $# -eq 1 ]; then
+  part_count ./scripts/dev/test-parts-build.rs
+  exit
+fi
 if [ "$mode" = run ] && [ -z "${MCP_GATEWAY_TEST_HOME_DIR:-}" ]; then
   # Tests that resolve the gateway home in-process refuse to run without a private one: run the whole suite once
   # more inside a home of its own (the shards' implementation, removed afterwards). A home the caller set is kept.
