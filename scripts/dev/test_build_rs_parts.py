@@ -70,6 +70,9 @@ def problems(source: str, workdir: Path) -> list[str]:
     n = int(re.search(r"\bconst\s+N\s*:\s*u32\s*=\s*([0-9]+)\s*;", source).group(1))
     src, exe = workdir / "build.rs", workdir / "build-script"
     src.write_text(source, encoding="utf-8")
+    # The build script pulls in its sibling module by `#[path]`, so it is copied next to the build script.
+    official = ROOT / "scripts/dev/official-build.rs"
+    (workdir / official.name).write_text(official.read_text(encoding="utf-8"), encoding="utf-8")
     built = subprocess.run(["rustc", "--edition", "2024", "-O", str(src), "-o", str(exe)], capture_output=True, text=True)
     if built.returncode != 0:
         return [f"build.rs does not compile: {built.stderr.strip()[:400]}"]
