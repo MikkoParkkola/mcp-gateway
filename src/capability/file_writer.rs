@@ -653,9 +653,11 @@ async fn commit_with(
     // than the writer's own snapshot of the file it replaces. Windows always
     // saves `Private` here. On Unix a file read as private is written
     // private, so a file swapped or removed before the rename never falls
-    // back to the umask. A regular file's owner is kept or the save is
-    // refused (`foreign-owner`, `target-changed`; see `write_atomic`), and
-    // `unwritable` shows the refusal's message to the user.
+    // back to the umask. On Unix a regular file's owner is kept or the save
+    // is refused (`foreign-owner`, `target-changed`); on Windows `Private`
+    // takes the gateway's default owner for new files. `Private` on Unix is
+    // mode bits only, and macOS does not strip an inherited ACL. See
+    // `write_atomic`; `unwritable` shows the refusal's message to the user.
     let mode = if cfg!(windows) || private {
         FileMode::Private
     } else {
