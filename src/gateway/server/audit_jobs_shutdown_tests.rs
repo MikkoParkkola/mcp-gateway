@@ -48,8 +48,27 @@ fn invoke_in_flight(port: u16) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// How the runner behaves once the stop is triggered.
+#[derive(Clone, Copy)]
+enum Runner {
+    /// As fast as it happens to be.
+    AsIs,
+    /// Blocked past the drains' end right after the trigger, as a loaded
+    /// runner may be: every stage after the listener starts late.
+    Stalled,
+}
+
 #[tokio::test]
 async fn a_record_handed_off_at_the_listener_deadline_lands_before_shutdown_ends() {
+    handed_off_at_the_deadline(Runner::AsIs).await;
+}
+
+#[tokio::test]
+async fn a_stalled_runner_still_drains_the_late_hand_off_first() {
+    handed_off_at_the_deadline(Runner::Stalled).await;
+}
+
+async fn handed_off_at_the_deadline(runner: Runner) {
     let minute = Duration::from_secs(60);
     let dir = crate::test_dir_keep::kept_tempdir();
     let log = dir.path().join("audit.log");
@@ -83,6 +102,13 @@ async fn a_record_handed_off_at_the_listener_deadline_lands_before_shutdown_ends
     );
     let job_b = Arc::new(AtomicBool::new(false));
     trigger.send(()).expect("run still holds the trigger");
+    if let Runner::Stalled = runner {
+        // Let `run` take the trigger, so its budget starts; then block the one
+        // runtime thread while the listener grace (1.1 s) and the drains'
+        // end (1.25 s) pass with nothing running.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::thread::sleep(Duration::from_millis(1_500));
+    }
 
     let ended = loop {
         tokio::select! {
