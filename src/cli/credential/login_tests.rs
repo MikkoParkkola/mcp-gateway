@@ -234,6 +234,22 @@ fn a_failed_delete_keeps_the_intent() {
     }
 }
 
+/// A re-login whose delete of the previous key fails, after activation,
+/// returns the error and keeps the intent, so the next run deletes that key.
+#[test]
+fn a_failed_previous_delete_in_a_login_keeps_the_intent() {
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    let chain = Backend::Keychain { store: &vault, read: &vault };
+    let as_chain = |entry: &str| profile(entry, StoreKind::Keychain);
+    assert_eq!(login(root.path(), chain, NAME, &as_chain("e0"), &key("e0"), soon()), Ok(()));
+    vault.fail_deletes();
+    let got = login(root.path(), chain, NAME, &as_chain("e1"), &key("e1"), soon());
+    assert!(got.is_err(), "{got:?}");
+    assert_eq!(read_profile(root.path(), NAME), Ok(Some(as_chain("e1"))), "activated");
+    assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "the intent is kept");
+}
+
 /// A secret write that timed out may still land, so its intent is kept and
 /// its entry never deleted: recovery and every later login refuse, and the
 /// live profile and its key stay.
