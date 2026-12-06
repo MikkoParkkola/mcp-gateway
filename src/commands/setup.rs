@@ -479,7 +479,7 @@ async fn preview_existing(
 fn merge_refused(e: &str) -> ExitCode {
     super::fail(
         super::CliExit::LocalFailure,
-        &shown(&e).to_string(),
+        &shown(e).to_string(),
         "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
     )
 }
