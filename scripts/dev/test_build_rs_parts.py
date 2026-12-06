@@ -23,12 +23,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 VAR = "MCP_GATEWAY_TEST_PART"
+OFFICIAL = "MCP_GATEWAY_OFFICIAL_RELEASE"
 
 
 def expected(n: int, value: str | None) -> list[str]:
     head = [f"cargo::rerun-if-env-changed={VAR}"] + [f"cargo::rustc-check-cfg=cfg(tp{k})" for k in range(1, n + 1)]
     head.append("cargo::rustc-check-cfg=cfg(tp_partial)")
-    tail = ["cargo::rerun-if-changed=src/gateway/ui/shell"]
+    # official-build.rs's lines follow; the marker is stripped from the run's env, so the build is unofficial.
+    tail = ["cargo::rerun-if-changed=src/gateway/ui/shell", f"cargo::rerun-if-env-changed={OFFICIAL}",
+            "cargo::rustc-check-cfg=cfg(mcp_gateway_official)"]
     if value is None:
         return head + [f"cargo::rustc-cfg=tp{k}" for k in range(1, n + 1)] + tail
     k = int(value)
@@ -79,7 +82,7 @@ def problems(source: str, workdir: Path) -> list[str]:
     out = []
     valid = [None, *[str(k) for k in range(0, n + 1)]]
     for value in valid + [str(n + 1), "", "abc"]:
-        env = {k: v for k, v in os.environ.items() if k != VAR}
+        env = {k: v for k, v in os.environ.items() if k not in (VAR, OFFICIAL)}
         env.update(stage(workdir, True))
         if value is not None:
             env[VAR] = value
@@ -93,7 +96,7 @@ def problems(source: str, workdir: Path) -> list[str]:
         elif run.returncode == 0 or VAR not in run.stderr:
             out.append(f"{VAR}={value!r}: rc {run.returncode}; expected a panic naming {VAR}")
     # No asset folder (the Dockerfile's dependency-cache build): an empty list, not a failure.
-    env = {k: v for k, v in os.environ.items() if k != VAR}
+    env = {k: v for k, v in os.environ.items() if k not in (VAR, OFFICIAL)}
     env.update(stage(workdir, False))
     run = subprocess.run([str(exe)], env=env, capture_output=True, text=True)
     if run.returncode != 0 or written(env) != ("", b""):
