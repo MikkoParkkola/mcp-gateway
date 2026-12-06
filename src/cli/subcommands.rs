@@ -21,23 +21,31 @@ pub use trust::{
 #[derive(Subcommand, Debug)]
 pub enum CapCommand {
     /// Check that a capability YAML file is well-formed and complete
-    #[command(about = "Validate a capability definition file")]
+    #[command(
+        about = "Validate a capability definition file",
+        after_help = "Examples:\n  mcp-gateway cap validate ./weather.yaml\n"
+    )]
     Validate {
         /// Path to the capability YAML file to validate
         #[arg(required = true)]
         file: PathBuf,
-        /// Print one JSON document on stdout; warnings stay on stderr as well
+        /// Print one JSON document on stdout
+        ///
+        /// Warnings also stay on stderr.
         #[arg(long)]
         json: bool,
     },
 
-    /// Pin a capability YAML by computing and writing its SHA-256 hash.
+    /// Pin a capability YAML with its SHA-256 hash
     ///
     /// Rewrites the file in place, adding (or replacing) a top-level
     /// `sha256:` line. The loader will reject any future modification to
     /// the file that does not update the pin, defeating rug-pull attacks
     /// described in Invariant Labs' "Tool Poisoning Attacks" writeup.
-    #[command(about = "Pin a capability YAML with its SHA-256 hash")]
+    #[command(
+        about = "Pin a capability YAML with its SHA-256 hash",
+        after_help = "Examples:\n  mcp-gateway cap pin ./weather.yaml\n"
+    )]
     Pin {
         /// Path to the capability YAML file to pin
         #[arg(required = true)]
@@ -45,7 +53,10 @@ pub enum CapCommand {
     },
 
     /// Show all capability definitions found in a directory tree
-    #[command(about = "List capabilities in a directory")]
+    #[command(
+        about = "List capabilities in a directory",
+        after_help = "Examples:\n  mcp-gateway cap list\n"
+    )]
     List {
         /// Root directory to scan for capability YAML files
         #[arg(default_value = "capabilities")]
@@ -55,22 +66,27 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Generate capability YAML files from an `OpenAPI` 3.x or Swagger 2.0 spec
+    /// Convert an API spec into capability definitions
     ///
-    /// Reads the spec, creates one capability file per operation, and writes
+    /// Reads the `OpenAPI` 3.x or Swagger 2.0 spec, creates one capability file per operation, and writes
     /// them to the output directory. Supports both YAML and JSON input.
-    #[command(about = "Convert an OpenAPI spec into capability definitions")]
+    #[command(
+        about = "Convert an API spec into capability definitions",
+        after_help = "Examples:\n  mcp-gateway cap import ./openapi.yaml\n"
+    )]
     Import {
         /// Path to the `OpenAPI` specification file (YAML or JSON)
         #[arg(required = true)]
         spec: PathBuf,
 
-        /// Directory to write the generated capability files into
+        /// Directory to write the generated files into
+        ///
+        /// The generated capability files go here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
 
         /// String prepended to every generated capability name (e.g. "stripe")
-        #[arg(short, long)]
+        #[arg(long, short_alias = 'p')]
         prefix: Option<String>,
 
         /// Default bearer-token credential reference for all generated capabilities (e.g. `env:API_TOKEN`)
@@ -79,7 +95,10 @@ pub enum CapCommand {
     },
 
     /// Execute a capability once and print the result (useful for debugging)
-    #[command(about = "Test a capability by invoking it with sample arguments")]
+    #[command(
+        about = "Test a capability by invoking it with sample arguments",
+        after_help = "Examples:\n  mcp-gateway cap test ./weather.yaml --args '{\"city\": \"Oulu\"}'\n"
+    )]
     Test {
         /// Path to the capability YAML file to execute
         #[arg(required = true)]
@@ -88,12 +107,14 @@ pub enum CapCommand {
         /// JSON object of arguments to pass to the capability
         #[arg(short, long, default_value = "{}")]
         args: String,
-        /// Print one JSON document on stdout (capability, arguments, result); nothing before the call
+        /// Print one JSON document on stdout
+        ///
+        /// The document holds the capability, its arguments and the result; nothing is printed before the call.
         #[arg(long)]
         json: bool,
     },
 
-    /// Scan local configs and running processes for MCP servers
+    /// Auto-discover existing MCP servers on this machine
     ///
     /// Checks Claude Desktop, VS Code, Cursor, Windsurf, ~/.config/mcp/,
     /// running MCP processes, and `MCP_SERVER_*` environment variables.
@@ -103,9 +124,14 @@ pub enum CapCommand {
     /// report classifies ownership, transport exposure, trust status, data
     /// risk, recommended action, confidence, verification, and rollback. It
     /// never invokes discovered tools.
-    #[command(about = "Auto-discover existing MCP servers on this machine")]
+    #[command(
+        about = "Auto-discover existing MCP servers on this machine",
+        after_help = "Examples:\n  mcp-gateway cap discover\n"
+    )]
     Discover {
-        /// Output format: "table" (human-readable), "json", or "yaml"
+        /// Output format
+        ///
+        /// "table" (human-readable), "json", or "yaml".
         #[arg(short, long, default_value = "table")]
         format: String,
 
@@ -127,14 +153,19 @@ pub enum CapCommand {
         #[arg(long)]
         gateway_config: Option<PathBuf>,
 
-        /// Rewrite the whole file when the change cannot be made in place
-        /// (comments and layout are lost); without it such a write is refused
+        /// Overwrite what is already there; a full rewrite loses comments and layout
+        ///
+        /// Rewrites the whole file when the change cannot be made in place
+        /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
     },
 
     /// Download a capability from a GitHub repository into the local directory
-    #[command(about = "Install a capability from the community registry")]
+    #[command(
+        about = "Install a capability from the community registry",
+        after_help = "Examples:\n  mcp-gateway cap install stock_quote\n"
+    )]
     Install {
         /// Name of the capability to install (e.g. `stock_quote`)
         #[arg(required = true)]
@@ -152,13 +183,18 @@ pub enum CapCommand {
         #[arg(long, default_value = "main")]
         branch: String,
 
-        /// Local directory to save the downloaded capability into
+        /// Directory to write the generated files into
+        ///
+        /// The downloaded capability is saved here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
     },
 
     /// Find capabilities by name, description, or tag
-    #[command(about = "Search the capability registry")]
+    #[command(
+        about = "Search the capability registry",
+        after_help = "Examples:\n  mcp-gateway cap search weather\n"
+    )]
     Search {
         /// Text to match against capability names, descriptions, and tags
         #[arg(required = true)]
@@ -173,7 +209,10 @@ pub enum CapCommand {
     },
 
     /// Display every capability in the registry with its description and auth status
-    #[command(about = "List all capabilities in the registry")]
+    #[command(
+        about = "List all capabilities in the registry",
+        after_help = "Examples:\n  mcp-gateway cap registry-list\n"
+    )]
     RegistryList {
         /// Root directory containing capability definitions to index
         #[arg(short = 'C', long, default_value = "capabilities")]
@@ -183,23 +222,29 @@ pub enum CapCommand {
         json: bool,
     },
 
-    /// Probe a URL for an `OpenAPI` or GraphQL spec and generate capability files
+    /// Import API capabilities from a URL
     ///
-    /// Runs SSRF validation, discovers the spec via parallel probing, converts
-    /// it to capability YAML files, deduplicates against the output directory,
-    /// and writes the results.
+    /// Probes the URL for an `OpenAPI` or GraphQL spec, runs SSRF validation, discovers the spec via parallel
+    /// probing, converts it to capability YAML files, deduplicates against the output directory, and writes the
+    /// results.
     #[cfg(feature = "discovery")]
-    #[command(name = "import-url", about = "Import API capabilities from a URL")]
+    #[command(
+        name = "import-url",
+        about = "Import API capabilities from a URL",
+        after_help = "Examples:\n  mcp-gateway cap import-url https://api.example.com\n"
+    )]
     ImportUrl {
         /// URL to probe for an API specification
         #[arg(required = true)]
         url: String,
 
         /// String prepended to every generated capability name (e.g. "stripe")
-        #[arg(short, long)]
+        #[arg(long, short_alias = 'p')]
         prefix: Option<String>,
 
-        /// Directory to write the generated capability files into
+        /// Directory to write the generated files into
+        ///
+        /// The generated capability files go here.
         #[arg(short, long, default_value = "capabilities")]
         output: PathBuf,
 
@@ -211,7 +256,7 @@ pub enum CapCommand {
         #[arg(long, default_value_t = 50)]
         max_endpoints: usize,
 
-        /// Print what would be generated without writing any files
+        /// Show what would change without writing anything
         #[arg(long)]
         dry_run: bool,
 
@@ -225,7 +270,10 @@ pub enum CapCommand {
 #[derive(Subcommand, Debug)]
 pub enum ProtocolImportCommand {
     /// Preview disabled capability drafts from an API or MCP package source.
-    #[command(about = "Preview disabled import drafts without writing or enabling tools")]
+    #[command(
+        about = "Preview disabled import drafts without writing or enabling tools",
+        after_help = "Examples:\n  mcp-gateway import preview --kind openapi ./api.yaml\n"
+    )]
     Preview {
         /// Source format to import.
         #[arg(long, value_enum)]
@@ -249,7 +297,10 @@ pub enum ProtocolImportCommand {
     },
 
     /// Write reviewed import drafts to an inactive draft directory.
-    #[command(about = "Apply reversible import drafts to disk without enabling tools")]
+    #[command(
+        about = "Apply reversible import drafts to disk without enabling tools",
+        after_help = "Examples:\n  mcp-gateway import apply --kind openapi ./api.yaml\n"
+    )]
     Apply {
         /// Source format to import.
         #[arg(long, value_enum)]
@@ -259,7 +310,9 @@ pub enum ProtocolImportCommand {
         #[arg(required = true)]
         file: PathBuf,
 
-        /// Directory to write generated draft files into.
+        /// Directory to write the generated files into
+        ///
+        /// The generated draft files go here.
         #[arg(short, long, default_value = "capability-drafts")]
         output: PathBuf,
 
@@ -275,7 +328,9 @@ pub enum ProtocolImportCommand {
         #[arg(long, default_value = "imported_tool_baseline")]
         context_integrity_profile: String,
 
-        /// Overwrite existing draft files and manifest.
+        /// Overwrite what is already there
+        ///
+        /// Replaces existing draft files and the manifest.
         #[arg(long)]
         force: bool,
     },
@@ -285,7 +340,10 @@ pub enum ProtocolImportCommand {
 #[derive(Subcommand, Debug)]
 pub enum RankingCommand {
     /// Evaluate deterministic offline ranking fixtures.
-    #[command(about = "Evaluate adaptive ranking against a fixture corpus")]
+    #[command(
+        about = "Evaluate adaptive ranking against a fixture corpus",
+        after_help = "Examples:\n  mcp-gateway ranking eval ./fixtures.json\n"
+    )]
     Eval {
         /// JSON file containing a fixture array or an object with a cases array.
         #[arg(required = true)]
@@ -316,7 +374,10 @@ pub enum ProtocolImportKind {
 #[derive(Subcommand, Debug)]
 pub enum KubernetesCommand {
     /// Build a non-mutating reconcile plan from enterprise custom resources.
-    #[command(about = "Plan Kubernetes enterprise reconciliation without mutating the cluster")]
+    #[command(
+        about = "Plan Kubernetes enterprise reconciliation without mutating the cluster",
+        after_help = "Examples:\n  mcp-gateway kubernetes plan ./resources.yaml\n"
+    )]
     Plan {
         /// YAML file containing `Gateway`, `MCPServer`, `Policy`, `RuntimeProfile`, and `TrustCardReference` resources.
         #[arg(required = true)]
@@ -332,7 +393,10 @@ pub enum KubernetesCommand {
     },
 
     /// Run the deterministic controller-manager reconcile loop.
-    #[command(about = "Run Kubernetes enterprise controller-manager reconciliation")]
+    #[command(
+        about = "Run Kubernetes enterprise controller-manager reconciliation",
+        after_help = "Examples:\n  mcp-gateway kubernetes controller ./resources.yaml\n"
+    )]
     Controller {
         /// YAML file containing `Gateway`, `MCPServer`, `Policy`, `RuntimeProfile`, and `TrustCardReference` resources.
         #[arg(required = true)]
@@ -362,7 +426,8 @@ pub enum KubernetesCommand {
     /// Build a gated live-cluster apply command plan.
     #[command(
         name = "apply-plan",
-        about = "Plan Kubernetes enterprise cluster apply commands with explicit mutation gates"
+        about = "Plan Kubernetes enterprise cluster apply commands with explicit mutation gates",
+        after_help = "Examples:\n  mcp-gateway kubernetes apply-plan ./resources.yaml\n"
     )]
     ApplyPlan {
         /// YAML file containing `Gateway`, `MCPServer`, `Policy`, `RuntimeProfile`, and `TrustCardReference` resources.

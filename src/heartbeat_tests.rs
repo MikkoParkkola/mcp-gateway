@@ -13,10 +13,11 @@ use chrono::NaiveDate;
 use super::fixtures::*;
 use super::*;
 
-/// P1. The request is exactly a POST of the five fields, with a header set
-/// inside the allowlist. Control: the same check's first send exists.
+/// P1. The request is exactly a POST of the six fields (a fresh dir has its
+/// install date), with a header set inside the allowlist. Control: the same
+/// check's first send exists.
 #[tokio::test]
-async fn request_is_exactly_the_five_fields() {
+async fn request_is_exactly_the_six_fields() {
     let dir = tempfile::tempdir().expect("dir");
     let rx = Listener::start(Answer::NoContent).await;
     let out = heartbeat_once(&release(), dir.path(), &test_client(), &rx.url(), nov19).await;
@@ -72,8 +73,17 @@ async fn request_is_exactly_the_five_fields() {
     let keys: BTreeSet<&str> = body.keys().map(String::as_str).collect();
     assert_eq!(
         keys,
-        ["event", "install_id", "project", "runtime", "version"].into()
+        [
+            "event",
+            "install_date",
+            "install_id",
+            "project",
+            "runtime",
+            "version"
+        ]
+        .into()
     );
+    assert_eq!(body["install_date"], "2026-11-19");
     assert_eq!(body["project"], "mcp-gateway");
     assert_eq!(body["event"], "heartbeat");
     assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));

@@ -194,8 +194,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             registry,
             crate::cli::output::Render::from_json_flag(json),
         ),
-        Some(Command::Skills(SkillsCommand::Remove { name, registry })) => {
-            commands::run_skills_remove(&name, registry)
+        Some(Command::Skills(SkillsCommand::Remove {
+            name,
+            registry,
+            yes,
+        })) => {
+            commands::run_skills_remove(&name, registry, commands::confirm::Consent::from_flag(yes))
         }
         Some(Command::Setup(SetupCommand::Wizard {
             yes,
@@ -203,6 +207,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             configure_client,
             force,
         })) => {
+            // On a terminal the wizard's own server selection is the question; off one only --yes may go on.
+            if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return commands::confirm::refuse_off_terminal(
+                    "Which discovered servers should be imported?",
+                );
+            }
             let mode = commands::config_write::comment_loss(force);
             commands::run_setup_command(yes, &output, configure_client, mode).await
         }
@@ -270,19 +280,21 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force }) => {
+        Some(Command::Remove { name, force, yes }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
+                // --force already consents to the write, so it consents to the removal too.
                 commands::run_remove_command(
                     &name,
                     &config,
                     commands::config_write::comment_loss(force),
+                    commands::confirm::Consent::from_flag(yes || force),
                 )
             }
             #[cfg(not(feature = "webui"))]
             {
-                let _ = (name, config, force);
+                let _ = (name, config, force, yes);
                 without_webui("remove")
             }
         }
@@ -681,24 +693,18 @@ pub(crate) fn write_discovered_to_config(
     config_path: Option<&Path>,
     mode: crate::commands::config_write::CommentLoss,
 ) -> crate::Result<(std::path::PathBuf, usize, usize)> {
-    use crate::cli_support::{Outcome, adopt_literals, describe_skipped};
+    use crate::cli_support::{Outcome, describe_skipped, plan_adopt_literals};
 
     let path = config_path.map_or_else(
         || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
         std::path::Path::to_path_buf,
     );
 
-    let mut adoption = None;
-    let saved = commands::config_write::write(&path, mode, |config| {
-        adoption = Some(adopt_literals(&path, config, servers)?);
-        Ok(())
-    });
-    let Some(mut adoption) = adoption else {
-        return Err(crate::Error::Config(saved.err().unwrap_or_default()));
-    };
-    let outcomes = std::mem::take(&mut adoption.outcomes);
-    adoption.settle(&saved);
-    saved.map_err(crate::Error::Config)?;
+    // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
+    let outcomes =
+        commands::config_write::write(&path, mode, |config| plan_adopt_literals(config, servers))
+            .map_err(crate::Error::Config)?
+            .outcomes;
     for skipped in outcomes
         .iter()
         .filter(|o| matches!(o, Outcome::Skipped { .. }))

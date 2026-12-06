@@ -86,11 +86,13 @@ fn g2_the_scan_flags_a_none_generation_only() {
     assert!(!flagged("Other { generation: None }"));
 }
 
-/// The stdio dispatch and entry files: a message is judged under the
-/// generation its line was pinned to, so neither reads the live config.
-const STDIO_FILES: [&str; 2] = [
+/// The stdio dispatch and entry files, and the stdio signing refusals'
+/// recorder: a message is judged and recorded under the generation its line
+/// was pinned to, so none reads the live config.
+const STDIO_FILES: [&str; 3] = [
     "src/gateway/server/stdio_dispatch.rs",
     "src/gateway/server/stdio_single.rs",
+    "src/gateway/server/stdio_signing.rs",
 ];
 
 /// The stdio dispatch file, where every caller context and authorizer of a

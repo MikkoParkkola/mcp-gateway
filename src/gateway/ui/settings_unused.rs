@@ -17,10 +17,12 @@ use serde_json::{Value, json};
 
 use super::admin_audit::AuditDetail;
 use super::errors::{no_reload_read, no_reload_write, structured_error};
+use super::secret_slots::ui_vault;
+use crate::config::SecretStoreChoice;
 use crate::config_reload::{ConfigWriteError, RELOAD_LOCK_WAIT, ReloadContext};
 use crate::gateway::{router::AppState, ui::guard::Guard};
 use crate::secret_store::{
-    DeleteRefused, Deleted, FilesStore, Listing, NamingSources, SecretStore, Vault, delete_unused,
+    DeleteRefused, Deleted, FilesStore, Listing, NamingSources, SecretStore, delete_unused,
     is_generated_name, listing,
 };
 
@@ -134,7 +136,8 @@ pub(super) async fn list_unused(State(state): State<Arc<AppState>>, guard: Guard
 fn read_unused(ctx: &ReloadContext) -> Result<Listing, &'static str> {
     let sources = naming_sources(ctx, &ctx.config_path).map_err(|_| CONFIG_UNREAD)?;
     let dir = config_dir(&ctx.config_path);
-    let vault = Vault::for_config_dir(dir).map_err(|_| VAULT_FAILED)?;
+    let configured = ctx.live_config.get().secrets.store;
+    let vault = ui_vault(dir, configured, configured).map_err(|_| VAULT_FAILED)?;
     let files = FilesStore::new(dir);
     let keychain = crate::config::keychain::os_secret_store();
     let mut stores: Vec<&dyn SecretStore> = vec![&files];
@@ -228,6 +231,13 @@ pub(super) async fn delete_unused_entry(
         };
         os
     };
+    // The vault lock follows the store this delete targets, the one the request names.
+    let configured = ctx.live_config.get().secrets.store;
+    let target_store = if store == "files" {
+        SecretStoreChoice::Files
+    } else {
+        SecretStoreChoice::Keychain
+    };
     // The config load, the vault and the store calls all block: they run off the
     // async workers while this task keeps both locks held.
     let target = held.locked.target.clone();
@@ -235,7 +245,7 @@ pub(super) async fn delete_unused_entry(
     let entry = name.clone();
     let joined = tokio::task::spawn_blocking(move || {
         let sources = naming_sources(&worker, &target).map_err(DeleteRefused::Failed)?;
-        let vault = Vault::for_config_dir(config_dir(&worker.config_path))
+        let vault = ui_vault(config_dir(&worker.config_path), configured, target_store)
             .map_err(|_| DeleteRefused::Failed(VAULT_FAILED.to_owned()))?;
         delete_unused(
             &vault,

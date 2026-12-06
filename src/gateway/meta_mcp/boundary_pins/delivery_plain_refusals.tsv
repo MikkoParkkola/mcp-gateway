@@ -112,8 +112,8 @@ src/gateway/server/stdio_route_stage.rs	authorize_targets	Error::ToolNotFound (i
 src/gateway/server/stdio_startup.rs	install_stdio_startup_catalogue	Error::Config(..)	1	no-record	start-up: the gateway refuses to start, no call exists
 src/gateway/server/stdio_startup.rs	install_stdio_startup_catalogue	via key_error	1	no-record	start-up: the gateway refuses to start, no call exists
 src/gateway/server/stdio_startup.rs	key_error	Error::Config(..)	1	no-record	start-up: the gateway refuses to start, no call exists
-src/gateway/server/warmstart.rs	warm_start_until_cached	Error::BackendUnavailable(..)	1	no-record	start-up warm cache fill: no call delivery
-src/gateway/server/warmstart.rs	warm_start_until_cached	Error::BackendUnavailable(..)	2	no-record	start-up warm cache fill: no call delivery
+src/gateway/server/warmstart.rs	warm_until_cached	Error::BackendUnavailable(..)	1	no-record	start-up warm cache fill: no call delivery
+src/gateway/server/warmstart.rs	warm_until_cached	Error::BackendUnavailable(..)	2	no-record	start-up warm cache fill: no call delivery
 src/gateway/streaming_session.rs	subscribe_backend	Error::BackendNotFound(..)	1	no-record	an SSE stream subscription: no call delivery
 src/gateway/task_route.rs	get	via refuse (closure)	1	no-record	a task read (tasks/get): answered outside a call delivery
 src/gateway/ui/activity/counts.rs	checked	via refuse (closure)	1	no-record	the Activity counts query: a parameter it does not take, refused to its UI caller before anything is read; no call delivery exists

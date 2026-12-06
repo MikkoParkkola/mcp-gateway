@@ -273,7 +273,11 @@ async fn started(
     tokio::sync::broadcast::Sender<()>,
 ) {
     let path = dir.join("gateway.yaml");
-    crate::gateway::test_helpers::write_owner_only(&path, "backends: {}\n").expect("write");
+    crate::gateway::test_helpers::write_owner_only(
+        &path,
+        "secrets:\n  store: files\nbackends: {}\n",
+    )
+    .expect("write");
     let (mut state, store) = state().await;
     Arc::get_mut(&mut state).expect("unique").config_path = Some(path);
     let (stop, shutdown) = tokio::sync::broadcast::channel(1);
@@ -492,3 +496,7 @@ async fn d5_the_count_follows_a_client_config_change_after_the_cache_refreshes()
     assert_eq!(second["count"], 2, "{second}");
     assert_ne!(second["revision"], first["revision"], "{second}");
 }
+
+// The bounded process scan, read through the same router and Scripted files.
+#[path = "process_bound_tests.rs"]
+mod process_bound;

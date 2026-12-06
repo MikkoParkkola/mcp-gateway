@@ -45,7 +45,6 @@ src/config/keychain_linux_writer_tests.rs	2
 src/config/keychain_macos_tests.rs	2
 src/config/keychain_windows_tests.rs	2
 src/config/tests/error_budget.rs	3
-src/config_persistence_cli_recovery_tests.rs	1
 src/config_persistence_journal_v2_crash_tests.rs	1
 src/config_persistence_winacl_tests.rs	1
 src/config_reload/env_poll.rs	1
@@ -122,7 +121,7 @@ src/gateway/server/tests/stdio_telemetry_save.rs	1
 src/gateway/server/tests/task_shutdown_tail.rs	3
 src/gateway/server/tools_changed.rs	1
 src/gateway/server/tools_changed/stdio_tests.rs	1
-src/gateway/server/warmstart/login_tests.rs	4
+src/gateway/server/warmstart/login_tests.rs	3
 src/gateway/server/warmstart/tests.rs	1
 src/gateway/server/window_saver_lifetime_tests.rs	2
 src/gateway/server/window_saver_stall_tests.rs	4

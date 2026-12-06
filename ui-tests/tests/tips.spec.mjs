@@ -3,7 +3,7 @@
 //
 // The tooltip copy checks (C1, C2, C8, C9, S1): the real copy asset and screen
 // modules pass, and each planted fault fails. No browser needed.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test, expect } from './base.mjs';
 import { SHELL_DIR, readCopy, readScreens, readShell, scanScreens, shapeProblems, pairingProblems, rowFormProblems, orderProblems } from './copy-check.mjs';
 
@@ -23,19 +23,31 @@ test('C1 C2 the real screens and copy pair up by page and tab', () => {
   expect(pairingProblems(readCopy(), scan)).toEqual([]);
 });
 
-test('C9 Tools draws its Status note and keeps Run as pending-later under Actions', () => {
+test('C9 Tools draws its Status note, and Run as is no longer pending (it moved to v4.0.1)', () => {
   const scan = scanScreens(readScreens());
   expect(scan.tabs.tools).toEqual({ status: true, actions: true, settings: false });
   expect(scan.drawn.has('tools.status.load-11-tools-and-reach')).toBe(true);
   const copy = readCopy();
   expect(copy._pending.tools).toBeUndefined();
-  expect(copy._pending_later['tools.actions.run-as']).toBeTruthy();
+  expect(copy._pending_later['tools.actions.run-as']).toBeUndefined();
+  expect(copy['tools.actions.run-as']).toBeUndefined();
+  expect(copy._pending_rows).not.toContain('tools.actions.run-as');
+});
+
+test('C9b the Transport tip stays pending later, with its copy and its row', () => {
+  // The one id kept from the trim of tips whose features left 4.0: the server Settings tab (#5441)
+  // shipped the Transport field it explains, so the tip waits for the part that draws tips on a
+  // server's own page, in _pending_later only, as #5441 left it.
+  const id = 'servers.settings.transport';
+  const copy = readCopy();
+  expect(copy._pending_later[id]).toBe("Servers › Settings: tips on a server's own page");
+  expect(Object.values(copy._pending).some((ids) => ids.includes(id))).toBe(false);
+  expect(copy._pending_rows).toContain(id);
+  expect(copy[id]?.title).toBe('Transport');
 });
 
 test('S1 the tooltip module imports nothing from the shell', () => {
-  const name = readdirSync(SHELL_DIR).find((f) => /^tooltip\.[0-9a-f]{12}\.js$/.test(f));
-  expect(name, 'no tooltip module').toBeTruthy();
-  const src = readFileSync(SHELL_DIR + name, 'utf8');
+  const src = readFileSync(SHELL_DIR + 'tooltip.js', 'utf8');
   expect(src).not.toMatch(/\bimport\b[^;]*['"]\/ui\/assets\/shell/);
 });
 

@@ -56,6 +56,7 @@ pub(crate) fn arm(pid: Pid) {
     kills_at().remove(&raw);
     terms_at().remove(&raw);
     return_kills().remove(&raw);
+    waiting().remove(&raw);
     forget_injection(pid);
     // Read while the leader runs: macOS refuses getpgid once it is exiting.
     if rustix::process::getpgid(Some(pid)) == Ok(pid) {
@@ -193,6 +194,10 @@ pub(crate) enum Esrch {
     /// sweep's kill can land between the check and the group kill; then the
     /// group kill finds no member.
     AfterKillingLeader,
+    /// The group's members have all exited, so the kill finds no process:
+    /// nothing is sent, and the answer waits until the leader is seen a zombie,
+    /// as a backend that exits on SIGTERM leaves its group.
+    AfterExit,
     /// macOS's gap on any host: the leader gets SIGKILL and the group kill
     /// answers ESRCH at once, while the record reads the leader running for
     /// the next `steps` kills (one per reaper step); kills are judged on macOS
@@ -233,6 +238,16 @@ fn probe_errors()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Pids whose injected answer has begun waiting for the leader's exit.
+static WAITING: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn waiting() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<i32>> {
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Make every leader probe of `pid` fail with `errno`, until the pid is armed
 /// again or taken.
 pub(super) fn inject_probe_error(pid: Pid, errno: rustix::io::Errno) {
@@ -244,10 +259,17 @@ pub(super) fn probe_error(pid: Pid) -> Option<rustix::io::Errno> {
     probe_errors().get(&pid.as_raw_nonzero().get()).copied()
 }
 
+/// Whether the injected answer for `pid` has begun its wait for the leader's
+/// exit: a row releases a leader it holds only then, so the kill is provably
+/// sent while the leader runs.
+pub(crate) fn waiting_for_exit(pid: Pid) -> bool {
+    waiting().contains(&pid.as_raw_nonzero().get())
+}
+
 /// The injected answer: EPERM once for `Esrch::Perm`; otherwise ESRCH, after
-/// the leader is killed and seen a zombie
-/// for `Esrch::AfterKillingLeader` (bounded at 30 s; a setup failure panics by
-/// name rather than reading as a classified kill).
+/// the leader is killed and seen a zombie for `Esrch::AfterKillingLeader`, or
+/// only seen a zombie for `Esrch::AfterExit` (bounded at 30 s; a setup failure
+/// panics by name rather than reading as a classified kill).
 pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
     if mode == Esrch::Perm {
         // One-shot: the kill after this one is a real send.
@@ -265,15 +287,27 @@ pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
             Err(e) => panic!("the injected gap kills the leader: {e}"),
         }
     }
-    if let (Esrch::AfterKillingLeader, Some(pid)) = (mode, pid) {
+    // One wait for both modes: AfterKillingLeader kills the leader first,
+    // AfterExit sends nothing and waits for the leader's own exit.
+    if let (Esrch::AfterKillingLeader | Esrch::AfterExit, Some(pid)) = (mode, pid) {
         use rustix::process::{WaitId, WaitIdOptions, waitid};
-        // A setup failure is the injection's own, never a classified kill.
-        match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
-            // macOS answers ESRCH for a leader already a zombie, as the
-            // sweep's SIGKILL leaves it just before the group kill.
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(e) => panic!("the injected answer kills the leader: {e}"),
+        // A setup failure is the injection's own, never a classified kill. The
+        // injection is dropped before each panic, so the tree's drop kills for
+        // real instead of waiting again while the row unwinds.
+        if mode == Esrch::AfterKillingLeader {
+            match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
+                // macOS answers ESRCH for a leader already a zombie, as the
+                // sweep's SIGKILL leaves it just before the group kill.
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(e) => {
+                    forget_injection(pid);
+                    panic!("the injected answer kills the leader: {e}")
+                }
+            }
         }
+        // Published before the first probe: a row holding the leader releases
+        // it only once this wait has begun.
+        waiting().insert(pid.as_raw_nonzero().get());
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         let by = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -281,12 +315,15 @@ pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
                 Ok(Some(_)) => break,
                 // EINTR probes again, as the reaper's own leader probe does.
                 Ok(None) | Err(rustix::io::Errno::INTR) => {}
-                Err(e) => panic!("the injected answer waits on the leader: {e}"),
+                Err(e) => {
+                    forget_injection(pid);
+                    panic!("the injected answer waits on the leader: {e}")
+                }
             }
-            assert!(
-                std::time::Instant::now() < by,
-                "the injected answer's leader was not a zombie within 30 s"
-            );
+            if std::time::Instant::now() >= by {
+                forget_injection(pid);
+                panic!("the injected answer's leader was not a zombie within 30 s");
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }

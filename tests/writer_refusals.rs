@@ -107,6 +107,7 @@ fn s_cli_remove_refuses_to_take_over_a_root_owned_config() {
             "--config".as_ref(),
             config.as_ref(),
             "remove".as_ref(),
+            "--yes".as_ref(),
             "srv".as_ref(),
         ],
     );

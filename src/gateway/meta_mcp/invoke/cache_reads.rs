@@ -33,10 +33,10 @@ pub(crate) fn restore(read: Option<&ReadAttribution>) {
 impl super::super::MetaMcp {
     /// A delivered invocation's reading joins the request's: what it read in
     /// its own scope, and, when a backend answered it, the tenants its own
-    /// arguments name (a playbook step the outer request does not show).
+    /// arguments name (a playbook step the outer request does not show),
+    /// parsed when its record was built.
     pub(super) fn note_delivered_reading(
-        &self,
-        args: &serde_json::Value,
+        tenants: Option<std::collections::BTreeSet<String>>,
         reading: Option<ReadAttribution>,
         responded: bool,
     ) {
@@ -45,9 +45,8 @@ impl super::super::MetaMcp {
         }
         tenant_reads::note_attribution(reading);
         if responded {
-            let arguments = crate::gateway::meta_mcp_helpers::parse_tool_arguments(args);
-            let tenants =
-                self.request_tenants(arguments.as_ref().unwrap_or(&serde_json::Value::Null));
+            // The record took them when this call was answered in a read scope.
+            let tenants = tenants.unwrap_or_default();
             tenant_reads::note_attribution(Some(ReadAttribution::of(tenants, false)));
         }
     }

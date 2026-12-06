@@ -36,6 +36,41 @@ pub(crate) enum TokenEndpoint {
     /// The first `n` `authorization_code` grants answer at once; every later
     /// one never answers (a code exchange stalled after approval).
     ExchangeStallsAfter(usize, &'static AtomicUsize),
+    /// Issues a refresh token with each access token; a `refresh_token` grant,
+    /// counted, answers at once with the access token `login-window-refreshed`.
+    Refreshes(&'static AtomicUsize),
+    /// Issues a refresh token with each access token; a `refresh_token` grant
+    /// is refused with 400 `invalid_grant` (a revoked grant).
+    RefreshRefused,
+    /// As `RefreshStalls`, counting each `refresh_token` grant as it arrives,
+    /// so a row can act once the refresh is in flight.
+    RefreshStallsCounted(&'static AtomicUsize),
+}
+
+/// The `Authorization` header of each `tools/call` an issuing server's MCP endpoint received, by the server's origin,
+/// so a row can read what the provider side saw rather than what the client holds.
+static BEARERS: std::sync::LazyLock<
+    parking_lot::Mutex<std::collections::HashMap<String, Vec<String>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn record_bearer(origin: &str, sent: &axum::http::HeaderMap, request: &Value) {
+    if request["method"] == "tools/call" {
+        let auth = sent
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        BEARERS
+            .lock()
+            .entry(origin.to_owned())
+            .or_default()
+            .push(auth);
+    }
+}
+
+/// Every `Authorization` header a `tools/call` to the server at `origin` carried, oldest first.
+pub(crate) fn bearers_seen(origin: &str) -> Vec<String> {
+    BEARERS.lock().get(origin).cloned().unwrap_or_default()
 }
 
 /// An authorization server that issues a token good for `expires_in` seconds
@@ -55,48 +90,52 @@ pub(crate) async fn issuing_server_with(
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
     });
-    let mcp = move |Json(request): Json<Value>| async move {
-        let Some(id) = request.get("id").cloned() else {
-            return (StatusCode::ACCEPTED, HeaderMap::new(), Json(Value::Null));
-        };
-        let mut headers = HeaderMap::new();
-        let body = match (upstream, request["method"].as_str()) {
-            (Upstream::SessionExpires(..) | Upstream::SessionHeld(_), Some("initialize")) => {
-                headers.insert("mcp-session-id", "login-window-session".parse().unwrap());
-                json!({"jsonrpc": "2.0", "id": id, "result": {
+    let calls_from = origin.clone();
+    let mcp = move |sent: HeaderMap, Json(request): Json<Value>| {
+        record_bearer(&calls_from, &sent, &request);
+        async move {
+            let Some(id) = request.get("id").cloned() else {
+                return (StatusCode::ACCEPTED, HeaderMap::new(), Json(Value::Null));
+            };
+            let mut headers = HeaderMap::new();
+            let body = match (upstream, request["method"].as_str()) {
+                (Upstream::SessionExpires(..) | Upstream::SessionHeld(_), Some("initialize")) => {
+                    headers.insert("mcp-session-id", "login-window-session".parse().unwrap());
+                    json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "login-window", "version": "1"},
+                    }})
+                }
+                (Upstream::SessionExpires(delay, seen), _) => {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    sleep(delay).await;
+                    json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32600, "message": "session not found"}})
+                }
+                (_, Some("initialize")) => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "protocolVersion": "2025-06-18",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "login-window", "version": "1"},
-                }})
-            }
-            (Upstream::SessionExpires(delay, seen), _) => {
-                seen.fetch_add(1, Ordering::SeqCst);
-                sleep(delay).await;
-                json!({"jsonrpc": "2.0", "id": id,
-                    "error": {"code": -32600, "message": "session not found"}})
-            }
-            (_, Some("initialize")) => json!({"jsonrpc": "2.0", "id": id, "result": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "login-window", "version": "1"},
-            }}),
-            (_, Some("tools/list")) => match (upstream, request["params"].get("cursor")) {
-                (Upstream::ListStallsCounted(first, pages), None) => {
-                    pages.first.fetch_add(1, Ordering::SeqCst);
-                    sleep(first).await;
-                    json!({"jsonrpc": "2.0", "id": id,
+                }}),
+                (_, Some("tools/list")) => match (upstream, request["params"].get("cursor")) {
+                    (Upstream::ListStallsCounted(first, pages), None) => {
+                        pages.first.fetch_add(1, Ordering::SeqCst);
+                        sleep(first).await;
+                        json!({"jsonrpc": "2.0", "id": id,
                         "result": {"tools": [], "nextCursor": "page-2"}})
-                }
-                (Upstream::ListStallsCounted(_, pages), Some(_)) => {
-                    pages.second.fetch_add(1, Ordering::SeqCst);
-                    std::future::pending().await
-                }
-                _ => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}}),
-            },
-            _ => json!({"jsonrpc": "2.0", "id": id,
+                    }
+                    (Upstream::ListStallsCounted(_, pages), Some(_)) => {
+                        pages.second.fetch_add(1, Ordering::SeqCst);
+                        std::future::pending().await
+                    }
+                    _ => json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}}),
+                },
+                _ => json!({"jsonrpc": "2.0", "id": id,
                 "error": {"code": -32601, "message": "method not found"}}),
-        };
-        (StatusCode::OK, headers, Json(body))
+            };
+            (StatusCode::OK, headers, Json(body))
+        }
     };
     let app = Router::new()
         .route(
@@ -132,13 +171,23 @@ pub(crate) async fn issuing_server_with(
 }
 
 /// The token endpoint's answer to one grant, as `token` says (MIK-8339).
-async fn token_answer(token: TokenEndpoint, expires_in: u64, body: String) -> axum::Json<Value> {
+async fn token_answer(
+    token: TokenEndpoint,
+    expires_in: u64,
+    body: String,
+) -> (axum::http::StatusCode, axum::Json<Value>) {
+    use axum::http::StatusCode;
     let grant = url::form_urlencoded::parse(body.as_bytes())
         .find(|(key, _)| key == "grant_type")
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default();
+    let mut access = "login-window-token";
     match (token, grant.as_str()) {
         (TokenEndpoint::RefreshStalls, "refresh_token") => {
+            std::future::pending::<()>().await;
+        }
+        (TokenEndpoint::RefreshStallsCounted(seen), "refresh_token") => {
+            seen.fetch_add(1, Ordering::SeqCst);
             std::future::pending::<()>().await;
         }
         (TokenEndpoint::ExchangeStallsAfter(n, seen), "authorization_code")
@@ -146,15 +195,31 @@ async fn token_answer(token: TokenEndpoint, expires_in: u64, body: String) -> ax
         {
             std::future::pending::<()>().await;
         }
+        (TokenEndpoint::Refreshes(seen), "refresh_token") => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            access = "login-window-refreshed";
+        }
+        (TokenEndpoint::RefreshRefused, "refresh_token") => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({"error": "invalid_grant"})),
+            );
+        }
         _ => {}
     }
     let mut issued = json!({
-        "access_token": "login-window-token",
+        "access_token": access,
         "token_type": "Bearer",
         "expires_in": expires_in,
     });
-    if matches!(token, TokenEndpoint::RefreshStalls) {
+    if matches!(
+        token,
+        TokenEndpoint::RefreshStalls
+            | TokenEndpoint::Refreshes(_)
+            | TokenEndpoint::RefreshRefused
+            | TokenEndpoint::RefreshStallsCounted(_)
+    ) {
         issued["refresh_token"] = json!("login-window-refresh");
     }
-    axum::Json(issued)
+    (StatusCode::OK, axum::Json(issued))
 }

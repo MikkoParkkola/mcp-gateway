@@ -50,6 +50,7 @@ owned_routes! {
     UI_RELOAD = "/ui/api/reload",
     UI_DASHBOARD_LINK = "/ui/api/dashboard-link",
     UI_COSTS = "/ui/api/costs",
+    UI_COSTS_SETTINGS = "/ui/api/costs/settings",
     UI_CAPABILITIES = "/ui/api/capabilities",
     UI_CAPABILITY = "/ui/api/capabilities/{name}",
     UI_CAPABILITY_VALIDATE = "/ui/api/capabilities/{name}/validate",

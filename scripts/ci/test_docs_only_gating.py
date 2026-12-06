@@ -74,9 +74,10 @@ NOT_ON_PRS = {"test-throwaway-hosted", "test-trusted", "docker-build", "docker-m
 # Checked by its own cases below, so it is in neither SKIPPED nor KEPT.
 RELEASE_PRS = {"feature-combos-pr"}
 # On a pull request, macOS runs only for a merge train (a `train/` branch in
-# this repository), docs-only or not, into any base; every non-PR event runs it
-# as before, except the release-line push (POST_MERGE_SKIPPED). Checked by its
-# own cases below, so it is in neither SKIPPED nor KEPT.
+# this repository), docs-only or not, into any base; every non-PR event runs it,
+# the release-line push included, unless that push changes docs only (scope's
+# line_push_docs_only; a failed decision runs it). Checked by its own cases
+# below, so it is in neither SKIPPED nor KEPT.
 MACOS_TRAIN = {"macos-shards", "macos-check", "macos-lib-union"}
 # Lane pull requests into the release line only (never a train, a throwaway, a fork or another base), and no push:
 # the os-int label's check, and the macOS int shard that label turns on. Checked by lane_label_errors below, so they
@@ -109,11 +110,12 @@ POST_MERGE_SKIPPED = {
     # clippy build cache warm for every lane PR and train; without it each PR rebuilds ~350
     # dependencies for each of the job's eight cargo steps.)
     "kani",
-    # Platform builds: scarce hosted runners; the tag workflow runs both.
-    "windows-check", "macos-check",
-    # The shards behind test, windows-check and macos-check (MIK-8482).
+    # Platform builds: scarce hosted runners; the tag workflow runs both. macOS is not here: it
+    # runs on the release-line push (MACOS_TRAIN), so the line tip always has a macOS result.
+    "windows-check",
+    # The shards behind test and windows-check (MIK-8482).
     "test-shards", "windows-shards", "windows-lib-build", "windows-lib-shards", "windows-clippy",
-    "macos-shards", "macos-lib-union", "linux-lib-build", "linux-lib-union", "linux-gateway-bin", "test-shards-lib",
+    "linux-lib-build", "linux-lib-union", "linux-gateway-bin", "test-shards-lib",
     # Build-heavy smokes; docker.yml builds and smokes the image per merge, the tag reruns them.
     "service-template-smoke", "usability-smoke", "upgrade-rehearsal", "helm-oci-roundtrip",
     "helm-supply-chain", "helm-airgap", "k8s-kind-rollback", "gws-dry-run", "task-sdk-recovery",
@@ -211,6 +213,12 @@ def macos_train_errors(jobs: dict) -> list[str]:
         c = ctx(name, "success", "false")
         c["github"]["ref"] = ref
         return c
+
+    def line_push(result: str, line_docs_only: str | None) -> dict:
+        c = event("push", f"refs/heads/{RELEASE_LINE}")
+        c["needs"]["scope"] = {"result": result,
+                               "outputs": {} if line_docs_only is None else {"line_push_docs_only": line_docs_only}}
+        return c
     cases = {
         "code PR": (ctx("pull_request", "success", "false"), False),
         "docs-only PR": (ctx("pull_request", "success", "true"), False),
@@ -224,7 +232,10 @@ def macos_train_errors(jobs: dict) -> list[str]:
         "push to main": (event("push", "refs/heads/main"), True),
         "release tag": (event("push", "refs/tags/v4.0.0"), True),
         "workflow dispatch": (event("workflow_dispatch", "refs/heads/main"), True),
-        "release-line push": (event("push", f"refs/heads/{RELEASE_LINE}"), False),
+        "release-line push": (line_push("success", "false"), True),
+        "docs-only release-line push": (line_push("success", "true"), False),
+        "scope failed on a docs-only release-line push": (line_push("failure", "true"), True),
+        "scope gave no output on a release-line push": (line_push("success", None), True),
     }
     cases["a train into main"][0]["github"]["base_ref"] = "main"
     errors = [f"MACOS_TRAIN names a job ci.yml lacks: {j}" for j in sorted(MACOS_TRAIN - set(jobs))]
@@ -332,7 +343,7 @@ def lane_label_errors(jobs: dict) -> list[str]:
 
 
 def post_merge_errors(jobs: dict) -> list[str]:
-    """A release-line push runs everything but POST_MERGE_SKIPPED and NOT_ON_PRS."""
+    """A release-line push runs everything but POST_MERGE_SKIPPED and NOT_ON_PRS, and the macOS jobs."""
     errors = []
     unknown = POST_MERGE_SKIPPED - set(jobs)
     if unknown:
@@ -340,7 +351,7 @@ def post_merge_errors(jobs: dict) -> list[str]:
     c = ctx("push", "success", "false")
     c["github"].update(POST_MERGE_PUSH)
     ran = simulate(jobs, c) - NOT_ON_PRS - LANE_LABEL
-    want = (SKIPPED | KEPT) - POST_MERGE_SKIPPED
+    want = ((SKIPPED | KEPT) - POST_MERGE_SKIPPED) | MACOS_TRAIN
     if ran != want:
         errors.append(f"release-line push: unexpected runs {sorted(ran - want)}, unexpected skips {sorted(want - ran)}")
     return errors
@@ -581,7 +592,12 @@ def main() -> int:
     def ungate(j: dict, job: str) -> None:
         j[job]["if"] = str(j[job]["if"]).replace(gate, "")
     def waits_on_scope(j: dict) -> None:
-        j["macos-shards"]["needs"] = "scope"
+        # Needing scope without a status function: a failed decision would skip macOS.
+        j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace("${{ !cancelled() && ", "${{ ")
+    line_docs = (" && needs.scope.result == 'success'"
+                 " && needs.scope.outputs.line_push_docs_only == 'true')")
+    def line_push_skip(j: dict, new: str) -> None:
+        j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace(line_docs, new)
     def skips_docs_only(j: dict) -> None:
         j["macos-shards"]["needs"] = "scope"
         j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace(
@@ -599,6 +615,13 @@ def main() -> int:
         "macOS skips a docs-only change": (skips_docs_only, "macos-shards: docs-only train skips"),
         "a fork's train branch gets macOS": (fork_trains_too, "macos-shards: train branch from a fork runs"),
         "macos-check loses !cancelled()": (check_loses_always, "macos-check: a train with a failure shard skips"),
+        "macOS skips every release-line push again": (
+            lambda j: line_push_skip(j, ")"), "macos-shards: release-line push skips"),
+        "macOS runs a docs-only release-line push": (
+            lambda j: line_push_skip(j, " && false)"), "macos-shards: docs-only release-line push runs"),
+        "the line-push skip trusts a failed decision": (
+            lambda j: line_push_skip(j, " && needs.scope.outputs.line_push_docs_only == 'true')"),
+            "macos-shards: scope failed on a docs-only release-line push skips"),
     }
     for label, (mutate, expected) in macos_mutants.items():
         mutated = copy.deepcopy(jobs)
@@ -655,11 +678,11 @@ def main() -> int:
         mutate(mutated)
         if not post_merge_errors(mutated):
             errors.append(f"post-merge self-test: '{label}' was not caught")
-    # The dead-save check must be able to fail: a release-line save put back on macos-shards (it runs on main pushes
+    # The dead-save check must be able to fail: a release-line save put on windows-shards (it runs on main pushes
     # only, where that condition is false) is caught, and so is a step with no save-if in macos-int-lane (it runs on
     # no push, so even the action's save-always default never fires).
     line_save = "${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}"
-    for label, job, edit in (("a release-line save", "macos-shards", lambda w: w.update({"save-if": line_save})),
+    for label, job, edit in (("a release-line save", "windows-shards", lambda w: w.update({"save-if": line_save})),
                              ("no save-if", "macos-int-lane", lambda w: w.pop("save-if", None)),
                              # linux-lib-union runs on main pushes only: its line-or-main uv save is live, a
                              # line-only one is dead (the real ci.yml passing shows the live form is accepted).

@@ -334,6 +334,58 @@ def test_cli_membership_is_the_rust_tests_and_row_format_stays() -> None:
     twice = good + "| `x --help` | KEEP | clap-generated | - | src/cli/mod.rs:1 |\n"
     assert any("listed twice" in e for e in inv.check(twice + rows, full))
 
+CITE_SRC = """pub struct Cli {
+    /// The config file
+    #[arg(short, long, global = true)]
+    pub config: Option<PathBuf>,
+}
+
+pub enum Command {
+    /// Add a backend
+    Add {
+        /// Where to send it
+        #[arg(
+            long = "gateway",
+            short_alias = 'u',
+        )]
+        url: Option<String>,
+        #[arg(short, long)]
+        quiet: bool,
+    },
+}
+"""
+
+
+def test_a_cli_cite_must_still_declare_its_item() -> None:
+    import tempfile
+
+    tmp = tempfile.TemporaryDirectory()
+    tmp_path = Path(tmp.name)
+    (tmp_path / "src" / "cli").mkdir(parents=True)
+    (tmp_path / "src" / "cli" / "mod.rs").write_text(CITE_SRC)
+    head = "## Surface: cli\n| Item | Class | Reason | Migration | Defined at |\n|---|---|---|---|---|\n"
+
+    def errors(*rows: tuple[str, int]) -> list[str]:
+        body = "".join(f"| `{item}` | KEEP | why | - | src/cli/mod.rs:{n} |\n" for item, n in rows)
+        return inv.cli_cite_errors(head + body, tmp_path)
+
+    good = [
+        ("mcp-gateway", 1),  # the root's struct
+        ("mcp-gateway --config", 4),  # the field
+        ("mcp-gateway -c", 4),  # a bare `short`: the field's first letter
+        ("mcp-gateway add", 9),  # the command's variant
+        ("mcp-gateway add --help", 9),  # clap's help flag cites its command
+        ("mcp-gateway add --gateway", 15),  # a renamed long, in a multi-line attribute above the field
+        ("mcp-gateway add -u", 15),  # a short alias in that attribute
+        ("mcp-gateway add -q", 17),  # a bare `short` on the next field
+    ]
+    assert errors(*good) == [], errors(*good)
+    stale = errors(("mcp-gateway --config", 9), ("mcp-gateway add --gateway", 17), ("mcp-gateway add -c", 17))
+    assert len(stale) == 3 and all("does not declare it" in e for e in stale), stale
+    gone = errors(("mcp-gateway add", 99))
+    assert len(gone) == 1 and "no line of a file" in gone[0], gone
+
+
 def test_repository_inventory_is_complete() -> None:
     assert inv.main([]) == 0, "docs/design/surface-4.0.md misses surface items; see stderr"
 
@@ -347,8 +399,84 @@ HIDDEN_DOC = """## Surface: config
 """
 
 
-def table(*keys: str) -> str:
-    return "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+def table(*keys: str, env: tuple[str, ...] = ()) -> str:
+    config = "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+    return config + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[" + ", ".join(f'"{n}"' for n in env) + "];"
+
+
+HIDDEN_ENV_DOC = (
+    HIDDEN_DOC
+    + """## Surface: env
+| Item | Class | Reason | Migration | Defined at |
+|---|---|---|---|---|
+| `GW_SHOWN` | KEEP | needed | - | src/a.rs:4 |
+| `GW_HIDDEN` | INTERNAL | tuning | hidden variable | src/a.rs:5 |
+| `GW_AUTO` | AUTO | derived | hidden variable | src/a.rs:6 |
+"""
+)
+
+
+def test_hidden_env_table_must_match_the_inventory() -> None:
+    both = ("GW_HIDDEN", "GW_AUTO")
+    assert inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=both)) == []
+    lacks = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=("GW_HIDDEN",)))
+    assert any("lacks 'GW_AUTO'" in e for e in lacks), lacks
+    holds = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_SHOWN")))
+    assert any("holds 'GW_SHOWN'" in e for e in holds), holds
+    repeats = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_AUTO")))
+    assert any("repeats 'GW_AUTO'" in e for e in repeats), repeats
+    no_table = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto").split("\n")[0])
+    assert any("no HIDDEN_ENV_VARS table" in e for e in no_table), no_table
+
+
+# One more hidden env row: a test hook a debug build reads and a release build compiles out.
+HOOK_DOC = HIDDEN_ENV_DOC + (
+    "| `GW_TEST_HOOK` | INTERNAL | test hook compiled into debug builds only; absent from release binaries"
+    " | hidden variable | src/a.rs:7 |\n"
+)
+DEBUG_ONLY = "#[cfg(debug_assertions)]"
+
+
+def gated_table(*entries: tuple[str, bool]) -> str:
+    """The variable table one entry per line, each (name, True) with the debug-only cfg line directly above it."""
+    body = "".join((f"    {DEBUG_ONLY}\n" if gated else "") + f'    "{name}",\n' for name, gated in entries)
+    return table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n" + body + "];"
+
+
+def test_a_debug_only_hook_entry_is_compiled_out_of_release_builds() -> None:
+    def errors(*entries: tuple[str, bool]) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, gated_table(*entries)) if DEBUG_ONLY in e]
+
+    right = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", True))
+    assert right == [], right
+    ungated = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", False))
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    # The cfg line belongs directly above the hook: one above the entry before it gates that entry, not the hook.
+    misplaced = errors(("GW_AUTO", False), ("GW_HIDDEN", True), ("GW_TEST_HOOK", False))
+    assert sorted(m.split("'")[1] for m in misplaced) == ["GW_HIDDEN", "GW_TEST_HOOK"], misplaced
+
+
+def test_a_commented_entry_is_still_checked() -> None:
+    """An entry with a trailing comment is read like a bare one, a comment line between the cfg line and its entry
+    does not ungate it (a Rust attribute applies to the next item), and an entry line that cannot be read is named."""
+    head = table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n"
+
+    def errors(body: str) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, head + body + "];") if "variable table:" in e]
+
+    ungated = errors('    "GW_AUTO",\n    "GW_HIDDEN",\n    "GW_TEST_HOOK", // the clock hook\n')
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    wrongly = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", // a plain entry\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(wrongly) == 1 and "'GW_AUTO'" in wrongly[0], wrongly
+    across = errors(f'    "GW_AUTO",\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    // read by the clock seam\n    "GW_TEST_HOOK",\n')
+    assert across == [], across
+    unread = errors(f'    "GW_AUTO",\n    concat!("GW_", "HIDDEN"),\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(unread) == 1 and "cannot read" in unread[0], unread
+    # Several entries on one line are read one by one; a cfg line gates only the first of them.
+    shared = errors(f'    "GW_AUTO", "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK", "GW_AUTO",\n')
+    assert shared == [], shared
+    hidden_behind = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", "GW_TEST_HOOK",\n')
+    assert sorted(m.split("'")[1] for m in hidden_behind) == ["GW_AUTO", "GW_TEST_HOOK"], hidden_behind
 
 
 def test_hidden_table_matches_internal_and_auto_rows() -> None:

@@ -22,7 +22,10 @@ This check reads every workflow and refuses:
   - a hand-copied swap script (`swapon`/`mkswap` in a workflow `run:`), which
     could drift from the shared action;
   - an in-scope job list that differs from EXPECTED (a job that starts or stops
-    building the library must be named here on purpose).
+    building the library must be named here on purpose);
+  - a `cargo clippy` over the whole lib test target in any job (any runner OS)
+    or in LINT_SCRIPTS, instead of scripts/ci/lib-parts.sh clippy, and a lint
+    job list that differs from LINT_EXPECTED.
 
 `--self-test` runs the classifier on fixtures. Standard library plus PyYAML,
 as the other workflow checks.
@@ -33,6 +36,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -49,8 +53,8 @@ CARGO_CONFIG = Path(".cargo/config.toml")
 # library's own bench harness compiles it with cfg(test)) that is not a
 # single-target, doc-only or binary-only run; `cargo build` with `--tests`,
 # `--all-targets` or `--benches`; and the repo's wrapper scripts around one.
-# `cargo check` and `cargo clippy` stay out: check-only, they peak under the
-# memory tripwire's limit, so they are not the build the lib test split removes.
+# `cargo check` stays out: check-only, it peaks under the memory tripwire's limit, so it is not the build the lib test
+# split removes. `cargo clippy` over the lib test target measured 14.04 GiB: the lint census below holds it to parts.
 CARGO_RE = re.compile(r"\bcargo\s+(test|llvm-cov|bench)\b([^\n|;&]*)")
 BUILD_TESTS = re.compile(r"\bcargo\s+build\b[^\n|;&]*\s--(tests|all-targets|benches)\b")
 SINGLE_TARGET = re.compile(r"--(test|bin|doc|example|bench)\b")
@@ -328,6 +332,124 @@ def census(jobs_in_scope: dict, packaged_by_part: bool, packaged_run_by_part: bo
     return problems
 
 
+# The lint census (SPLIT.8): clippy over the lib test target compiles it in one rustc as large as the build's (14.04
+# GiB measured on Spark, all features), so it goes one part at a time through the helper's clippy mode, the one
+# place that sets the part. On any runner OS: Windows clippy lints there too.
+# A shell variable assignment before a command word.
+ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Shell words that may stand before a command word.
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "time", "{", "("}
+# The jobs that lint the lib test target. A change to this set is a change to which jobs carry that compile.
+LINT_EXPECTED = {
+    ("ci.yml", "check"),
+    ("ci.yml", "windows-clippy"),
+    ("feature-combos.yml", "feature-combos"),
+}
+# Scripts a lint job runs, read with the same rule: the census cannot see into a script any other way.
+LINT_SCRIPTS = (Path("scripts/dev/check_clock_lint.sh"),)
+# `cargo clippy`, `cargo +toolchain clippy` or the scripts' `${CARGO:-cargo} clippy`, and its words up to the end of
+# the command.
+CLIPPY_RE = re.compile(r"(?:\bcargo|\$\{CARGO:-cargo\})\s+(?:\+\S+\s+)?clippy\b([^\n|;&]*)")
+# Selectors that compile the lib test target (or its bench harness, also cfg(test)) whatever else is given.
+LIB_TEST_TARGETS = re.compile(r"(?<!\S)--(?:all-targets|tests|benches)(?![\w-])")
+PROFILE_TEST = re.compile(r"(?<!\S)--profile(?:=|\s+)test(?!\S)")
+# Any target selector: with none, cargo lints the lib and the binaries, so `--profile test` alone is the lib test.
+TARGET_SELECTOR = re.compile(r"(?<!\S)--(?:lib|bins?|tests?|benches|bench|examples?|all-targets)(?![\w-])")
+LIB = re.compile(r"(?<!\S)--lib(?![\w-])")
+
+
+def expand_aliases(text: str, aliases: dict[str, str] | None = None) -> str:
+    """`text` with every `cargo ALIAS` of the repo's aliases read as what it expands to."""
+    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
+        text = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", text)
+    return text
+
+
+def cargo_options(words: str) -> str:
+    """cargo's own arguments among shell words: unquoted, so a quoted selector reads as the bare one cargo receives,
+    and cut at the first whole `--` word (a value that merely ends in `--` is no separator). With an open quote, the
+    quote characters are dropped and the text split on spaces."""
+    try:
+        tokens = shlex.split(words)
+    except ValueError:
+        tokens = words.replace('"', "").replace("'", "").split()
+    return " ".join(tokens[:tokens.index("--")] if "--" in tokens else tokens)
+
+
+def shell_words(command: str) -> list[str] | None:
+    """A command's shell words up to a comment (a word that starts with `#`, as bash reads it: `a=b#1` is one word), or
+    None with an open quote."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    return next((words[:i] for i, w in enumerate(words) if w.startswith("#")), words)
+
+
+def runs_lint_helper(command: str) -> bool:
+    """Whether one shell command executes the helper's clippy mode: the helper is the command word, after any shell
+    keywords (`if !`, `then`, `do`...), `env` (and its options) and VAR=value prefixes in any order, or as the script
+    of `bash`/`sh` with options. An echo or a comment naming it runs nothing."""
+    words = shell_words(command) or []
+    while words:
+        if words[0] in SHELL_KEYWORDS or words[0] == "env" or ASSIGN.match(words[0]):
+            words = words[1:]
+        elif words[0] in ("-u", "--unset"):
+            words = words[2:]
+        elif words[0].startswith("-"):
+            words = words[1:]
+        else:
+            break
+    if words[:1] in (["bash"], ["sh"]):
+        words = words[1:]
+        while words and words[0][:1] in ("-", "+"):
+            words = words[2:] if words[0] in ("-o", "+o") else words[1:]
+    return (len(words) >= 2 and (words[0] == HELPER or words[0].endswith("/" + HELPER))
+            and words[1] == "clippy")
+
+
+def lints_lib_tests(command: str, aliases: dict[str, str] | None = None) -> bool:
+    """Whether one shell command runs clippy over the whole lib test target (the part unset). Only cargo's own
+    arguments count: a word after `--` is clippy's. A mention inside an echo counts too, as for builds, so a phase
+    title must not spell a lint."""
+    command = expand_aliases(command, aliases)
+    for m in CLIPPY_RE.finditer(REDIRECT_AMP.sub("", command)):
+        args = cargo_options(m.group(1))
+        if LIB_TEST_TARGETS.search(args):
+            return True
+        if PROFILE_TEST.search(args) and (LIB.search(args) or not TARGET_SELECTOR.search(args)):
+            return True
+    return False
+
+
+def direct_lints(text: str, aliases: dict[str, str] | None = None) -> list[str]:
+    """Every command in a script that lints the whole lib test target, judged per shell command (run_commands): a
+    helper call cannot vouch for a lint beside it, and a comment naming the helper is no call."""
+    return [cmd for cmd in run_commands(text) if lints_lib_tests(cmd, aliases)]
+
+
+def lint_problems(file: str, name: str, job: dict, aliases: dict[str, str] | None = None) -> tuple[bool, list[str]]:
+    """(lints the lib test target, problems) for one job: every direct lint of that target is a problem."""
+    in_scope, problems = False, []
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        commands = run_commands(str(step.get("run", "")))
+        in_scope |= any(runs_lint_helper(cmd) for cmd in commands)
+        for cmd in direct_lints(str(step.get("run", "")), aliases):
+            in_scope = True
+            problems.append(f"{file}:{name} lints the whole lib test target with MCP_GATEWAY_TEST_PART unset: "
+                            f"`{' '.join(cmd.split())[:100]}`; use scripts/ci/lib-parts.sh clippy")
+    return in_scope, problems
+
+
+def script_lint_problems(path: str, text: str, aliases: dict[str, str] | None = None) -> list[str]:
+    """Every direct lint of the lib test target in a script a lint job runs."""
+    return [f"{path} lints the whole lib test target with MCP_GATEWAY_TEST_PART unset: "
+            f"`{' '.join(cmd.split())[:100]}`; use scripts/ci/lib-parts.sh clippy"
+            for cmd in direct_lints(text, aliases)]
+
+
 def alias_text(table: dict) -> dict[str, str]:
     """A cargo `[alias]` table as name -> expansion text (cargo takes a string or a list of words)."""
     return {name: value if isinstance(value, str) else " ".join(value) for name, value in table.items()}
@@ -342,9 +464,7 @@ def repo_aliases() -> dict[str, str]:
 
 def builds_library(run: str, aliases: dict[str, str] | None = None) -> bool:
     """Whether a `run:` script compiles the library's test binary. A repo alias is read as what it expands to."""
-    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
-        run = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", run)
-    run = REDIRECT_AMP.sub("", run)
+    run = REDIRECT_AMP.sub("", expand_aliases(run, aliases))
     if BUILD_TESTS.search(run):
         return True
     for m in CARGO_RE.finditer(run):
@@ -540,10 +660,35 @@ def main(packaged_script: Path = PACKAGED_SCRIPT) -> int:
         problems.append(f"{missing[0]}:{missing[1]} is listed in EXPECTED but builds no library tests")
     for extra in sorted(scope - EXPECTED):
         problems.append(f"{extra[0]}:{extra[1]} builds the library tests but is not in EXPECTED")
+    lint_scope, lint_found = lint_census()
+    problems += lint_found
     for p in problems:
         print(f"::error::{p}")
-    print(f"{len(scope)} jobs build the library tests; {len(problems)} problems")
+    print(f"{len(scope)} jobs build the library tests, {len(lint_scope)} lint them; {len(problems)} problems")
     return 1 if problems else 0
+
+
+def lint_census() -> tuple[set[tuple[str, str]], list[str]]:
+    """The lint census over every workflow job (any runner OS) and LINT_SCRIPTS: (jobs that lint the lib test
+    target, problems)."""
+    scope: set[tuple[str, str]] = set()
+    problems: list[str] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for name, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            in_scope, found = lint_problems(path.name, name, job)
+            problems += found
+            if in_scope:
+                scope.add((path.name, name))
+    for script in LINT_SCRIPTS:
+        problems += script_lint_problems(str(script), script.read_text(encoding="utf-8"))
+    for missing in sorted(LINT_EXPECTED - scope):
+        problems.append(f"{missing[0]}:{missing[1]} is listed in LINT_EXPECTED but lints no lib test target")
+    for extra in sorted(scope - LINT_EXPECTED):
+        problems.append(f"{extra[0]}:{extra[1]} lints the lib test target but is not in LINT_EXPECTED")
+    return scope, problems
 
 
 def action_script() -> str:
@@ -986,9 +1131,88 @@ def self_test() -> int:
             print(f"WRONG {label}: {error}")
         else:
             print(f"ok   {label}")
+    # Lint census (SPLIT.8): one row per lint job in today's shape (red) and through the helper (green), then the
+    # selectors one at a time. (label, job, lints the lib test target, problems expected)
+    helper_lint = "scripts/ci/lib-parts.sh clippy --all-features -- -D warnings"
+    whole_lint = "cargo clippy --all-targets --all-features -- -D warnings"
+    combos_today = ('set -uo pipefail\nfailed=()\nwhile IFS= read -r combo; do\n  [ -n "$combo" ] || continue\n'
+                    '  echo "::group::cargo clippy --all-targets $combo"\n'
+                    '  if ! cargo clippy --all-targets $combo -- -D warnings; then\n    failed+=("$combo")\n  fi\n'
+                    '  echo "::endgroup::"\ndone <<< "$COMBOS"\n')
+    combos_helper = (combos_today.replace('"::group::cargo clippy --all-targets $combo"', '"::group::clippy $combo"')
+                     .replace("cargo clippy --all-targets $combo", "scripts/ci/lib-parts.sh clippy $combo"))
+    registry_ban = ("cargo clippy --lib --bins --all-features -- -D warnings\n"
+                    "cargo clippy --lib --bins --no-default-features -- -D warnings\n"
+                    'feats=$(python3 scripts/ci/release_features.py)\n'
+                    'cargo clippy --release --lib --bins --features "$feats" -- -D warnings\n')
+    windows = "windows-2025"
+    lint_cases = [
+        ("check: today's whole lint", job(step(whole_lint)), True, 1),
+        ("check: through the helper", job(step(helper_lint)), True, 0),
+        ("windows-clippy: today's whole lint (pwsh)", job(step(whole_lint), runs_on=windows), True, 1),
+        ("windows-clippy: through the helper (bash)", job(step(helper_lint, shell="bash"), runs_on=windows), True, 0),
+        # The group title spelled the command too: an echo of a lint is read as a lint, as an echoed build is.
+        ("feature-combos: today's step, echo and lint", job(step(combos_today)), True, 2),
+        ("feature-combos: through the helper, title reworded", job(step(combos_helper)), True, 0),
+        ("--tests selects the lib test target", job(step("cargo clippy --tests -- -D warnings")), True, 1),
+        ("--benches builds the lib's bench harness", job(step("cargo clippy --benches -- -D warnings")), True, 1),
+        ("--profile=test with no target selector", job(step("cargo clippy --profile=test -- -D warnings")), True, 1),
+        ("--lib --profile test", job(step("cargo clippy --lib --profile test -- -D warnings")), True, 1),
+        ("cargo +toolchain clippy --all-targets", job(step("cargo +1.99.1 clippy --all-targets")), True, 1),
+        ("--bins --profile test lints no lib test", job(step("cargo clippy --bins --profile test -- -D warnings")),
+         False, 0),
+        ("the registry ban's --lib --bins lines", job(step(registry_ban)), False, 0),
+        ("a plain lib and bins lint", job(step("cargo clippy --all-features -- -D warnings")), False, 0),
+        ("--all-targets only after --, a lint argument", job(step("cargo clippy --lib -- --all-targets")), False, 0),
+        ("a whole lint whose comment names the helper",
+         job(step(whole_lint + "  # scripts/ci/lib-parts.sh clippy")), True, 1),
+        ("a whole lint chained after the helper", job(step(helper_lint + " && " + whole_lint)), True, 1),
+        ("a whole lint on the helper's next line", job(step(helper_lint + "\n" + whole_lint)), True, 1),
+        ("a whole lint continued before --all-targets", job(step("cargo clippy \\\n  --all-targets -- -D warnings")),
+         True, 1),
+        # A selector in quotes reaches cargo bare; an echo of the helper runs nothing, so it vouches for no job.
+        ("a quoted --all-targets", job(step('cargo clippy "--all-targets" -- -D warnings')), True, 1),
+        ("a quoted --profile test", job(step("cargo clippy --lib '--profile' 'test'")), True, 1),
+        ("an echo of the helper lints nothing", job(step("echo " + helper_lint)), False, 0),
+        ("a comment naming the helper lints nothing", job(step("true  # " + helper_lint)), False, 0),
+        ("the helper run by bash with an env prefix", job(step("CARGO=cargo bash ./" + helper_lint)), True, 0),
+        # Shapes the first census counted as a helper run, kept: bash with options, an assignment before env, a
+        # value with a `#` inside a word (no comment for bash).
+        ("the helper run by bash -e", job(step("bash -e " + helper_lint)), True, 0),
+        ("the helper run by bash -o pipefail", job(step("bash -o pipefail " + helper_lint)), True, 0),
+        ("an assignment before env", job(step("A=1 env B=2 " + helper_lint)), True, 0),
+        ("an env -u before the helper", job(step("env -u MCP_GATEWAY_TEST_PART " + helper_lint)), True, 0),
+        ("a # inside an assignment's value", job(step("TEST_LABEL=build#1 " + helper_lint)), True, 0),
+        # A whole `--` word ends cargo's options; a value ending in `--` does not.
+        ("a quoted value ending in -- before --all-targets",
+         job(step('cargo clippy --target-dir="build --" --all-targets')), True, 1),
+    ]
+    for label, j, want_scope, want_count in lint_cases:
+        in_scope, found = lint_problems("fixture.yml", "lint", j)
+        ok = in_scope == want_scope and len(found) == want_count
+        wrong += not ok
+        print(f"{'ok   ' if ok else 'WRONG'} lint census, {label}: lints {in_scope}, problems {found}")
+    # The clock self-test's lint, as the script spells it (CARGO for its Spark route), and through the helper.
+    clock_today = ('(\n  cd "$scratch"\n  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" \\\n'
+                   '    ${CARGO:-cargo} clippy --lib --tests --all-features --message-format=json -- \\\n'
+                   '    -D warnings -W clippy::disallowed_methods --cap-lints warn\n) > "$out"\n')
+    clock_helper = clock_today.replace("${CARGO:-cargo} clippy --lib --tests --all-features",
+                                       "./scripts/ci/lib-parts.sh clippy --all-features")
+    script_cases = [
+        ("the clock self-test today", clock_today, 1),
+        ("the clock self-test through the helper", clock_helper, 0),
+        ("a heredoc plant that only names clippy in Rust text", "cat > x <<'RUST'\n// clippy::disallowed_methods\nRUST\n",
+         0),
+    ]
+    for label, text, want_count in script_cases:
+        found = script_lint_problems("scripts/dev/check_clock_lint.sh", text)
+        ok = len(found) == want_count
+        wrong += not ok
+        print(f"{'ok   ' if ok else 'WRONG'} lint census, script: {label}: problems {found}")
     # The summary comes last, so a failing row never prints after it.
     total = (len(cases) + len(alias_cases) + 6 + len(memlog_cases()) + len(census_cases) + len(packaged_cases)
-             + len(run_cases) + len(run_census) + len(split_cases) + 1 + len(cov_cases))
+             + len(run_cases) + len(run_census) + len(split_cases) + 1 + len(cov_cases) + len(lint_cases)
+             + len(script_cases))
     print(f"self-test: {total - wrong} ok, {wrong} wrong")
     return 1 if wrong else 0
 

@@ -390,13 +390,15 @@ impl MetaMcp {
         session_id: Option<&str>,
     ) -> Vec<(String, String, Vec<String>)> {
         let mut seen = std::collections::HashMap::new();
+        // Name, category and chain hints only (MIK-8014 PERF.8a): the guide
+        // reads nothing else, so no definition is copied. Each capability's
+        // own login is judged inside `routing_fields`, under its read lock.
+        let mut caps = cap.routing_fields(&mut seen);
+        caps.retain(|(name, _, _)| self.shows_name(&cap.name, name, scope, session_id));
+        // A chain target is another name, judged by name as search judges it.
         let mut allowed = |name: &str| {
             cap.is_listed_in(name, &mut seen) && self.shows_name(&cap.name, name, scope, session_id)
         };
-        // Name, category and chain hints only (MIK-8014 PERF.8a): the guide
-        // reads nothing else, so no definition is copied.
-        let mut caps = cap.routing_fields();
-        caps.retain(|(name, _, _)| allowed(name));
         for (_, _, chains_with) in &mut caps {
             chains_with.retain(|t| allowed(t));
         }

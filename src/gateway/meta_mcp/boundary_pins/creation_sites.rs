@@ -109,6 +109,15 @@ impl<'ast> Visit<'ast> for Body {
         }
         syn::visit::visit_expr_method_call(self, call);
     }
+
+    // A raw `openat` that creates names `OFlags::CREATE`; it is counted where
+    // it is named, since the call may take the flags through a binding.
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if ends_with(&expr.path, &["OFlags", "CREATE"]) {
+            self.count("oflags-create");
+        }
+        syn::visit::visit_expr_path(self, expr);
+    }
 }
 
 #[derive(Default)]
@@ -261,6 +270,24 @@ fn a_second_create_in_one_function_changes_its_count() {
     let key = |file: &str| (file.to_owned(), "f".to_owned(), "fs-write".to_owned());
     assert_eq!(sites.counts.get(&key("a.rs")), Some(&1));
     assert_eq!(sites.counts.get(&key("b.rs")), Some(&2));
+}
+
+/// A raw `openat` that creates (`OFlags::CREATE`) is a creation site too:
+/// the flag is counted where it is named, as the call may take it by binding.
+#[test]
+fn a_raw_create_flag_is_a_creation_site() {
+    let body: syn::Block = syn::parse_quote!({
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+        let fd = rustix::fs::openat(&dir, name, flags, mode)?;
+    });
+    let mut sites = Sites::default();
+    sites.function("a.rs", "f", &body);
+    let key = (
+        "a.rs".to_owned(),
+        "f".to_owned(),
+        "oflags-create".to_owned(),
+    );
+    assert_eq!(sites.counts.get(&key), Some(&1));
 }
 
 /// Every creating call the walk counts, by (file, function, kind).

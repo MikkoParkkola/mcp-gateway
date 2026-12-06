@@ -20,6 +20,7 @@ use crate::config_reload::replace_test_support::{WAIT, context, read, refusing_c
 use crate::config_reload::ui_fields::{FieldId, Param, PreviewEdit, PreviewValue};
 use crate::gateway::test_helpers::write_owner_only;
 use crate::secret_store::{FilesStore, SecretStore, StoreError, StoreKind, Vault, unused_entries};
+use crate::test_log_capture::warn_variants;
 use crate::wiped_bytes::WipedBytes;
 
 const BASE: &str = "# operator's note\nenvironment: \"dev\" # where\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n";
@@ -33,6 +34,7 @@ struct Counting {
 }
 
 impl SecretStore for Counting {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         self.inner.kind()
     }
@@ -584,6 +586,23 @@ fn every_writer_result_maps_to_one_refusal() {
     }
 }
 
+/// SAVE.5 (S5a-2): a vault-lock wait that ran out is the retryable busy
+/// refusal (nothing was written), never the failed write's answer.
+#[test]
+fn s5a_a_vault_lock_wait_maps_to_a_busy_refusal() {
+    use super::{Mapped, map_error};
+    use crate::config_reload::reload_context::replace::ReplaceError;
+    use crate::secret_store::SaveError;
+
+    assert_eq!(
+        map_error(
+            ReplaceError::Secrets(SaveError::Refused(StoreError::Busy)),
+            None
+        ),
+        Mapped::Refusal(UiRefused::Busy(BusyReason::Vault))
+    );
+}
+
 #[test]
 fn writer_failures_map_to_fixed_text() {
     use super::{Mapped, map_error};
@@ -616,6 +635,88 @@ fn writer_failures_map_to_fixed_text() {
         let what = format!("{error:?} {halt:?}");
         assert_eq!(map_error(error, halt), want, "{what}");
     }
+}
+
+/// SAVE.6 (S6a): a store failure answers the failed write's 500 but logs its
+/// own cause word, "store", and never the store's inner text.
+#[test]
+fn s6a_a_store_failure_logs_the_store_word() {
+    use super::{Mapped, map_error};
+    use crate::config_reload::reload_context::replace::ReplaceError;
+    use crate::secret_store::SaveError;
+
+    for error in [
+        SaveError::Store(StoreError::Failed("inner-6a-canary".to_owned())),
+        SaveError::Refused(StoreError::Failed("inner-6a-canary".to_owned())),
+    ] {
+        let what = format!("{error:?}");
+        let mut mapped = None;
+        let warns = warn_variants(|| mapped = Some(map_error(ReplaceError::Secrets(error), None)));
+        assert_eq!(
+            mapped,
+            Some(Mapped::Refusal(UiRefused::Failed(super::FAILED.to_owned()))),
+            "{what}"
+        );
+        let words: Vec<&str> = warns.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(words, ["store"], "{what}: {warns:?}");
+        assert!(
+            warns
+                .iter()
+                .all(|(_, text)| !text.contains("inner-6a-canary")),
+            "{warns:?}"
+        );
+    }
+}
+
+/// SAVE.6 (S6c, write half): each config-write failure keeps its own cause
+/// word, so no two 500 causes share one.
+#[test]
+fn s6c_each_config_write_failure_logs_its_own_word() {
+    use super::map_error;
+    use crate::config_reload::reload_context::replace::ReplaceError;
+
+    let journal = || std::path::PathBuf::from("j");
+    let rows = [
+        (ReplaceError::Stage("inner-6c".into()), "stage"),
+        (ReplaceError::Write("inner-6c".into()), "write"),
+        (
+            ReplaceError::WriterRefused {
+                code: "target-changed",
+                text: "inner-6c".into(),
+            },
+            "writer_refused",
+        ),
+        (ReplaceError::Failed("inner-6c".into()), "failed"),
+        (
+            ReplaceError::RollbackFailed {
+                journal: journal(),
+                error: "inner-6c".into(),
+            },
+            "rollback_failed",
+        ),
+        (
+            ReplaceError::Unconfirmed {
+                journal: journal(),
+                error: "inner-6c".into(),
+            },
+            "unconfirmed",
+        ),
+    ];
+    let mut seen = BTreeSet::new();
+    for (error, word) in rows {
+        let warns = warn_variants(|| drop(map_error(error, None)));
+        let words: Vec<&str> = warns.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(words, [word], "{warns:?}");
+        assert!(
+            warns.iter().all(|(_, text)| !text.contains("inner-6c")),
+            "{warns:?}"
+        );
+        assert!(seen.insert(word), "{word} logged by two causes");
+    }
+    assert!(
+        !seen.contains("store"),
+        "a config write never logs the store word"
+    );
 }
 
 /// K7: red oracle is Failed for an operational secret-store failure.

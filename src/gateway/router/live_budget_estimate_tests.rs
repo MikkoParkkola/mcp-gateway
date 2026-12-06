@@ -472,7 +472,7 @@ async fn every_budgeted_name_is_owned_through_reloads() {
             Vec::<String>::new(),
             "{scope:?}: one removed, one added"
         );
-        reload(&fx, |c| c.enabled = false);
+        reload(&fx, |c| c.enabled = Some(false));
         assert_eq!(
             gap(),
             Vec::<String>::new(),

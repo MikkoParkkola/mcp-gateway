@@ -83,7 +83,7 @@ impl LinuxKeychain {
                 "the Secret Service did not answer on the session bus".into(),
             ));
         }
-        parse_search(&String::from_utf8_lossy(output.stdout.as_bytes())).ok_or_else(|| {
+        parse_search(&String::from_utf8_lossy(output.stdout.expose_bytes())).ok_or_else(|| {
             KeychainError::Unavailable("the Secret Service gave an unreadable answer".into())
         })
     }
@@ -121,7 +121,7 @@ impl LinuxKeychain {
             None,
             self.bound,
         )?;
-        let reply = String::from_utf8_lossy(output.stdout.as_bytes()).into_owned();
+        let reply = String::from_utf8_lossy(output.stdout.expose_bytes()).into_owned();
         match (output.success, reply.trim()) {
             (true, "(<false>,)") => Ok(()),
             (true, "(<true>,)") => Err(KeychainError::Locked),
@@ -133,6 +133,7 @@ impl LinuxKeychain {
 }
 
 impl SecretStore for LinuxKeychain {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }
@@ -167,6 +168,10 @@ impl SecretStore for LinuxKeychain {
             self.bound,
         )
         .map_err(store_error)?;
+        // A store killed by a signal may have sent its request already: open.
+        if output.signaled {
+            return Err(StoreError::TimedOut);
+        }
         if !output.success {
             return Err(StoreError::Failed("secret-tool store failed".into()));
         }
@@ -174,7 +179,8 @@ impl SecretStore for LinuxKeychain {
     }
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
-        match self.search(name).map_err(store_error)? {
+        // Checks before the clear run nothing: their timeout is no pending delete.
+        match self.search(name).map_err(probe_error)? {
             (0, 0) => return Ok(()),
             // Any locked match could make `clear` ask to unlock: refused.
             (_, 1..) => {
@@ -186,15 +192,15 @@ impl SecretStore for LinuxKeychain {
         }
         let secret_tool = self.secret_tool().map_err(store_error)?;
         // The same gate as every other spawn.
-        self.default_unlocked().map_err(store_error)?;
-        let output =
-            run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
-        // Durable means gone: the search, not the exit status, decides.
-        match (output.success, self.search(name).map_err(store_error)?) {
-            (true, (0, 0)) => Ok(()),
-            _ => Err(StoreError::Failed(
-                "secret-tool clear left the entry in place".into(),
-            )),
+        self.default_unlocked().map_err(probe_error)?;
+        run(secret_tool, &["clear", "service", name], None, self.bound).map_err(store_error)?;
+        // Durable means gone: the search, not the exit status, decides. Once
+        // the clear has run, a search that cannot answer leaves the outcome
+        // open (a timeout), never a definite failure; so does an entry still
+        // found, as the service may yet finish the delete.
+        match self.search(name) {
+            Ok((0, 0)) => Ok(()),
+            _ => Err(StoreError::TimedOut),
         }
     }
 }
@@ -255,6 +261,9 @@ fn parse_search(reply: &str) -> Option<(usize, usize)> {
 /// What a finished child produced; stdout is wiped on drop.
 struct Finished {
     success: bool,
+    /// Killed by a signal rather than exiting: whatever it had asked of the
+    /// service may still happen.
+    signaled: bool,
     stdout: WipedBytes,
 }
 
@@ -292,7 +301,7 @@ fn run(
             let spawned = std::thread::Builder::new()
                 .name("keychain-stdin".into())
                 .spawn(move || {
-                    let _ = pipe.write_all(value.as_bytes());
+                    let _ = pipe.write_all(value.expose_bytes());
                 });
             let Ok(handle) = spawned else {
                 let _ = child.kill();
@@ -331,6 +340,7 @@ fn run(
     }
     Ok(Finished {
         success: status.success(),
+        signaled: std::os::unix::process::ExitStatusExt::signal(&status).is_some(),
         stdout: WipedBytes::new(stdout),
     })
 }

@@ -26,9 +26,7 @@ pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// later than `deadline`.
 fn take_lock(lock_path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, StoreError> {
     lock_file_blocking(lock_path, "the secret vault", deadline).map_err(|e| match e {
-        NotLocked::Busy => StoreError::Failed(
-            "another save held the vault lock until the deadline; nothing was written".to_owned(),
-        ),
+        NotLocked::Busy => StoreError::Busy,
         NotLocked::Failed(why) | NotLocked::Refused(why) => {
             StoreError::Failed(format!("cannot take the vault lock: {why}"))
         }
@@ -104,9 +102,11 @@ pub(crate) struct NewSecret<'a> {
 pub(crate) enum SaveError<E> {
     /// Refused before anything was written.
     Refused(StoreError),
-    /// A store or index write failed; this save's entries were removed.
+    /// A store or index write failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Store(StoreError),
-    /// The caller's commit failed; this save's entries were removed.
+    /// The caller's commit failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Commit(E),
 }
 
@@ -114,8 +114,12 @@ pub(crate) enum SaveError<E> {
 /// their reference texts, in order. All or nothing (ADR-024).
 ///
 /// `commit` writes the config. It must leave the old config in force when it
-/// returns `Err`, since every new entry is then removed; a panic inside it
-/// removes them too. The lock order is reload, then config sidecar, then
+/// returns `Err`, since the new entries are then rolled back; a panic inside it
+/// rolls them back too. Rollback is best effort: a create that timed out, or
+/// an entry whose in-flight lock is held or unusable, or whose delete fails or
+/// times out, is kept. A kept
+/// entry stays live in the index, so the unused listing offers it while it
+/// still exists. The lock order is reload, then config sidecar, then
 /// vault: a caller holding either of the first two takes it before this.
 ///
 /// # Errors
@@ -253,7 +257,22 @@ impl Written {
         let mut removed = BTreeSet::new();
         let mut kept = Vec::new();
         for name in self.created.iter().rev() {
-            match store.delete(name) {
+            // Under the name's in-flight lock, as every delete runs, so a late
+            // call from this rollback and a later delete of the same name never
+            // reach the store at once. No mark is written: a name whose delete
+            // does not finish stays live in the index, so the listing still
+            // offers it, and the lock holds any later delete back until the
+            // late call is over. A lock held elsewhere or unusable keeps the
+            // name rather than deleting without it.
+            let held = match super::inflight::take(&vault.index, name) {
+                Ok(held) => held,
+                Err(why) => {
+                    tracing::warn!(entry = %name, ?why, "a rolled-back secret entry is kept: its in-flight lock was not taken");
+                    kept.push(name.clone());
+                    continue;
+                }
+            };
+            match store.delete_holding(name, held) {
                 Ok(()) => {
                     removed.insert(name.as_str());
                 }
@@ -373,6 +392,11 @@ pub(crate) fn unused_entries_until(
 ) -> Result<Vec<UnusedEntry>, StoreError> {
     // A save holding the lock may have created entries it has not committed.
     let _lock = take_lock(&vault.lock_path, deadline)?;
+    // A delete's mark is settled first where no call can still be running, so
+    // an entry whose late delete landed is not listed again.
+    for (name, store, probed) in super::inflight::probe_all(&vault.index, stores) {
+        tracing::debug!(entry = %name, store = store.as_str(), ?probed, "a pending delete was probed");
+    }
     let mut unused = Vec::new();
     for live in vault.index.live()? {
         if referenced.contains(&live.name) {

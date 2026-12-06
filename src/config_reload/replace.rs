@@ -642,7 +642,8 @@ impl ReloadContext {
             )));
         }
         match crate::config::read_config_text(target) {
-            Ok(Some(text)) => Ok(text.into_bytes()),
+            // Transitional plain copy, removed in PR 3 (the writer's owner).
+            Ok(Some(text)) => Ok(text.expose_str().as_bytes().to_vec()),
             Ok(None) => Err(ReplaceError::NoConfigFile),
             Err(UnreadConfig::Refused(why)) => Err(ReplaceError::ConfigRefused(why)),
             Err(UnreadConfig::Failed(why) | UnreadConfig::NotTheConfig(why)) => {

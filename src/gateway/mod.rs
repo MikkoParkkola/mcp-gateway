@@ -79,6 +79,7 @@ pub(crate) mod syn_scan_support;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) mod egress_fixture;
 mod openwebui_adapter;
+pub(crate) use openwebui_adapter::AssertionChecked;
 pub(crate) mod outbound;
 pub mod proxy;
 #[cfg(tp4)]
@@ -103,6 +104,7 @@ mod restart_status;
 #[cfg(test)]
 mod route_check_matrix_tests;
 mod router;
+pub(crate) use router::SessionConfirmed;
 /// The bind-host classifiers `setup export` shares with the router.
 #[cfg(feature = "config-export")]
 pub(crate) use router::{is_wildcard_bind, strip_brackets};
@@ -127,6 +129,8 @@ pub(crate) use router::grant_subject_from_verified_identity;
 pub(crate) use stop_budget::BACKEND_RESERVE_FOR_TEST;
 pub(crate) mod search_disclosure;
 mod server;
+/// The verified-peer-chain token: the only way to a `CertIdentity`.
+pub(crate) use server::PeerChainVerified;
 /// The one stdio admission identifier, re-exported so a consumer outside
 /// `gateway` can name it WITHOUT `server` itself becoming crate-visible.
 /// It is the stdio caller's audit and display principal only: it decides

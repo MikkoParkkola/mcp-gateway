@@ -108,6 +108,7 @@ static ALLOW_ALL: crate::gateway::authz::AllowAll = crate::gateway::authz::Allow
 pub(super) fn context(retry: &crate::protocol::mrtr::RetryFields) -> MetaMcpCallerContext<'_> {
     let declared = classify_request(None, None).declared_capabilities();
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         signing: None,
         execution: None,

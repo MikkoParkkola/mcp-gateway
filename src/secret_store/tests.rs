@@ -88,6 +88,7 @@ impl Fake {
 }
 
 impl SecretStore for Fake {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }
@@ -598,4 +599,44 @@ fn r3b_witness_child() {
     );
     println!("PROBE LOCK={}", vault.lock_path().display());
     println!("r3b witness child ok");
+}
+
+/// SAVE.5 (S5a-1): a save whose lock wait runs out is refused as Busy before
+/// the store is called, and a later save takes the released lock.
+#[test]
+fn s5a_a_lock_wait_that_runs_out_is_busy_and_writes_nothing() {
+    let (dir, vault) = vault();
+    let held = crate::fs_lock::ExclusiveFileLock::try_acquire(&dir.path().join("vault.lock"))
+        .expect("the test holds the vault lock");
+    let store = Fake::new();
+    let refused = super::save::begin(&vault, &store, &three(), std::time::Instant::now());
+    assert!(
+        matches!(refused, Err(SaveError::Refused(StoreError::Busy))),
+        "{:?}",
+        refused.as_ref().err()
+    );
+    assert_eq!(count(&store.calls(), "create"), 0, "{:?}", store.calls());
+    assert_eq!(index_text(dir.path()), "", "nothing indexed");
+    drop(refused);
+    drop(held);
+    let later = super::save::begin(
+        &vault,
+        &store,
+        &three(),
+        // Hang guard only: the lock is free, so this save succeeds at once.
+        std::time::Instant::now() + crate::test_wait::HANG_BOUND,
+    );
+    assert!(later.is_ok(), "{:?}", later.as_ref().err());
+}
+
+/// SAVE.5 (S5b): the lock wait's reason names no holder: a save and an
+/// unused-secrets read take the same lock.
+#[test]
+fn s5b_a_lock_wait_reason_names_no_holder() {
+    let reason = StoreError::Busy.reason();
+    assert_eq!(
+        reason,
+        "the secret vault was busy until the deadline; nothing was written"
+    );
+    assert!(!reason.contains("another save"), "{reason}");
 }

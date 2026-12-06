@@ -326,6 +326,7 @@ fn api_key_identity_is_some_only_for_an_authenticated_api_key() {
         authenticated: bool,
     ) -> crate::gateway::auth::AuthenticatedClient {
         crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             name: "alice".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],

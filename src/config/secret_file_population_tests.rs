@@ -53,6 +53,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     ("src/cli/invoke.rs", "reads stdin, not a file"),
     (
+        "src/cli/credential/files.rs",
+        "folder opened for fsync only; reads no file content (keys and profiles go through private_read::read_bounded)",
+    ),
+    (
         "src/cli_support/init.rs",
         "init creates its own config and sample files with create_new and removes them on rollback; the admin token goes through the secret store, never a raw file here; it reads no existing secret file",
     ),
@@ -286,12 +290,20 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) source scanner reading the crate's own source for the MIK-8387 boundary pins; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/session_client.rs",
+        "cfg(test) session pin re-reading each production source file the shared walk reaches, to list the lines naming the session kind; no secret",
+    ),
+    (
         "src/gateway/meta_mcp/boundary_pins/caller_view.rs",
         "cfg(test) source scanner reading the crate's own sources to count unfiltered capability-provider reads; no secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/identity_sources.rs",
         "cfg(test) identity-source pin: hashes the bytes of the three identity-type source files; no secret",
+    ),
+    (
+        "src/gateway/meta_mcp/boundary_pins/own_store_mints.rs",
+        "cfg(test) own-store token pin: reads each production source file the shared walk reaches, to count where the token is built; no secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/invoke_stages.rs",
@@ -353,6 +365,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/personal_accounts/storage.rs",
         "own stricter check: O_NOFOLLOW, fstat, no group or world bits (R4)",
+    ),
+    (
+        "src/private_read.rs",
+        "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
     ),
     (
         "src/preview_sandbox/linux/ca_bundle.rs",

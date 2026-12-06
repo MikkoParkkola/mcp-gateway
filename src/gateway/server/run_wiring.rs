@@ -238,6 +238,22 @@ impl Gateway {
         Ok(())
     }
 
+    /// Wait for the record writes handed off dropped requests (D2.5); one
+    /// still open at the deadline is reported, never silently lost.
+    pub(super) async fn drain_audit_jobs(
+        jobs: &crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs,
+        drain_timeout: std::time::Duration,
+    ) {
+        let open = jobs.drain(drain_timeout).await;
+        if open > 0 {
+            warn!(
+                target: RUN_TARGET,
+                open_audit_jobs = open,
+                "Drain timeout reached with audit records still being written"
+            );
+        }
+    }
+
     /// Wait, up to `drain_timeout`, for every in-flight request to finish.
     pub(super) async fn drain_inflight(
         inflight: &tokio::sync::Semaphore,
@@ -290,7 +306,7 @@ impl Gateway {
     /// `run.rs` unchanged).
     pub(super) fn load_playbooks(&self, meta_mcp: &MetaMcp) {
         // Load playbooks if enabled
-        if self.config.playbooks.enabled {
+        if self.config.playbooks.is_enabled() {
             let mut engine = PlaybookEngine::new();
             let mut total_playbooks = 0;
             for dir in &self.config.playbooks.directories {

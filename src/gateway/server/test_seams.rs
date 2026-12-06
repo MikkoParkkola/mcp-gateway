@@ -61,11 +61,18 @@ pub(super) struct TestSeams {
     /// open across the drain (MIK-8156).
     #[cfg(test)]
     inflight: Option<oneshot::Sender<std::sync::Arc<tokio::sync::Semaphore>>>,
-    /// Receives the stdio session's Meta-MCP, so a test can read the
-    /// continuation table that session holds (MIK-8176). A mutex because
+    /// Receives `run`'s audit jobs, so a test can hold one across the drain
+    /// (D2.5).
+    #[cfg(test)]
+    audit_jobs: Option<
+        oneshot::Sender<std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>>,
+    >,
+    /// Receives the serving session's Meta-MCP (stdio or HTTP), so a test can
+    /// read the continuation table that session holds (MIK-8176) or drive its
+    /// reload context. A mutex because
     /// `run_stdio_on` reports it through `&self`.
     #[cfg(test)]
-    stdio_meta_mcp: std::sync::Mutex<
+    meta_mcp: std::sync::Mutex<
         Option<oneshot::Sender<std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>>>,
     >,
     /// The stdio telemetry saver's interval (MIK-8364); `None` is the
@@ -98,6 +105,10 @@ pub(super) struct TestSeams {
     /// after its first directory, so a row can prove the scan's exit guard.
     #[cfg(test)]
     pub(super) capability_scan_panics: std::sync::atomic::AtomicBool,
+    /// `run` starts no config file watcher, so a row's explicit reload is
+    /// the only one.
+    #[cfg(test)]
+    pub(super) no_config_watcher: bool,
 }
 
 impl TestSeams {
@@ -163,14 +174,14 @@ impl TestSeams {
             .take()
     }
 
-    /// Hand the stdio session's Meta-MCP to the test that asked for it.
+    /// Hand the serving session's Meta-MCP to the test that asked for it.
     #[cfg(test)]
-    pub(super) fn report_stdio_meta_mcp(
+    pub(super) fn report_meta_mcp(
         &self,
         meta_mcp: &std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>,
     ) {
         let sender = self
-            .stdio_meta_mcp
+            .meta_mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
@@ -184,6 +195,17 @@ impl TestSeams {
     pub(super) fn report_inflight(&mut self, inflight: &std::sync::Arc<tokio::sync::Semaphore>) {
         if let Some(sender) = self.inflight.take() {
             sender.send(std::sync::Arc::clone(inflight)).ok();
+        }
+    }
+
+    /// Hand `run`'s audit jobs to the test that asked for them.
+    #[cfg(test)]
+    pub(super) fn report_audit_jobs(
+        &mut self,
+        jobs: &std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>,
+    ) {
+        if let Some(sender) = self.audit_jobs.take() {
+            sender.send(std::sync::Arc::clone(jobs)).ok();
         }
     }
 }
@@ -295,15 +317,27 @@ impl super::Gateway {
         receiver
     }
 
-    /// The stdio session's Meta-MCP, sent once `run_stdio_on` builds it.
+    /// `run`'s audit jobs, sent once `run` builds them.
     #[cfg(test)]
-    pub(super) fn stdio_meta_mcp_for_test(
+    pub(super) fn audit_jobs_for_test(
+        &mut self,
+    ) -> oneshot::Receiver<std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>>
+    {
+        let (sender, receiver) = oneshot::channel();
+        self.test_seams.audit_jobs = Some(sender);
+        receiver
+    }
+
+    /// The serving session's Meta-MCP, sent once `run_stdio_on` or `run`
+    /// builds it.
+    #[cfg(test)]
+    pub(super) fn meta_mcp_for_test(
         &mut self,
     ) -> oneshot::Receiver<std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>> {
         let (sender, receiver) = oneshot::channel();
         *self
             .test_seams
-            .stdio_meta_mcp
+            .meta_mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
         receiver
@@ -339,6 +373,11 @@ impl super::Gateway {
 #[cfg(test)]
 #[path = "shutdown_order_tests.rs"]
 mod shutdown_order_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "audit_jobs_shutdown_tests.rs"]
+mod audit_jobs_shutdown_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

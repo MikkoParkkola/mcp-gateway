@@ -97,6 +97,13 @@ pub(crate) struct Subscription {
     pub obs_basis: Option<super::observation::ObsBasis>,
 }
 
+/// Proof that an identity's fields came from a row this gateway stored. Its
+/// field is private, so only this module can make one; it is minted only by
+/// the two read-back methods below, which the events module alone can call.
+pub(crate) struct ReadFromOwnStore {
+    _sealed: (),
+}
+
 /// A subscriber's observed identity as a row stores it on disk: the fields of
 /// the verified identity it was written from, in the same JSON shape, so rows
 /// written before it load unchanged. Bytes are no verification, so it never
@@ -117,8 +124,13 @@ impl StoredIdentity {
     /// The verified identity these fields name, through the checked
     /// constructor: `None` for one that names nobody (an empty or blank
     /// issuer or subject), which then observes as no one.
-    pub(crate) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+    ///
+    /// What it vouches for, and no more: these fields arrived through a stored
+    /// row. Code inside this module could still deserialize such a row from
+    /// any text, so nothing here proves a verifier ever saw the values.
+    pub(super) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
             self.issuer.clone(),
             self.subject.clone(),
             self.email.clone(),
@@ -212,6 +224,34 @@ pub(crate) enum LiveBinding {
 }
 
 impl LiveBinding {
+    /// The identity an OIDC bearer binding names, read back from the fields
+    /// this gateway stored when it verified the bearer: `None` for any other
+    /// binding, and for one that names nobody.
+    ///
+    /// The same limit as the stored identity's read-back: any crate code that
+    /// can name this enum can fill an OIDC binding from plain strings and hand
+    /// it in, so the token says where the fields came from, not who checked them.
+    pub(super) fn oidc_identity(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+        let Self::OidcBearer {
+            issuer,
+            subject,
+            email,
+            groups,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
+            issuer.clone(),
+            subject.clone(),
+            email.clone(),
+            None,
+            groups.clone(),
+        )
+    }
+
     /// The credential kind this binding re-checks.
     pub(crate) const fn kind(&self) -> crate::security::audit::CredentialKind {
         use crate::security::audit::CredentialKind as Kind;
@@ -240,7 +280,7 @@ impl Credential {
     /// Whether delivery may outlive this credential only up to a bound: every
     /// kind but an API key, whose expiry and grant every attempt re-reads.
     pub(crate) const fn bounded(&self) -> bool {
-        !matches!(
+        !core::matches!(
             self.kind,
             crate::security::audit::CredentialKind::ApiKey
                 | crate::security::audit::CredentialKind::None
@@ -303,22 +343,9 @@ impl Subscription {
     /// The identity a per-user backend observes this row as: an OIDC
     /// bearer's own fields, so nothing is stored twice, or the stored one.
     pub(crate) fn observed_as(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
-        if let Some(LiveBinding::OidcBearer {
-            issuer,
-            subject,
-            email,
-            groups,
-            ..
-        }) = &self.binding
-        {
+        if let Some(binding @ LiveBinding::OidcBearer { .. }) = &self.binding {
             // Checked: a binding that names nobody observes as no one.
-            return crate::key_server::oidc::VerifiedIdentity::checked(
-                issuer.clone(),
-                subject.clone(),
-                email.clone(),
-                None,
-                groups.clone(),
-            );
+            return binding.oidc_identity();
         }
         self.observed_identity.as_ref()?.verified()
     }
@@ -387,7 +414,7 @@ impl std::fmt::Debug for Verified {
 pub(crate) fn verified_file(principal: &str, url: &str) -> String {
     let digest =
         crate::hashing::sha256_hex(&serde_json::to_vec(&[principal, url]).unwrap_or_default());
-    format!("{digest}.json")
+    std::format!("{digest}.json")
 }
 
 /// Create `dir` (and parents) owner-only.
@@ -448,7 +475,7 @@ pub(crate) fn write_record<T: Serialize>(
         reason = "temp name: a record's temporary write name"
     )]
     let suffix = rand::random::<u64>();
-    let temp = dir.join(format!(".{name}.{suffix}.tmp"));
+    let temp = dir.join(std::format!(".{name}.{suffix}.tmp"));
     // The handle is closed before the rename: Windows refuses to move a file
     // that is still open under an exclusive share mode.
     let written = {
@@ -562,18 +589,33 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    sync_with(dir, || {
+        #[cfg(windows)]
+        let synced = crate::private_fs::sync_dir(dir);
+        #[cfg(not(windows))]
+        let synced = std::fs::File::open(dir).and_then(|f| f.sync_all());
+        synced
+    })
+}
+
+/// Runs `sync`, the sync of directory `dir` (by path or through a held
+/// handle), behind the test-build fault seam: an armed failure for `dir`
+/// fires before it, and a success is counted.
+pub(crate) fn sync_with(
+    dir: &Path,
+    sync: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     #[cfg(test)]
     if sync_fault::take(dir) {
         return Err(std::io::Error::other("injected directory sync failure"));
     }
-    #[cfg(windows)]
-    let synced = crate::private_fs::sync_dir(dir);
-    #[cfg(not(windows))]
-    let synced = std::fs::File::open(dir).and_then(|f| f.sync_all());
+    let synced = sync();
     #[cfg(test)]
     if synced.is_ok() {
         sync_fault::count(dir);
     }
+    #[cfg(not(test))]
+    let _ = dir;
     synced
 }
 

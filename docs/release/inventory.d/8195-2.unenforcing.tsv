@@ -8,7 +8,7 @@ src/jitter.rs	full_jitter	1	Random jitter on a retry gap; no decision.
 src/gateway/server/warmstart/retry.rs	retry_warm_start_attempts	1	Generic retry loop that sleeps and re-invokes an attempt closure under a timeout; the actual backend call and any refusal are in Backend::ensure_started and warm_tools.
 src/gateway/server/warmstart.rs	build_warm_start_list	1	Collects backend names into the warm-start list via resolve_warm_start_names; plain selection plumbing.
 src/gateway/server/warmstart.rs	warm_start_prefetches_tools	1	Const matches! that is true for both modes; no decision.
-src/gateway/server/warmstart.rs	warm_start_until_cached	1	Retry orchestration that resolves the backend by name, skips a superseded instance and calls ensure_started and warm_tools; it carries no auth decision, which is made in Backend::ensure_started and the transport (borderline: it gates the warm-start backend call on instance identity).
+src/gateway/server/warmstart.rs	warm_start_until_cached	1	Runs the warm start's retry loop (warm_until_cached) inside the non-interactive login scope, so no warm path can begin an OAuth login; the transport's start reads the scope and makes that decision (borderline: it chooses the scope every warm path runs under).
 src/gateway/server/warmstart.rs	drop	2	SettleOnExit::drop nudges tool listeners with NudgeKind::Resolved when an attempt ends; notification plumbing only.
 src/gateway/server/warmstart.rs	resolve_warm_start_names	1	Returns the configured backend names or all names and logs the choice; selection plumbing, no decision.
 src/gateway/server/support.rs	new	1	Stores the inner RustlsAcceptor in PeerCertIdentityAcceptor; pure constructor, the identity decision is in client_identity_from_peer_chain and PeerCertIdentityService::call.

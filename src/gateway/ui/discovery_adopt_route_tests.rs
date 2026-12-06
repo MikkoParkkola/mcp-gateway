@@ -174,6 +174,7 @@ impl Route {
 
 fn client(admin: bool) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "adopt-route".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

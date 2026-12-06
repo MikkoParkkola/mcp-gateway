@@ -9,7 +9,9 @@ use crate::gateway::router::ui_access_matrix_test_rows::Loaded;
 
 pub(super) fn check_coverage(loaded: &Loaded, computed: &Matrix) -> Result<(), String> {
     for file in &loaded.files {
-        if !cfg!(feature = "cost-governance") && file.path == routes::UI_COSTS {
+        if !cfg!(feature = "cost-governance")
+            && crate::gateway::router::tests::UI_COST_GATED.contains(&file.path.as_str())
+        {
             continue;
         }
         let prefix = format!("{}\t", file.path);
@@ -24,7 +26,9 @@ pub(super) fn render(loaded: &Loaded, computed: &Matrix) -> (String, Vec<String>
     let mut blocks = String::new();
     let mut divergent = Vec::new();
     for file in &loaded.files {
-        if !cfg!(feature = "cost-governance") && file.path == routes::UI_COSTS {
+        if !cfg!(feature = "cost-governance")
+            && crate::gateway::router::tests::UI_COST_GATED.contains(&file.path.as_str())
+        {
             continue;
         }
         let mut rendered = file.clone();

@@ -9,6 +9,34 @@
 # accepting, with a reason + review date. One CVE id per line:
 #   CVE-2024-12345  # accepted: <reason>; review 2026-07-01
 #
-# Keep this empty. The right fix for a fixable base-image CVE is to bump the
-# base image (FROM debian:bookworm-slim -> newer) or the offending package, not
-# ignore it.
+# Keep this as short as possible: the right fix for a fixable base-image CVE is
+# to bump the base image (FROM debian:bookworm-slim -> newer) or the offending
+# package, not ignore it. An entry is only for a fix that cannot be taken yet,
+# and carries an exp: date so it lapses instead of lingering.
+
+# tar 7.5.21 in the runtime-full image's npm: the node-tar advisory batch of
+# 2026-12-02, fifteen HIGH CVEs, fixed in tar 8.x (one also in 7.5.24). At
+# 7.5.24 the scan, with CVE-2026-140230 ignored, reported 17, so 7.5.24 carries
+# 18 against 7.5.21's 15: four more advisories affect tar from 7.5.22 up to but
+# not including 8.0.0. So tar stays at 7.5.21, the version the release line
+# already pins. tar 8.0.0 and 8.1.1 both break npm 12.0.2: `npm pack` fails
+# with "source.once is not a function" (the Dockerfile's post-patch check
+# catches it). Remove these lines when npm works with tar >= 8.0.2. Ticket:
+# drafted in the PR that added these lines (image-scan family). They expire
+# 2027-01-02.
+CVE-2026-140229 exp:2027-01-02
+CVE-2026-140230 exp:2027-01-02
+CVE-2026-140231 exp:2027-01-02
+CVE-2026-140234 exp:2027-01-02
+CVE-2026-140235 exp:2027-01-02
+CVE-2026-140236 exp:2027-01-02
+CVE-2026-140238 exp:2027-01-02
+CVE-2026-140239 exp:2027-01-02
+CVE-2026-140240 exp:2027-01-02
+CVE-2026-140242 exp:2027-01-02
+CVE-2026-140244 exp:2027-01-02
+CVE-2026-140245 exp:2027-01-02
+CVE-2026-140246 exp:2027-01-02
+CVE-2026-140247 exp:2027-01-02
+CVE-2026-140249 exp:2027-01-02
+CVE-2026-140250 exp:2027-01-02

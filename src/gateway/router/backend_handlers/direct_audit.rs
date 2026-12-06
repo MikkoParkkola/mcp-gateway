@@ -37,15 +37,21 @@ pub(super) struct DirectCall {
     /// The id of the incoming request: a refusal answers `id: null`, and the
     /// `FailClosed` 503 must still echo what the caller sent.
     request_id: Option<RequestId>,
+    /// The revision stamp of the generation the call's gates judge under,
+    /// set where the route pins it; the record names it.
+    pin: Option<crate::config_reload::Stamp>,
 }
 
 impl DirectCall {
     /// `Some` only for a `tools/call`: D1 audits invocations, nothing else.
+    /// `pin` is the generation the call's gates judge under; the record
+    /// names its revision.
     pub(super) fn of(
         request: &Value,
         client: Option<&AuthenticatedClient>,
         grant_subject: Option<&GrantSubject>,
         record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&crate::config_reload::Generation>,
     ) -> Option<Self> {
         if request.get("method").and_then(Value::as_str) != Some("tools/call") {
             return None;
@@ -72,6 +78,7 @@ impl DirectCall {
             request_id: request
                 .get("id")
                 .and_then(|id| serde_json::from_value(id.clone()).ok()),
+            pin: pin.map(|pinned| pinned.stamp().clone()),
         })
     }
 }
@@ -99,6 +106,25 @@ pub(super) fn direct_outcome(status: StatusCode, body: &Value) -> AuditOutcome {
         }
         None => AuditOutcome::Ok,
     }
+}
+
+/// The call's audit input: a response-firewall refusal noted at the scan is
+/// classed as `from_result` classes `Err(ResponseFirewallRefused)`: `denied`
+/// with its code. Otherwise the answer's class.
+fn answered_outcome(status: StatusCode, body: &Value, notes: &DispatchNotes) -> AuditOutcome {
+    if notes.response_refused() {
+        return AuditOutcome::Denied(crate::Error::ResponseFirewallRefused.to_rpc_code());
+    }
+    direct_outcome(status, body)
+}
+
+/// Whether a firewall refused this call's answer: noted at the scan, or (a
+/// stored replay) marked in the answer's body.
+fn firewall_refused(notes: &DispatchNotes, body: &Value) -> bool {
+    notes.response_refused()
+        || body
+            .get("error")
+            .is_some_and(crate::gateway::meta_mcp::invoke::dispatch_guards::is_firewall_refusal)
 }
 
 /// What the inner handler learns that the read verdict needs (MIK-7116.MIN.2):
@@ -185,12 +211,14 @@ pub(super) async fn audited_call(
     crate::gateway::meta_mcp::sealed_hold::scoped(Box::pin(judged)).await
 }
 
-/// The credential `request` presented, as the delivery record names it.
+/// The credential `request` presented, as the delivery record names it, with
+/// the request's own previous-secret match.
 fn presented_credential(
     request: &axum::http::Request<axum::body::Body>,
 ) -> (
     crate::security::audit::CredentialKind,
     crate::gateway::record_principal::InternalPrincipal,
+    bool,
 ) {
     let client = request
         .extensions()
@@ -198,6 +226,7 @@ fn presented_credential(
     (
         crate::security::audit::CredentialKind::of(client),
         client.map(|c| c.principal.clone()).unwrap_or_default(),
+        client.is_some_and(|c| c.previous_secret),
     )
 }
 
@@ -208,7 +237,7 @@ async fn audited_call_judged(
 ) -> crate::gateway::outbound::OutboundReply {
     // MIK-8672: captured before the request moves on, so a refusal in any later stage still names the
     // presented credential; a local, not an Option, so the writer below cannot be reached without it.
-    let (credential_kind, principal) = presented_credential(&request);
+    let (credential_kind, principal, previous_secret) = presented_credential(&request);
     let mut call = None;
     let mut reads = DirectReads::default();
     let guard = super::super::helpers::read_guard(&state);
@@ -290,6 +319,7 @@ async fn audited_call_judged(
                 DeliveryCredential {
                     kind: credential_kind,
                     principal: principal.record_form(&state.record_key()),
+                    previous_secret,
                 },
                 read,
             )
@@ -352,7 +382,13 @@ pub(super) async fn record(
         .tool
         .as_deref()
         .and_then(|tool| crate::gateway::meta_mcp::visible::memo::denial_code(server, tool))
-        .map_or_else(|| direct_outcome(*status, body), AuditOutcome::Denied);
+        .filter(|_| !notes.response_refused())
+        // D2.1: a refusal by the scan is the audit input over the memo's
+        // code; the memo's check stays in the notes below.
+        .map_or_else(
+            || answered_outcome(*status, body, &notes),
+            AuditOutcome::Denied,
+        );
     // A withheld call's record carries the memo's code, so its check.
     let mut notes = notes;
     if let Some(refusal) = call
@@ -367,9 +403,7 @@ pub(super) async fn record(
     let answered = outcome;
     let outcome = notes.outcome(outcome);
     // D4: counted before the log check, so auth off still counts.
-    let firewall = body
-        .get("error")
-        .is_some_and(crate::gateway::meta_mcp::invoke::dispatch_guards::is_firewall_refusal);
+    let firewall = firewall_refused(&notes, body);
     if let Some(reason) = crate::security::security_metrics::direct_denial(outcome, body, firewall)
     {
         use crate::security::security_metrics::{DenialReason, DenialRoute, denied};
@@ -402,7 +436,7 @@ pub(super) async fn record(
         .who
         .credential_kind
         .unwrap_or(crate::security::audit::CredentialKind::None);
-    let decision = Box::new(notes.decided(&state.meta_mcp, outcome, kind));
+    let decision = Box::new(notes.decided(&state.meta_mcp, call.pin.as_ref(), outcome, kind));
     let attribution = notes.attribution(&state.meta_mcp, tenants, body.get("result"));
     let trace_id = trace_id.to_owned();
     let envelope = AuditEnvelope {

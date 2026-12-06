@@ -54,6 +54,11 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
         "cargo: builds and runs macOS lib test part 5",
     ("scripts/ci/lib-parts.sh", ("export", "$PART", "<TMP>/lib-bin")): "cargo: builds one part of the Linux lib test binary",
     ("scripts/ci/lib-parts.sh", ("export", "1", "<TMP>/lib-bin")): "cargo: builds part 1 of the Linux lib test binary, the live map rows' part",
+    # pre-push lints the whole target on the developer's machine (its clippy --all-targets step covers these calls).
+    ("scripts/ci/lib-parts.sh", ("clippy", "--all-features", "--", "-D", "warnings")):
+        "cargo: lints the lib test target one part at a time",
+    ("scripts/ci/lib-parts.sh", ("clippy", "$combo", "--", "-D", "warnings")):
+        "cargo: lints the lib test target one part at a time, per feature combination",
     ("scripts/ci/memory-tripwire.sh", ("2048", "<TMP>/memory-trend.txt")): "ci-env: reads this job's swap-out and cgroup memory.peak",
     ("scripts/ci/lib_union.py", ("<TMP>/lib-bin", "<TMP>/expected")): "artifact: compares the lists of the part binaries linux-lib-build built",
     ("scripts/dev/test_parts.py", ("expect", "x86_64-unknown-linux-gnu", "<TMP>/expected")): "artifact: writes the expected lists the union check compares with the part binaries'",
@@ -92,6 +97,7 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: real npm pack in Docker, CI expects exit 1 (MIK-8513 served-bytes step)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-wont-start.rs", "--integrity", "scripts/dev/testdata/registry-wont-start.integrity.json")): "network: starts packages in Docker, CI expects exit 1 (MIK-8513 won't-start step)",
     ("scripts/release/check_known_issues.py", ("--release",)): "release: tag-time form",
+    ("scripts/release/check_man_page.py", ("release/mcp-gateway.1", "release/$NAME")): "binary: needs a built release binary (the signing rehearsal)",
     ("scripts/release/check_release_assets.py", ("sbom", "--version", "$version", "--sbom-only", "${{matrix.artifact}}${{matrix.suffix}}")): "binary: needs a built release binary and syft",
     ("scripts/release/check_scope_acceptance.py", ("--publish-check",)): "release: publish-time form",
     ("scripts/release/check_tag_manifest.py", ()): "release: needs a tag in GITHUB_REF_NAME",
@@ -136,6 +142,9 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
         "which pre-push already runs on the change, and CI runs this suite on every PR"
     ),
     ('scripts/ci/changed-scope.sh', ('$MERGE_SHA', '$PR_NUMBER', '<HEAD>')): "ci-env: classifies this PR's changes from the event's merge SHA and PR number",
+    ('scripts/ci/changed-scope.sh', ('--range', '$BEFORE', '$MERGE_SHA')): (
+        "ci-env: classifies a release-line push from the event's before and after SHAs"
+    ),
     ('scripts/ci/check-cap-validate-pins.sh', ('target/debug/mcp-gateway',)): 'binary: runs a built target/debug/mcp-gateway',
     ('scripts/ci/check-recursion-margin.sh', ()): "cargo: builds and measures the gateway's stack use",
     ('scripts/ci/mingw-debs.sh', ('download', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
@@ -162,8 +171,8 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ('scripts/release/grep_no_test_hook.sh', ('image-mcp-gateway',)): 'artifact: inspects the built image or release binary',
     ('scripts/release/grep_no_test_hook.sh', ('target/release/mcp-gateway',)): 'artifact: inspects the built image or release binary',
     ('scripts/release/nfr_upgrade_1_rehearsal.sh', ()): 'binary: runs a built target/debug/mcp-gateway (upgrade rehearsal)',
-    ('scripts/release/sign-release-assets.sh', ('release', '$version', '$NAME')): 'release: signs release assets',
-    ('scripts/release/verify-release-assets.sh', ('published', '$VERSION', '$NAME')): 'release: verifies published release assets',
+    ('scripts/release/sign-release-assets.sh', ('release', '$version', '--doc', 'mcp-gateway.1', '$NAME')): 'release: signs release assets',
+    ('scripts/release/verify-release-assets.sh', ('published', '$VERSION', '--doc', 'mcp-gateway.1', '$NAME')): 'release: verifies published release assets',
     ('scripts/test-task-sdk-recovery.sh', ()): 'cargo: builds and runs the task SDK recovery test under docker',
 }
 
@@ -174,7 +183,7 @@ NON_POSIX_SHELLS = ("pwsh", "powershell", "cmd")
 # The doc/CLI-reading Rust targets (§7). Derived on every push and checked
 # against this set (R3): a new reader is pinned here, a lost one is a regression.
 RUST_TARGETS = frozenset({
-    "capability_pin_policy", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims",
+    "capability_pin_policy", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims", "completion_shells",
     "docs_yaml_examples_load", "e2e_quickstart_minimal_config", "init_admin_token_docs", "kubernetes_manifest_tests", "mik_5226_acs", "mik_6550_roadmap",
     "mik_6556_trust_cbom", "mik_6977_acs", "mik_7272_conformance", "mik_8783_cli_help",
     "mik_8783_docs", "mik_8783_upgrade_retired_settings", "public_claims_validation",
@@ -232,7 +241,7 @@ def _steps(root, path, seen):
 # Lines that name a .sh in a non-canonical form and stay so, each CI-only with a reason
 # (workflow file, the line with its whitespace collapsed). Every other such line fails closed.
 CI_ONLY_LINES: dict[tuple[str, str], str] = {
-    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" "$NAME"; then'):
+    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then'):
         "release: the tag release job's tampered-copy check, against a draft release",
     ("ci.yml", 'TAG_COMMIT="$GITHUB_SHA" SIGNER_IDENTITY="$IDENTITY" SIGNER_ISSUER="$SIGNER_ISSUER" '
                'CHART_NOTES="$RUNNER_TEMP/chart-notes.md" scripts/release/publish_pinned_chart.sh "$image" "$repo" '
@@ -497,6 +506,19 @@ def pre_push_clippy(root: pathlib.Path) -> list[tuple[list[str], dict]]:
     return found
 
 
+def _helper_clippy_words(stage):
+    """The words after `clippy` that `scripts/ci/lib-parts.sh clippy FLAGS -- ARGS` stands for, or None. The helper
+    lints what `cargo clippy FLAGS --all-targets -- ARGS` would (one lib test part at a time), so pre-push must still
+    cover that command."""
+    try:
+        words = shlex.split(stage)
+    except ValueError:
+        return None
+    if len(words) >= 2 and words[0].endswith("scripts/ci/lib-parts.sh") and words[1] == "clippy":
+        return ["--all-targets", *words[2:]]
+    return None
+
+
 def _ci_clippy(root):
     """(workflow, command text, words after clippy, env) for every clippy command a
     PR workflow's pedantic job runs; an unreadable one is (workflow, text, None, error)."""
@@ -509,6 +531,10 @@ def _ci_clippy(root):
             base_env = {**wf_env, **(job.get("env") or {}), **(step.get("env") or {})}
             for stage in _shell_commands(str(step["run"])):
                 stage = " ".join(stage.split())
+                helper = _helper_clippy_words(stage)
+                if helper is not None:
+                    found.append((path.name, stage, helper, dict(base_env)))
+                    continue
                 if "cargo" not in stage:  # not "clippy": `cargo ${{ matrix.cmd }}` must be read
                     continue
                 try:
@@ -774,6 +800,30 @@ class Rows(unittest.TestCase):
         self.t.workflow("ci.yml", ci.replace("cargo --locked clippy", "cargo ${{ matrix.cmd }}"))
         self.t.pre_push(good)
         self.assertTrue(any(p.startswith("cannot read CI clippy command") for p in problems(self.t.root, ci_only={})))
+
+    # D26b (SPLIT.8): the pedantic job lints through scripts/ci/lib-parts.sh clippy, which lints what
+    # `cargo clippy --all-targets` would, one part at a time. The scan reads the helper call as that command, so
+    # pre-push's coverage of it is still checked rather than silently dropped.
+    def test_d26b_the_helper_clippy_call_is_read_as_all_targets(self):
+        ci = (
+            "on:\n  pull_request:\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  check:\n    name: Clippy (pedantic)\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings\n"
+        )
+        self.t.workflow("ci.yml", ci)
+        self.t.pre_push('run_cargo "all" clippy --all-targets --all-features --quiet -- -D warnings\n')
+        coverage = "pre-push runs no clippy covering CI's"
+        self.assertEqual([p for p in problems(self.t.root, ci_only=CI_ONLY) if p.startswith(coverage)], [])
+        self.t.pre_push('run_cargo "lib" clippy --lib --all-features --quiet -- -D warnings\n')
+        self.assertIn("pre-push runs no clippy covering CI's: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings"
+                      " (ci.yml)", problems(self.t.root, ci_only=CI_ONLY))
+
+    # D26c (SPLIT.8): the helper's clippy calls are CI-only, each with its reason: pre-push lints the whole target
+    # on the developer's machine, CI one part at a time.
+    def test_d26c_the_helper_clippy_calls_are_classified(self):
+        for args in (("clippy", "--all-features", "--", "-D", "warnings"), ("clippy", "$combo", "--", "-D", "warnings")):
+            with self.subTest(args=args):
+                self.assertTrue(CI_ONLY.get(("scripts/ci/lib-parts.sh", args), "").startswith("cargo: "))
 
     # D27 (lead ruling 2026-10-23): each of r3's fail-open shapes is now
     # UnsupportedSyntax, named with its step, instead of no execution at all.

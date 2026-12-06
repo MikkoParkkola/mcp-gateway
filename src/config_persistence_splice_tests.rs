@@ -230,8 +230,9 @@ fn a_web_ui_write_after_a_concurrent_removal_is_refused() {
 /// refusal as `Err`, naming the lines and leaving the file untouched.
 #[test]
 fn the_preserving_writer_reports_each_outcome() {
+    use crate::cli_support::SecretPlan;
     use crate::config::Config;
-    use crate::config_persistence::edit_config;
+    use crate::config_persistence::{ConfigPlan, plan_config};
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     // Owner-only, as the loader requires (CONFIG.2): a file it refuses to
@@ -241,10 +242,11 @@ fn the_preserving_writer_reports_each_outcome() {
     write(&path, flow).expect("write");
     let two: Config =
         crate::yaml::from_str("backends:\n  a: {command: a}\n  b: {command: b}\n").expect("config");
-    let refusal = edit_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
+    let refusal = plan_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
         *c = two.clone();
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .map(drop)
     .expect_err("refused");
     assert!(
@@ -255,10 +257,11 @@ fn the_preserving_writer_reports_each_outcome() {
     let block = "backends:\n  a:  # kept by hand\n    command: a\n";
     write(&path, block).expect("write");
     assert_eq!(
-        edit_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
+        plan_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
             *c = two.clone();
-            Ok(())
+            Ok(SecretPlan::none())
         })
+        .and_then(ConfigPlan::apply)
         .map(drop),
         Ok(())
     );

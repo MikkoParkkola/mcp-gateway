@@ -557,6 +557,9 @@ ENV_DOC_SKIP = re.compile(r"UPGRADING-|release-notes|CHANGELOG")
 def extract_env() -> list[Entry]:
     out: dict[str, Entry] = {}
     for path in src_files():
+        # doctor's tables list hidden names; the code that reads each lives elsewhere.
+        if path == HIDDEN_TABLE:
+            continue
         code, _ = prod_scan(path)
         for m in ENV_RE.finditer(code):
             name = m.group()
@@ -864,6 +867,80 @@ def check(doc_text: str, extracted: dict[str, list[Entry]]) -> list[str]:
 # script once parsed the clap derive source by pattern and missed subcommand flags.
 MEMBERSHIP_ELSEWHERE = {"cli": "src/cli/"}
 
+# ── cli cites ────────────────────────────────────────────────────────────────
+# A cli row's "Defined at" line must still declare that row's item: line numbers go stale whenever code above them
+# moves, and nothing else here reads cli lines (membership is the Rust test's). The cited declaration is the cited
+# line plus the attributes and doc comments directly above it; it must name the item (its field, long, short or
+# value name) or the command the item belongs to (the command's variant, or `struct Cli` for the root).
+
+DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*(?::[^:]|[{(])")
+
+
+def declaration(lines: list[str], n: int) -> str:
+    """Line `n` and everything directly above it back to the previous declaration, a brace or a blank line."""
+    out, i = [lines[n - 1]], n - 2
+    while i >= 0:
+        s = lines[i].strip()
+        if not s or s.startswith("}") or s.endswith("{") or (DECL_RE.match(lines[i]) and not s.startswith(("#", "/"))):
+            break
+        out.append(lines[i])
+        i -= 1
+    return "\n".join(out)
+
+
+def camel(word: str) -> str:
+    return "".join(p[:1].upper() + p[1:] for p in re.split(r"[-_]", word))
+
+
+def command_names(words: list[str]) -> list[str]:
+    """How a command's declaration names it: its variant, its explicit name, or `struct Cli` for the root."""
+    cmd = [w for w in words if not w.startswith(("-", "<"))]
+    last = cmd[-1] if cmd else "mcp-gateway"
+    return ["struct Cli"] if last == "mcp-gateway" else [camel(last), f'"{last}"']
+
+
+def item_names(item: str) -> tuple[list[str], str | None]:
+    """The texts one of which a row's declaration must hold, and the short letter a bare `short` may stand for."""
+    words = item.split()
+    last = words[-1]
+    if last in ("--help", "-h", "help"):
+        return command_names(words[:-1]), None
+    if re.fullmatch(r"-[A-Za-z]", last):
+        return [f"short = '{last[1]}'", f"short_alias = '{last[1]}'"] + command_names(words[:-1]), last[1]
+    if last.startswith("--"):
+        return [last[2:].replace("-", "_"), f'"{last[2:]}"'] + command_names(words[:-1]), None
+    if last.startswith("<"):
+        value = last.strip("<>")
+        return [value.lower(), f'"{value}"'] + command_names(words[:-1]), None
+    return command_names(words), None
+
+
+def names_item(decl: str, item: str) -> bool:
+    want, letter = item_names(item)
+    if any(w in decl for w in want):
+        return True
+    # A bare `short` takes the field name's first letter.
+    field = re.search(r"(?m)^\s*(?:pub\s+)?(\w+)\s*:", decl)
+    return bool(letter and field and field.group(1).startswith(letter) and re.search(r"\bshort\b(?!\s*=|_)", decl))
+
+
+def cli_cite_errors(doc_text: str, root: Path = ROOT) -> list[str]:
+    """Every cli row whose cited line no longer declares its item."""
+    errors, files = [], {}
+    for r in parse_doc(doc_text):
+        if r.surface != "cli":
+            continue
+        path, _, n = r.defined.partition(":")
+        if path not in files:
+            p = root / path
+            files[path] = p.read_text(encoding="utf-8").split("\n") if p.is_file() else None
+        lines = files[path]
+        if lines is None or not n.isdigit() or not 1 <= int(n) <= len(lines):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which is no line of a file")
+        elif not names_item(declaration(lines, int(n)), r.id):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which does not declare it")
+    return errors
+
 
 def extract_all() -> dict[str, list[Entry]]:
     return {s: f() for s, f in EXTRACTORS.items()}
@@ -882,7 +959,52 @@ def check_hidden_table(doc_text: str, table_src: str) -> list[str]:
     errors = [f"hidden-key table lists {k!r} twice" for k in sorted({k for k in table if table.count(k) > 1})]
     errors += [f"hidden-key table misses {k!r} (an INTERNAL or AUTO config row)" for k in sorted(want - set(table))]
     errors += [f"hidden-key table lists {k!r}, which is not an INTERNAL or AUTO config row" for k in sorted(set(table) - want)]
-    return errors
+    return errors + hidden_env_errors(doc_text, table_src)
+
+
+def hidden_env_errors(doc_text: str, table_src: str) -> list[str]:
+    """`doctor`'s variable table must hold exactly the env rows the inventory hides."""
+    found = re.search(r"HIDDEN_ENV_VARS: &\[&str\] = &\[(.*?)\];", table_src, re.S)
+    if found is None:
+        return [f"{rel(HIDDEN_TABLE)}: no HIDDEN_ENV_VARS table"]
+    names = re.findall(r'"([^"]+)"', found.group(1))
+    hidden = {r.id for r in parse_doc(doc_text) if r.surface == "env" and r.cls in {"INTERNAL", "AUTO"}}
+    out = [f"variable table repeats {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
+    out += [f"variable table lacks {n!r}, a hidden env row" for n in sorted(hidden - set(names))]
+    out += [f"variable table holds {n!r}, not a hidden env row" for n in sorted(set(names) - hidden)]
+    return out + debug_only_errors(doc_text, found.group(1))
+
+
+# The inventory's own words for a hook a debug build reads and a release build compiles out (the row test the
+# release check's suite uses: scripts/release/test_grep_no_test_hook.py, Inventory).
+DEBUG_ONLY_HOOK = "test hook compiled into debug builds only"
+DEBUG_ONLY_CFG = "#[cfg(debug_assertions)]"
+
+
+def debug_only_errors(doc_text: str, table_body: str) -> list[str]:
+    """Each debug-only hook entry has the debug-assertions cfg line directly above it, and no other entry has one,
+    so an entry is in a build exactly when the hook it names is (scripts/release/grep_no_test_hook.sh)."""
+    hooks = {r.id for r in parse_doc(doc_text)
+             if r.surface == "env" and r.cls == "INTERNAL" and r.reason.startswith(DEBUG_ONLY_HOOK)}
+    # Code only: a trailing `//` comment is dropped and a comment line skipped, since a Rust attribute applies to the
+    # next item across comments. The names hold no `//`, so the split cannot cut one.
+    lines = [code for code in (line.split("//", 1)[0].strip() for line in table_body.split("\n")) if code]
+    out = []
+    for i, line in enumerate(lines):
+        # A line holds one or more entries; a cfg line above it gates only the first, as a Rust attribute applies to
+        # the next element.
+        if not re.fullmatch(r'(?:"[^"]+"\s*,?\s*)+', line):
+            if '"' in line:
+                out.append(f"variable table: cannot read the entry line {line!r}; write plain quoted entries")
+            continue
+        gated = i > 0 and lines[i - 1] == DEBUG_ONLY_CFG
+        for j, name in enumerate(re.findall(r'"([^"]+)"', line)):
+            this_gated = gated and j == 0
+            if name in hooks and not this_gated:
+                out.append(f"variable table: {name!r} is a debug-only test hook; put {DEBUG_ONLY_CFG} directly above it")
+            elif this_gated and name not in hooks:
+                out.append(f"variable table: {name!r} is not a debug-only test hook; drop the {DEBUG_ONLY_CFG} above it")
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -908,6 +1030,7 @@ def main(argv: list[str] | None = None) -> int:
     extracted = extract_all()
     errors = check(args.doc.read_text(encoding="utf-8"), extracted)
     errors += lib_documented()
+    errors += cli_cite_errors(args.doc.read_text(encoding="utf-8"))
     errors += check_hidden_table(args.doc.read_text(encoding="utf-8"), HIDDEN_TABLE.read_text(encoding="utf-8"))
     for line in errors:
         print(line, file=sys.stderr)

@@ -10,14 +10,14 @@
 use crate::cli::stdout::{print, println};
 
 use std::collections::HashMap;
-use std::io::{self, IsTerminal};
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
 use super::config_write::CommentLoss;
 #[cfg(feature = "config-export")]
 use mcp_gateway::cli::{ConnectionMode, ExportTarget};
-use mcp_gateway::cli_support::{shown, store_backend_literals};
+use mcp_gateway::cli_support::{plan_backend_literals, shown};
 #[cfg(test)]
 use mcp_gateway::gateway::test_helpers::write_config_fixture;
 use mcp_gateway::security::sanitize::redact_url_for_diagnostics;
@@ -66,7 +66,9 @@ pub async fn run_setup_command(
     print_discovery_summary(&servers);
 
     // ── 2. Selection ───────────────────────────────────────────────────────
-    let selected = if yes || !io::stdin().is_terminal() {
+    // Off a terminal without --yes the command was refused before it started (cli/entry.rs), so here `yes` alone
+    // means "import all".
+    let selected = if yes {
         println!(
             "Importing all {} discovered servers (--yes).",
             servers.len()
@@ -321,13 +323,13 @@ fn import_servers(
         }
     }
     let mut added = 0;
-    let mut store_step = None;
     let written = super::config_write::write(output, mode, |config| {
         let before: std::collections::HashSet<String> = config.backends.keys().cloned().collect();
         added = merge_servers_into_config(config, selected)?;
-        // The imported servers' literals the shared rule stores go to the
-        // secret store in one save, inside this hold; a value shaped like a
-        // reference stays a reference (ADR-028 B3, checked by the merge).
+        // The imported servers' literals the shared rule stores are planned
+        // here and go to the secret store in one save when the plan is
+        // applied; a value shaped like a reference stays a reference
+        // (ADR-028 B3, checked by the merge).
         let names: Vec<String> = config
             .backends
             .keys()
@@ -335,12 +337,8 @@ fn import_servers(
             .cloned()
             .collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        store_step = Some(store_backend_literals(output, config, &names, &[])?);
-        Ok(())
+        plan_backend_literals(config, &names, &[])
     });
-    if let Some((adoption, _)) = store_step {
-        adoption.settle(&written);
-    }
     written.map_err(|e| {
         // The message can name a client's server and keys: escaped once,
         // here, where it is printed.

@@ -51,7 +51,7 @@ fn recorded(noted: &super::Noted, outcome: crate::security::audit::AuditOutcome)
         .decision(
             Decided::Fresh,
             super::Refused::of(outcome),
-            None,
+            (None, None),
             crate::security::audit::CredentialKind::None,
         )
         .kind

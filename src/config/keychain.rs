@@ -23,7 +23,8 @@ pub(crate) enum KeychainError {
     Locked,
     /// The store cannot be reached: no tool, no session bus, or a refusal.
     Unavailable(String),
-    /// The store did not answer within the bound (ADR-028 rule 7).
+    /// No conclusive answer: the store did not answer within the bound
+    /// (ADR-028 rule 7), or a removal ran but could not be confirmed.
     Timeout,
 }
 
@@ -53,7 +54,7 @@ pub(crate) const BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 /// seam), and waits at most `bound`. A late answer is dropped unread, and a
 /// value in it wiped; the thread itself is left to finish. A write that
 /// times out may still land, which the store core plans for.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn bounded<T: Send + 'static>(
     bound: std::time::Duration,
     delay: std::time::Duration,
@@ -77,6 +78,61 @@ pub(crate) fn bounded<T: Send + 'static>(
         )),
     }
 }
+
+/// [`bounded`] for a delete: `held`, the name's in-flight lock, goes into the
+/// call itself, so it is freed when the native call ends (or its process dies),
+/// never just because the caller stopped waiting at `bound`.
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) fn bounded_holding<T: Send + 'static>(
+    bound: std::time::Duration,
+    delay: std::time::Duration,
+    held: crate::secret_store::InFlight,
+    call: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
+) -> Result<T, KeychainError> {
+    bounded(bound, delay, move || {
+        let _held = held;
+        // A call that panics may already have reached the store, so its
+        // outcome is open: a timeout, never a definite failure.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+            .unwrap_or(Err(KeychainError::Timeout))
+    })
+}
+
+/// A keychain's native removal of one entry, run on the bounded thread.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) type Removal = Box<dyn FnOnce() -> Result<(), KeychainError> + Send>;
+
+/// The `delete` and `delete_holding` of a bounded keychain, written once for
+/// macOS and Windows. The store supplies `bound`, `delay` and a `removal(name)`
+/// method; `$to_store` maps its errors, and `$first`, when given, runs before
+/// either delete (macOS refuses prompts there).
+#[cfg(any(target_os = "macos", windows))]
+macro_rules! bounded_deletes {
+    ($to_store:path $(, $first:path)?) => {
+        fn delete(&self, name: &str) -> Result<(), $crate::secret_store::StoreError> {
+            $( $first().map_err($to_store)?; )?
+            $crate::config::keychain::bounded(self.bound, self.delay, self.removal(name))
+                .map_err($to_store)
+        }
+
+        fn delete_holding(
+            &self,
+            name: &str,
+            held: $crate::secret_store::InFlight,
+        ) -> Result<(), $crate::secret_store::StoreError> {
+            $( $first().map_err($to_store)?; )?
+            $crate::config::keychain::bounded_holding(
+                self.bound,
+                self.delay,
+                held,
+                self.removal(name),
+            )
+            .map_err($to_store)
+        }
+    };
+}
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use bounded_deletes;
 
 /// How many times a delete asks whether the entry is gone, and the wait
 /// between asks. The whole wait stays well inside [`BOUND`].
@@ -115,7 +171,7 @@ pub(crate) fn confirm_absent(
 
 /// The whole delete: `remove` runs the OS delete (an entry already absent
 /// counts as removed), then absence is confirmed. A failed `remove` asks
-/// nothing.
+/// nothing; a confirmation that fails or still sees the entry is a `Timeout`.
 #[cfg(any(windows, test))]
 pub(crate) fn delete_confirmed(
     attempts: u32,
@@ -125,7 +181,10 @@ pub(crate) fn delete_confirmed(
     still_there: impl FnMut() -> Result<bool, KeychainError>,
 ) -> Result<(), KeychainError> {
     remove()?;
-    confirm_absent(attempts, gap, sleep, still_there)
+    // The removal has run: an entry still seen after the checks, or a check
+    // that fails, leaves the outcome open (a timeout keeps the mark for the
+    // listing's probe), never a definite failure.
+    confirm_absent(attempts, gap, sleep, still_there).map_err(|_| KeychainError::Timeout)
 }
 
 /// The reader an [`EnvOverlay`](super::EnvOverlay) resolves through. The
@@ -153,37 +212,41 @@ impl Default for KeychainReader {
     }
 }
 
-/// The platform keychain, once per process.
+/// The platform keychain, once per process. A test build reads none: a row
+/// that needs answers installs its own reader.
 fn os_keychain() -> Arc<dyn KeychainRead> {
     static OS: std::sync::OnceLock<Arc<dyn KeychainRead>> = std::sync::OnceLock::new();
     OS.get_or_init(|| {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(not(test), target_os = "linux"))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_linux::LinuxKeychain::from_path());
-        #[cfg(target_os = "macos")]
+        #[cfg(all(not(test), target_os = "macos"))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_macos::MacKeychain::search_list());
-        #[cfg(windows)]
+        #[cfg(all(not(test), windows))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_windows::WindowsKeychain::new());
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
         let os: Arc<dyn KeychainRead> = Arc::new(Unsupported);
+        #[cfg(test)]
+        let os: Arc<dyn KeychainRead> = Arc::new(NoKeychainInTests);
         os
     })
     .clone()
 }
 
 /// The platform keychain as a store new secrets are written to, `None` on
-/// a target without one. Each call builds a fresh client: `auto` probes it
+/// a target without one. Never one in a test build, so no lib test writes to
+/// the keychain of whoever runs it. Each call builds a fresh client: `auto` probes it
 /// once per choice.
 pub(crate) fn os_secret_store() -> Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(not(test), target_os = "linux"))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_linux::LinuxKeychain::from_path()));
-    #[cfg(target_os = "macos")]
+    #[cfg(all(not(test), target_os = "macos"))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_macos::MacKeychain::search_list()));
-    #[cfg(windows)]
+    #[cfg(all(not(test), windows))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_windows::WindowsKeychain::new()));
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
     let os = None;
     os
 }
@@ -219,14 +282,28 @@ pub(crate) fn with_test_keychain<T>(reader: Arc<dyn KeychainRead>, body: impl Fn
 }
 
 /// A target with no keychain reader yet: every read is refused by name.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
 struct Unsupported;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
 impl KeychainRead for Unsupported {
     fn read(&self, _name: &str) -> Result<WipedBytes, KeychainError> {
         Err(KeychainError::Unavailable(
             "no keychain reader on this platform yet".to_owned(),
+        ))
+    }
+}
+
+/// The reader a test build gets when its row installed none: it refuses every
+/// name, so no lib test reads the keychain of whoever runs it.
+#[cfg(test)]
+struct NoKeychainInTests;
+
+#[cfg(test)]
+impl KeychainRead for NoKeychainInTests {
+    fn read(&self, _name: &str) -> Result<WipedBytes, KeychainError> {
+        Err(KeychainError::Unavailable(
+            "no OS keychain in a test build".to_owned(),
         ))
     }
 }

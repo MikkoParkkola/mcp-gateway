@@ -232,6 +232,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&temp.identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // The quota follows the verified identity, not this token: a second
             // exchange for the same issuer/subject must not mint a second cap.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
@@ -326,6 +327,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // Same identity, same material, same kind as the exchanged token
             // above: one person's two credential mechanisms are one bucket.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
