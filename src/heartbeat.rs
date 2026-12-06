@@ -243,7 +243,8 @@ fn is_id(s: &str) -> bool {
 }
 
 /// The most a private file may hold: longer than any valid entry (an
-/// install-date line is 43 bytes), so anything longer is refused unread.
+/// install-date line is 43 bytes). A read takes at most 65 bytes and rejects
+/// an entry longer than 64.
 const MAX_PRIVATE: u64 = 64;
 
 /// The bytes of the private file at `path`, `None` when there is no entry.

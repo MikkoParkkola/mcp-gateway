@@ -92,7 +92,8 @@ mcp-gateway version; the operating system and processor architecture, such as
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
 you set it); and `install_date`, the UTC day first recorded for that install id (for an install
-older than this version, the first day this version checked), kept beside it in
+older than this version, the first UTC check date successfully recorded by this
+version), kept beside it in
 `heartbeat/install-date`. A missing date is filled in; the field is left out only
 when the date file cannot be read safely, cannot be created, or fails the format
 check.
