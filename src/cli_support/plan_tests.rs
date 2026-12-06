@@ -306,7 +306,7 @@ fn d12_a_failed_write_removes_the_entries_it_made() {
     if std::fs::write(&probe, "").is_ok() {
         let _ = std::fs::remove_file(&probe);
         std::fs::set_permissions(home.folder(), mode).expect("writable again");
-        eprintln!("skipped the read-only folder case: this user can write a 0o555 folder");
+        crate::test_wait::skip_or_fail("a user that cannot write a 0o555 folder");
         return;
     }
     let failed = plan.apply_with(home.store(4096));
