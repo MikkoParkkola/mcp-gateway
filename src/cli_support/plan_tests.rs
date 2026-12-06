@@ -503,7 +503,7 @@ fn kept_only(original: &str) -> String {
 /// the kept server alone from the same original.
 #[test]
 fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
-    let original = "secrets:\n  store: files\nbackends:\n  skipped:\n    command: echo old\n    owner: team-a  # the old note\n";
+    let original = COMMENTED_OWNER;
     let home = Home::new(original);
     let mut skipped = offered("skipped", "API_KEY", LITERAL);
     skipped.env = [
@@ -591,15 +591,6 @@ fn d18_a_skip_at_apply_whose_final_render_cannot_be_made_in_place_is_refused() {
         !home.holds(&calls[0]),
         "no entry is left in the store: {calls:?}"
     );
-}
-
-/// G4: prints the two texts `kept_only` gets from today's writer, so they can be frozen as literals before that
-/// writer is removed. Temporary: removed with `kept_only`'s old body.
-#[test]
-fn g4_print_kept_only_oracles() {
-    let commented = "secrets:\n  store: files\nbackends:\n  skipped:\n    command: echo old\n    owner: team-a  # the old note\n";
-    println!("G4-NO-BACKENDS {:?}", kept_only(NO_BACKENDS));
-    println!("G4-COMMENTED {:?}", kept_only(commented));
 }
 
 /// D14: an unwind after the entries exist keeps them (a saved file may name them); a returned error removes them
