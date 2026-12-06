@@ -288,17 +288,6 @@ fn cli_lock(path: &Path) -> Result<lock::Locked, String> {
 /// config lock: long enough to outlast a gateway's write and reload.
 pub(crate) const CLI_LOCK_WAIT: Duration = Duration::from_secs(30);
 
-/// Take the config lock for a CLI write, then load the file again under it.
-///
-/// The command loaded the file before it waited for the lock, so a file that
-/// no longer loads was changed meanwhile: it is refused, not replaced by the
-/// command's older copy. A missing file is still created.
-fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
-    let locked = cli_lock(path)?;
-    load_locked(path, &locked).map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
-    Ok(locked)
-}
-
 /// [`load_existing_or_default`] for a lock holder: loads the target `path`'s
 /// lock resolved, or the default when it is absent ([`lock::Locked::absent`]),
 /// so a dangling link at `path` still refuses (GH462).
