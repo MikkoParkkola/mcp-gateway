@@ -54,6 +54,11 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
         "cargo: builds and runs macOS lib test part 5",
     ("scripts/ci/lib-parts.sh", ("export", "$PART", "<TMP>/lib-bin")): "cargo: builds one part of the Linux lib test binary",
     ("scripts/ci/lib-parts.sh", ("export", "1", "<TMP>/lib-bin")): "cargo: builds part 1 of the Linux lib test binary, the live map rows' part",
+    # pre-push lints the whole target on the developer's machine (its clippy --all-targets step covers these calls).
+    ("scripts/ci/lib-parts.sh", ("clippy", "--all-features", "--", "-D", "warnings")):
+        "cargo: lints the lib test target one part at a time",
+    ("scripts/ci/lib-parts.sh", ("clippy", "$combo", "--", "-D", "warnings")):
+        "cargo: lints the lib test target one part at a time, per feature combination",
     ("scripts/ci/memory-tripwire.sh", ("2048", "<TMP>/memory-trend.txt")): "ci-env: reads this job's swap-out and cgroup memory.peak",
     ("scripts/ci/lib_union.py", ("<TMP>/lib-bin", "<TMP>/expected")): "artifact: compares the lists of the part binaries linux-lib-build built",
     ("scripts/dev/test_parts.py", ("expect", "x86_64-unknown-linux-gnu", "<TMP>/expected")): "artifact: writes the expected lists the union check compares with the part binaries'",
@@ -501,6 +506,19 @@ def pre_push_clippy(root: pathlib.Path) -> list[tuple[list[str], dict]]:
     return found
 
 
+def _helper_clippy_words(stage):
+    """The words after `clippy` that `scripts/ci/lib-parts.sh clippy FLAGS -- ARGS` stands for, or None. The helper
+    lints what `cargo clippy FLAGS --all-targets -- ARGS` would (one lib test part at a time), so pre-push must still
+    cover that command."""
+    try:
+        words = shlex.split(stage)
+    except ValueError:
+        return None
+    if len(words) >= 2 and words[0].endswith("scripts/ci/lib-parts.sh") and words[1] == "clippy":
+        return ["--all-targets", *words[2:]]
+    return None
+
+
 def _ci_clippy(root):
     """(workflow, command text, words after clippy, env) for every clippy command a
     PR workflow's pedantic job runs; an unreadable one is (workflow, text, None, error)."""
@@ -513,6 +531,10 @@ def _ci_clippy(root):
             base_env = {**wf_env, **(job.get("env") or {}), **(step.get("env") or {})}
             for stage in _shell_commands(str(step["run"])):
                 stage = " ".join(stage.split())
+                helper = _helper_clippy_words(stage)
+                if helper is not None:
+                    found.append((path.name, stage, helper, dict(base_env)))
+                    continue
                 if "cargo" not in stage:  # not "clippy": `cargo ${{ matrix.cmd }}` must be read
                     continue
                 try:
