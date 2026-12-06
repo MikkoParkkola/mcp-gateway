@@ -79,17 +79,34 @@ where
             .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
     };
     let secrets = edit(&mut config)?;
-    let rendered = render_for_cli(path, current, &config, mode)?;
+    // An adoption's size skips are known only to the store, at apply, and its final render decides for itself
+    // (seat review r1): a layout refusal here may come from a server apply leaves out, so it waits for that render.
+    let adopting = !secrets.outcomes().is_empty() && !secrets.fields().is_empty();
+    let (before, text) = current.unzip();
+    let (rendered, deferred) =
+        match render(path, before, text, &config, mode, Splice::NoRemoval) {
+            Ok(rendered) => (rendered, false),
+            Err(Unwritten::CommentLoss(_)) if adopting => (None, true),
+            Err(e) => return Err(cli_message(path, e)),
+        };
     if let Some((text, _)) = &rendered {
         parses(path, text)?;
     }
     let view = PlanView {
         creates: current.is_none(),
-        changes: rendered.is_some() || !secrets.fields().is_empty(),
+        changes: rendered.is_some() || deferred || !secrets.fields().is_empty(),
         dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
         stored_fields: secrets.fields().to_vec(),
     };
     Ok((config, secrets, view))
+}
+
+/// A render refusal as a message ready to print.
+fn cli_message(path: &Path, e: Unwritten) -> String {
+    match e {
+        Unwritten::CommentLoss(message) => message,
+        Unwritten::Failed(message) => format!("Failed to write {}: {message}", path.display()),
+    }
 }
 
 /// `render` for a CLI write, its refusal as a message ready to print.
@@ -100,10 +117,7 @@ fn render_for_cli(
     mode: CommentLoss,
 ) -> Result<Option<(String, Vec<String>)>, String> {
     let (before, text) = current.unzip();
-    render(path, before, text, config, mode, Splice::NoRemoval).map_err(|e| match e {
-        Unwritten::CommentLoss(message) => message,
-        Unwritten::Failed(message) => format!("Failed to write {}: {message}", path.display()),
-    })
+    render(path, before, text, config, mode, Splice::NoRemoval).map_err(|e| cli_message(path, e))
 }
 
 /// Fail closed (GH462): text that does not parse as a config is never written.
