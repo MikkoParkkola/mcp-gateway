@@ -52,9 +52,7 @@ where
 
 /// Plan `edit` on `path` as `write` does and print, on `out`, what it would change; nothing is written. The plan is
 /// returned still holding the config lock, for a caller that reads the planned config before dropping it. A refusal
-/// is `write`'s own, message for message.
-///
-/// Red stage: a stub that refuses everything.
+/// is `write`'s own, message for message, and prints no preview.
 pub(crate) fn preview<F>(
     path: &Path,
     mode: CommentLoss,
@@ -64,17 +62,26 @@ pub(crate) fn preview<F>(
 where
     F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
 {
-    let _ = (path, mode, edit, out);
-    Err("the dry run is not built yet".to_owned())
+    let plan = plan_config(path, mode, edit)?;
+    plan.check_target()?;
+    super::dry_run::print_plan(out, path, plan.view());
+    Ok(plan)
 }
 
-/// Whether a rewrite saves the file or only reports what it would change.
+/// Whether a config write saves the file or only reports what it would change (`--dry-run`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RewriteMode {
-    /// Save the rewritten file when a line changed.
+    /// Save the change.
     Apply,
-    /// Report only (`upgrade --dry-run`).
+    /// Report only, writing nothing (`--dry-run`).
     DryRun,
+}
+
+impl RewriteMode {
+    /// The mode a `--dry-run` flag selects.
+    pub(crate) fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run { Self::DryRun } else { Self::Apply }
+    }
 }
 
 /// Rewrite every backend's `http_url` or `ws_url` in the config at `path` as
