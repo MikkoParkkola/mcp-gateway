@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Rows for scripts/ci/lib-parts.sh run (J2 R1-R7c) and clippy (C1-C7): a fake `cargo` first on PATH records each
+"""Rows for scripts/ci/lib-parts.sh run (J2 R1-R7c) and clippy (C1-C8): a fake `cargo` first on PATH records each
 call's exact argv, its working directory and MCP_GATEWAY_TEST_PART, and fails the phases named in FAKE_FAIL, so no
 real build runs."""
 
@@ -185,9 +185,23 @@ def clippy_expected(n: int, flags: list[str], args: list[str]) -> list[dict]:
     return [*parts, floor, production]
 
 
+# GNU time's two uses in the helper: `-V` answers that it is GNU time, `-v -o FILE CMD...` runs CMD and writes its
+# report, whose maximum resident set the helper logs. The fake reports 4242 kB and exits with CMD's status.
+FAKE_GNU_TIME = """#!/usr/bin/env python3
+import subprocess, sys
+if sys.argv[1:] == ["-V"]:
+    sys.exit(0)
+assert sys.argv[1:3] == ["-v", "-o"], sys.argv
+rc = subprocess.run(sys.argv[4:]).returncode
+with open(sys.argv[3], "w") as report:
+    report.write("\\tMaximum resident set size (kbytes): 4242\\n")
+sys.exit(rc)
+"""
+
+
 class Clippy(unittest.TestCase):
     def run_clippy(self, n: int | None, cli: list[str], fail: str = "", inherited: str | None = None,
-                   via_cargo_var: bool = False):
+                   via_cargo_var: bool = False, gnu_time: bool = False):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         t = Path(tmp.name)
@@ -196,8 +210,14 @@ class Clippy(unittest.TestCase):
         cargo = t / "bin" / ("fake-cargo" if via_cargo_var else "cargo")
         cargo.write_text(FAKE_CLIPPY_CARGO)
         cargo.chmod(cargo.stat().st_mode | stat.S_IEXEC)
+        # GNU time is absent unless a row asks for the fake, so every row runs the same on Linux and macOS.
+        timer = t / "gnu-time"
+        if gnu_time:
+            timer.write_text(FAKE_GNU_TIME)
+            timer.chmod(timer.stat().st_mode | stat.S_IEXEC)
         work = crate(t / "crate", n)
-        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"), "FAKE_FAIL": fail}
+        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"), "FAKE_FAIL": fail,
+               "LIB_PARTS_GNU_TIME": str(timer)}
         env.pop("MCP_GATEWAY_TEST_PART", None)
         env.pop("CARGO", None)
         if via_cargo_var:
@@ -261,6 +281,20 @@ class Clippy(unittest.TestCase):
                 done, calls, _ = self.run_clippy(n, cli)
                 self.assertEqual(done.returncode, rc, done.stderr)
                 self.assertEqual(calls, [])
+
+    def test_c8_each_phase_peak_is_logged_only_when_gnu_time_exists(self):
+        for gnu_time in (True, False):
+            for fail, rc in (("", 0), ("part:2", 1)):
+                with self.subTest(gnu_time=gnu_time, fail=fail or "none"):
+                    done, calls, work = self.run_clippy(3, ["--all-features", "--", "-D", "warnings"], fail=fail,
+                                                        gnu_time=gnu_time)
+                    self.assertEqual(done.returncode, rc, done.stderr)
+                    self.assert_sequence(calls, clippy_expected(3, ["--all-features"], ["-D", "warnings"]), work)
+                    self.assertNotIn("max_rss_kb", done.stdout, "stdout stays the lint's own")
+                    logged = [line for line in done.stderr.splitlines() if line.startswith("lib-parts: clippy phase")]
+                    want = [f"lib-parts: clippy phase {label} max_rss_kb=4242 rc={int(f'part:{label}' == fail)}"
+                            for label in ("1", "2", "3", "0", "unset")] if gnu_time else []
+                    self.assertEqual(logged, want)
 
 
 PACKAGED = ROOT / "scripts" / "ci" / "packaged-tests.sh"
