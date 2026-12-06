@@ -174,9 +174,8 @@ impl ConfigPlan {
             .to_path_buf();
         let choice = self.config.secrets.store;
         self.apply_with(move || {
-            let refused = |e: crate::secret_store::StoreError| {
-                crate::cli_support::store_refused(choice, &e)
-            };
+            let refused =
+                |e: crate::secret_store::StoreError| crate::cli_support::store_refused(choice, &e);
             let chosen = crate::secret_store::choose_store(choice, &dir).map_err(refused)?;
             let vault = crate::secret_store::Vault::for_config_dir(&dir).map_err(refused)?;
             Ok((vault, chosen.store))
@@ -203,6 +202,9 @@ impl ConfigPlan {
         open: impl FnOnce() -> Result<Opened, String>,
         entries: &mut Unsettled,
     ) -> Result<Applied, String> {
+        // Read before the destructure: the test-parts gate's grammar cannot parse an attribute inside a pattern.
+        #[cfg(test)]
+        let skip_substitution = self.skip_substitution;
         let Self {
             path,
             locked,
@@ -210,8 +212,6 @@ impl ConfigPlan {
             mut config,
             mode,
             secrets,
-            #[cfg(test)]
-            skip_substitution,
             ..
         } = self;
         let stored = crate::cli_support::store_planned(config.secrets.store, &secrets, open)?;
@@ -223,7 +223,10 @@ impl ConfigPlan {
                 None => config.backends.remove(name),
             };
         }
-        let references: Vec<String> = entries.0.as_ref().map_or_else(Vec::new, |p| p.refs().to_vec());
+        let references: Vec<String> = entries
+            .0
+            .as_ref()
+            .map_or_else(Vec::new, |p| p.refs().to_vec());
         let mut references = references.into_iter();
         let mut stored_fields = Vec::new();
         for backend in &stored.kept {
@@ -244,20 +247,29 @@ impl ConfigPlan {
                     map.insert(key.clone(), reference.clone());
                 }
                 let place = if *header { "headers" } else { "env" };
-                stored_fields.push((format!("backends.{}.{place}.{key}", backend.name), reference));
+                stored_fields.push((
+                    format!("backends.{}.{place}.{key}", backend.name),
+                    reference,
+                ));
             }
         }
         // The check that cannot be skipped, by planned field: a kept field still holding its literal is refused.
         let leaked = stored.kept.iter().any(|backend| {
             backend.literals.iter().any(|(header, key, value)| {
                 config.backends.get(&backend.name).is_some_and(|target| {
-                    let map = if *header { &target.headers } else { &target.env };
+                    let map = if *header {
+                        &target.headers
+                    } else {
+                        &target.env
+                    };
                     map.get(key) == Some(value)
                 })
             })
         });
         if leaked {
-            return Err("Not saved: a value bound for the secret store is still in the config".to_owned());
+            return Err(
+                "Not saved: a value bound for the secret store is still in the config".to_owned(),
+            );
         }
         // Row D14's panic point: after the entries exist, before the write.
         #[cfg(test)]
