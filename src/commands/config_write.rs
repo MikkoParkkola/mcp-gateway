@@ -98,6 +98,18 @@ impl RewriteMode {
     }
 }
 
+/// Where and how a CLI command writes the config: the file, what a write that cannot be made in place does
+/// (`--force`), and whether it writes at all (`--dry-run`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConfigWrite<'a> {
+    /// The config file.
+    pub(crate) path: &'a Path,
+    /// Refuse a write that cannot be made in place, or rewrite the file.
+    pub(crate) loss: CommentLoss,
+    /// Save the change, or only print it.
+    pub(crate) mode: RewriteMode,
+}
+
 /// Rewrite every backend's `http_url` or `ws_url` in the config at `path` as
 /// `url`, saving only when a line changed and `mode` applies. The error is a
 /// message ready to print.

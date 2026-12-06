@@ -13,7 +13,7 @@ use crate::cli::stdout::println;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::config_write::{CommentLoss, RewriteMode};
+use super::config_write::{CommentLoss, ConfigWrite, RewriteMode};
 use super::confirm::{Consent, confirm};
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
@@ -62,20 +62,20 @@ fn keep_field(given: &str) -> String {
 /// * `url` – explicit HTTP URL (overrides registry)
 /// * `desc` – description (overrides registry)
 /// * `values` – `KEY=VALUE` env strings, and the fields to keep as text
-/// * `config` – path to the gateway config file
-/// * `mode` – whether a write that cannot be made in place is refused or rewrites the file
-/// * `write` – write the change, or only print it (`--dry-run`)
-#[allow(clippy::too_many_arguments)]
+/// * `target` – the config file, what a write that cannot be made in place does, and whether to write at all
 pub async fn run_add_command(
     name: &str,
     cmd: Option<&str>,
     url: Option<&str>,
     desc: Option<&str>,
     values: AddValues<'_>,
-    config: &Path,
-    mode: CommentLoss,
-    write: RewriteMode,
+    target: ConfigWrite<'_>,
 ) -> ExitCode {
+    let ConfigWrite {
+        path: config,
+        loss: mode,
+        mode: write,
+    } = target;
     // ── Build env map ──────────────────────────────────────────────────────
     let env_file = match values.env_file.map(read_env_file).transpose() {
         Ok(bytes) => bytes,

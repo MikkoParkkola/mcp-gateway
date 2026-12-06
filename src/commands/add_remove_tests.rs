@@ -13,6 +13,15 @@ fn temp_config() -> (TempDir, std::path::PathBuf) {
     (dir, path)
 }
 
+/// A real write of `path` that refuses a write it cannot make in place: the target every row here uses.
+fn applied(path: &std::path::Path) -> ConfigWrite<'_> {
+    ConfigWrite {
+        path,
+        loss: CommentLoss::Refuse,
+        mode: RewriteMode::Apply,
+    }
+}
+
 /// Runs `cli` on its own thread while a gateway mutation holds the config
 /// lock and adds backend `x` to `a`: the overlap checked for each CLI
 /// writer. Returns what `cli` returned and the backends left after.
@@ -66,9 +75,7 @@ async fn add_racing_a_gateway_mutation_keeps_both_backends() {
                 None,
                 None,
                 AddValues::default(),
-                &path,
-                CommentLoss::Refuse,
-                RewriteMode::Apply,
+                applied(&path),
             ))
     })
     .await;
@@ -161,9 +168,7 @@ async fn add_then_remove_round_trip() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "add should succeed");
@@ -216,9 +221,7 @@ async fn add_custom_command_backend() {
             env_file: Some(&env_file),
             keep_as_text: &[],
         },
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -260,9 +263,7 @@ async fn keep_as_text_writes_the_value_as_typed() {
                 env_file: Some(&env_file),
                 keep_as_text: &[keep.to_string()],
             },
-            &path,
-            CommentLoss::Refuse,
-            RewriteMode::Apply,
+            applied(&path),
         )
         .await;
         assert_eq!(got, code, "{keep}");
@@ -285,9 +286,7 @@ async fn add_duplicate_returns_failure() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -299,9 +298,7 @@ async fn add_duplicate_returns_failure() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
 
@@ -334,9 +331,7 @@ async fn add_http_url_backend() {
         Some("https://mcp.context7.com/mcp"),
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -363,9 +358,7 @@ async fn get_existing_backend_returns_success() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -398,9 +391,7 @@ async fn list_json_returns_success_with_backends() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -430,9 +421,7 @@ async fn update_existing_backend_succeeds() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -679,9 +668,7 @@ async fn e1_a_value_on_the_command_line_is_refused_before_any_write() {
             env_file: None,
             keep_as_text: &[],
         },
-        &path,
-        CommentLoss::Refuse,
-        RewriteMode::Apply,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::from(2));
@@ -726,9 +713,7 @@ async fn c1_a_credential_in_the_url_or_command_exits_2() {
             url,
             None,
             AddValues::default(),
-            &path,
-            CommentLoss::Refuse,
-            RewriteMode::Apply,
+            applied(&path),
         )
         .await;
         assert_eq!(code, ExitCode::from(2), "{cmd:?} {url:?}");

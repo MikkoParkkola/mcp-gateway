@@ -268,9 +268,11 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                         env_file: env_file.as_deref(),
                         keep_as_text: &keep_as_text,
                     },
-                    &config,
-                    commands::config_write::comment_loss(force),
-                    commands::config_write::RewriteMode::from_dry_run(dry_run),
+                    commands::config_write::ConfigWrite {
+                        path: &config,
+                        loss: commands::config_write::comment_loss(force),
+                        mode: commands::config_write::RewriteMode::from_dry_run(dry_run),
+                    },
                 )
                 .await
             }
