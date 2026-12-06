@@ -394,8 +394,9 @@ where
     })
 }
 
-/// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and no file
-/// access: what a plan needs that no file can tell. `path` names the file in messages only.
+/// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and without reading
+/// the config file (the load may still read the env files a load reads): what a plan needs that no file can tell.
+/// `path` names the file in messages only.
 #[allow(dead_code, reason = "the wizard's first-run dry run calls it")]
 pub(crate) fn plan_text<F>(
     path: &Path,
