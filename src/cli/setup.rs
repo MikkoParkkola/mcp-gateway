@@ -41,6 +41,13 @@ pub enum SetupCommand {
         /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
+
+        /// Show what would change and write nothing
+        ///
+        /// May create the empty lock file next to the config and wait for another writer. Refusals of the secret
+        /// store, and failures only the write itself meets, are not predicted.
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Generate client-specific MCP config files from gateway.yaml

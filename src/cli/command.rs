@@ -337,6 +337,13 @@ pub(crate) enum Command {
         #[arg(long)]
         force: bool,
 
+        /// Show what would change and write nothing
+        ///
+        /// May create the empty lock file next to the config and wait for another writer. Refusals of the secret
+        /// store, and failures only the write itself meets, are not predicted.
+        #[arg(long)]
+        dry_run: bool,
+
         /// Stdio command and arguments (after `--` separator, claude/codex style)
         #[arg(last = true)]
         trailing_command: Vec<String>,
@@ -361,6 +368,13 @@ pub(crate) enum Command {
         /// Remove without asking; needed when stdin is not a terminal (`--force` counts too)
         #[arg(long)]
         yes: bool,
+
+        /// Show what would change and write nothing; asks nothing
+        ///
+        /// May create the empty lock file next to the config and wait for another writer. Refusals of the secret
+        /// store, and failures only the write itself meets, are not predicted.
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// List configured MCP backends

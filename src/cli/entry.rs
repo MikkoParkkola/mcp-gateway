@@ -206,6 +206,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             output,
             configure_client,
             force,
+            dry_run,
         })) => {
             // On a terminal the wizard's own server selection is the question; off one only --yes may go on.
             if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -214,7 +215,14 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 );
             }
             let mode = commands::config_write::comment_loss(force);
-            commands::run_setup_command(yes, &output, configure_client, mode).await
+            commands::run_setup_command(
+                yes,
+                &output,
+                configure_client,
+                mode,
+                commands::config_write::RewriteMode::from_dry_run(dry_run),
+            )
+            .await
         }
         #[cfg(feature = "config-export")]
         Some(Command::Setup(SetupCommand::Export {
@@ -238,6 +246,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             env_file,
             keep_as_text,
             force,
+            dry_run,
             trailing_command,
         }) => {
             let config = cli_config_or_default(config_path.as_deref());
@@ -261,6 +270,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     },
                     &config,
                     commands::config_write::comment_loss(force),
+                    commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
                 .await
             }
@@ -276,11 +286,17 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     keep_as_text,
                     config,
                     force,
+                    dry_run,
                 );
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force, yes }) => {
+        Some(Command::Remove {
+            name,
+            force,
+            yes,
+            dry_run,
+        }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -290,11 +306,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     &config,
                     commands::config_write::comment_loss(force),
                     commands::confirm::Consent::from_flag(yes || force),
+                    commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
             }
             #[cfg(not(feature = "webui"))]
             {
-                let _ = (name, config, force, yes);
+                let _ = (name, config, force, yes, dry_run);
                 without_webui("remove")
             }
         }
