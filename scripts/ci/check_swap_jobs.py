@@ -36,6 +36,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -334,7 +335,10 @@ def census(jobs_in_scope: dict, packaged_by_part: bool, packaged_run_by_part: bo
 # The lint census (SPLIT.8): clippy over the lib test target compiles it in one rustc as large as the build's (14.04
 # GiB measured on Spark, all features), so it goes one part at a time through the helper's clippy mode, the one
 # place that sets the part. On any runner OS: Windows clippy lints there too.
-LINT_HELPER = re.compile(r'(?:^|\s|/|")scripts/ci/lib-parts\.sh"?\s+clippy\b')
+# A shell variable assignment before a command word.
+ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Shell words that may stand before a command word.
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "time", "{", "("}
 # The jobs that lint the lib test target. A change to this set is a change to which jobs carry that compile.
 LINT_EXPECTED = {
     ("ci.yml", "check"),
@@ -354,14 +358,49 @@ TARGET_SELECTOR = re.compile(r"(?<!\S)--(?:lib|bins?|tests?|benches|bench|exampl
 LIB = re.compile(r"(?<!\S)--lib(?![\w-])")
 
 
+def expand_aliases(text: str, aliases: dict[str, str] | None = None) -> str:
+    """`text` with every `cargo ALIAS` of the repo's aliases read as what it expands to."""
+    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
+        text = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", text)
+    return text
+
+
+def unquoted(words: str) -> str:
+    """Shell words with their quotes removed, so a quoted selector reads as the bare one cargo receives. With an open
+    quote, the quote characters are dropped instead."""
+    try:
+        return " ".join(shlex.split(words))
+    except ValueError:
+        return words.replace('"', "").replace("'", "")
+
+
+def runs_lint_helper(command: str) -> bool:
+    """Whether one shell command executes the helper's clippy mode: the helper is the command word, after any shell
+    keywords (`if !`, `then`, `do`...), `env` and VAR=value prefixes, or as bash's script. An echo or a comment naming
+    it runs nothing."""
+    try:
+        words = shlex.split(command, comments=True)
+    except ValueError:
+        return False
+    while words[:1] and words[0] in SHELL_KEYWORDS:
+        words = words[1:]
+    if words[:1] == ["env"]:
+        words = words[1:]
+    while words and ASSIGN.match(words[0]):
+        words = words[1:]
+    if words[:1] in (["bash"], ["sh"]):
+        words = words[1:]
+    return (len(words) >= 2 and (words[0] == HELPER or words[0].endswith("/" + HELPER))
+            and words[1] == "clippy")
+
+
 def lints_lib_tests(command: str, aliases: dict[str, str] | None = None) -> bool:
     """Whether one shell command runs clippy over the whole lib test target (the part unset). Only cargo's own
     arguments count: a word after `--` is clippy's. A mention inside an echo counts too, as for builds, so a phase
     title must not spell a lint."""
-    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
-        command = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", command)
+    command = expand_aliases(command, aliases)
     for m in CLIPPY_RE.finditer(REDIRECT_AMP.sub("", command)):
-        args = TEST_ARGS.split(m.group(1), 1)[0]
+        args = TEST_ARGS.split(unquoted(m.group(1)), 1)[0]
         if LIB_TEST_TARGETS.search(args):
             return True
         if PROFILE_TEST.search(args) and (LIB.search(args) or not TARGET_SELECTOR.search(args)):
@@ -382,7 +421,7 @@ def lint_problems(file: str, name: str, job: dict, aliases: dict[str, str] | Non
         if not isinstance(step, dict):
             continue
         commands = run_commands(str(step.get("run", "")))
-        in_scope |= any(LINT_HELPER.search(cmd) for cmd in commands)
+        in_scope |= any(runs_lint_helper(cmd) for cmd in commands)
         for cmd in direct_lints(str(step.get("run", "")), aliases):
             in_scope = True
             problems.append(f"{file}:{name} lints the whole lib test target with MCP_GATEWAY_TEST_PART unset: "
@@ -411,9 +450,7 @@ def repo_aliases() -> dict[str, str]:
 
 def builds_library(run: str, aliases: dict[str, str] | None = None) -> bool:
     """Whether a `run:` script compiles the library's test binary. A repo alias is read as what it expands to."""
-    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
-        run = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", run)
-    run = REDIRECT_AMP.sub("", run)
+    run = REDIRECT_AMP.sub("", expand_aliases(run, aliases))
     if BUILD_TESTS.search(run):
         return True
     for m in CARGO_RE.finditer(run):
@@ -1119,6 +1156,12 @@ def self_test() -> int:
         ("a whole lint on the helper's next line", job(step(helper_lint + "\n" + whole_lint)), True, 1),
         ("a whole lint continued before --all-targets", job(step("cargo clippy \\\n  --all-targets -- -D warnings")),
          True, 1),
+        # A selector in quotes reaches cargo bare; an echo of the helper runs nothing, so it vouches for no job.
+        ("a quoted --all-targets", job(step('cargo clippy "--all-targets" -- -D warnings')), True, 1),
+        ("a quoted --profile test", job(step("cargo clippy --lib '--profile' 'test'")), True, 1),
+        ("an echo of the helper lints nothing", job(step("echo " + helper_lint)), False, 0),
+        ("a comment naming the helper lints nothing", job(step("true  # " + helper_lint)), False, 0),
+        ("the helper run by bash with an env prefix", job(step("CARGO=cargo bash ./" + helper_lint)), True, 0),
     ]
     for label, j, want_scope, want_count in lint_cases:
         in_scope, found = lint_problems("fixture.yml", "lint", j)
