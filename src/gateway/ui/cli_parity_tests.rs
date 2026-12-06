@@ -24,13 +24,15 @@ pub(crate) enum Kind {
     Other(&'static str),
 }
 
-/// The CLI command that sends a change. The typed remote commands of the
-/// later slices join as variants; until then every form is the generic
-/// `mcp-gateway api METHOD PATH`.
+/// The CLI command that sends a change: the generic
+/// `mcp-gateway api METHOD PATH`, or a typed command whose rows in
+/// `commands::remote_admin_tests` check the request it sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CliForm {
     /// `mcp-gateway api METHOD PATH`.
     Api,
+    /// A typed command, named as typed after `mcp-gateway`.
+    Typed(&'static str),
 }
 
 /// One change the web UI can make: its route, what it is, and its CLI form.
@@ -47,6 +49,20 @@ const fn change(method: &'static str, path: &'static str, kind: Kind) -> UiChang
         path,
         kind,
         cli: CliForm::Api,
+    }
+}
+
+const fn typed(
+    method: &'static str,
+    path: &'static str,
+    kind: Kind,
+    command: &'static str,
+) -> UiChange {
+    UiChange {
+        method,
+        path,
+        kind,
+        cli: CliForm::Typed(command),
     }
 }
 
@@ -97,10 +113,20 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
         routes::UI_CAPABILITY_VALIDATE,
         Config("capabilities"),
     ),
-    change("POST", routes::UI_BACKENDS, Config("backends")),
-    change("DELETE", routes::UI_BACKEND, Config("backends")),
-    change("PATCH", routes::UI_BACKEND, Config("backends")),
-    change("POST", routes::UI_BACKEND_REVIVE, Config("backends")),
+    typed("POST", routes::UI_BACKENDS, Config("backends"), "add"),
+    typed("DELETE", routes::UI_BACKEND, Config("backends"), "remove"),
+    typed(
+        "PATCH",
+        routes::UI_BACKEND,
+        Config("backends"),
+        "backends update",
+    ),
+    typed(
+        "POST",
+        routes::UI_BACKEND_REVIVE,
+        Config("backends"),
+        "backends revive",
+    ),
     change(
         "POST",
         routes::UI_BACKEND_SIGNIN,
@@ -119,7 +145,12 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
         Config("settings"),
     ),
     change("POST", routes::UI_CONFIG_RESTORE, Config("history")),
-    change("POST", routes::UI_DISCOVERY_ADOPT, Config("discovery")),
+    typed(
+        "POST",
+        routes::UI_DISCOVERY_ADOPT,
+        Config("discovery"),
+        "discovery adopt",
+    ),
     change("POST", routes::UI_IMPORT_PREVIEW, Config("import")),
     change("POST", routes::UI_IMPORT, Config("import")),
     change("POST", routes::UI_PREVIEWS, Config("previews")),
@@ -138,7 +169,7 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
         routes::UI_CONTROL_PLANE_DECISIONS,
         Other("records a control-plane decision"),
     ),
-    change("POST", routes::UI_RELOAD, Config("reload")),
+    typed("POST", routes::UI_RELOAD, Config("reload"), "config reload"),
     change(
         "POST",
         routes::UI_GATEWAY_RESTART,
@@ -200,7 +231,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2; bootstrap without a config stays local",
+            note: "remote with a gateway destination; bootstrap without a config stays local",
         },
     ),
     cmd("api", NoLocalWrite("sends one UI API request")),
@@ -210,6 +241,22 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("audit show", NoLocalWrite("reads the local audit log")),
     cmd("audit verify", NoLocalWrite("verifies the local audit log")),
+    cmd(
+        "backends revive",
+        Remote {
+            method: "POST",
+            path: routes::UI_BACKEND_REVIVE,
+            note: "gateway only",
+        },
+    ),
+    cmd(
+        "backends update",
+        Remote {
+            method: "PATCH",
+            path: routes::UI_BACKEND,
+            note: "gateway only",
+        },
+    ),
     cmd(
         "cap discover",
         PartB(1, "--write-config adds discovered servers to the config"),
@@ -238,12 +285,36 @@ const CLI_COMMANDS: &[CliCommand] = &[
     cmd("cap test", NoLocalWrite("runs one capability")),
     cmd("cap validate", NoLocalWrite(LOCAL_READ)),
     cmd(
+        "config reload",
+        Remote {
+            method: "POST",
+            path: routes::UI_RELOAD,
+            note: "gateway only",
+        },
+    ),
+    cmd(
+        "config show",
+        NoLocalWrite("reads the gateway's sanitized config snapshot"),
+    ),
+    cmd(
         "dashboard-link",
         Remote {
             method: "POST",
             path: routes::UI_DASHBOARD_LINK,
             note: "already remote",
         },
+    ),
+    cmd(
+        "discovery adopt",
+        Remote {
+            method: "POST",
+            path: routes::UI_DISCOVERY_ADOPT,
+            note: "gateway only",
+        },
+    ),
+    cmd(
+        "discovery list",
+        NoLocalWrite("lists the gateway host's finds"),
     ),
     cmd("doctor", NoLocalWrite("checks; its --fix writes nothing")),
     cmd(
@@ -285,11 +356,15 @@ const CLI_COMMANDS: &[CliCommand] = &[
     cmd("provenance verify", NoLocalWrite("verifies a signature")),
     cmd("ranking eval", NoLocalWrite("prints an evaluation")),
     cmd(
+        "registry search",
+        NoLocalWrite("searches the gateway's server library"),
+    ),
+    cmd(
         "remove",
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "remote with a gateway destination",
         },
     ),
     CliCommand {
@@ -390,7 +465,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2",
+            note: "the local path; a gateway destination sends the UI request",
         },
     ),
     site(
@@ -400,7 +475,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "the local path; a gateway destination sends the UI request",
         },
     ),
     site(

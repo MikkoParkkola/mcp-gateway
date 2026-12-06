@@ -279,14 +279,29 @@ fn gateway_flag<'a>(cli: &'a clap::Command, path: &[&str]) -> &'a clap::Arg {
 }
 
 /// `add --url` is a backend's own address, a different meaning: it keeps its
-/// name, and `add` has no `--gateway`.
+/// name, and `add --gateway` (the destination) has no `--url` or `-u` alias.
 #[test]
-fn add_keeps_its_own_url_and_takes_no_gateway() {
-    use clap::Parser as _;
+fn add_keeps_its_own_url_and_its_gateway_has_no_old_spelling() {
+    use clap::CommandFactory as _;
     let backend = "https://backend.example/mcp";
     assert_carries(&["add", "--url", backend, "b1"], &[backend]);
-    let refused = Cli::try_parse_from(["mcp-gateway", "add", "--gateway", backend, "b1"]);
-    assert!(refused.is_err(), "add must not take --gateway");
+    let target = "https://gw.example:1";
+    assert_carries(&["add", "--gateway", target, "b1"], &[target]);
+    let mut cli = Cli::command();
+    cli.build();
+    for path in [&["add"][..], &["remove"], &["list"], &["get"]] {
+        let flag = gateway_flag(&cli, path);
+        assert!(flag.get_all_aliases().is_none(), "{path:?}: --gateway has an alias");
+        assert!(
+            flag.get_all_short_aliases().is_none(),
+            "{path:?}: --gateway has a short alias"
+        );
+        assert_eq!(
+            flag.get_env().and_then(|name| name.to_str()),
+            Some("MCP_GATEWAY_URL"),
+            "{path:?}"
+        );
+    }
 }
 
 /// The words of `help` that can be a flag or a value name.
@@ -319,7 +334,10 @@ fn hidden_flags_are_left_out_of_help_and_kept_flags_stay() {
             &["--host", "--log-format", "--no-meta-mcp"],
             &["--port"],
         ),
-        (&["add"], &["--keep-as-text"], &["--command"]),
+        (&["add"], &["--keep-as-text", "--local"], &["--command", "--gateway"]),
+        (&["remove"], &["--local"], &["--yes", "--gateway"]),
+        (&["list"], &["--local"], &["--available", "--gateway"]),
+        (&["get"], &["--local"], &["--json", "--gateway"]),
         (&["api"], &["--if-match"], &["--data", "--gateway"]),
         (&["stats"], &[], &["--gateway"]),
         (&["dashboard-link"], &[], &["--gateway"]),

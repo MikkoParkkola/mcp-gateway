@@ -12,6 +12,8 @@ mod accounts;
 mod add_remove;
 #[cfg(feature = "webui")]
 mod api;
+#[cfg(feature = "webui")]
+pub(crate) mod remote_admin;
 // The router's rows drive the real CLI against a served router (test-only).
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use api::run_api_for_tests;
@@ -652,6 +654,10 @@ fn read_ca_files(
 #[cfg(all(test, feature = "webui"))]
 #[path = "api_parity_tests.rs"]
 mod api_parity_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_tests.rs"]
+mod remote_admin_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "api_tests.rs"]
