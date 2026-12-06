@@ -116,35 +116,47 @@ mode is needed.
 ### 4. Guard: the census learns clippy
 
 In `scripts/ci/check_swap_jobs.py`:
-- `LINTS_LIB_TESTS`: a `cargo clippy` command whose cargo arguments (before `--`) select the lib test target:
-  `--all-targets`, `--tests`, `--benches`, `--profile test` or `--profile=test`. The checker splits on shell
-  commands with the existing `run_commands`, and repo aliases expand as they do for builds.
+- `LINTS_LIB_TESTS`: a `cargo clippy` command (also `${CARGO:-cargo} clippy`) whose cargo arguments (before
+  `--`) select the lib test target: `--all-targets`, `--tests` or `--benches`, or `--profile test` /
+  `--profile=test` together with `--lib` or with no target selector at all. `--bins --profile test` does not
+  select it. The checker splits on shell commands with the existing `run_commands`, and repo aliases expand as
+  they do for builds.
 - `LINT_EXPECTED = {ci.yml:check, ci.yml:windows-clippy, feature-combos.yml:feature-combos}`: the jobs that lint
   the lib test target, on any runner OS. A job lints the target if it calls `lib-parts.sh clippy` or runs a
   direct lint as above. Drift from that set is an error both ways, like `EXPECTED`.
 - A direct lint in any job is an error: `<file>:<job> lints the whole lib test target with
   MCP_GATEWAY_TEST_PART unset; use scripts/ci/lib-parts.sh clippy`. Nothing is allowlisted.
+- `LINT_SCRIPTS = (scripts/dev/check_clock_lint.sh,)`: scripts a lint job runs, read with the same predicate.
+  A direct lib-test lint in one is the same error. The census cannot see inside a script any other way.
 - The swap rules are untouched: `lib-parts.sh clippy` is not added to `WRAPPERS`. See the knob table.
 - The summary line gains the clippy count: `9 jobs build the library tests, 3 lint them; 0 problems`.
 
 Self-test rows (red first):
 - One row per job, from its real shape: today's line fails, the helper line passes. That covers check,
   windows-clippy (pwsh and bash) and feature-combos (`$combo`).
-- Selector rows: `--tests` and `--profile=test` fail. `--lib --bins`, `--release --lib --bins` and
-  `--lib --bins --no-default-features` pass, because they do not select the lib test target.
+- Selector rows: `--tests`, `--benches`, `--profile=test` and `--lib --profile test` fail. `--lib --bins`,
+  `--release --lib --bins`, `--lib --bins --no-default-features` and `--bins --profile test` pass.
+- The feature-combos step as a whole: today's step (echo plus command) fails, and the new step, with the
+  reworded echo, passes.
+- The clock script: today's text (line 202) fails, the helper call passes.
 - A trailing comment naming the helper does not vouch for a direct lint. A direct lint chained after a helper
   call on the same line fails.
-- `main` against the live workflows: red on today's ci.yml (3 problems), green after the change.
+- `main` against the live workflows and scripts: red on today's tree (4 problems: 3 jobs plus the clock
+  script), green after the change.
 
 The helper's own behaviour is tested by a new `Clippy` class in `scripts/ci/test_lib_parts_run.py`, using its
 fake cargo:
-- The exact argv sequence of the three phases.
-- Every lib-test call carries part K, and the other phases carry none, even when the caller exported a part.
+- The exact argv and part of every call, in order: parts 1..N, then part 0 `--all-targets`, then unset
+  `--lib --bins`.
+- An exported part reaches no phase except as the helper sets it.
 - A failed phase still runs every later one and fails the run.
-- A missing `--` is a usage error.
-- A build script with no N or N=0 is refused.
+- Each refused selector exits 2 before any cargo call.
+- `CARGO` is honoured.
+- A missing `--` is a usage error. A build script with no N or N=0 is refused.
 
-That class is the guard row for "lints with MCP_GATEWAY_TEST_PART unset" inside the helper.
+That class is the guard row for "lints with MCP_GATEWAY_TEST_PART unset" inside the helper. It must run in CI
+in the same step as the census self-test. Where it runs today gets checked, and it is wired in if absent; then
+removing the part assignment in the helper is shown to fail that step.
 
 ### 5. The pre-push coverage checker
 
