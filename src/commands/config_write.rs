@@ -62,9 +62,23 @@ pub(crate) fn preview<F>(
 where
     F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
 {
+    let plan = plan_for_preview(path, mode, edit)?;
+    super::dry_run::print_plan(out, path, plan.view());
+    Ok(plan)
+}
+
+/// `preview` without the print, for a caller that adds to the view first (the setup wizard's merge skips): the plan
+/// and the target check `apply` would make, writing nothing.
+pub(crate) fn plan_for_preview<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<mcp_gateway::config_persistence::ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
     let plan = plan_config(path, mode, edit)?;
     plan.check_target()?;
-    super::dry_run::print_plan(out, path, plan.view());
     Ok(plan)
 }
 

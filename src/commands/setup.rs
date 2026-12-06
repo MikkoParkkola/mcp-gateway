@@ -14,10 +14,12 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::config_write::CommentLoss;
+use super::config_write::{CommentLoss, RewriteMode};
 #[cfg(feature = "config-export")]
 use mcp_gateway::cli::{ConnectionMode, ExportTarget};
-use mcp_gateway::cli_support::{plan_backend_literals, shown};
+use mcp_gateway::cli_support::{
+    Outcome, SecretPlan, Skip, describe_skipped, plan_backend_literals, shown,
+};
 #[cfg(test)]
 use mcp_gateway::gateway::test_helpers::write_config_fixture;
 use mcp_gateway::security::sanitize::redact_url_for_diagnostics;
@@ -42,6 +44,7 @@ pub async fn run_setup_command(
     output: &Path,
     configure_client: bool,
     mode: CommentLoss,
+    write: RewriteMode,
 ) -> ExitCode {
     println!("MCP Gateway Setup");
     println!("=================");
@@ -60,6 +63,9 @@ pub async fn run_setup_command(
     // ── 1. Discover ────────────────────────────────────────────────────────
     let servers = discover_all_servers().await;
     if servers.is_empty() {
+        if write == RewriteMode::DryRun {
+            return preview_import(output, mode, &[], configure_client).await;
+        }
         return handle_empty_discovery(output, configure_client).await;
     }
 
@@ -89,7 +95,18 @@ pub async fn run_setup_command(
 
     if selected.is_empty() {
         println!("No servers selected. Nothing to import.");
+        if write == RewriteMode::DryRun {
+            super::dry_run::unchanged(
+                &mut io::stdout(),
+                &shown(&output.display().to_string()).to_string(),
+            );
+        }
         return ExitCode::SUCCESS;
+    }
+
+    if write == RewriteMode::DryRun {
+        // The preview only: no "Imported" line and no next steps, since nothing was done.
+        return preview_import(output, mode, &selected, configure_client).await;
     }
 
     // ── 3–4. Ensure first-run config, merge into it ────────────────────────
@@ -322,22 +339,9 @@ fn import_servers(
             return Err(code);
         }
     }
-    let mut added = 0;
+    let mut merged = Merged::default();
     let written = super::config_write::write(output, mode, |config| {
-        let before: std::collections::HashSet<String> = config.backends.keys().cloned().collect();
-        added = merge_servers_into_config(config, selected)?;
-        // The imported servers' literals the shared rule stores are planned
-        // here and go to the secret store in one save when the plan is
-        // applied; a value shaped like a reference stays a reference
-        // (ADR-028 B3, checked by the merge).
-        let names: Vec<String> = config
-            .backends
-            .keys()
-            .filter(|name| !before.contains(*name))
-            .cloned()
-            .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        plan_backend_literals(config, &names, &[])
+        merge_and_plan(config, selected, &mut merged)
     });
     written.map_err(|e| {
         // The message can name a client's server and keys: escaped once,
@@ -348,12 +352,140 @@ fn import_servers(
             "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
         )
     })?;
-    Ok(added)
+    merged.print_after_write();
+    Ok(merged.added.len())
 }
 
-/// Merge selected servers into `config.backends`, skipping duplicates.
-///
-/// Returns the number of newly-added backends.
+/// The selection merged into the config, and the import's secret plan: the one edit both the real import and its
+/// dry run make.
+fn merge_and_plan(
+    config: &mut Config,
+    selected: &[&DiscoveredServer],
+    merged: &mut Merged,
+) -> Result<SecretPlan, String> {
+    *merged = merge_servers_into_config(config, selected)?;
+    // The imported servers' literals the shared rule stores are planned
+    // here and go to the secret store in one save when the plan is
+    // applied; a value shaped like a reference stays a reference
+    // (ADR-028 B3, checked by the merge).
+    let names: Vec<&str> = merged.added.iter().map(String::as_str).collect();
+    plan_backend_literals(config, &names, &[])
+}
+
+/// `setup wizard --dry-run` from discovery on: the same merge planned and printed, then, with `--configure-client`,
+/// the client export's own dry run over the planned config. Nothing is written. A config that does not exist yet is
+/// planned as `init` would create it, from its template, after `init`'s read-only checks.
+async fn preview_import(
+    output: &Path,
+    mode: CommentLoss,
+    selected: &[&DiscoveredServer],
+    configure_client: bool,
+) -> ExitCode {
+    let refused = |e: String| {
+        super::fail(
+            super::CliExit::LocalFailure,
+            &shown(&e).to_string(),
+            "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
+        )
+    };
+    let mut merged = Merged::default();
+    if output.exists() {
+        let plan = match super::config_write::plan_for_preview(output, mode, |config| {
+            merge_and_plan(config, selected, &mut merged)
+        }) {
+            Ok(plan) => plan,
+            Err(e) => return refused(e),
+        };
+        let mut view = plan.view().clone();
+        view.skipped.extend(merged.skipped);
+        super::dry_run::print_plan(&mut io::stdout(), output, &view);
+        // The plan, and its lock, are held until the export has worked out its rows from the planned config.
+        let code = preview_clients(plan.config(), output, configure_client).await;
+        drop(plan);
+        return code;
+    }
+    // First run: init's checks, then the merge planned over init's template, in memory.
+    let (template, samples) = match super::init_inputs(output, true, InitProfile::Local) {
+        Ok(inputs) => inputs,
+        Err(code) => return code,
+    };
+    if let Err(e) = mcp_gateway::cli_support::check_init_store(&template) {
+        return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
+    }
+    let (planned, mut view) = match mcp_gateway::config_persistence::plan_text(
+        output,
+        Some(&template),
+        mode,
+        |config| merge_and_plan(config, selected, &mut merged),
+    ) {
+        Ok(planned) => planned,
+        Err(e) => return refused(e),
+    };
+    // Everything in the new file is new: the template's own backends and the merge's.
+    let mut added: Vec<String> = planned.backends.keys().cloned().collect();
+    added.sort();
+    view.creates = true;
+    view.changes = true;
+    view.added = added;
+    view.skipped.extend(merged.skipped);
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty())
+        && !parent.exists()
+    {
+        view.also_creates.push(parent.to_path_buf());
+    }
+    view.also_creates.extend(samples.into_iter().map(|(path, _)| path));
+    // init stores the admin credential it generates.
+    view.stored_fields.insert(0, "auth.bearer_token".to_owned());
+    super::dry_run::print_plan(&mut io::stdout(), output, &view);
+    preview_clients(&planned, output, configure_client).await
+}
+
+/// The client export's dry run over `planned`, when `--configure-client` asks for it.
+async fn preview_clients(planned: &Config, output: &Path, configure_client: bool) -> ExitCode {
+    if !configure_client {
+        return ExitCode::SUCCESS;
+    }
+    #[cfg(feature = "config-export")]
+    {
+        super::config_export::export_config(
+            planned,
+            ExportTarget::All,
+            ConnectionMode::Proxy,
+            "gateway",
+            false,
+            true,
+            output,
+        )
+        .await
+    }
+    #[cfg(not(feature = "config-export"))]
+    {
+        let _ = (planned, output);
+        configure_ai_clients(output).await
+    }
+}
+
+/// What the merge did: the servers it added, and those it left out because the config already had them.
+#[derive(Debug, Default)]
+struct Merged {
+    added: Vec<String>,
+    skipped: Vec<Outcome>,
+}
+
+impl Merged {
+    /// The import's lines once the write has landed: each server added, then the skips in the dry run's words.
+    fn print_after_write(&self) {
+        for name in &self.added {
+            println!("  Added {}", quoted_name(name));
+        }
+        if !self.skipped.is_empty() {
+            println!("  skip {}", describe_skipped(&self.skipped));
+        }
+    }
+}
+
+/// Merge selected servers into `config.backends`, skipping duplicates. Prints nothing: the real run prints the
+/// result after its write, and a dry run prints it as its preview.
 ///
 /// # Errors
 ///
@@ -362,10 +494,10 @@ fn import_servers(
 fn merge_servers_into_config(
     config: &mut Config,
     selected: &[&DiscoveredServer],
-) -> Result<usize, String> {
+) -> Result<Merged, String> {
     // Every server the loop below will add is checked before anything is
-    // added or printed, so a refusal leaves no half-reported import. Skipped
-    // ones (already configured, or a repeat name) are never checked.
+    // added, so a refusal leaves no half-made import. Skipped ones (already
+    // configured, or a repeat name) are never checked.
     let overlay = config.env_overlay();
     let mut seen = std::collections::HashSet::new();
     for server in selected {
@@ -383,21 +515,21 @@ fn merge_servers_into_config(
                 )
             })?;
     }
-    let mut added = 0usize;
+    let mut merged = Merged::default();
     for server in selected {
         if config.backends.contains_key(&server.name) {
-            println!(
-                "  Skipping {} (already in config)",
-                quoted_name(&server.name)
-            );
+            merged.skipped.push(Outcome::Skipped {
+                name: server.name.clone(),
+                reasons: vec![("already_in_config", format!("backends.{}", server.name))],
+                skip: Skip::ByRule,
+            });
             continue;
         }
         let backend = server.to_backend_config();
         config.backends.insert(server.name.clone(), backend);
-        println!("  Added {}", quoted_name(&server.name));
-        added += 1;
+        merged.added.push(server.name.clone());
     }
-    Ok(added)
+    Ok(merged)
 }
 
 // ── Output helpers ─────────────────────────────────────────────────────────────
@@ -608,7 +740,10 @@ mod tests {
             .insert("x".to_string(), BackendConfig::default());
         let x = unresolved_server("x");
         let y = make_stdio_server("y", DiscoverySource::ClaudeCode);
-        let added = merge_servers_into_config(&mut config, &[&x, &y]).expect("merged");
+        let added = merge_servers_into_config(&mut config, &[&x, &y])
+            .expect("merged")
+            .added
+            .len();
         assert_eq!(added, 1);
         assert!(config.backends.contains_key("y"));
     }
@@ -618,7 +753,10 @@ mod tests {
         let mut config = Config::default();
         let first = make_stdio_server("x", DiscoverySource::ClaudeCode);
         let repeat = unresolved_server("x");
-        let added = merge_servers_into_config(&mut config, &[&first, &repeat]).expect("merged");
+        let added = merge_servers_into_config(&mut config, &[&first, &repeat])
+            .expect("merged")
+            .added
+            .len();
         assert_eq!(added, 1);
         assert!(config.backends.contains_key("x"));
     }
@@ -632,7 +770,10 @@ mod tests {
         let selected: Vec<&DiscoveredServer> = vec![&s1, &s2];
 
         // WHEN: merging
-        let added = merge_servers_into_config(&mut config, &selected).expect("merged");
+        let added = merge_servers_into_config(&mut config, &selected)
+            .expect("merged")
+            .added
+            .len();
 
         // THEN: two backends are created
         assert_eq!(added, 2);
@@ -652,10 +793,14 @@ mod tests {
         let selected: Vec<&DiscoveredServer> = vec![&s];
 
         // WHEN: merging
-        let added = merge_servers_into_config(&mut config, &selected).expect("merged");
+        let merged = merge_servers_into_config(&mut config, &selected).expect("merged");
 
-        // THEN: nothing new is added
-        assert_eq!(added, 0);
+        // THEN: nothing new is added, and the skip names the server
+        assert_eq!(merged.added.len(), 0);
+        assert_eq!(
+            describe_skipped(&merged.skipped),
+            "\"tavily\": already_in_config (backends.tavily)"
+        );
         assert_eq!(config.backends.len(), 1);
     }
 
@@ -668,7 +813,10 @@ mod tests {
             .insert("existing".to_string(), BackendConfig::default());
 
         // WHEN: merging an empty selection
-        let added = merge_servers_into_config(&mut config, &[]).expect("merged");
+        let added = merge_servers_into_config(&mut config, &[])
+            .expect("merged")
+            .added
+            .len();
 
         // THEN: nothing changes
         assert_eq!(added, 0);
