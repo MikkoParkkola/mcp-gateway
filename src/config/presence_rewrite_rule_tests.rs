@@ -5,8 +5,8 @@
 //! through the environment is off once the variable is gone.
 
 use super::{
-    COMMENT, CommentLoss, Config, edit_config, new_port, quoted_path, rewrite, running,
-    write_owner_only,
+    COMMENT, CommentLoss, Config, ConfigPlan, SecretPlan, new_port, plan_config, quoted_path,
+    rewrite, running, write_owner_only,
 };
 
 /// A file (under the comment) that names an env file holding `vars`, after one
@@ -27,10 +27,11 @@ impl EnvOnly {
         let file = scratch.path().join("gateway.yaml");
         let before = format!("{COMMENT}env_files:\n  - '{}'\n{body}", quoted_path(&env));
         write_owner_only(&file, &before).expect("file");
-        edit_config(&file, mode, |config| {
+        plan_config(&file, mode, |config| {
             edit(config);
-            Ok(())
+            Ok(SecretPlan::none())
         })
+        .and_then(ConfigPlan::apply)
         .expect("the write");
         let text = std::fs::read_to_string(&file).expect("the written file");
         Self {
@@ -433,10 +434,11 @@ fn left_in_place(file: &std::path::Path, mode: CommentLoss, edit: Assign) -> (St
     let link = file.with_extension("link");
     let _ = std::fs::remove_file(&link);
     std::fs::hard_link(file, &link).expect("a second link to the file");
-    edit_config(file, mode, |c| {
+    plan_config(file, mode, |c| {
         edit(c);
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("the write");
     let read = || std::fs::read_to_string(file).expect("the file");
     let text = read();
