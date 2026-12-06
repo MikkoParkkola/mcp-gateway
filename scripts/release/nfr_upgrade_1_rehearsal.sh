@@ -457,21 +457,33 @@ sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 # gateway itself unprivileged (root would keep any owner and never refuse).
 can_sudo() { [[ "$(id -u)" -ne 0 ]] && sudo -n true 2>/dev/null; }
 # The sentence UPGRADING documents for a refusal, found in upgrading.d by its
-# opening words, matched against what the binary printed; each <...> part of
-# the documented text matches any text.
-says_documented() { # opening log_file
-  python3 - "$REPO_ROOT/upgrading.d" "$1" "$2" <<'PY'
+# opening words, with each <name> part filled from a name=value argument (a
+# value may list alternatives with |, as a path seen through a symlink), then
+# matched against what the binary printed. A <name> left unfilled fails.
+says_documented() { # opening log_file [name=value...]
+  python3 - "$REPO_ROOT/upgrading.d" "$@" <<'PY'
 import pathlib, re, sys
-folder, opening, log = sys.argv[1], sys.argv[2], sys.argv[3]
+folder, opening, log, *pairs = sys.argv[1:]
+values = dict(p.split("=", 1) for p in pairs)
 spans = [s for f in sorted(pathlib.Path(folder).glob("*.md"))
          for s in re.findall(r"`([^`]+)`", f.read_text()) if s.startswith(opening)]
 if len(spans) != 1:
     sys.exit(f"expected one documented sentence opening {opening!r}, found {len(spans)}")
-pattern = ".+?".join(re.escape(part) for part in re.split(r"<[^>]+>", spans[0]))
+def fill(match):
+    name = match.group(1)
+    if name not in values:
+        sys.exit(f"no value given for <{name}> in {spans[0]!r}")
+    return "(?:" + "|".join(re.escape(v) for v in values[name].split("|")) + ")"
+parts = re.split(r"(<[^>]+>)", spans[0])
+pattern = "".join(fill(re.match(r"<([^>]+)>", p)) if p.startswith("<") else re.escape(p) for p in parts)
 text = " ".join(open(log, errors="replace").read().split())
 sys.exit(0 if re.search(pattern, text) else 1)
 PY
 }
+# A path as given and as resolved, for a <file> the binary may print either way.
+both_paths() { printf '%s|%s' "$1" "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1")"; }
+# A fixture folder this run creates, so cleanup never touches one it found.
+fixture_dir() { mktemp -d "$RUN_DIR/$1.XXXXXX"; }
 # A save through the CLI: remove the mounted backend from `config`.
 save_config() { # config label
   HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$1" "$BIN_400" remove "$BACKEND_NAME" --yes \
@@ -483,8 +495,8 @@ save_config() { # config label
 # foreign-owner and leave the bytes and the owner alone, never succeed by
 # handing the file to the gateway's account.
 if can_sudo; then
-  OWNED="$RUN_DIR/owned/gateway.yaml"
-  mkdir -p "$(dirname "$OWNED")"
+  OWNED_DIR="$(fixture_dir owned)"
+  OWNED="$OWNED_DIR/gateway.yaml"
   cp "$CONFIG_40" "$OWNED"
   sudo -n chown "0:$(id -g)" "$OWNED"
   sudo -n chmod 0640 "$OWNED"
@@ -494,43 +506,50 @@ if can_sudo; then
   if [[ "$(owner_of "$OWNED")" != "0" ]]; then
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "the save handed the file to uid $(owner_of "$OWNED") (exit $SAVE_EXIT)"
   elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$OWNED")" == "$OWNED_SHA" ]] \
-    && says_documented "foreign-owner:" "$LOG_DIR/phase5-foreign-owner-save.stderr.log"; then
-    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "PASS" "a save to a root-owned 0640 config refused with the documented foreign-owner sentence; bytes and owner unchanged"
+    && says_documented "foreign-owner:" "$LOG_DIR/phase5-foreign-owner-save.stderr.log" \
+      "file=$(both_paths "$OWNED")" "owner=0" "uid=$(id -u)"; then
+    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "PASS" "a save to a root-owned 0640 config refused with the documented foreign-owner sentence naming this file, uid 0 and uid $(id -u); bytes and owner unchanged"
   else
-    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "exit=$SAVE_EXIT; expected the documented foreign-owner refusal and unchanged bytes; see $LOG_DIR/phase5-foreign-owner-save.stderr.log"
+    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "exit=$SAVE_EXIT; expected the documented foreign-owner refusal naming $OWNED, uid 0 and uid $(id -u), and unchanged bytes; see $LOG_DIR/phase5-foreign-owner-save.stderr.log"
   fi
-  sudo -n rm -rf "$(dirname "$OWNED")"
+  sudo -n rm -rf "$OWNED_DIR"
 else
   record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "SKIPPED" "a root-owned fixture needs passwordless sudo and an unprivileged run"
 fi
 
 echo "-- phase 6: an ACL or a security label a save cannot keep --"
-record "PHASE6.MACOS_ACL_NOT_KEPT" "PENDING" "acl-not-kept (macOS) lands with the macOS ACL work in 4.0.1; this phase is written then"
+record "PHASE6.MACOS_ACL_NOT_KEPT" "PENDING" "keeping a file's ACL across a macOS save lands in 4.0.1, and this phase is written then; this build already refuses acl-not-kept on macOS only when it cannot read the file to check its ACL"
 # A host with no SELinux or SMACK stores security.selinux as a plain
 # attribute only root may set, so the unprivileged save cannot copy it.
+# The label as the gateway's account reads it (hex), or nothing.
+label_of() { python3 -c 'import os,sys; print(os.getxattr(sys.argv[1], "security.selinux").hex())' "$1" 2>/dev/null; }
 if [[ "$(uname -s)" != "Linux" ]]; then
   record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "Linux only"
 elif ! can_sudo; then
   record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "setting a security label needs passwordless sudo and an unprivileged run"
 else
-  LABELLED="$RUN_DIR/labelled/gateway.yaml"
-  mkdir -p "$(dirname "$LABELLED")"
+  LABELLED_DIR="$(fixture_dir labelled)"
+  LABELLED="$LABELLED_DIR/gateway.yaml"
   cp "$CONFIG_40" "$LABELLED"
   if sudo -n python3 -c 'import os,sys; os.setxattr(sys.argv[1], "security.selinux", b"system_u:object_r:etc_t:s0")' "$LABELLED" \
     2> "$LOG_DIR/phase6-set-label.stderr.log"; then
     LABELLED_SHA="$(sha_of "$LABELLED")"
+    LABEL_BEFORE="$(label_of "$LABELLED")"
     save_config "$LABELLED" "phase6-label-save"
     SAVE_EXIT=$?
-    if [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$LABELLED")" == "$LABELLED_SHA" ]] \
-      && says_documented "label-not-kept:" "$LOG_DIR/phase6-label-save.stderr.log"; then
-      record "PHASE6.LINUX_LABEL_NOT_KEPT" "PASS" "a save to a config carrying security.selinux refused with the documented label-not-kept sentence; bytes unchanged"
+    if [[ -z "$LABEL_BEFORE" ]]; then
+      record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "the gateway's account cannot read back the security.selinux label root set, so the fixture proves nothing"
+    elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$LABELLED")" == "$LABELLED_SHA" && "$(label_of "$LABELLED")" == "$LABEL_BEFORE" ]] \
+      && says_documented "label-not-kept:" "$LOG_DIR/phase6-label-save.stderr.log" \
+        "file=$(both_paths "$LABELLED")" "label=security.selinux" "uid=$(id -u)"; then
+      record "PHASE6.LINUX_LABEL_NOT_KEPT" "PASS" "a save to a config carrying security.selinux refused with the documented label-not-kept sentence naming this file, the label and uid $(id -u); bytes and label unchanged"
     else
-      record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "exit=$SAVE_EXIT; expected the documented label-not-kept refusal and unchanged bytes; see $LOG_DIR/phase6-label-save.stderr.log"
+      record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "exit=$SAVE_EXIT; expected the documented label-not-kept refusal naming $LABELLED, security.selinux and uid $(id -u), with bytes and label unchanged; see $LOG_DIR/phase6-label-save.stderr.log"
     fi
   else
     record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "this filesystem would not store security.selinux; see $LOG_DIR/phase6-set-label.stderr.log"
   fi
-  rm -rf "$(dirname "$LABELLED")"
+  rm -rf "$LABELLED_DIR"
 fi
 
 echo "-- phase 7: a config in a folder the gateway cannot write --"
@@ -538,9 +557,8 @@ if [[ "$(id -u)" -eq 0 ]]; then
   record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "SKIPPED" "root writes any folder; run unprivileged"
   record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "SKIPPED" "root writes any folder; run unprivileged"
 else
-  RO_DIR="$RUN_DIR/read-only"
+  RO_DIR="$(fixture_dir read-only)"
   RO_CONFIG="$RO_DIR/gateway.yaml"
-  mkdir -p "$RO_DIR"
   cp "$CONFIG_40" "$RO_CONFIG"
   chmod 555 "$RO_DIR"
   if start_gateway "$BIN_400" "phase7-read-only" "$RO_CONFIG"; then
@@ -552,18 +570,30 @@ else
       record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "FAIL" "started, but the folder holds $RO_ENTRIES entries, not just the config"
     fi
   else
+    stop_gateway "phase7-read-only"
     record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "FAIL" "4.0 did not start on a config in a read-only folder; see $LOG_DIR/phase7-read-only.stderr.log"
   fi
   chmod 755 "$RO_DIR"
   printf 'left by a writer that died\n' > "$RO_DIR/gateway.yaml.abandoned"
   chmod 555 "$RO_DIR"
+  # A refusal is the process exiting non-zero before the start deadline; one
+  # still running at the deadline is a hang, whatever it printed.
   if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG"; then
     stop_gateway "phase7-read-only-artifact"
     record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 started with a config-write file in a read-only folder"
-  elif says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
-    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 refused to start with the documented sentence"
+  elif kill -0 "$GW_PID" 2>/dev/null; then
+    stop_gateway "phase7-read-only-artifact"
+    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 neither served nor exited before the start deadline; a refusal must exit"
   else
-    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 did not start, but without the documented sentence; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
+    wait "$GW_PID"
+    START_EXIT=$?
+    GW_PID=""
+    if [[ "$START_EXIT" -ne 0 ]] \
+      && says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
+      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited $START_EXIT with the documented sentence"
+    else
+      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 exited $START_EXIT; expected a non-zero exit with the documented sentence; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
+    fi
   fi
   chmod 755 "$RO_DIR"
 fi
