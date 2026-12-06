@@ -365,31 +365,45 @@ def expand_aliases(text: str, aliases: dict[str, str] | None = None) -> str:
     return text
 
 
-def unquoted(words: str) -> str:
-    """Shell words with their quotes removed, so a quoted selector reads as the bare one cargo receives. With an open
-    quote, the quote characters are dropped instead."""
+def cargo_options(words: str) -> str:
+    """cargo's own arguments among shell words: unquoted, so a quoted selector reads as the bare one cargo receives,
+    and cut at the first whole `--` word (a value that merely ends in `--` is no separator). With an open quote, the
+    quote characters are dropped and the text split on spaces."""
     try:
-        return " ".join(shlex.split(words))
+        tokens = shlex.split(words)
     except ValueError:
-        return words.replace('"', "").replace("'", "")
+        tokens = words.replace('"', "").replace("'", "").split()
+    return " ".join(tokens[:tokens.index("--")] if "--" in tokens else tokens)
+
+
+def shell_words(command: str) -> list[str] | None:
+    """A command's shell words up to a comment (a word that starts with `#`, as bash reads it: `a=b#1` is one word), or
+    None with an open quote."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    return next((words[:i] for i, w in enumerate(words) if w.startswith("#")), words)
 
 
 def runs_lint_helper(command: str) -> bool:
     """Whether one shell command executes the helper's clippy mode: the helper is the command word, after any shell
-    keywords (`if !`, `then`, `do`...), `env` and VAR=value prefixes, or as bash's script. An echo or a comment naming
-    it runs nothing."""
-    try:
-        words = shlex.split(command, comments=True)
-    except ValueError:
-        return False
-    while words[:1] and words[0] in SHELL_KEYWORDS:
-        words = words[1:]
-    if words[:1] == ["env"]:
-        words = words[1:]
-    while words and ASSIGN.match(words[0]):
-        words = words[1:]
+    keywords (`if !`, `then`, `do`...), `env` (and its options) and VAR=value prefixes in any order, or as the script
+    of `bash`/`sh` with options. An echo or a comment naming it runs nothing."""
+    words = shell_words(command) or []
+    while words:
+        if words[0] in SHELL_KEYWORDS or words[0] == "env" or ASSIGN.match(words[0]):
+            words = words[1:]
+        elif words[0] in ("-u", "--unset"):
+            words = words[2:]
+        elif words[0].startswith("-"):
+            words = words[1:]
+        else:
+            break
     if words[:1] in (["bash"], ["sh"]):
         words = words[1:]
+        while words and words[0][:1] in ("-", "+"):
+            words = words[2:] if words[0] in ("-o", "+o") else words[1:]
     return (len(words) >= 2 and (words[0] == HELPER or words[0].endswith("/" + HELPER))
             and words[1] == "clippy")
 
@@ -400,7 +414,7 @@ def lints_lib_tests(command: str, aliases: dict[str, str] | None = None) -> bool
     title must not spell a lint."""
     command = expand_aliases(command, aliases)
     for m in CLIPPY_RE.finditer(REDIRECT_AMP.sub("", command)):
-        args = TEST_ARGS.split(unquoted(m.group(1)), 1)[0]
+        args = cargo_options(m.group(1))
         if LIB_TEST_TARGETS.search(args):
             return True
         if PROFILE_TEST.search(args) and (LIB.search(args) or not TARGET_SELECTOR.search(args)):
@@ -1162,6 +1176,16 @@ def self_test() -> int:
         ("an echo of the helper lints nothing", job(step("echo " + helper_lint)), False, 0),
         ("a comment naming the helper lints nothing", job(step("true  # " + helper_lint)), False, 0),
         ("the helper run by bash with an env prefix", job(step("CARGO=cargo bash ./" + helper_lint)), True, 0),
+        # Shapes the first census counted as a helper run, kept: bash with options, an assignment before env, a
+        # value with a `#` inside a word (no comment for bash).
+        ("the helper run by bash -e", job(step("bash -e " + helper_lint)), True, 0),
+        ("the helper run by bash -o pipefail", job(step("bash -o pipefail " + helper_lint)), True, 0),
+        ("an assignment before env", job(step("A=1 env B=2 " + helper_lint)), True, 0),
+        ("an env -u before the helper", job(step("env -u MCP_GATEWAY_TEST_PART " + helper_lint)), True, 0),
+        ("a # inside an assignment's value", job(step("TEST_LABEL=build#1 " + helper_lint)), True, 0),
+        # A whole `--` word ends cargo's options; a value ending in `--` does not.
+        ("a quoted value ending in -- before --all-targets",
+         job(step('cargo clippy --target-dir="build --" --all-targets')), True, 1),
     ]
     for label, j, want_scope, want_count in lint_cases:
         in_scope, found = lint_problems("fixture.yml", "lint", j)
