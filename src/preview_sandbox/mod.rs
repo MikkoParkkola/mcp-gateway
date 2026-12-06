@@ -61,7 +61,6 @@ mod install;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-#[cfg(any(test, target_os = "linux"))]
 use std::time::Duration;
 
 use serde::Serialize;
@@ -331,16 +330,11 @@ pub async fn start_fetching_with_helper(
 }
 
 /// How long the probe's `/bin/true` may take through the whole setup.
-#[cfg(target_os = "linux")]
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Run the real setup once with `/bin/true` as the target. Any failure is the
 /// refusal every command preview answers.
-///
-/// # Errors
-///
-/// The [`Refusal`] naming the step that failed.
-pub async fn probe() -> Result<(), Refusal> {
+async fn probe() -> Result<(), Refusal> {
     probe_with_helper(&gateway()?).await
 }
 
@@ -369,7 +363,6 @@ async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
 }
 
 /// The probe that got no answer by its deadline.
-#[cfg(target_os = "linux")]
 fn probe_unanswered() -> Refusal {
     Refusal::Step(format!(
         "the probe (no answer within {} s)",
@@ -377,14 +370,54 @@ fn probe_unanswered() -> Refusal {
     ))
 }
 
-static AVAILABILITY: tokio::sync::OnceCell<Result<(), Refusal>> =
-    tokio::sync::OnceCell::const_new();
-
-/// The probe's answer, run once and kept for the life of the process.
-pub async fn availability() -> &'static Result<(), Refusal> {
-    AVAILABILITY.get_or_init(probe).await
+/// Whether this host runs command previews, asked by the route before each
+/// preview. A success is kept for the life of the process; a refusal is not,
+/// so the next call probes again. One probe runs at a time.
+pub(crate) struct Availability {
+    available: std::sync::atomic::AtomicBool,
+    probing: tokio::sync::Mutex<()>,
 }
 
+/// A probe run: it answers through the sender, then returns once its own
+/// cleanup is done.
+type ProbeAnswer = tokio::sync::oneshot::Sender<Result<(), Refusal>>;
+
+impl Availability {
+    const fn new() -> Self {
+        Self {
+            available: std::sync::atomic::AtomicBool::new(false),
+            probing: tokio::sync::Mutex::const_new(()),
+        }
+    }
+
+    /// RED STUB: probes on every call, unguarded.
+    async fn check_with<F, P>(&'static self, probe: P) -> Result<(), Refusal>
+    where
+        P: FnOnce(ProbeAnswer) -> F,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let _ = (&self.available, &self.probing);
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        probe(answer).await;
+        answered.await.unwrap_or_else(|_| Err(probe_unanswered()))
+    }
+}
+
+static AVAILABILITY: Availability = Availability::new();
+
+/// The host's answer: see [`Availability`].
+#[cfg_attr(not(test), expect(dead_code, reason = "the preview route calls it"))]
+pub(crate) async fn availability() -> Result<(), Refusal> {
+    AVAILABILITY
+        .check_with(|answer| async move {
+            let _ = answer.send(probe().await);
+        })
+        .await
+}
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod availability_rows;
 #[cfg(tp1)]
 #[cfg(test)]
 mod check_tests;
