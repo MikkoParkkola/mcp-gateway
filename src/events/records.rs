@@ -589,18 +589,33 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    sync_with(dir, || {
+        #[cfg(windows)]
+        let synced = crate::private_fs::sync_dir(dir);
+        #[cfg(not(windows))]
+        let synced = std::fs::File::open(dir).and_then(|f| f.sync_all());
+        synced
+    })
+}
+
+/// Runs `sync`, the sync of directory `dir` (by path or through a held
+/// handle), behind the test-build fault seam: an armed failure for `dir`
+/// fires before it, and a success is counted.
+pub(crate) fn sync_with(
+    dir: &Path,
+    sync: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     #[cfg(test)]
     if sync_fault::take(dir) {
         return Err(std::io::Error::other("injected directory sync failure"));
     }
-    #[cfg(windows)]
-    let synced = crate::private_fs::sync_dir(dir);
-    #[cfg(not(windows))]
-    let synced = std::fs::File::open(dir).and_then(|f| f.sync_all());
+    let synced = sync();
     #[cfg(test)]
     if synced.is_ok() {
         sync_fault::count(dir);
     }
+    #[cfg(not(test))]
+    let _ = dir;
     synced
 }
 

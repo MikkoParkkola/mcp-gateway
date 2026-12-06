@@ -247,6 +247,8 @@ src/gateway/server/stdio_shutdown.rs	persist_held	-	protocol telemetry saver, of
 src/gateway/server/stdio_shutdown.rs	persist_stdio_protocol_telemetry	-	protocol telemetry saver, off the request path
 src/gateway/server/stdio_shutdown.rs	persist_stdio_telemetry_bounded	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_shutdown.rs	save_stdio_protocol_telemetry_unless_busy	-	protocol telemetry saver tick, off the request path
+src/gateway/server/stdio_signing.rs	checked_refusal	-	on-path, untimed: only when the signing check refuses a call; the timed rows sign nothing
+src/gateway/server/stdio_signing.rs	early_refusal	-	on-path, untimed: only when the intake refuses a signing envelope; the timed rows sign nothing
 src/gateway/server/stdio_shutdown.rs	stdio_teardown	-	stdio teardown after EOF, not per call
 src/gateway/server/stdio_single.rs	discover_lists_modern	-	server/discover answers only
 src/gateway/server/stdio_single.rs	dispatch_batch	-	test-only (cfg(test)) wrapper over dispatch_batch_for_client
@@ -286,6 +288,7 @@ src/gateway/server/stdio_writer.rs	write_response	stdio_invoke_tiny	writes every
 src/gateway/server/support.rs	accept	-	per-connection TLS handshake in the listener, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	build_persisted_costs	-	startup cost restore, once per serve
 src/gateway/server/support.rs	call	-	on-path, untimed: the TLS listener's per-request certificate-identity service; the harness calls the router in-process with no socket layer
+src/gateway/server/support.rs	chain	-	per-connection TLS identity: read only inside client_identity_from_peer_chain, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	client_identity_from_peer_chain	-	per-connection TLS identity in the listener, not per tools/call; the timed rows use no socket
 src/gateway/server/support.rs	dashboard_link	-	startup banner link, once per serve
 src/gateway/server/support.rs	dashboard_link_handoff	-	startup banner link, once per serve

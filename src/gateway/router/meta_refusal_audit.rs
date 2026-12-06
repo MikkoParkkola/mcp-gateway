@@ -192,7 +192,7 @@ fn signing_refusal<'t>(
 /// could not be written.
 pub(crate) async fn answer_stdio_signing_refusal(
     meta: &crate::gateway::meta_mcp::MetaMcp,
-    who: AuditWho,
+    (who, pin): (AuditWho, &crate::config_reload::Generation),
     (arguments, called, session_id): (&Value, &str, &str),
     (id, site): (AnswerId, SigningSite),
     error: crate::Error,
@@ -209,6 +209,7 @@ pub(crate) async fn answer_stdio_signing_refusal(
         session_id,
         firewall: false,
         trace: None,
+        pin: Some(pin),
     }
     .traced_for_grant();
     match refused
@@ -238,6 +239,9 @@ pub(super) struct Refused<'a> {
     firewall: bool,
     /// The trace the route stage authorized the refused target under.
     trace: Option<String>,
+    /// The generation the request was pinned to, which its record names;
+    /// `None` before a pin is taken, which names the one published at write.
+    pin: Option<&'a crate::config_reload::Generation>,
 }
 
 /// What a refusal records: its outcome and the target resolved before it.
@@ -256,6 +260,7 @@ impl<'a> Refused<'a> {
         grant_subject: Option<&GrantSubject>,
         session_id: &'a str,
         record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&'a crate::config_reload::Generation>,
     ) -> Self {
         Self {
             arguments,
@@ -263,6 +268,7 @@ impl<'a> Refused<'a> {
             session_id,
             firewall: false,
             trace: None,
+            pin,
         }
     }
 
@@ -593,7 +599,10 @@ impl<'a> Refused<'a> {
             noted.decision(
                 crate::security::decision_record::Decided::Fresh,
                 crate::security::decision_record::Refused::of(outcome),
-                meta.live_config().as_deref(),
+                (
+                    self.pin.map(crate::config_reload::Generation::stamp),
+                    meta.live_config().as_deref(),
+                ),
                 self.who
                     .credential_kind
                     .unwrap_or(crate::security::audit::CredentialKind::None),
@@ -637,3 +646,8 @@ impl<'a> Refused<'a> {
 #[cfg(test)]
 #[path = "meta_refusal_audit_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "revision_pin_tests.rs"]
+mod revision_pin_tests;

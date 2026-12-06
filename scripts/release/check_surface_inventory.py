@@ -867,6 +867,80 @@ def check(doc_text: str, extracted: dict[str, list[Entry]]) -> list[str]:
 # script once parsed the clap derive source by pattern and missed subcommand flags.
 MEMBERSHIP_ELSEWHERE = {"cli": "src/cli/"}
 
+# ── cli cites ────────────────────────────────────────────────────────────────
+# A cli row's "Defined at" line must still declare that row's item: line numbers go stale whenever code above them
+# moves, and nothing else here reads cli lines (membership is the Rust test's). The cited declaration is the cited
+# line plus the attributes and doc comments directly above it; it must name the item (its field, long, short or
+# value name) or the command the item belongs to (the command's variant, or `struct Cli` for the root).
+
+DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*(?::[^:]|[{(])")
+
+
+def declaration(lines: list[str], n: int) -> str:
+    """Line `n` and everything directly above it back to the previous declaration, a brace or a blank line."""
+    out, i = [lines[n - 1]], n - 2
+    while i >= 0:
+        s = lines[i].strip()
+        if not s or s.startswith("}") or s.endswith("{") or (DECL_RE.match(lines[i]) and not s.startswith(("#", "/"))):
+            break
+        out.append(lines[i])
+        i -= 1
+    return "\n".join(out)
+
+
+def camel(word: str) -> str:
+    return "".join(p[:1].upper() + p[1:] for p in re.split(r"[-_]", word))
+
+
+def command_names(words: list[str]) -> list[str]:
+    """How a command's declaration names it: its variant, its explicit name, or `struct Cli` for the root."""
+    cmd = [w for w in words if not w.startswith(("-", "<"))]
+    last = cmd[-1] if cmd else "mcp-gateway"
+    return ["struct Cli"] if last == "mcp-gateway" else [camel(last), f'"{last}"']
+
+
+def item_names(item: str) -> tuple[list[str], str | None]:
+    """The texts one of which a row's declaration must hold, and the short letter a bare `short` may stand for."""
+    words = item.split()
+    last = words[-1]
+    if last in ("--help", "-h", "help"):
+        return command_names(words[:-1]), None
+    if re.fullmatch(r"-[A-Za-z]", last):
+        return [f"short = '{last[1]}'", f"short_alias = '{last[1]}'"] + command_names(words[:-1]), last[1]
+    if last.startswith("--"):
+        return [last[2:].replace("-", "_"), f'"{last[2:]}"'] + command_names(words[:-1]), None
+    if last.startswith("<"):
+        value = last.strip("<>")
+        return [value.lower(), f'"{value}"'] + command_names(words[:-1]), None
+    return command_names(words), None
+
+
+def names_item(decl: str, item: str) -> bool:
+    want, letter = item_names(item)
+    if any(w in decl for w in want):
+        return True
+    # A bare `short` takes the field name's first letter.
+    field = re.search(r"(?m)^\s*(?:pub\s+)?(\w+)\s*:", decl)
+    return bool(letter and field and field.group(1).startswith(letter) and re.search(r"\bshort\b(?!\s*=|_)", decl))
+
+
+def cli_cite_errors(doc_text: str, root: Path = ROOT) -> list[str]:
+    """Every cli row whose cited line no longer declares its item."""
+    errors, files = [], {}
+    for r in parse_doc(doc_text):
+        if r.surface != "cli":
+            continue
+        path, _, n = r.defined.partition(":")
+        if path not in files:
+            p = root / path
+            files[path] = p.read_text(encoding="utf-8").split("\n") if p.is_file() else None
+        lines = files[path]
+        if lines is None or not n.isdigit() or not 1 <= int(n) <= len(lines):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which is no line of a file")
+        elif not names_item(declaration(lines, int(n)), r.id):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which does not declare it")
+    return errors
+
 
 def extract_all() -> dict[str, list[Entry]]:
     return {s: f() for s, f in EXTRACTORS.items()}
@@ -956,6 +1030,7 @@ def main(argv: list[str] | None = None) -> int:
     extracted = extract_all()
     errors = check(args.doc.read_text(encoding="utf-8"), extracted)
     errors += lib_documented()
+    errors += cli_cite_errors(args.doc.read_text(encoding="utf-8"))
     errors += check_hidden_table(args.doc.read_text(encoding="utf-8"), HIDDEN_TABLE.read_text(encoding="utf-8"))
     for line in errors:
         print(line, file=sys.stderr)

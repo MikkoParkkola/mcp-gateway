@@ -65,14 +65,26 @@ class ReleaseAssets(unittest.TestCase):
     def drop(self, name):
         (self.dir / name).unlink()
 
+    def add_page(self):
+        """The man page every full check now names with --doc: signed and listed with its real hash."""
+        import hashlib
+
+        if (self.dir / "mcp-gateway.1").exists():
+            return
+        self.write("mcp-gateway.1", PAGE)
+        self.write("mcp-gateway.1.sigstore.json", "{}")
+        sums = (self.dir / "SHA256SUMS.txt").read_text()
+        self.write("SHA256SUMS.txt", sums + f"{hashlib.sha256(PAGE.encode()).hexdigest()}  mcp-gateway.1\n")
+
     def problems(self, expected=EXPECTED):
         return gate.problems(self.dir, VERSION, expected)
 
     def test_complete_release_passes(self):  # T1
         self.assertEqual(self.problems(), [])
+        self.add_page()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(gate.main([str(self.dir), "--version", VERSION, *EXPECTED]), 0)
+            self.assertEqual(gate.main([str(self.dir), "--version", VERSION, "--doc", "mcp-gateway.1", *EXPECTED]), 0)
 
     def test_binary_without_signature(self):  # T2
         self.drop("mcp-gateway-linux-x86_64.sigstore.json")
@@ -154,9 +166,10 @@ class ReleaseAssets(unittest.TestCase):
         self.drop("SHA256SUMS.txt.sigstore.json")
         self.write("mcp-gateway-darwin-arm64.spdx.json", spdx("pkg:generic/x@1"))
         self.assertEqual(len(self.problems()), 3)
+        self.add_page()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(gate.main([str(self.dir), "--version", VERSION, *EXPECTED]), 1)
+            self.assertEqual(gate.main([str(self.dir), "--version", VERSION, "--doc", "mcp-gateway.1", *EXPECTED]), 1)
         self.assertEqual(len(out.getvalue().splitlines()), 3)
 
     def test_sbom_only_mode_checks_just_the_crate_list(self):  # per-target rehearsal leg
@@ -176,6 +189,103 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotIn("LICENSE", gate.binaries(self.dir))
         self.assertEqual(gate.binaries(self.dir), sorted(EXPECTED))
 
+
+
+
+PAGE = '.TH mcp-gateway 1  "mcp-gateway 4.0.0"\n.SH NAME\nmcp\\-gateway\n'
+
+
+class ReleaseDocuments(ReleaseAssets):
+    """M3 (MIK-9681.CLIUX.20): documents named by a repeatable --doc are signed, listed with their real hash and,
+    for the man page, carry the release's .TH line. Run through main() so a checker that does not know --doc fails
+    on its exit code."""
+
+    def setUp(self):
+        super().setUp()
+        import hashlib
+
+        self.docs = {"mcp-gateway.1": PAGE, "NOTICE.txt": "notice\n"}
+        lines = (self.dir / "SHA256SUMS.txt").read_text().splitlines()
+        for name, text in self.docs.items():
+            self.write(name, text)
+            self.write(name + ".sigstore.json", "{}")
+            lines.append(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}")
+        self.write("SHA256SUMS.txt", "\n".join(lines) + "\n")
+
+    def run_main(self, *extra, docs=("mcp-gateway.1", "NOTICE.txt")):
+        argv = [str(self.dir), "--version", VERSION]
+        for doc in docs:
+            argv += ["--doc", doc]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = gate.main([*argv, *extra, *EXPECTED])
+            except SystemExit as exit_:
+                code = exit_.code
+        return code, out.getvalue() + err.getvalue()
+
+    def test_a_complete_set_with_two_documents_passes(self):
+        self.assertEqual(self.run_main()[0], 0)
+
+    def assert_fault(self, message):
+        code, text = self.run_main()
+        self.assertEqual(code, 1, text)
+        self.assertIn(message, text)
+
+    def test_a_missing_document(self):
+        self.drop("mcp-gateway.1")
+        self.assert_fault("mcp-gateway.1: missing")
+
+    def test_a_missing_bundle(self):
+        self.drop("mcp-gateway.1.sigstore.json")
+        self.assert_fault("mcp-gateway.1: no .sigstore.json")
+
+    def test_a_missing_sums_line(self):
+        lines = [l for l in (self.dir / "SHA256SUMS.txt").read_text().splitlines() if not l.endswith("  mcp-gateway.1")]
+        self.write("SHA256SUMS.txt", "\n".join(lines) + "\n")
+        self.assert_fault("SHA256SUMS.txt: does not list mcp-gateway.1")
+
+    def test_a_document_edited_after_listing(self):
+        self.write("mcp-gateway.1", PAGE + ".\\\" edited\n")
+        self.assert_fault("SHA256SUMS.txt: the hash of mcp-gateway.1 differs from the file")
+
+    def test_the_second_document_alone_has_a_wrong_line(self):
+        self.write("NOTICE.txt", "notice, edited\n")
+        self.assert_fault("SHA256SUMS.txt: the hash of NOTICE.txt differs from the file")
+
+    def test_a_page_of_another_version(self):
+        self.rewrite_page('.TH mcp-gateway 1  "mcp-gateway 3.9.0"\n')
+        self.assert_fault('mcp-gateway.1: the .TH line is not `.TH mcp-gateway 1  "mcp-gateway 4.0.0"`')
+
+    def test_a_page_of_another_program(self):
+        self.rewrite_page('.TH other-tool 1  "other-tool 4.0.0"\n')
+        self.assert_fault('mcp-gateway.1: the .TH line is not `.TH mcp-gateway 1  "mcp-gateway 4.0.0"`')
+
+    # clap_mangen's real page opens with two quote-macro lines before .TH and ends .TH with a space.
+    PREAMBLE = ".ie \\n(.g .ds Aq \\(aq\n.el .ds Aq '\n"
+
+    def test_a_page_as_clap_mangen_writes_it_passes(self):
+        self.rewrite_page(self.PREAMBLE + '.TH mcp-gateway 1  "mcp-gateway 4.0.0" \n')
+        code, text = self.run_main()
+        self.assertEqual(code, 0, text)
+
+    def test_a_page_with_the_preamble_and_another_version(self):
+        self.rewrite_page(self.PREAMBLE + '.TH mcp-gateway 1  "mcp-gateway 3.9.0" \n')
+        self.assert_fault('mcp-gateway.1: the .TH line is not `.TH mcp-gateway 1  "mcp-gateway 4.0.0"`')
+
+    def rewrite_page(self, th_line):
+        import hashlib
+
+        text = th_line + PAGE.split("\n", 1)[1]
+        self.write("mcp-gateway.1", text)
+        lines = [l for l in (self.dir / "SHA256SUMS.txt").read_text().splitlines() if not l.endswith("  mcp-gateway.1")]
+        lines.append(f"{hashlib.sha256(text.encode()).hexdigest()}  mcp-gateway.1")
+        self.write("SHA256SUMS.txt", "\n".join(lines) + "\n")
+
+    def test_no_doc_outside_sbom_only_is_a_usage_error(self):
+        code, text = self.run_main(docs=())
+        self.assertEqual(code, 2, text)
+        self.assertIn("--doc", text)
 
 if __name__ == "__main__":
     unittest.main()

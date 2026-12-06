@@ -317,4 +317,8 @@ mod tests;
 mod choose_tests;
 #[cfg(tp4)]
 #[cfg(test)]
+#[cfg(unix)]
+mod files_swap_tests;
+#[cfg(tp4)]
+#[cfg(test)]
 mod rollback_tests;

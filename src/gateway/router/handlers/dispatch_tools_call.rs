@@ -130,6 +130,7 @@ pub(super) async fn tools_call(
         grant_subject.as_ref(),
         session_id,
         state.live_config.generation().auth().record_key(),
+        Some(&intake.generation),
     );
     if retry.is_malformed() {
         // Neither a usable retry nor a fresh call. Running it as a fresh

@@ -8,6 +8,7 @@
 # Limits, stated: W6 counts borrow SITES, not what a site does with the bytes; a row's class is its
 # reviewer's judgement. A borrow lent on (an accessor returning &str, a helper taking the slice) is
 # seen at the lending site only: what a caller or helper then makes of it is outside this row.
+src/cli/credential/mod.rs	read_secret	BORROW:1	a length check against the read bound (:163)
 src/commands/doctor.rs	run_doctor_command	BORROW:1	the guarded config text parsed in place for the custody line (:209)
 src/config/config_file.rs	ConfigFile::of_text	BORROW:1	the reserved-name scan reads the text in place (:71)
 src/config/config_file.rs	ConfigFile::text	BORROW:1	ConfigFile::text lends &str to the loader's readers, which keep nothing (delta :78) (:87)
@@ -17,7 +18,7 @@ src/config/env_overlay.rs	EnvOverlay::resolve	PERMANENT:1	a value handed out for
 src/config/env_overlay.rs	value_text	PERMANENT:1	each value lent out for the name scan through assigned_values, the overlay's second listed hand-out (delta :185); a named fn so the borrow is a written call (:444)
 src/config/env_overlay.rs	EnvOverlay::differs_on_disk	BORROW:1	a fresh read digested under the process key and dropped (:548)
 src/config/env_overlay.rs	EnvOverlay::effective_vars	PERMANENT:1	the values copied into a map, the overlay's third listed hand-out (delta :185) (:577)
-src/config/env_overlay/load.rs	EnvOverlay::apply_file	BORROW:3	the parser's cursor, the malformed line's number, the keyed digest (:73, :76, :82)
+src/config/env_overlay/load.rs	EnvOverlay::apply_file	BORROW:2	one borrow lent to the parser's line feed and the malformed line's number, then the keyed digest (:73, :94)
 src/config/keychain_linux.rs	LinuxKeychain::search	PERMANENT:1	SearchItems reply copied by from_utf8_lossy; object paths, no secret (specs-opus ruling 11-30) (:86)
 src/config/keychain_linux.rs	LinuxKeychain::default_unlocked	PERMANENT:1	the Locked property reply copied; no secret (specs-opus ruling 11-30) (:124)
 src/config/keychain_linux.rs	run	BORROW:1	the value written to the helper's stdin pipe (:295)

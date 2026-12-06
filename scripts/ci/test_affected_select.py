@@ -450,8 +450,9 @@ LANE_PR = ("github.event_name == 'pull_request' && github.base_ref == 'docs/rank
            "!startsWith(github.head_ref, 'train/')")
 # sha256 over the four legs' other steps (name, if, uses, run), as at the base: this part changes none of them.
 # Child E, which gates those steps, updates this value; the failure message prints the current one.
-# Since then the shared writer's root rows add three steps to int-b and three to lib-b.
-EXISTING_DIGEST = "2295c6d0df862718523c3bc0d649ea33f4e67b28840012d8a0b2be3018be6017"
+# Since then the shared writer's root rows add three steps to int-b and three to lib-b, and the shell-completion
+# rows install fish on the legs that run them.
+EXISTING_DIGEST = "a9eb9d8fcd1e4458199b6c98dd3f08ea05e0693ec6aa1e894a32fd24ce0840ec"
 
 
 def _yaml(name: str) -> dict:

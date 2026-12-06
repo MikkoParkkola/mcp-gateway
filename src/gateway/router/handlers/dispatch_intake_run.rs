@@ -285,7 +285,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
     if let Some(error) = intake_error {
         return Err(answer_intake(
             state,
-            &request,
+            (&request, &generation),
             (client.as_ref(), grant_subject.as_ref()),
             (answer_id, &session_id),
             &error,
@@ -364,7 +364,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // with no id, as before: the id was not accepted, or the origin it
         // came with is not the one the request now has.
         let who = (client.as_ref(), grant_subject.as_ref());
-        let (refused, called, _) = intake_refused(state, &request, who, &session_id);
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
         let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
         let no_id = crate::gateway::router::AnswerId::Absent;
         return Err(refused
@@ -378,7 +378,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // Recorded before it is answered, by the one router writer; it keeps
         // its early place, ahead of every gate.
         let who = (client.as_ref(), grant_subject.as_ref());
-        let (refused, called, _) = intake_refused(state, &request, who, &session_id);
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
         let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
         return Err(refused
             .answer_signing(state, called, (answer_id, site), error)
@@ -757,7 +757,7 @@ pub(super) fn intake_judgement(
 /// records it (`invalid`), then answered -32003 / 400 with the request's id.
 async fn answer_intake(
     state: &AppState,
-    request: &Value,
+    (request, pin): (&Value, &crate::config_reload::Generation),
     (client, grant_subject): (
         Option<&AuthenticatedClient>,
         Option<&crate::identity_grants::GrantSubject>,
@@ -766,7 +766,7 @@ async fn answer_intake(
     error: &crate::Error,
 ) -> axum::response::Response {
     let (refused, name, arguments) =
-        intake_refused(state, request, (client, grant_subject), session_id);
+        intake_refused(state, (request, pin), (client, grant_subject), session_id);
     let target = crate::gateway::router::meta_refusal_audit::request_target(arguments, name);
     refused.answer_intake(state, target, id, error).await
 }
@@ -775,7 +775,7 @@ async fn answer_intake(
 /// (it is not parsed yet), with the called name and its arguments.
 fn intake_refused<'r>(
     state: &AppState,
-    request: &'r Value,
+    (request, pin): (&'r Value, &'r crate::config_reload::Generation),
     (client, grant_subject): (
         Option<&'r AuthenticatedClient>,
         Option<&'r crate::identity_grants::GrantSubject>,
@@ -794,6 +794,7 @@ fn intake_refused<'r>(
         grant_subject,
         session_id,
         state.live_config.generation().auth().record_key(),
+        Some(pin),
     );
     (refused, name, arguments)
 }

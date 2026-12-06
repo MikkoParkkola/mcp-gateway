@@ -8,7 +8,9 @@ use std::path::PathBuf;
 /// the five commands that talk to a running gateway.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct GatewayArg {
-    /// The gateway to send to, as a base URL. Order: this flag, then
+    /// The gateway to send to, as a base URL.
+    ///
+    /// Order: this flag, then
     /// `MCP_GATEWAY_URL`, then the address in `--config` (`server.host` and
     /// `server.port`).
     // `--url` and `-u` are the old spellings: hidden aliases, so scripts
@@ -32,7 +34,9 @@ pub struct DashboardLinkArgs {
     /// TLS material to present and trust.
     #[command(flatten)]
     pub tls: DashboardLinkTls,
-    /// Print one JSON document on stdout (`url`); errors are the shared JSON error on stderr
+    /// Print one JSON document on stdout
+    ///
+    /// The document holds the link (`url`); an error is the shared JSON error on stderr.
     #[arg(long)]
     pub json: bool,
 }

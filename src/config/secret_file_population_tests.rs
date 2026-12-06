@@ -53,6 +53,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     ("src/cli/invoke.rs", "reads stdin, not a file"),
     (
+        "src/cli/credential/files.rs",
+        "folder opened for fsync only; reads no file content (keys and profiles go through private_read::read_bounded)",
+    ),
+    (
         "src/cli_support/init.rs",
         "init creates its own config and sample files with create_new and removes them on rollback; the admin token goes through the secret store, never a raw file here; it reads no existing secret file",
     ),
@@ -361,6 +365,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/personal_accounts/storage.rs",
         "own stricter check: O_NOFOLLOW, fstat, no group or world bits (R4)",
+    ),
+    (
+        "src/private_read.rs",
+        "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
     ),
     (
         "src/preview_sandbox/linux/ca_bundle.rs",

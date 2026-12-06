@@ -76,6 +76,7 @@ pub(crate) mod random_secret;
 #[cfg(test)]
 #[path = "random_secret_tests.rs"]
 mod random_secret_tests;
+pub(crate) mod ui_api_version;
 // The decision set serves only the web UI's routes and stream.
 #[cfg(feature = "webui")]
 mod decisions;
@@ -95,6 +96,9 @@ pub mod gateway;
 mod hashing;
 // The daily anonymous heartbeat (docs/PRIVACY.md, "Daily heartbeat").
 mod heartbeat;
+// A private directory held by handle: judged and used through one fd.
+#[cfg(unix)]
+pub(crate) mod held_dir;
 pub(crate) mod home_dir;
 #[doc(hidden)]
 pub mod honest_task_tokens;
@@ -140,6 +144,8 @@ pub mod preview_sandbox;
 #[cfg(tp3)]
 #[cfg(test)]
 mod print_sites_tests;
+// Owner-only file reads: the personal-account and CLI credential stores share them.
+pub(crate) mod private_read;
 
 // The preview sandbox's test seams must never ship: a release build with them
 // fails here, and CI proves it with a build that must fail.
