@@ -7,7 +7,8 @@ feature-combos.yml runs the supported feature combinations in a few shards,
 each shard a list of combinations. This fails when a combination is missing
 from every shard, appears twice, or is not in
 docs/release/v4.0.0-supported-matrix.md (and the other way round), so a
-combination cannot silently drop out.
+combination cannot silently drop out, and when a shard holds more than
+MAX_PER_SHARD combinations.
 """
 from __future__ import annotations
 
@@ -18,6 +19,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+# Each combination lints the lib test target one part at a time (11-18 min on the hosted runners), so a shard of
+# three or more runs past the 30 minutes a shard may take of its 45.
+MAX_PER_SHARD = 2
 
 
 def shard_combos(workflow: dict) -> dict[str, list[str]]:
@@ -44,6 +48,8 @@ def check(shards: dict[str, list[str]], docs: list[str]) -> list[str]:
     for shard, combos in shards.items():
         if not combos:
             errors.append(f"shard {shard!r} runs nothing")
+        if len(combos) > MAX_PER_SHARD:
+            errors.append(f"shard {shard!r} runs {len(combos)} combinations, more than {MAX_PER_SHARD}")
     dup = sorted({c for c in flat if flat.count(c) > 1})
     if dup:
         errors.append(f"combinations in more than one shard: {dup}")
@@ -106,7 +112,8 @@ def self_test() -> list[str]:
         "dropped": ({"x": ["--a"], "y": ["--c"]}, 1),
         "duplicated": ({"x": ["--a", "--b"], "y": ["--b", "--c"]}, 1),
         "undocumented": ({"x": ["--a", "--b"], "y": ["--c", "--d"]}, 1),
-        "empty shard": ({"x": ["--a", "--b", "--c"], "y": []}, 1),
+        "empty shard": ({"x": ["--a", "--b"], "y": ["--c"], "z": []}, 1),
+        "three in one shard": ({"x": ["--a", "--b", "--c"]}, 1),
     }
     out = []
     for name, (shards, want) in cases.items():
