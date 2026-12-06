@@ -83,12 +83,11 @@ where
     // (seat review r1): a layout refusal here may come from a server apply leaves out, so it waits for that render.
     let adopting = !secrets.outcomes().is_empty() && !secrets.fields().is_empty();
     let (before, text) = current.unzip();
-    let (rendered, deferred) =
-        match render(path, before, text, &config, mode, Splice::NoRemoval) {
-            Ok(rendered) => (rendered, false),
-            Err(Unwritten::CommentLoss(_)) if adopting => (None, true),
-            Err(e) => return Err(cli_message(path, e)),
-        };
+    let (rendered, deferred) = match render(path, before, text, &config, mode, Splice::NoRemoval) {
+        Ok(rendered) => (rendered, false),
+        Err(Unwritten::CommentLoss(_)) if adopting => (None, true),
+        Err(e) => return Err(cli_message(path, e)),
+    };
     if let Some((text, _)) = &rendered {
         parses(path, text)?;
     }

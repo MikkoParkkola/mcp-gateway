@@ -498,7 +498,10 @@ fn d12_a_value_shaped_like_a_reference_is_stored_not_resolved() {
     assert_eq!(plan.view().stored_fields, ["backends.kept.env.API_KEY"]);
     plan.apply_with(home.store(4096)).expect("applied");
     let written = home.text();
-    assert!(!written.contains(shaped), "only the reference is written:\n{written}");
+    assert!(
+        !written.contains(shaped),
+        "only the reference is written:\n{written}"
+    );
     assert_kept_only(NO_BACKENDS, &written, &home.references()[0]);
 }
 
