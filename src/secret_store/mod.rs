@@ -34,6 +34,8 @@ pub use secret_plan::SecretPlan;
 // The config writer refuses a candidate naming an entry still being deleted,
 // in every build: a mark left by a web UI delete outlives the build that made it.
 pub(crate) use unused::pending_named_at;
+// Reached only by the writer rows, which build in test part 4.
+#[cfg(tp4)]
 #[cfg(test)]
 pub(crate) use unused::{NamesPending, pending_named};
 // The unused-entry delete and listing are reached through the admin UI routes;
