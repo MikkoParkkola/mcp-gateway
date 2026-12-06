@@ -20,6 +20,7 @@ src/config_reload/history_save.rs	save_bounded	spawn-blocking	1	no-refusal-insid
 src/config_reload/history_task.rs	spawn	spawn	1	no-refusal-inside	the record task writing one reload's config-history entry after its swap; the next reload waits for it, and nothing it runs refuses a call
 src/config_reload/override_audit.rs	start	spawn	1	no-refusal-inside	override-audit worker that drains a queue into the audit log
 src/config_reload/replace.rs	create_entries	spawn-blocking	1	outside-calls	creates vault secret entries for a web UI settings save; errors return to the UI handler, not a tool call
+src/config_reload/replace.rs	replace_locked	spawn-blocking	1	outside-calls	a config write's pending-delete check (index read, then vault lock and probe only when a mark is named) under the write deadline; the refusal returns to the UI handler at join, not a tool call
 src/config_reload/replace.rs	spawn_locked	spawn	1	outside-calls	web UI settings save or history restore of gateway.yaml plus reload; refusals return to the UI handler at join, not a tool call
 src/config_reload/replace_audit.rs	recover_held	spawn-blocking	1	outside-calls	recovers a config write's journal for the web UI settings save; no tool call's answer waits on it
 src/config_reload/replace_entries.rs	settle	spawn-blocking	1	no-refusal-inside	discards or keeps a refused save's pending secret entries
