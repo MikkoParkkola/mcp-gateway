@@ -48,8 +48,18 @@ Both routes run the same closure, and their errors reach the same `fail` call
 with the same exit code. Refusal parity is a consequence of the structure, not
 a second copy of the checks.
 
-There is no lock-free path, and `plan_text` goes unused by this change (it
-stays `pub(crate)`; no visibility change).
+There is one exception, the target that does not exist yet (the wizard's first
+run). There the plan is made by `plan_text` over `init`'s template text, in
+memory and without a lock, because there is nothing to lock. `plan_text`
+stays `pub(crate)`, so there is no visibility change. Both plans feed the same
+`PlanView` and the same printer.
+
+The plan is kept until the caller has read everything it needs: the wizard
+reads the planned `Config` and computes the client-export rows from it. Only
+then is the plan dropped, which releases the lock. Even when nothing would
+change, the plan runs the same read-only target identity check that `apply`
+runs before it writes (`may_write`, through a new `ConfigPlan::check_target`
+that writes nothing).
 
 ### What the plan reports
 
@@ -94,13 +104,18 @@ Dry run: would <verb> <target>:
 Rerun without --dry-run to <verb> <target>.
 ```
 
-When nothing would change, the whole output is
-`Dry run: <target> would not change.` and the exit is 0.
+When nothing would change, the output is
+`Dry run: <target> would not change.`, followed by any skip lines (for
+example, every server already in the config). It has no footer, and the exit
+is 0.
 
 The four config writers' change lines come from `PlanView`, in this order:
 
 - `  create <path>`, for each entry of `also_creates`
-- `  add backend '<name>'`
+- `  add backend '<name>'`. An adoption candidate (`cap discover`, or a wizard
+  import whose values go to the store) is printed as conditional instead:
+  `  would adopt '<name>'; may be skipped when written: size`. The store
+  decides the size skip at apply.
 - `  remove backend '<name>'`
 - `  skip <describe_skipped text>`, from the same `describe_skipped` the real
   run uses
@@ -163,7 +178,9 @@ because nothing is written:
   that appeared since the check (another writer) is refused by `remove_edit`'s
   "appeared after it was checked" rule. Both refusals are the real run's own,
   with the same message and code.
-- `--yes` is accepted and changes nothing in a dry run.
+- `--yes` is honoured exactly as the real command honours it: with `--yes`, the
+  plan runs with `Consent::Given` and skips the read-only check, as the real
+  path does.
 
 ### `setup wizard`
 
@@ -183,22 +200,22 @@ because nothing is written:
   `describe_skipped` form, and this is listed in the upgrade notes.
 - First run (no config), as ruled. The real first run keeps
   `write_init_files` followed by the `plan_config` merge. The dry run:
-  1. Runs the same read-only checks the real run runs first: `init`'s
-     `preflight_init_targets` and the pending-journal check.
-  2. When the parent folder is missing, it plans nothing on disk. Nothing could
-     collide, and the lock could not be taken without creating the folder. The
-     view is built in memory from the template: `also_creates` holds the folder
-     and the sample files, `added` holds the merge's names, and
-     `auth.bearer_token` is in `stored_fields`.
-  3. Otherwise it calls `plan_config` on the missing path. The closure first
-     seeds the `Config` parsed from the same template `build_init_config`
-     produces, then runs the merge. `creates`, `changes` and `added` come from
-     the plan. `auth.bearer_token` joins `stored_fields`, because `init`
-     stores the admin credential, so the store line prints. The sample files
-     join `also_creates`.
+  1. Runs `init`'s read-only checks: `preflight_init_targets`, the
+     store-setting validation `write_init_files` runs first
+     (`init_store_choice`), the pending-journal check, and a read-only check
+     that the destination is still absent. It takes no lock, because nothing
+     exists to lock.
+  2. Plans the merge with `plan_text` over the same template text
+     `build_init_config` produces, in memory. The merge then plans against the
+     same commented text that the real run edits, so comment-loss refusals
+     match, and nothing is built by hand. This also covers a missing parent
+     folder.
+  3. Adds `init`'s own writes to the view: the parent folder (when it is
+     missing) and the sample files go into `also_creates`, and
+     `auth.bearer_token` goes into `stored_fields`, because `init` stores the
+     admin credential. The store line prints by the ordinary rule.
   The names printed match what the real first run creates, and a row checks
-  this. The text the plan would render differs from `init`'s commented
-  template, but it is never printed.
+  this.
 - Empty discovery: an existing config prints the "would not change" line. A
   missing one prints the first-run view without a merge.
 - `--configure-client`: `run_config_export` is split into `load` followed by
@@ -259,12 +276,12 @@ disagree, so no checker code is added.
 | Result lines ("Imported", "Added", next steps) in a dry run | CUT | nothing was done |
 | The wizard printing from inside the edit | CUT (cause removed) | one source, printed once |
 | `remove`'s question under `--dry-run` | CUT | nothing is written, so there is nothing to consent to |
-| `--yes` under `--dry-run` | KEEP (no effect) | refusing it would break scripts that always pass it |
+| `--yes` under `--dry-run` | KEEP | honoured as in the real run, so a scripted preview takes the same path |
 | `--force` under `--dry-run` | KEEP | it changes which writes are refused, so the preview must honour it to keep parity |
 | `--dry-run` requires `--write-config` | KEEP | otherwise the flag does nothing silently |
 | The wizard's interactive selection in a dry run | KEEP | it is input to the change, not consent |
 | Taking the config lock in a dry run | KEEP | predicts lock and journal refusals (ruled) |
-| The lock-free `plan_text` route | CUT | one route (ruled) |
+| The lock-free `plan_text` route for an existing file | CUT | one route for an existing file (ruled); `plan_text` only where no file exists |
 | `RewriteMode` reuse | n/a | internal, never seen by a user |
 
 ## Rows (written failing first)
@@ -303,7 +320,8 @@ directory and temp client files, and snapshots all of them before and after.
     and after the split (golden taken at the base commit), apart from the shared
     header and footer.
 13. Shared format: each of the eight leaves' dry-run output starts with the
-    shared header and ends with the shared footer.
+    shared header. A change output ends with the shared footer; the one-line
+    no-change output (plus any skip lines) has no footer.
 14. Safety lists: the family row passes with eight `dry_run` leaves. The mutant
     drops `dry_run` from `add`, and `check` reports
     `PREVIEWS: add has no dry_run argument`.
@@ -315,10 +333,11 @@ directory and temp client files, and snapshots all of them before and after.
 - Lock: take it. The help text names the sidecar and the wait.
 - Leaf count: eight. `skills generate` stays in `PREVIEWS`.
 - `run_config_export` is split into load + export, used by every caller.
-- No visibility change, and `plan_text` is not used.
-- Wizard first run: option (a). The real run keeps `init`'s writer, and the dry
-  run seeds the template inside `plan_config`'s closure (or builds the view in
-  memory when the folder is missing).
+- No visibility change. `plan_text` stays `pub(crate)` and is used only for a
+  target that does not exist yet.
+- Wizard first run: the real run keeps `init`'s writer. The dry run plans the
+  merge with `plan_text` over the init template in memory, after `init`'s
+  read-only checks.
 - Parity covers refusals knowable before writing; write-time failures are
   named in the help text only.
 - One output format for all eight leaves. Wording changes go to the upgrade
