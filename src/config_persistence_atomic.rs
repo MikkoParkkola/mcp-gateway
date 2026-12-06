@@ -59,7 +59,7 @@ pub enum Symlink {
 ///   new copy were unchanged just before the swap, usually because another
 ///   process replaced or changed one of them. Save again.
 /// - `label-not-kept` (Linux, Android): the new file could not be given the
-///   target's SELinux or SMACK label, or did not read it back. Allow the
+///   target's `SELinux` or SMACK label, or did not read it back. Allow the
 ///   gateway to set it or drop the label.
 /// - `acl-not-kept` (macOS): the first open of the target for reading was
 ///   refused, so its access control list cannot be checked. Give the
