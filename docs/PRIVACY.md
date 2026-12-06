@@ -3,7 +3,7 @@
 # Privacy
 
 mcp-gateway runs on your machine. Its author receives one thing from it: a
-small daily heartbeat from a released server, described under
+small daily heartbeat from an official release build of the server, described under
 [Daily heartbeat](#daily-heartbeat), which `DO_NOT_TRACK=1` turns off. It sends
 nothing to any analytics, crash-reporting or update service. Its outbound
 connections go only to the destinations in the table below. Those are:
@@ -78,16 +78,25 @@ browser makes. Those are reviewed by hand against this page.
 A released mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
 sends at most one POST per UTC day for each data directory that persists to
 `https://telemetry.revaluator.ai/v1/heartbeat`.
-On the 3.5 line, builds for Windows send no daily heartbeat. "Released" means any build
-without debug assertions, which the release profile is, including one you build
-yourself with `cargo install` or `cargo build --release`; only builds with debug
-assertions are skipped as development builds. The JSON has five fields and no
+On the 3.5 line, builds for Windows send no daily heartbeat. "Released" means an
+official release build: the binaries on the GitHub release page, plus the
+Homebrew and npm packages that install them; the release container image; and a
+build of a packaged crate, which is what `cargo install mcp-gateway` does;
+a build from any packaged .crate counts, not only the published one.
+A build from a git checkout, `cargo build --release` included, sends nothing
+unless the release workflows' marker is set (only those workflows set it),
+and builds with debug assertions send nothing either. The JSON has at most six fields and no
 others: `project`, always `mcp-gateway`; `event`, always `heartbeat`; the
 mcp-gateway version; the operating system and processor architecture, such as
-`linux/x86_64`; and `install_id`, a random value stored in
+`linux/x86_64`; `install_id`, a random value stored in
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
-you set it).
+you set it); and `install_date`, the UTC day first recorded for that install id (for an install
+older than this version, the first UTC check date successfully recorded by this
+version), kept beside it in
+`heartbeat/install-date`. A missing date is filled in; the field is left out only
+when the date file cannot be read safely, cannot be created, or fails the format
+check.
 
 It contains no hostname, no username, no configuration, no backend or tool
 name, and nothing a client sent. Cloudflare terminates the connection, so
@@ -96,7 +105,7 @@ details any HTTPS server sees. The receiver does not write the address into the
 heartbeat record; what Cloudflare itself logs about connections is governed by
 Cloudflare's own policies. From that address, Cloudflare's geolocation supplies
 a city name and a country code, and the record stores those two values together
-with the five fields and the time the heartbeat arrived. They are approximate:
+with those fields and the time the heartbeat arrived. They are approximate:
 a VPN, relay or mobile network can place the city at the network exit, and some
 connections have no city. The install id stays the same until you delete
 `heartbeat/` from the data directory, so one install's heartbeats, their times

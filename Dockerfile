@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # the manifests (it reads only an environment variable, nothing else).
 COPY Cargo.toml Cargo.lock ./
 COPY scripts/dev/test-parts-build.rs ./scripts/dev/test-parts-build.rs
+COPY scripts/dev/official-build.rs ./scripts/dev/official-build.rs
 COPY crates ./crates
 RUN mkdir src && echo 'fn main() {}' > src/main.rs
 RUN cargo build --release 2>/dev/null || true
@@ -43,7 +44,10 @@ COPY src ./src
 COPY benches ./benches
 COPY benchmarks ./benchmarks
 COPY capabilities ./capabilities
-RUN touch src/main.rs && cargo build --release
+# "1" only for a tag push (ci.yml docker-build): that image is an official
+# release build and sends the daily heartbeat; any other build sends nothing.
+ARG MCP_GATEWAY_OFFICIAL_RELEASE
+RUN touch src/main.rs && MCP_GATEWAY_OFFICIAL_RELEASE="${MCP_GATEWAY_OFFICIAL_RELEASE}" cargo build --release
 
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime

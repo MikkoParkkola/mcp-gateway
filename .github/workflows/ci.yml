@@ -2929,9 +2929,12 @@ jobs:
           # Same reason as docker.yml: without a per-build value the runtime
           # stage's `apt-get upgrade` is restored from the shared gha cache, and
           # a release image ships whatever packages were current when that layer
-          # was first built.
+          # was first built. MCP_GATEWAY_OFFICIAL_RELEASE is "1" only on a tag
+          # push: only that image is an official release build, which sends the
+          # daily heartbeat (scripts/dev/official-build.rs).
           build-args: |
             APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
+            MCP_GATEWAY_OFFICIAL_RELEASE=${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
           # Scoped per arch: an unscoped scope has both legs writing one cache
           # entry, so each run thrashes the other's layers.
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
@@ -2968,6 +2971,8 @@ jobs:
         env:
           # Empty off the release line and main: the expansion below then adds no --cache-to.
           CACHE_TO: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') && format('type=gha,mode=max,scope=docker-full-{0}', matrix.arch) || '' }}
+          # The official-release marker, as for the default image above.
+          OFFICIAL: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
         run: |
           set -euo pipefail
           META="${RUNNER_TEMP}/full-build-meta.json"
@@ -2977,6 +2982,7 @@ jobs:
             --provenance=false --sbom=false \
             --metadata-file "${META}" \
             --build-arg "APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}" \
+            --build-arg "MCP_GATEWAY_OFFICIAL_RELEASE=${OFFICIAL}" \
             --cache-from "type=gha,scope=docker-${{ matrix.arch }}" \
             --cache-from "type=gha,scope=docker-full-${{ matrix.arch }}" \
             ${CACHE_TO:+--cache-to "$CACHE_TO"} \
