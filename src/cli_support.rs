@@ -8,7 +8,7 @@ mod init;
 #[path = "cli_support/plan.rs"]
 mod plan;
 pub use crate::secret_store::SecretPlan;
-pub(crate) use init::write_init_files;
+pub(crate) use init::{check_init_store, write_init_files};
 pub(crate) use plan::{plan_adopt_literals, plan_backend_literals};
 
 /// Whether `c` is a Unicode format character (general category Cf): bidi

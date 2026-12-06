@@ -124,6 +124,17 @@ pub(crate) fn write_init_files_with(
     Err(error)
 }
 
+/// The store-setting check `write_init_files` makes before it creates anything, made alone: the template's
+/// `secrets.store` and `MCP_GATEWAY_SECRETS__STORE` must name a store. Reads nothing on disk, so a dry run can make it.
+///
+/// # Errors
+///
+/// `write_init_files`'s own refusal, word for word.
+pub(crate) fn check_init_store(template: &str) -> Result<(), String> {
+    let env_store = std::env::var_os("MCP_GATEWAY_SECRETS__STORE");
+    init_store_choice(template, env_store.as_deref()).map(drop)
+}
+
 fn init_store_choice(
     template: &str,
     env_store: Option<&std::ffi::OsStr>,

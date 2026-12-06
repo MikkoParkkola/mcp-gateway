@@ -461,14 +461,13 @@ where
 
 /// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and without reading
 /// the config file (the load may still read the env files a load reads): what a plan needs that no file can tell.
-/// `path` names the file in messages only.
-#[allow(dead_code, reason = "the wizard's first-run dry run calls it")]
+/// `path` names the file in messages only. Returns the edited config, literals still in place, and the view.
 pub(crate) fn plan_text<F>(
     path: &Path,
     current: Option<&str>,
     mode: CommentLoss,
     edit: F,
-) -> Result<PlanView, String>
+) -> Result<(Config, PlanView), String>
 where
     F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
 {
@@ -479,7 +478,8 @@ where
                 .map_err(|e| format!("Failed to load {}: {e}", path.display()))
         })
         .transpose()?;
-    core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit).map(|(_, _, view)| view)
+    core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit)
+        .map(|(config, _, view)| (config, view))
 }
 
 /// Row D15's seam: a plan whose substitution step skips its planned fields, so `apply` must catch a literal still in
