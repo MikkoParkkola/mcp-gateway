@@ -73,7 +73,8 @@ jobs:
   # scripts/ci/changed-scope.sh). A docs-only PR skips the build, lint, feature,
   # Helm/kind and smoke jobs, and still runs every test that reads documentation
   # (the full `Tests` job), plus hygiene, secret scans, public claims, the
-  # release ledger and file-size checks. Pushes and tags never skip anything.
+  # release ledger and file-size checks. Pushes and tags never skip anything,
+  # with one exception: line_push_docs_only, below, read only by the macOS jobs.
   #
   # Fail-open: a skippable job runs unless this job SUCCEEDED and said
   # docs_only=true. A failed or cancelled decision therefore runs everything;
@@ -86,6 +87,9 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
+      # A release-line push whose commits change docs only (same classifier, --range over the push).
+      # Only the macOS jobs read it: they are the one heavy set that runs on a line push.
+      line_push_docs_only: ${{ steps.decide.outputs.line_push_docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,11 +102,20 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          LINE_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           bash scripts/ci/changed-scope.sh --self-test
           if [ "$EVENT" != pull_request ]; then
             echo "docs_only=false" | tee -a "$GITHUB_OUTPUT"
+            if [ "${LINE_PUSH:-}" = true ]; then
+              # The tip this push replaced. Unfetchable (a new branch, a force-push): --range fails
+              # and prints false, so macOS runs.
+              git fetch -q --depth=1 origin "$BEFORE" || true
+              bash scripts/ci/changed-scope.sh --range "$BEFORE" "$MERGE_SHA" > "$RUNNER_TEMP/line-scope.out"
+              sed -n 's/^docs_only=/line_push_docs_only=/p' "$RUNNER_TEMP/line-scope.out" | tee -a "$GITHUB_OUTPUT"
+            fi
           else
             # One canonical command per line (pre-push's drift check reads no .sh in a pipeline).
             bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
@@ -872,14 +885,22 @@ jobs:
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
           python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS
   # The macOS suite as shards (MIK-8482); `macos-check` is the aggregate.
-  # On a pull request it runs only for a merge train (a `train/` branch in
-  # this repository): the account's few macOS runners go to trains, and every
-  # other pull request keeps its Linux and Windows jobs instead of being
-  # cancelled whole to free them. A train still runs it, so a macOS break is
-  # caught before it merges.
+  # Where it runs:
+  # - Pull requests: only a merge train (a `train/` branch in this repository),
+  #   or a lane into the release line labelled os-sensitive (lib-b alone; the
+  #   os-int label runs the int shard, in macos-int-lane). The account's few
+  #   macOS runners go to trains, and every other pull request keeps its Linux
+  #   and Windows jobs instead of being cancelled whole to free them.
+  # - Every release-line push, so the line tip always has a macOS result, and
+  #   a red one blocks the release tag (the tag gate in
+  #   docs/release/v4.0.0-gate-day-procedure.md). A push that changes docs only
+  #   (scope's line_push_docs_only, the PR classifier over the push) skips it;
+  #   a failed decision runs it. A newer push cancels the older tip's run.
+  # - Every other non-PR event: tags, main, dispatches.
   macos-shards:
     name: macOS shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    needs: scope
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: macos-latest
     # Each leg builds lib test parts, never the whole lib test binary (it
     # swapped this 3-core, 7 GB runner: 19 to 86 min of build): lib-b builds
@@ -915,10 +936,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves; the
-          # train's macOS legs build cold. A warm cache would save only the
-          # dependency build, about 2.5 of 78-95 min (measured 2026-11-25): not worth a macOS
-          # runner on every landing.
+          # Never saves, so the train's macOS legs build cold. A warm cache would save only the
+          # dependency build, about 2.5 of 78-95 min (measured 2026-11-25): not worth the cache space.
           save-if: false
       # macOS is a shipped target (Homebrew, release binaries), so its tests
       # run here, not only compile (MIK-8174): signals, process groups, file
@@ -1046,8 +1065,8 @@ jobs:
   # train, never skipped.
   macos-lib-union:
     name: macOS lib union
-    needs: [macos-shards]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    needs: [macos-shards, scope]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1090,8 +1109,8 @@ jobs:
   # creates no aggregate (see windows-check).
   macos-check:
     name: macOS check
-    needs: [macos-shards, macos-lib-union]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    needs: [macos-shards, macos-lib-union, scope]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     # Read this run's job timings for the limit watch below.
     permissions:
