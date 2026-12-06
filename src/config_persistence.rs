@@ -597,6 +597,11 @@ mod edit_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
+#[path = "config_persistence_api_guard_tests.rs"]
+mod api_guard_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
 #[path = "config_persistence_plan_tests.rs"]
 mod plan_tests;
 
