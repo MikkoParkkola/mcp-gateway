@@ -151,7 +151,7 @@ mod commit_tests;
 pub use scratch::write_text_atomic;
 use scratch::{
     SCRATCH_ATTEMPTS, ScratchClaimError, claim_scratch, next_scratch_seed, rename_with_retry,
-    write_yaml, write_yaml_at,
+    write_yaml_at,
 };
 pub(crate) use scratch::{create_new_private, create_private_replacing};
 #[cfg(test)]
