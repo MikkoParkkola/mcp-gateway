@@ -109,7 +109,11 @@ if [ "$mode" = clippy ]; then
       "$@"
       return
     fi
-    report="$(mktemp)"
+    # No report file, no measurement: the phase still runs, untimed, with its own status.
+    if ! report="$(mktemp 2>/dev/null)"; then
+      "$@"
+      return
+    fi
     "$gnu_time" -v -o "$report" "$@" || rc=$?
     rss="$(sed -nE 's/.*Maximum resident set size \(kbytes\): *([0-9]+).*/\1/p' "$report" 2>/dev/null || true)"
     rm -f "$report"

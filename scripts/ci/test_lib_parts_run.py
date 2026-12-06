@@ -201,7 +201,7 @@ sys.exit(rc)
 
 class Clippy(unittest.TestCase):
     def run_clippy(self, n: int | None, cli: list[str], fail: str = "", inherited: str | None = None,
-                   via_cargo_var: bool = False, gnu_time: bool = False):
+                   via_cargo_var: bool = False, gnu_time: bool = False, mktemp_fails: bool = False):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         t = Path(tmp.name)
@@ -218,6 +218,10 @@ class Clippy(unittest.TestCase):
         work = crate(t / "crate", n)
         env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"), "FAKE_FAIL": fail,
                "LIB_PARTS_GNU_TIME": str(timer)}
+        if mktemp_fails:
+            # First on PATH, so the helper's mktemp is this one.
+            (t / "bin" / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+            (t / "bin" / "mktemp").chmod(0o755)
         env.pop("MCP_GATEWAY_TEST_PART", None)
         env.pop("CARGO", None)
         if via_cargo_var:
@@ -295,6 +299,15 @@ class Clippy(unittest.TestCase):
                     want = [f"lib-parts: clippy phase {label} max_rss_kb=4242 rc={int(f'part:{label}' == fail)}"
                             for label in ("1", "2", "3", "0", "unset")] if gnu_time else []
                     self.assertEqual(logged, want)
+
+    def test_c8b_no_report_file_runs_each_phase_untimed_with_its_status(self):
+        # With no report file the phases run as without GNU time.
+        for fail, rc in (("", 0), ("part:2", 1)):
+            with self.subTest(fail=fail or "none"):
+                done, calls, work = self.run_clippy(3, ["--"], fail=fail, gnu_time=True, mktemp_fails=True)
+                self.assertEqual(done.returncode, rc, done.stderr)
+                self.assert_sequence(calls, clippy_expected(3, [], []), work)
+                self.assertNotIn("max_rss_kb", done.stderr)
 
 
 PACKAGED = ROOT / "scripts" / "ci" / "packaged-tests.sh"
