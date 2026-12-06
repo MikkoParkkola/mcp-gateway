@@ -779,6 +779,30 @@ class Rows(unittest.TestCase):
         self.t.pre_push(good)
         self.assertTrue(any(p.startswith("cannot read CI clippy command") for p in problems(self.t.root, ci_only={})))
 
+    # D26b (SPLIT.8): the pedantic job lints through scripts/ci/lib-parts.sh clippy, which lints what
+    # `cargo clippy --all-targets` would, one part at a time. The scan reads the helper call as that command, so
+    # pre-push's coverage of it is still checked rather than silently dropped.
+    def test_d26b_the_helper_clippy_call_is_read_as_all_targets(self):
+        ci = (
+            "on:\n  pull_request:\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  check:\n    name: Clippy (pedantic)\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings\n"
+        )
+        self.t.workflow("ci.yml", ci)
+        self.t.pre_push('run_cargo "all" clippy --all-targets --all-features --quiet -- -D warnings\n')
+        coverage = "pre-push runs no clippy covering CI's"
+        self.assertEqual([p for p in problems(self.t.root, ci_only=CI_ONLY) if p.startswith(coverage)], [])
+        self.t.pre_push('run_cargo "lib" clippy --lib --all-features --quiet -- -D warnings\n')
+        self.assertIn("pre-push runs no clippy covering CI's: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings"
+                      " (ci.yml)", problems(self.t.root, ci_only=CI_ONLY))
+
+    # D26c (SPLIT.8): the helper's clippy calls are CI-only, each with its reason: pre-push lints the whole target
+    # on the developer's machine, CI one part at a time.
+    def test_d26c_the_helper_clippy_calls_are_classified(self):
+        for args in (("clippy", "--all-features", "--", "-D", "warnings"), ("clippy", "$combo", "--", "-D", "warnings")):
+            with self.subTest(args=args):
+                self.assertTrue(CI_ONLY.get(("scripts/ci/lib-parts.sh", args), "").startswith("cargo: "))
+
     # D27 (lead ruling 2026-10-23): each of r3's fail-open shapes is now
     # UnsupportedSyntax, named with its step, instead of no execution at all.
     def test_d27_r3_fail_open_shapes_fail_closed_naming_the_step(self):
