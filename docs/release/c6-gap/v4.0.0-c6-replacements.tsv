@@ -12,3 +12,4 @@ OAuth	8	G4-successor		src/oauth/client/grants.rs	OAuthClient::issue_token	1	2026
 stdio dispatch	7	G4-successor		src/transport/stdio.rs	StdioTransport::spawn_command	1	two seats (gpt, agy) 2026-10-09: the stdio command quoting refusal moved from start into spawn_command, which start reaches before spawning (MIK-8245)
 OAuth	2	qualify		src/oauth/client/mod.rs	OAuthClient::has_valid_token	1	identity only: the frozen row names this OAuthClient method by its bare name (MIK-8245)
 OAuth	7	qualify		src/oauth/client/mod.rs	OAuthClient::get_token	1	identity only: the frozen row names this OAuthClient method by its bare name (MIK-8245)
+account paths	14	G4-successor		src/private_read.rs	read_bounded	1	two seats (gpt, muse) 2026-12-04: the owner-only and size refusal of the account store's file reader moved with read_bounded into src/private_read.rs, shared with the CLI credential store; the account store's reads reach it

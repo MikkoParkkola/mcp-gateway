@@ -144,6 +144,8 @@ pub mod preview_sandbox;
 #[cfg(tp3)]
 #[cfg(test)]
 mod print_sites_tests;
+// Owner-only file reads: the personal-account and CLI credential stores share them.
+pub(crate) mod private_read;
 
 // The preview sandbox's test seams must never ship: a release build with them
 // fails here, and CI proves it with a build that must fail.

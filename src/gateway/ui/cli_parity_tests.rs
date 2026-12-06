@@ -372,6 +372,12 @@ const UPGRADE: &str = "migrates local config files";
 /// Every call of a [`WRITERS`] entry under src/commands and src/cli.
 const CONFIG_WRITES: &[WriteSite] = &[
     site(
+        "src/cli/credential/files.rs",
+        "replace",
+        ATOMIC,
+        LocalOnly("the CLI's own key store on this host: a pasted key or its profile"),
+    ),
+    site(
         "src/cli/entry.rs",
         "write_discovered_to_config",
         SPLICE,
