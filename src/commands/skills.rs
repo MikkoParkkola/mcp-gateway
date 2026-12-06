@@ -434,7 +434,11 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
-    println!("\n[dry-run] Would generate:");
+    println!();
+    super::dry_run::header(
+        &mut std::io::stdout(),
+        &format!("generate {} skill bundle(s)", bundles.len()),
+    );
     for bundle in bundles {
         println!("  mcp-gateway-{}/", bundle.category);
         println!("    SKILL.md");
@@ -443,6 +447,7 @@ fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
             println!("    commands/{name}.md");
         }
     }
+    super::dry_run::footer(&mut std::io::stdout(), "write them");
 }
 
 #[cfg(tp2)]

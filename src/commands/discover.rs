@@ -61,14 +61,15 @@ pub async fn cap_import_url(
             }
 
             if dry_run {
-                println!(
-                    "\nDry run: would generate {} capability(ies):\n",
-                    caps.len()
+                println!();
+                super::dry_run::header(
+                    &mut std::io::stdout(),
+                    &format!("generate {} capability file(s)", caps.len()),
                 );
                 for cap in &caps {
                     println!("  {}.yaml", cap.name);
                 }
-                println!("\nRerun without --dry-run to write files.");
+                super::dry_run::footer(&mut std::io::stdout(), "write them");
                 return ExitCode::SUCCESS;
             }
 

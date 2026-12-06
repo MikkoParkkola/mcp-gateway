@@ -388,8 +388,8 @@ impl UpgradeContext<'_> {
 
         for m in &migrations {
             if !self.quiet {
-                let prefix = if self.dry_run { "[dry-run] " } else { "" };
-                println!("  {prefix}Applying: {}", m.description);
+                let verb = if self.dry_run { "would apply" } else { "Applying" };
+                println!("  {verb}: {}", m.description);
             }
             if !self.dry_run {
                 (m.apply)(self.data_dir)?;
@@ -589,8 +589,11 @@ fn print_upgrade_summary(
     if quiet {
         return;
     }
-    let prefix = if dry_run { "[dry-run] " } else { "" };
-    println!("{prefix}mcp-gateway upgraded v{old} \u{2192} v{new}");
+    if dry_run {
+        println!("  would upgrade v{old} \u{2192} v{new}");
+    } else {
+        println!("mcp-gateway upgraded v{old} \u{2192} v{new}");
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
