@@ -795,3 +795,38 @@ fn rewrite_still_rewrites_a_file_it_cannot_edit_in_place() {
     let config = Config::load_literal(Some(&path)).expect("loads");
     assert_eq!(config.backends["alpha"].description, "new");
 }
+
+/// 4.0.0 removed the two snapshot writers: an embedder writes through
+/// `plan_config(..)?.apply()` or `edit_config_text`, the only routes that take
+/// the config lock. Neither name may come back as a public function or as a
+/// public re-export of one.
+#[test]
+fn the_snapshot_writers_stay_removed_from_the_public_api() {
+    let removed = ["write_config", "write_config_text"];
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut back = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).expect("read");
+                for line in text.lines().map(str::trim_start) {
+                    let names = |s: &str| {
+                        s.split(|c: char| !(c == '_' || c.is_alphanumeric()))
+                            .any(|word| removed.contains(&word))
+                    };
+                    let declares = removed
+                        .iter()
+                        .any(|name| line.starts_with(&format!("pub fn {name}(")));
+                    let reexports = line.starts_with("pub use ") && names(line);
+                    if declares || reexports {
+                        back.push(format!("{}: {line}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(back.is_empty(), "removed writers are public again: {back:?}");
+}
