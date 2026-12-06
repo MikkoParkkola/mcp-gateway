@@ -24,6 +24,7 @@
 # catches it). Remove these lines when npm works with tar >= 8.0.2. Ticket:
 # drafted in the PR that added these lines (image-scan family). They expire
 # 2027-01-02.
+CVE-2026-140229 exp:2027-01-02
 CVE-2026-140230 exp:2027-01-02
 CVE-2026-140231 exp:2027-01-02
 CVE-2026-140234 exp:2027-01-02
