@@ -13,18 +13,21 @@ pub enum FileMode {
     /// Owner-only whatever the target had. On unix this is mode 0600, which is
     /// mode bits only: Linux and Android also drop an access list the new file
     /// got from its folder, but macOS does not strip one. On Windows it is an
-    /// owner-only DACL, and the new file takes the gateway's default owner
-    /// for new files (its own account, or the Administrators group when
-    /// elevated) rather than the target's.
+    /// owner-only DACL, and the new file's owner is the one Windows gives the
+    /// gateway's new files (its own account, or the Administrators group for
+    /// an elevated gateway), not necessarily the target's.
     Private,
-    /// Never wider than the existing target; see `inherit_mode`. With no
+    /// On unix the mode bits are kept or narrowed, never widened; see
+    /// `inherit_mode`. Access can still be wider than the mode bits show: on
+    /// macOS an ACL entry inherited from the folder is not stripped. With no
     /// target the new file takes what its folder gives it. On unix the group
     /// is kept when the process may take it; the full mode is kept only when
     /// the group matched and both files are proven to carry no POSIX access
     /// ACL (only Linux and Android can prove it), otherwise the mode is cut
     /// to the owner's bits. On Windows, on a volume that keeps access lists,
-    /// the target's own access list is kept or the save is refused;
-    /// elsewhere the default create applies.
+    /// the target's own access list is kept or the save is refused; on a
+    /// volume without access list support the file is created with the
+    /// defaults.
     Inherit,
 }
 
@@ -45,16 +48,18 @@ pub enum Symlink {
 /// new file belongs to that file's owner. A process that may hand a file over
 /// (root) does so, so a gateway running as root no longer turns a user's file
 /// into a root-owned one. Any other process saving a file someone else owns
-/// is refused with `foreign-owner`. On Windows, a `Private` save takes the
-/// gateway's default owner for new files and refuses a target owned by any
-/// other account (`foreign-owner`); an elevated gateway's Administrators-owned
-/// target is accepted and ends up owned by the gateway's user. An `Inherit`
-/// save keeps the target's access list or refuses. A symlink replaced in
-/// place (`Symlink::Replace`), or no file at all, has no owner to keep.
+/// is refused with `foreign-owner`. On Windows, a `Private` save refuses a
+/// target owned by an account the gateway cannot give a new file to
+/// (`foreign-owner`); an elevated gateway's Administrators-owned target is
+/// accepted, and the new file's owner is the one Windows gives the gateway's
+/// new files. An `Inherit` save keeps the target's access list or refuses. A
+/// symlink replaced in place (`Symlink::Replace`), or no file at all, has no
+/// owner to keep.
 ///
-/// On unix these four refusals leave the target untouched and, as a rule, no
-/// scratch behind (if removing the scratch itself fails, that error is
-/// returned and the scratch can stay). Each is an
+/// On unix the writer tries to remove its scratch file on every failure. The
+/// four refusals below leave the target untouched; if removing the scratch
+/// itself fails, that error is returned instead and the scratch can stay.
+/// Each refusal is an
 /// `io::ErrorKind::PermissionDenied` error whose message starts with its
 /// code:
 /// - `foreign-owner`: the target's owner is one this process cannot give a
@@ -66,8 +71,9 @@ pub enum Symlink {
 ///   could not be read, could not be set on the new file, or did not read
 ///   back. Allow the gateway to read and set it or drop the label.
 /// - `acl-not-kept` (macOS): the first open of the target was denied, so its
-///   access control list cannot be checked. Restore the gateway's read access
-///   to the file and the folders above it, then save again. The mode is still
+///   access control list cannot be checked. Make sure the gateway can open
+///   the file: read access on it and execute (traverse) permission on each
+///   folder above it, then save again. The mode is still
 ///   cut to owner bits, as `Inherit` says, because macOS cannot show an ACL
 ///   is absent.
 ///
