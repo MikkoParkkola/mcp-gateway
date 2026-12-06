@@ -96,15 +96,37 @@ if [ "$mode" = clippy ]; then
   shift
   cargo="${CARGO:-cargo}"
   n="$(part_count ./scripts/dev/test-parts-build.rs)"
+  # Each phase's peak, for the log only: GNU time's maximum resident set is the largest single process's (that is
+  # clippy-driver), the quantity the clippy memory baseline recorded. It goes to stderr (a caller may parse stdout
+  # as JSON) and never changes a phase's status. Without GNU time (macOS, Windows) nothing is added.
+  # LIB_PARTS_GNU_TIME is the rows' seam.
+  gnu_time="${LIB_PARTS_GNU_TIME:-/usr/bin/time}"
+  "$gnu_time" -V >/dev/null 2>&1 || gnu_time=""
+  phase() {
+    local label="$1" rc=0 report rss
+    shift
+    if [ -z "$gnu_time" ]; then
+      "$@"
+      return
+    fi
+    report="$(mktemp)"
+    "$gnu_time" -v -o "$report" "$@" || rc=$?
+    rss="$(sed -nE 's/.*Maximum resident set size \(kbytes\): *([0-9]+).*/\1/p' "$report" 2>/dev/null || true)"
+    rm -f "$report"
+    echo "lib-parts: clippy phase $label max_rss_kb=${rss:-unknown} rc=$rc" >&2
+    return "$rc"
+  }
   status=0
   for k in $(seq 1 "$n"); do
-    MCP_GATEWAY_TEST_PART="$k" "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --profile test -- ${@+"$@"} || status=1
+    phase "$k" env MCP_GATEWAY_TEST_PART="$k" "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --profile test -- \
+      ${@+"$@"} || status=1
   done
   # Part 0 compiles no test module: the lib test target at its shared floor, and every other target. --all-targets
   # keeps cargo's skip of a target whose required-features are off, which named globs would make an error.
-  MCP_GATEWAY_TEST_PART=0 "$cargo" clippy ${flags[@]+"${flags[@]}"} --all-targets -- ${@+"$@"} || status=1
+  phase 0 env MCP_GATEWAY_TEST_PART=0 "$cargo" clippy ${flags[@]+"${flags[@]}"} --all-targets -- ${@+"$@"} || status=1
   # The production code with the part unset, so tp_partial's allowances never reach it.
-  env -u MCP_GATEWAY_TEST_PART "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --bins -- ${@+"$@"} || status=1
+  phase unset env -u MCP_GATEWAY_TEST_PART "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --bins -- ${@+"$@"} \
+    || status=1
   exit "$status"
 fi
 
