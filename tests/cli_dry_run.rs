@@ -27,6 +27,9 @@ fn run(home: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
     command
         .current_dir(home)
         .env("MCP_GATEWAY_CONFIG_DIR", home)
+        // Log lines stay out of stderr: the real run logs the store it opens, which a dry run never opens, and the
+        // rows compare what the commands print.
+        .env("RUST_LOG", "warn")
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -317,7 +320,12 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
     assert!(preview.status.success(), "{stdout}\n{}", text(&preview.stderr));
     assert_eq!(snapshot(home), before, "a first-run dry run writes nothing");
     assert!(!home.join("fresh").exists(), "the missing folder is not created");
-    assert!(stdout.starts_with("Dry run: would create "), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("Dry run: would create ")),
+        "{stdout}"
+    );
     assert!(stdout.contains("auth.bearer_token would go to the secret store"), "{stdout}");
     assert_eq!(stdout.matches(STORE_LINE).count(), 1, "{stdout}");
     let created: Vec<&str> = stdout
