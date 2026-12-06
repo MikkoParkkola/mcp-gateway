@@ -797,12 +797,41 @@ fn rewrite_still_rewrites_a_file_it_cannot_edit_in_place() {
 }
 
 /// 4.0.0 removed the two snapshot writers: an embedder writes through
-/// `plan_config(..)?.apply()` or `edit_config_text`, the only routes that take
-/// the config lock. Neither name may come back as a public function or as a
-/// public re-export of one.
+/// `plan_config(..)?.apply()` or `edit_config_text` (or, from async code, the
+/// reload module's locked mutation API). Neither name may come back as a
+/// public function or as a public re-export, however the source spells it.
 #[test]
 fn the_snapshot_writers_stay_removed_from_the_public_api() {
-    let removed = ["write_config", "write_config_text"];
+    use syn::visit::Visit;
+
+    const REMOVED: [&str; 2] = ["write_config", "write_config_text"];
+
+    fn names_removed(tree: &syn::UseTree) -> bool {
+        match tree {
+            syn::UseTree::Path(p) => names_removed(&p.tree),
+            syn::UseTree::Name(n) => REMOVED.contains(&n.ident.to_string().as_str()),
+            syn::UseTree::Rename(r) => REMOVED.contains(&r.ident.to_string().as_str()),
+            syn::UseTree::Group(g) => g.items.iter().any(names_removed),
+            syn::UseTree::Glob(_) => false,
+        }
+    }
+
+    struct Public(Vec<String>);
+    impl<'ast> Visit<'ast> for Public {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            let name = f.sig.ident.to_string();
+            if matches!(f.vis, syn::Visibility::Public(_)) && REMOVED.contains(&name.as_str()) {
+                self.0.push(format!("pub fn {name}"));
+            }
+            syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+            if matches!(u.vis, syn::Visibility::Public(_)) && names_removed(&u.tree) {
+                self.0.push("pub use of a removed writer".to_owned());
+            }
+        }
+    }
+
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     let mut back = Vec::new();
     while let Some(dir) = dirs.pop() {
@@ -812,19 +841,10 @@ fn the_snapshot_writers_stay_removed_from_the_public_api() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).expect("read");
-                for line in text.lines().map(str::trim_start) {
-                    let names = |s: &str| {
-                        s.split(|c: char| !(c == '_' || c.is_alphanumeric()))
-                            .any(|word| removed.contains(&word))
-                    };
-                    let declares = removed
-                        .iter()
-                        .any(|name| line.starts_with(&format!("pub fn {name}(")));
-                    let reexports = line.starts_with("pub use ") && names(line);
-                    if declares || reexports {
-                        back.push(format!("{}: {line}", path.display()));
-                    }
-                }
+                let file = syn::parse_file(&text).expect("a source file parses");
+                let mut found = Public(Vec::new());
+                found.visit_file(&file);
+                back.extend(found.0.into_iter().map(|f| format!("{}: {f}", path.display())));
             }
         }
     }

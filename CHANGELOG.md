@@ -797,15 +797,18 @@ Router guards: the direct-route response firewall reads the tool name from the v
   Affects: 4.0.0 pre-releases and 3.x. Operator action: a script passing `-c <dir>` to either
   command passes `-C <dir>` or `--capabilities <dir>`.
 - **Library: config writes have a locked editor; two whole-file writers are removed.**
-  `config_persistence::edit_config(path, mode, edit)` and `edit_config_text(path, edit)`
+  `config_persistence::plan_config(path, mode, edit)` with `ConfigPlan::apply`, and
+  `edit_config_text(path, edit)`,
   load, edit and write `gateway.yaml` under one hold of the config lock and keep its
   comments where they can; the new public `CommentLoss` mode says whether a write that
   would drop comments is refused or rewrites the file. `write_config` and `write_config_text`
   are REMOVED in 4.0.0, together with the `gateway::ui::backend_ops::write_config`
   re-export: each replaced the file from the caller's copy with no concurrency check. Before:
-  `write_config(path, &config)`; after: `plan_config(path, mode, |c| { /* edit c */ Ok(SecretPlan::none()) })?.apply()`.
-  Before: `write_config_text(path, text)`; after: `edit_config_text(path, |_| Ok(Some(text)))`.
-  `config_reload::write_config_and_reload[_outcome]` stay deprecated (removal in 5.0). See UPGRADING.
+  `write_config(path, &config)`; after: `plan_config(path, CommentLoss::Rewrite, |c| { /* edit c */ Ok(SecretPlan::none()) })?.apply()`
+  (`Rewrite` is what `write_config` did). Before: `write_config_text(path, text)`; after:
+  `edit_config_text(path, |current| Ok(Some(change(current))))`, which keeps what another writer
+  saved, or `edit_config_text(path, |_| Ok(Some(text.to_owned())))` for a deliberate whole-file
+  replacement. `config_reload::write_config_and_reload[_outcome]` stay deprecated (removal in 5.0). See UPGRADING.
 - CI guard `timing-asserts`: the last tests that told outcomes apart by a short wall-clock window now read an event or outcome, and the guard's allowlist shrinks from 15 rows to 3. Contributor-facing only; no runtime change. (#3694)
 - **With auth on, the audit log is on by default.** An authenticated config no longer needs
   `security.transparency_log.enabled: true`. With auth on, no section puts the log at its default

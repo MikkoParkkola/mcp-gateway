@@ -315,8 +315,9 @@ pub mod test_helpers {
     }
 
     /// Writes a whole `config` to `path` for a test fixture, through the
-    /// locked plan-then-apply route with a full rewrite: a fixture sets up a
-    /// file, it does not race another writer.
+    /// locked plan-then-apply route with `CommentLoss::Rewrite` (it splices a
+    /// one-backend change and otherwise rewrites the file): a fixture sets up
+    /// a file, it does not race another writer.
     ///
     /// # Errors
     ///
@@ -337,14 +338,14 @@ pub mod test_helpers {
         .map(drop)
     }
 
-    /// Writes config `text` to `path` for a test fixture, through the
-    /// atomic private text writer (see [`write_config_fixture`]).
+    /// Writes config `text` to `path` for a test fixture, through the locked
+    /// text editor (see [`write_config_fixture`]); the text must parse as a config.
     ///
     /// # Errors
     ///
     /// The writer's own error message.
     pub fn write_config_text_fixture(path: &std::path::Path, text: &str) -> Result<(), String> {
-        crate::config_persistence::write_text_atomic(path, text)
+        crate::config_persistence::edit_config_text(path, |_| Ok(Some(text.to_owned()))).map(drop)
     }
 
     /// A receiver told once when a CLI config writer next starts waiting for
