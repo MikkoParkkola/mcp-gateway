@@ -115,24 +115,29 @@ hit='{"reason":"compiler-message","message":{"level":"warning","code":{"code":"c
 unrelated='{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"unrelated compile error","spans":[]}}'
 ok_end='{"reason":"build-finished","success":true}'
 bad_end='{"reason":"build-finished","success":false}'
-proof() { # name, want (pass|fail), clippy rc, json lines...
-  local name=$1 want=$2 rc=$3 got
-  shift 3
+proof() { # name, want (pass|fail), clippy rc, builds expected, json lines...
+  local name=$1 want=$2 rc=$3 builds=$4 got
+  shift 4
   printf '%s\n' "$@" > "$fake/out.json"
-  if python3 -I "$checker" "$fake/out.json" "$fake/plant.rs" src/p.rs "$rc" "$fake/stderr" > "$fake/log" 2>&1; then got=pass; else got=fail; fi
+  if python3 -I "$checker" "$fake/out.json" "$fake/plant.rs" src/p.rs "$rc" "$fake/stderr" "$builds" > "$fake/log" 2>&1; then got=pass; else got=fail; fi
   if [ "$got" != "$want" ]; then
     echo "check_clock_lint: FAIL: checker proof '$name' should $want but did $got" >&2
     cat "$fake/log" >&2
     exit 1
   fi
 }
-proof clean_run pass 0 "$hit" "$ok_end"
-proof unrelated_error fail 0 "$hit" "$unrelated" "$ok_end"
-proof failed_build fail 0 "$hit" "$bad_end"
-proof no_build_completion fail 0 "$hit"
-proof clippy_exit_nonzero fail 101 "$hit" "$ok_end"
-proof plant_as_error fail 0 "${hit/\"level\":\"warning\"/\"level\":\"error\"}" "$ok_end"
-echo "check_clock_lint: checker proven on 6 synthetic runs"
+proof clean_run pass 0 1 "$hit" "$ok_end"
+proof unrelated_error fail 0 1 "$hit" "$unrelated" "$ok_end"
+proof failed_build fail 0 1 "$hit" "$bad_end"
+proof no_build_completion fail 0 1 "$hit"
+proof clippy_exit_nonzero fail 101 1 "$hit" "$ok_end"
+proof plant_as_error fail 0 1 "${hit/\"level\":\"warning\"/\"level\":\"error\"}" "$ok_end"
+# The lint runs once per helper phase, each ending in its own build-finished: every one must succeed, and none may
+# be missing, so a failed or skipped part cannot hide behind a later phase's success.
+proof first_of_two_builds_failed fail 0 2 "$hit" "$bad_end" "$ok_end"
+proof one_build_fewer fail 0 3 "$hit" "$ok_end" "$ok_end"
+proof every_build_succeeded pass 0 3 "$hit" "$ok_end" "$ok_end" "$ok_end"
+echo "check_clock_lint: checker proven on 9 synthetic runs"
 
 # A detached worktree, not a tar copy: `CARGO=spark-cargo` needs a git tree.
 git -C "$root" worktree add --quiet --detach "$scratch" HEAD
