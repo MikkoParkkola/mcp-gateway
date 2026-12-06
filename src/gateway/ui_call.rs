@@ -305,6 +305,45 @@ fn ui_call_refused(kind: DecisionKind, message: &str) -> crate::Error {
     }
 }
 
+/// Test-only: a hook run once, the next time a call on this thread passes
+/// [`gate`], so a row can change what the dispatch is about to run after the
+/// gate judged it (a capability reloaded as a write). The same shape as
+/// `caller_verdict`'s dispatch seam: thread-local, so rows that arm it run on
+/// a current-thread runtime. Never built outside tests.
+#[cfg(test)]
+pub(crate) mod gate_seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AFTER_GATE: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Clears an unfired hook when dropped, so it cannot fire in a later
+    /// test on the same thread.
+    pub(crate) struct Armed;
+
+    impl Drop for Armed {
+        fn drop(&mut self) {
+            AFTER_GATE.with(|slot| slot.borrow_mut().take());
+        }
+    }
+
+    /// Run `hook` once, the next time a call on this thread passes the gate,
+    /// until the returned guard drops.
+    #[must_use]
+    pub(crate) fn after_gate(hook: impl FnOnce() + 'static) -> Armed {
+        AFTER_GATE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        Armed
+    }
+
+    /// Called where a call has passed the gate.
+    pub(super) fn admitted() {
+        if let Some(hook) = AFTER_GATE.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
 /// Each refusal here answers the delivery of the internal dispatch, so that
 /// delivery's record says refused; an admitted call still reads delivered.
 #[cfg(tp4)]
