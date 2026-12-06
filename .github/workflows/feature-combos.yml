@@ -51,40 +51,49 @@ jobs:
         # account's concurrent-job slots. Combinations that share most of their
         # cfg sit in the same shard, so the warm target dir is reused. Every
         # combination still runs; scripts/ci/test_feature_shards.py fails if
-        # the union of the shards drifts from the documented matrix. Each
-        # combination lints the lib test target one part at a time, which
-        # takes longer than one whole lint, so the two longest shards (23 and
-        # 24 min with whole lints) were split in two. A shard that runs past
-        # 30 of its 45 minutes is split further, not given a longer limit.
+        # the union of the shards drifts from the documented matrix, or if a
+        # shard holds more than two combinations. Each combination lints the
+        # lib test target one part at a time (11-18 min each), so a shard
+        # holds at most two, and a combination that takes over 15 min runs
+        # alone. A shard that runs past 30 of its 45 minutes is split further,
+        # not given a longer limit.
         include:
-          - shard: defaults on 1/2
+          - shard: defaults on 1/3
             combos: |
               --features default
               --features spec-preview
-          - shard: defaults on 2/2
+          - shard: defaults on 2/3
             combos: |
               --features task-sdk-recovery
+          - shard: defaults on 3/3
+            combos: |
               --features runtime-substrate
-          - shard: no defaults 1/4
+          - shard: no defaults 1/7
             combos: |
               --no-default-features
               --no-default-features --features a2a
+          - shard: no defaults 2/7
+            combos: |
               --no-default-features --features config-export
-          - shard: no defaults 2/4
-            combos: |
               --no-default-features --features cost-governance
-              --no-default-features --features discovery
-          - shard: no defaults 3/4
+          - shard: no defaults 3/7
             combos: |
+              --no-default-features --features discovery
               --no-default-features --features firewall
+          - shard: no defaults 4/7
+            combos: |
               --no-default-features --features metrics
               --no-default-features --features semantic-search
-              --no-default-features --features spec-preview
-          - shard: no defaults 4/4
+          - shard: no defaults 5/7
             combos: |
+              --no-default-features --features spec-preview
               --no-default-features --features task-sdk-recovery
+          - shard: no defaults 6/7
+            combos: |
               --no-default-features --features tool-profiles
               --no-default-features --features runtime-substrate
+          - shard: no defaults 7/7
+            combos: |
               --no-default-features --features webui
           # Windows target, cross-linted on ubuntu (MIK-8223): code under
           # cfg(windows) / cfg(not(unix)) is linted here as well as by the
@@ -224,7 +233,7 @@ jobs:
       # strict_keys.rs covers the table in the default build; this runs the
       # real binary. One shard only: it is a link, not a clippy pass.
       - name: A firewall key names the missing feature
-        if: matrix.shard == 'no defaults 1/4'
+        if: matrix.shard == 'no defaults 1/7'
         run: |
           set -uo pipefail
           cargo build --no-default-features --bin mcp-gateway
