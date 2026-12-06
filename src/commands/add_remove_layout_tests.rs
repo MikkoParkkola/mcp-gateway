@@ -26,6 +26,7 @@ async fn add(name: &str, path: &Path, mode: CommentLoss) -> ExitCode {
         super::AddValues::default(),
         path,
         mode,
+        super::RewriteMode::Apply,
     )
     .await
 }
@@ -131,6 +132,7 @@ async fn a_refused_write_after_the_store_step_leaves_no_entry() {
         },
         &path,
         CommentLoss::Refuse,
+        super::RewriteMode::Apply,
     )
     .await;
     assert_eq!(code, ExitCode::FAILURE);

@@ -68,6 +68,7 @@ async fn add_racing_a_gateway_mutation_keeps_both_backends() {
                 AddValues::default(),
                 &path,
                 CommentLoss::Refuse,
+                RewriteMode::Apply,
             ))
     })
     .await;
@@ -117,7 +118,7 @@ async fn remove_racing_a_gateway_mutation_keeps_its_add() {
         let queued = mcp_gateway::gateway::test_helpers::when_waiting_for_config_lock(&at);
         let remove = at.clone();
         let cli = std::thread::spawn(move || {
-            run_remove_command("b", &remove, CommentLoss::Refuse, Consent::Given)
+            run_remove_command("b", &remove, CommentLoss::Refuse, Consent::Given, RewriteMode::Apply)
         });
         assert!(
             queued
@@ -156,6 +157,7 @@ async fn add_then_remove_round_trip() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "add should succeed");
@@ -168,7 +170,7 @@ async fn add_then_remove_round_trip() {
     );
 
     // WHEN: removing it
-    let code = run_remove_command("tavily", &path, CommentLoss::Refuse, Consent::Given);
+    let code = run_remove_command("tavily", &path, CommentLoss::Refuse, Consent::Given, RewriteMode::Apply);
     assert_eq!(code, ExitCode::SUCCESS, "remove should succeed");
 
     // THEN: it is gone
@@ -204,6 +206,7 @@ async fn add_custom_command_backend() {
         },
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -247,6 +250,7 @@ async fn keep_as_text_writes_the_value_as_typed() {
             },
             &path,
             CommentLoss::Refuse,
+            RewriteMode::Apply,
         )
         .await;
         assert_eq!(got, code, "{keep}");
@@ -271,6 +275,7 @@ async fn add_duplicate_returns_failure() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -284,6 +289,7 @@ async fn add_duplicate_returns_failure() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
 
@@ -294,7 +300,7 @@ async fn add_duplicate_returns_failure() {
 #[test]
 fn remove_nonexistent_backend_returns_failure() {
     let (_dir, path) = temp_config();
-    let code = run_remove_command("does-not-exist", &path, CommentLoss::Refuse, Consent::Given);
+    let code = run_remove_command("does-not-exist", &path, CommentLoss::Refuse, Consent::Given, RewriteMode::Apply);
     assert_eq!(code, ExitCode::FAILURE);
 }
 
@@ -312,6 +318,7 @@ async fn add_http_url_backend() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -340,6 +347,7 @@ async fn get_existing_backend_returns_success() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -374,6 +382,7 @@ async fn list_json_returns_success_with_backends() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -405,6 +414,7 @@ async fn update_existing_backend_succeeds() {
         AddValues::default(),
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -465,7 +475,7 @@ fn assert_guarded_writers_preserve_invalid_config(original: &str) {
     };
 
     assert_eq!(
-        run_remove_command("original", &path, CommentLoss::Refuse, Consent::Given),
+        run_remove_command("original", &path, CommentLoss::Refuse, Consent::Given, RewriteMode::Apply),
         ExitCode::FAILURE
     );
     assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
@@ -544,7 +554,7 @@ fn remove_refuses_a_crashed_byte_write_and_leaves_it_pending() {
     )
     .unwrap();
 
-    let code = run_remove_command("b", &config, CommentLoss::Refuse, Consent::Given);
+    let code = run_remove_command("b", &config, CommentLoss::Refuse, Consent::Given, RewriteMode::Apply);
 
     assert_eq!(code, ExitCode::FAILURE, "the refusal fails the command");
 
@@ -641,6 +651,7 @@ async fn e1_a_value_on_the_command_line_is_refused_before_any_write() {
         },
         &path,
         CommentLoss::Refuse,
+        RewriteMode::Apply,
     )
     .await;
     assert_eq!(code, ExitCode::from(2));
@@ -687,6 +698,7 @@ async fn c1_a_credential_in_the_url_or_command_exits_2() {
             AddValues::default(),
             &path,
             CommentLoss::Refuse,
+            RewriteMode::Apply,
         )
         .await;
         assert_eq!(code, ExitCode::from(2), "{cmd:?} {url:?}");
