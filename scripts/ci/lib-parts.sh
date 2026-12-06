@@ -104,9 +104,11 @@ if [ "$mode" = clippy ]; then
   # Each phase's peak, for the log only: GNU time's maximum resident set of the largest process in the phase (it names
   # none), the quantity the clippy memory baseline recorded. It goes to stderr (a caller may parse stdout
   # as JSON) and never changes a phase's status. Without GNU time (macOS, Windows) nothing is added.
-  # LIB_PARTS_GNU_TIME is the rows' seam.
-  gnu_time="${LIB_PARTS_GNU_TIME:-/usr/bin/time}"
-  "$gnu_time" -V >/dev/null 2>&1 || gnu_time=""
+  # GNU time is the `time` program first on PATH that answers `-V` (BSD time does not).
+  gnu_time="$(type -P time 2>/dev/null || true)"
+  if [ -z "$gnu_time" ] || ! "$gnu_time" -V >/dev/null 2>&1; then
+    gnu_time=""
+  fi
   phase() {
     local label="$1" rc=0 report rss
     shift
