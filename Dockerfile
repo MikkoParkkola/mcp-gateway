@@ -44,7 +44,10 @@ COPY src ./src
 COPY benches ./benches
 COPY benchmarks ./benchmarks
 COPY capabilities ./capabilities
-RUN touch src/main.rs && cargo build --release
+# "1" only for a tag push (ci.yml docker-build): that image is an official
+# release build and sends the daily heartbeat; any other build sends nothing.
+ARG MCP_GATEWAY_OFFICIAL_RELEASE
+RUN touch src/main.rs && MCP_GATEWAY_OFFICIAL_RELEASE="${MCP_GATEWAY_OFFICIAL_RELEASE}" cargo build --release
 
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime
