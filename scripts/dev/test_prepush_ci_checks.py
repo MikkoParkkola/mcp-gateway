@@ -137,6 +137,9 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
         "which pre-push already runs on the change, and CI runs this suite on every PR"
     ),
     ('scripts/ci/changed-scope.sh', ('$MERGE_SHA', '$PR_NUMBER', '<HEAD>')): "ci-env: classifies this PR's changes from the event's merge SHA and PR number",
+    ('scripts/ci/changed-scope.sh', ('--range', '$BEFORE', '$MERGE_SHA')): (
+        "ci-env: classifies a release-line push from the event's before and after SHAs"
+    ),
     ('scripts/ci/check-cap-validate-pins.sh', ('target/debug/mcp-gateway',)): 'binary: runs a built target/debug/mcp-gateway',
     ('scripts/ci/check-recursion-margin.sh', ()): "cargo: builds and measures the gateway's stack use",
     ('scripts/ci/mingw-debs.sh', ('download', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
