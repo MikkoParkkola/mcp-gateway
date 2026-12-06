@@ -9,15 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A daily anonymous heartbeat.** A running server, HTTP or stdio, sends at
-  most one small POST a day per data directory so the project can count the
-  installs in use. It carries five fields and nothing else: `project`,
-  `event`, `version`, `runtime` (operating system and architecture) and a
-  random `install_id`. Set `DO_NOT_TRACK=1` or `NO_TELEMETRY=1` to turn it
-  off. It is also skipped in CI, when a proxy variable is set, in debug
-  builds, on Windows, and in pods the Helm chart deploys. Neither startup nor
-  a request waits for it. README.md, "Privacy", says exactly what is sent and
-  what the receiver keeps.
+- **Daily anonymous usage ping from official release builds.** Once a day per
+  data directory, a running gateway (stdio or HTTP) posts one small JSON body
+  so the project can see how many installs are active. The body holds
+  `project`, `event`, `version`, `runtime` (OS and CPU architecture), a random
+  `install_id`, and `install_date`, the UTC day first recorded for that
+  install id. Only official release builds send it: the published binaries and
+  images, and any build from a packaged `.crate`. A build from a git checkout
+  without the release marker sends nothing, and so do debug builds, Windows
+  builds, CI runs, hosts with a proxy variable set, and pods from the Helm
+  chart. `DO_NOT_TRACK=1` or `NO_TELEMETRY=1` turns it off. Startup and
+  requests never wait on it. PRIVACY.md lists every field and what the
+  receiver keeps.
+
+### Removed
+
+- **`cloudflare_manage`, a built-in capability that failed on every call.** It
+  declared a stdio server (`npx @anthropic/cloudflare-mcp`), which 3.x
+  capabilities cannot start, so every call failed with `URL "" is not
+  absolute` while search still listed the tool. The package it named was not
+  available on the npm registry when checked in November 2026, and its npm
+  scope belongs to an unrelated project, so the
+  capability is removed rather than repointed. 3.5 now ships 118 built-in
+  capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
 
 ## [3.5.2] - 2026-10-26
 
