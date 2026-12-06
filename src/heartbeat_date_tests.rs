@@ -514,3 +514,52 @@ fn the_cfg_matches_the_rule() {
         )
     );
 }
+
+/// O8. Only a `.git` probe that answers "not found" counts as absent; any
+/// other error (here, permission denied) keeps the build unofficial.
+#[test]
+fn an_unanswered_git_probe_is_not_official() {
+    use std::io::{Error, ErrorKind};
+    assert!(!official_build::git_absent(&Err(Error::from(ErrorKind::PermissionDenied))));
+    assert!(
+        official_build::git_absent(&Err(Error::from(ErrorKind::NotFound))),
+        "control"
+    );
+}
+
+/// D12. A date file longer than any valid line is left alone: no date, never
+/// rewritten, even when it starts with a valid line.
+#[test]
+fn an_oversized_date_file_is_left_alone() {
+    let (dir, id) = set_up();
+    let planted = format!("{id} 2026-01-02{}", " ".repeat(4096));
+    plant(dir.path(), planted.as_bytes());
+    let (got_id, date) = prepare(dir.path(), dec6()).expect("a check");
+    assert_eq!(got_id, id);
+    assert_eq!(date, None);
+    assert_eq!(
+        std::fs::read_to_string(date_file(dir.path())).expect("read"),
+        planted
+    );
+    assert_control();
+}
+
+/// D13. An id reset replaces the other id's date file in place (a rename over
+/// it, never an unlink first) and leaves no scratch file behind.
+#[test]
+fn a_reset_replaces_the_date_file_without_leftovers() {
+    let (dir, id) = set_up();
+    plant(dir.path(), b"0123456789abcdef0123456789abcdef 2026-01-02");
+    let (_, date) = prepare(dir.path(), dec6()).expect("a check");
+    assert_eq!(date.as_deref(), Some("2026-12-06"));
+    assert_eq!(
+        std::fs::read_to_string(date_file(dir.path())).expect("read"),
+        format!("{id} 2026-12-06")
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("heartbeat"))
+        .expect("the state dir")
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("scratch-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
