@@ -6,12 +6,21 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The mode a replaced file gets.
+/// The access a replaced file gets. Either way the save keeps the replaced
+/// file's owner or refuses (see [`write_atomic`] for the refusals).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileMode {
-    /// Owner-only (0600 / owner-only DACL), whatever the target had.
+    /// Owner-only (0600 / owner-only DACL), whatever the target had. On
+    /// Windows the new file is owned by the gateway's account, so a target
+    /// owned by anyone else is refused (`foreign-owner`) rather than handed
+    /// over; an elevated gateway's Administrators-owned target ends up owned
+    /// by the gateway's user.
     Private,
-    /// Never wider than the existing target; see `inherit_mode`.
+    /// Never wider than the existing target; see `inherit_mode`. A new file
+    /// (no target yet) takes what its folder gives it. On unix the group and
+    /// mode are kept only when the gateway may take the group and no ACL
+    /// could widen it; otherwise the mode is cut to the owner's bits. On
+    /// Windows the target's own access list is kept or the save is refused.
     Inherit,
 }
 
@@ -27,6 +36,27 @@ pub enum Symlink {
 /// Replace `path` with `bytes` atomically. A failure before the rename leaves the
 /// old file untouched and removes the scratch. NO directory fsync: a failure after
 /// the rename would report a committed write as failed (MIK-8664 AC PR7.8).
+///
+/// The owner rule, for both modes: the new file belongs to the replaced
+/// file's owner. A process that may hand a file over (root on unix) does so,
+/// so a gateway running as root no longer turns a user's file into a
+/// root-owned one. Any other process saving a file someone else owns is
+/// refused with `foreign-owner`.
+///
+/// A save is refused, with the target untouched and no scratch left, with
+/// an `io::ErrorKind::PermissionDenied` error whose message starts with one
+/// of these codes:
+/// - `foreign-owner`: the target's owner is one this process cannot give a
+///   new file to (above). Run the gateway as that owner or give it the file.
+/// - `target-changed` (unix): another process replaced or changed the target
+///   or the scratch during the save. Save again.
+/// - `label-not-kept` (Linux): the new file could not be given the target's
+///   SELinux or SMACK label. Allow the gateway to set it or drop the label.
+/// - `acl-not-kept` (macOS): the target cannot be read, so its access
+///   control list cannot be checked. Give the gateway read access.
+///
+/// Windows has its own codes for an access list that cannot be kept
+/// (`acl-mismatch`, `security-label`, and others); see the Windows module.
 pub fn write_atomic(
     path: &Path,
     bytes: &[u8],
