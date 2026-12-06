@@ -460,7 +460,8 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
 
 /// The file a skip at apply must leave, checked by structure and never against a renderer's text: loaded, it is the
 /// `original` config plus a `kept` backend whose `API_KEY` holds `reference` (the fake store's own record), with
-/// nothing else changed, and every comment line of `original` is still there, in order.
+/// nothing else changed; the offered secret is nowhere in the text; every comment line of `original` is still there,
+/// in order.
 fn assert_kept_only(original: &str, written: &str, reference: &str) {
     let before: Config = crate::yaml::from_str(original).expect("the original loads");
     let mut after: Config = crate::yaml::from_str(written).expect("the written file loads");
@@ -477,6 +478,10 @@ fn assert_kept_only(original: &str, written: &str, reference: &str) {
         serde_json::to_value(&after).expect("the written config as a tree"),
         serde_json::to_value(&before).expect("the original config as a tree"),
         "but for the kept server, the written config is the original:\n{written}"
+    );
+    assert!(
+        !written.contains(LITERAL) && written.contains(reference),
+        "the offered secret is nowhere in the text, only its reference:\n{written}"
     );
     let mut lines = written.lines();
     for comment in original.lines().filter(|line| line.contains('#')) {
