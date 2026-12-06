@@ -207,9 +207,14 @@ async fn handed_off_at_the_deadline(runner: Runner) {
     if audit_window.is_zero() {
         // A 0 audit window waits for nothing, so the writes may still be
         // running as `run` returns: only the order above is claimed.
+        eprintln!("completion skipped, audit window 0");
         client.abort();
         return;
     }
+    eprintln!(
+        "completion checked, audit window {} ms",
+        audit_window.as_millis()
+    );
     assert!(
         job_b.load(Ordering::SeqCst),
         "the late hand-off landed before run returned"
