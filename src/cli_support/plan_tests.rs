@@ -456,6 +456,24 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     assert_kept_only(NO_BACKENDS, &written, &home.references()[0]);
 }
 
+/// D12, a value shaped like a reference (seat review r1): discovery stores a `file:` value as bytes, so planning must
+/// not try to resolve it; apply stores it and writes only the store's reference.
+#[test]
+fn d12_a_value_shaped_like_a_reference_is_stored_not_resolved() {
+    let home = Home::new(NO_BACKENDS);
+    let shaped = "file:/nowhere/at/all/token";
+    let servers = [offered("kept", "API_KEY", shaped)];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("a value bound for the store is not resolved at plan");
+    assert_eq!(plan.view().stored_fields, ["backends.kept.env.API_KEY"]);
+    plan.apply_with(home.store(4096)).expect("applied");
+    let written = home.text();
+    assert!(!written.contains(shaped), "only the reference is written:\n{written}");
+    assert_kept_only(NO_BACKENDS, &written, &home.references()[0]);
+}
+
 /// The file a skip at apply must leave, checked by structure and never against a renderer's text: loaded, it is the
 /// `original` config plus a `kept` backend whose `API_KEY` holds `reference` (the fake store's own record), with
 /// nothing else changed; the offered secret is nowhere in the text; every comment line of `original` is still there,
@@ -467,10 +485,13 @@ fn assert_kept_only(original: &str, written: &str, reference: &str) {
         .backends
         .remove("kept")
         .unwrap_or_else(|| panic!("the kept server is written:\n{written}"));
+    // The whole backend, not one field (seat review r1): what discovery offers for `kept`, with the store's reference
+    // where the literal was. Built from the offer, never from what apply wrote.
+    let expected = offered("kept", "API_KEY", reference).to_backend_config();
     assert_eq!(
-        kept.env.get("API_KEY").map(String::as_str),
-        Some(reference),
-        "the kept field holds the store's reference:\n{written}"
+        serde_json::to_value(&kept).expect("the kept backend as a tree"),
+        serde_json::to_value(&expected).expect("the expected backend as a tree"),
+        "the kept backend is the offer with the store's reference:\n{written}"
     );
     assert_eq!(
         serde_json::to_value(&after).expect("the written config as a tree"),
