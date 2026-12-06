@@ -13,7 +13,7 @@ use mcp_gateway::discovery::{
     shadow::{ShadowRemediationAction, ShadowScanReport},
 };
 
-use super::super::config_write::CommentLoss;
+use super::super::config_write::{CommentLoss, RewriteMode};
 use super::super::{CliExit, fail, write_remedy};
 use super::render::{render_server_entry, render_shadow_report};
 
@@ -24,6 +24,7 @@ pub(super) async fn cap_discover(
     shadow: bool,
     gateway_config: Option<std::path::PathBuf>,
     mode: CommentLoss,
+    write: RewriteMode,
 ) -> ExitCode {
     let discovery = AutoDiscovery::new();
     let structured_output = matches!(format.as_str(), "json" | "yaml");
@@ -40,6 +41,7 @@ pub(super) async fn cap_discover(
                     write_config,
                     config_path,
                     mode,
+                    write,
                 )
                 .await;
             }
@@ -58,10 +60,31 @@ pub(super) async fn cap_discover(
                     print_discovered_servers(&servers, &format);
                 }
                 let _ = writeln!(say, "{DISCOVER_EMPTY}");
+                if write_config && write == RewriteMode::DryRun {
+                    // No early success without the preview: nothing found is nothing to change.
+                    let path = crate::cli::entry::discovered_config_path(config_path.as_deref());
+                    super::super::dry_run::unchanged(
+                        &mut say,
+                        &mcp_gateway::cli_support::shown(&path.display().to_string()).to_string(),
+                    );
+                }
                 return ExitCode::SUCCESS;
             }
             print_discovered_servers(&servers, &format);
-            if write_config {
+            if write_config && write == RewriteMode::DryRun {
+                if let Err(e) = crate::cli::entry::preview_discovered_config(
+                    &servers,
+                    config_path.as_deref(),
+                    mode,
+                    &mut say,
+                ) {
+                    return fail(
+                        CliExit::LocalFailure,
+                        &failure_line("Failed to write config", &e).to_string(),
+                        &write_remedy(config_path.as_deref()),
+                    );
+                }
+            } else if write_config {
                 let _ = writeln!(say, "\n📝 Writing discovered servers to config...");
                 match crate::cli::entry::write_discovered_to_config(
                     &servers,
@@ -114,6 +137,7 @@ async fn cap_discover_shadow(
     write_config: bool,
     output_config_path: Option<std::path::PathBuf>,
     mode: CommentLoss,
+    write: RewriteMode,
 ) -> ExitCode {
     // Resolve which gateway config to load. Try the provided path first, then
     // fall back to `gateway.yaml` in the current directory.
@@ -163,6 +187,20 @@ async fn cap_discover_shadow(
         _ => print_shadow_report(&report),
     }
 
+    if write_config && write == RewriteMode::DryRun && shadow_servers.is_empty() {
+        // No early success without the preview: no unregistered server is nothing to change.
+        let path = output_config_path
+            .as_ref()
+            .unwrap_or(&compare_config_path)
+            .display()
+            .to_string();
+        super::super::dry_run::unchanged(
+            &mut std::io::stderr(),
+            &mcp_gateway::cli_support::shown(&path).to_string(),
+        );
+        return ExitCode::SUCCESS;
+    }
+
     if write_config && !shadow_servers.is_empty() {
         let adoptable_servers: Vec<_> = shadow_servers
             .iter()
@@ -179,6 +217,22 @@ async fn cap_discover_shadow(
         }
 
         let apply_path = output_config_path.unwrap_or_else(|| compare_config_path.clone());
+        if write == RewriteMode::DryRun {
+            // Status lines go to stderr here, so the preview does too.
+            if let Err(e) = crate::cli::entry::preview_discovered_config(
+                &adoptable_servers,
+                Some(&apply_path),
+                mode,
+                &mut std::io::stderr(),
+            ) {
+                return fail(
+                    CliExit::LocalFailure,
+                    &failure_line("Failed to adopt shadow servers", &e).to_string(),
+                    &write_remedy(Some(&apply_path)),
+                );
+            }
+            return ExitCode::SUCCESS;
+        }
         match crate::cli::entry::write_discovered_to_config(
             &adoptable_servers,
             Some(&apply_path),

@@ -712,10 +712,7 @@ pub(crate) fn write_discovered_to_config(
 ) -> crate::Result<(std::path::PathBuf, usize, usize)> {
     use crate::cli_support::{Outcome, describe_skipped, plan_adopt_literals};
 
-    let path = config_path.map_or_else(
-        || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
-        std::path::Path::to_path_buf,
-    );
+    let path = discovered_config_path(config_path);
 
     // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
     let outcomes =
@@ -736,6 +733,34 @@ pub(crate) fn write_discovered_to_config(
         .filter(|o| matches!(o, Outcome::Adopted { .. }))
         .count();
     Ok((path, written, outcomes.len() - written))
+}
+
+/// The config `cap discover --write-config` writes: `--config-path`, or the discovered-servers file.
+pub(crate) fn discovered_config_path(config_path: Option<&Path>) -> std::path::PathBuf {
+    config_path.map_or_else(
+        || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
+        std::path::Path::to_path_buf,
+    )
+}
+
+/// `write_discovered_to_config`'s dry run: the same plan, printed on `out` and dropped. A refusal is the real
+/// run's own.
+///
+/// # Errors
+///
+/// What `write_discovered_to_config` would refuse before writing.
+pub(crate) fn preview_discovered_config(
+    servers: &[crate::discovery::DiscoveredServer],
+    config_path: Option<&Path>,
+    mode: crate::commands::config_write::CommentLoss,
+    out: &mut dyn std::io::Write,
+) -> crate::Result<()> {
+    let path = discovered_config_path(config_path);
+    commands::config_write::preview(&path, mode, |config| {
+        crate::cli_support::plan_adopt_literals(config, servers)
+    }, out)
+    .map(drop)
+    .map_err(crate::Error::Config)
 }
 
 #[path = "main_discovered_config.rs"]
