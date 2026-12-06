@@ -68,13 +68,14 @@ need a whole-target compile, which is the thing being removed.
 - feature-combos.yml:192 becomes `scripts/ci/lib-parts.sh clippy $combo -- -D warnings`. The windows-gnu
   shard's `--target` arrives inside `$combo` and goes through unchanged. The group title at :189 becomes
   `::group::clippy $combo`, so the echo spells no clippy command for the census to read.
-- feature-combos runs at most two combinations per shard: 11 shards. The first split (5 shards to 7) ran 21-45
+- feature-combos runs at most two combinations per shard: 13 shards. The first split (5 shards to 7) ran 21-45
   min on this PR's CI (run 47658588233; two shards hit the 45-min cap), at 11-18 min per combination (7 phases
-  each). The two defaults-on combinations at 17-18 min run alone. The union check
+  each). The two defaults-on combinations at 17-18 min run alone. At 11 shards (run 47664604333), the metrics +
+  semantic-search pair and the windows-gnu pair ran 30.9 and 30.6 min, so they run one per shard too. The union check
   (scripts/ci/test_feature_shards.py) keeps every combination in exactly one shard and refuses a shard of more
   than two (`MAX_PER_SHARD`). The step prints each combo's time, and the PR's own CI must show the longest shard
   at 30 min or less (cap 45).
-  The firewall smoke step (`if: matrix.shard == 'no defaults 1/7'`) needs a plain `--no-default-features`
+  The firewall smoke step (`if: matrix.shard == 'no defaults 1/8'`) needs a plain `--no-default-features`
   build. Its condition follows the row that holds that combination, and the PR's CI must show it ran exactly
   once.
 
