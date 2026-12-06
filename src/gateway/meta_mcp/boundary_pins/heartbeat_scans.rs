@@ -623,7 +623,8 @@ fn the_release_build_job_sets_the_official_marker() {
     };
     let job = yaml_block(&text, 2, "build:");
     assert!(!job.is_empty(), "release.yml has no build job");
-    let env = yaml_block(&job.join("\n"), 4, "env:");
+    let job_text = job.join("\n");
+    let env = yaml_block(&job_text, 4, "env:");
     let want = format!("{OFFICIAL_VAR}: \"1\"");
     assert!(
         env.iter().any(|l| l.trim() == want),
