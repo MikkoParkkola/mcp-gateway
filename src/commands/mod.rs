@@ -166,6 +166,9 @@ fn init_writable(output: &std::path::Path) -> String {
     )
 }
 
+/// `init`'s inputs: the template text, and each sample capability file with its content.
+type InitInputs = (String, Vec<(std::path::PathBuf, &'static str)>);
+
 /// `init`'s read-only checks and inputs, before anything is written: the destination must be absent and no sample
 /// path in the way; then the template text and the sample files. A refusal is printed as `init` prints it, and its
 /// exit code returned. The wizard's first-run dry run calls it too, so its refusals are `init`'s own.
@@ -173,7 +176,7 @@ fn init_inputs(
     output: &std::path::Path,
     with_examples: bool,
     profile: InitProfile,
-) -> Result<(String, Vec<(std::path::PathBuf, &'static str)>), ExitCode> {
+) -> Result<InitInputs, ExitCode> {
     if output.exists() {
         return Err(fail(
             CliExit::LocalFailure,

@@ -343,7 +343,7 @@ fn import_servers(
     let written = super::config_write::write(output, mode, |config| {
         merge_and_plan(config, selected, &mut merged)
     });
-    written.map_err(merge_refused)?;
+    written.map_err(|e| merge_refused(&e))?;
     merged.print_after_write();
     Ok(merged.added.len())
 }
@@ -441,7 +441,7 @@ async fn preview_import(
                 init_view(&mut view, &bare);
                 super::dry_run::print_plan(&mut io::stdout(), output, &view);
             }
-            return merge_refused(e);
+            return merge_refused(&e);
         }
     };
     // Everything in the new file is new: the template's own backends and the merge's.
@@ -464,7 +464,7 @@ async fn preview_existing(
         merge_and_plan(config, selected, &mut merged)
     }) {
         Ok(plan) => plan,
-        Err(e) => return merge_refused(e),
+        Err(e) => return merge_refused(&e),
     };
     let mut view = plan.view().clone();
     view.skipped.extend(merged.skipped);
@@ -476,7 +476,7 @@ async fn preview_existing(
 
 /// A refused merge, as the real import prints it: the message can name a client's server and keys, so it is escaped
 /// once, here.
-fn merge_refused(e: String) -> ExitCode {
+fn merge_refused(e: &str) -> ExitCode {
     super::fail(
         super::CliExit::LocalFailure,
         &shown(&e).to_string(),

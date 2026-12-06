@@ -130,6 +130,7 @@ pub(super) async fn cap_discover(
 
 /// Handle `cap discover --shadow`: show only servers that are not registered
 /// as backends in the gateway configuration.
+#[allow(clippy::too_many_lines)]
 async fn cap_discover_shadow(
     discovered: Vec<mcp_gateway::discovery::DiscoveredServer>,
     format: &str,

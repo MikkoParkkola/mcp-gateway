@@ -63,6 +63,9 @@ fn keep_field(given: &str) -> String {
 /// * `desc` – description (overrides registry)
 /// * `values` – `KEY=VALUE` env strings, and the fields to keep as text
 /// * `config` – path to the gateway config file
+/// * `mode` – whether a write that cannot be made in place is refused or rewrites the file
+/// * `write` – write the change, or only print it (`--dry-run`)
+#[allow(clippy::too_many_arguments)]
 pub async fn run_add_command(
     name: &str,
     cmd: Option<&str>,
