@@ -96,6 +96,9 @@ pub mod gateway;
 mod hashing;
 // The daily anonymous heartbeat (docs/PRIVACY.md, "Daily heartbeat").
 mod heartbeat;
+// A private directory held by handle: judged and used through one fd.
+#[cfg(unix)]
+pub(crate) mod held_dir;
 pub(crate) mod home_dir;
 #[doc(hidden)]
 pub mod honest_task_tokens;

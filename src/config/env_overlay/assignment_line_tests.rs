@@ -94,3 +94,55 @@ fn the_first_of_two_files_is_named() {
         "want first.env line 3: {said}"
     );
 }
+
+/// Feeds one file to the loader and to the substitution scan. Line 1 opens a
+/// quote that line 2 closes, followed by `# don't` as a comment, and line 3
+/// is a reserved name. If the two readers cut that file differently, the
+/// refusal names the wrong line or the scan misses line 3's reference.
+#[test]
+fn loader_and_scan_cut_a_quoted_value_with_a_commented_apostrophe_alike() {
+    const OTHER: &str = "MCP_GW_TEST_READERS_OTHER";
+    let head = "MCP_GW_TEST_READERS_A=\"one\ntwo\" ";
+    let tail = format!("{KEY}=${{{OTHER}}}");
+    let file = format!("{head}# don't\n{tail}\n");
+    let pairs: std::collections::HashMap<_, _> =
+        dotenvy::from_read_iter(std::io::Cursor::new(file.as_bytes()))
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|e| panic!("dotenvy rejected {file:?}: {e}"));
+    assert_eq!(
+        pairs.get("MCP_GW_TEST_READERS_A").map(String::as_str),
+        Some("one\ntwo"),
+        "fixture premise: dotenvy ends A's value at the closing quote"
+    );
+    assert!(
+        pairs.contains_key(KEY),
+        "fixture premise: dotenvy reads {KEY} from line 3"
+    );
+
+    assert_eq!(
+        super::logical_lines(&file).collect::<Vec<_>>(),
+        [head, tail.as_str()],
+        "scan entries for {file:?}"
+    );
+    let defined = [OTHER.to_string()].into_iter().collect();
+    assert_eq!(
+        crate::config::env_overlay::substitution_naming_defined_key(&file, &defined).as_deref(),
+        Some(OTHER),
+        "scan verdict for {file:?}"
+    );
+
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let env_path = dir.path().join("readers.env");
+    crate::gateway::test_helpers::write_owner_only(&env_path, &file).expect("env file");
+    let config = dir.path().join("gateway.yaml");
+    crate::gateway::test_helpers::write_owner_only(&config, "{}\n").expect("config");
+    let env_files = crate::config::env_overlay::ResolvedEnvFiles::new(vec![env_path], false);
+    let said = Config::load_with_overlay(Some(&config), &env_files)
+        .map(drop)
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        said.contains(&format!("line 3 assigns {KEY}")),
+        "want line 3: {said}"
+    );
+}
