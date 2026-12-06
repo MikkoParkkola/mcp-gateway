@@ -1,166 +1,172 @@
 # `--dry-run` for the config writers
 
-Status: design, awaiting review.
+Status: design, revised after the lead's rulings; awaiting seat review.
 
 ## Problem
 
 `add`, `remove`, `setup wizard` and `cap discover --write-config` change the
 gateway config, and some of them move values into the secret store. None of
 them can show the change first. `upgrade`, `setup export`, `cap import-url` and
-`skills generate` already can.
+`skills generate` already can, so after this change eight leaves take
+`--dry-run`. (The ticket counts seven because it misses `skills generate`.)
 
 The plan/apply split in `config_persistence_plan.rs` makes a preview cheap:
 `plan_config` works out the whole write and writes nothing, and
-`ConfigPlan::apply` does the writing. A dry run is a plan, a print, and a drop.
+`ConfigPlan::apply` writes it. A dry run is a plan, a print, and a drop.
 
 ## What a dry run promises
 
 1. It works out the same change the real run would make, from the same inputs,
    through the same edit closure.
-2. It prints what would change in the config file, by name. It never prints
-   values.
+2. It prints what would change in the config file, by name. It never prints a
+   value.
 3. The config file and the secret store are byte-identical afterwards.
 4. It exits 0 when the real run would succeed.
-5. A refusal the real run would hit (a bad secret reference, a missing backend,
-   a write that cannot be made in place without `--force`, a pending journal,
-   a busy lock) is printed the same way and exits with the same code.
-6. One exception. A dry run never opens the secret store, so it cannot predict
-   the store's own refusals (store unavailable, value too large). When the plan
-   would move at least one value to the store, the dry run prints one line
-   saying so (see "The store line").
+5. Any refusal the real run would hit (a bad secret reference, a missing
+   backend, a write that cannot be made in place without `--force`, a pending
+   journal, a busy lock) is printed the same way and exits with the same code.
+6. One exception. A dry run never opens the secret store, so the store's own
+   refusals (store unavailable, value too large) are not predicted. One line
+   says so.
 
-## Shared mechanism
+## One route
 
-`config_write.rs` gains one sibling of `write`, a function `preview` with the
-same signature. It calls `plan_config`, takes `plan.view()`, and drops the plan,
-which releases the lock. Each command picks `write` or `preview` from the
-`RewriteMode` enum (`Apply`, `DryRun`) that already exists in `config_write.rs`
-for `upgrade`. It is reused, not duplicated, and it replaces the clap boolean
-at every call site.
+All four commands go through a single function, `config_write::preview`. It is
+the sibling of `config_write::write`, takes the same arguments and the same
+edit closure, and does `plan_config(..)?.view()`, prints that view, and drops
+the plan. Each command picks `write` or `preview` with the `RewriteMode` enum
+(`Apply`, `DryRun`) that already lives in `config_write.rs` for `upgrade`. It
+is reused, not duplicated, and it replaces the clap boolean at each call site.
 
-Since both paths run the same closure and their errors go through the same
-`fail` call with the same exit code, refusal parity holds by construction,
-not by a second copy of the checks.
+Both routes run the same closure, and their errors reach the same `fail` call
+with the same exit code. Refusal parity is a consequence of the structure, not
+a second copy of the checks.
 
-### Lock (pending the lead's ruling)
+There is no per-command printing. `PlanView` already holds `creates`,
+`changes`, `dropped_comments` and `stored_fields`. It gains three name-only
+fields, filled in `core` where the plan is made:
 
-`plan_config` takes the CLI config lock. The lock is a sidecar file
-(`.<config name>.lock`) next to the config. It is created when absent and never
-deleted.
+- `added` and `removed`: backend names, from the keys of the config before and
+  after the edit.
+- `skipped`: servers the adoption rule skips at plan time, each with its
+  reason, from `SecretPlan::outcomes`, using the wording `describe_skipped`
+  already produces.
 
-- Chosen: the dry run takes the lock, as the merged plan module intends. Lock
-  and journal refusals are predicted, and the only unpredicted class is the
-  store's. Cost: the dry run may create the zero-byte sidecar, and it waits up
-  to 30 s while another writer holds the lock, as a real run would.
-- Rejected: lock-free, the way `upgrade --dry-run` reads. It creates no sidecar,
-  but a busy lock and a pending journal go unpredicted, which adds a second
-  exception the acceptance criteria do not allow.
+These are names and reasons only, never values, so `PlanView` stays
+value-free as its doc already promises.
 
-The sidecar is not the config file or the store, so promise 3 holds.
+### Lock (ruled: take it)
 
-## Output shape
+`plan_config` takes the CLI config lock. The lock is a sidecar file,
+`.<config name>.lock`, next to the config. It is created when absent and never
+deleted. So a dry run may create that empty sidecar, and it waits up to 30 s
+while another writer holds the lock, exactly as a real run would. In exchange,
+busy-lock and pending-journal refusals are predicted, and the store stays the
+only unpredicted class.
 
-The three existing previews read differently: `upgrade` puts `[dry-run] ` in
-front of each line, `setup export` opens with a "Dry-run mode" line, and
-`cap import-url` opens with "Dry run: would generate N ..." and closes with
-"Rerun without --dry-run to write files." The four new previews follow
-`cap import-url`, which is the closest to a summary followed by a next step:
+The sidecar is neither the config file nor the store, so promise 3 holds. The
+`--dry-run` help text on all four commands says so in one sentence: "Writes
+nothing; may create the empty lock file next to the config and wait for
+another writer."
+
+## Output
+
+The output reuses `cap import-url`'s existing dry-run lines ("Dry run: would
+..." and "Rerun without --dry-run to ..."), printed by `preview` alone:
 
 ```
-Dry run: would <verb> <config path>:
-  <one line per change, names only>
-<the store line, when any value would go to the store>
+Dry run: would create|change <config path>:
+  add backend '<name>'
+  remove backend '<name>'
+  skip '<name>': <reason>
+  <field> would go to the secret store
+  comments dropped: line N; line M
+<store line>
 Rerun without --dry-run to write <config path>.
 ```
 
-`<verb>` is `create` when `PlanView::creates` is set, and `change` otherwise.
-When `PlanView::changes` is false, the whole output is
-`Dry run: <config path> would not change.` and the command exits 0.
+Each indented line appears only when its `PlanView` field is non-empty. When
+`changes` is false, the whole output is
+`Dry run: <config path> would not change.` and the exit is 0.
 
-Lines that are the same for every command:
+With `cap discover --format json|yaml`, the lines go to stderr like that
+command's other status lines, so stdout stays one document. This is the one
+place the stream is chosen. `preview` takes the writer the command already
+uses for status.
 
-- Fields bound for the store, from `PlanView::stored_fields`:
-  `  <field> would go to the secret store; the file would hold a reference`.
-- Comment lines the in-place write would drop, from
-  `PlanView::dropped_comments`:
-  `  comments that would be dropped: line N; line M`.
-- `PlanView::decided_at_apply`:
-  `  the final layout is decided when the store is opened; the real run may still refuse it`.
+Rendered text and diffs are never printed. While the plan is being made, a
+value bound for the store is still a literal in the edited config, and only
+`apply` swaps it for a reference.
 
-Rendered text and diffs are never printed. While the plan is being made, a value
-bound for the store is still in the edited config as a literal, and only
-`apply` swaps it for a reference. Printing the text would print the secret.
+`upgrade` and `setup export` keep their current lines. Moving them to this
+shape would churn output that scripts may parse, for no gain in what the user
+learns. That call is the lead's to make; the default is leave as is.
 
-Realigning `upgrade` and `setup export` to this shape is out of scope here:
-it changes output that scripts and rows may rely on. That is a question for the
-lead (open question 2).
+### The store line
 
-## Per command
+```
+Not checked: the secret store is not opened in a dry run, so its own refusals (store unavailable, value too large) can still stop the real run.
+```
+
+It is printed once, exactly when something would go to the store
+(`stored_fields` is non-empty) or the plan's layout waits on the store
+(`decided_at_apply`). Both are cases where only the store can decide, so one
+line covers both. There is no separate caveat for `decided_at_apply`. With
+nothing bound for the store, the line is left out, because nothing remains
+that the store could refuse.
+
+## Per command: what changes at the call site
 
 ### `add NAME`
 
-- Plan: the same `-e` / `--env-file` reading, `resolve_backend`, and edit
-  closure (`add_backend` followed by `plan_backend_literals`), passed to
-  `preview` in place of `write`.
-- Change line: `  add backend '<name>' (<transport>)`, followed by the closure's
-  notes, as the real run prints them.
-- A config that does not exist yet gets `create` as its verb, and the same
-  "authentication off" note the real run prints, with its verbs in the
-  conditional.
-- Refusals: usage errors (exit 2), `resolve_backend` errors, and errors from the
-  closure all come from the shared code, with the same `fail` and the same exit
-  codes.
+The call site swaps `write` for `preview` by mode. The same input reading and
+the same closure run. A first write of a new config gets `create` as its verb.
+The real run's "authentication off" note is printed only after an actual
+write, and the `create` line already says the file would be new.
 
 ### `remove NAME`
 
-- No question is asked. A dry run removes nothing, so there is nothing to
-  consent to. The plan runs `remove_edit` with `Consent::Given`. A missing
-  backend still fails inside `remove_backend` first, with the real run's
-  message and exit code.
-- `--yes` is accepted and changes nothing in a dry run.
-- Change line: `  remove backend '<name>'`, plus the dropped-comment line when
-  the entry carried comments.
+In a dry run no question is asked: nothing changes, so there is nothing to
+consent to. The plan runs `remove_edit` with `Consent::Given`. A missing
+backend still fails first, inside `remove_backend`, with the real run's message
+and code. `--yes` is accepted and has no effect in a dry run.
 
 ### `setup wizard`
 
-- Discovery and selection run as they do today. Selection is input, not
-  consent, so the interactive picker still asks. Off a terminal without
-  `--yes`, the command is refused before it starts, as it is today.
-- The merge closure currently prints `Added '<name>'` and `Skipping ...` from
-  inside the edit. It is changed to collect those lines and return them. The
-  caller prints them after the write, or, in a dry run, as
-  `  add backend '<name>'` and `  skip '<name>' (already in config)`. The real
-  run's wording does not change. Only where it is printed moves.
-- First run (no config): the real run runs `init`'s writer and then merges into
-  the new file. The dry run makes no file. It builds the same template text
-  (`build_init_config`), runs the same read-only target check
-  (`preflight_init_targets`), and plans the merge with `plan_text` against that
-  text. Lines: `  create from the local starter template`,
-  `  create sample capability <path>` for each sample, and
-  `  auth.bearer_token would go to the secret store; the file would hold a reference`.
-  The store line follows, because init stores the admin credential.
-- Empty discovery: the dry run prints what `handle_empty_discovery` would do:
-  either `use existing <path>`, or the first-run lines above with no merge.
-- `--configure-client`: the client export runs in its own dry-run mode, which
-  already exists (`setup export --dry-run`). On a first run, the export needs
-  the config that does not exist yet. `run_config_export` is split into "load"
-  and "export from a `Config`", and the wizard passes in the planned config.
-  The export's output does not change (open question 3).
+- Discovery and selection run as today. Selection is input, not consent, so
+  the picker still asks. Off a terminal without `--yes`, the command is still
+  refused before it starts.
+- Cause removed: the merge closure today prints `Added` and `Skipping` from
+  inside the edit, so a plan would print them as if they had happened. The
+  closure stops printing. The real run prints the same lines afterwards, from
+  the `added` field of the applied plan's view, and the dry run gets them from
+  `preview`. That leaves one source for both.
+- First run (no config): today the real run calls `init`'s writer and then
+  merges into the new file. The dry run creates nothing. It builds the same
+  template (`build_init_config`), runs the same read-only target check
+  (`preflight_init_targets`), and plans the merge with `plan_text` (still
+  `pub(crate)`; no visibility change) against that template. `init`'s own
+  writes join the same view before it is printed: the sample capability files
+  under `also_creates`, and `auth.bearer_token` under `stored_fields`, because
+  `init` stores the admin credential. The store line then follows by the
+  ordinary rule. `PlanView` gains `also_creates` (paths), printed as
+  `  create <path>`.
+- Empty discovery: the same view-building, with no merge. An existing config
+  prints the "would not change" line.
+- `--configure-client`: `run_config_export` is split into `load` followed by
+  `export(config, ...)`. Both the real run and `setup export` call the pair, so
+  one load and one export function remain, not two. The wizard's dry run hands
+  `export` the planned config together with `dry_run = true`. The export's
+  output is unchanged, and a row pins it.
 
 ### `cap discover --write-config`
 
-- `--dry-run` requires `--write-config` (clap `requires`). Without it,
-  discovery writes nothing anyway, and a flag that silently does nothing is a
-  trap.
-- Both write paths take the mode: the plain one and `--shadow`. The "no
-  adoptable local shadow servers" refusal comes before any write, so a dry run
-  reports it the same way, with the same exit code.
-- The closure saves the plan-time adoption outcomes before it returns. Lines:
-  `  adopt '<name>'` per adopted server, and `  skip '<name>': <reason>` per
-  server skipped at plan time. A server the store would skip for size is
-  decided only at apply, so the store line covers it.
-- With `--format json|yaml`, the dry-run lines go to the same stream as the
-  other status lines (stderr), so stdout stays one document.
+`--dry-run` requires `--write-config` (clap `requires`): a flag that would do
+nothing is refused as a usage error rather than accepted silently. Both write
+paths take the mode, the plain one and `--shadow`. The "no adoptable local
+shadow servers" refusal comes before any write, so the dry run gives it
+unchanged. Plan-time skips print through the shared `skipped` lines. A store
+size skip is decided at apply, and the store line covers it.
 
 ## Exit codes
 
@@ -169,76 +175,75 @@ lead (open question 2).
 | The real run would succeed, including "would not change" | 0 |
 | Usage error (bad `-e`, `--dry-run` without `--write-config`) | 2, as today |
 | A refusal the real run would hit | the real run's code (`CliExit::LocalFailure`) |
-| A store refusal | not predicted, 0 plus the store line |
+| A store refusal | not predicted: 0, plus the store line |
 
-## Safety lists
-
-In `src/cli/command_classes.rs`:
+## Safety lists (`src/cli/command_classes.rs`)
 
 - `add` and `cap discover` move from `NEITHER` to `PREVIEWS`.
 - `remove` and `setup wizard` move from `CONFIRMS` to `CONFIRMS_AND_PREVIEWS`.
 - `CONFIRMS` keeps `skills remove`.
-- `PREVIEWS` becomes `add`, `cap discover`, `cap import-url`, `setup export`,
-  `skills generate`, `upgrade`. That is eight `dry_run` leaves in all, because
-  `skills generate` was already there (open question 1).
-- The comment on `CONFIRMS_AND_PREVIEWS` ("none until ...") is replaced by one
-  that describes the list.
+- `PREVIEWS`: `add`, `cap discover`, `cap import-url`, `setup export`,
+  `skills generate`, `upgrade`. Together with `CONFIRMS_AND_PREVIEWS`, that is
+  eight leaves.
+- The "none until ..." comment on `CONFIRMS_AND_PREVIEWS` is replaced by a plain
+  description of the list.
 
 The existing `check` already fails a leaf whose list and `dry_run` argument
-disagree, so no new checker code is needed. The mutant row removes `dry_run`
-from `add` and asserts that `check` reports `PREVIEWS: add has no dry_run argument`.
+disagree, so no checker code is added.
 
-## Option classes
+## Classes: every flag, step and knob touched
 
 | Item | Class | Reason |
 |---|---|---|
-| `--dry-run` on the four commands | KEEP | the only way to see a config or store change before it happens |
-| A separate preview subcommand per command | CUT | duplicates `--dry-run` |
-| `--dry-run` requires `--write-config` on `cap discover` | KEEP | without it the flag would do nothing silently |
-| `--dry-run` asking `remove`'s question | CUT | nothing changes, so there is nothing to consent to |
-| A flag to print the rendered config or a diff | CUT | it would print values the store is meant to hold |
-| The store line | AUTOMATE | shown exactly when something would go to the store |
-| `RewriteMode` reuse | none | internal, never user-facing |
+| `--dry-run` on the four commands | KEEP | the only way to see a config or store change before it is made |
+| A preview subcommand per command | CUT | duplicates `--dry-run` |
+| A new output format, `--format`, env var or setting for the preview | CUT | one fixed shape, the existing one, serves every case |
+| Per-command preview printing | CUT | one `preview` prints every command's view |
+| Printing the rendered config or a diff | CUT | it would print values bound for the store |
+| Which stream the preview goes to | AUTOMATE | signal: the command's existing status writer (stderr under `cap discover --format json/yaml`) |
+| The store line | AUTOMATE | signal: `stored_fields` non-empty or `decided_at_apply` |
+| A separate `decided_at_apply` caveat | CUT | folded into the store line, since the same store decides both |
+| The wizard's prints from inside the edit | CUT (cause removed) | printed once, from the view, by both routes |
+| `remove`'s question under `--dry-run` | CUT | nothing changes, so there is nothing to consent to |
+| `--yes` under `--dry-run` | KEEP (no effect) | refusing it would break scripts that always pass it |
+| `--force` under `--dry-run` | KEEP | it changes which writes are refused, so the preview must honour it to keep parity |
+| `--dry-run` requires `--write-config` | KEEP | otherwise the flag does nothing silently |
+| The wizard's interactive selection in a dry run | KEEP | it is input to the change, not consent |
+| Taking the config lock in a dry run | KEEP | needed to predict lock and journal refusals (ruled) |
+| `RewriteMode` reuse | n/a | internal, never seen by a user |
 
-## Test plan (rows, written failing first)
+## Rows (written failing first)
 
-Each row runs the built binary against a temporary config and a `files` store
-directory. It snapshots both trees before and after the run, and compares the
-dry run's stderr and exit code with the real run's where the case is a
-refusal.
+Every row runs the built binary against a temp config and a `files` store
+directory, and snapshots both trees before and after.
 
-- Per command (4): a success row (exit 0, change lines, both trees
-  byte-identical), and a refusal row compared with the real run. The refusals
-  are: `add` with a secret reference that does not resolve; `remove` of a
-  missing backend; `setup wizard --yes` with a discovered server whose reference
-  does not resolve; `cap discover --write-config --shadow` with nothing
-  adoptable.
-- The store line: an `add` whose `--env-file` holds a credential-named value
-  prints the line exactly once, and an `add` with no such value does not print
-  it.
-- Safety lists: the existing family row passes with the moved entries, and the
-  mutant row described above.
-- New print lines get their rows in `src/print_sites.tsv` where the output guard
-  requires them.
+1. Bytes: for each of the four commands, after a successful dry run the config
+   file and every store file are byte-identical, and the only path that may
+   appear is the lock sidecar.
+2. Success (4): exit 0, and the expected `add`/`remove`/`skip` lines.
+3. Refusal parity (4), dry run against real run on the same fixture, with the
+   same stderr and the same exit code: `add` with a secret reference that does
+   not resolve; `remove` of a missing backend; `setup wizard --yes` with a
+   discovered server whose reference does not resolve;
+   `cap discover --write-config --shadow` with nothing adoptable.
+4. Store line: an `add` with a credential-named `--env-file` value prints the
+   line exactly once. An `add` with no such value does not print it.
+5. Export split: `setup export --dry-run` stdout and stderr are byte-identical
+   before and after the split (golden captured from the base commit).
+6. Safety lists: the family row passes with eight `dry_run` leaves. The mutant
+   removes `dry_run` from `add`, and `check` reports
+   `PREVIEWS: add has no dry_run argument`.
+7. New print sites get their `src/print_sites.tsv` entries where the output
+   guard requires them.
 
-## Open questions for the lead
+## Rulings recorded
 
-1. The ticket says seven `dry_run` leaves, but `skills generate` makes it eight.
-   This design keeps `skills generate` in `PREVIEWS`.
-2. Realign `upgrade` and `setup export` to the shared shape, now or never?
-3. The `run_config_export` split for the first-run `--configure-client` dry
-   run: approve it, or print that the client step is not previewed on a first
-   run?
-4. The lock choice above.
+- Lock: take it (A). The help text names the sidecar and the wait.
+- Leaf count: eight. `skills generate` stays in `PREVIEWS`.
+- `run_config_export` is split into load + export, with no output change.
+- No visibility change. `plan_text` stays `pub(crate)`.
 
-### The store line
+## Still open
 
-Printed once, after the change lines, whenever `stored_fields` is non-empty or
-the plan has adoption outcomes still to settle:
-
-```
-Not checked: the secret store is not opened in a dry run, so its own refusals (store unavailable, value too large) can still stop the real run.
-```
-
-When nothing would go to the store, the line is left out, since there is
-nothing it could refuse.
+- Realigning `upgrade` and `setup export` to the shared shape: the default is
+  no.
