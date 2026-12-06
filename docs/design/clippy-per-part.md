@@ -1,6 +1,6 @@
 # Clippy lints the lib test target one part at a time
 
-Status: design, for review before code.
+Status: implemented on this branch; reviewed in two seat rounds before code and again on the code.
 
 ## Problem
 
