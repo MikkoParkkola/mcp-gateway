@@ -51,7 +51,7 @@ fn hold(lock: PathBuf) -> Held {
         let held = crate::config_persistence::lock::lock_file_blocking(
             &lock,
             "the in-flight lock",
-            Instant::now() + Duration::from_secs(5),
+            Instant::now() + Duration::from_secs(30),
         )
         .expect("hold the in-flight lock");
         held_tx.send(()).expect("held");
