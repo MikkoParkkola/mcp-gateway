@@ -15,12 +15,23 @@ pub const CFG: &str = "mcp_gateway_official";
 /// Official: the release workflow's marker, or a build from a packaged crate (cargo writes
 /// `.cargo_vcs_info.json` only into a `.crate`) that is not inside a git checkout.
 pub fn is_official(marker: Option<&str>, manifest_dir: &Path) -> bool {
-    let _ = (marker, manifest_dir);
-    false
+    marker == Some("1")
+        || (manifest_dir.join(".cargo_vcs_info.json").is_file()
+            && std::fs::symlink_metadata(manifest_dir.join(".git")).is_err())
 }
 
 /// Declare the cfg, track what decides it, and set it when this build is official.
+///
+/// No rerun line for `.git`: a directory rerun path makes cargo rescan everything under it, so every git
+/// write would rebuild. The cost: `git init` inside an unpacked crate that was already built leaves it
+/// official until something else triggers a rebuild.
 pub fn emit(manifest_dir: &Path) {
+    println!("cargo::rerun-if-env-changed={VAR}");
     println!("cargo::rustc-check-cfg=cfg({CFG})");
-    let _ = manifest_dir;
+    if manifest_dir.join(".cargo_vcs_info.json").exists() {
+        println!("cargo::rerun-if-changed=.cargo_vcs_info.json");
+    }
+    if is_official(std::env::var(VAR).ok().as_deref(), manifest_dir) {
+        println!("cargo::rustc-cfg={CFG}");
+    }
 }
