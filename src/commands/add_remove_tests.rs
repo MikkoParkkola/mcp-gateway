@@ -707,15 +707,8 @@ async fn c1_a_credential_in_the_url_or_command_exits_2() {
         (Some("npx tool --token zz-canary-0123"), None),
     ] {
         let (dir, path) = temp_config();
-        let code = run_add_command(
-            "srv",
-            cmd,
-            url,
-            None,
-            AddValues::default(),
-            applied(&path),
-        )
-        .await;
+        let code =
+            run_add_command("srv", cmd, url, None, AddValues::default(), applied(&path)).await;
         assert_eq!(code, ExitCode::from(2), "{cmd:?} {url:?}");
         assert!(!path.exists(), "a config was created");
         assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
