@@ -801,7 +801,8 @@ Router guards: the direct-route response firewall reads the tool name from the v
   `edit_config_text(path, edit)`,
   load, edit and write `gateway.yaml` under one hold of the config lock and keep its
   comments where they can; the new public `CommentLoss` mode says whether a write that
-  would drop comments is refused or rewrites the file. `write_config` and `write_config_text`
+  cannot keep them is refused or rewrites the file (a spliced backend removal still drops that
+  backend's own comment, and says so). `write_config` and `write_config_text`
   are REMOVED in 4.0.0, together with the `gateway::ui::backend_ops::write_config`
   re-export: each replaced the file from the caller's copy with no concurrency check. Before:
   `write_config(path, &config)`; after: `plan_config(path, CommentLoss::Rewrite, |c| { /* edit c */ Ok(SecretPlan::none()) })?.apply()`
