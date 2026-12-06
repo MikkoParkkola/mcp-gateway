@@ -6,7 +6,7 @@ for every value of MCP_GATEWAY_TEST_PART, and lists the web UI's asset files.
 
 Compiles the build script alone with rustc (it uses std only) and runs it with the variable unset, 0, each of 1..=N, N+1,
 empty and `abc`, against a staged asset folder. Valid values print exactly the expected `cargo::` lines (the asset
-folder's rerun line last) and write the staged tree's list (sorted, '/' joined, index.html left out); the others fail
+folder's rerun line, then official-build.rs's two lines: the release marker's rerun line and its check-cfg) and write the staged tree's list (sorted, '/' joined, index.html left out); the others fail
 naming the variable. A run with no asset folder writes an empty list. Then the same check runs on four seeded broken
 copies (an empty value read as unset; a value above N accepted; the folder's rerun line dropped; every extension
 listed) and must refuse each, so the check cannot pass vacuously. N is read from its `const N`.
