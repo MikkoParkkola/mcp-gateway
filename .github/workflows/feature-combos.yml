@@ -47,32 +47,40 @@ jobs:
         # a feature-gated item without the gate fails here, not on the first
         # narrower build after release (MIK-8219).
         #
-        # Four shards, not one job per combination: each job holds one of the
+        # Shards, not one job per combination: each job holds one of the
         # account's concurrent-job slots. Combinations that share most of their
         # cfg sit in the same shard, so the warm target dir is reused. Every
         # combination still runs; scripts/ci/test_feature_shards.py fails if
-        # the union of the shards drifts from the documented matrix.
+        # the union of the shards drifts from the documented matrix. Each
+        # combination lints the lib test target one part at a time, which
+        # takes longer than one whole lint, so the two longest shards (23 and
+        # 24 min with whole lints) were split in two. A shard that runs past
+        # 30 of its 45 minutes is split further, not given a longer limit.
         include:
-          - shard: defaults on
+          - shard: defaults on 1/2
             combos: |
               --features default
               --features spec-preview
+          - shard: defaults on 2/2
+            combos: |
               --features task-sdk-recovery
               --features runtime-substrate
-          - shard: no defaults 1/3
+          - shard: no defaults 1/4
             combos: |
               --no-default-features
               --no-default-features --features a2a
               --no-default-features --features config-export
+          - shard: no defaults 2/4
+            combos: |
               --no-default-features --features cost-governance
               --no-default-features --features discovery
-          - shard: no defaults 2/3
+          - shard: no defaults 3/4
             combos: |
               --no-default-features --features firewall
               --no-default-features --features metrics
               --no-default-features --features semantic-search
               --no-default-features --features spec-preview
-          - shard: no defaults 3/3
+          - shard: no defaults 4/4
             combos: |
               --no-default-features --features task-sdk-recovery
               --no-default-features --features tool-profiles
@@ -176,8 +184,11 @@ jobs:
           # Only the release line saves: a PR's own cache helps no other PR and evicts the line's.
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       # Every target, tests included: a test names a gated item only under
-      # its gate. Every combination runs even after one fails; the step fails
-      # at the end, naming them all.
+      # its gate. The lib test target goes one part at a time
+      # (scripts/ci/lib-parts.sh clippy); the title names no cargo command, so
+      # the lint census does not read it as a whole lint. Every combination
+      # runs even after one fails; the step fails at the end, naming them all,
+      # and each one's time is logged so the shard split can be judged.
       - name: Clippy each combination in the shard
         env:
           COMBOS: ${{ matrix.combos }}
@@ -186,14 +197,16 @@ jobs:
           failed=()
           while IFS= read -r combo; do
             [ -n "$combo" ] || continue
-            echo "::group::cargo clippy --all-targets $combo"
+            echo "::group::clippy $combo"
+            start=$SECONDS
             # Word splitting of $combo is intended: it holds cargo flags.
             # shellcheck disable=SC2086
-            if ! cargo clippy --all-targets $combo -- -D warnings; then
+            if ! scripts/ci/lib-parts.sh clippy $combo -- -D warnings; then
               failed+=("$combo")
               echo "::error::clippy failed: $combo"
             fi
             echo "::endgroup::"
+            echo "combo time: $((SECONDS - start)) s: $combo"
           done <<< "$COMBOS"
           if [ ${#failed[@]} -gt 0 ]; then
             printf '::error::failed combinations:%s\n' "$(printf ' [%s]' "${failed[@]}")"
@@ -204,7 +217,7 @@ jobs:
       # strict_keys.rs covers the table in the default build; this runs the
       # real binary. One shard only: it is a link, not a clippy pass.
       - name: A firewall key names the missing feature
-        if: matrix.shard == 'no defaults 1/3'
+        if: matrix.shard == 'no defaults 1/4'
         run: |
           set -uo pipefail
           cargo build --no-default-features --bin mcp-gateway
