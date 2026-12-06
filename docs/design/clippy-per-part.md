@@ -178,21 +178,20 @@ entry per new helper call shape (`lib-parts.sh clippy --all-features -- -D warni
 against the revised workflows. pre-push itself is not changed: it runs
 on developer machines, outside this criterion.
 
-### 6. Measuring the peak on Spark
+### 6. Measuring the peak per phase
 
-Same method as the whole-target baseline (2026-11-28, d0015399eb): a Spark mirror of the tip, `-j 4`,
-`CARGO_INCREMENTAL=0`, dependencies warm, the gateway crate re-linted, `-D warnings`, the run inside a systemd
-scope whose `memory.peak` is the figure (PEAK_TREE_BYTES), plus the largest single process (PEAK_PROCESS_KB) and
-the wall time. Each phase is one measured run:
-- Linux `--all-features`: parts 1..5, phase 2 (part 0 `--all-targets`), phase 3 (unset `--lib --bins`).
-- The same with `--target x86_64-pc-windows-gnu`.
+Spark has no supported route that reports a run's memory, and its baseline script was not kept, so the peak is
+measured on CI. Where GNU time exists (`/usr/bin/time -V` succeeds: the Linux runners), the helper's clippy mode runs
+each phase under `/usr/bin/time -v` and prints `lib-parts: clippy phase <K> max_rss_kb=<N> rc=<rc>` to stderr. It
+never gates and never changes a phase's status. If GNU time is missing (macOS, Windows), or no report file can be made,
+the phase runs as before. The clock self-test forwards these lines from its scratch tree.
 
-Recorded per phase in the PR body and the report, next to the baselines: 14.04 GiB Linux, 13.52 GiB
-windows-gnu. The worst phase is the job's new peak. Spark is aarch64 and the hosted runners are x86_64, as for
-the baseline. Native Windows memory is not measured: the evidence there is the PR's own Windows clippy passing.
-**Fail-fast:** a phase whose peak is not clearly below the whole-target figure stops the work. The lead decides
-how the part variable reaches Spark if the runner does not carry it; spark-cargo is not changed without that
-ruling.
+The figure is the largest single process's maximum resident set: clippy-driver on the lib test target. That is the
+same quantity as the baseline's PEAK_PROCESS_KB (2026-11-28, d0015399eb, Linux `--all-targets --all-features`:
+14,580,072 kB = 14,238 MiB). The runner-wide figure (the baseline's cgroup tree peak, 14.04 GiB) is **not**
+re-measured; it stays a residual. The Linux per-phase numbers from this PR's own CI run are recorded in the PR body.
+Native Windows memory is not measured (windows-gnu cross baseline: 13,803 MiB): the evidence there is the PR's own
+Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 14,238 MiB stops the work.
 
 ## Knobs
 
@@ -207,11 +206,15 @@ ruling.
 | Refused selectors in FLAGS | KEEP | The helper decides targets; a caller-passed `--all-targets` would undo the split |
 | `CARGO` in the helper | KEEP | The clock self-test's documented Spark route (`CARGO=spark-cargo`) |
 | `LINT_EXPECTED`, `LINT_SCRIPTS` | KEEP | A job or script that starts or stops linting the target is named on purpose |
+| Per-phase peak line | AUTOMATE | On when GNU time exists, log-only; no flag |
+| `LIB_PARTS_GNU_TIME` | CUT (hidden) | A test seam for the rows; no caller sets it |
+| `lib-parts.sh count` | KEEP | The clock self-test counts its builds with the helper's own N check |
 
 ## Follow-ups
 
 - Share the clippy command recognition between this census and `scripts/dev/test_prepush_ci_checks.py`
   (`_clippy_words`). Declined here: they are two modules with their own shell splitters.
 - A real-cargo fixture on the pinned toolchain (a test-only lint canary in each part, an integration target
-  with unmet required features). Not here: the PR's own CI runs the real phases on every shard, and a planted
-  canary per part is what the clock self-test already does for one lint.
+  with unmet required features). Not here: the PR's own CI runs the real phases on every shard. The clock
+  self-test is no per-part proof: it is one shared canary (plants outside every part) plus a count of successful
+  builds, one per phase.
