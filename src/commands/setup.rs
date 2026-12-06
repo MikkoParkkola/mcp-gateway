@@ -740,6 +740,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
     }
 
+    /// Empty discovery on an existing config: with `--configure-client` the dry run still runs the client export's
+    /// dry run, as the real run still exports. An unusable `server.public_url` makes that export refuse before it
+    /// touches any client file, so a failing exit proves it ran; without `--configure-client` the preview alone
+    /// succeeds. The config keeps its bytes either way.
+    #[cfg(feature = "config-export")]
+    #[tokio::test]
+    async fn empty_discovery_dry_run_still_previews_the_client_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gateway.yaml");
+        let text = "server:\n  public_url: not a url\n";
+        mcp_gateway::gateway::test_helpers::write_owner_only(&path, text).unwrap();
+
+        let without = preview_import(&path, CommentLoss::Refuse, &[], false).await;
+        let with = preview_import(&path, CommentLoss::Refuse, &[], true).await;
+
+        assert_eq!(without, ExitCode::SUCCESS);
+        assert_ne!(with, ExitCode::SUCCESS, "the export ran and refused the URL");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
     #[test]
     fn b3j_merge_refuses_a_server_whose_secret_reference_does_not_resolve() {
         let mut config = Config::default();
