@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # the manifests (it reads only an environment variable, nothing else).
 COPY Cargo.toml Cargo.lock ./
 COPY scripts/dev/test-parts-build.rs ./scripts/dev/test-parts-build.rs
+COPY scripts/dev/official-build.rs ./scripts/dev/official-build.rs
 COPY crates ./crates
 RUN mkdir src && echo 'fn main() {}' > src/main.rs
 RUN cargo build --release 2>/dev/null || true

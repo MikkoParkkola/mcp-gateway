@@ -68,6 +68,20 @@ impl Build {
             Self::Release
         }
     }
+
+    /// The build a profile and an origin give.
+    pub(crate) const fn gate(profile: Self, origin: Origin) -> Self {
+        let _ = origin;
+        profile
+    }
+}
+
+/// Whether the build script marked this compile official
+/// (`scripts/dev/official-build.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Official,
+    Unmarked,
 }
 
 /// Everything the decision reads, taken once per check.
@@ -294,17 +308,28 @@ fn claim_day(dir: &Path, date: chrono::NaiveDate) -> std::io::Result<bool> {
     }
 }
 
-/// The filesystem half of a check: the dir, the id, the day's claim. Runs
-/// on its own thread; any failure stops the check before the send.
-fn prepare(data_dir: &Path, date: chrono::NaiveDate) -> Result<String, Outcome> {
+/// The install date for `id`.
+fn install_date(dir: &Path, id: &str, today: chrono::NaiveDate) -> Option<String> {
+    let _ = (dir, id, today);
+    None
+}
+
+/// The filesystem half of a check: the dir, the id, its install date, the
+/// day's claim. Runs on its own thread; any failure but the date's stops the
+/// check before the send.
+fn prepare(
+    data_dir: &Path,
+    date: chrono::NaiveDate,
+) -> Result<(String, Option<String>), Outcome> {
     let dir = state_dir(data_dir).map_err(|_| Outcome::NoId)?;
     let id = match read_install_id(&dir) {
         Ok(Some(id)) => id,
         Ok(None) => publish_id(&dir).map_err(|_| Outcome::NoId)?,
         Err(_) => return Err(Outcome::NoId),
     };
+    let installed = install_date(&dir, &id, date);
     match claim_day(&dir, date) {
-        Ok(true) => Ok(id),
+        Ok(true) => Ok((id, installed)),
         Ok(false) | Err(_) => Err(Outcome::NoClaim),
     }
 }
@@ -348,8 +373,8 @@ pub(crate) async fn heartbeat_once(
     if spawned.is_err() {
         return Outcome::NoId;
     }
-    let id = match rx.await {
-        Ok(Ok(id)) => id,
+    let (id, installed) = match rx.await {
+        Ok(Ok(prepared)) => prepared,
         Ok(Err(outcome)) => return outcome,
         Err(_) => return Outcome::NoId,
     };
@@ -359,12 +384,18 @@ pub(crate) async fn heartbeat_once(
     if today() != Some(date) {
         return Outcome::DateMoved;
     }
-    send(client, url, &id).await
+    send(client, url, &id, installed.as_deref()).await
 }
 
 /// The request: exactly the five fields. Any status but 2xx, and any error,
 /// is a failed send; none is retried.
-async fn send(client: &reqwest::Client, url: &str, install_id: &str) -> Outcome {
+async fn send(
+    client: &reqwest::Client,
+    url: &str,
+    install_id: &str,
+    install_date: Option<&str>,
+) -> Outcome {
+    let _ = install_date;
     #[derive(serde::Serialize)]
     struct Payload<'a> {
         project: &'a str,
@@ -657,6 +688,11 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 #[path = "heartbeat_tests.rs"]
 mod tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "heartbeat_date_tests.rs"]
+mod date_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

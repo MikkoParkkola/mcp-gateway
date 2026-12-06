@@ -7,11 +7,15 @@
 //! part a directory is in). `MCP_GATEWAY_TEST_PART=K` builds part K only and sets `tp_partial`, under which the
 //! crate root allows the dead code a partial build leaves. `0` builds no part: the code every part shares, which is
 //! how that floor is measured. Unset, every part compiles, so local `cargo test`, `cargo build` and the release build
-//! are unchanged. The script also lists the web UI's asset files for the shell ([`ui_assets`]); nothing else
+//! are unchanged. The script also lists the web UI's asset files for the shell ([`ui_assets`]) and, through its
+//! own module ([`official_build`]), marks an official release build for the daily heartbeat; nothing else
 //! happens here.
 
 use std::fmt::Write as _;
 use std::path::Path;
+
+#[path = "official-build.rs"]
+mod official_build;
 
 /// The extensions the web UI serves; any other file in its folder (index.html, licence texts) is not an asset.
 const SERVED: &[&str] = &["css", "js", "json", "woff2", "svg", "png"];
@@ -42,6 +46,8 @@ fn main() {
         Err(err) => panic!("MCP_GATEWAY_TEST_PART must be 0..={N}: {err}"),
     }
     ui_assets();
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    official_build::emit(Path::new(&manifest));
 }
 
 /// Writes `OUT_DIR/ui_assets.bin` and `OUT_DIR/ui_assets.idx`: every served file under `src/gateway/ui/shell`,
