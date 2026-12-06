@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Heartbeat source scans (test plan D10-D12, DOC1): where `start` is
 //! called and with what, that every gateway test helper and every launch of
-//! the gateway image in our scripts and workflows opts out, and that the
-//! privacy page states the facts the code fixes.
+//! the gateway image in our scripts and workflows opts out, that the
+//! privacy page states the facts the code fixes, and that the official-build
+//! marker is wired where release builds are made (W1-W6).
 //!
 //! They sit among the boundary pins, not in `src/heartbeat.rs`'s test
 //! modules, for one reason: D12 reads repository files the published crate
@@ -540,7 +541,8 @@ fn every_image_launch_sets_dnt() {
 }
 
 /// DOC1. docs/PRIVACY.md states the facts the code fixes, written out here as
-/// literals: the five field names, the receiver URL, the stored place and
+/// literals: the field names (`install_date` among them), which builds send,
+/// the receiver URL, the stored place and
 /// time, the three-month retention, the 3.5 line's Windows exception, every
 /// opt-out and proxy name; and the old "sends nothing" promise is gone.
 #[test]
@@ -564,8 +566,17 @@ fn privacy_text_states_the_facts() {
         "HTTP_PROXY",
         "ALL_PROXY",
         "security.posture: hardened",
+        "`install_date`",
+        "at most six fields",
+        "official release build",
+        "`cargo install mcp-gateway`",
+        "A build from a git checkout, `cargo build --release` included, sends nothing",
+        "a build from any packaged .crate counts",
     ] {
         assert!(text.contains(fact), "PRIVACY.md does not state {fact:?}");
+    }
+    for gone in ["The JSON has five fields", "or `cargo build --release`;"] {
+        assert!(!text.contains(gone), "PRIVACY.md still says {gone:?}");
     }
     // The Windows exception sits in the paragraph that promises 3.5.3, so
     // that promise is never read without it.
@@ -581,4 +592,162 @@ fn privacy_text_states_the_facts() {
         !text.contains("sends nothing to its author"),
         "PRIVACY.md still promises that nothing is sent"
     );
+}
+
+/// The official-release variable, written out.
+const OFFICIAL_VAR: &str = "MCP_GATEWAY_OFFICIAL_RELEASE";
+/// The tag-only value both docker-build steps pass, written out.
+const TAG_ONLY: &str =
+    "${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}";
+
+/// The lines of the YAML block whose head line is `key` at `indent` spaces:
+/// the head and every following line indented deeper (blank lines kept).
+fn yaml_block<'a>(text: &'a str, indent: usize, key: &str) -> Vec<&'a str> {
+    let head = format!("{}{key}", " ".repeat(indent));
+    let mut lines = text.lines().skip_while(|l| l.trim_end() != head);
+    let Some(first) = lines.next() else {
+        return Vec::new();
+    };
+    let mut out = vec![first];
+    out.extend(
+        lines.take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent),
+    );
+    out
+}
+
+/// W1. release.yml's `build` job sets the official marker for every step.
+#[test]
+fn the_release_build_job_sets_the_official_marker() {
+    let Some(text) = repo_file(PinnedFile::ReleaseWorkflow) else {
+        return;
+    };
+    let job = yaml_block(&text, 2, "build:");
+    assert!(!job.is_empty(), "release.yml has no build job");
+    let job_text = job.join("\n");
+    let env = yaml_block(&job_text, 4, "env:");
+    let want = format!("{OFFICIAL_VAR}: \"1\"");
+    assert!(
+        env.iter().any(|l| l.trim() == want),
+        "the build job's own env lacks {want}: {env:?}"
+    );
+}
+
+/// W2. ci.yml's docker-build passes the marker only on a tag push, to both
+/// image builds.
+#[test]
+fn docker_build_marks_only_tag_pushes() {
+    let Some(text) = repo_file(PinnedFile::CiWorkflow) else {
+        return;
+    };
+    let job = yaml_block(&text, 2, "docker-build:").join("\n");
+    assert!(!job.is_empty(), "ci.yml has no docker-build job");
+    let args = yaml_block(&job, 10, "build-args: |");
+    let want = format!("{OFFICIAL_VAR}={TAG_ONLY}");
+    assert!(
+        args.iter().any(|l| l.trim() == want),
+        "build-args lacks {want}: {args:?}"
+    );
+    let full = yaml_block(
+        &job,
+        6,
+        "- name: Build and push the full variant by digest (no tag)",
+    )
+    .join("\n");
+    assert!(!full.is_empty(), "no full-variant step");
+    assert!(
+        full.contains(&format!("OFFICIAL: {TAG_ONLY}")),
+        "the full-variant step's env lacks OFFICIAL"
+    );
+    assert!(
+        full.contains(&format!("--build-arg \"{OFFICIAL_VAR}=${{OFFICIAL}}\"")),
+        "the full-variant build passes no marker"
+    );
+}
+
+/// W3. No workflow but those two names the marker.
+#[test]
+fn only_the_two_release_workflows_name_the_marker() {
+    let packaged = is_packaged_crate();
+    if packaged {
+        crate::test_wait::skip_unshipped(packaged, "the workflows");
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut naming: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the workflows")
+        .flatten()
+        .filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|text| text.contains(OFFICIAL_VAR)))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    naming.sort();
+    assert_eq!(naming, ["ci.yml", "release.yml"]);
+}
+
+/// W4. The image's final build reads the marker from the ARG declared right
+/// before it, and the module is copied beside the build script.
+#[test]
+fn the_image_build_passes_the_marker() {
+    let Some(text) = repo_file(PinnedFile::Dockerfile) else {
+        return;
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines.contains(&"COPY scripts/dev/official-build.rs ./scripts/dev/official-build.rs"),
+        "the module is not copied"
+    );
+    let arg = format!("ARG {OFFICIAL_VAR}");
+    let at = lines
+        .iter()
+        .position(|l| *l == arg)
+        .expect("the Dockerfile declares the marker ARG");
+    assert_eq!(
+        lines.get(at + 1).copied(),
+        Some(
+            format!(
+                "RUN touch src/main.rs && {OFFICIAL_VAR}=\"${{{OFFICIAL_VAR}}}\" cargo build --release"
+            )
+            .as_str()
+        )
+    );
+    assert!(
+        !lines[at + 2..]
+            .iter()
+            .any(|l| l.starts_with("RUN") && l.contains("cargo build")),
+        "a later build runs without the marker"
+    );
+}
+
+/// W5. The crate ships the module, and the build script declares and calls it.
+#[test]
+fn the_crate_ships_and_calls_the_official_module() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml");
+    assert!(
+        manifest.contains("    \"scripts/dev/official-build.rs\",\n"),
+        "Cargo.toml include does not list the module"
+    );
+    let script =
+        std::fs::read_to_string(root.join("scripts/dev/test-parts-build.rs")).expect("script");
+    assert!(
+        script.contains("#[path = \"official-build.rs\"]\nmod official_build;"),
+        "the build script does not declare the module"
+    );
+    let code = crate::test_source_text::production_text(&script);
+    let main = &code[code.find("fn main()").expect("main")..];
+    assert!(
+        main.contains("official_build::emit("),
+        "main does not call emit"
+    );
+}
+
+/// W6. `Build::current` reads the official cfg through `gate`.
+#[test]
+fn build_current_reads_the_official_cfg() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src/heartbeat.rs")).expect("heartbeat.rs");
+    let code = crate::test_source_text::production_text(&text);
+    let at = code.find("const fn current()").expect("Build::current");
+    let body = &code[at..at + code[at..].find("\n    }\n").expect("its end")];
+    assert!(body.contains("Self::gate("), "{body}");
+    assert!(body.contains("cfg!(mcp_gateway_official)"), "{body}");
 }

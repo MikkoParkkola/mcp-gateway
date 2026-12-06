@@ -999,6 +999,12 @@ ALLOWED: dict[tuple[str, str], tuple[str, frozenset[str]]] = {
             "MCP_GATEWAY_PROTOCOL_REVISION_WINDOW",
         }),
     ),
+    ("Dockerfile", "MCP_GATEWAY_OFFICIAL_RELEASE"): (
+        "the release workflow passes the official-build marker into the image build as a build argument; the ARG and the RUN that exports it are build code, not user-facing docs, and the image cannot be marked official without naming it",
+        frozenset({
+            "MCP_GATEWAY_OFFICIAL_RELEASE",
+        }),
+    ),
 }
 
 
