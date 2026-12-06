@@ -193,6 +193,10 @@ jobs:
         env:
           COMBOS: ${{ matrix.combos }}
         run: |
+          # The runner's default shell is `bash -e`: errexit goes off, or the
+          # first failing combination would end the step before its status is
+          # recorded and the later ones are linted.
+          set +e
           set -uo pipefail
           failed=()
           while IFS= read -r combo; do
@@ -200,7 +204,7 @@ jobs:
             echo "::group::clippy $combo"
             start=$SECONDS
             # Word splitting of $combo is intended: it holds cargo flags. Its
-            # own line (no -e here), so the workflow script scan can read it.
+            # own line, so the workflow script scan can read it.
             # shellcheck disable=SC2086
             scripts/ci/lib-parts.sh clippy $combo -- -D warnings
             rc=$?
