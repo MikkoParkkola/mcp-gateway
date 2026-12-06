@@ -10,8 +10,10 @@
 #   CVE-2024-12345  # accepted: <reason>; review 2026-07-01
 #
 # node-tar is bundled inside npm in the full image. No npm release bundles
-# tar 8 or newer yet, and tar 8.0.0 and 8.1.1 break npm. The image therefore
-# pins tar 7.5.21 and smoke-checks npm. These entries expire on 2027-01-02, the
+# tar 8 or newer yet, and tar 8.0.0 and 8.1.1 break npm. Tar 7.5.22 to 7.5.24
+# still carry these CVEs (and more findings than 7.5.21), so the image keeps
+# tar 7.5.21. The build checks npm before the tar override and verifies the
+# installed tar version afterwards. These entries expire on 2027-01-02, the
 # same date as the 4.0 line's entries (PR #5605), so both lines are re-checked
 # together.
 CVE-2026-140230 exp:2027-01-02
