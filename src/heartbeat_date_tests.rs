@@ -197,11 +197,14 @@ fn a_readable_by_others_date_file_is_left_alone() {
     assert_control();
 }
 
+/// One bad-contents case: its name and the bytes it plants for an id.
+type ContentCase = (&'static str, fn(&str) -> Vec<u8>);
+
 /// D8. Contents that are not exactly `<id> <date>` with a real calendar day:
 /// no date, never rewritten.
 #[test]
 fn bad_date_file_contents_are_left_alone() {
-    let cases: [(&str, fn(&str) -> Vec<u8>); 8] = [
+    let cases: [ContentCase; 8] = [
         ("wrong id length", |id| {
             format!("{} 2026-01-02", &id[..31]).into_bytes()
         }),
