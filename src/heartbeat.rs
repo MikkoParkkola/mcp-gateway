@@ -426,10 +426,7 @@ fn install_date(dir: &Path, id: &str, today: chrono::NaiveDate) -> Option<String
 /// The filesystem half of a check: the dir, the id, its install date, the
 /// day's claim. Runs on its own thread; any failure but the date's stops the
 /// check before the send.
-fn prepare(
-    data_dir: &Path,
-    date: chrono::NaiveDate,
-) -> Result<(String, Option<String>), Outcome> {
+fn prepare(data_dir: &Path, date: chrono::NaiveDate) -> Result<(String, Option<String>), Outcome> {
     let dir = state_dir(data_dir).map_err(|_| Outcome::NoId)?;
     let id = match read_install_id(&dir) {
         Ok(Some(id)) => id,

@@ -13,7 +13,10 @@ use super::fixtures::*;
 use super::*;
 
 #[cfg(test)]
-#[allow(dead_code, reason = "the rows use the rule, not the build script's printer")]
+#[allow(
+    dead_code,
+    reason = "the rows use the rule, not the build script's printer"
+)]
 #[path = "../scripts/dev/official-build.rs"]
 mod official_build;
 
@@ -153,7 +156,12 @@ fn a_symlinked_date_file_is_left_alone() {
     );
     assert_eq!(std::fs::read_link(&path).expect("link"), target);
     assert_eq!(std::fs::read_to_string(&target).expect("read"), planted);
-    assert!(dir.path().join("heartbeat").join("day-2026-12-06").is_file());
+    assert!(
+        dir.path()
+            .join("heartbeat")
+            .join("day-2026-12-06")
+            .is_file()
+    );
     assert_control();
 }
 
@@ -202,7 +210,9 @@ fn bad_date_file_contents_are_left_alone() {
         ("trailing newline", |id| {
             format!("{id} 2026-01-02\n").into_bytes()
         }),
-        ("leading space", |id| format!(" {id} 2026-01-02").into_bytes()),
+        ("leading space", |id| {
+            format!(" {id} 2026-01-02").into_bytes()
+        }),
         ("month 13", |id| format!("{id} 2026-13-01").into_bytes()),
         ("February 30", |id| format!("{id} 2026-02-30").into_bytes()),
         ("not UTF-8", |id| {
@@ -258,7 +268,10 @@ fn an_unreadable_date_file_is_left_alone() {
 fn racing_checks_share_one_id_and_date() {
     let dir = tempfile::tempdir().expect("dir");
     let barrier = std::sync::Barrier::new(2);
-    let days = [dec6(), NaiveDate::from_ymd_opt(2026, 12, 7).expect("a date")];
+    let days = [
+        dec6(),
+        NaiveDate::from_ymd_opt(2026, 12, 7).expect("a date"),
+    ];
     let got: Vec<_> = std::thread::scope(|s| {
         let joins: Vec<_> = days
             .iter()
@@ -452,7 +465,10 @@ fn other_markers_are_not_official() {
             "{marker:?}"
         );
     }
-    assert!(official_build::is_official(Some("1"), dir.path()), "control");
+    assert!(
+        official_build::is_official(Some("1"), dir.path()),
+        "control"
+    );
 }
 
 /// A manifest dir holding `.cargo_vcs_info.json`, as an unpacked crate does.
@@ -492,7 +508,10 @@ fn a_vcs_info_directory_is_not_official() {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::create_dir(dir.path().join(".cargo_vcs_info.json")).expect("dir");
     assert!(!official_build::is_official(None, dir.path()));
-    assert!(official_build::is_official(None, packaged().path()), "control");
+    assert!(
+        official_build::is_official(None, packaged().path()),
+        "control"
+    );
 }
 
 /// O7. The marker wins over a `.git`.
@@ -520,7 +539,9 @@ fn the_cfg_matches_the_rule() {
 #[test]
 fn an_unanswered_git_probe_is_not_official() {
     use std::io::{Error, ErrorKind};
-    assert!(!official_build::git_absent(&Err(Error::from(ErrorKind::PermissionDenied))));
+    assert!(!official_build::git_absent(&Err(Error::from(
+        ErrorKind::PermissionDenied
+    ))));
     assert!(
         official_build::git_absent(&Err(Error::from(ErrorKind::NotFound))),
         "control"

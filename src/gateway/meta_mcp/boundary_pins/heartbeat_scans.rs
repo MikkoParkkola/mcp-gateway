@@ -676,9 +676,7 @@ fn only_the_two_release_workflows_name_the_marker() {
     let mut naming: Vec<String> = std::fs::read_dir(&dir)
         .expect("the workflows")
         .flatten()
-        .filter(|e| {
-            std::fs::read_to_string(e.path()).is_ok_and(|text| text.contains(OFFICIAL_VAR))
-        })
+        .filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|text| text.contains(OFFICIAL_VAR)))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     naming.sort();
