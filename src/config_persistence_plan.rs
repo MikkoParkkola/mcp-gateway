@@ -94,6 +94,11 @@ where
             .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
     };
     let secrets = edit(&mut config)?;
+    // The backend names before the edit, for the view's added and removed lists.
+    let before_names: std::collections::BTreeSet<String> = match current {
+        Some((before, _)) => before.backends.keys().cloned().collect(),
+        None => std::collections::BTreeSet::new(),
+    };
     // An adoption's size skips are known only to the store, at apply, and its final render decides for itself
     // (seat review r1): a layout refusal here may come from a server apply leaves out, so it waits for that render.
     let adopting = !secrets.outcomes().is_empty() && !secrets.fields().is_empty();
@@ -106,13 +111,39 @@ where
     if let Some((text, _)) = &rendered {
         parses(path, text)?;
     }
+    let after_names: std::collections::BTreeSet<String> = config.backends.keys().cloned().collect();
+    let adopting: Vec<String> = secrets
+        .outcomes()
+        .iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Adopted { name } => Some(name.clone()),
+            Outcome::Skipped { .. } => None,
+        })
+        .collect();
     let view = PlanView {
         creates: current.is_none(),
         changes: rendered.is_some() || deferred || !secrets.fields().is_empty(),
         dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
         stored_fields: secrets.fields().to_vec(),
         decided_at_apply: deferred,
-        ..PlanView::default()
+        added: after_names
+            .iter()
+            .filter(|name| !before_names.contains(*name) && !adopting.contains(*name))
+            .cloned()
+            .collect(),
+        removed: before_names
+            .iter()
+            .filter(|name| !after_names.contains(*name))
+            .cloned()
+            .collect(),
+        adopting,
+        skipped: secrets
+            .outcomes()
+            .iter()
+            .filter(|outcome| matches!(outcome, Outcome::Skipped { .. }))
+            .cloned()
+            .collect(),
+        also_creates: Vec::new(),
     };
     Ok((config, secrets, view))
 }
@@ -186,6 +217,23 @@ impl ConfigPlan {
     #[must_use]
     pub fn view(&self) -> &PlanView {
         &self.view
+    }
+
+    /// The edited config, literals still in place: for a dry run that works out what follows the write (the
+    /// wizard's client export). Never printed.
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// The target check `apply` makes before it writes, made without writing: a dry run reports the refusal the
+    /// real run would meet even when nothing would change.
+    ///
+    /// # Errors
+    ///
+    /// The refusal `apply` would give, ready to print.
+    pub fn check_target(&self) -> Result<(), String> {
+        self.locked.may_write(&self.path)
     }
 
     /// Write exactly this plan, under the lock it holds: open the secret store when the plan moves a value to it,
