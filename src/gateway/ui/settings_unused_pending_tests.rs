@@ -30,9 +30,9 @@ fn plant_mark(dir: &Path, name: &str) {
 
 /// `name`'s in-flight lock file, in an owner-only directory as a delete makes it.
 fn lock_of(dir: &Path, name: &str) -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt as _;
     let suffix = name.rsplit('.').next().expect("suffix");
     let parent = dir.join("secrets-inflight");
-    use std::os::unix::fs::DirBuilderExt as _;
     let made = std::fs::DirBuilder::new().mode(0o700).create(&parent);
     assert!(made.is_ok() || parent.is_dir(), "fixture: lock dir {made:?}");
     parent.join(format!("{suffix}.lock"))

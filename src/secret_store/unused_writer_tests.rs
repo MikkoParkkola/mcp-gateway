@@ -12,6 +12,7 @@ use super::{block_lock, index_text, lock_of, mark_of, marked_rig, pending};
 use crate::secret_store::index::sync_seam;
 use crate::secret_store::{SecretStore, StoreError, Vault, fresh_name};
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 /// A config that names `name` by reference.
@@ -133,7 +134,10 @@ fn w7_the_naming_rule_is_the_unused_checks() {
     let (rig, _) = marked_rig();
     let hold = hold_vault(lock_of(rig.dir.path(), &rig.name));
     let suffix = rig.name.rsplit('.').next().expect("suffix").to_owned();
-    let escaped: String = suffix.bytes().map(|b| format!("\\x{b:02x}")).collect();
+    let escaped = suffix.bytes().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "\\x{b:02x}");
+        out
+    });
     for (form, candidate) in [
         ("raw", format!("k: {suffix}\n")),
         ("upper", format!("k: {}\n", suffix.to_ascii_uppercase())),

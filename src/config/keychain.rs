@@ -97,6 +97,8 @@ pub(crate) mod park {
         static GATE: RefCell<Option<Receiver<()>>> = const { RefCell::new(None) };
     }
     /// Parks the next keychain call made on this thread until `gate`'s sender is dropped.
+    // Only the macOS and Windows delete_holding rows park a call.
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn set(gate: Receiver<()>) {
         GATE.with(|slot| *slot.borrow_mut() = Some(gate));
     }
