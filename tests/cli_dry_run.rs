@@ -65,7 +65,7 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if path.is_dir() {
                 dirs.push(path);
-            } else if !(name.starts_with('.') && name.ends_with(".lock")) {
+            } else if !(name.starts_with('.') && path.extension().is_some_and(|e| e == "lock")) {
                 found.insert(path.clone(), std::fs::read(&path).expect("bytes"));
             }
         }
