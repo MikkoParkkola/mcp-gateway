@@ -1,0 +1,3 @@
+# file	function	kind	count	class	reason
+src/secret_store/files_other.rs	create_private	helper:create_new_private	1	helper	calls the crate's create_new_private
+src/held_dir.rs	create_private	oflags-create	1	helper	creates an owner-only (0600) entry, O_EXCL and O_NOFOLLOW, through a held directory handle
