@@ -213,7 +213,7 @@ Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 1
 | `CARGO` in the helper | KEEP | The clock self-test's documented Spark route (`CARGO=spark-cargo`) |
 | `LINT_EXPECTED`, `LINT_SCRIPTS` | KEEP | A job or script that starts or stops linting the target is named on purpose |
 | Per-phase peak line | AUTOMATE | On when GNU time exists, log-only; no flag |
-| `LIB_PARTS_GNU_TIME` | CUT (hidden) | A test seam for the rows; no caller sets it |
+| GNU time lookup | AUTOMATE | The first `time` on PATH that answers `-V`; the rows stub PATH, so no seam variable exists |
 | `lib-parts.sh count` | KEEP | The clock self-test counts its builds with the helper's own N check |
 
 ## Follow-ups
