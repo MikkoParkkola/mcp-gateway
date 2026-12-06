@@ -54,7 +54,7 @@ async fn force_still_rewrites_a_file_it_cannot_edit_in_place() {
     assert!(config.backends.contains_key("alpha") && config.backends.contains_key("gamma"));
 }
 
-/// K3: an existing file that does not parse is never rewritten: `edit_config`
+/// K3: an existing file that does not parse is never rewritten: `plan_config`
 /// fails before any write, with or without `--force`.
 #[tokio::test]
 async fn an_unparseable_file_is_left_alone() {
