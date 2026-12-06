@@ -24,7 +24,13 @@ const QUIET: &[u8] = b"auth:\n  enabled: false\n";
 
 /// The check as the writer runs it, over `rig`'s vault and store.
 fn check(vault: &Vault, store: &dyn SecretStore, candidate: &[u8]) -> Result<(), NamesPending> {
-    pending_named(|| Ok(vault.clone()), &[store], candidate, soon())
+    pending_named(
+        vault.index().dir(),
+        || Ok(vault.clone()),
+        &[store],
+        candidate,
+        soon(),
+    )
 }
 
 #[test]
@@ -89,6 +95,7 @@ fn w5_an_unnamed_mark_takes_no_vault_lock() {
     let (rig, _) = marked_rig();
     let opened = Cell::new(false);
     let got = pending_named(
+        rig.dir.path(),
         || {
             opened.set(true);
             Ok(rig.vault.clone())
@@ -109,6 +116,7 @@ fn w6_a_vault_held_past_the_deadline_keeps_the_writer_refused() {
     let (rig, _) = marked_rig();
     let hold = hold_vault(rig.dir.path().join("vault.lock"));
     let got = pending_named(
+        rig.dir.path(),
         || Ok(rig.vault.clone()),
         &[&rig.store],
         &naming(&rig.name),

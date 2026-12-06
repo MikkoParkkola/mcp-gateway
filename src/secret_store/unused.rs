@@ -487,14 +487,17 @@ pub(crate) struct NamesPending {
 }
 
 /// Refuses `candidate`, a config about to be written, when it names an entry
-/// whose delete is still pending (red stage: accepts everything).
+/// whose delete is still pending (red stage: accepts everything). The marks
+/// are read from `config_dir`'s index without a lock; `open_vault` runs only
+/// when one is named.
 pub(crate) fn pending_named(
+    config_dir: &Path,
     open_vault: impl FnOnce() -> Result<Vault, StoreError>,
     stores: &[&dyn SecretStore],
     candidate: &[u8],
     deadline: Instant,
 ) -> Result<(), NamesPending> {
-    let _ = (open_vault, stores, candidate, deadline);
+    let _ = (config_dir, open_vault, stores, candidate, deadline);
     Ok(())
 }
 /// What [`listing`] found: unused entries, entries whose delete is still
