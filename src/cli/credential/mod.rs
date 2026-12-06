@@ -10,6 +10,7 @@
 )]
 
 mod files;
+mod login;
 
 use std::path::Path;
 
@@ -270,6 +271,18 @@ mod custody_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod select_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_tests;
+
+// Test-only: a login or a recovery calls this at each step it reaches; when
+// the hook answers true the call returns there, as if the process had died.
+#[cfg(test)]
+thread_local! {
+    static AT_STEP_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn(login::Step) -> bool>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(tp1)]
 #[cfg(all(test, windows))]

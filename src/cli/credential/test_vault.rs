@@ -35,6 +35,8 @@ pub(super) struct TestVault {
     probe: Result<(), StoreError>,
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
     log: Mutex<Vec<String>>,
+    fail_deletes: std::sync::atomic::AtomicBool,
+    creates_time_out: std::sync::atomic::AtomicBool,
 }
 
 impl TestVault {
@@ -45,7 +47,27 @@ impl TestVault {
             probe,
             entries: Mutex::new(BTreeMap::new()),
             log: Mutex::new(Vec::new()),
+            fail_deletes: std::sync::atomic::AtomicBool::new(false),
+            creates_time_out: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// From now on every create writes its entry and then answers
+    /// `TimedOut`, as a keychain call that finished after its bound would.
+    pub(super) fn fail_creates_timed_out(&self) {
+        self.creates_time_out
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on every delete fails and removes nothing.
+    pub(super) fn fail_deletes(&self) {
+        self.fail_deletes
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The names the vault holds now, in order.
+    pub(super) fn names(&self) -> Vec<String> {
+        self.entries.lock().unwrap().keys().cloned().collect()
     }
 
     /// A vault with a working probe and the macOS keychain's limit.
@@ -91,11 +113,17 @@ impl SecretStore for TestVault {
         }
         entries.insert(name.to_owned(), value.to_vec());
         self.log.lock().unwrap().push(format!("create {name}"));
+        if self.creates_time_out.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::TimedOut);
+        }
         Ok(format!("keychain:{name}"))
     }
 
     /// An absent entry is removed already, as the real keychains answer.
     fn delete(&self, name: &str) -> Result<(), StoreError> {
+        if self.fail_deletes.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Failed("the test vault refuses deletes".to_owned()));
+        }
         self.entries.lock().unwrap().remove(name);
         self.log.lock().unwrap().push(format!("delete {name}"));
         Ok(())

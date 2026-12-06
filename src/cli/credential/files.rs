@@ -23,6 +23,8 @@ use crate::fs_lock::DirPin;
 
 const KEYS: &str = "credentials";
 const PROFILES: &str = "profiles";
+const INTENTS: &str = "intents";
+const LOCKS: &str = "locks";
 
 /// Saves `value` as `entry`, durably.
 pub(super) fn write_entry(root: &Path, entry: &str, value: &[u8]) -> Result<(), CredentialError> {
@@ -58,15 +60,58 @@ pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialErr
 
 /// Replaces the profile `name` with `bytes`, durably.
 pub(super) fn write_profile(root: &Path, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
-    one_name(name)?;
-    let (dir, _pin) = writable_dir(root, PROFILES)?;
-    replace(&dir.join(format!("{name}.json")), bytes)
+    write_named(root, PROFILES, name, bytes)
 }
 
 /// The profile file `name`'s bytes; `None` when there is none.
 pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, PROFILES, name)
+}
+
+/// Replaces the login intent for profile `name` with `bytes`, durably.
+pub(super) fn write_intent(root: &Path, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
+    write_named(root, INTENTS, name, bytes)
+}
+
+/// The login intent for profile `name`; `None` when there is none.
+pub(super) fn read_intent(root: &Path, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, INTENTS, name)
+}
+
+/// Removes the login intent for profile `name`, durably; one already absent
+/// is done, and its folder is synced all the same, as a key's delete is.
+pub(super) fn clear_intent(root: &Path, name: &str) -> Result<(), CredentialError> {
     one_name(name)?;
-    let (dir, _pin) = match readable_dir(root, PROFILES) {
+    let (dir, _pin) = match readable_dir(root, INTENTS) {
+        Err(CredentialError::Missing) => return Ok(()),
+        judged => judged?,
+    };
+    let path = dir.join(format!("{name}.json"));
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed("remove the login intent", &e))
+        }
+        _ => sync_dir_of(&path).map_err(|e| failed("sync the intent directory", &e)),
+    }
+}
+
+/// The lock file for profile `name`, in an owner-only `locks` folder made
+/// when absent, with that folder's pin, held for as long as the lock is.
+pub(super) fn lock_path(root: &Path, name: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    one_name(name)?;
+    let (dir, pin) = writable_dir(root, LOCKS)?;
+    Ok((dir.join(format!("{name}.lock")), pin))
+}
+
+fn write_named(root: &Path, sub: &str, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = writable_dir(root, sub)?;
+    replace(&dir.join(format!("{name}.json")), bytes)
+}
+
+fn read_named(root: &Path, sub: &str, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = match readable_dir(root, sub) {
         Err(CredentialError::Missing) => return Ok(None),
         judged => judged?,
     };
