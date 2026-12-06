@@ -120,9 +120,23 @@ where
         refusal,
         unreaped: None,
     };
-    let _ = deadline;
-    // RED STUB: inline prepare, no deadline check.
-    launch(prepare().map_err(refused)?).await
+    let handle = tokio::runtime::Handle::current();
+    let prepared = tokio::task::spawn_blocking(move || {
+        // Binding the sockets needs the runtime for the whole prepare.
+        let _entered = handle.enter();
+        prepare()
+    })
+    .await
+    .map_err(|e| refused(Refusal::Step(format!("preparing the preview ({e})"))))?
+    .map_err(refused)?;
+    // Checked once the prepare is back, never raced against it: a prepare
+    // that finished late is refused, never launched.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(refused(Refusal::Step(
+            "the preview's deadline passed before the launch".into(),
+        )));
+    }
+    launch(prepared).await
 }
 
 /// Whether this host runs the sandbox: the real setup once with `/bin/true`.

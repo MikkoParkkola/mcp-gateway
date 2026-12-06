@@ -390,16 +390,48 @@ impl Availability {
         }
     }
 
-    /// RED STUB: probes on every call, unguarded.
+    /// Ok once any probe has succeeded; otherwise probe, one at a time. The
+    /// whole call, the wait for a running probe included, is bounded by
+    /// [`PROBE_DEADLINE`]. The probe runs in its own task, which holds the
+    /// lock until the probe has cleaned up, so a caller that gives up never
+    /// leaves a second probe running beside the first.
     async fn check_with<F, P>(&'static self, probe: P) -> Result<(), Refusal>
     where
         P: FnOnce(ProbeAnswer) -> F,
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let _ = (&self.available, &self.probing);
-        let (answer, answered) = tokio::sync::oneshot::channel();
-        probe(answer).await;
-        answered.await.unwrap_or_else(|_| Err(probe_unanswered()))
+        use std::sync::atomic::Ordering;
+        if self.available.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let call = async {
+            let guard = self.probing.lock().await;
+            // A probe that finished while this caller queued may have answered.
+            if self.available.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let (sent, sent_to) = tokio::sync::oneshot::channel();
+            let probing = probe(sent);
+            tokio::spawn(async move {
+                let reply = async {
+                    let got = tokio::time::timeout(PROBE_DEADLINE, sent_to).await;
+                    let got = got.ok().and_then(Result::ok);
+                    let got = got.unwrap_or_else(|| Err(probe_unanswered()));
+                    if got.is_ok() {
+                        self.available.store(true, Ordering::Release);
+                    }
+                    let _ = answer.send(got);
+                };
+                // The answer goes out at once; the lock stays until cleanup.
+                tokio::join!(probing, reply);
+                drop(guard);
+            });
+            answered.await.unwrap_or_else(|_| Err(probe_unanswered()))
+        };
+        tokio::time::timeout(PROBE_DEADLINE, call)
+            .await
+            .unwrap_or_else(|_| Err(probe_unanswered()))
     }
 }
 
