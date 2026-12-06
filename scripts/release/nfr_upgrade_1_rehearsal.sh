@@ -135,9 +135,9 @@ CONFIG_SHA_BEFORE="$(shasum -a 256 "$CONFIG_PATH" | awk '{print $1}')"
 
 # ── process control ─────────────────────────────────────────────────────────
 GW_PID=""
-start_gateway() { # binary label
-  local bin="$1" label="$2"
-  HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$CONFIG_PATH" \
+start_gateway() { # binary label [config]
+  local bin="$1" label="$2" config="${3:-$CONFIG_PATH}"
+  HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$config" \
     "$bin" serve \
     > "$LOG_DIR/$label.stdout.log" 2> "$LOG_DIR/$label.stderr.log" &
   GW_PID=$!
@@ -401,6 +401,9 @@ fi
 stop_gateway "phase3-400-modern-off"
 cp "$CONFIG_PATH.pre-modern-off" "$CONFIG_PATH"
 rm -f "$CONFIG_PATH.pre-modern-off"
+# The upgraded 4.0 config, for the refusal phases after the rollback.
+CONFIG_40="$RUN_DIR/gateway.40.yaml"
+cp "$CONFIG_PATH" "$CONFIG_40"
 
 echo "-- phase 4: rollback to 3.5.1 against the 4.0.0-stamped data dir --"
 # 3.x reads `key`, not key_sha256: a rollback restores the kept 3.x config.
@@ -446,11 +449,132 @@ else
   record "PHASE4.CONFIG_AND_CREDENTIALS_STILL_INTACT" "FAIL" "config or token changed: config before=$CONFIG_SHA_BEFORE_ROLLBACK after=$CONFIG_SHA_AFTER_ROLLBACK; token before=$TOKEN_SHA_BEFORE_ROLLBACK after=$TOKEN_SHA_AFTER_ROLLBACK"
 fi
 
+echo "-- phase 5: a config owned by another account, saved by 4.0 --"
+# Helpers for the refusal phases (5-7).
+owner_of() { python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_uid)' "$1"; }
+sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+# A root-built fixture: sudo without a password, never a prompt, and the
+# gateway itself unprivileged (root would keep any owner and never refuse).
+can_sudo() { [[ "$(id -u)" -ne 0 ]] && sudo -n true 2>/dev/null; }
+# The sentence UPGRADING documents for a refusal, found in upgrading.d by its
+# opening words, matched against what the binary printed; each <...> part of
+# the documented text matches any text.
+says_documented() { # opening log_file
+  python3 - "$REPO_ROOT/upgrading.d" "$1" "$2" <<'PY'
+import pathlib, re, sys
+folder, opening, log = sys.argv[1], sys.argv[2], sys.argv[3]
+spans = [s for f in sorted(pathlib.Path(folder).glob("*.md"))
+         for s in re.findall(r"`([^`]+)`", f.read_text()) if s.startswith(opening)]
+if len(spans) != 1:
+    sys.exit(f"expected one documented sentence opening {opening!r}, found {len(spans)}")
+pattern = ".+?".join(re.escape(part) for part in re.split(r"<[^>]+>", spans[0]))
+text = " ".join(open(log, errors="replace").read().split())
+sys.exit(0 if re.search(pattern, text) else 1)
+PY
+}
+# A save through the CLI: remove the mounted backend from `config`.
+save_config() { # config label
+  HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$1" "$BIN_400" remove "$BACKEND_NAME" --yes \
+    > "$LOG_DIR/$2.stdout.log" 2> "$LOG_DIR/$2.stderr.log"
+}
+
+# A root-owned config the gateway reads through its group (a container's bind
+# mount, a Kubernetes fsGroup projection) loads on 4.0. A save must refuse
+# foreign-owner and leave the bytes and the owner alone, never succeed by
+# handing the file to the gateway's account.
+if can_sudo; then
+  OWNED="$RUN_DIR/owned/gateway.yaml"
+  mkdir -p "$(dirname "$OWNED")"
+  cp "$CONFIG_40" "$OWNED"
+  sudo -n chown "0:$(id -g)" "$OWNED"
+  sudo -n chmod 0640 "$OWNED"
+  OWNED_SHA="$(sha_of "$OWNED")"
+  save_config "$OWNED" "phase5-foreign-owner-save"
+  SAVE_EXIT=$?
+  if [[ "$(owner_of "$OWNED")" != "0" ]]; then
+    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "the save handed the file to uid $(owner_of "$OWNED") (exit $SAVE_EXIT)"
+  elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$OWNED")" == "$OWNED_SHA" ]] \
+    && says_documented "foreign-owner:" "$LOG_DIR/phase5-foreign-owner-save.stderr.log"; then
+    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "PASS" "a save to a root-owned 0640 config refused with the documented foreign-owner sentence; bytes and owner unchanged"
+  else
+    record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "exit=$SAVE_EXIT; expected the documented foreign-owner refusal and unchanged bytes; see $LOG_DIR/phase5-foreign-owner-save.stderr.log"
+  fi
+  sudo -n rm -rf "$(dirname "$OWNED")"
+else
+  record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "SKIPPED" "a root-owned fixture needs passwordless sudo and an unprivileged run"
+fi
+
+echo "-- phase 6: an ACL or a security label a save cannot keep --"
+record "PHASE6.MACOS_ACL_NOT_KEPT" "PENDING" "acl-not-kept (macOS) lands with the macOS ACL work in 4.0.1; this phase is written then"
+# A host with no SELinux or SMACK stores security.selinux as a plain
+# attribute only root may set, so the unprivileged save cannot copy it.
+if [[ "$(uname -s)" != "Linux" ]]; then
+  record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "Linux only"
+elif ! can_sudo; then
+  record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "setting a security label needs passwordless sudo and an unprivileged run"
+else
+  LABELLED="$RUN_DIR/labelled/gateway.yaml"
+  mkdir -p "$(dirname "$LABELLED")"
+  cp "$CONFIG_40" "$LABELLED"
+  if sudo -n python3 -c 'import os,sys; os.setxattr(sys.argv[1], "security.selinux", b"system_u:object_r:etc_t:s0")' "$LABELLED" \
+    2> "$LOG_DIR/phase6-set-label.stderr.log"; then
+    LABELLED_SHA="$(sha_of "$LABELLED")"
+    save_config "$LABELLED" "phase6-label-save"
+    SAVE_EXIT=$?
+    if [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$LABELLED")" == "$LABELLED_SHA" ]] \
+      && says_documented "label-not-kept:" "$LOG_DIR/phase6-label-save.stderr.log"; then
+      record "PHASE6.LINUX_LABEL_NOT_KEPT" "PASS" "a save to a config carrying security.selinux refused with the documented label-not-kept sentence; bytes unchanged"
+    else
+      record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "exit=$SAVE_EXIT; expected the documented label-not-kept refusal and unchanged bytes; see $LOG_DIR/phase6-label-save.stderr.log"
+    fi
+  else
+    record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "this filesystem would not store security.selinux; see $LOG_DIR/phase6-set-label.stderr.log"
+  fi
+  rm -rf "$(dirname "$LABELLED")"
+fi
+
+echo "-- phase 7: a config in a folder the gateway cannot write --"
+if [[ "$(id -u)" -eq 0 ]]; then
+  record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "SKIPPED" "root writes any folder; run unprivileged"
+  record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "SKIPPED" "root writes any folder; run unprivileged"
+else
+  RO_DIR="$RUN_DIR/read-only"
+  RO_CONFIG="$RO_DIR/gateway.yaml"
+  mkdir -p "$RO_DIR"
+  cp "$CONFIG_40" "$RO_CONFIG"
+  chmod 555 "$RO_DIR"
+  if start_gateway "$BIN_400" "phase7-read-only" "$RO_CONFIG"; then
+    RO_ENTRIES="$(ls -A "$RO_DIR" | wc -l | tr -d ' ')"
+    stop_gateway "phase7-read-only"
+    if [[ "$RO_ENTRIES" == "1" ]]; then
+      record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "PASS" "4.0 started on a config in a read-only folder and created nothing beside it"
+    else
+      record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "FAIL" "started, but the folder holds $RO_ENTRIES entries, not just the config"
+    fi
+  else
+    record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "FAIL" "4.0 did not start on a config in a read-only folder; see $LOG_DIR/phase7-read-only.stderr.log"
+  fi
+  chmod 755 "$RO_DIR"
+  printf 'left by a writer that died\n' > "$RO_DIR/gateway.yaml.abandoned"
+  chmod 555 "$RO_DIR"
+  if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG"; then
+    stop_gateway "phase7-read-only-artifact"
+    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 started with a config-write file in a read-only folder"
+  elif says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
+    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 refused to start with the documented sentence"
+  else
+    record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 did not start, but without the documented sentence; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
+  fi
+  chmod 755 "$RO_DIR"
+fi
+
 echo "== done. Results: $RESULTS_JSON =="
 echo "Logs: $LOG_DIR"
+# PENDING (the refusal has not landed) and SKIPPED (this host cannot build the
+# fixture) are listed, not failed; CI pins which status each check must have.
 FAILED=0
 for r in "${RESULTS[@]}"; do
-  [[ "$r" == *'"status":"PASS"'* ]] || FAILED=$((FAILED + 1))
+  [[ "$r" == *'"status":"FAIL"'* ]] && FAILED=$((FAILED + 1))
 done
 echo "${#RESULTS[@]} checks, $FAILED failed"
 if (( FAILED > 0 )); then
