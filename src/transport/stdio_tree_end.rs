@@ -29,35 +29,6 @@ pub(super) struct Member {
     pub(super) start_time: u64,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl Member {
-    /// A member the sweep knows, by identity; `None` for a pid no `Pid` can hold.
-    pub(super) fn of(who: super::sweep::Identity) -> Option<Self> {
-        let pid = Pid::from_raw(i32::try_from(who.pid).ok()?)?;
-        Some(Self {
-            pid,
-            start_time: who.start,
-        })
-    }
-}
-
-/// The sweep's run, then every member it knows copied into `end`, those only its freeze loop found included:
-/// the last verified view, which K reaches through the identity gate.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn run_sweep_into(
-    sweep: &mut super::sweep::Sweep,
-    table: &mut dyn super::sweep::ProcessTable,
-    budget: &super::sweep::PidfdBudget,
-    end: Option<&Mutex<TreeEnd>>,
-) -> super::sweep::SweepReport {
-    let report = sweep.run(table, budget);
-    if let Some(end) = end {
-        let members = sweep.members().filter_map(Member::of).collect();
-        end.lock().unwrap_or_else(std::sync::PoisonError::into_inner).members = members;
-    }
-    report
-}
-
 /// One handed tree's ending: the leader pid, its state, the members of the newest snapshot or collect, the real
 /// SIGTERM time, and whether its kill came less than `MIN_PHASE` after that SIGTERM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -790,6 +761,12 @@ pub(crate) mod seam {
         }
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "stdio_tree_end_sweep.rs"]
+mod sweep_link;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) use sweep_link::run_sweep_into;
 
 #[cfg(tp5)]
 #[cfg(test)]
