@@ -112,10 +112,12 @@ helper's `clippy` mode**, not at part 0. It calls the scratch tree's own `script
 
 Its JSON checker changes with it. Today `finished` keeps only the last `build-finished` line (:63-64), so an
 early part's failed build would be hidden by a later success. It must count exactly N+2 `build-finished`
-records (N read from the scratch tree's build script, one per helper phase), every one with `success: true`.
-New proof rows: "two builds, the first failed" fails; "one build fewer than N+2" fails; "N+2 builds, all
-succeeded" passes. Plant hits are pooled across phases. That is fine, because every plant is outside the parts
-and compiled in every phase. The per-phase count is what proves no phase went missing.
+records (N from the scratch tree's helper, `lib-parts.sh count`, one per helper phase), every one with
+`success: true`. New proof rows: "two builds, the first failed" fails; "one build fewer than N+2" fails; "N+2 builds,
+all succeeded" passes. Plant hits are pooled across phases. That is fine, because every plant is outside the parts
+and compiled in every phase. The count shows that N+2 builds finished with success. It does not prove which phase
+each build was, so a phase run twice in place of a missing one would pass it; the helper rows (C1, C3) prove the
+phase sequence.
 
 The helper now sets the variable in this route too, so the census's one-setter rule holds. No `clippy-shared`
 mode is needed.
@@ -186,7 +188,8 @@ each phase under `/usr/bin/time -v` and prints `lib-parts: clippy phase <K> max_
 never gates and never changes a phase's status. If GNU time is missing (macOS, Windows), or no report file can be made,
 the phase runs as before. The clock self-test forwards these lines from its scratch tree.
 
-The figure is the largest single process's maximum resident set: clippy-driver on the lib test target. That is the
+The figure is the maximum resident set of the largest process in the phase. GNU time does not name that process;
+in a lint phase it is expected to be a clippy-driver. That is the
 same quantity as the baseline's PEAK_PROCESS_KB (2026-11-28, d0015399eb, Linux `--all-targets --all-features`:
 14,580,072 kB = 14,238 MiB). The runner-wide figure (the baseline's cgroup tree peak, 14.04 GiB) is **not**
 re-measured; it stays a residual. The Linux per-phase numbers from this PR's own CI run are recorded in the PR body.
@@ -213,7 +216,9 @@ Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 1
 ## Follow-ups
 
 - Share the clippy command recognition between this census and `scripts/dev/test_prepush_ci_checks.py`
-  (`_clippy_words`). Declined here: they are two modules with their own shell splitters.
+  (`_clippy_words`, `_helper_clippy_words`). Declined here: they are two modules with their own shell splitters.
+  Known disagreement: a helper run through bash with an env assignment (`CARGO=cargo bash ./scripts/ci/lib-parts.sh
+  clippy ...`) counts as a helper run for the census, but the pre-push helper detection does not recognise it.
 - A real-cargo fixture on the pinned toolchain (a test-only lint canary in each part, an integration target
   with unmet required features). Not here: the PR's own CI runs the real phases on every shard. The clock
   self-test is no per-part proof: it is one shared canary (plants outside every part) plus a count of successful
