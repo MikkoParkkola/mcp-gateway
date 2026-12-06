@@ -186,7 +186,7 @@ const NOTED: &str = "# kept by hand\nbackends:\n  # why old exists\n  old:\n    
 
 #[cfg(feature = "webui")]
 #[test]
-fn a_single_backend_add_and_remove_through_the_ui_writer_keep_comments() {
+fn plan_config_in_refuse_mode_keeps_comments_on_a_single_backend_add_and_remove() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("gateway.yaml");
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, NOTED).expect("write");
@@ -214,7 +214,7 @@ fn a_single_backend_add_and_remove_through_the_ui_writer_keep_comments() {
 
 #[cfg(feature = "webui")]
 #[test]
-fn a_change_outside_backends_is_refused_as_the_ui_does() {
+fn plan_config_in_refuse_mode_refuses_a_change_outside_backends() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("gateway.yaml");
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, NOTED).expect("write");
