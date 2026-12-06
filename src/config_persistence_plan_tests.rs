@@ -32,7 +32,11 @@ fn names_in(home: &Path) -> Vec<String> {
                 .to_string_lossy()
                 .into_owned()
         })
-        .filter(|name| !name.ends_with(".lock"))
+        .filter(|name| {
+            !Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
+        })
         .collect();
     found.sort();
     found
@@ -224,11 +228,11 @@ fn d5_a_missing_folder_refusal_names_paths_and_os_error() {
     let lock = nowhere.with_file_name(".gateway.yaml.lock");
     let error = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .write(true)
         .read(true)
         .open(&lock)
-        .err()
-        .expect("no lock file can be made in a missing folder");
+        .expect_err("no lock file can be made in a missing folder");
     let expected = format!(
         "Not saved: cannot lock {} (lock file {}): {error}",
         nowhere.display(),
@@ -236,8 +240,7 @@ fn d5_a_missing_folder_refusal_names_paths_and_os_error() {
     );
     let planned = plan_config(&nowhere, CommentLoss::Refuse, |_| Ok(SecretPlan::none()))
         .and_then(super::plan::ConfigPlan::apply)
-        .err()
-        .expect("the plan or its apply refuses a missing folder");
+        .expect_err("the plan or its apply refuses a missing folder");
     assert_eq!(
         planned, expected,
         "a missing folder ends with today's lock refusal, whole"
@@ -352,7 +355,7 @@ fn d20_an_unchanged_plan_on_a_deleted_config_is_refused() {
     let unchanged =
         plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
     std::fs::remove_file(&config).expect("the config deleted under the plan");
-    let refused = unchanged.apply().err().expect("apply refuses");
+    let refused = unchanged.apply().expect_err("apply refuses");
     assert_eq!(
         refused,
         format!(
@@ -388,7 +391,7 @@ fn d20_an_unchanged_plan_on_a_re_pointed_config_is_refused() {
         plan_config(&config, CommentLoss::Refuse, |_| Ok(SecretPlan::none())).expect("a plan");
     std::fs::remove_file(&config).expect("the link removed");
     std::os::unix::fs::symlink(&other, &config).expect("the link re-pointed");
-    let refused = unchanged.apply().err().expect("apply refuses");
+    let refused = unchanged.apply().expect_err("apply refuses");
     let moved = format!(
         "Not saved: {} moved during the write (it no longer names ",
         config.display()

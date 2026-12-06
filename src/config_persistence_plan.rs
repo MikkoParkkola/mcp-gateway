@@ -273,9 +273,10 @@ impl ConfigPlan {
         }
         // Row D14's panic point: after the entries exist, before the write.
         #[cfg(test)]
-        if PANIC_BEFORE_WRITE.with(std::cell::Cell::get) {
-            panic!("the seam unwinds after the entries exist, before the write");
-        }
+        assert!(
+            !PANIC_BEFORE_WRITE.with(std::cell::Cell::get),
+            "the seam unwinds after the entries exist, before the write"
+        );
         // Rendered again from the file's original text: the references are only known now, and a skip changes the
         // edit, so this render decides for itself.
         let rendered = render_for_cli(
