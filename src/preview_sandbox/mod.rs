@@ -109,7 +109,7 @@ pub struct Network {
 
 impl Isolation {
     #[cfg(target_os = "linux")]
-    fn linux(plan: &linux::plan::Plan) -> Self {
+    fn linux(plan: &linux::plan::Plan, fetch: Option<String>) -> Self {
         Self {
             os: "linux",
             readable: plan
@@ -125,7 +125,7 @@ impl Isolation {
                 .map(ToOwned::to_owned)
                 .into(),
             network: Network {
-                fetch: None,
+                fetch,
                 run: "none",
             },
             cleanup: "process namespace killed",

@@ -104,6 +104,27 @@ pub(super) async fn start(
         .map_err(|failed| failed.refusal)
 }
 
+/// The one start: `prepare` on the blocking pool (it probes versions and
+/// binds sockets, so it may block), under the caller's runtime; past
+/// `deadline` once it returns, a refusal and no launch; otherwise `launch`.
+pub(super) async fn start_with<X, T, L>(
+    prepare: impl FnOnce() -> Result<X, Refusal> + Send + 'static,
+    launch: impl FnOnce(X) -> L,
+    deadline: tokio::time::Instant,
+) -> Result<T, super::StartFailed>
+where
+    X: Send + 'static,
+    L: std::future::Future<Output = Result<T, super::StartFailed>>,
+{
+    let refused = |refusal| super::StartFailed {
+        refusal,
+        unreaped: None,
+    };
+    let _ = deadline;
+    // RED STUB: inline prepare, no deadline check.
+    launch(prepare().map_err(refused)?).await
+}
+
 /// Whether this host runs the sandbox: the real setup once with `/bin/true`.
 /// Here alone the sandbox's stderr is read, from the handle the launch hands
 /// back, when `unshare` ended before any status or the target failed after
@@ -813,6 +834,9 @@ mod fetch_uv_rows;
 // The rows plant the plan's fault, which only a debug build has.
 #[cfg(all(test, debug_assertions))]
 mod status_rows;
+#[cfg(tp4)]
+#[cfg(test)]
+mod start_rows;
 #[cfg(tp4)]
 #[cfg(test)]
 mod tests;
