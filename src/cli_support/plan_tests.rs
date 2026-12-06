@@ -247,8 +247,7 @@ fn d12_a_value_over_the_limit_refuses_at_apply() {
     );
     let refused = plan
         .apply_with(home.store(4))
-        .err()
-        .expect("the store keeps 4 bytes; the value is longer");
+        .expect_err("the store keeps 4 bytes; the value is longer");
     assert!(
         refused.contains("backends.a.env.API_KEY")
             && refused.contains("larger than the secret store keeps"),
@@ -355,8 +354,7 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
     assert_eq!(home.snapshot(), folder, "adoption planning opened no store");
     let refused = plan
         .apply_with(home.store(4))
-        .err()
-        .expect("nothing can be adopted");
+        .expect_err("nothing can be adopted");
     assert!(
         refused.starts_with("no discovered server could be adopted; nothing was written"),
         "{refused}"
@@ -402,7 +400,7 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
             .iter()
             .filter_map(|outcome| match outcome {
                 super::Outcome::Adopted { name } => Some(name.as_str()),
-                _ => None,
+                super::Outcome::Skipped { .. } => None,
             })
             .collect();
         assert_eq!(
@@ -579,8 +577,7 @@ fn d18_a_skip_at_apply_whose_final_render_cannot_be_made_in_place_is_refused() {
     );
     let refused = plan
         .apply_with(home.store(30))
-        .err()
-        .expect("the final render cannot replace a flow entry in place");
+        .expect_err("the final render cannot replace a flow entry in place");
     assert!(
         refused.starts_with("Not saved: the change cannot be made in place in"),
         "the final render's own refusal: {refused}"
@@ -643,8 +640,7 @@ fn d15_a_literal_left_in_its_planned_field_is_refused() {
     .expect("a plan");
     let refused = skipping
         .apply_with(home.store(4096))
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert_eq!(
         refused,
         "Not saved: a value bound for the secret store is still in the config"

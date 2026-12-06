@@ -503,8 +503,7 @@ fn a_refusal_with_nothing_adopted_fails_the_run() {
     let error = adopt(home.path(), &servers, || {
         panic!("no store is opened when nothing is adopted")
     })
-    .err()
-    .expect("a refusal with nothing adopted fails");
+    .expect_err("a refusal with nothing adopted fails");
     assert!(error.contains("nothing was written"), "{error}");
     assert!(error.contains("invalid_name"), "{error}");
     assert!(error.contains("capabilities_name"), "{error}");

@@ -47,9 +47,7 @@ fn d19_a_removal_nobody_consented_to_is_refused_by_the_plan() {
     let refused = plan_config(&config, CommentLoss::Refuse, |gateway| {
         remove_edit(gateway, "a", &config, Consent::Ask).map(|()| SecretPlan::none())
     });
-    let message = refused
-        .err()
-        .expect("a removal nobody consented to is refused");
+    let message = refused.expect_err("a removal nobody consented to is refused");
     assert!(
         message.contains("'a' appeared in") && message.ends_with("so it was not removed unasked"),
         "#5509's refusal: {message}"

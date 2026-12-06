@@ -171,8 +171,7 @@ fn a4b_an_unknown_keep_field_is_refused() {
     let error = store(home.path(), &config, &["tool"], &keep, || {
         panic!("no store is opened for a refused request")
     })
-    .err()
-    .expect("refused");
+    .expect_err("refused");
 
     assert!(error.contains("env.API_KEYY"), "{error}");
     assert_eq!(
@@ -194,8 +193,7 @@ fn a6_an_unopenable_store_changes_nothing() {
     let error = store(home.path(), &config, &["tool"], &[], || {
         Err("secrets.store (keychain) refused: locked".to_string())
     })
-    .err()
-    .expect("refused");
+    .expect_err("refused");
 
     assert!(error.contains("secrets.store"), "{error}");
     assert_eq!(
@@ -212,8 +210,7 @@ fn a7_a_missing_backend_is_an_error() {
     let error = store(home.path(), &Config::default(), &["ghost"], &[], || {
         panic!("no store is opened for a missing backend")
     })
-    .err()
-    .expect("refused");
+    .expect_err("refused");
 
     assert!(error.contains("ghost"), "{error}");
 }
@@ -258,8 +255,7 @@ fn a9_a_refused_value_fails_before_any_store() {
     let error = store(home.path(), &config, &["tool"], &[], || {
         panic!("no store is opened for a refused value")
     })
-    .err()
-    .expect("refused");
+    .expect_err("refused");
 
     assert!(error.contains("literal_default (env.API_KEY)"), "{error}");
     assert!(!error.contains("sk-live"), "{error}");
@@ -279,8 +275,7 @@ fn a10_a_name_given_twice_is_refused() {
     let error = store(home.path(), &config, &["tool", "tool"], &[], || {
         panic!("no store is opened for a repeated name")
     })
-    .err()
-    .expect("refused");
+    .expect_err("refused");
 
     assert!(error.contains("named twice"), "{error}");
 }
