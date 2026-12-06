@@ -367,9 +367,8 @@ fn d12_an_adoption_with_every_value_over_the_limit_fails_as_today() {
 
 /// D12, the mixed skip (gpt red review M2): a skipped server whose small `API_KEY` comes before an oversized `TOKEN`,
 /// beside an accepted server. The skipped server is absent from the written file and no entry is created for any of
-/// its fields (only the kept server's one field is stored); the outcomes name its `value_too_large`; the written text
-/// is the one TODAY's writer leaves for an adoption of the kept server alone from the same original, references masked
-/// (`kept_only`: no renderer output is guessed, and the oracle is not plan/apply).
+/// its fields (only the kept server's one field is stored); the outcomes name its `value_too_large`; the written file
+/// is the original plus the kept server, checked by structure (`assert_kept_only`), never against rendered text.
 #[test]
 fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     let home = Home::new(NO_BACKENDS);
@@ -456,42 +455,40 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
         )],
         "apply reports the kept field with the reference the store returned"
     );
+    assert_kept_only(NO_BACKENDS, &written, &home.references()[0]);
+}
+
+/// The file a skip at apply must leave, checked by structure and never against a renderer's text: loaded, it is the
+/// `original` config plus a `kept` backend whose `API_KEY` holds `reference` (the fake store's own record), with
+/// nothing else changed, and every comment line of `original` is still there, in order.
+fn assert_kept_only(original: &str, written: &str, reference: &str) {
+    let before: Config = crate::yaml::from_str(original).expect("the original loads");
+    let mut after: Config = crate::yaml::from_str(written).expect("the written file loads");
+    let kept = after
+        .backends
+        .remove("kept")
+        .unwrap_or_else(|| panic!("the kept server is written:\n{written}"));
     assert_eq!(
-        masked(&written, &home.references()),
-        kept_only(NO_BACKENDS),
-        "the original plus the kept server only"
+        kept.env.get("API_KEY").map(String::as_str),
+        Some(reference),
+        "the kept field holds the store's reference:\n{written}"
     );
+    assert_eq!(
+        serde_json::to_value(&after).expect("the written config as a tree"),
+        serde_json::to_value(&before).expect("the original config as a tree"),
+        "but for the kept server, the written config is the original:\n{written}"
+    );
+    let mut lines = written.lines();
+    for comment in original.lines().filter(|line| line.contains('#')) {
+        assert!(
+            lines.any(|line| line == comment),
+            "the comment line {comment:?} is kept, in order:\n{written}"
+        );
+    }
 }
 
-/// `text` with each reference the fake's creates returned replaced by `<ref>`: two homes' references differ, their
-/// texts must not. The references come from the fake's record, never from what `apply` reports.
-fn masked(text: &str, references: &[String]) -> String {
-    references.iter().fold(text.to_owned(), |text, reference| {
-        text.replace(reference.as_str(), "<ref>")
-    })
-}
-
-/// The text TODAY's writer leaves for an adoption of the kept server alone over `original`, references masked: today's
-/// `edit_config` with today's `adopt_with` over the same recording fake, settled by the write's result as today's
-/// callers do. Independent of plan/apply at the red, and nothing is guessed (gpt red confirm r6 MEDIUM; lead ruling).
-/// G4: frozen as a literal from the first Spark red log, since the green may make `edit_config` delegate to plan/apply.
-fn kept_only(original: &str) -> String {
-    let home = Home::new(original);
-    let servers = [offered("kept", "API_KEY", LITERAL)];
-    let mut adoption = None;
-    let saved = crate::config_persistence::edit_config(
-        &home.config,
-        CommentLoss::Refuse,
-        |config: &mut Config| {
-            adoption = Some(super::adopt_with(config, &servers, home.store(30))?);
-            Ok(())
-        },
-    )
-    .map(|_| ());
-    adoption.expect("today's adoption ran").settle(&saved);
-    saved.expect("today's writer adopts the kept server alone");
-    masked(&home.text(), &home.references())
-}
+/// A file whose backend `skipped` has an `owner` line with an inline comment, under a standalone header comment.
+const COMMENTED_OWNER: &str = "# adopted servers land below\nsecrets:\n  store: files\nbackends:\n  skipped:\n    command: npx\n    owner: ops # the old note\n";
 
 /// D12, the dropped lines (`m-dropped-from-plan`): the skipped server's name is an existing backend whose `owner` line
 /// carries an inline comment. The offered server has no owner, and an unset owner is omitted when serialized (unlike
@@ -499,11 +496,16 @@ fn kept_only(original: &str) -> String {
 /// so the plan's in-place replace removes that line with its comment and the plan's view names it (a removed key takes
 /// its own line's comment, `config_persistence_splice.rs:372`; a standalone comment line would be kept, gpt and grok
 /// red reviews r6). The server is skipped at apply, so the final render keeps the old backend and its comment, and
-/// `Applied.dropped` is the final render's (empty) list, not the plan's. The text is the one today's writer leaves for
-/// the kept server alone from the same original.
+/// `Applied.dropped` is the final render's (empty) list, not the plan's. The written file is the original plus the
+/// kept server: every original line, in order, and the structure `assert_kept_only` checks.
 #[test]
 fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
     let original = COMMENTED_OWNER;
+    let owner_line = original
+        .lines()
+        .position(|line| line.contains("# the old note"))
+        .expect("the fixture's commented owner line")
+        + 1;
     let home = Home::new(original);
     let mut skipped = offered("skipped", "API_KEY", LITERAL);
     skipped.env = [
@@ -519,8 +521,8 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
     .expect("a plan");
     assert_eq!(
         plan.view().dropped_comments,
-        ["line 6"],
-        "the plan's replace removes the commented owner line, the fixture's line 6: {:?}",
+        [format!("line {owner_line}")],
+        "the plan's replace removes the commented owner line: {:?}",
         plan.view()
     );
     let applied = plan
@@ -532,12 +534,14 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
         applied.dropped
     );
     let written = home.text();
-    assert!(written.contains("# the old note"), "{written}");
-    assert_eq!(
-        masked(&written, &home.references()),
-        kept_only(original),
-        "the original plus the kept server only"
-    );
+    let mut lines = written.lines();
+    for line in original.lines() {
+        assert!(
+            lines.any(|kept| kept == line),
+            "the original line {line:?} is kept, in order:\n{written}"
+        );
+    }
+    assert_kept_only(original, &written, &home.references()[0]);
 }
 
 /// D18 (the frozen row, staged by its erratum's fixture route): an adoption whose plan splices but whose final render cannot. The
@@ -547,8 +551,6 @@ fn d12_a_skip_at_apply_reports_the_final_renders_dropped_lines() {
 /// refuses for a flow entry (`edit_block` finds no content line under its key, `config_persistence_splice.rs:332`), so
 /// the final render refuses under `CommentLoss::Refuse` with the "Not saved" text (`not_in_place`). Apply returns that
 /// text, the file is unchanged, and the fake shows kept's field created and then deleted.
-/// RED AT THE PLAN PREMISE: `plan_adopt_literals` is still a stub returning an empty plan, so the plan's view shows
-/// no change; the refusal half is reachable only once the green plans for real.
 #[test]
 fn d18_a_skip_at_apply_whose_final_render_cannot_be_made_in_place_is_refused() {
     let original = format!(
