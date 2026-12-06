@@ -456,6 +456,34 @@ fn d12_a_server_skipped_at_apply_leaves_no_entry_and_no_text() {
     assert_kept_only(NO_BACKENDS, &written, &home.references()[0]);
 }
 
+/// D12, a layout refusal that only the skipped server causes (seat review r1): the file holds `skipped` as one
+/// flow-style line, which the splice cannot replace, so a render with the offered `skipped` is refused. The server is
+/// skipped at apply for size, so the plan defers that refusal and the final render (only `kept` added) succeeds.
+#[test]
+fn d12_a_refusal_only_a_skipped_server_causes_waits_for_the_final_render() {
+    let original = "secrets:\n  store: files\nbackends:\n  skipped: {command: npx}\n";
+    let home = Home::new(original);
+    let mut skipped = offered("skipped", "API_KEY", LITERAL);
+    skipped.env = [("TOKEN".to_owned(), "x".repeat(64))].into_iter().collect();
+    let servers = [offered("kept", "API_KEY", LITERAL), skipped];
+    let plan = plan_config(&home.config, CommentLoss::Refuse, |config: &mut Config| {
+        super::plan::plan_adopt_literals(config, &servers)
+    })
+    .expect("the refusal waits for apply's final render");
+    assert!(plan.view().changes, "{:?}", plan.view());
+    plan.apply_with(home.store(30))
+        .expect("skipped is left out at apply, and kept splices in");
+    let written = home.text();
+    let mut lines = written.lines();
+    for line in original.lines() {
+        assert!(
+            lines.any(|kept| kept == line),
+            "the original line {line:?} is kept, in order:\n{written}"
+        );
+    }
+    assert_kept_only(original, &written, &home.references()[0]);
+}
+
 /// D12, a value shaped like a reference (seat review r1): discovery stores a `file:` value as bytes, so planning must
 /// not try to resolve it; apply stores it and writes only the store's reference.
 #[test]
