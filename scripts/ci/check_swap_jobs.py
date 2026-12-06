@@ -22,7 +22,10 @@ This check reads every workflow and refuses:
   - a hand-copied swap script (`swapon`/`mkswap` in a workflow `run:`), which
     could drift from the shared action;
   - an in-scope job list that differs from EXPECTED (a job that starts or stops
-    building the library must be named here on purpose).
+    building the library must be named here on purpose);
+  - a `cargo clippy` over the whole lib test target in any job (any runner OS)
+    or in LINT_SCRIPTS, instead of scripts/ci/lib-parts.sh clippy, and a lint
+    job list that differs from LINT_EXPECTED.
 
 `--self-test` runs the classifier on fixtures. Standard library plus PyYAML,
 as the other workflow checks.
@@ -49,8 +52,8 @@ CARGO_CONFIG = Path(".cargo/config.toml")
 # library's own bench harness compiles it with cfg(test)) that is not a
 # single-target, doc-only or binary-only run; `cargo build` with `--tests`,
 # `--all-targets` or `--benches`; and the repo's wrapper scripts around one.
-# `cargo check` and `cargo clippy` stay out: check-only, they peak under the
-# memory tripwire's limit, so they are not the build the lib test split removes.
+# `cargo check` stays out: check-only, it peaks under the memory tripwire's limit, so it is not the build the lib test
+# split removes. `cargo clippy` over the lib test target measured 14.04 GiB: the lint census below holds it to parts.
 CARGO_RE = re.compile(r"\bcargo\s+(test|llvm-cov|bench)\b([^\n|;&]*)")
 BUILD_TESTS = re.compile(r"\bcargo\s+build\b[^\n|;&]*\s--(tests|all-targets|benches)\b")
 SINGLE_TARGET = re.compile(r"--(test|bin|doc|example|bench)\b")
@@ -340,21 +343,58 @@ LINT_EXPECTED = {
 }
 # Scripts a lint job runs, read with the same rule: the census cannot see into a script any other way.
 LINT_SCRIPTS = (Path("scripts/dev/check_clock_lint.sh"),)
+# `cargo clippy`, `cargo +toolchain clippy` or the scripts' `${CARGO:-cargo} clippy`, and its words up to the end of
+# the command.
+CLIPPY_RE = re.compile(r"(?:\bcargo|\$\{CARGO:-cargo\})\s+(?:\+\S+\s+)?clippy\b([^\n|;&]*)")
+# Selectors that compile the lib test target (or its bench harness, also cfg(test)) whatever else is given.
+LIB_TEST_TARGETS = re.compile(r"(?<!\S)--(?:all-targets|tests|benches)(?![\w-])")
+PROFILE_TEST = re.compile(r"(?<!\S)--profile(?:=|\s+)test(?!\S)")
+# Any target selector: with none, cargo lints the lib and the binaries, so `--profile test` alone is the lib test.
+TARGET_SELECTOR = re.compile(r"(?<!\S)--(?:lib|bins?|tests?|benches|bench|examples?|all-targets)(?![\w-])")
+LIB = re.compile(r"(?<!\S)--lib(?![\w-])")
 
 
 def lints_lib_tests(command: str, aliases: dict[str, str] | None = None) -> bool:
-    """Whether one shell command runs clippy over the whole lib test target (the part unset)."""
+    """Whether one shell command runs clippy over the whole lib test target (the part unset). Only cargo's own
+    arguments count: a word after `--` is clippy's. A mention inside an echo counts too, as for builds, so a phase
+    title must not spell a lint."""
+    for name, expansion in (repo_aliases() if aliases is None else aliases).items():
+        command = re.sub(rf"\bcargo\s+{re.escape(name)}\b", lambda _, e=expansion: f"cargo {e}", command)
+    for m in CLIPPY_RE.finditer(REDIRECT_AMP.sub("", command)):
+        args = TEST_ARGS.split(m.group(1), 1)[0]
+        if LIB_TEST_TARGETS.search(args):
+            return True
+        if PROFILE_TEST.search(args) and (LIB.search(args) or not TARGET_SELECTOR.search(args)):
+            return True
     return False
 
 
-def lint_problems(file: str, name: str, job: dict) -> tuple[bool, list[str]]:
+def direct_lints(text: str, aliases: dict[str, str] | None = None) -> list[str]:
+    """Every command in a script that lints the whole lib test target, judged per shell command (run_commands): a
+    helper call cannot vouch for a lint beside it, and a comment naming the helper is no call."""
+    return [cmd for cmd in run_commands(text) if lints_lib_tests(cmd, aliases)]
+
+
+def lint_problems(file: str, name: str, job: dict, aliases: dict[str, str] | None = None) -> tuple[bool, list[str]]:
     """(lints the lib test target, problems) for one job: every direct lint of that target is a problem."""
-    return False, []
+    in_scope, problems = False, []
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        commands = run_commands(str(step.get("run", "")))
+        in_scope |= any(LINT_HELPER.search(cmd) for cmd in commands)
+        for cmd in direct_lints(str(step.get("run", "")), aliases):
+            in_scope = True
+            problems.append(f"{file}:{name} lints the whole lib test target with MCP_GATEWAY_TEST_PART unset: "
+                            f"`{' '.join(cmd.split())[:100]}`; use scripts/ci/lib-parts.sh clippy")
+    return in_scope, problems
 
 
-def script_lint_problems(path: str, text: str) -> list[str]:
+def script_lint_problems(path: str, text: str, aliases: dict[str, str] | None = None) -> list[str]:
     """Every direct lint of the lib test target in a script a lint job runs."""
-    return []
+    return [f"{path} lints the whole lib test target with MCP_GATEWAY_TEST_PART unset: "
+            f"`{' '.join(cmd.split())[:100]}`; use scripts/ci/lib-parts.sh clippy"
+            for cmd in direct_lints(text, aliases)]
 
 
 def alias_text(table: dict) -> dict[str, str]:
@@ -569,10 +609,35 @@ def main(packaged_script: Path = PACKAGED_SCRIPT) -> int:
         problems.append(f"{missing[0]}:{missing[1]} is listed in EXPECTED but builds no library tests")
     for extra in sorted(scope - EXPECTED):
         problems.append(f"{extra[0]}:{extra[1]} builds the library tests but is not in EXPECTED")
+    lint_scope, lint_found = lint_census()
+    problems += lint_found
     for p in problems:
         print(f"::error::{p}")
-    print(f"{len(scope)} jobs build the library tests; {len(problems)} problems")
+    print(f"{len(scope)} jobs build the library tests, {len(lint_scope)} lint them; {len(problems)} problems")
     return 1 if problems else 0
+
+
+def lint_census() -> tuple[set[tuple[str, str]], list[str]]:
+    """The lint census over every workflow job (any runner OS) and LINT_SCRIPTS: (jobs that lint the lib test
+    target, problems)."""
+    scope: set[tuple[str, str]] = set()
+    problems: list[str] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for name, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            in_scope, found = lint_problems(path.name, name, job)
+            problems += found
+            if in_scope:
+                scope.add((path.name, name))
+    for script in LINT_SCRIPTS:
+        problems += script_lint_problems(str(script), script.read_text(encoding="utf-8"))
+    for missing in sorted(LINT_EXPECTED - scope):
+        problems.append(f"{missing[0]}:{missing[1]} is listed in LINT_EXPECTED but lints no lib test target")
+    for extra in sorted(scope - LINT_EXPECTED):
+        problems.append(f"{extra[0]}:{extra[1]} lints the lib test target but is not in LINT_EXPECTED")
+    return scope, problems
 
 
 def action_script() -> str:
