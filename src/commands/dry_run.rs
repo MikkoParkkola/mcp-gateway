@@ -62,7 +62,11 @@ pub(crate) fn print_plan(out: &mut dyn Write, target: &Path, view: &PlanView) {
         let _ = writeln!(out, "  {} would go to the secret store", shown(field));
     }
     if !view.dropped_comments.is_empty() {
-        let _ = writeln!(out, "  comments dropped: {}", view.dropped_comments.join("; "));
+        let _ = writeln!(
+            out,
+            "  comments dropped: {}",
+            view.dropped_comments.join("; ")
+        );
     }
     if view.decided_at_apply {
         let _ = writeln!(out, "  decided when written: layout");

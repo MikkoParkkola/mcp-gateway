@@ -580,7 +580,10 @@ pub(crate) async fn export_config(
     };
 
     if dry_run {
-        super::dry_run::header(&mut std::io::stdout(), "export the gateway entry to AI clients");
+        super::dry_run::header(
+            &mut std::io::stdout(),
+            "export the gateway entry to AI clients",
+        );
         println!();
     }
     let mode_label = match resolved {

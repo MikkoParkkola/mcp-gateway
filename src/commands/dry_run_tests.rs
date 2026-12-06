@@ -39,9 +39,15 @@ fn a_create_prints_create_and_the_other_paths() {
         ..PlanView::default()
     };
     let text = printed(&view);
-    assert!(text.starts_with("Dry run: would create gateway.yaml:\n"), "{text}");
+    assert!(
+        text.starts_with("Dry run: would create gateway.yaml:\n"),
+        "{text}"
+    );
     assert!(text.contains("\n  create capabilities/x.yaml\n"), "{text}");
-    assert!(text.ends_with("Rerun without --dry-run to create gateway.yaml.\n"), "{text}");
+    assert!(
+        text.ends_with("Rerun without --dry-run to create gateway.yaml.\n"),
+        "{text}"
+    );
 }
 
 /// No change: one line, then the skips, and no footer.
@@ -56,8 +62,14 @@ fn no_change_prints_one_line_and_its_skips_without_a_footer() {
         ..PlanView::default()
     };
     let text = printed(&view);
-    assert!(text.starts_with("Dry run: gateway.yaml would not change.\n"), "{text}");
-    assert!(text.contains("  skip \"dup\": already_in_config (backends.dup)"), "{text}");
+    assert!(
+        text.starts_with("Dry run: gateway.yaml would not change.\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  skip \"dup\": already_in_config (backends.dup)"),
+        "{text}"
+    );
     assert!(!text.contains("Rerun without --dry-run"), "{text}");
 }
 
@@ -70,7 +82,10 @@ fn the_store_line_follows_stored_fields_only() {
         ..PlanView::default()
     };
     let text = printed(&stored);
-    assert!(text.contains("  backends.a.env.API_KEY would go to the secret store\n"), "{text}");
+    assert!(
+        text.contains("  backends.a.env.API_KEY would go to the secret store\n"),
+        "{text}"
+    );
     assert_eq!(text.matches(STORE_LINE).count(), 1, "{text}");
     let plain = PlanView {
         changes: true,
@@ -89,7 +104,10 @@ fn decided_when_written_is_its_own_line() {
         ..PlanView::default()
     };
     let text = printed(&view);
-    assert!(text.contains("\n  decided when written: layout\n"), "{text}");
+    assert!(
+        text.contains("\n  decided when written: layout\n"),
+        "{text}"
+    );
     assert!(!text.contains(STORE_LINE), "{text}");
 }
 
@@ -102,7 +120,10 @@ fn an_adoption_candidate_is_conditional() {
         ..PlanView::default()
     };
     let text = printed(&view);
-    assert!(text.contains("  would adopt 's'; may be skipped when written: size\n"), "{text}");
+    assert!(
+        text.contains("  would adopt 's'; may be skipped when written: size\n"),
+        "{text}"
+    );
     assert!(!text.contains("add backend 's'"), "{text}");
 }
 

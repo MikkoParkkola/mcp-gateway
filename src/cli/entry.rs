@@ -756,9 +756,12 @@ pub(crate) fn preview_discovered_config(
     out: &mut dyn std::io::Write,
 ) -> crate::Result<()> {
     let path = discovered_config_path(config_path);
-    commands::config_write::preview(&path, mode, |config| {
-        crate::cli_support::plan_adopt_literals(config, servers)
-    }, out)
+    commands::config_write::preview(
+        &path,
+        mode,
+        |config| crate::cli_support::plan_adopt_literals(config, servers),
+        out,
+    )
     .map(drop)
     .map_err(crate::Error::Config)
 }

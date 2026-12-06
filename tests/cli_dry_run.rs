@@ -109,12 +109,17 @@ fn assert_shared_format(preview: &str) {
     assert!(first.starts_with("Dry run: "), "header: {preview}");
     if first.ends_with("would not change.") {
         assert!(
-            !lines.iter().any(|l| l.starts_with("Rerun without --dry-run to ")),
+            !lines
+                .iter()
+                .any(|l| l.starts_with("Rerun without --dry-run to ")),
             "a no-change output has no footer: {preview}"
         );
     } else {
         let last = lines.last().expect("a last line");
-        assert!(last.starts_with("Rerun without --dry-run to "), "footer: {preview}");
+        assert!(
+            last.starts_with("Rerun without --dry-run to "),
+            "footer: {preview}"
+        );
     }
 }
 
@@ -127,8 +132,17 @@ fn assert_refused_alike(home: &Path, args: &[&str]) {
     let preview = run(home, &dry, None);
     assert_eq!(snapshot(home), before, "the dry run changed a file");
     let real = run(home, args, None);
-    assert!(!real.status.success(), "the fixture must be refused: {}", text(&real.stderr));
-    assert_eq!(preview.status.code(), real.status.code(), "{}", text(&preview.stderr));
+    assert!(
+        !real.status.success(),
+        "the fixture must be refused: {}",
+        text(&real.stderr)
+    );
+    assert_eq!(
+        preview.status.code(),
+        real.status.code(),
+        "{}",
+        text(&preview.stderr)
+    );
     assert_eq!(text(&preview.stderr), text(&real.stderr));
 }
 
@@ -206,12 +220,26 @@ fn remove_dry_run_names_the_removal_and_asks_nothing() {
         let home = home.path();
         let path = config(home, "backends:\n  srv:\n    command: echo srv\n");
         let before = snapshot(home);
-        let mut args = vec!["-c", path.to_str().expect("utf-8"), "remove", "srv", "--dry-run"];
+        let mut args = vec![
+            "-c",
+            path.to_str().expect("utf-8"),
+            "remove",
+            "srv",
+            "--dry-run",
+        ];
         args.extend_from_slice(extra);
         let out = run(home, &args, None);
         let stdout = text(&out.stdout);
-        assert!(out.status.success(), "{extra:?}: {stdout}\n{}", text(&out.stderr));
-        assert_eq!(snapshot(home), before, "{extra:?}: a dry run writes nothing");
+        assert!(
+            out.status.success(),
+            "{extra:?}: {stdout}\n{}",
+            text(&out.stderr)
+        );
+        assert_eq!(
+            snapshot(home),
+            before,
+            "{extra:?}: a dry run writes nothing"
+        );
         assert!(stdout.contains("  remove backend 'srv'"), "{stdout}");
         assert!(!stdout.contains("Removed '"), "no result line: {stdout}");
         assert_shared_format(&stdout);
@@ -225,7 +253,10 @@ fn add_dry_run_refuses_as_the_real_run_does() {
     let home = home.path();
     let path = config(home, "backends:\n  srv:\n    command: echo srv\n");
     let path = path.to_str().expect("utf-8").to_owned();
-    assert_refused_alike(home, &["-c", &path, "add", "srv", "--command", "node server.js"]);
+    assert_refused_alike(
+        home,
+        &["-c", &path, "add", "srv", "--command", "node server.js"],
+    );
 }
 
 /// Row 3 (`remove`): a backend that is not there is refused alike.
@@ -265,7 +296,13 @@ fn discover_dry_run_refuses_as_the_real_run_does() {
     let target = target.to_str().expect("utf-8").to_owned();
     assert_refused_alike(
         home,
-        &["cap", "discover", "--write-config", "--config-path", &target],
+        &[
+            "cap",
+            "discover",
+            "--write-config",
+            "--config-path",
+            &target,
+        ],
     );
 }
 
@@ -291,7 +328,14 @@ fn wizard_dry_run_names_the_import_and_prints_no_result() {
     let before = snapshot(home);
     let out = run(
         home,
-        &["setup", "wizard", "--yes", "--dry-run", "--output", path.to_str().expect("utf-8")],
+        &[
+            "setup",
+            "wizard",
+            "--yes",
+            "--dry-run",
+            "--output",
+            path.to_str().expect("utf-8"),
+        ],
         None,
     );
     let stdout = text(&out.stdout);
@@ -315,18 +359,39 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
     let target = home.join("fresh").join("gateway.yaml");
     let target_arg = target.to_str().expect("utf-8").to_owned();
     let before = snapshot(home);
-    let preview = run(home, &["setup", "wizard", "--yes", "--dry-run", "--output", &target_arg], None);
+    let preview = run(
+        home,
+        &[
+            "setup",
+            "wizard",
+            "--yes",
+            "--dry-run",
+            "--output",
+            &target_arg,
+        ],
+        None,
+    );
     let stdout = text(&preview.stdout);
-    assert!(preview.status.success(), "{stdout}\n{}", text(&preview.stderr));
+    assert!(
+        preview.status.success(),
+        "{stdout}\n{}",
+        text(&preview.stderr)
+    );
     assert_eq!(snapshot(home), before, "a first-run dry run writes nothing");
-    assert!(!home.join("fresh").exists(), "the missing folder is not created");
+    assert!(
+        !home.join("fresh").exists(),
+        "the missing folder is not created"
+    );
     assert!(
         stdout
             .lines()
             .any(|l| l.starts_with("Dry run: would create ")),
         "{stdout}"
     );
-    assert!(stdout.contains("auth.bearer_token would go to the secret store"), "{stdout}");
+    assert!(
+        stdout.contains("auth.bearer_token would go to the secret store"),
+        "{stdout}"
+    );
     assert_eq!(stdout.matches(STORE_LINE).count(), 1, "{stdout}");
     let created: Vec<&str> = stdout
         .lines()
@@ -338,14 +403,24 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
         .collect();
     assert!(added.contains(&"zq-first"), "{stdout}");
 
-    let real = run(home, &["setup", "wizard", "--yes", "--output", &target_arg], None);
+    let real = run(
+        home,
+        &["setup", "wizard", "--yes", "--output", &target_arg],
+        None,
+    );
     assert!(real.status.success(), "{}", text(&real.stderr));
     for path in &created {
-        assert!(Path::new(path).exists(), "named as created but not created: {path}");
+        assert!(
+            Path::new(path).exists(),
+            "named as created but not created: {path}"
+        );
     }
     let written = std::fs::read_to_string(&target).expect("the real run wrote the config");
     for name in &added {
-        assert!(written.contains(name), "named as added but not written: {name}");
+        assert!(
+            written.contains(name),
+            "named as added but not written: {name}"
+        );
     }
 }
 
@@ -376,15 +451,36 @@ fn wizard_dry_run_with_configure_client_leaves_client_files_alone() {
         ],
         None,
     );
-    assert!(out.status.success(), "{}\n{}", text(&out.stdout), text(&out.stderr));
-    assert_eq!(snapshot(home), before, "client files and the config keep their bytes");
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(
+        snapshot(home),
+        before,
+        "client files and the config keep their bytes"
+    );
     assert_no_canary(&out);
 
-    let real = run(home, &["setup", "wizard", "--yes", "--output", &path_arg], None);
+    let real = run(
+        home,
+        &["setup", "wizard", "--yes", "--output", &path_arg],
+        None,
+    );
     assert!(real.status.success(), "{}", text(&real.stderr));
     let export = run(
         home,
-        &["setup", "export", "--target", "all", "--dry-run", "--config", &path_arg],
+        &[
+            "setup",
+            "export",
+            "--target",
+            "all",
+            "--dry-run",
+            "--config",
+            &path_arg,
+        ],
         None,
     );
     assert!(export.status.success(), "{}", text(&export.stderr));
@@ -419,7 +515,11 @@ fn wizard_first_run_dry_run_shows_init_then_the_merge_refusal() {
     );
     let target = home.join("gateway.yaml");
     let target = target.to_str().expect("utf-8").to_owned();
-    let preview = run(home, &["setup", "wizard", "--yes", "--dry-run", "--output", &target], None);
+    let preview = run(
+        home,
+        &["setup", "wizard", "--yes", "--dry-run", "--output", &target],
+        None,
+    );
     assert!(
         text(&preview.stdout).contains("Dry run: would create "),
         "{}",
@@ -456,8 +556,12 @@ fn discover_dry_run_keeps_structured_stdout_one_document() {
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(snapshot(home), before, "a dry run writes nothing");
-    serde_json::from_slice::<serde_json::Value>(&out.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not one JSON document ({e}): {}", text(&out.stdout)));
+    serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not one JSON document ({e}): {}",
+            text(&out.stdout)
+        )
+    });
     let stderr = text(&out.stderr);
     assert!(stderr.contains("Dry run: would "), "{stderr}");
     assert!(
@@ -476,14 +580,28 @@ fn export_dry_run_uses_the_shared_format_and_keeps_its_body() {
     let before = snapshot(home);
     let out = run(
         home,
-        &["setup", "export", "--target", "cursor", "--dry-run", "--config", path.to_str().expect("utf-8")],
+        &[
+            "setup",
+            "export",
+            "--target",
+            "cursor",
+            "--dry-run",
+            "--config",
+            path.to_str().expect("utf-8"),
+        ],
         None,
     );
     let stdout = text(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
     assert_eq!(snapshot(home), before, "a dry run writes nothing");
-    assert!(stdout.contains("Planned gateway entry (proxy mode):"), "{stdout}");
-    assert!(!stdout.contains("Dry-run mode"), "the old header is gone: {stdout}");
+    assert!(
+        stdout.contains("Planned gateway entry (proxy mode):"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("Dry-run mode"),
+        "the old header is gone: {stdout}"
+    );
     assert_shared_format(&stdout);
 }
 

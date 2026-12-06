@@ -31,12 +31,12 @@ pub(crate) mod color;
 mod config_export;
 pub mod config_write;
 pub(crate) mod confirm;
-pub(crate) mod dry_run;
 #[cfg(feature = "webui")]
 mod dashboard_link;
 #[cfg(feature = "discovery")]
 pub(crate) mod discover;
 mod doctor;
+pub(crate) mod dry_run;
 mod hash_key;
 mod identity;
 mod init_backends;
@@ -200,7 +200,10 @@ fn init_inputs(
     for line in &skipped {
         eprintln!("{line}");
     }
-    Ok((build_init_config(with_examples, profile, &starter), sample_files))
+    Ok((
+        build_init_config(with_examples, profile, &starter),
+        sample_files,
+    ))
 }
 
 fn build_init_config(with_examples: bool, profile: InitProfile, starter: &str) -> String {

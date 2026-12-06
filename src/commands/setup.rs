@@ -382,7 +382,11 @@ async fn preview_import(
         Err(code) => return code,
     };
     if let Err(e) = mcp_gateway::cli_support::check_init_store(&template) {
-        return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &e,
+            &super::init_writable(output),
+        );
     }
     // init fills the admin credential's slot with the store's reference when it writes; the plan gets a
     // placeholder in the same place, so the template loads as the written file would.
@@ -392,7 +396,11 @@ async fn preview_import(
     ) {
         Ok(template) => template,
         Err(e) => {
-            return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
+            return super::fail(
+                super::CliExit::LocalFailure,
+                &e,
+                &super::init_writable(output),
+            );
         }
     };
     // A config that appeared since the first look is the existing-file case, as the real run would find it.
@@ -400,8 +408,7 @@ async fn preview_import(
         return preview_existing(output, mode, selected, configure_client).await;
     }
     // What init alone creates: the real first run commits it before the merge, so a refused merge still shows it.
-    let init_view = |view: &mut mcp_gateway::config_persistence::PlanView,
-                     planned: &Config| {
+    let init_view = |view: &mut mcp_gateway::config_persistence::PlanView, planned: &Config| {
         let mut added: Vec<String> = planned.backends.keys().cloned().collect();
         added.sort();
         view.creates = true;
@@ -418,22 +425,19 @@ async fn preview_import(
         view.stored_fields.insert(0, "auth.bearer_token".to_owned());
     };
     let mut merged = Merged::default();
-    let planned = mcp_gateway::config_persistence::plan_text(
-        output,
-        Some(&template),
-        mode,
-        |config| merge_and_plan(config, selected, &mut merged),
-    );
+    let planned =
+        mcp_gateway::config_persistence::plan_text(output, Some(&template), mode, |config| {
+            merge_and_plan(config, selected, &mut merged)
+        });
     let (planned, mut view) = match planned {
         Ok(planned) => planned,
         Err(e) => {
             // The real run has created the config by now; show that, then the merge's own refusal and exit code.
-            if let Ok((bare, mut view)) = mcp_gateway::config_persistence::plan_text(
-                output,
-                Some(&template),
-                mode,
-                |_| Ok(SecretPlan::none()),
-            ) {
+            if let Ok((bare, mut view)) =
+                mcp_gateway::config_persistence::plan_text(output, Some(&template), mode, |_| {
+                    Ok(SecretPlan::none())
+                })
+            {
                 init_view(&mut view, &bare);
                 super::dry_run::print_plan(&mut io::stdout(), output, &view);
             }
@@ -767,7 +771,11 @@ mod tests {
         let with = preview_import(&path, CommentLoss::Refuse, &[], true).await;
 
         assert_eq!(without, ExitCode::SUCCESS);
-        assert_ne!(with, ExitCode::SUCCESS, "the export ran and refused the URL");
+        assert_ne!(
+            with,
+            ExitCode::SUCCESS,
+            "the export ran and refused the URL"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 

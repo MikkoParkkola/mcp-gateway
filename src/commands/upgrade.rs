@@ -388,7 +388,11 @@ impl UpgradeContext<'_> {
 
         for m in &migrations {
             if !self.quiet {
-                let verb = if self.dry_run { "would apply" } else { "Applying" };
+                let verb = if self.dry_run {
+                    "would apply"
+                } else {
+                    "Applying"
+                };
                 println!("  {verb}: {}", m.description);
             }
             if !self.dry_run {
