@@ -182,7 +182,8 @@ impl ConfigPlan {
     /// # Errors
     ///
     /// A message ready to print: the store's refusal, a value larger than it keeps, the final render's refusal, or a
-    /// write that failed. Nothing is written and every entry this call created is removed.
+    /// write that failed. Nothing is written, and each entry this call created is removed; one that cannot be removed
+    /// is logged and stays indexed, so the unused-secret listing shows it.
     pub fn apply(self) -> Result<Applied, String> {
         let dir = self
             .path
