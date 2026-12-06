@@ -51,9 +51,14 @@ impl Script {
                 let now = script.running.fetch_add(1, Ordering::SeqCst) + 1;
                 script.most.fetch_max(now, Ordering::SeqCst);
                 tokio::time::sleep(script.hold).await;
-                let ok = script.answers.lock().expect("script").pop().expect("scripted");
+                let ok = script.answers.lock().expect("script").pop();
                 script.running.fetch_sub(1, Ordering::SeqCst);
-                let _ = answer.send(if ok { Ok(()) } else { Err(refused(n)) });
+                let answered = match ok {
+                    Some(true) => Ok(()),
+                    Some(false) => Err(refused(n)),
+                    None => Err(Refusal::Step("the script ran dry".into())),
+                };
+                let _ = answer.send(answered);
             })
             .await
     }
@@ -78,8 +83,9 @@ async fn r11a_a_success_is_kept_and_a_refusal_is_not() {
     assert_eq!(script.check(availability).await, Err(refused(1)));
     assert_eq!(script.check(availability).await, Ok(()));
     assert_eq!(script.runs(), 2);
-    assert_eq!(script.check(availability).await, Ok(()));
+    let third = script.check(availability).await;
     assert_eq!(script.runs(), 2, "a kept success probed again");
+    assert_eq!(third, Ok(()));
 }
 
 /// R11b, kills "callers probe at once" and "a queued caller ignores the
