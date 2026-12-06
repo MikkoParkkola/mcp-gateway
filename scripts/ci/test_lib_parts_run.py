@@ -210,14 +210,13 @@ class Clippy(unittest.TestCase):
         cargo = t / "bin" / ("fake-cargo" if via_cargo_var else "cargo")
         cargo.write_text(FAKE_CLIPPY_CARGO)
         cargo.chmod(cargo.stat().st_mode | stat.S_IEXEC)
-        # GNU time is absent unless a row asks for the fake, so every row runs the same on Linux and macOS.
-        timer = t / "gnu-time"
-        if gnu_time:
-            timer.write_text(FAKE_GNU_TIME)
-            timer.chmod(timer.stat().st_mode | stat.S_IEXEC)
+        # A `time` first on PATH: the fake GNU time when a row asks for it, else one that fails `-V` as BSD time
+        # does, so the helper finds no GNU time and every row runs the same on Linux and macOS.
+        timer = t / "bin" / "time"
+        timer.write_text(FAKE_GNU_TIME if gnu_time else "#!/bin/sh\nexit 1\n")
+        timer.chmod(timer.stat().st_mode | stat.S_IEXEC)
         work = crate(t / "crate", n)
-        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"), "FAKE_FAIL": fail,
-               "LIB_PARTS_GNU_TIME": str(timer)}
+        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"), "FAKE_FAIL": fail}
         if mktemp_fails:
             # First on PATH, so the helper's mktemp is this one.
             (t / "bin" / "mktemp").write_text("#!/bin/sh\nexit 1\n")
