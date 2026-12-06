@@ -327,6 +327,11 @@ thread_local! {
 ///
 /// Takes the lock blocking, waiting up to 30 seconds; an async caller uses the reload module's write API instead.
 ///
+/// A full rewrite the plan makes adds no presence key (`control_plane.export.sink_path`, `cost_governance.budgets` or
+/// `tool_costs`, `events.store_dir` or `sources`, `playbooks`) at its default value unless the file already held it,
+/// so a feature on only through the environment is off once the variable is gone. A presence key the file holds is
+/// written, and so is one `edit` sets to another value; one `edit` sets to its default is not.
+///
 /// # Errors
 ///
 /// `edit`'s own error; the refusal, which starts with `Not saved:`; a lock that cannot be taken; an existing file
