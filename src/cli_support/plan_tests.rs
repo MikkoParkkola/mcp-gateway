@@ -638,9 +638,7 @@ fn d15_a_literal_left_in_its_planned_field_is_refused() {
         |config: &mut Config| plan_backend_literals(config, &["a"], &[]),
     )
     .expect("a plan");
-    let refused = skipping
-        .apply_with(home.store(4096))
-        .expect_err("refused");
+    let refused = skipping.apply_with(home.store(4096)).expect_err("refused");
     assert_eq!(
         refused,
         "Not saved: a value bound for the secret store is still in the config"
