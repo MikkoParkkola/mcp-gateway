@@ -6,7 +6,8 @@
 
 use super::Config;
 use super::presence_switch_tests::quoted_path;
-use crate::config_persistence::{CommentLoss, edit_config};
+use crate::cli_support::SecretPlan;
+use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
 use crate::gateway::test_helpers::write_owner_only;
 
 /// Only an in-place edit keeps this line; its absence proves the rewrite ran.
@@ -36,10 +37,11 @@ fn an_environment_only_backend_oauth_block_is_not_written_by_a_rewrite() {
         "the variable alone does not turn the block on"
     );
 
-    edit_config(&file, CommentLoss::Rewrite, |config| {
+    plan_config(&file, CommentLoss::Rewrite, |config| {
         config.server.port = 18_421;
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("the write");
     let text = std::fs::read_to_string(&file).expect("the written file");
     assert!(

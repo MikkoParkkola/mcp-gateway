@@ -7,7 +7,8 @@
 //! comment it drops proves which writer ran.
 
 use super::presence_switch_tests::quoted_path;
-use crate::config_persistence::{CommentLoss, edit_config};
+use crate::cli_support::SecretPlan;
+use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
 use crate::gateway::test_helpers::write_owner_only;
 
 use super::Config;
@@ -52,10 +53,11 @@ fn rewrite(body: &str, edit: impl FnOnce(&mut Config, &str)) -> After {
         ),
     )
     .expect("file");
-    edit_config(&file, CommentLoss::Rewrite, |config| {
+    plan_config(&file, CommentLoss::Rewrite, |config| {
         edit(config, &dir);
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("the write");
     let text = std::fs::read_to_string(&file).expect("the written file");
     assert!(
@@ -227,10 +229,11 @@ fn w13_an_env_file_that_does_not_read_refuses_the_write() {
     let file = scratch.path().join("gateway.yaml");
     let body = format!("{COMMENT}env_files:\n  - '{}'\n", quoted_path(&vars));
     write_owner_only(&file, &body).expect("file");
-    let written = edit_config(&file, CommentLoss::Rewrite, |config| {
+    let written = plan_config(&file, CommentLoss::Rewrite, |config| {
         new_port(config, "");
-        Ok(())
-    });
+        Ok(SecretPlan::none())
+    })
+    .and_then(ConfigPlan::apply);
     let error = written.expect_err("a write decided on half the environment");
     assert!(
         error.contains("vars.env"),
@@ -292,10 +295,11 @@ fn w13_the_splice_proof_refuses_an_env_file_that_does_not_read() {
 fn w12_a_first_write_of_a_missing_file_switches_nothing_on() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
     let file = scratch.path().join("gateway.yaml");
-    edit_config(&file, CommentLoss::Rewrite, |config| {
+    plan_config(&file, CommentLoss::Rewrite, |config| {
         new_port(config, "");
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("the first write");
     let config = Config::load(Some(&file)).expect("reloads");
     let on: Vec<_> = running(&config).into_iter().filter(|(_, is)| *is).collect();
@@ -311,10 +315,11 @@ fn w5_the_splice_proof_holds_on_a_presence_on_file() {
         "{COMMENT}events:\n  store_dir: '{dir}/events'\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n"
     );
     write_owner_only(&file, &body).expect("file");
-    edit_config(&file, CommentLoss::Refuse, |config| {
+    plan_config(&file, CommentLoss::Refuse, |config| {
         config.backends.get_mut("a").expect("backend a").enabled = false;
-        Ok(())
+        Ok(SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("a backend edit is written in place");
     let text = std::fs::read_to_string(&file).expect("the written file");
     assert!(

@@ -28,10 +28,11 @@ src/config/secret_file.rs	read_checked_bytes	PERMANENT:1	E3's family-ticket copy
 src/config/secret_ref.rs	read_keychain_ref	BORROW:1,PERMANENT:1	the emptiness check (:131); the keychain value copied for use (:136)
 src/config/secret_ref.rs	read_file_ref	PERMANENT:1	the file: secret; its trimmed value is copied out for use (E1 row 15) (:169)
 src/config_persistence.rs	comments_a_write_drops	BORROW:2	the splice and the comment diff read the text in place; their results (plain Strings holding config text) are the writer's buffers, B7, owed to PR 3 (:458, :459)
-src/config_persistence.rs	edit_config	BORROW:1	the text lent to render; render's output (a plain String) is the writer's buffer, B7, owed to PR 3 (:520)
 src/config_persistence.rs	read_text	TRANSITIONAL:1	returns the config text (E1 row 9) (:635)
 src/config_persistence.rs	write_spliced	BORROW:1	the text lent to render; render's output (a plain String) is the writer's buffer, B7, owed to PR 3 (:664)
 src/config_persistence_journal.rs	surviving_text	TRANSITIONAL:1	returns the text (E1 row 10) (:359)
+src/config_persistence_plan.rs	plan_config	BORROW:1	the text read under the plan's lock, lent to the plan's render; the render's output is the writer's buffer, B7
+src/config_persistence_plan.rs	ConfigPlan::store_and_write	BORROW:1	the same text lent to apply's final render; that render's output is the writer's buffer, B7
 src/config_persistence_journal.rs	refuse_v2_recovery	BORROW:1	the journal parsed in place (:421)
 src/config_persistence_journal.rs	verified_original	BORROW:1,TRANSITIONAL:1	the digest check (:461); the returned text (E1 row 11) (:470)
 src/config_persistence_journal.rs	read	BORROW:1	the journal parsed in place (:506)

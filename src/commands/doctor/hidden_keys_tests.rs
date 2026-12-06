@@ -709,13 +709,14 @@ fn doctor_reads_each_presence_key_on_its_own() {
 
 #[test]
 fn doctor_is_silent_after_a_rewrite_of_an_unconfigured_file() {
-    use crate::config_persistence::{CommentLoss, edit_config};
+    use crate::config_persistence::{CommentLoss, ConfigPlan, plan_config};
     let (_dir, path) =
         file_with("# a comment only an in-place edit keeps\nserver:\n  port: 18420\n");
-    edit_config(&path, CommentLoss::Rewrite, |config| {
+    plan_config(&path, CommentLoss::Rewrite, |config| {
         config.server.port = 18_421;
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("the rewrite");
     let text = std::fs::read_to_string(&path).expect("written");
     assert!(

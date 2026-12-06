@@ -10,7 +10,12 @@ use crate::fs_lock::ExclusiveFileLock;
 
 #[path = "config_persistence_data_dir.rs"]
 mod data_dir;
+#[path = "config_persistence_plan.rs"]
+mod plan;
 pub use data_dir::gateway_data_dir;
+#[cfg(test)]
+pub(crate) use plan::plan_skipping_substitution;
+pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
 
 /// Load config from `path`, returning the default config, each switch decided
 /// by the environment alone, when the file is absent.
@@ -47,10 +52,11 @@ pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
 ///
 /// Deprecated: it replaces the file from the caller's snapshot with no
 /// concurrency check, so a change another writer made after the snapshot
-/// was taken is lost. Use [`edit_config`]. Removal is planned for 5.0.
+/// was taken is lost. Use [`plan_config`], then [`ConfigPlan::apply`].
+/// Removal is planned for 5.0.
 #[deprecated(
     since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use edit_config"
+    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use plan_config, then ConfigPlan::apply"
 )]
 pub fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     let locked = lock_for_cli(path)?;
@@ -460,88 +466,6 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
         .unwrap_or_default()
 }
 
-/// Load `path`, apply `edit`, and write the result, keeping the file's
-/// comments (MIK-8042).
-///
-/// The load, the edit and the write run under one hold of the config lock
-/// ([`lock`]), so a change another writer made before it is never
-/// overwritten: `edit` sees the file as it is. The file's text is edited in
-/// place when the result differs from it in `backends` alone (several
-/// backends added or edited, or one removed). Otherwise the file is
-/// rewritten in full under [`CommentLoss::Rewrite`], or, under
-/// [`CommentLoss::Refuse`], left as it is, comments or not; the refusal names
-/// any comment lines. A result that is what the file already
-/// loads as writes nothing under [`CommentLoss::Refuse`]. A missing file is
-/// created.
-///
-/// A full rewrite adds no presence key (`control_plane.export.sink_path`,
-/// `cost_governance.budgets` or `tool_costs`, `events.store_dir` or `sources`,
-/// `playbooks`) at its default value unless the file already held it, so a
-/// feature on only through the environment is off once the variable is gone.
-/// A presence key the file holds is written, and so is one `edit` sets to
-/// another value; one `edit` sets to its default is not.
-///
-/// Returns the comment lines (as `line N`, never their text) the write
-/// dropped: those inside a removed entry, or under
-/// [`CommentLoss::Rewrite`] every comment a full rewrite lost.
-///
-/// `edit` must change the `Config` it is given. Replacing it with a copy
-/// loaded earlier writes that old copy back and loses what other writers
-/// saved since, which is exactly what this function exists to prevent.
-///
-/// Takes the lock blocking, waiting up to [`CLI_LOCK_WAIT`]; an async caller
-/// uses the reload module's write API instead.
-///
-/// # Errors
-///
-/// `edit`'s own error; the refusal, which starts with `Not saved:`; a lock
-/// that cannot be taken; an existing file that does not load; or a
-/// validation, serialisation or I/O failure. Each is a message ready to print.
-pub fn edit_config<F>(path: &Path, mode: CommentLoss, edit: F) -> Result<Vec<String>, String>
-where
-    F: FnOnce(&mut Config) -> Result<(), String>,
-{
-    // Advisory only: a file that does not load is refused before the lock
-    // file is made, so the refusal leaves the directory as it was. The load
-    // under the lock is the authoritative one. Skipped while a replace journal
-    // is pending: the file may be a refused candidate, and `cli_lock` refuses
-    // the write without loading it.
-    if !journal::exists(path) {
-        load_existing_or_default(path)
-            .map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
-    }
-    let mut dropped = Vec::new();
-    edit_locked(
-        path,
-        Target::Config,
-        |locked| read_config(path, locked),
-        |current| {
-            // No file: the default config, each switch decided by the
-            // environment alone, as a load of no file would decide it.
-            let mut config = match current.as_ref() {
-                Some((config, _)) => config.clone(),
-                None => crate::config::presence::unwritten()
-                    .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
-            };
-            edit(&mut config)?;
-            let (before, text) = current.as_ref().map(|(c, t)| (c, t.expose_str())).unzip();
-            let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(
-                |e| match e {
-                    Unwritten::CommentLoss(message) => message,
-                    Unwritten::Failed(message) => {
-                        format!("Failed to write {}: {message}", path.display())
-                    }
-                },
-            )?;
-            Ok(rendered.map(|(yaml, lines)| {
-                dropped = lines;
-                yaml
-            }))
-        },
-    )?;
-    Ok(dropped)
-}
-
 /// Read `path`'s text (`None` when it does not exist) and write what `edit`
 /// returns (`None` writes nothing), under one hold of the config lock, so a
 /// change another writer made before it is never overwritten (MIK-8042).
@@ -562,43 +486,11 @@ where
 {
     // The text path follows the link, as it always has: `init` through a
     // dangling link creates the target and keeps the link.
-    edit_locked(
-        path,
-        Target::FollowLink,
-        |locked| read_text(&locked.target),
-        |current| edit(current.as_deref()),
-    )
-}
-
-/// What a missing target means to a locked edit.
-#[derive(Clone, Copy)]
-enum Target {
-    /// A config: a dangling link at the path is damage, never created
-    /// (GH462), even when its target was deleted while the edit ran.
-    Config,
-    /// Text through the link, as `init` has always written it: a dangling
-    /// link's target is created and the link kept.
-    FollowLink,
-}
-
-/// The one locked write path: take the config lock, `read` its target, let
-/// `edit` give its new text (`None` writes nothing), prove that text parses
-/// as a config, and write it atomically, all in one hold. Returns whether
-/// the file was written.
-fn edit_locked<T>(
-    path: &Path,
-    target: Target,
-    read: impl FnOnce(&lock::Locked) -> Result<T, String>,
-    edit: impl FnOnce(T) -> Result<Option<String>, String>,
-) -> Result<bool, String> {
     let locked = cli_lock(path)?;
-    let text = edit(read(&locked)?)?;
+    let text = edit(read_text(&locked.target)?.as_deref())?;
     // Checked even when nothing is written, so no edit reports on a config
     // the path no longer names.
-    match target {
-        Target::Config => locked.may_write(path)?,
-        Target::FollowLink => locked.still_named_by(path)?,
-    }
+    locked.still_named_by(path)?;
     let Some(text) = text else {
         return Ok(false);
     };
@@ -772,6 +664,11 @@ mod tests;
 #[cfg(test)]
 #[path = "config_persistence_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_plan_tests.rs"]
+mod plan_tests;
 
 #[cfg(tp3)]
 #[cfg(all(test, feature = "firewall"))]

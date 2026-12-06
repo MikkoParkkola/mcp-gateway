@@ -399,10 +399,11 @@ fn a_cli_write_refuses_a_config_that_no_longer_loads() {
     for (name, result) in [
         (
             "preserving",
-            edit_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
+            plan_config(&path, crate::config_persistence::CommentLoss::Refuse, |c| {
                 *c = config.clone();
-                Ok(())
+                Ok(crate::cli_support::SecretPlan::none())
             })
+            .and_then(ConfigPlan::apply)
             .map(drop),
         ),
         (
@@ -419,14 +420,15 @@ fn a_cli_write_refuses_a_config_that_no_longer_loads() {
         );
     }
     let missing = dir.path().join("new.yaml");
-    edit_config(
+    plan_config(
         &missing,
         crate::config_persistence::CommentLoss::Refuse,
         |c| {
             *c = config.clone();
-            Ok(())
+            Ok(crate::cli_support::SecretPlan::none())
         },
     )
+    .and_then(ConfigPlan::apply)
     .map(drop)
     .expect("a missing file is created");
     assert!(missing.exists());
@@ -446,10 +448,11 @@ fn a_write_through_a_symlinked_config_keeps_the_link() {
     let backend = crate::yaml::from_str("command: echo\n").expect("backend");
     config.backends.insert("b".into(), backend);
 
-    edit_config(&link, crate::config_persistence::CommentLoss::Refuse, |c| {
+    plan_config(&link, crate::config_persistence::CommentLoss::Refuse, |c| {
         *c = config.clone();
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .map(drop)
     .expect("write");
 
@@ -761,10 +764,11 @@ fn refuse_turns_down_a_comment_free_edit_it_cannot_make_in_place() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     crate::gateway::test_helpers::write_owner_only(&path, FLOW).expect("write");
-    let error = edit_config(&path, CommentLoss::Refuse, |c| {
+    let error = plan_config(&path, CommentLoss::Refuse, |c| {
         c.backends.get_mut("alpha").expect("alpha").description = "new".into();
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect_err("refused");
     assert!(error.starts_with("Not saved:"), "{error}");
     assert!(
@@ -782,10 +786,11 @@ fn rewrite_still_rewrites_a_file_it_cannot_edit_in_place() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     crate::gateway::test_helpers::write_owner_only(&path, FLOW).expect("write");
-    edit_config(&path, CommentLoss::Rewrite, |c| {
+    plan_config(&path, CommentLoss::Rewrite, |c| {
         c.backends.get_mut("alpha").expect("alpha").description = "new".into();
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(ConfigPlan::apply)
     .expect("rewritten");
     let config = Config::load_literal(Some(&path)).expect("loads");
     assert_eq!(config.backends["alpha"].description, "new");
