@@ -62,6 +62,8 @@ impl<'ast> Visit<'ast> for Public {
 /// anywhere except inside a private inline module, which is skipped whole.
 /// Not covered: a glob re-export, a trait method, and a method on a type
 /// re-exported from a private inline module. A source-text guard cannot match
+/// the compiler's export resolution; this walk stands until a compiler-resolved
+/// public-API snapshot check replaces it. A source-text guard cannot match
 /// the compiler's export resolution; the public-API snapshot gate is the
 /// compiler-resolved check that supersedes it.
 #[test]
