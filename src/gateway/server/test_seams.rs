@@ -109,11 +109,6 @@ pub(super) struct TestSeams {
     /// the only one.
     #[cfg(test)]
     pub(super) no_config_watcher: bool,
-    /// Run once as the in-flight drain starts, before it reads what is left
-    /// of the stop budget, so a row acts inside the drain however late a
-    /// slow runner reaches it.
-    #[cfg(test)]
-    inflight_drain_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl TestSeams {
@@ -213,18 +208,46 @@ impl TestSeams {
             sender.send(std::sync::Arc::clone(jobs)).ok();
         }
     }
+}
 
-    /// Run the hook a row set for the in-flight drain's start, if any.
-    #[cfg(test)]
-    pub(super) fn run_inflight_drain_hook(&self) {
-        let hook = self
-            .inflight_drain_hook
+/// A hook a row hands the in-flight drain of one gateway's request gate.
+#[cfg(test)]
+type InflightDrainHook = Box<dyn FnOnce(std::time::Duration) + Send>;
+
+/// The hooks rows set, each by the address of the request gate its drain
+/// waits on, so parallel rows each reach only their own gateway's drain.
+#[cfg(test)]
+static INFLIGHT_DRAIN_HOOKS: std::sync::Mutex<Vec<(usize, InflightDrainHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Run `hook` once, inside the in-flight drain that waits on `gate`, with the
+/// window that drain was given, before it starts to wait.
+#[cfg(test)]
+pub(super) fn on_inflight_drain_for_test(
+    gate: &std::sync::Arc<tokio::sync::Semaphore>,
+    hook: impl FnOnce(std::time::Duration) + Send + 'static,
+) {
+    INFLIGHT_DRAIN_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((std::sync::Arc::as_ptr(gate) as usize, Box::new(hook)));
+}
+
+/// Called by the in-flight drain: run the hook a row set for `gate`, if any.
+#[cfg(test)]
+pub(super) fn run_inflight_drain_hook(gate: &tokio::sync::Semaphore, window: std::time::Duration) {
+    let key = std::ptr::from_ref(gate) as usize;
+    let hook = {
+        let mut hooks = INFLIGHT_DRAIN_HOOKS
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(hook) = hook {
-            hook();
-        }
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hooks
+            .iter()
+            .position(|(at, _)| *at == key)
+            .map(|found| hooks.swap_remove(found).1)
+    };
+    if let Some(hook) = hook {
+        hook(window);
     }
 }
 
@@ -344,17 +367,6 @@ impl super::Gateway {
         let (sender, receiver) = oneshot::channel();
         self.test_seams.audit_jobs = Some(sender);
         receiver
-    }
-
-    /// Run `hook` once as `run`'s in-flight drain starts, before the drain
-    /// reads its deadline.
-    #[cfg(test)]
-    pub(super) fn on_inflight_drain_for_test(&mut self, hook: impl FnOnce() + Send + 'static) {
-        *self
-            .test_seams
-            .inflight_drain_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     /// The serving session's Meta-MCP, sent once `run_stdio_on` or `run`

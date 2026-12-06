@@ -97,6 +97,8 @@ pub(crate) struct JobSeams {
     pub(crate) gate_open: std::sync::atomic::AtomicBool,
     pub(crate) job_gate: Notify,
     pub(crate) drains: std::sync::Mutex<Vec<usize>>,
+    /// The window each drain was given, in the order of `drains`.
+    pub(crate) drain_windows: std::sync::Mutex<Vec<std::time::Duration>>,
     pub(crate) draining: Notify,
     /// Set to park the drain between its `drained` store and its last count
     /// read: it signals `between_store_and_load`, then waits for `resume_load`.
@@ -184,6 +186,11 @@ impl AuditJobs {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(open);
+            self.seams
+                .drain_windows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(within);
             self.seams.draining.notify_one();
         }
         let _ = tokio::time::timeout(within, async {

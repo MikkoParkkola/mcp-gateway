@@ -14,20 +14,21 @@
 //! both jobs; drained before the in-flight requests (the wrong order), it sees
 //! only A and returns before B is handed off.
 //!
-//! The hand-off runs from a hook at the in-flight drain's start, never from a
-//! timer. The drain's window is what is left of the stop budget: the drains'
-//! end minus now, so at most the 150 ms between the listener's end and the
+//! The hand-off runs from a hook inside the in-flight drain, never from a
+//! timer, so the row also fails if that drain is skipped or runs after the
+//! audit drain. The drain's window is what is left of the stop budget: the drains' end
+//! minus now, so at most the 150 ms between the listener's end and the
 //! drains' end (the post-listener reserve less the last save's slice), less
 //! whatever the listener's return and the saves took. A runner that has
 //! fallen behind reaches the drain with a window of 0, and the drain returns
 //! on its first look. A row that waited for the drain with a timer of its own
-//! then got no turn inside it, and the audit drain saw only A.
+//! then got no turn inside it, and the audit drain saw only A. With a 0 audit
+//! window the writes need not have finished as `run` returns, so a row
+//! checks they landed only when the audit drain had time to wait.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs;
 
 /// The shared run-level config, with the smallest stop a listener grace fits
 /// in (so the parked request is dropped at that grace's deadline, not by the
@@ -128,21 +129,6 @@ async fn handed_off_at_the_deadline(runner: Runner) {
     let jobs = gateway.audit_jobs_for_test();
     let inflight = gateway.inflight_for_test();
     let trigger = gateway.shutdown_trigger_for_test();
-    // What the still-finishing request holds, taken by the drain's hook.
-    let finishing: Arc<Mutex<Option<(Arc<AuditJobs>, tokio::sync::OwnedSemaphorePermit)>>> =
-        Arc::default();
-    let job_b = Arc::new(AtomicBool::new(false));
-    {
-        let finishing = Arc::clone(&finishing);
-        let landed = Arc::clone(&job_b);
-        gateway.on_inflight_drain_for_test(move || {
-            let held = finishing.lock().expect("finishing").take();
-            if let Some((jobs, permit)) = held {
-                jobs.spawn(async move { landed.store(true, Ordering::SeqCst) });
-                drop(permit);
-            }
-        });
-    }
     let mut server = tokio::spawn(async move { Box::pin(gateway.run()).await });
     let port = tokio::time::timeout(minute, bound)
         .await
@@ -153,6 +139,24 @@ async fn handed_off_at_the_deadline(runner: Runner) {
     jobs.seams.hold_commit.store(true, Ordering::SeqCst);
     jobs.seams.gate_jobs.store(true, Ordering::SeqCst);
 
+    // What the still-finishing request holds, taken by the drain's hook; and
+    // the window the in-flight drain was given, set as the hook runs.
+    let finishing: Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>> = Arc::default();
+    let inflight_window: Arc<Mutex<Option<Duration>>> = Arc::default();
+    let job_b = Arc::new(AtomicBool::new(false));
+    {
+        let finishing = Arc::clone(&finishing);
+        let window_seen = Arc::clone(&inflight_window);
+        let landed = Arc::clone(&job_b);
+        let jobs = Arc::clone(&jobs);
+        super::on_inflight_drain_for_test(&inflight, move |window| {
+            *window_seen.lock().expect("window") = Some(window);
+            let permit = finishing.lock().expect("finishing").take();
+            jobs.spawn(async move { landed.store(true, Ordering::SeqCst) });
+            drop(permit);
+        });
+    }
+
     let client = invoke_in_flight(port);
     tokio::time::timeout(minute, jobs.seams.parked.notified())
         .await
@@ -161,28 +165,51 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         .acquire_owned()
         .await
         .expect("the gate is open before shutdown");
-    *finishing.lock().expect("finishing") = Some((Arc::clone(&jobs), permit));
+    *finishing.lock().expect("finishing") = Some(permit);
     trigger.send(()).expect("run still holds the trigger");
 
-    let ended = loop {
-        tokio::select! {
-            () = jobs.seams.draining.notified() => {
-                let open = jobs.seams.drains.lock().expect("drains").last().copied();
-                if open.is_some_and(|open| open > 0) {
-                    jobs.seams.open_gate();
+    let ended = tokio::time::timeout(minute, async {
+        loop {
+            tokio::select! {
+                () = jobs.seams.draining.notified() => {
+                    let open = jobs.seams.drains.lock().expect("drains").last().copied();
+                    if open.is_some_and(|open| open > 0) {
+                        jobs.seams.open_gate();
+                    }
                 }
+                ended = &mut server => break ended,
             }
-            ended = &mut server => break ended,
         }
-    };
+    })
+    .await
+    .expect("run returns within a minute of the trigger");
     let ended = ended.expect("run does not panic");
     assert!(ended.is_ok(), "a graceful shutdown returns Ok: {ended:?}");
+    let inflight_window = inflight_window
+        .lock()
+        .expect("window")
+        .expect("the in-flight drain ran, and its hook with it");
     let drains = jobs.seams.drains.lock().expect("drains").clone();
     assert_eq!(
         drains,
         vec![2],
         "one audit drain, after the in-flight one, with both handed-off jobs open"
     );
+    let audit_window = jobs.seams.drain_windows.lock().expect("windows")[0];
+    if let Runner::Stalled = runner {
+        // The case under test: both drains reached with nothing left.
+        assert_eq!(
+            (inflight_window, audit_window),
+            (Duration::ZERO, Duration::ZERO),
+            "a runner fallen behind leaves both drains a 0 window"
+        );
+    }
+    if audit_window.is_zero() {
+        // A 0 audit window waits for nothing, so the writes may still be
+        // running as `run` returns: only the order above is claimed.
+        client.abort();
+        return;
+    }
     assert!(
         job_b.load(Ordering::SeqCst),
         "the late hand-off landed before run returned"
