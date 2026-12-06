@@ -50,7 +50,9 @@ a second copy of the checks.
 
 There is one exception, the target that does not exist yet (the wizard's first
 run). There the plan is made by `plan_text` over `init`'s template text, in
-memory and without a lock, because there is nothing to lock. `plan_text`
+memory and without a lock, because there is nothing to lock. So the route is
+`plan_config` for an existing file and `plan_text` over the template for a
+missing one. `plan_text`
 stays `pub(crate)`, so there is no visibility change. Both plans feed the same
 `PlanView` and the same printer.
 
@@ -216,6 +218,24 @@ because nothing is written:
      admin credential. The store line prints by the ordinary rule.
   The names printed match what the real first run creates, and a row checks
   this.
+  4. The real first run is two steps: `init` commits the config, the sample
+     files and the admin credential, and only then can the merge refuse. When
+     the merge would refuse, the preview prints `init`'s creations and then
+     gives the merge's refusal, with the real run's stderr and exit code. A
+     refused merge is never previewed as a clean no-op.
+  5. If the config appears after the first look, it is checked again just
+     before planning, and the existing-file route is taken, as the real run
+     would.
+- Client export: the export always works from the planned config with every
+  value bound for the store replaced by a placeholder
+  (`ConfigPlan::config_for_preview`, and the same for `plan_text`'s config).
+  No literal the real write would store can reach the export rows. The export
+  entry itself reads only the server address. A row checks that no stored
+  value appears anywhere in the output, and that the planned entry equals what
+  `setup export --dry-run` prints after the real import.
+- Empty discovery on an existing config with `--configure-client`: the real
+  run still exports to the clients, so the preview prints the "would not
+  change" line followed by the export's own dry run.
 - Empty discovery: an existing config prints the "would not change" line. A
   missing one prints the first-run view without a merge.
 - `--configure-client`: `run_config_export` is split into `load` followed by

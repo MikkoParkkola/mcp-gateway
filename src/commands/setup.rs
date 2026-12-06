@@ -343,15 +343,7 @@ fn import_servers(
     let written = super::config_write::write(output, mode, |config| {
         merge_and_plan(config, selected, &mut merged)
     });
-    written.map_err(|e| {
-        // The message can name a client's server and keys: escaped once,
-        // here, where it is printed.
-        super::fail(
-            super::CliExit::LocalFailure,
-            &shown(&e).to_string(),
-            "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
-        )
-    })?;
+    written.map_err(merge_refused)?;
     merged.print_after_write();
     Ok(merged.added.len())
 }
@@ -381,28 +373,8 @@ async fn preview_import(
     selected: &[&DiscoveredServer],
     configure_client: bool,
 ) -> ExitCode {
-    let refused = |e: String| {
-        super::fail(
-            super::CliExit::LocalFailure,
-            &shown(&e).to_string(),
-            "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
-        )
-    };
-    let mut merged = Merged::default();
     if output.exists() {
-        let plan = match super::config_write::plan_for_preview(output, mode, |config| {
-            merge_and_plan(config, selected, &mut merged)
-        }) {
-            Ok(plan) => plan,
-            Err(e) => return refused(e),
-        };
-        let mut view = plan.view().clone();
-        view.skipped.extend(merged.skipped);
-        super::dry_run::print_plan(&mut io::stdout(), output, &view);
-        // The plan, and its lock, are held until the export has worked out its rows from the planned config.
-        let code = preview_clients(plan.config(), output, configure_client).await;
-        drop(plan);
-        return code;
+        return preview_existing(output, mode, selected, configure_client).await;
     }
     // First run: init's checks, then the merge planned over init's template, in memory.
     let (template, samples) = match super::init_inputs(output, true, InitProfile::Local) {
@@ -412,32 +384,89 @@ async fn preview_import(
     if let Err(e) = mcp_gateway::cli_support::check_init_store(&template) {
         return super::fail(super::CliExit::LocalFailure, &e, &super::init_writable(output));
     }
-    let (planned, mut view) = match mcp_gateway::config_persistence::plan_text(
+    // A config that appeared since the first look is the existing-file case, as the real run would find it.
+    if output.exists() {
+        return preview_existing(output, mode, selected, configure_client).await;
+    }
+    // What init alone creates: the real first run commits it before the merge, so a refused merge still shows it.
+    let init_view = |view: &mut mcp_gateway::config_persistence::PlanView,
+                     planned: &Config| {
+        let mut added: Vec<String> = planned.backends.keys().cloned().collect();
+        added.sort();
+        view.creates = true;
+        view.changes = true;
+        view.added = added;
+        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty())
+            && !parent.exists()
+        {
+            view.also_creates.push(parent.to_path_buf());
+        }
+        view.also_creates
+            .extend(samples.iter().map(|(path, _)| path.clone()));
+        // init stores the admin credential it generates.
+        view.stored_fields.insert(0, "auth.bearer_token".to_owned());
+    };
+    let mut merged = Merged::default();
+    let planned = mcp_gateway::config_persistence::plan_text(
         output,
         Some(&template),
         mode,
         |config| merge_and_plan(config, selected, &mut merged),
-    ) {
+    );
+    let (planned, mut view) = match planned {
         Ok(planned) => planned,
-        Err(e) => return refused(e),
+        Err(e) => {
+            // The real run has created the config by now; show that, then the merge's own refusal and exit code.
+            if let Ok((bare, mut view)) = mcp_gateway::config_persistence::plan_text(
+                output,
+                Some(&template),
+                mode,
+                |_| Ok(SecretPlan::none()),
+            ) {
+                init_view(&mut view, &bare);
+                super::dry_run::print_plan(&mut io::stdout(), output, &view);
+            }
+            return merge_refused(e);
+        }
     };
     // Everything in the new file is new: the template's own backends and the merge's.
-    let mut added: Vec<String> = planned.backends.keys().cloned().collect();
-    added.sort();
-    view.creates = true;
-    view.changes = true;
-    view.added = added;
+    init_view(&mut view, &planned);
     view.skipped.extend(merged.skipped);
-    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty())
-        && !parent.exists()
-    {
-        view.also_creates.push(parent.to_path_buf());
-    }
-    view.also_creates.extend(samples.into_iter().map(|(path, _)| path));
-    // init stores the admin credential it generates.
-    view.stored_fields.insert(0, "auth.bearer_token".to_owned());
     super::dry_run::print_plan(&mut io::stdout(), output, &view);
     preview_clients(&planned, output, configure_client).await
+}
+
+/// The wizard's dry run over a config that exists: the merge planned under the config lock and printed, then the
+/// client export over the planned config, with the plan (and its lock) held until the export has worked out its rows.
+async fn preview_existing(
+    output: &Path,
+    mode: CommentLoss,
+    selected: &[&DiscoveredServer],
+    configure_client: bool,
+) -> ExitCode {
+    let mut merged = Merged::default();
+    let plan = match super::config_write::plan_for_preview(output, mode, |config| {
+        merge_and_plan(config, selected, &mut merged)
+    }) {
+        Ok(plan) => plan,
+        Err(e) => return merge_refused(e),
+    };
+    let mut view = plan.view().clone();
+    view.skipped.extend(merged.skipped);
+    super::dry_run::print_plan(&mut io::stdout(), output, &view);
+    let code = preview_clients(&plan.config_for_preview(), output, configure_client).await;
+    drop(plan);
+    code
+}
+
+/// A refused merge, as the real import prints it: the message can name a client's server and keys, so it is escaped
+/// once, here.
+fn merge_refused(e: String) -> ExitCode {
+    super::fail(
+        super::CliExit::LocalFailure,
+        &shown(&e).to_string(),
+        "Fix the server entry or file named above, then rerun 'mcp-gateway setup wizard'.",
+    )
 }
 
 /// The client export's dry run over `planned`, when `--configure-client` asks for it.

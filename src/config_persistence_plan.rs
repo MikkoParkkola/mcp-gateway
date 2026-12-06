@@ -219,11 +219,11 @@ impl ConfigPlan {
         &self.view
     }
 
-    /// The edited config, literals still in place: for a dry run that works out what follows the write (the
-    /// wizard's client export). Never printed.
+    /// The edited config as a preview may use it: every value bound for the secret store replaced by a placeholder,
+    /// so nothing worked out from it (the wizard's client export) can carry a literal the real write would store.
     #[must_use]
-    pub fn config(&self) -> &Config {
-        &self.config
+    pub fn config_for_preview(&self) -> Config {
+        without_stored_values(&self.config, &self.secrets)
     }
 
     /// The target check `apply` makes before it writes, made without writing: a dry run reports the refusal the
@@ -459,9 +459,34 @@ where
     })
 }
 
+/// Stands in for a value the secret store would keep, in a config only a preview uses.
+pub(crate) const STORED_PLACEHOLDER: &str = "<stored when written>";
+
+/// `config` with every literal `secrets` would move to the store replaced by [`STORED_PLACEHOLDER`].
+fn without_stored_values(config: &Config, secrets: &SecretPlan) -> Config {
+    let mut config = config.clone();
+    for planned in secrets.backends() {
+        let Some(backend) = config.backends.get_mut(&planned.name) else {
+            continue;
+        };
+        for (header, key, _) in &planned.literals {
+            let map = if *header {
+                &mut backend.headers
+            } else {
+                &mut backend.env
+            };
+            if let Some(value) = map.get_mut(key) {
+                STORED_PLACEHOLDER.clone_into(value);
+            }
+        }
+    }
+    config
+}
+
 /// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and without reading
 /// the config file (the load may still read the env files a load reads): what a plan needs that no file can tell.
-/// `path` names the file in messages only. Returns the edited config, literals still in place, and the view.
+/// `path` names the file in messages only. Returns the edited config with every value bound for the store replaced
+/// by a placeholder (as [`ConfigPlan::config_for_preview`]), and the view.
 pub(crate) fn plan_text<F>(
     path: &Path,
     current: Option<&str>,
@@ -479,7 +504,7 @@ where
         })
         .transpose()?;
     core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit)
-        .map(|(config, _, view)| (config, view))
+        .map(|(config, secrets, view)| (without_stored_values(&config, &secrets), view))
 }
 
 /// Row D15's seam: a plan whose substitution step skips its planned fields, so `apply` must catch a literal still in

@@ -341,13 +341,19 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
     }
 }
 
-/// Row 9: `setup wizard --dry-run --configure-client` leaves every client file byte-identical.
+/// Row 9: `setup wizard --dry-run --configure-client` leaves every client file byte-identical; no stored value
+/// appears anywhere in its output, the export rows included; and its planned gateway entry is the one
+/// `setup export --dry-run` prints after the real import.
 #[test]
 fn wizard_dry_run_with_configure_client_leaves_client_files_alone() {
     let home = tempfile::tempdir().expect("home");
     let home = home.path();
-    cursor_clients(home, &serde_json::json!({"zq-client": {"command": "npx"}}));
+    cursor_clients(
+        home,
+        &serde_json::json!({"zq-client": {"command": "npx", "env": {"API_KEY": CANARY}}}),
+    );
     let path = config(home, "");
+    let path_arg = path.to_str().expect("utf-8").to_owned();
     let before = snapshot(home);
     let out = run(
         home,
@@ -358,12 +364,60 @@ fn wizard_dry_run_with_configure_client_leaves_client_files_alone() {
             "--configure-client",
             "--dry-run",
             "--output",
-            path.to_str().expect("utf-8"),
+            &path_arg,
         ],
         None,
     );
     assert!(out.status.success(), "{}\n{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(snapshot(home), before, "client files and the config keep their bytes");
+    assert_no_canary(&out);
+
+    let real = run(home, &["setup", "wizard", "--yes", "--output", &path_arg], None);
+    assert!(real.status.success(), "{}", text(&real.stderr));
+    let export = run(
+        home,
+        &["setup", "export", "--target", "all", "--dry-run", "--config", &path_arg],
+        None,
+    );
+    assert!(export.status.success(), "{}", text(&export.stderr));
+    assert_eq!(
+        planned_entry(&text(&out.stdout)),
+        planned_entry(&text(&export.stdout)),
+        "the wizard's preview exports what setup export would after the real write"
+    );
+}
+
+/// The "Planned gateway entry" block of an export's output: its heading and the JSON up to the next blank line.
+fn planned_entry(stdout: &str) -> String {
+    stdout
+        .lines()
+        .skip_while(|l| !l.starts_with("Planned gateway entry"))
+        .take_while(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Grok r3 #1: on a first run the real wizard creates the config with `init`, then the merge refuses. The preview
+/// shows `init`'s creations, then gives the merge's refusal with the real run's exit code and stderr.
+#[test]
+fn wizard_first_run_dry_run_shows_init_then_the_merge_refusal() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    cursor_clients(
+        home,
+        &serde_json::json!({
+            "zq-unresolved": {"command": "npx", "env": {"API_KEY": "file:/nonexistent/zq-dry-run/token"}},
+        }),
+    );
+    let target = home.join("gateway.yaml");
+    let target = target.to_str().expect("utf-8").to_owned();
+    let preview = run(home, &["setup", "wizard", "--yes", "--dry-run", "--output", &target], None);
+    assert!(
+        text(&preview.stdout).contains("Dry run: would create "),
+        "{}",
+        text(&preview.stdout)
+    );
+    assert_refused_alike(home, &["setup", "wizard", "--yes", "--output", &target]);
 }
 
 /// Row 10: `cap discover --write-config --dry-run --format json` keeps stdout one JSON document; the preview goes
