@@ -24,10 +24,15 @@ async fn a_remote_add_or_remove_writes_nothing_locally() {
         full.extend_from_slice(&argv);
         let cli = Cli::try_parse_from(full).expect("parses");
         let code = dispatch(cli, crate::retire::RetireCell::default()).await;
-        assert_ne!(
-            code,
-            std::process::ExitCode::SUCCESS,
-            "{argv:?}: no gateway answered, so it cannot succeed"
+        // The remote path's own exits: 3 with no MCP_GATEWAY_TOKEN (refused
+        // before any request), 5 with one (nothing listens on port 9). A
+        // local run would exit 0 and write, or 1. Both are allowed because
+        // dispatch reads the token from the process environment, as api does,
+        // with no credential seam; adding one would thread a test-only source
+        // through production dispatch, and a parallel test must not set env.
+        assert!(
+            code == std::process::ExitCode::from(3) || code == std::process::ExitCode::from(5),
+            "{argv:?}: must leave by the remote path, got {code:?}"
         );
         assert_eq!(
             std::fs::read_to_string(&path).expect("read config"),

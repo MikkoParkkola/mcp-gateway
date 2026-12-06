@@ -48,7 +48,7 @@ pub struct DashboardLinkTls {
     /// (`mtls.require_client_cert`); pair with `--client-key`.
     #[arg(long, env = "MCP_GATEWAY_CLIENT_CERT", requires = "client_key")]
     pub client_cert: Option<PathBuf>,
-    /// PEM private key for `--client-cert`.
+    /// Path to the PEM private key for `--client-cert`.
     #[arg(long, env = "MCP_GATEWAY_CLIENT_KEY", requires = "client_cert")]
     pub client_key: Option<PathBuf>,
     /// PEM CA the gateway's server certificate must chain to; replaces the

@@ -62,6 +62,18 @@ takes the gateway's base URL from the first of these that is set:
 The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
 `MCP_GATEWAY_TOKEN` environment variable.
 
+`backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
+`config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
+one request the web UI sends, once, so the gateway applies that route's permission, validation and audit; nothing is
+written on this machine. If the answer to a change is lost, the command exits 8 and does not retry: check the
+gateway before you send it again. `config show` prints a sanitized snapshot, not gateway.yaml text. `backends
+revive` exits 6, with the gateway's answer on stdout, when the backend's transport was not rebuilt.
+
+`add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
+names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
+`--env-file`, `--keep-as-text` or `--force`, and `remove` takes no `--force`. `list` (without `--available`) and
+`get` read the local file only and refuse a gateway destination.
+
 ## Request bodies
 
 `api --data` takes a body inline, from `@FILE`, or from standard input (`-`), up to 16 MiB. It must be JSON, with
@@ -98,6 +110,8 @@ Every command is in one class:
 | `audit lookup-email` | `JSON_DEFAULT` |
 | `audit show` | `JSON_DEFAULT` |
 | `audit verify` | `JSON_CAPABLE` |
+| `backends revive` | `JSON_DEFAULT` |
+| `backends update` | `JSON_DEFAULT` |
 | `cap discover` | `JSON_CAPABLE` |
 | `cap import` | `ACTION` |
 | `cap import-url` | `ACTION` |
@@ -108,7 +122,11 @@ Every command is in one class:
 | `cap search` | `JSON_CAPABLE` |
 | `cap test` | `JSON_CAPABLE` |
 | `cap validate` | `JSON_CAPABLE` |
+| `config reload` | `JSON_DEFAULT` |
+| `config show` | `JSON_DEFAULT` |
 | `dashboard-link` | `JSON_CAPABLE` |
+| `discovery adopt` | `JSON_DEFAULT` |
+| `discovery list` | `JSON_DEFAULT` |
 | `doctor` | `JSON_CAPABLE` |
 | `events dead-letters` | `JSON_DEFAULT` |
 | `get` | `JSON_CAPABLE` |
@@ -126,6 +144,7 @@ Every command is in one class:
 | `provenance public-key` | `JSON_DEFAULT` |
 | `provenance verify` | `JSON_CAPABLE` |
 | `ranking eval` | `JSON_CAPABLE` |
+| `registry search` | `JSON_DEFAULT` |
 | `remove` | `ACTION` |
 | `runtime compile` | `JSON_DEFAULT` |
 | `serve` | `ACTION` |
@@ -164,13 +183,19 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
 | `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `backends revive` | (none) | the gateway's answer, passed through |
+| `backends update` | (none) | the gateway's answer, passed through |
 | `cap discover` | `--format json` | the discovered servers |
 | `cap list` | `--json` | schema_version, directory, capabilities |
 | `cap registry-list` | `--json` | schema_version, capabilities |
 | `cap search` | `--json` | schema_version, query, capabilities |
 | `cap test` | `--json` | schema_version, capability, arguments, result |
 | `cap validate` | `--json` | schema_version, name, description, provider, auth, warnings |
+| `config reload` | (none) | the gateway's answer, passed through |
+| `config show` | (none) | the gateway's sanitized config snapshot, passed through |
 | `dashboard-link` | `--json` | schema_version, url |
+| `discovery adopt` | (none) | the gateway's answer, passed through |
+| `discovery list` | (none) | the gateway's answer, passed through |
 | `doctor` | `--format json` | the doctor report (`doctor.v1`) |
 | `events dead-letters` | (none) | the gateway's answer, passed through |
 | `get` | `--json` | schema_version, name, transport, description, enabled, command, url, env, headers |
@@ -187,6 +212,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `provenance public-key` | (none) | jwk, thumbprint |
 | `provenance verify` | `--json` | schema_version, status, accepted, kid, reason |
 | `ranking eval` | `--format json` | the evaluation report |
+| `registry search` | (none) | the gateway's answer, passed through |
 | `runtime compile` | (none) | the compiled plan |
 | `skills list` | `--json` | schema_version, registry, skills |
 | `skills search` | `--json` | schema_version, query, skills |
