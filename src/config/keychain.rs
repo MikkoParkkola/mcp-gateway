@@ -62,9 +62,16 @@ pub(crate) fn bounded<T: Send + 'static>(
 ) -> Result<T, KeychainError> {
     use std::sync::mpsc;
     let (send, receive) = mpsc::sync_channel(1);
+    #[cfg(test)]
+    let gate = park::take();
     std::thread::Builder::new()
         .name("keychain-call".into())
         .spawn(move || {
+            // Parked until the row lets go of its sender (or drops it on a panic).
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                let _ = gate.recv();
+            }
             std::thread::sleep(delay);
             // A receiver that timed out is gone; the value is wiped on drop.
             let _ = send.send(call());
@@ -76,6 +83,25 @@ pub(crate) fn bounded<T: Send + 'static>(
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(KeychainError::Unavailable(
             "the keychain call ended without an answer".into(),
         )),
+    }
+}
+
+/// A row's release signal for the next [`bounded`] call on its own thread:
+/// that call's native work waits until the row drops the sender, so a "still
+/// running" claim needs no time window.
+#[cfg(test)]
+pub(crate) mod park {
+    use std::cell::RefCell;
+    use std::sync::mpsc::Receiver;
+    thread_local! {
+        static GATE: RefCell<Option<Receiver<()>>> = const { RefCell::new(None) };
+    }
+    /// Parks the next keychain call made on this thread until `gate`'s sender is dropped.
+    pub(crate) fn set(gate: Receiver<()>) {
+        GATE.with(|slot| *slot.borrow_mut() = Some(gate));
+    }
+    pub(super) fn take() -> Option<Receiver<()>> {
+        GATE.with(|slot| slot.borrow_mut().take())
     }
 }
 
