@@ -64,6 +64,7 @@ struct Gw {
     base: String,
     dir: Arc<tempfile::TempDir>,
     log: Arc<TransparencyLogger>,
+    state: Arc<super::AppState>,
     _store: crate::gateway::router::tests::FixtureDir,
 }
 
@@ -128,7 +129,7 @@ impl Gw {
             .await
             .expect("a loopback port");
         let base = format!("http://{}", listener.local_addr().expect("its address"));
-        let app = create_router(state)
+        let app = create_router(Arc::clone(&state))
             .layer(axum::Extension(cache))
             .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move {
@@ -138,8 +139,24 @@ impl Gw {
             base,
             dir,
             log,
+            state,
             _store: store,
         }
+    }
+
+    /// Stop backend `name`: a stopped backend is terminal, so a revive
+    /// answers without rebuilding its transport.
+    async fn stop_backend(&self, name: &str) {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test: the fixture's own registry, not a tenant read"
+        )]
+        let backend = self
+            .state
+            .backends
+            .get(name)
+            .expect("the backend is registered");
+        backend.stop().await.expect("the backend stops");
     }
 
     fn yaml(&self) -> String {
@@ -432,6 +449,21 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         )
         .await;
     }
+    // A backend the gateway cannot rebuild (stopped on both sides): each
+    // revive answers 200 with transport_rebuilt false, and the CLI exits 6
+    // with that body.
+    ui_gw.stop_backend("a").await;
+    cli_gw.stop_backend("a").await;
+    let (not_revived, _) = same(
+        pair,
+        (Method::POST, "/ui/api/backends/a/revive", None),
+        &["backends", "revive", "a"],
+    )
+    .await;
+    assert_eq!(
+        not_revived["transport_rebuilt"], false,
+        "premise: the revive did not rebuild: {not_revived}"
+    );
     // A principal that is not an admin: the same refusal on both sides, and
     // nothing written or audited differently.
     let (refused, _) = same_as(
