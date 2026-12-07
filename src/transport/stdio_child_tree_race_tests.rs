@@ -50,7 +50,8 @@ fn stepping(mut tree: ChildTree) -> std::thread::JoinHandle<Option<std::process:
 
 /// R-lock-first-step: an exited leader's tree is stepped while the step that
 /// reaps it is parked holding the ending's lock. The return never blocks on it:
-/// both passes name the tree busy, and neither sends it anything. Released, the
+/// K names the tree busy, the final pass busy (or unvisited past its deadline),
+/// and neither sends it anything. Released, the
 /// tree is reaped. Sabotage: the reap outside the lock -> the return takes the
 /// lock and the tree is not busy -> red.
 #[tokio::test]
@@ -72,10 +73,21 @@ async fn r_lock_first_step_the_return_counts_a_tree_being_reaped_busy_and_sends_
     deadline.end_at_return(stop).await;
     let raw = pid.as_raw_nonzero().get();
     assert_eq!(listed(&deadline, 0, "busy"), [raw], "K names the tree busy");
-    assert_eq!(
-        listed(&deadline, 1, "busy"),
-        [raw],
-        "the final pass names it busy"
+    // The final pass owns one minimum phase before the deadline: a host stall
+    // past it files an entry the pass never reached `unvisited`, which is
+    // right too. Either way it is unconfirmed, and nothing is sent to it.
+    let passes = deadline
+        .last_return_for_test()
+        .expect("the return made its report");
+    let last = &passes[1];
+    let named = |list: &str| listed(&deadline, 1, list).contains(&raw);
+    assert!(
+        named("busy") || named("unvisited"),
+        "the final pass names it busy or unvisited: {last:?}"
+    );
+    assert!(
+        !named("signalled") && !named("failed"),
+        "the final pass sent the tree something: {last:?}"
     );
     assert!(
         !signal_log::killed_by_return(pid),
