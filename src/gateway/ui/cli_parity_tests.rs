@@ -404,19 +404,19 @@ const CONFIG_WRITES: &[WriteSite] = &[
         },
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "create_backup",
         BACKUP,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
         "src/commands/config_export/mod.rs",
-        "merge_into_config",
+        "write_doc",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "rollback_client_config",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),

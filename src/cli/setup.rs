@@ -91,8 +91,6 @@ pub enum SetupCommand {
         watch: bool,
 
         /// Show what would change without writing anything
-        ///
-        /// Refused with --rollback and --watch, which write.
         #[arg(long, conflicts_with_all = ["rollback", "watch"])]
         dry_run: bool,
 

@@ -77,6 +77,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "third-party MCP client config JSON edited to add the gateway entry; no gateway secret",
     ),
     (
+        "src/commands/config_export/backup.rs",
+        "third-party MCP client config JSON: its backup, the read-back check of the written entry and the rollback; no gateway secret",
+    ),
+    (
         "src/commands/api.rs",
         "operator-named request body for one api call (--data @FILE), read size-capped at 16 MiB and sent as given; not a config or secret file",
     ),

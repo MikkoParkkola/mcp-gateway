@@ -236,13 +236,19 @@ fn discover_dry_run_names_replacements_and_size_only_with_stored_values() {
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
     assert_eq!(snapshot(home), before, "a dry run writes nothing");
     assert!(stdout.contains("\n  add backend 'zq-plain'\n"), "{stdout}");
-    assert!(stdout.contains("\n  replace backend 'zq-same'\n"), "{stdout}");
+    assert!(
+        stdout.contains("\n  replace backend 'zq-same'\n"),
+        "{stdout}"
+    );
     assert!(
         stdout.contains("\n  would replace 'zq-sec'; may be skipped when written: size\n"),
         "{stdout}"
     );
     for name in ["zq-plain", "zq-same"] {
-        assert!(!stdout.contains(&format!("'{name}'; may be skipped")), "{stdout}");
+        assert!(
+            !stdout.contains(&format!("'{name}'; may be skipped")),
+            "{stdout}"
+        );
     }
     assert_no_canary(&out);
 }
