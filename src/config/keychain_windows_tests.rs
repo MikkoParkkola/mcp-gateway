@@ -188,7 +188,11 @@ fn held_elsewhere(lock: &std::path::Path) -> bool {
     let lock = lock.to_path_buf();
     std::thread::spawn(move || {
         matches!(
-            crate::config_persistence::lock::lock_file_blocking(&lock, "the in-flight lock", Instant::now()),
+            crate::config_persistence::lock::lock_file_blocking(
+                &lock,
+                "the in-flight lock",
+                Instant::now()
+            ),
             Err(crate::config_persistence::lock::NotLocked::Busy)
         )
     })
@@ -221,7 +225,10 @@ fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
     let got = store.delete_holding(&fresh("parked"), held);
     assert_eq!(got, Err(StoreError::TimedOut), "{ROW}");
     // The call has not been released: the lock must still be its.
-    assert!(held_elsewhere(&lock), "{ROW}: the lock went with the caller");
+    assert!(
+        held_elsewhere(&lock),
+        "{ROW}: the lock went with the caller"
+    );
     drop(release);
     let freed = Instant::now() + Duration::from_secs(30);
     while held_elsewhere(&lock) {

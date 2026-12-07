@@ -154,11 +154,7 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
         assert!(!file.exists(), "{ROW} the deleted entry's file is gone");
     } else {
         // Off Unix the files delete is refused before the vault is opened: nothing attempted.
-        assert_eq!(
-            status,
-            StatusCode::CONFLICT,
-            "{ROW} delete: {body}"
-        );
+        assert_eq!(status, StatusCode::CONFLICT, "{ROW} delete: {body}");
         assert!(file.is_file(), "{ROW} the refused entry's file stays");
     }
     drop(shared);

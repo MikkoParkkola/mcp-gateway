@@ -459,4 +459,3 @@ fn capability_symlink_loop_refuses() {
     let got = naming(&sources, &name);
     assert_eq!(got, Err(super::CAP_UNREAD.to_owned()), "{ROW}");
 }
-

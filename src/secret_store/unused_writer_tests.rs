@@ -63,7 +63,11 @@ fn w2_writer_stays_refused_while_the_call_holds_its_lock() {
     let got = check(&rig.vault, &rig.store, &naming(&rig.name));
     hold.release();
     assert_eq!(got, Err(NamesPending { class: None }), "{ROW}");
-    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(
+        rig.store.calls(),
+        Vec::<String>::new(),
+        "{ROW}: store asked"
+    );
     assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
 }
 
@@ -86,7 +90,13 @@ fn w4_a_non_busy_lock_error_keeps_the_writer_refused() {
     let (rig, _) = marked_rig();
     block_lock(rig.dir.path(), &rig.name);
     let got = check(&rig.vault, &rig.store, &naming(&rig.name));
-    assert_eq!(got, Err(NamesPending { class: Some("lock") }), "{ROW}");
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("lock")
+        }),
+        "{ROW}"
+    );
     assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
 }
 
@@ -107,7 +117,11 @@ fn w5_an_unnamed_mark_takes_no_vault_lock() {
     );
     assert_eq!(got, Ok(()), "{ROW}");
     assert!(!opened.get(), "{ROW}: the vault was opened");
-    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(
+        rig.store.calls(),
+        Vec::<String>::new(),
+        "{ROW}: store asked"
+    );
     assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: probed");
 }
 
@@ -125,8 +139,18 @@ fn w6_a_vault_held_past_the_deadline_keeps_the_writer_refused() {
         Instant::now() + Duration::from_millis(50),
     );
     hold.release();
-    assert_eq!(got, Err(NamesPending { class: Some("lock") }), "{ROW}");
-    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("lock")
+        }),
+        "{ROW}"
+    );
+    assert_eq!(
+        rig.store.calls(),
+        Vec::<String>::new(),
+        "{ROW}: store asked"
+    );
 }
 
 #[test]
@@ -160,7 +184,11 @@ fn w8_no_mark_at_all_accepts() {
     let rig = fault_rig();
     let got = check(&rig.vault, &rig.store, &naming(&rig.name));
     assert_eq!(got, Ok(()), "{ROW}");
-    assert_eq!(rig.store.calls(), Vec::<String>::new(), "{ROW}: store asked");
+    assert_eq!(
+        rig.store.calls(),
+        Vec::<String>::new(),
+        "{ROW}: store asked"
+    );
 }
 
 #[test]

@@ -560,8 +560,8 @@ pub(crate) fn pending_named(
         return Ok(());
     }
     let vault = open_vault().map_err(|_| FAILED)?;
-    let _held = lock_file_blocking(vault.lock_path(), "the secret vault", deadline)
-        .map_err(|_| LOCK)?;
+    let _held =
+        lock_file_blocking(vault.lock_path(), "the secret vault", deadline).map_err(|_| LOCK)?;
     let probed = super::inflight::probe_all(vault.index(), stores);
     // Decided by a fresh read, never by what the probe returned: an index the
     // probe could not read returns no marks.

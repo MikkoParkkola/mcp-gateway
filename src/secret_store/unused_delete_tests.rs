@@ -522,7 +522,10 @@ fn exists_error_writes_no_line() {
         store.calls()
     );
     assert!(
-        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::NotAttempted(_))),
+        matches!(
+            got,
+            Err(DeleteRefused::TimedOut | DeleteRefused::NotAttempted(_))
+        ),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");

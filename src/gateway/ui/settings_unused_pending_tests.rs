@@ -34,7 +34,10 @@ fn lock_of(dir: &Path, name: &str) -> PathBuf {
     let suffix = name.rsplit('.').next().expect("suffix");
     let parent = dir.join("secrets-inflight");
     let made = std::fs::DirBuilder::new().mode(0o700).create(&parent);
-    assert!(made.is_ok() || parent.is_dir(), "fixture: lock dir {made:?}");
+    assert!(
+        made.is_ok() || parent.is_dir(),
+        "fixture: lock dir {made:?}"
+    );
     parent.join(format!("{suffix}.lock"))
 }
 
@@ -94,8 +97,8 @@ async fn a_save_naming_a_pending_entry_is_refused_until_the_probe_ends_it() {
     held.release();
     let (status, body) = save_environment(&route).await;
     assert_eq!(status, StatusCode::OK, "{ROW}: after the call ended {body}");
-    let index = std::fs::read_to_string(route.dir.path().join("secrets-index.jsonl"))
-        .expect("index");
+    let index =
+        std::fs::read_to_string(route.dir.path().join("secrets-index.jsonl")).expect("index");
     assert!(
         index.contains(r#""op":"delete_ended""#),
         "{ROW}: the writer's probe wrote no end line:\n{index}"
@@ -111,7 +114,10 @@ async fn the_listing_shows_a_pending_entry_with_its_age() {
     let body = listed(ROW, &route).await;
     held.release();
     let entries = body["entries"].as_array().cloned().unwrap_or_default();
-    let rows: Vec<&Value> = entries.iter().filter(|e| e["name"] == name.as_str()).collect();
+    let rows: Vec<&Value> = entries
+        .iter()
+        .filter(|e| e["name"] == name.as_str())
+        .collect();
     assert_eq!(rows.len(), 1, "{ROW}: one row for the entry: {body}");
     let row = rows[0];
     assert_eq!(row["pending"], true, "{ROW}: {body}");

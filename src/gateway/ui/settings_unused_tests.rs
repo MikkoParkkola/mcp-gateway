@@ -490,11 +490,7 @@ async fn delete_route_files_refused_off_unix() {
     const VALUE: &str = "unused-off-unix-canary";
     let (route, name) = unnamed_entry(ROW, VALUE).await;
     let response = delete(&route, &name, "files", true).await;
-    assert_eq!(
-        response.status(),
-        StatusCode::CONFLICT,
-        "{ROW}: delete"
-    );
+    assert_eq!(response.status(), StatusCode::CONFLICT, "{ROW}: delete");
     assert!(secret_file(&route, &name).is_file(), "{ROW}: file remains");
 }
 

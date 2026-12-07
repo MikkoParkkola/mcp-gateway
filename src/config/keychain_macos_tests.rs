@@ -230,7 +230,10 @@ fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
     let got = store.delete_holding("gw-parked", held);
     assert_eq!(got, Err(StoreError::TimedOut), "{ROW}");
     // The call has not been released: the lock must still be its.
-    assert!(held_elsewhere(&lock), "{ROW}: the lock went with the caller");
+    assert!(
+        held_elsewhere(&lock),
+        "{ROW}: the lock went with the caller"
+    );
     drop(release);
     let freed = Instant::now() + Duration::from_secs(30);
     while held_elsewhere(&lock) {

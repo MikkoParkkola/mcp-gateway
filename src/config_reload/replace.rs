@@ -354,8 +354,11 @@ impl ReloadContext {
         let config_path = self.config_path.clone();
         let candidate = template.bytes().to_vec();
         tokio::task::spawn_blocking(move || {
-            pending_named_at(&config_path, &candidate, deadline)
-                .map_err(|refused| ReplaceError::EntryPending { class: refused.class })
+            pending_named_at(&config_path, &candidate, deadline).map_err(|refused| {
+                ReplaceError::EntryPending {
+                    class: refused.class,
+                }
+            })
         })
         .await
         .unwrap_or(Err(ReplaceError::EntryPending {
