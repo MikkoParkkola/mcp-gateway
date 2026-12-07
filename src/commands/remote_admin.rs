@@ -96,7 +96,19 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             let command = if trailing_command.is_empty() {
                 command.clone()
             } else {
-                Some(trailing_command.join(" "))
+                // The gateway splits `command` back into argv, so each
+                // argument is quoted to survive that split (an empty one or one
+                // with a space included).
+                // ponytail: quoted by this host's rules; a quoted argument can
+                // split differently on a gateway on another OS. An argv field
+                // on the route would remove that ceiling.
+                let Some(joined) = crate::transport::join_command(trailing_command) else {
+                    return Route::Refused(
+                        "add",
+                        "a command argument holds a NUL byte and cannot be sent".to_owned(),
+                    );
+                };
+                Some(joined)
             };
             let mut body = json!({ "name": name });
             put(&mut body, "command", command.map(Value::from));
@@ -120,7 +132,10 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
                     "with a gateway destination, remove takes no --force".to_owned(),
                 );
             }
-            let mut call = call(ApiMethod::Delete, named(routes::UI_BACKEND, name), None);
+            let Some(path) = named(routes::UI_BACKEND, name) else {
+                return Route::Refused("remove", unnamed(name));
+            };
+            let mut call = call(ApiMethod::Delete, path, None);
             call.ask = (!yes).then(|| format!("Remove backend '{name}'?"));
             (call, remote)
         }
@@ -157,6 +172,9 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             unset,
             remote,
         }) => {
+            let Some(path) = named(routes::UI_BACKEND, name) else {
+                return Route::Refused("backends update", unnamed(name));
+            };
             let mut body = json!({});
             put(&mut body, "command", command.clone().map(Value::from));
             put(&mut body, "url", url.clone().map(Value::from));
@@ -173,13 +191,13 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
                 let mcp_gateway::cli::remote_admin::UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
             }
-            (
-                call(ApiMethod::Patch, named(routes::UI_BACKEND, name), Some(body)),
-                remote,
-            )
+            (call(ApiMethod::Patch, path, Some(body)), remote)
         }
         Command::Backends(BackendsCommand::Revive { name, remote }) => {
-            let mut call = call(ApiMethod::Post, named(routes::UI_BACKEND_REVIVE, name), None);
+            let Some(path) = named(routes::UI_BACKEND_REVIVE, name) else {
+                return Route::Refused("backends revive", unnamed(name));
+            };
+            let mut call = call(ApiMethod::Post, path, None);
             call.after = After::Revive;
             (call, remote)
         }
@@ -253,13 +271,20 @@ fn put(body: &mut Value, key: &str, value: Option<Value>) {
 
 /// `route` with its `{name}` segment set to `name`, percent-encoded as one
 /// path segment: a `/` or `?` in a name cannot move the request elsewhere
-/// (api refuses an encoded separator before sending).
-fn named(route: &str, name: &str) -> String {
-    let mut url = reqwest::Url::parse("http://segment.invalid/").expect("a fixed URL parses");
-    if let Ok(mut segments) = url.path_segments_mut() {
-        segments.push(name);
+/// (api refuses an encoded separator before sending). `None` for an empty,
+/// `.` or `..` name, which URL rules drop or resolve instead of sending.
+fn named(route: &str, name: &str) -> Option<String> {
+    if matches!(name, "" | "." | "..") {
+        return None;
     }
-    route.replace("{name}", url.path().trim_start_matches('/'))
+    let mut url = reqwest::Url::parse("http://segment.invalid/").ok()?;
+    url.path_segments_mut().ok()?.push(name);
+    Some(route.replace("{name}", url.path().trim_start_matches('/')))
+}
+
+/// The refusal of a backend name that cannot be one path segment.
+fn unnamed(name: &str) -> String {
+    format!("{name:?} is not a backend name that can be sent")
 }
 
 /// The stderr line `config show` adds: the body is not gateway.yaml text.
@@ -290,6 +315,8 @@ where
     };
     let seen = std::sync::Mutex::new(None);
     let seen_ref = &seen;
+    // Only the revive check reads the body; api renders it either way.
+    let keep_body = call.after == After::Revive;
     let outcome = run_api_with(
         &args,
         base,
@@ -300,7 +327,7 @@ where
             let reply = send(request);
             async move {
                 let reply = reply.await;
-                if let Ok(response) = &reply {
+                if let (true, Ok(response)) = (keep_body, &reply) {
                     *seen_ref
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -335,6 +362,38 @@ fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcom
 /// The stderr line of a revive the gateway answered without rebuilding.
 const NOT_REVIVED_NOTE: &str =
     "backends revive: the gateway did not rebuild the backend's transport.\n";
+
+/// A typed command on its production send, for the router's parity rows that
+/// drive it against a served router: `argv` after `mcp-gateway`, its
+/// `--gateway` included, with `bearer` as the credential. Asks nothing.
+#[cfg(test)]
+pub(crate) async fn run_for_tests(argv: &[&str], base: &str, bearer: &str) -> CliOutcome {
+    use clap::Parser as _;
+    let words = std::iter::once("mcp-gateway").chain(argv.iter().copied());
+    let cli = crate::cli::Cli::try_parse_from(words)
+        .unwrap_or_else(|e| panic!("{argv:?}: does not parse: {e}"));
+    let Route::Remote(call, _) = route(cli.command.as_ref()) else {
+        panic!("{argv:?}: must go to the gateway");
+    };
+    run_with(
+        &call,
+        base,
+        &LinkTls::default(),
+        |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
+        |request| async move {
+            admin_call_url(
+                request.method,
+                request.url,
+                &request.token,
+                &request.tls,
+                request.body.as_ref(),
+                request.if_match.as_ref(),
+            )
+            .await
+        },
+    )
+    .await
+}
 
 /// The production send: resolve the destination as api does, then
 /// [`run_with`] on the shared transport.

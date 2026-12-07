@@ -275,6 +275,7 @@ async fn remove_keeps_the_204_and_the_200_note() {
     })
     .await;
     assert_eq!(empty.exit(), CliExit::Ok);
+    assert!(empty.stdout().is_empty(), "a 204 prints nothing");
     let note = json!({"note": "comment lines kept"});
     let (_, noted) = drive(&["remove", "a", "--yes", "--gateway", GW], || {
         answer(StatusCode::OK, &note)
@@ -287,9 +288,11 @@ async fn remove_keeps_the_204_and_the_200_note() {
 
 #[tokio::test]
 async fn a_revive_that_did_not_rebuild_exits_6_with_its_body() {
+    // Each failure signal on its own, then both.
     for body in [
-        json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": false}),
+        json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": true}),
         json!({"backend": "a", "status": "revived", "breaker_was_open": false, "transport_rebuilt": false}),
+        json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": false}),
     ] {
         let (sent, outcome) = drive(&["backends", "revive", "a", "--gateway", GW], || {
             answer(StatusCode::OK, &body)
@@ -355,8 +358,67 @@ async fn a_name_that_would_leave_its_segment_is_refused_unsent() {
     assert_eq!(outcome.exit(), CliExit::Usage);
 }
 
+/// An empty, `.` or `..` name would be dropped or resolved by URL rules, so
+/// the request would reach the collection or its parent: refused unsent.
+#[test]
+fn a_name_that_is_no_segment_is_refused() {
+    for name in ["", ".", ".."] {
+        for argv in [
+            vec!["remove", name, "--yes", "--gateway", GW],
+            vec!["backends", "update", name, "--enabled", "true", "--gateway", GW],
+            vec!["backends", "revive", name, "--gateway", GW],
+        ] {
+            let cli = parse(&argv);
+            assert!(
+                matches!(
+                    super::remote_admin::route(cli.command.as_ref()),
+                    Route::Refused(..)
+                ),
+                "{argv:?}: must be refused"
+            );
+        }
+    }
+}
+
+/// The gateway splits `command` back into argv: an argument with a space,
+/// and an empty one, come back as they were given.
+#[tokio::test]
+async fn a_remote_add_keeps_each_command_argument() {
+    let argv = ["npx", "two words", ""];
+    let mut line = vec!["add", "split", "--gateway", GW, "--"];
+    line.extend(argv);
+    let (sent, _) = drive(&line, || answer(StatusCode::OK, &json!({}))).await;
+    let [(_, _, Some(body))] = sent.as_slice() else {
+        panic!("one request with a body: {sent:?}");
+    };
+    let command = body["command"].as_str().expect("a command string");
+    assert_eq!(
+        crate::transport::split_command(command),
+        Some(argv.map(str::to_owned).to_vec()),
+        "{command:?} splits back into the arguments given"
+    );
+}
+
+/// Every variable a parse or a send reads from the runner's shell.
+const SHELL: &[&str] = &[
+    "MCP_GATEWAY_URL",
+    "MCP_GATEWAY_TOKEN",
+    "MCP_GATEWAY_CLIENT_CERT",
+    "MCP_GATEWAY_CLIENT_KEY",
+    "MCP_GATEWAY_CA_CERT",
+];
+
+/// Run in a child process with none of [`SHELL`] set, so "no destination"
+/// is the runner's state too.
 #[test]
 fn without_a_destination_add_remove_and_list_stay_local() {
+    if !crate::test_home::rerun_isolated(
+        "commands::remote_admin_tests::without_a_destination_add_remove_and_list_stay_local",
+        SHELL,
+        &[],
+    ) {
+        return;
+    }
     for argv in [
         vec!["add", "tavily"],
         vec!["remove", "tavily", "--yes"],
@@ -374,6 +436,31 @@ fn without_a_destination_add_remove_and_list_stay_local() {
             "{argv:?}: must stay local"
         );
     }
+}
+
+/// An exported `MCP_GATEWAY_URL` is a destination: `add` goes remote, `list`
+/// refuses it, and `--local` keeps both on the local file.
+#[test]
+fn an_exported_destination_is_remote_unless_local() {
+    if !crate::test_home::rerun_isolated(
+        "commands::remote_admin_tests::an_exported_destination_is_remote_unless_local",
+        SHELL,
+        &[("MCP_GATEWAY_URL", GW)],
+    ) {
+        return;
+    }
+    let route = |argv: &[&str]| {
+        let cli = parse(argv);
+        match super::remote_admin::route(cli.command.as_ref()) {
+            Route::Local => "local",
+            Route::Remote(..) => "remote",
+            Route::Refused(..) => "refused",
+        }
+    };
+    assert_eq!(route(&["add", "tavily"]), "remote");
+    assert_eq!(route(&["list"]), "refused");
+    assert_eq!(route(&["add", "tavily", "--local"]), "local");
+    assert_eq!(route(&["list", "--local"]), "local");
 }
 
 #[test]

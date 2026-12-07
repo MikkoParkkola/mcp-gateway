@@ -10,37 +10,38 @@ use super::dashboard_link::DashboardLinkTls;
 
 /// Where an administration command sends its request.
 #[derive(clap::Args, Debug, Clone, Default)]
-pub struct RemoteArgs {
-    /// The gateway to administer, as a base URL; reads `MCP_GATEWAY_TOKEN`.
+pub(crate) struct RemoteArgs {
+    /// The gateway to send to, as a base URL.
     ///
-    /// Also `MCP_GATEWAY_URL`. On `add`, `remove` and `list --available` it
-    /// switches from the local config file to the gateway.
+    /// Also `MCP_GATEWAY_URL`; the credential is `MCP_GATEWAY_TOKEN`. On
+    /// `add`, `remove` and `list --available` it switches from the local
+    /// config file to the gateway.
     // No `--url` alias, unlike the older remote commands: on `add` and
     // `backends update`, `--url` is the backend's own URL.
     #[arg(long = "gateway", env = "MCP_GATEWAY_URL", value_name = "URL")]
-    pub gateway: Option<String>,
+    pub(crate) gateway: Option<String>,
     /// TLS material to present and trust.
     #[command(flatten)]
-    pub tls: DashboardLinkTls,
+    pub(crate) tls: DashboardLinkTls,
 }
 
 /// A field `backends update` can clear (send as `null`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsetField {
+pub(crate) enum UnsetField {
     /// `allowed_tools`: the backend offers every tool again.
     AllowedTools,
 }
 
 /// Where `discovery` reads finds from.
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiscoverySource {
+pub(crate) enum DiscoverySource {
     /// The servers the gateway's own host has in other MCP clients' configs.
     Gateway,
 }
 
 /// `mcp-gateway backends ...`
 #[derive(Subcommand, Debug)]
-pub enum BackendsCommand {
+pub(crate) enum BackendsCommand {
     /// Change a backend on a running gateway; only the fields given are sent
     #[command(after_help = "Examples:\n  mcp-gateway backends update tavily --enabled false\n")]
     Update {
@@ -49,7 +50,7 @@ pub enum BackendsCommand {
         /// New stdio command
         #[arg(long)]
         command: Option<String>,
-        /// New HTTP URL
+        /// HTTP URL for the server (streamable HTTP / SSE transport)
         #[arg(long)]
         url: Option<String>,
         /// New description
@@ -84,7 +85,7 @@ pub enum BackendsCommand {
 
 /// `mcp-gateway registry ...`
 #[derive(Subcommand, Debug)]
-pub enum RegistryCommand {
+pub(crate) enum RegistryCommand {
     /// Search a running gateway's built-in server library
     #[command(after_help = "Examples:\n  mcp-gateway registry search search\n")]
     Search {
@@ -98,7 +99,7 @@ pub enum RegistryCommand {
 
 /// `mcp-gateway discovery ...`
 #[derive(Subcommand, Debug)]
-pub enum DiscoveryCommand {
+pub(crate) enum DiscoveryCommand {
     /// List the servers a running gateway found in other MCP clients' configs
     #[command(after_help = "Examples:\n  mcp-gateway discovery list --source gateway\n")]
     List {
@@ -116,7 +117,7 @@ pub enum DiscoveryCommand {
     Adopt {
         /// The find's id, as `discovery list` printed it
         find_id: String,
-        /// Where the find comes from
+        /// Where the finds come from
         #[arg(long, value_enum)]
         source: DiscoverySource,
         /// The revision `discovery list` printed, unchanged
@@ -130,7 +131,7 @@ pub enum DiscoveryCommand {
 
 /// `mcp-gateway config ...`
 #[derive(Subcommand, Debug)]
-pub enum ConfigCommand {
+pub(crate) enum ConfigCommand {
     /// Print a running gateway's sanitized config snapshot (not gateway.yaml text)
     #[command(after_help = "Examples:\n  mcp-gateway config show\n")]
     Show {

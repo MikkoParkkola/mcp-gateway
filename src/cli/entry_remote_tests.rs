@@ -10,8 +10,27 @@ use crate::cli::Cli;
 
 const CONFIG: &str = "# kept comment\nbackends:\n  kept:\n    command: echo kept\n";
 
+/// Every variable a parse or a send reads from the runner's shell.
+const SHELL: &[&str] = &[
+    "MCP_GATEWAY_URL",
+    "MCP_GATEWAY_TOKEN",
+    "MCP_GATEWAY_CLIENT_CERT",
+    "MCP_GATEWAY_CLIENT_KEY",
+    "MCP_GATEWAY_CA_CERT",
+];
+
+/// Run in a child process with no credential in its environment, so the
+/// remote path refuses with exit 3 before any request: no credential can
+/// leave, and a local run (exit 0 with a write, or 1) cannot pass.
 #[tokio::test]
 async fn a_remote_add_or_remove_writes_nothing_locally() {
+    if !crate::test_home::rerun_isolated(
+        "cli::entry::remote_tests::a_remote_add_or_remove_writes_nothing_locally",
+        SHELL,
+        &[],
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("gateway.yaml");
     std::fs::write(&path, CONFIG).expect("write config");
@@ -24,15 +43,10 @@ async fn a_remote_add_or_remove_writes_nothing_locally() {
         full.extend_from_slice(&argv);
         let cli = Cli::try_parse_from(full).expect("parses");
         let code = dispatch(cli, crate::retire::RetireCell::default()).await;
-        // The remote path's own exits: 3 with no MCP_GATEWAY_TOKEN (refused
-        // before any request), 5 with one (nothing listens on port 9). A
-        // local run would exit 0 and write, or 1. Both are allowed because
-        // dispatch reads the token from the process environment, as api does,
-        // with no credential seam; adding one would thread a test-only source
-        // through production dispatch, and a parallel test must not set env.
-        assert!(
-            code == std::process::ExitCode::from(3) || code == std::process::ExitCode::from(5),
-            "{argv:?}: must leave by the remote path, got {code:?}"
+        assert_eq!(
+            code,
+            std::process::ExitCode::from(3),
+            "{argv:?}: refused for its missing credential, on the remote path"
         );
         assert_eq!(
             std::fs::read_to_string(&path).expect("read config"),

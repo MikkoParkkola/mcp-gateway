@@ -17,9 +17,11 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 
 ## Exit codes
 
-`api`, `dashboard-link`, `events dead-letters` and `audit lookup-email` exit with these codes. Every other command
-exits 0 on success, 2 when it is called wrong and 1 for any other failure. A check that answers no (`validate`
-with findings, a failed `audit verify`) keeps the code it has always had.
+`api`, `dashboard-link`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
+`registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these codes, and
+so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on success,
+2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
+`audit verify`) keeps the code it has always had.
 
 | Code | Meaning |
 | --- | --- |
@@ -72,7 +74,9 @@ revive` exits 6, with the gateway's answer on stdout, when the backend's transpo
 `add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
 names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
 `--env-file`, `--keep-as-text` or `--force`, and `remove` takes no `--force`. `list` (without `--available`) and
-`get` read the local file only and refuse a gateway destination.
+`get` read the local file only and refuse a gateway destination. Sent to a gateway, `add` prints the gateway's JSON
+answer; `remove` prints nothing when the gateway answers 204, and the gateway's JSON `note` when it answers 200
+(the file kept comment lines it could not place); `list --available` prints the gateway's library as JSON.
 
 ## Request bodies
 

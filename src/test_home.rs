@@ -33,6 +33,34 @@ pub(crate) fn test_binary() -> Command {
     command
 }
 
+/// Rerun the row `name` (its full test path) alone in a child test process
+/// without the variables in `remove` and with `set` added, and assert it
+/// passed there. `true` inside that child, where the row runs its body;
+/// `false` in the parent, which has checked the child and returns. For a row
+/// whose input is the process environment, which a parallel test must not set.
+pub(crate) fn rerun_isolated(name: &str, remove: &[&str], set: &[(&str, &str)]) -> bool {
+    const MARK: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
+    if std::env::var_os(MARK).is_some() {
+        return true;
+    }
+    let mut child = test_binary();
+    child
+        .args([name, "--exact", "--test-threads=1"])
+        .env(MARK, name);
+    for var in remove {
+        child.env_remove(var);
+    }
+    child.envs(set.iter().copied());
+    let out = child.output().expect("the test binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{name} in a child process:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    false
+}
+
 /// The call the scan looks for, built so this file's own text never matches it.
 const CALL: &str = concat!("current_", "exe()");
 /// The calls the clear check looks for, built the same way.

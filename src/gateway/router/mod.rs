@@ -400,6 +400,9 @@ mod canary_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod capability_cli_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod remote_admin_parity_tests;
 /// The capability editor's audit record: the change, never the content.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]

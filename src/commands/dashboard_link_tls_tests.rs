@@ -328,18 +328,40 @@ fn a_required_identity_is_asked_for_up_front() {
     );
 }
 
-/// The parser refuses a certificate without its key and a key without its
-/// certificate.
+/// A certificate without its key, or a key without its certificate, is
+/// refused when the destination is resolved: every command that sends a
+/// request resolves it, and a command that stays local never reads them.
 #[test]
 fn the_certificate_and_key_flags_go_together() {
+    for tls in [
+        flags(Some("c.crt"), None, None),
+        flags(None, Some("c.key"), None),
+    ] {
+        let refused = dashboard_link_base(
+            Some("https://gw.example:1".to_owned()),
+            tls,
+            || Err("no config is read".to_owned()),
+            None,
+            None,
+        );
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("--client-cert and --client-key go together")
+        );
+    }
+}
+
+/// A lone certificate variable does not stop a command that stays local.
+#[test]
+fn a_lone_certificate_does_not_stop_a_local_command() {
     use clap::Parser as _;
     for args in [
-        ["mcp-gateway", "dashboard-link", "--client-cert", "c.crt"],
-        ["mcp-gateway", "dashboard-link", "--client-key", "c.key"],
+        ["mcp-gateway", "list", "--client-cert", "c.crt"],
+        ["mcp-gateway", "get", "--client-key", "c.key"],
     ] {
         assert!(
-            mcp_gateway::cli::Cli::try_parse_from(args).is_err(),
-            "{args:?} parsed"
+            mcp_gateway::cli::Cli::try_parse_from(args).is_ok(),
+            "{args:?} must parse"
         );
     }
 }
