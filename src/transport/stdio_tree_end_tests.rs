@@ -644,7 +644,10 @@ fn r_deadline_a_held_entry_is_not_retried_past_the_deadline() {
     let (holding, held) = mpsc::channel::<()>();
     let to_hold: Vec<_> = ends.iter().map(Arc::clone).collect();
     let holder = std::thread::spawn(move || {
-        let guards: Vec<_> = to_hold.iter().map(|end| end.lock().expect("lock")).collect();
+        let guards: Vec<_> = to_hold
+            .iter()
+            .map(|end| end.lock().expect("lock"))
+            .collect();
         holding.send(()).expect("the row waits");
         go.recv().expect("the retry looks");
         // The first two are freed for the retry; the third stays held to the end.
@@ -675,6 +678,10 @@ fn r_deadline_a_held_entry_is_not_retried_past_the_deadline() {
     let calls = ports.calls.borrow().clone();
     drop(ports);
     holder.join().expect("the holder ends");
-    assert_eq!(calls, [Call::Group(9401)], "only the first freed tree was killed");
+    assert_eq!(
+        calls,
+        [Call::Group(9401)],
+        "only the first freed tree was killed"
+    );
     assert_eq!(raws(&report.busy), [9402, 9403]);
 }

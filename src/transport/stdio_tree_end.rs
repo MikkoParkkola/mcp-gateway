@@ -198,7 +198,8 @@ pub(super) fn kill_published(
     while !held.is_empty() && ports.now() < deadline {
         // A short pause between rounds, never past the deadline: the holder is a bounded syscall section.
         std::thread::sleep(
-            std::time::Duration::from_millis(1).min(deadline.saturating_duration_since(ports.now())),
+            std::time::Duration::from_millis(1)
+                .min(deadline.saturating_duration_since(ports.now())),
         );
         // Past the deadline an entry is not tried again: it stays held, named busy.
         held.retain(|entry| {

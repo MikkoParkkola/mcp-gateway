@@ -87,11 +87,7 @@ async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
         "premise: the first step's snapshot recorded the descendant"
     );
     let end = Arc::clone(tree.end.as_ref().expect("published"));
-    let report = kill_at_return(
-        &[end],
-        &HostPorts,
-        std::time::Instant::now() + ROW_LIMIT,
-    );
+    let report = kill_at_return(&[end], &HostPorts, std::time::Instant::now() + ROW_LIMIT);
     let ended = crate::test_wait::wait_until(ROW_LIMIT, || {
         std::future::ready(if dead(outside) {
             std::ops::ControlFlow::Break(())
@@ -128,7 +124,10 @@ async fn r_return_trees_past_the_bound_are_published_only_and_named_unvisited() 
         Reap::Pending
     ));
     let end = ending(&tree);
-    assert!(end.members.is_empty(), "no snapshot past the budget: {end:?}");
+    assert!(
+        end.members.is_empty(),
+        "no snapshot past the budget: {end:?}"
+    );
     assert!(end.unrecorded, "the ending is marked unrecorded");
     assert_eq!(
         signal_log::take(pid),
@@ -136,11 +135,7 @@ async fn r_return_trees_past_the_bound_are_published_only_and_named_unvisited() 
         "the first step at the return sends nothing and runs no sweep"
     );
     let shared = Arc::clone(tree.end.as_ref().expect("published"));
-    let report = kill_at_return(
-        &[shared],
-        &HostPorts,
-        std::time::Instant::now() + ROW_LIMIT,
-    );
+    let report = kill_at_return(&[shared], &HostPorts, std::time::Instant::now() + ROW_LIMIT);
     assert_eq!(report.signalled, [pid], "K kills the group");
     assert_eq!(
         report.unvisited,
@@ -166,11 +161,7 @@ async fn r_return_no_freeze_runs_before_k() {
         Reap::Pending
     ));
     let end = Arc::clone(tree.end.as_ref().expect("published"));
-    let report = kill_at_return(
-        &[end],
-        &HostPorts,
-        std::time::Instant::now() + ROW_LIMIT,
-    );
+    let report = kill_at_return(&[end], &HostPorts, std::time::Instant::now() + ROW_LIMIT);
     assert_eq!(report.signalled, [pid], "premise: K killed the group");
     let _ = tree.reap_step(std::time::Instant::now());
     let sent = signal_log::take(pid);

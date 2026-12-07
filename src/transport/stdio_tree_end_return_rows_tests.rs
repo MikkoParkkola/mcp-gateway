@@ -208,7 +208,9 @@ async fn the_warn_line_names_a_tree_held_through_the_return_as_busy() {
         locked.send(()).expect("the row waits for the hold");
         let _ = released.recv();
     });
-    is_locked.recv().expect("premise: the ending's lock is held");
+    is_locked
+        .recv()
+        .expect("premise: the ending's lock is held");
     let named: &'static str =
         Box::leak(format!("busy=[{}]", pid.as_raw_nonzero().get()).into_boxed_str());
     let (capture, seen) = crate::test_log_capture::live_count(named);
@@ -221,11 +223,7 @@ async fn the_warn_line_names_a_tree_held_through_the_return_as_busy() {
     drop(release);
     holder.join().expect("the holder ends");
     reap(&mut [leader]);
-    assert_eq!(
-        *seen.borrow(),
-        1,
-        "the warn line names the held tree busy"
-    );
+    assert_eq!(*seen.borrow(), 1, "the warn line names the held tree busy");
 }
 
 /// F6: on a paused clock the return ends exactly at its deadline, its waits

@@ -366,7 +366,11 @@ fn r_member_fresh_k_kills_a_member_only_the_freeze_loop_found() {
     let witness = Witness(std::cell::RefCell::new(Vec::new()));
     let far = Instant::now() + Duration::from_secs(60);
     let report = kill_published(&[(leader, end)], &witness, far);
-    assert_eq!(report.signalled, [leader], "premise: K signalled the held tree");
+    assert_eq!(
+        report.signalled,
+        [leader],
+        "premise: K signalled the held tree"
+    );
     let killed: Vec<(i32, u64)> = witness
         .0
         .borrow()
