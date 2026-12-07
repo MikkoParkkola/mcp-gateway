@@ -769,7 +769,7 @@ pub(crate) fn write_discovered_to_config(
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
-#[cfg(tp2)]
+#[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "entry_remote_tests.rs"]
 mod remote_tests;
