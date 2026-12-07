@@ -12,3 +12,30 @@
 # Keep this empty. The right fix for a fixable base-image CVE is to bump the
 # base image (FROM debian:bookworm-slim -> newer) or the offending package, not
 # ignore it.
+
+# Accepted exception: node-tar inside npm (-full image only).
+# The npm shipped in the -full image carries its own copy of tar 7.5.21. Every
+# CVE below is fixed only in tar 8.0.0, a rewrite that no npm release can load
+# yet (npm/cli#10404), so bumping the package is not possible today.
+# Risk taken: a malicious package archive could make npm hang or crash (denial
+# of service) while it unpacks a package that the operator's own config told
+# the gateway to fetch.
+# Each line expires on 2027-01-02, after which trivy fails again and the
+# exception must be re-checked. Planned fix: swap npm for pnpm in the -full
+# image, which removes the bundled tar.
+CVE-2026-140229 exp:2027-01-02
+CVE-2026-140230 exp:2027-01-02
+CVE-2026-140231 exp:2027-01-02
+CVE-2026-140234 exp:2027-01-02
+CVE-2026-140235 exp:2027-01-02
+CVE-2026-140236 exp:2027-01-02
+CVE-2026-140238 exp:2027-01-02
+CVE-2026-140239 exp:2027-01-02
+CVE-2026-140240 exp:2027-01-02
+CVE-2026-140242 exp:2027-01-02
+CVE-2026-140244 exp:2027-01-02
+CVE-2026-140245 exp:2027-01-02
+CVE-2026-140246 exp:2027-01-02
+CVE-2026-140247 exp:2027-01-02
+CVE-2026-140249 exp:2027-01-02
+CVE-2026-140250 exp:2027-01-02
