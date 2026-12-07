@@ -13,6 +13,12 @@ FROM rust:1.98-slim AS builder
 
 WORKDIR /app
 
+# "1" only in the tag-only release job: marks the binary an official build,
+# whose heartbeat reports its version without `+source`. Unset or anything
+# else: an unmarked build.
+ARG MCP_GATEWAY_OFFICIAL_RELEASE=""
+ENV MCP_GATEWAY_OFFICIAL_RELEASE=${MCP_GATEWAY_OFFICIAL_RELEASE}
+
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
@@ -21,8 +27,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy manifests first for dependency layer caching.
 # A dummy src/main.rs lets `cargo build` download and compile dependencies
-# without invalidating the cache when only source code changes.
+# without invalidating the cache when only source code changes. The build
+# script comes along, since the manifest names it.
 COPY Cargo.toml Cargo.lock ./
+COPY scripts/dev/official-build.rs ./scripts/dev/official-build.rs
 COPY crates ./crates
 RUN mkdir src && echo 'fn main() {}' > src/main.rs
 RUN cargo build --release 2>/dev/null || true

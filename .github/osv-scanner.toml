@@ -37,8 +37,8 @@
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0449"
-ignoreUntil = 2026-12-31
-reason = "Unmaintained unsafe-libyaml, an informational RustSec advisory with no patched release, reached through serde_yaml 0.9.34. Operator ruling 2026-10-22 (option C) and renewal 2026-11-11 (option A), to cover the 3.x line until 4.0 replaces it (4.0 has no serde_yaml). Remove this entry if the 3.x line is retired earlier. Reviewed 2026-11-11."
+ignoreUntil = 2027-06-30
+reason = "Unmaintained unsafe-libyaml: an informational RustSec notice with no vulnerability and no patched release. Two paths pull it in: serde_yaml 0.9 (a direct dependency) and figment's yaml feature. main is not migrated either. The planned fix migrates main to serde-saphyr and then backports it to the 3.x line; remove this entry then. Reviewed 2026-12-07."
 
 # chrono is marked unmaintained: an informational notice with no vulnerability
 # and no patched release (upstream chronotope/chrono#1768). 4.0 carries the

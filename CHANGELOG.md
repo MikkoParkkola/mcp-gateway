@@ -11,13 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **An anonymous daily heartbeat.** Release builds send one small report a
-  day: project, event, version, runtime, an install id and the install date;
-  debug builds send nothing. Official releases (release binaries, images and
-  crates.io installs) report their version as published; a release build you
-  compile yourself adds `+source` (for example `3.5.3+source`). `DO_NOT_TRACK`
-  or `NO_TELEMETRY` turns it off, and it stays off under CI. Startup and
-  requests never wait for it. The README's Privacy section has the details.
+- **An anonymous daily heartbeat.** Every release build sends one small report
+  a day with six fields: project, event, version, runtime, an install id and
+  the install date. Official releases (release binaries, images and crates.io
+  installs) report the plain version; a release build you compile yourself
+  adds `+source` (for example `3.5.3+source`). Debug builds, CI runs, Windows
+  and hosts with a proxy variable set send nothing, and `DO_NOT_TRACK` or
+  `NO_TELEMETRY` turns it off. Startup and requests never wait for it. The
+  README's Privacy section has the details.
   ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
 
 ### Fixed
@@ -64,9 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absolute` while search still listed the tool. The package it named was not
   available on the npm registry when checked in November 2026, and its npm
   scope belongs to an unrelated project, so the
-  capability is removed rather than repointed. Nothing that worked is lost: for
-  DNS work, use `cloudflare_dns`. 3.5 now ships 118 built-in
-  capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
+  capability is removed rather than repointed. Nothing that worked is lost.
+  3.5 now ships 118 built-in capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
 
 ## [3.5.2] - 2026-10-26
 

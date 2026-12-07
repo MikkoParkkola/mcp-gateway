@@ -12,11 +12,13 @@ documentation = "https://github.com/MikkoParkkola/mcp-gateway#readme"
 readme = "README.md"
 keywords = ["mcp", "model-context", "gateway", "proxy", "ai"]
 categories = ["command-line-utilities", "network-programming", "web-programming"]
+build = "scripts/dev/official-build.rs"
 # Keep the published crate focused on build/runtime assets and the fixtures
 # needed by package verification tests.
 include = [
     "Cargo.toml",
     "Cargo.lock",
+    "scripts/dev/official-build.rs",
     "README.md",
     "LICENSE",
     "LICENSE-MIT",
@@ -62,7 +64,7 @@ tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "compres
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 serde_yaml = "0.9"
 
 # Configuration
