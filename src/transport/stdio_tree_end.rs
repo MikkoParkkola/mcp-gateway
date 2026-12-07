@@ -101,7 +101,8 @@ pub(super) trait Ports {
 }
 
 /// What every R line opens with: the return's own, and a late handover's line naming itself.
-pub(super) const R_PREFIX: &str = "unresolved shutdown outcomes for stdio trees at the stop's return:";
+pub(super) const R_PREFIX: &str =
+    "unresolved shutdown outcomes for stdio trees at the stop's return:";
 
 /// R: every list a pid list, absent kinds empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
