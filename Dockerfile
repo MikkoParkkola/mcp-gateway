@@ -27,8 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy manifests first for dependency layer caching.
 # A dummy src/main.rs lets `cargo build` download and compile dependencies
 # without invalidating the cache when only source code changes. The build
-# script and its rule come along, since the manifest names them.
-COPY Cargo.toml Cargo.lock build.rs ./
+# script comes along, since the manifest names it.
+COPY Cargo.toml Cargo.lock ./
 COPY scripts/dev/official-build.rs ./scripts/dev/official-build.rs
 COPY crates ./crates
 RUN mkdir src && echo 'fn main() {}' > src/main.rs

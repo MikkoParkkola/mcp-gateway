@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The official-build rule, shared by `build.rs` (which prints the cfg) and
-//! the heartbeat rows (which test the rule itself). Only a build this rule
-//! calls official compiles with `cfg(mcp_gateway_official)`, and only such a
-//! release build sends the heartbeat.
+//! The official-build rule and the package's build script (Cargo.toml's
+//! `build`), which prints the cfg; the heartbeat rows include this file as a
+//! module to test the rule itself. Only a build this rule calls official
+//! compiles with `cfg(mcp_gateway_official)`, and only such a release build
+//! sends the heartbeat.
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,6 @@ pub fn git_absent(probe: &std::io::Result<std::fs::Metadata>) -> bool {
 pub fn print_cargo_lines() {
     println!("cargo:rustc-check-cfg=cfg(mcp_gateway_official)");
     println!("cargo:rerun-if-env-changed={MARKER}");
-    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=scripts/dev/official-build.rs");
     let marker = std::env::var(MARKER).ok();
     let dir = std::env::var_os("CARGO_MANIFEST_DIR")
@@ -43,4 +43,9 @@ pub fn print_cargo_lines() {
     if is_official(marker.as_deref(), &dir) {
         println!("cargo:rustc-cfg=mcp_gateway_official");
     }
+}
+
+/// The build script's entry point.
+fn main() {
+    print_cargo_lines();
 }
