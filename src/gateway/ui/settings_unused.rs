@@ -188,8 +188,9 @@ fn written_at(created_at_ms: u64) -> Option<String> {
 /// `DELETE /ui/api/settings/secrets/unused/{name}?store=...`.
 ///
 /// Query and name are refused before anything else is touched. From the reload
-/// lock on, that lock and the config sidecar stay held until this returns, and
-/// every answer records the entry, the store, and the result. Never a value.
+/// lock on, that lock and the config sidecar stay held until the delete's
+/// worker ends, even when the request is dropped first, and every answer
+/// records the entry, the store, and the result. Never a value.
 pub(super) async fn delete_unused_entry(
     State(state): State<Arc<AppState>>,
     guard: Guard,
@@ -247,12 +248,13 @@ pub(super) async fn delete_unused_entry(
         SecretStoreChoice::Keychain
     };
     // The config load, the vault and the store calls all block: they run off the
-    // async workers while this task keeps both locks held.
-    let target = held.locked.target.clone();
+    // async workers, and the worker owns both locks. A request dropped mid-delete
+    // drops only this future, so the locks stay held until the worker ends.
     let worker = Arc::clone(&ctx);
     let entry = name.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::NotAttempted)?;
+        let sources =
+            naming_sources(&worker, &held.locked.target).map_err(DeleteRefused::NotAttempted)?;
         let vault = ui_vault(config_dir(&worker.config_path), configured, target_store)
             .map_err(|_| DeleteRefused::NotAttempted(VAULT_FAILED.to_owned()))?;
         delete_unused(

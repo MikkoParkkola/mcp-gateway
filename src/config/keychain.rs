@@ -62,16 +62,9 @@ pub(crate) fn bounded<T: Send + 'static>(
 ) -> Result<T, KeychainError> {
     use std::sync::mpsc;
     let (send, receive) = mpsc::sync_channel(1);
-    #[cfg(test)]
-    let gate = park::take();
     std::thread::Builder::new()
         .name("keychain-call".into())
         .spawn(move || {
-            // Parked until the row lets go of its sender (or drops it on a panic).
-            #[cfg(test)]
-            if let Some(gate) = gate {
-                let _ = gate.recv();
-            }
             std::thread::sleep(delay);
             // A receiver that timed out is gone; the value is wiped on drop.
             let _ = send.send(call());
@@ -86,9 +79,9 @@ pub(crate) fn bounded<T: Send + 'static>(
     }
 }
 
-/// A row's release signal for the next [`bounded`] call on its own thread:
-/// that call's native work waits until the row drops the sender, so a "still
-/// running" claim needs no time window.
+/// A row's release signal for the next [`bounded_holding`] call on its own
+/// thread: that call's native work waits, with the lock bound, until the row
+/// drops the sender, so a "still running" claim needs no time window.
 #[cfg(test)]
 pub(crate) mod park {
     use std::cell::RefCell;
@@ -117,8 +110,16 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
     held: crate::secret_store::InFlight,
     call: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
 ) -> Result<T, KeychainError> {
+    #[cfg(test)]
+    let gate = park::take();
     bounded(bound, delay, move || {
         let _held = held;
+        // Parked with the lock already bound here, so a row sees it held for
+        // as long as the native call runs.
+        #[cfg(test)]
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         // A call that panics may already have reached the store, so its
         // outcome is open: a timeout, never a definite failure.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))

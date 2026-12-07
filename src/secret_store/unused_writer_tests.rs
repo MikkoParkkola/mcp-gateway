@@ -7,8 +7,12 @@
 
 use super::super::delete_tests::{LockHold, fault_rig, hold_vault};
 use super::super::tests::soon;
-use super::super::{DeleteRefused, NamesPending, pending_named};
-use super::{block_lock, index_text, lock_of, mark_of, marked_rig, pending};
+use super::super::{DeleteRefused, NamesPending, listing, pending_named};
+use super::{
+    block_lock, created_line, index_text, lock_of, mark_of, marked_rig, op_line, pending, plant,
+};
+#[cfg(unix)]
+use crate::secret_store::FilesStore;
 use crate::secret_store::index::sync_seam;
 use crate::secret_store::{SecretStore, StoreError, Vault, fresh_name};
 use std::cell::Cell;
@@ -204,6 +208,116 @@ fn w9_an_unparseable_candidate_is_refused_while_a_mark_exists() {
         "{ROW}"
     );
     assert_eq!(pending(rig.dir.path()), mark_of(&rig), "{ROW}: mark lost");
+}
+
+/// A `file:` path that reaches the entry's file by a link, and does not carry
+/// its suffix, names it: the identity is read in the files store's folder.
+#[cfg(unix)]
+#[test]
+fn w10_a_file_alias_names_a_pending_entry() {
+    const ROW: &str = "W10 a_file_alias_names_a_pending_entry";
+    let (rig, _) = marked_rig();
+    let entries = FilesStore::new(rig.dir.path()).entries_dir().to_path_buf();
+    std::fs::create_dir_all(&entries).expect("fixture: the secrets folder");
+    std::fs::write(entries.join(&rig.name), b"v").expect("fixture: the entry file");
+    let alias = rig.dir.path().join("alias");
+    std::os::unix::fs::symlink(entries.join(&rig.name), &alias).expect("fixture: the alias");
+    let candidate = format!("k: \"file:{}\"\n", alias.display());
+    let suffix = rig.name.rsplit('.').next().expect("suffix");
+    assert!(
+        !candidate.to_ascii_lowercase().contains(suffix),
+        "fixture: the alias path carries the suffix"
+    );
+    let hold = hold_vault(lock_of(rig.dir.path(), &rig.name));
+    let got = check(&rig.vault, &rig.store, candidate.as_bytes());
+    hold.release();
+    assert_eq!(got, Err(NamesPending { class: None }), "{ROW}");
+}
+
+/// Two named marks; the first probe stalls until the budget is spent. The
+/// second is not probed: its mark stays, and the writer is refused.
+#[test]
+fn w11_a_probe_past_the_budget_leaves_the_rest_pending() {
+    const ROW: &str = "W11 a_probe_past_the_budget_leaves_the_rest_pending";
+    let (rig, _) = marked_rig();
+    let other = fresh_name("other", 1, 0xfeed);
+    plant(rig.dir.path(), &op_line(&other, "keychain", "deleting"));
+    rig.store.delete(&rig.name).expect("fixture: the late delete lands");
+    rig.store.clear();
+    // limit-under-test (fires-only): the first probe outlasts this budget
+    let deadline = Instant::now() + Duration::from_millis(50);
+    rig.store.on_settle(move || {
+        while Instant::now() <= deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let mut candidate = naming(&rig.name);
+    candidate.extend_from_slice(format!("other: \"keychain:{other}\"\n").as_bytes());
+    let got = pending_named(
+        rig.dir.path(),
+        || Ok(rig.vault.clone()),
+        &[&rig.store],
+        &candidate,
+        deadline,
+    );
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("timed_out")
+        }),
+        "{ROW}"
+    );
+    assert!(
+        !rig.store.saw(&format!("exists {other}")),
+        "{ROW}: probed past the budget: {:?}",
+        rig.store.calls()
+    );
+    assert_eq!(
+        pending(rig.dir.path()),
+        vec![(other, "keychain".to_owned())],
+        "{ROW}: the unprobed mark was settled"
+    );
+}
+
+/// A mark the candidate does not name is not probed by the writer.
+#[test]
+fn w12_only_named_marks_are_probed() {
+    const ROW: &str = "W12 only_named_marks_are_probed";
+    let (rig, _) = marked_rig();
+    let other = fresh_name("other", 1, 0xfeed);
+    plant(rig.dir.path(), &op_line(&other, "keychain", "deleting"));
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    assert_eq!(got, Ok(()), "{ROW}");
+    assert!(
+        !rig.store.saw(&format!("exists {other}")),
+        "{ROW}: an unnamed mark was probed: {:?}",
+        rig.store.calls()
+    );
+    assert_eq!(
+        pending(rig.dir.path()),
+        vec![(other, "keychain".to_owned())],
+        "{ROW}: the unnamed mark was settled"
+    );
+}
+
+/// A store whose existence check fails on an ordinary entry still lists its
+/// pending entries, beside the error.
+#[test]
+fn p1_pending_rows_survive_a_failed_existence_check() {
+    const ROW: &str = "P1 pending_rows_survive_a_failed_existence_check";
+    let (rig, _) = marked_rig();
+    let other = fresh_name("other", 1, 0xfeed);
+    plant(rig.dir.path(), &created_line(&other, "keychain"));
+    let hold = hold_vault(lock_of(rig.dir.path(), &rig.name));
+    rig.store
+        .set_exists(StoreError::Failed("injected".to_owned()));
+    let listed = listing(&rig.vault, &[&rig.store], &rig.sources);
+    hold.release();
+    assert!(
+        listed.pending.iter().any(|entry| entry.name == rig.name),
+        "{ROW}: the pending row was dropped: {listed:?}"
+    );
+    assert_eq!(listed.errors.len(), 1, "{ROW}: {listed:?}");
 }
 
 #[test]
