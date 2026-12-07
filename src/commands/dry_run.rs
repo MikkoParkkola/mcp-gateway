@@ -47,10 +47,18 @@ pub(crate) fn print_plan(out: &mut dyn Write, target: &Path, view: &PlanView) {
     for name in &view.added {
         let _ = writeln!(out, "  add backend '{}'", shown(name));
     }
+    for name in view.replaced.iter().filter(|n| !view.adopting.contains(n)) {
+        let _ = writeln!(out, "  replace backend '{}'", shown(name));
+    }
     for name in &view.adopting {
+        let verb = if view.replaced.contains(name) {
+            "replace"
+        } else {
+            "adopt"
+        };
         let _ = writeln!(
             out,
-            "  would adopt '{}'; may be skipped when written: size",
+            "  would {verb} '{}'; may be skipped when written: size",
             shown(name)
         );
     }

@@ -493,7 +493,8 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let current_str = env!("CARGO_PKG_VERSION");
     let current = SemVer::parse(current_str).expect("CARGO_PKG_VERSION is always valid semver");
 
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    // Created only by a run that writes: a dry run reads the stamp, and a missing folder reads as a fresh install.
+    if !dry_run && let Err(e) = std::fs::create_dir_all(&dir) {
         return super::fail(
             super::CliExit::LocalFailure,
             &format!("cannot create data directory {}: {e}", dir.display()),

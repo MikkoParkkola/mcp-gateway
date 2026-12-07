@@ -31,7 +31,10 @@ pub struct PlanView {
     pub added: Vec<String>,
     /// Backends the write would remove, by name.
     pub removed: Vec<String>,
-    /// Adoption candidates, by name: added unless the store skips them for size when the plan is applied.
+    /// Adopted candidates named like a backend the file already holds, which the write replaces, by name.
+    pub replaced: Vec<String>,
+    /// Adoption candidates with values bound for the store, by name: written unless the store skips them for size when
+    /// the plan is applied. A candidate with none is in `added` or `replaced`.
     pub adopting: Vec<String>,
     /// Servers left out at plan time, with their reason codes and fields, never a value.
     pub skipped: Vec<Outcome>,
@@ -112,13 +115,24 @@ where
         parses(path, text)?;
     }
     let after_names: std::collections::BTreeSet<String> = config.backends.keys().cloned().collect();
-    let adopting: Vec<String> = secrets
+    let adopted: Vec<&String> = secrets
         .outcomes()
         .iter()
         .filter_map(|outcome| match outcome {
-            Outcome::Adopted { name } => Some(name.clone()),
+            Outcome::Adopted { name } => Some(name),
             Outcome::Skipped { .. } => None,
         })
+        .collect();
+    // Only a candidate with a value for the store can be skipped for size at apply.
+    let adopting: Vec<String> = adopted
+        .iter()
+        .filter(|name| {
+            secrets
+                .backends()
+                .iter()
+                .any(|b| b.name == ***name && !b.literals.is_empty())
+        })
+        .map(|name| (*name).clone())
         .collect();
     let view = PlanView {
         creates: current.is_none(),
@@ -135,6 +149,12 @@ where
             .iter()
             .filter(|name| !after_names.contains(*name))
             .cloned()
+            .collect(),
+        // From the backends the file held before the edit: an adoption under a name already there replaces it.
+        replaced: adopted
+            .iter()
+            .filter(|name| before_names.contains(**name))
+            .map(|name| (*name).clone())
             .collect(),
         adopting,
         skipped: secrets

@@ -83,17 +83,18 @@ pub async fn run_skills_generate(
     let bundles = render_bundles(&caps);
     let total_commands: usize = bundles.iter().map(|b| b.command_docs.len()).sum();
 
+    // The preview opens with the shared header; the announcement belongs to the run that writes.
+    if dry_run {
+        print_dry_run_summary(&bundles, total_commands, &out_dir);
+        return ExitCode::SUCCESS;
+    }
+
     println!(
         "Generating {} skill bundle(s) ({} commands) into {}",
         bundles.len(),
         total_commands,
         out_dir.display()
     );
-
-    if dry_run {
-        print_dry_run_summary(&bundles);
-        return ExitCode::SUCCESS;
-    }
 
     let agent_paths = if install {
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -433,11 +434,18 @@ fn truncate(s: &str, max: usize) -> String {
     )
 }
 
-fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
-    println!();
+fn print_dry_run_summary(
+    bundles: &[mcp_gateway::skills::SkillBundle],
+    total_commands: usize,
+    out_dir: &Path,
+) {
     super::dry_run::header(
         &mut std::io::stdout(),
-        &format!("generate {} skill bundle(s)", bundles.len()),
+        &format!(
+            "generate {} skill bundle(s) ({total_commands} commands) into {}",
+            bundles.len(),
+            out_dir.display()
+        ),
     );
     for bundle in bundles {
         println!("  mcp-gateway-{}/", bundle.category);

@@ -127,6 +127,25 @@ fn an_adoption_candidate_is_conditional() {
     assert!(!text.contains("add backend 's'"), "{text}");
 }
 
+/// A replacement says so: plain when nothing goes to the store, conditional on size when something does.
+#[test]
+fn a_replacement_is_named_as_one() {
+    let view = PlanView {
+        changes: true,
+        replaced: vec!["r".into(), "s".into()],
+        adopting: vec!["s".into()],
+        ..PlanView::default()
+    };
+    let text = printed(&view);
+    assert!(text.contains("\n  replace backend 'r'\n"), "{text}");
+    assert!(
+        text.contains("\n  would replace 's'; may be skipped when written: size\n"),
+        "{text}"
+    );
+    assert!(!text.contains("'r'; may be skipped"), "{text}");
+    assert!(!text.contains("would adopt"), "{text}");
+}
+
 /// Names are escaped for the terminal: no raw control or bidi character reaches the output.
 #[test]
 fn names_are_escaped() {

@@ -49,7 +49,9 @@ pub async fn cap_import_url(
 
     let engine = DiscoveryEngine::new(options);
 
-    println!("Discovering API spec from {url} ...");
+    // Origin only: the URL as given can carry a credential (userinfo, a token query).
+    let shown_url = mcp_gateway::security::sanitize::redact_url_for_diagnostics(&url);
+    println!("Discovering API spec from {shown_url} ...");
 
     match engine.discover(&url).await {
         Ok(caps) => {
@@ -57,6 +59,12 @@ pub async fn cap_import_url(
                 println!(
                     "No capabilities generated (all endpoints were deduplicated or filtered)."
                 );
+                if dry_run {
+                    super::dry_run::unchanged(
+                        &mut std::io::stdout(),
+                        &mcp_gateway::cli_support::shown(&output.display().to_string()).to_string(),
+                    );
+                }
                 return ExitCode::SUCCESS;
             }
 

@@ -10,141 +10,15 @@
 
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
+#[path = "common/dry_run.rs"]
+mod dry_run;
 
-use std::collections::BTreeMap;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::path::PathBuf;
 
-/// A value no output and no file may hold after a dry run.
-const CANARY: &str = "zq-dry-run-canary-0123456789";
-
-const STORE_LINE: &str = "Not checked: the secret store is not opened in a dry run, so its own refusals (store unavailable, value too large) can still stop the real run.";
-
-/// Runs the binary with `home` as its home and working folder, `stdin` piped in when given.
-fn run(home: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
-    let mut command = gateway_bin::command(home, gateway_bin::Inherit::Nothing);
-    command
-        .current_dir(home)
-        .env("MCP_GATEWAY_CONFIG_DIR", home)
-        // Log lines stay out of stderr: the real run logs the store it opens, which a dry run never opens, and the
-        // rows compare what the commands print.
-        .env("RUST_LOG", "warn")
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .args(args);
-    let mut child = command.spawn().expect("run mcp-gateway"); // spawn-check: waits for exit: each command exits by itself
-    if let Some(bytes) = stdin {
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(bytes)
-            .expect("write stdin");
-    }
-    child.wait_with_output().expect("wait")
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-/// Every file under `root` with its bytes, leaving out config lock sidecars (`.<name>.lock`), which a dry run may
-/// create.
-fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("dir").flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if !(name.starts_with('.') && path.extension().is_some_and(|e| e == "lock")) {
-                found.insert(path.clone(), std::fs::read(&path).expect("bytes"));
-            }
-        }
-    }
-    found
-}
-
-fn write_owner_only(path: &Path, body: &str) {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).expect("dir");
-    }
-    mcp_gateway::gateway::test_helpers::write_owner_only(path, body).expect("write owner-only");
-}
-
-/// A config choosing the files store, so stored values land beside it, with `body` after that line.
-fn config(home: &Path, body: &str) -> PathBuf {
-    let path = home.join("gateway.yaml");
-    write_owner_only(&path, &format!("secrets:\n  store: files\n{body}"));
-    path
-}
-
-/// A Cursor client file under `home` listing `servers` (a JSON object of name to entry).
-fn cursor_clients(home: &Path, servers: &serde_json::Value) {
-    write_owner_only(
-        &home.join(".cursor/mcp.json"),
-        &serde_json::json!({ "mcpServers": servers }).to_string(),
-    );
-}
-
-/// No input value in either stream.
-fn assert_no_canary(out: &Output) {
-    assert!(!text(&out.stdout).contains(CANARY), "{}", text(&out.stdout));
-    assert!(!text(&out.stderr).contains(CANARY), "{}", text(&out.stderr));
-}
-
-/// The shared format: the first line is the header; a change output ends with the footer, and the one-line no-change
-/// output (plus any skip lines) has none.
-fn assert_shared_format(preview: &str) {
-    let lines: Vec<&str> = preview.lines().filter(|l| !l.trim().is_empty()).collect();
-    let first = lines.first().unwrap_or_else(|| panic!("no output"));
-    assert!(first.starts_with("Dry run: "), "header: {preview}");
-    if first.ends_with("would not change.") {
-        assert!(
-            !lines
-                .iter()
-                .any(|l| l.starts_with("Rerun without --dry-run to ")),
-            "a no-change output has no footer: {preview}"
-        );
-    } else {
-        let last = lines.last().expect("a last line");
-        assert!(
-            last.starts_with("Rerun without --dry-run to "),
-            "footer: {preview}"
-        );
-    }
-}
-
-/// The dry run of `args` and then the real run, both refused alike: same exit code, same stderr, and the dry run
-/// left every byte where it was.
-fn assert_refused_alike(home: &Path, args: &[&str]) {
-    let before = snapshot(home);
-    let mut dry: Vec<&str> = args.to_vec();
-    dry.push("--dry-run");
-    let preview = run(home, &dry, None);
-    assert_eq!(snapshot(home), before, "the dry run changed a file");
-    let real = run(home, args, None);
-    assert!(
-        !real.status.success(),
-        "the fixture must be refused: {}",
-        text(&real.stderr)
-    );
-    assert_eq!(
-        preview.status.code(),
-        real.status.code(),
-        "{}",
-        text(&preview.stderr)
-    );
-    assert_eq!(text(&preview.stderr), text(&real.stderr));
-}
+use dry_run::{
+    CANARY, STORE_LINE, assert_no_canary, assert_refused_alike, assert_shared_format, config,
+    cursor_clients, run, snapshot, text, write_owner_only,
+};
 
 /// Rows 1, 2, 5, 7 (`add`): a credential bound for the store is named, never shown; the store line prints once; the
 /// config and the store keep their bytes; exit 0; the shared format.
@@ -393,15 +267,27 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
         "{stdout}"
     );
     assert_eq!(stdout.matches(STORE_LINE).count(), 1, "{stdout}");
-    let created: Vec<&str> = stdout
+    let created: std::collections::BTreeSet<&str> = stdout
         .lines()
         .filter_map(|l| l.strip_prefix("  create "))
         .collect();
-    let added: Vec<&str> = stdout
+    let added: std::collections::BTreeSet<&str> = stdout
         .lines()
         .filter_map(|l| l.strip_prefix("  add backend '")?.strip_suffix('\''))
         .collect();
-    assert!(added.contains(&"zq-first"), "{stdout}");
+    assert!(added.contains("zq-first"), "{stdout}");
+    // Every path init creates besides the config: the missing folder and both sample capability files, no more.
+    let fresh = home.join("fresh");
+    let expected: Vec<PathBuf> = vec![
+        fresh.clone(),
+        fresh.join("capabilities/knowledge/weather_current.yaml"),
+        fresh.join("capabilities/knowledge/public_holidays.yaml"),
+    ];
+    let expected_shown: std::collections::BTreeSet<String> =
+        expected.iter().map(|p| p.display().to_string()).collect();
+    let created_owned: std::collections::BTreeSet<String> =
+        created.iter().map(|p| (*p).to_owned()).collect();
+    assert_eq!(created_owned, expected_shown, "{stdout}");
 
     let real = run(
         home,
@@ -409,19 +295,14 @@ fn wizard_first_run_dry_run_names_what_the_real_run_creates() {
         None,
     );
     assert!(real.status.success(), "{}", text(&real.stderr));
-    for path in &created {
-        assert!(
-            Path::new(path).exists(),
-            "named as created but not created: {path}"
-        );
+    for path in &expected {
+        assert!(path.exists(), "named as created but not created: {path:?}");
     }
-    let written = std::fs::read_to_string(&target).expect("the real run wrote the config");
-    for name in &added {
-        assert!(
-            written.contains(name),
-            "named as added but not written: {name}"
-        );
-    }
+    // The backends the real run wrote are exactly the ones the preview named: none missing, none extra.
+    let written = mcp_gateway::config::Config::load(Some(&target)).expect("the real config loads");
+    let written: std::collections::BTreeSet<&str> =
+        written.backends.keys().map(String::as_str).collect();
+    assert_eq!(written, added, "{stdout}");
 }
 
 /// Row 9: `setup wizard --dry-run --configure-client` leaves every client file byte-identical; no stored value

@@ -91,7 +91,9 @@ pub enum SetupCommand {
         watch: bool,
 
         /// Show what would change without writing anything
-        #[arg(long)]
+        ///
+        /// Refused with --rollback and --watch, which write.
+        #[arg(long, conflicts_with_all = ["rollback", "watch"])]
         dry_run: bool,
 
         /// Restore a client config from a backup created by this command
