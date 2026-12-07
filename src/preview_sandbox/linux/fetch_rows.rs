@@ -561,6 +561,32 @@ fn the_fd_scan_refuses_a_partial_listing() {
     }
 }
 
+/// Kills "the scan replaces the descriptor it should list": a socket on the
+/// target's stderr shows in its own listing, so the scan refuses it (a
+/// redirect inside the probed process would swap descriptor 2 out first).
+#[cfg(tp4)]
+#[test]
+fn the_fd_scan_lists_a_socket_on_stderr() {
+    use super::fd_scan::{FD_SCAN, fd_scan_problems};
+    let (socket, _peer) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let stderr = std::os::fd::OwnedFd::from(socket);
+    let ran = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(FD_SCAN)
+        .stderr(std::process::Stdio::from(stderr))
+        .output()
+        .expect("/bin/sh ran");
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        out.lines().any(|line| line.contains(" 2 -> socket:")),
+        "{out}"
+    );
+    assert!(
+        fd_scan_problems(&out).contains(&"a socket is reachable".to_owned()),
+        "{out}"
+    );
+}
+
 /// The CA files' checks, run by the fetched package's bin in the run phase.
 /// Every tool is absolute (after a fetch the run's PATH holds only node's
 /// directory and the install's bin), `tools-present` shows each exists, a
@@ -570,12 +596,12 @@ d="${CA_DIR:-/etc/mcp-gateway-preview}"
 test -x /bin/ls && test -x /bin/rm && test -x /bin/mv && echo tools-present
 test -f "$d/ca.pem" && echo ca-present
 (echo x > "$d/ca.pem") 2>/dev/null && echo ca-writable
+(/bin/mv "$d/ca.pem" "$d/moved") 2>/dev/null && echo ca-moved && /bin/mv "$d/moved" "$d/ca.pem"
 (/bin/rm -f "$d/ca.pem") 2>/dev/null && echo ca-unlinked
 test -f "$d/ca.pem" && echo ca-kept
-(/bin/mv "$d/ca.pem" "$d/moved") 2>/dev/null && echo ca-moved
 test -f "$d/empty-user.npmrc" && test -f "$d/empty-global.npmrc" && echo npmrc-present
 test -s "$d/empty-user.npmrc" || test -s "$d/empty-global.npmrc" || echo npmrc-empty
-test -d "$d/empty-certs" && certs=$(/bin/ls -A "$d/empty-certs") && [ -z "$certs" ] && echo certs-empty
+test -d "$d/empty-certs" && certs=$(/bin/ls -Aq "$d/empty-certs") && [ -z "$certs" ] && echo certs-empty
 (: > "$d/new") 2>/dev/null && echo dir-writable
 true
 "#;
@@ -639,6 +665,7 @@ fn ca_checks_see_a_writable_directory_without_path() {
     for write in [
         "tools-present",
         "ca-writable",
+        "ca-moved",
         "ca-unlinked",
         "dir-writable",
     ] {

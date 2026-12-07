@@ -9,10 +9,12 @@
 /// `self-listed`), then tries the helper's (PID 1), which must stay closed.
 /// `ls` is absolute: after a fetch the run's PATH holds only node's directory
 /// and the install's bin, and a missing `ls` would print `helper-closed`.
-/// The listing's stderr joins stdout, which the rows scan, so an unresolved
-/// link's `cannot read` reaches [`fd_scan_problems`].
+/// The listing keeps its own stderr: a redirect inside the probed process
+/// would replace descriptor 2 before `ls` lists it, hiding a socket there.
+/// A link `ls` cannot read still fails the scan, as `ls` then exits non-zero
+/// and no `self-listed` follows.
 pub(crate) const FD_SCAN: &str = concat!(
-    "/bin/ls -l /proc/self/fd/ 2>&1 && echo self-listed; ",
+    "/bin/ls -l /proc/self/fd/ && echo self-listed; ",
     "/bin/ls /proc/1/fd >/dev/null 2>&1 || echo helper-closed; ",
     "echo done"
 );
