@@ -113,7 +113,7 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
     #[cfg(test)]
     let gate = park::take();
     bounded(bound, delay, move || {
-        let _held = held;
+        drop(held);
         // Parked with the lock already bound here, so a row sees it held for
         // as long as the native call runs.
         #[cfg(test)]
