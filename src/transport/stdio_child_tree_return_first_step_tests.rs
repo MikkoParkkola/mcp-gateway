@@ -46,13 +46,29 @@ fn dead(pid: Pid) -> bool {
     }
 }
 
+/// SIGKILLs the pid however the row ends, so a red run leaves no hour-long
+/// sleeper behind.
+#[cfg(target_os = "linux")]
+struct KillOnDrop(Pid);
+
+#[cfg(target_os = "linux")]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::KILL);
+    }
+}
+
 /// (i) A descendant that left the leader's group (setsid) is out of reach of
 /// the group kill. The first step at the return records it, and K kills it by
-/// identity. Sabotage: K's walk skips the member kill -> red at "dead".
+/// identity. It ignores TERM, HUP and INT and sleeps an hour, so only a SIGKILL
+/// ends it inside the row's limit from K's return; it is no child of the test,
+/// so no waitid can name the signal. Sabotage: K's walk reports the member
+/// killed without sending the kill -> red at "dead".
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
-    let script = format!("setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > d.pid\n{RUNS}");
+    let outlives = "setsid sh -c \"trap '' TERM HUP INT; exec sleep 3600\"";
+    let script = format!("{outlives} </dev/null >/dev/null 2>&1 & echo $! > d.pid\n{RUNS}");
     let (w, t) = started(&script, None).await;
     let pid = leader(&t).await;
     let path = w.path().join("d.pid");
@@ -66,6 +82,7 @@ async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
         .parse()
         .expect("a pid");
     let outside = Pid::from_raw(raw).expect("non-zero pid");
+    let _cleanup = KillOnDrop(outside);
     poll_until("the descendant leaves the group", || {
         rustix::process::getpgid(Some(outside)).is_ok_and(|group| group != pid)
     })
@@ -86,7 +103,15 @@ async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
         &HostPorts,
         std::time::Instant::now() + ROW_LIMIT,
     );
-    poll_until("the outside descendant ends", || dead(outside)).await;
+    let ended = crate::test_wait::wait_until(ROW_LIMIT, || {
+        std::future::ready(if dead(outside) {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue("the outside descendant runs".to_owned())
+        })
+    })
+    .await;
+    ended.expect("K's kill ended the outside descendant within the row's limit");
     assert!(
         report.killed.contains(&outside),
         "K killed the recorded member: {report:?}"
