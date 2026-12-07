@@ -51,7 +51,7 @@ mod os {
 mod install;
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -222,9 +222,12 @@ fn gateway() -> Result<PathBuf, Refusal> {
 /// Start `target` in the sandbox, after [`check`]: the fetch phase when the
 /// command plan fetches a package, the run alone otherwise. `protected` adds
 /// the gateway's own config paths (the loaded config file's directory) to
-/// those it hides itself. It returns once the helper has reported its setup
-/// over the control connection, by `deadline`. A refusal after `unshare`
-/// existed carries the killed process when it was not reaped in time.
+/// those it hides itself. It answers `Started` only once the helper has
+/// reported its setup over the control connection by `deadline`. A refusal
+/// can come later: the prepare is never cut short, so one that overran the
+/// deadline is refused when it returns, and a refused launch first gives its
+/// killed `unshare` up to `TEARDOWN_CAP` to be reaped. A refusal after
+/// `unshare` existed carries the killed process when it was not reaped.
 // Its one test caller is the Linux tp4 uv row.
 #[cfg_attr(
     not(all(test, tp4, target_os = "linux")),
@@ -244,14 +247,16 @@ pub(crate) async fn start_preview(
 /// `start_preview` with the gateway binary named, for integration tests,
 /// whose own executable is the test harness; `ca_bundle` and `runtime_dir`
 /// stand for `SSL_CERT_FILE` and `XDG_RUNTIME_DIR`, so no test changes the
-/// process environment.
+/// process environment. Test builds only: the `sandbox-fixtures` feature,
+/// which a release build refuses.
 ///
 /// # Errors
 ///
 /// The [`Refusal`] of `start_preview`, after its command check.
+#[cfg(any(test, feature = "sandbox-fixtures"))]
 #[doc(hidden)]
 pub async fn start_preview_with_helper(
-    gateway: &Path,
+    gateway: &std::path::Path,
     target: &Target,
     protected: &[PathBuf],
     deadline: tokio::time::Instant,
@@ -311,17 +316,19 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 /// Run the real setup once with `/bin/true` as the target. Any failure is the
 /// refusal every command preview answers.
 async fn probe() -> Result<(), Refusal> {
-    probe_with_helper(&gateway()?).await
+    os::probe(&gateway()?).await
 }
 
 /// The probe with the gateway binary named, for integration tests, as
-/// [`start_preview_with_helper`] is for `start_preview`.
+/// [`start_preview_with_helper`] is for `start_preview`. Test builds only:
+/// the `sandbox-fixtures` feature, which a release build refuses.
 ///
 /// # Errors
 ///
 /// The [`Refusal`] naming the step that failed.
+#[cfg(any(test, feature = "sandbox-fixtures"))]
 #[doc(hidden)]
-pub async fn probe_with_helper(gateway: &Path) -> Result<(), Refusal> {
+pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal> {
     os::probe(gateway).await
 }
 
@@ -413,9 +420,12 @@ impl Availability {
 
 static AVAILABILITY: Availability = Availability::new();
 
-/// The host's answer: see [`Availability`]. Its rows drive `check_with` on
-/// their own instances, so no build calls this until the preview route does.
-#[expect(dead_code, reason = "the preview route calls it")]
+/// The host's answer: see [`Availability`]. Only R11g calls it until the
+/// preview route does.
+#[cfg_attr(
+    not(all(test, tp1)),
+    expect(dead_code, reason = "the preview route calls it")
+)]
 pub(crate) async fn availability() -> Result<(), Refusal> {
     AVAILABILITY
         .check_with(|answer| async move {
@@ -449,8 +459,8 @@ async fn a_preview_is_unsupported_off_linux() {
         args: Vec::new(),
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    let started =
-        start_preview_with_helper(Path::new("/bin/true"), &target, &[], deadline, None, None).await;
+    let gateway = std::path::Path::new("/bin/true");
+    let started = start_preview_with_helper(gateway, &target, &[], deadline, None, None).await;
     assert!(matches!(started, Err(Refusal::Unsupported)));
 }
 

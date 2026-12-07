@@ -169,7 +169,10 @@ fn t10_production_passes_system_to_the_proxy() {
     let (file, fields) = &built[0];
     assert!(file.ends_with("linux/mod.rs"), "{}", file.display());
     let fields: String = fields.split_whitespace().collect();
-    assert_eq!(fields, "Phase::Fetch{resolve,connect", "the phase takes what it is given");
+    assert_eq!(
+        fields, "Phase::Fetch{resolve,connect",
+        "the phase takes what it is given"
+    );
     assert_eq!(calls.len(), 1, "one production call: {calls:?}");
     let (file, args) = &calls[0];
     assert!(file.ends_with("linux/mod.rs"), "{}", file.display());

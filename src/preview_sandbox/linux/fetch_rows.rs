@@ -14,8 +14,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
-use super::fetch_registry::{Package, Registry};
 use super::Ambient;
+use super::fetch_registry::{Package, Registry};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
 use crate::preview_sandbox::{Refusal, Started, Target};
 
@@ -31,9 +31,11 @@ async fn start_fetching_with(
     connect: Arc<dyn Connect>,
 ) -> Result<Started, Refusal> {
     let (helper, target, protected) = (helper.to_owned(), target.clone(), protected.to_vec());
-    super::start_phased(helper, target, protected, deadline, ambient, resolve, connect)
-        .await
-        .map_err(|failed| failed.refusal)
+    super::start_phased(
+        helper, target, protected, deadline, ambient, resolve, connect,
+    )
+    .await
+    .map_err(|failed| failed.refusal)
 }
 
 /// The address the rows' resolver gives every registry name: public in form,
@@ -785,6 +787,25 @@ fn script_package(name: &'static str, script: &[u8]) -> Package {
         manifest: serde_json::json!({ "bin": bin }),
         files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
     }
+}
+
+/// F2-T2 after a fetch, kills "the run child inherits or can reach the
+/// control connection once a fetch ran": nothing the fetched package's bin
+/// can list is a socket, while its listing does run (positive control).
+#[cfg(tp4)]
+#[tokio::test]
+async fn f2_t2_after_a_fetch_the_run_child_holds_no_control_connection() {
+    let script = b"#!/bin/sh\nls -l /proc/self/fd/; ls -l /proc/1/fd/ 2>&1; true\n";
+    let fake = script_package("mcp-fds", script);
+    let Some(ran) = npx("mcp-fds", &[], vec![fake], Bundle::Registry).await else {
+        return;
+    };
+    let out = ran.expect("the fetch and the run succeeded");
+    assert!(
+        out.contains(" -> "),
+        "positive control: the listing ran: {out}"
+    );
+    assert!(!out.contains("socket:"), "{out}");
 }
 
 /// The CA files' checks, run by the fetched package's bin in the run phase.

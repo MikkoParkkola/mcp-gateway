@@ -81,9 +81,12 @@ async fn finish(mut child: tokio::process::Child) -> Output {
     }
 }
 
-/// R1, kills "the helper never connects", "the handshake does not finish"
-/// and "the target runs before or without the handshake": a preview's target
-/// runs, and only once the start has returned.
+/// R1, kills "the helper never connects" and "the handshake does not
+/// finish": a preview's target runs once the start has returned. That the
+/// target cannot run before the gateway's status is R23's
+/// (`r23_the_status_and_the_close_come_before_the_target`, which holds the
+/// helper at its strict check): the helper may exec the target just before
+/// the gateway reads its `run` line, so this row cannot pin the order.
 #[tokio::test]
 async fn r1_a_preview_runs_its_target_after_the_handshake() {
     require_private_home!();
@@ -114,7 +117,15 @@ async fn r6b_a_helper_that_never_connects_is_refused() {
     )
     .await
     .expect("the refusal came within the guard");
-    assert!(started.is_err());
+    // The launch's own refusal once `unshare` ended without a status, never
+    // one from before the spawn (the plan, the sockets).
+    let refusal = started.expect_err("a helper that never connects started");
+    assert_eq!(
+        refusal,
+        mcp_gateway::preview_sandbox::Refusal::Step(
+            "the sandbox helper sent no valid status".into()
+        )
+    );
 }
 
 /// `ESRCH`: reading an exiting task's `/proc` file fails with this.

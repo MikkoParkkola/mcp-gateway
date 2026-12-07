@@ -152,3 +152,12 @@ async fn r11d_every_caller_answers_within_the_deadline() {
     let starts = starts.lock().expect("starts").clone();
     assert_eq!(starts, [Duration::ZERO, Duration::from_secs(12)]);
 }
+
+/// R11g, kills "availability answers something other than its probe's
+/// answer" (the closure's send): the process's own `availability()` answers
+/// what a direct probe answers on this host, a success or the same refusal.
+#[tokio::test]
+async fn r11g_availability_answers_its_probe() {
+    let direct = super::probe().await;
+    assert_eq!(super::availability().await, direct);
+}
