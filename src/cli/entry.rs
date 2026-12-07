@@ -67,7 +67,48 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
     let port_override = cli.port;
     let host_override = cli.host.clone();
 
+    // A gateway destination sends the web UI's own request instead of the
+    // local code below; decided before any local config read.
+    #[cfg(feature = "webui")]
+    match commands::remote_admin::route(cli.command.as_ref()) {
+        commands::remote_admin::Route::Local => {}
+        commands::remote_admin::Route::Refused(leaf, message) => {
+            return commands::usage(leaf, &message);
+        }
+        commands::remote_admin::Route::Remote(call, remote) => {
+            let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
+            return commands::remote_admin::run(
+                call,
+                remote,
+                load,
+                port_override,
+                host_override.as_deref(),
+            )
+            .await;
+        }
+    }
+
     match cli.command {
+        // Routed to the gateway above; without the web UI there is no route.
+        Some(
+            Command::Backends(_)
+            | Command::Registry(_)
+            | Command::Discovery(_)
+            | Command::Config(_),
+        ) => {
+            #[cfg(feature = "webui")]
+            {
+                fail(
+                    CliExit::LocalFailure,
+                    "this command was not routed to the gateway",
+                    "Report this as a bug; nothing was sent.",
+                )
+            }
+            #[cfg(not(feature = "webui"))]
+            {
+                without_webui("this command")
+            }
+        }
         Some(Command::Init {
             output,
             profile,
@@ -239,6 +280,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             keep_as_text,
             force,
             trailing_command,
+            ..
         }) => {
             let config = cli_config_or_default(config_path.as_deref());
             // Merge --command flag and trailing `-- cmd args...` (claude/codex style)
@@ -280,7 +322,9 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force, yes }) => {
+        Some(Command::Remove {
+            name, force, yes, ..
+        }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -298,7 +342,9 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("remove")
             }
         }
-        Some(Command::List { json, available }) => {
+        Some(Command::List {
+            json, available, ..
+        }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -314,7 +360,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("list")
             }
         }
-        Some(Command::Get { name, json }) => {
+        Some(Command::Get { name, json, .. }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -723,6 +769,10 @@ pub(crate) fn write_discovered_to_config(
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "entry_remote_tests.rs"]
+mod remote_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "main_tests.rs"]

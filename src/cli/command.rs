@@ -9,6 +9,9 @@ use clap::Subcommand;
 #[cfg(feature = "runtime-substrate")]
 use super::RuntimeCommand;
 use super::identity::IdentityCommand;
+use super::remote_admin::{
+    BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand, RemoteArgs,
+};
 use super::setup::SetupCommand;
 use super::skills::SkillsCommand;
 use super::subcommands::{
@@ -340,6 +343,14 @@ pub(crate) enum Command {
         /// Stdio command and arguments (after `--` separator, claude/codex style)
         #[arg(last = true)]
         trailing_command: Vec<String>,
+
+        /// Where to send the change instead of the local config file.
+        #[command(flatten)]
+        remote: RemoteArgs,
+
+        /// Edit the local config file even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// Remove an MCP backend from the gateway configuration
@@ -361,6 +372,14 @@ pub(crate) enum Command {
         /// Remove without asking; needed when stdin is not a terminal (`--force` counts too)
         #[arg(long)]
         yes: bool,
+
+        /// Where to send the change instead of the local config file.
+        #[command(flatten)]
+        remote: RemoteArgs,
+
+        /// Edit the local config file even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// List configured MCP backends
@@ -375,6 +394,12 @@ pub(crate) enum Command {
         /// List the built-in server library instead: login, default state
         #[arg(long)]
         available: bool,
+        /// With `--available`: list this gateway's library instead.
+        #[command(flatten)]
+        remote: RemoteArgs,
+        /// Read the local config file even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
 
     /// Get details about a specific MCP backend
@@ -390,7 +415,38 @@ pub(crate) enum Command {
         /// Values stay hidden, as in the text form.
         #[arg(long)]
         json: bool,
+        /// Refused: `get` reads the local config file only.
+        #[command(flatten)]
+        remote: RemoteArgs,
+        /// Read the local config file even when `MCP_GATEWAY_URL` is set.
+        #[arg(long, hide = true)]
+        local: bool,
     },
+
+    /// Change or revive a backend on a running gateway
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  mcp-gateway backends revive tavily\n"
+    )]
+    Backends(BackendsCommand),
+
+    /// Search a running gateway's server library
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  mcp-gateway registry search search\n"
+    )]
+    Registry(RegistryCommand),
+
+    /// List and adopt servers a running gateway found on its host
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  mcp-gateway discovery list --source gateway\n"
+    )]
+    Discovery(DiscoveryCommand),
+
+    /// Show or reload a running gateway's config
+    #[command(subcommand, after_help = "Examples:\n  mcp-gateway config show\n")]
+    Config(ConfigCommand),
 
     /// Check gateway configuration and backend health
     ///
