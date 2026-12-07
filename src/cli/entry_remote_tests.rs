@@ -36,7 +36,15 @@ async fn a_remote_add_or_remove_writes_nothing_locally() {
     std::fs::write(&path, CONFIG).expect("write config");
     let config = path.to_str().expect("utf-8 path");
     for argv in [
-        vec!["add", "fresh", "--gateway", "http://127.0.0.1:9", "--", "echo", "x"],
+        vec![
+            "add",
+            "fresh",
+            "--gateway",
+            "http://127.0.0.1:9",
+            "--",
+            "echo",
+            "x",
+        ],
         vec!["remove", "kept", "--yes", "--gateway", "http://127.0.0.1:9"],
     ] {
         let mut full = vec!["mcp-gateway", "--config", config];

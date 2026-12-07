@@ -656,15 +656,15 @@ fn read_ca_files(
 mod api_parity_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
-#[path = "remote_admin_tests.rs"]
-mod remote_admin_tests;
-#[cfg(tp2)]
-#[cfg(all(test, feature = "webui"))]
 #[path = "api_tests.rs"]
 mod api_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 mod dashboard_link_tls_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_tests.rs"]
+mod remote_admin_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_exit_tests.rs"]

@@ -249,7 +249,10 @@ async fn a_lost_answer_to_a_change_is_uncertain_and_never_resent() {
             "{argv:?}: a lost answer is exit 8"
         );
     }
-    assert!(changes >= 8, "premise: the changes were driven, saw {changes}");
+    assert!(
+        changes >= 8,
+        "premise: the changes were driven, saw {changes}"
+    );
 }
 
 #[tokio::test]
@@ -276,6 +279,7 @@ async fn remove_keeps_the_204_and_the_200_note() {
     .await;
     assert_eq!(empty.exit(), CliExit::Ok);
     assert!(empty.stdout().is_empty(), "a 204 prints nothing");
+    assert_eq!(empty.stderr(), "", "a 204 notes nothing");
     let note = json!({"note": "comment lines kept"});
     let (_, noted) = drive(&["remove", "a", "--yes", "--gateway", GW], || {
         answer(StatusCode::OK, &note)
@@ -319,7 +323,8 @@ async fn config_show_says_it_is_a_snapshot() {
     .await;
     assert_eq!(outcome.exit(), CliExit::Ok);
     assert!(
-        outcome.stderr().contains("sanitized snapshot") && outcome.stderr().contains("not gateway.yaml"),
+        outcome.stderr().contains("sanitized snapshot")
+            && outcome.stderr().contains("not gateway.yaml"),
         "stderr: {}",
         outcome.stderr()
     );
@@ -335,7 +340,10 @@ async fn a_name_stays_one_path_segment() {
         ("a b", "/ui/api/backends/a%20b/revive"),
     ] {
         let (sent, outcome) = drive(&["backends", "revive", name, "--gateway", GW], || {
-            answer(StatusCode::OK, &json!({"status": "revived", "transport_rebuilt": true}))
+            answer(
+                StatusCode::OK,
+                &json!({"status": "revived", "transport_rebuilt": true}),
+            )
         })
         .await;
         assert_eq!(
@@ -349,11 +357,11 @@ async fn a_name_stays_one_path_segment() {
 
 #[tokio::test]
 async fn a_name_that_would_leave_its_segment_is_refused_unsent() {
-    let (sent, outcome) =
-        drive(&["backends", "revive", "a/../../keys", "--gateway", GW], || {
-            answer(StatusCode::OK, &json!({}))
-        })
-        .await;
+    let (sent, outcome) = drive(
+        &["backends", "revive", "a/../../keys", "--gateway", GW],
+        || answer(StatusCode::OK, &json!({})),
+    )
+    .await;
     assert!(sent.is_empty(), "nothing is sent: {sent:?}");
     assert_eq!(outcome.exit(), CliExit::Usage);
 }
@@ -432,7 +440,10 @@ fn without_a_destination_add_remove_and_list_stay_local() {
     ] {
         let cli = parse(&argv);
         assert!(
-            matches!(super::remote_admin::route(cli.command.as_ref()), Route::Local),
+            matches!(
+                super::remote_admin::route(cli.command.as_ref()),
+                Route::Local
+            ),
             "{argv:?}: must stay local"
         );
     }
@@ -474,6 +485,7 @@ fn refusals_come_before_any_read_or_request() {
         vec!["add", "a", "--keep-as-text", "K", "--gateway", GW],
         vec!["add", "a", "--force", "--gateway", GW],
         vec!["remove", "a", "--force", "--gateway", GW],
+        vec!["backends", "update", "a", "--gateway", GW],
     ] {
         let cli = parse(&argv);
         assert!(

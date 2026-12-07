@@ -63,7 +63,12 @@ pub(crate) enum BackendsCommand {
         #[arg(long, value_name = "SECONDS")]
         stop_when_idle_for_secs: Option<u64>,
         /// The only tools the backend offers, comma-separated
-        #[arg(long, value_delimiter = ',', value_name = "TOOL", conflicts_with = "unset")]
+        #[arg(
+            long,
+            value_delimiter = ',',
+            value_name = "TOOL",
+            conflicts_with = "unset"
+        )]
         allowed_tools: Option<Vec<String>>,
         /// Clear this field; may be repeated
         #[arg(long, value_enum, value_name = "FIELD")]

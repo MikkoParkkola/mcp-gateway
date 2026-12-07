@@ -113,8 +113,15 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             let mut body = json!({ "name": name });
             put(&mut body, "command", command.map(Value::from));
             put(&mut body, "url", url.clone().map(Value::from));
-            put(&mut body, "description", description.clone().map(Value::from));
-            (call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)), remote)
+            put(
+                &mut body,
+                "description",
+                description.clone().map(Value::from),
+            );
+            (
+                call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)),
+                remote,
+            )
         }
         Command::Remove {
             name,
@@ -178,18 +185,33 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             let mut body = json!({});
             put(&mut body, "command", command.clone().map(Value::from));
             put(&mut body, "url", url.clone().map(Value::from));
-            put(&mut body, "description", description.clone().map(Value::from));
+            put(
+                &mut body,
+                "description",
+                description.clone().map(Value::from),
+            );
             put(&mut body, "enabled", enabled.map(Value::from));
             put(
                 &mut body,
                 "stop_when_idle_for_secs",
                 stop_when_idle_for_secs.map(Value::from),
             );
-            put(&mut body, "allowed_tools", allowed_tools.clone().map(Value::from));
+            put(
+                &mut body,
+                "allowed_tools",
+                allowed_tools.clone().map(Value::from),
+            );
             // Each field `--unset` names goes as null: the route's "clear it".
             for field in unset {
                 let mcp_gateway::cli::remote_admin::UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
+            }
+            // An empty PATCH would still run the audited writer for no change.
+            if body.as_object().is_some_and(serde_json::Map::is_empty) {
+                return Route::Refused(
+                    "backends update",
+                    "give at least one field to change".to_owned(),
+                );
             }
             (call(ApiMethod::Patch, path, Some(body)), remote)
         }

@@ -91,7 +91,10 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
     match cli.command {
         // Routed to the gateway above; without the web UI there is no route.
         Some(
-            Command::Backends(_) | Command::Registry(_) | Command::Discovery(_) | Command::Config(_),
+            Command::Backends(_)
+            | Command::Registry(_)
+            | Command::Discovery(_)
+            | Command::Config(_),
         ) => {
             #[cfg(feature = "webui")]
             {
@@ -766,11 +769,11 @@ pub(crate) fn write_discovered_to_config(
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
-#[cfg(tp1)]
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "entry_remote_tests.rs"]
 mod remote_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;

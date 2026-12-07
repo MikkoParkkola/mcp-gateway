@@ -291,7 +291,10 @@ fn add_keeps_its_own_url_and_its_gateway_has_no_old_spelling() {
     cli.build();
     for path in [&["add"][..], &["remove"], &["list"], &["get"]] {
         let flag = gateway_flag(&cli, path);
-        assert!(flag.get_all_aliases().is_none(), "{path:?}: --gateway has an alias");
+        assert!(
+            flag.get_all_aliases().is_none(),
+            "{path:?}: --gateway has an alias"
+        );
         assert!(
             flag.get_all_short_aliases().is_none(),
             "{path:?}: --gateway has a short alias"
@@ -334,7 +337,11 @@ fn hidden_flags_are_left_out_of_help_and_kept_flags_stay() {
             &["--host", "--log-format", "--no-meta-mcp"],
             &["--port"],
         ),
-        (&["add"], &["--keep-as-text", "--local"], &["--command", "--gateway"]),
+        (
+            &["add"],
+            &["--keep-as-text", "--local"],
+            &["--command", "--gateway"],
+        ),
         (&["remove"], &["--local"], &["--yes", "--gateway"]),
         (&["list"], &["--local"], &["--available", "--gateway"]),
         (&["get"], &["--local"], &["--json", "--gateway"]),

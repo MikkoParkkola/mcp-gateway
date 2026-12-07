@@ -296,7 +296,10 @@ const CLI_COMMANDS: &[CliCommand] = &[
         NoLocalWrite("reconciles a resources file and prints it"),
     ),
     cmd("kubernetes plan", NoLocalWrite("prints a plan")),
-    cmd("list", NoLocalWrite(LOCAL_READ)),
+    cmd(
+        "list",
+        NoLocalWrite("reads local files and refuses a gateway; --available reads the gateway's"),
+    ),
     cmd("provenance public-key", NoLocalWrite("prints a public key")),
     cmd("provenance verify", NoLocalWrite("verifies a signature")),
     cmd("ranking eval", NoLocalWrite("prints an evaluation")),
