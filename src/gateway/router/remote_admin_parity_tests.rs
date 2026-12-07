@@ -368,6 +368,35 @@ fn masked(body: &Value, side: &str) -> Value {
     body
 }
 
+/// The secret references `body` says it stored: each names its own
+/// gateway's store (a path, a time and a random part), so two gateways never
+/// agree on one. Each is checked to name its field's slot.
+fn references(body: &Value, side: &str) -> Vec<String> {
+    let Some(stored) = body["secrets_stored"].as_array() else {
+        return Vec::new();
+    };
+    stored
+        .iter()
+        .map(|entry| {
+            let field = entry["field"].as_str().expect("a stored field");
+            let reference = entry["reference"].as_str().expect("a stored reference");
+            let slot = field.replace(['.', '_'], "-");
+            assert!(
+                reference.contains(&slot),
+                "{side}: the reference {reference:?} names {field}'s slot"
+            );
+            reference.to_owned()
+        })
+        .collect()
+}
+
+/// `text` with each of `references` replaced by one placeholder.
+fn unreferenced(text: &str, references: &[String]) -> String {
+    references
+        .iter()
+        .fold(text.to_owned(), |text, r| text.replace(r.as_str(), "<reference>"))
+}
+
 /// One step under the admin key: see [`same_as`].
 async fn same(
     pair: (&Gw, &Gw),
@@ -412,9 +441,18 @@ fn agree(
     let cli_side = format!("CLI {argv:?}");
     assert_eq!(ran.raw.0, *status, "{argv:?}: the same status");
     let answered = json_of(&ran.raw.1, &cli_side);
+    let ui_answer = json_of(body, &ui_side);
+    let (cli_refs, ui_refs) = (
+        references(&answered, &cli_side),
+        references(&ui_answer, &ui_side),
+    );
+    let mask = |value: &Value, refs: &[String], side: &str| -> Value {
+        let text = unreferenced(&masked(value, side).to_string(), refs);
+        serde_json::from_str(&text).expect("a masked body is JSON")
+    };
     assert_eq!(
-        masked(&answered, &cli_side),
-        masked(&json_of(body, &ui_side), &ui_side),
+        mask(&answered, &cli_refs, &cli_side),
+        mask(&ui_answer, &ui_refs, &ui_side),
         "{argv:?}: the same body"
     );
     assert_eq!(
@@ -445,13 +483,14 @@ fn agree(
         );
     }
     assert_eq!(
-        cli_gw.yaml(),
-        ui_gw.yaml(),
+        unreferenced(&cli_gw.yaml(), &cli_refs),
+        unreferenced(&ui_gw.yaml(), &ui_refs),
         "{argv:?}: the same gateway.yaml"
     );
+    let events = |gw: &Gw, refs: &[String]| unreferenced(&format!("{:?}", gw.events()), refs);
     assert_eq!(
-        cli_gw.events(),
-        ui_gw.events(),
+        events(cli_gw, &cli_refs),
+        events(ui_gw, &ui_refs),
         "{argv:?}: the same audit record"
     );
 }

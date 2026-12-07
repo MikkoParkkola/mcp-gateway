@@ -65,8 +65,8 @@ pub(crate) fn env_values(
     lookup: impl Fn(&str) -> Option<String>,
     read: impl Fn(&std::path::Path) -> Result<Vec<u8>, String>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
-    let _ = (inputs, lookup, read);
-    Ok(std::collections::BTreeMap::new())
+    let file = inputs.file.as_deref().map(read).transpose()?;
+    super::add_remove::env_inputs(&inputs.names, file.as_deref(), lookup)
 }
 
 /// Where a parsed command runs.
@@ -132,12 +132,10 @@ fn add_route(cmd: &Command) -> Route<'_> {
     if !remote_of(remote, *local) {
         return Route::Local;
     }
-    if !env_vars.is_empty() || env_file.is_some() || !keep_as_text.is_empty() || *force {
+    if !keep_as_text.is_empty() || *force {
         return Route::Refused(
             "add",
-            "with a gateway destination, add takes no -e, --env-file, --keep-as-text \
-             and no --force"
-                .to_owned(),
+            "with a gateway destination, add takes no --keep-as-text and no --force".to_owned(),
         );
     }
     let command = if trailing_command.is_empty() {
@@ -167,10 +165,13 @@ fn add_route(cmd: &Command) -> Route<'_> {
         "description",
         description.clone().map(Value::from),
     );
-    Route::Remote(
-        call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)),
-        remote,
-    )
+    let mut call = call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body));
+    // The values are read when the command runs: routing reads nothing.
+    call.env = (!env_vars.is_empty() || env_file.is_some()).then(|| EnvInputs {
+        names: env_vars.clone(),
+        file: env_file.clone(),
+    });
+    Route::Remote(call, remote)
 }
 
 /// `remove`, `list` and `get`: the UI's request, a refusal, or the local path.
@@ -393,11 +394,26 @@ where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
-    let _ = values;
+    let mut body = call.body.clone();
+    if let Some(inputs) = &call.env {
+        // Before api runs: a refused input sends nothing, and its message
+        // names the problem, never a value.
+        match values(inputs) {
+            Ok(env) => put(body.get_or_insert_with(|| json!({})), "env", Some(json!(env))),
+            Err(message) => {
+                return CliError::new(
+                    CliExit::Usage,
+                    message,
+                    "Run 'mcp-gateway add --help' for how env values are given.",
+                )
+                .outcome(call.json, &[]);
+            }
+        }
+    }
     let args = ApiArgs {
         method: call.method.clone(),
         path: call.path.clone(),
-        data: call.body.as_ref().map(Value::to_string),
+        data: body.as_ref().map(Value::to_string),
         if_match: None,
         limit: None,
         gateway: GatewayArg::default(),
