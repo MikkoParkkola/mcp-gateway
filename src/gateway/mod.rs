@@ -315,8 +315,9 @@ pub mod test_helpers {
     }
 
     /// Writes a whole `config` to `path` for a test fixture, through the
-    /// deprecated snapshot writer on purpose: a fixture sets up a file, it
-    /// does not race another writer.
+    /// locked plan-then-apply route with `CommentLoss::Rewrite` (it keeps the
+    /// file's text where it can and otherwise rewrites the file): a fixture sets up
+    /// a file, it does not race another writer.
     ///
     /// # Errors
     ///
@@ -325,20 +326,26 @@ pub mod test_helpers {
         path: &std::path::Path,
         config: &crate::config::Config,
     ) -> Result<(), String> {
-        #[allow(deprecated)] // test fixture writes a whole config on purpose
-        crate::config_persistence::write_config(path, config)
+        crate::config_persistence::plan_config(
+            path,
+            crate::config_persistence::CommentLoss::Rewrite,
+            |c| {
+                *c = config.clone();
+                Ok(crate::cli_support::SecretPlan::none())
+            },
+        )
+        .and_then(crate::config_persistence::ConfigPlan::apply)
+        .map(drop)
     }
 
-    /// Writes config `text` to `path` for a test fixture, through the
-    /// deprecated unlocked text writer on purpose (see
-    /// [`write_config_fixture`]).
+    /// Writes config `text` to `path` for a test fixture, through the locked
+    /// text editor (see [`write_config_fixture`]); the text must parse as a config.
     ///
     /// # Errors
     ///
     /// The writer's own error message.
     pub fn write_config_text_fixture(path: &std::path::Path, text: &str) -> Result<(), String> {
-        #[allow(deprecated)] // test fixture writes a whole config on purpose
-        crate::config_persistence::write_config_text(path, text)
+        crate::config_persistence::edit_config_text(path, |_| Ok(Some(text.to_owned()))).map(drop)
     }
 
     /// A receiver told once when a CLI config writer next starts waiting for
