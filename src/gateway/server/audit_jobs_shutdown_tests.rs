@@ -146,7 +146,7 @@ async fn handed_off_at_the_deadline(runner: Runner) {
     let finishing: Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>> = Arc::default();
     let inflight_window: Arc<Mutex<Option<Duration>>> = Arc::default();
     let job_b = Arc::new(AtomicBool::new(false));
-    {
+    let _hook = {
         let finishing = Arc::clone(&finishing);
         let window_seen = Arc::clone(&inflight_window);
         let landed = Arc::clone(&job_b);
@@ -156,8 +156,8 @@ async fn handed_off_at_the_deadline(runner: Runner) {
             let permit = finishing.lock().expect("finishing").take();
             jobs.spawn(async move { landed.store(true, Ordering::SeqCst) });
             drop(permit);
-        });
-    }
+        })
+    };
 
     let client = invoke_in_flight(port);
     tokio::time::timeout(minute, jobs.seams.parked.notified())
@@ -174,7 +174,13 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         loop {
             tokio::select! {
                 () = jobs.seams.draining.notified() => {
-                    let open = jobs.seams.drains.lock().expect("drains").last().copied();
+                    let open = jobs
+                        .seams
+                        .drains
+                        .lock()
+                        .expect("drains")
+                        .last()
+                        .map(|drain| drain.open);
                     if open.is_some_and(|open| open > 0) {
                         jobs.seams.open_gate();
                     }
@@ -193,11 +199,12 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         .expect("the in-flight drain ran, and its hook with it");
     let drains = jobs.seams.drains.lock().expect("drains").clone();
     assert_eq!(
-        drains,
+        drains.iter().map(|drain| drain.open).collect::<Vec<_>>(),
         vec![2],
         "one audit drain, after the in-flight one, with both handed-off jobs open"
     );
-    let audit_window = jobs.seams.drain_windows.lock().expect("windows")[0];
+    let audit = drains[0];
+    let audit_window = audit.window;
     if let Runner::Stalled = runner {
         // The case under test: both drains reached with nothing left.
         assert_eq!(
@@ -217,6 +224,13 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         "completion checked, audit window {} ms",
         audit_window.as_millis()
     );
+    // Read from the drain itself, not after `run`: no write that ended later
+    // can stand in for one the drain waited for.
+    assert_eq!(
+        audit.left,
+        Some(0),
+        "every handed-off write ended inside the audit drain"
+    );
     assert!(
         job_b.load(Ordering::SeqCst),
         "the late hand-off landed before run returned"
@@ -232,4 +246,21 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         "the handed-off record landed before run returned: {records:?}"
     );
     client.abort();
+}
+
+/// A row that ends before its drain leaves no hook behind: a later drain on a
+/// gate at the same address (here, the same gate) runs nothing.
+#[test]
+fn a_hook_dropped_before_its_drain_never_runs() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(1));
+    let ran = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&ran);
+    let hook = move |_: Duration| seen.store(true, Ordering::SeqCst);
+    let guard = super::on_inflight_drain_for_test(&gate, hook);
+    drop(guard);
+    super::run_inflight_drain_hook(&gate, Duration::ZERO);
+    assert!(
+        !ran.load(Ordering::SeqCst),
+        "a dropped guard's hook ran in a later drain"
+    );
 }

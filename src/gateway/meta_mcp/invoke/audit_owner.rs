@@ -96,9 +96,8 @@ pub(crate) struct JobSeams {
     /// Set (then `job_gate` woken) to let every gated job run.
     pub(crate) gate_open: std::sync::atomic::AtomicBool,
     pub(crate) job_gate: Notify,
-    pub(crate) drains: std::sync::Mutex<Vec<usize>>,
-    /// The window each drain was given, in the order of `drains`.
-    pub(crate) drain_windows: std::sync::Mutex<Vec<std::time::Duration>>,
+    /// One record per drain, in the order the drains started.
+    pub(crate) drains: std::sync::Mutex<Vec<DrainRecord>>,
     pub(crate) draining: Notify,
     /// Set to park the drain between its `drained` store and its last count
     /// read: it signals `between_store_and_load`, then waits for `resume_load`.
@@ -111,6 +110,16 @@ pub(crate) struct JobSeams {
 
 /// Ends one job when dropped, so a job that panics still ends.
 struct JobEnd(Arc<AuditJobs>);
+
+/// What one drain saw: the jobs open as it started, the window it was given,
+/// and the jobs still open as it ended (`None` until it ends).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DrainRecord {
+    pub(crate) open: usize,
+    pub(crate) window: std::time::Duration,
+    pub(crate) left: Option<usize>,
+}
 
 #[cfg(test)]
 impl JobSeams {
@@ -179,20 +188,23 @@ impl AuditJobs {
     /// are still open (0 when all ended).
     pub(crate) async fn drain(&self, within: std::time::Duration) -> usize {
         #[cfg(test)]
-        {
+        let record = {
             let open = self.open.load(Ordering::Acquire);
-            self.seams
+            let mut drains = self
+                .seams
                 .drains
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(open);
-            self.seams
-                .drain_windows
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(within);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            drains.push(DrainRecord {
+                open,
+                window: within,
+                left: None,
+            });
+            let record = drains.len() - 1;
+            drop(drains);
             self.seams.draining.notify_one();
-        }
+            record
+        };
         let _ = tokio::time::timeout(within, async {
             loop {
                 let idle = self.idle.notified();
@@ -212,6 +224,16 @@ impl AuditJobs {
         if self.seams.hold_after_store.load(Ordering::SeqCst) {
             self.seams.between_store_and_load.notify_one();
             self.seams.resume_load.notified().await;
+        }
+        #[cfg(test)]
+        if let Some(entry) = self
+            .seams
+            .drains
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(record)
+        {
+            entry.left = Some(self.open.load(Ordering::SeqCst));
         }
         self.open.load(Ordering::SeqCst)
     }

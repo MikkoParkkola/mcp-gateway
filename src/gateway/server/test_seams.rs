@@ -215,22 +215,44 @@ impl TestSeams {
 type InflightDrainHook = Box<dyn FnOnce(std::time::Duration) + Send>;
 
 /// The hooks rows set, each by the address of the request gate its drain
-/// waits on, so parallel rows each reach only their own gateway's drain.
+/// waits on (so parallel rows each reach only their own gateway's drain) and
+/// a registration id (so a guard removes only its own entry).
 #[cfg(test)]
-static INFLIGHT_DRAIN_HOOKS: std::sync::Mutex<Vec<(usize, InflightDrainHook)>> =
+static INFLIGHT_DRAIN_HOOKS: std::sync::Mutex<Vec<(usize, u64, InflightDrainHook)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Removes its hook when dropped, if the drain has not taken it: a row that
+/// ends before the drain cannot leave a hook for a later gateway whose gate
+/// lands at the same address.
+#[cfg(test)]
+#[must_use = "the hook is removed when the guard drops; bind it for the row's length"]
+pub(super) struct InflightDrainHookGuard(u64);
+
+#[cfg(test)]
+impl Drop for InflightDrainHookGuard {
+    fn drop(&mut self) {
+        INFLIGHT_DRAIN_HOOKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(_, id, _)| *id != self.0);
+    }
+}
+
 /// Run `hook` once, inside the in-flight drain that waits on `gate`, with the
-/// window that drain was given, before it starts to wait.
+/// window that drain was given, before it starts to wait; while the returned
+/// guard lives.
 #[cfg(test)]
 pub(super) fn on_inflight_drain_for_test(
     gate: &std::sync::Arc<tokio::sync::Semaphore>,
     hook: impl FnOnce(std::time::Duration) + Send + 'static,
-) {
+) -> InflightDrainHookGuard {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     INFLIGHT_DRAIN_HOOKS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((std::sync::Arc::as_ptr(gate) as usize, Box::new(hook)));
+        .push((std::sync::Arc::as_ptr(gate) as usize, id, Box::new(hook)));
+    InflightDrainHookGuard(id)
 }
 
 /// Called by the in-flight drain: run the hook a row set for `gate`, if any.
@@ -243,8 +265,8 @@ pub(super) fn run_inflight_drain_hook(gate: &tokio::sync::Semaphore, window: std
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         hooks
             .iter()
-            .position(|(at, _)| *at == key)
-            .map(|found| hooks.swap_remove(found).1)
+            .position(|(at, _, _)| *at == key)
+            .map(|found| hooks.swap_remove(found).2)
     };
     if let Some(hook) = hook {
         hook(window);
