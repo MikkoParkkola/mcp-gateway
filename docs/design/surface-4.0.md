@@ -1235,7 +1235,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway list --client-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway list --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway list --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
-| `mcp-gateway list --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:402 |
+| `mcp-gateway list --local` | INTERNAL | keeps the listing local when MCP_GATEWAY_URL is exported: the local config file, or with `--available` the built-in server library | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs:402 |
 | `mcp-gateway provenance` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:114 |
 | `mcp-gateway provenance --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:114 |
 | `mcp-gateway provenance -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:114 |

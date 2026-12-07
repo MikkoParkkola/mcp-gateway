@@ -33,7 +33,8 @@ fn start(url: &str) -> String {
 }
 
 /// A loopback MCP server that answers initialize and tools/list, so a
-/// revive of `a` can rebuild its transport.
+/// revive of `a` can rebuild its transport. Any other request gets a
+/// JSON-RPC error, so an unexpected call fails the revive, not passes it.
 async fn upstream() -> String {
     let app = axum::Router::new().route(
         "/mcp",
@@ -42,13 +43,16 @@ async fn upstream() -> String {
             if id.is_null() {
                 return axum::http::StatusCode::ACCEPTED.into_response();
             }
-            let result = match body["method"].as_str() {
-                Some("initialize") => json!({"protocolVersion": "2025-06-18",
+            let mut answer = match body["method"].as_str() {
+                Some("initialize") => json!({"result": {"protocolVersion": "2025-06-18",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "parity-upstream", "version": "0"}}),
-                _ => json!({"tools": []}),
+                    "serverInfo": {"name": "parity-upstream", "version": "0"}}}),
+                Some("tools/list") => json!({"result": {"tools": []}}),
+                _ => json!({"error": {"code": -32601, "message": "method not found"}}),
             };
-            axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+            answer["jsonrpc"] = json!("2.0");
+            answer["id"] = id;
+            axum::Json(answer).into_response()
         }),
     );
     // port-check: the listener serves on in the spawned task
