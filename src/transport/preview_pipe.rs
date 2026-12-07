@@ -11,8 +11,8 @@
 //! closed kind, so a caller can say what went wrong without repeating
 //! anything the server wrote.
 #![cfg_attr(
-    not(all(test, unix)),
-    expect(dead_code, reason = "the preview route calls it")
+    not(any(feature = "webui", all(test, unix))),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

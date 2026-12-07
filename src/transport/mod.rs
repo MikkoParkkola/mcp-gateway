@@ -21,6 +21,11 @@ mod write_claim;
 
 pub(crate) use self::command_split::join_command;
 pub use self::command_split::{split_command, split_command_unix, split_command_windows};
+// The command preview route's transport and opening exchange.
+#[cfg(feature = "webui")]
+pub(crate) use self::handshake::preview_handshake;
+#[cfg(feature = "webui")]
+pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 pub use self::http::HttpTransport;
 pub(crate) use self::http::SlotCredential;
 #[cfg(feature = "a2a")]

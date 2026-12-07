@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The route's test seam (D9): scripted host answers, a scripted start that
+//! records what it was given, and a reap that can be held back. Thread-local:
+//! each row runs on its own current-thread runtime, so rows never share it.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::time::Duration;
+
+use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
+
+/// What the fake start does once called.
+enum Start {
+    Started(Duration, Started),
+    Refused(Duration, Refusal),
+    Unreaped(tokio::process::Child, Refusal),
+}
+
+/// One thing a row scripts.
+pub(crate) struct Scripted(Script);
+
+enum Script {
+    Host(VecDeque<Result<(), Refusal>>),
+    Start(Start),
+}
+
+impl Scripted {
+    /// The host's answers to successive availability asks.
+    pub(crate) fn host(answers: Vec<Result<(), Refusal>>) -> Self {
+        Self(Script::Host(answers.into()))
+    }
+
+    pub(crate) fn started(started: Started) -> Self {
+        Self::started_after(Duration::ZERO, started)
+    }
+
+    pub(crate) fn started_after(delay: Duration, started: Started) -> Self {
+        Self(Script::Start(Start::Started(delay, started)))
+    }
+
+    pub(crate) fn refused_after(delay: Duration, refusal: Refusal) -> Self {
+        Self(Script::Start(Start::Refused(delay, refusal)))
+    }
+
+    /// A start refused after `unshare` existed, its process not reaped.
+    pub(crate) fn unreaped(child: tokio::process::Child, refusal: Refusal) -> Self {
+        Self(Script::Start(Start::Unreaped(child, refusal)))
+    }
+}
+
+/// How the reap is held back: a wall-clock delay, or one that pauses
+/// tokio's clock after the real wait returned.
+#[derive(Clone, Copy)]
+enum Hold {
+    Wall(Duration),
+    Paused(Duration),
+}
+
+#[derive(Default)]
+struct State {
+    host: Option<VecDeque<Result<(), Refusal>>>,
+    start: Option<Start>,
+    hold: Option<Hold>,
+    probes: usize,
+    starts: usize,
+    starts_finished: usize,
+    reaps: usize,
+    started_with: Vec<(Target, Vec<PathBuf>)>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+pub(crate) fn script(scripted: Scripted) {
+    STATE.with_borrow_mut(|state| match scripted.0 {
+        Script::Host(answers) => state.host = Some(answers),
+        Script::Start(start) => state.start = Some(start),
+    });
+}
+
+pub(crate) fn delay_reap(delay: Duration) {
+    STATE.with_borrow_mut(|state| state.hold = Some(Hold::Wall(delay)));
+}
+
+pub(crate) fn delay_reap_paused(delay: Duration) {
+    STATE.with_borrow_mut(|state| state.hold = Some(Hold::Paused(delay)));
+}
+
+pub(crate) fn probes() -> usize {
+    STATE.with_borrow(|state| state.probes)
+}
+
+pub(crate) fn starts() -> usize {
+    STATE.with_borrow(|state| state.starts)
+}
+
+pub(crate) fn starts_finished() -> usize {
+    STATE.with_borrow(|state| state.starts_finished)
+}
+
+pub(crate) fn reaps() -> usize {
+    STATE.with_borrow(|state| state.reaps)
+}
+
+pub(crate) fn started_with() -> Vec<(Target, Vec<PathBuf>)> {
+    STATE.with_borrow(|state| state.started_with.clone())
+}
+
+/// The scripted host answer, when the row scripted one.
+pub(super) fn host() -> Option<Result<(), Refusal>> {
+    STATE.with_borrow_mut(|state| {
+        let answer = state.host.as_mut()?.pop_front()?;
+        state.probes += 1;
+        Some(answer)
+    })
+}
+
+type StartFuture = Pin<Box<dyn Future<Output = Result<Started, Box<StartFailed>>> + Send>>;
+
+/// The scripted start, when the row scripted one: it records its inputs at
+/// once and answers after its delay.
+pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFuture> {
+    let start = STATE.with_borrow_mut(|state| {
+        let start = state.start.take()?;
+        state.starts += 1;
+        state
+            .started_with
+            .push((target.clone(), protected.to_vec()));
+        Some(start)
+    })?;
+    Some(Box::pin(async move {
+        let answer = match start {
+            Start::Started(delay, started) => {
+                tokio::time::sleep(delay).await;
+                Ok(started)
+            }
+            Start::Refused(delay, refusal) => {
+                tokio::time::sleep(delay).await;
+                Err(Box::new(StartFailed {
+                    refusal,
+                    unreaped: None,
+                }))
+            }
+            Start::Unreaped(mut child, refusal) => {
+                let _ = child.start_kill();
+                Err(Box::new(StartFailed {
+                    refusal,
+                    unreaped: Some(child),
+                }))
+            }
+        };
+        STATE.with_borrow_mut(|state| state.starts_finished += 1);
+        answer
+    }))
+}
+
+/// The real wait, then the row's hold, then the count.
+pub(super) async fn reap(mut child: tokio::process::Child) {
+    let hold = STATE.with_borrow(|state| state.hold);
+    match hold {
+        Some(Hold::Wall(delay)) => {
+            tokio::time::sleep(delay).await;
+            let _ = child.wait().await;
+        }
+        Some(Hold::Paused(delay)) => {
+            let _ = child.wait().await;
+            tokio::time::pause();
+            tokio::time::sleep(delay).await;
+        }
+        None => {
+            let _ = child.wait().await;
+        }
+    }
+    STATE.with_borrow_mut(|state| state.reaps += 1);
+}

@@ -3,10 +3,10 @@
 //! `POST /ui/api/previews`: start a server once to list
 //! its tools before it is added, with nothing secret and nothing persisted.
 //!
-//! A command server runs only inside the ADR-027 sandbox launcher;
-//! until that lands a command preview is refused, so no command ever runs
-//! unsandboxed. A URL server is reached under the SSRF guard with no
-//! credentials of any kind.
+//! A command server runs only inside the ADR-027 preview sandbox (see
+//! `preview_command.rs`); a host that has none refuses with its reason, so
+//! no command ever runs unsandboxed. A URL server is reached under the SSRF
+//! guard with no credentials of any kind.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -77,8 +77,6 @@ pub(super) enum Refusal {
     Unsupported,
     /// The URL carries userinfo or a query string.
     UrlCredentials,
-    /// A command server, while the sandbox launcher is not available.
-    NoSandbox,
 }
 
 impl Refusal {
@@ -93,9 +91,6 @@ impl Refusal {
             Self::UrlCredentials => {
                 "Remove the credentials and query from the URL to preview it. You can still add this server."
             }
-            Self::NoSandbox => {
-                "Command previews run only inside the preview sandbox, which this gateway does not provide yet. You can still add this server."
-            }
         }
     }
 }
@@ -106,7 +101,8 @@ pub(super) fn refusal(backend: &BackendConfig) -> Option<Refusal> {
         return Some(Refusal::Profiled);
     }
     match &backend.transport {
-        TransportConfig::Stdio { .. } => Some(Refusal::NoSandbox),
+        // A command server: the sandbox's own refusals come from `command`.
+        TransportConfig::Stdio { .. } => None,
         TransportConfig::Http { http_url, .. } => {
             url_carries_credentials(http_url).then_some(Refusal::UrlCredentials)
         }
@@ -164,7 +160,11 @@ struct Busy(usize);
 
 impl Busy {
     fn acquire(state: &Arc<AppState>) -> Option<Self> {
-        let key = Arc::as_ptr(state).addr();
+        Self::for_key(Arc::as_ptr(state).addr())
+    }
+
+    /// The guard for one gateway's key, when no preview holds it.
+    fn for_key(key: usize) -> Option<Self> {
         // The lock is released before any guard exists: a guard built under
         // it (as `then_some` would, even when the insert fails) is dropped
         // under it too, and its `Drop` takes the same lock and deadlocks.
@@ -252,6 +252,14 @@ pub(super) async fn preview_backend(
     if let Some(refusal) = refusal(&backend) {
         return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refusal.reason()).into_response();
     }
+    let command = match command::command_of(&backend) {
+        Some(Ok(found)) => Some(found),
+        Some(Err(refused)) => {
+            return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refused.to_string())
+                .into_response();
+        }
+        None => None,
+    };
     let (transport, url) = transport_label(&backend);
     let described = json!({
         "transport": transport,
@@ -269,6 +277,14 @@ pub(super) async fn preview_backend(
     };
 
     let Some(token) = request.confirm else {
+        // A command server is offered a preview only when its plan and this
+        // host both allow one: a refusal mints no token (D1).
+        if let Some((target, _)) = &command
+            && let Err(refused) = command::admit(target).await
+        {
+            return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refused.to_string())
+                .into_response();
+        }
         let payload = Payload::mint_preview(principal, digest, now);
         return match state.continuation.keyring().mint(&payload) {
             Ok(confirm) => (
@@ -295,9 +311,17 @@ pub(super) async fn preview_backend(
         )
         .into_response();
     }
+    let name = add.name;
+    if let Some((target, configured)) = command {
+        let config_path = state
+            .meta_mcp
+            .reload_context()
+            .map(|context| context.config_path.clone());
+        let protected = command::protected_dir(config_path.as_deref());
+        return command::run(busy, name, target, protected, configured, described).await;
+    }
     // A task, not this request's future: a client that disconnects drops the
     // request, never the teardown, and the guard goes only once that is done.
-    let name = add.name;
     let task = tokio::spawn(async move {
         let response = run_confirmed(&generation, &name, &backend, described).await;
         drop(busy);
@@ -343,7 +367,7 @@ async fn run_confirmed(
     else {
         return flat_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Refusal::NoSandbox.reason(),
+            Refusal::Unsupported.reason(),
         )
         .into_response();
     };
@@ -460,6 +484,9 @@ fn listed_body(listing: &PreviewListing, mut preview: Value, elapsed: Duration) 
             .collect::<Vec<_>>(),
     })
 }
+
+#[path = "preview_command.rs"]
+mod command;
 
 #[cfg(tp3)]
 #[cfg(test)]
