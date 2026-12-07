@@ -14,10 +14,7 @@ fn r_unrecorded_an_ending_published_at_the_return_is_inserted_marked() {
     published.begin_return(Instant::now() + Duration::from_secs(10));
     let (end, admission) = published.publish(pid(1501));
     assert_eq!(admission, Admission::Open, "premise: admission still open");
-    assert!(
-        end.lock().expect("lock").unrecorded,
-        "inserted unmarked"
-    );
+    assert!(end.lock().expect("lock").unrecorded, "inserted unmarked");
 }
 
 /// A marked ending reaped once the return began stays in the list K copies, and R names it `unvisited` even after
@@ -71,8 +68,5 @@ fn r_unrecorded_a_finalized_handover_is_inserted_marked() {
     let _ = published.take_copy(Admission::Finalized);
     let (end, admission) = published.publish(pid(1502));
     assert_eq!(admission, Admission::Finalized, "premise: after K's copy");
-    assert!(
-        end.lock().expect("lock").unrecorded,
-        "inserted unmarked"
-    );
+    assert!(end.lock().expect("lock").unrecorded, "inserted unmarked");
 }
