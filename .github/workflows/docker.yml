@@ -222,7 +222,7 @@ jobs:
           ignore-unfixed: true
           # Path-scoped YAML exceptions for npm's bundled tar. The action takes
           # one YAML file or plain files, never both; .trivyignore has no entries.
-          trivyignores: .trivyignore.yaml
+          trivyignores: .github/trivyignore-full.yaml
 
       - name: Smoke test the full variant (it must spawn npx and uvx)
         run: scripts/ci/smoke-full-image.sh "${REGISTRY}/mikkoparkkola/mcp-gateway:scan-full"

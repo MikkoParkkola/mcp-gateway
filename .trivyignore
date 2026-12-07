@@ -14,5 +14,5 @@
 # ignore it.
 #
 # This file covers the default image only. The -full image scans read
-# .trivyignore.yaml instead (trivy-action cannot combine a YAML ignore file
+# .github/trivyignore-full.yaml instead (trivy-action cannot combine a YAML ignore file
 # with a plain one), so an entry that must apply to both goes in both files.
