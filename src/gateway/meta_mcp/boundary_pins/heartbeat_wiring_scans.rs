@@ -3,8 +3,16 @@
 //! Heartbeat official-build wiring scans (test plan W1-W6): the marker is set
 //! where release builds are made and read where the version is reported. It
 //! picks the version a build reports, never whether it sends. Split from
-//! `heartbeat_scans` (D10-D12, DOC1) to keep both under the file-size ceiling;
-//! like those rows, these read repository files through [`PinnedFile`].
+//! `heartbeat_scans` (D10-D12, DOC1) to keep both under the file-size ceiling.
+//!
+//! How each row reads repository files, by whether the published crate ships
+//! them: W1, W2 and W4 read release.yml, ci.yml and the Dockerfile, which the
+//! crate leaves out, through [`PinnedFile`] and `repo_file`, so they skip in a
+//! packaged crate. W3 lists the whole workflows directory, which no single
+//! pinned file covers, so it reads it directly and skips on
+//! `is_packaged_crate`. W5 (Cargo.toml and the build script) and W6
+//! (`src/heartbeat.rs`) read files the crate ships, directly from the
+//! manifest dir, and run in a packaged crate too.
 
 use super::packaged::{PinnedFile, is_packaged_crate, repo_file};
 

@@ -2629,8 +2629,11 @@ class WorkflowWiring(unittest.TestCase):
         # resolve has two steps: the refusal, run below, and `decide`, which only
         # writes the publish decision to GITHUB_OUTPUT.
         block, decide = steps("release.yml", "resolve")
-        self.assertIn("id: decide", "\n".join(decide))
-        self.assertIn('echo "publish=1" >> "$GITHUB_OUTPUT"', "\n".join(decide))
+        self.assertEqual(
+            [l.strip() for l in decide if l.strip()],
+            ["- id: decide", 'run: echo "publish=1" >> "$GITHUB_OUTPUT"'],
+            "resolve's second step is not exactly the publish decision",
+        )
         start = next(i for i, l in enumerate(block) if re.match(r"^\s*run:\s*\|\s*$", l))
         indent = len(block[start]) - len(block[start].lstrip())
         body = textwrap.dedent("\n".join(
