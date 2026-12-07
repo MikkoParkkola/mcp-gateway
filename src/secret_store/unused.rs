@@ -58,6 +58,7 @@ pub(crate) enum DeleteRefused {
     #[cfg(feature = "webui")]
     Pending,
     Busy,
+    /// The store's delete call did not answer in time: it may still land.
     TimedOut,
     /// Nothing was sent to the store: a lock, the index or a read refused first.
     NotAttempted(String),
@@ -343,6 +344,8 @@ fn owned_exactly<I: Iterator<Item = char> + Clone>(chars: I) -> WipedText {
 fn refuse(sentence: &str) -> DeleteRefused {
     DeleteRefused::NotAttempted(sentence.to_owned())
 }
+/// A store read that timed out before the delete was called: nothing was attempted.
+const NO_ANSWER: &str = "the secret store did not answer in time";
 /// The store's delete was called and what it did is not confirmed.
 fn unconfirmed(sentence: &str) -> DeleteRefused {
     DeleteRefused::Unconfirmed(sentence.to_owned())
@@ -446,7 +449,7 @@ fn delete_settled(
         return match store.exists(name) {
             Ok(false) => Ok(Deleted::AlreadyGone),
             Ok(true) => Err(DeleteRefused::NotListed),
-            Err(StoreError::TimedOut) => Err(DeleteRefused::TimedOut),
+            Err(StoreError::TimedOut) => Err(refuse(NO_ANSWER)),
             Err(_) => Err(refuse("the secret store could not be read")),
         };
     }
@@ -460,13 +463,13 @@ fn delete_settled(
             // The absence is made durable before the index records it.
             match store.settle_absent(name) {
                 Ok(()) => {}
-                Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+                Err(StoreError::TimedOut) => return Err(refuse(NO_ANSWER)),
                 Err(_) => return Err(refuse("the secret store could not be read")),
             }
             index.append_removed_in(name, kind).map_err(unrecorded)?;
             return Ok(Deleted::AlreadyGone);
         }
-        Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+        Err(StoreError::TimedOut) => return Err(refuse(NO_ANSWER)),
         Err(_) => return Err(refuse("the secret store could not be read")),
     }
     #[cfg(test)]
@@ -522,8 +525,8 @@ pub(crate) struct NamesPending {
 /// Refuses `candidate`, a config about to be written, when it names an entry
 /// whose delete is still pending, by the unused check's naming rule. The marks
 /// are read from `config_dir`'s index without a lock; only when one is named
-/// is the vault opened and locked, every mark probed, and the index read
-/// again. The vault lock is released on return.
+/// is the vault opened and locked, the index read again, and each named mark
+/// probed while `deadline` lasts. The vault lock is released on return.
 pub(crate) fn pending_named(
     config_dir: &Path,
     open_vault: impl FnOnce() -> Result<Vault, StoreError>,
@@ -543,8 +546,10 @@ pub(crate) fn pending_named(
     if marks.is_empty() {
         return Ok(());
     }
-    // Unparseable, or a `file:` value that cannot be stat'ed: refused.
-    let corpus = candidate_corpus(candidate, config_dir).map_err(|_| FAILED)?;
+    // Unparseable, or a `file:` value that cannot be stat'ed: refused. File
+    // identities are read in the files store's own folder, as a delete reads them.
+    let files = super::FilesStore::new(config_dir);
+    let corpus = candidate_corpus(candidate, files.entries_dir()).map_err(|_| FAILED)?;
     let named = |name: &str| -> Result<bool, NamesPending> {
         match corpus.naming(name) {
             Ok(Naming::Named) => Ok(true),
@@ -562,22 +567,27 @@ pub(crate) fn pending_named(
     let vault = open_vault().map_err(|_| FAILED)?;
     let _held =
         lock_file_blocking(vault.lock_path(), "the secret vault", deadline).map_err(|_| LOCK)?;
-    let probed = super::inflight::probe_all(vault.index(), stores);
-    // Decided by a fresh read, never by what the probe returned: an index the
-    // probe could not read returns no marks.
+    // Read again under the lock. Only a named mark is probed, and only while
+    // the budget lasts: a named mark still pending, probed or not, refuses.
     for mark in vault.index().pending().map_err(|_| FAILED)? {
         if !named(&mark.name)? {
             continue;
         }
-        let class = probed.iter().find_map(|(seen, _, outcome)| match outcome {
-            Probed::Kept { class } if seen.name == mark.name && seen.store == mark.store => {
-                Some(class.as_ref().map(|class| class.word))
-            }
-            _ => None,
-        });
-        return Err(NamesPending {
-            class: class.flatten(),
-        });
+        if Instant::now() >= deadline {
+            return Err(NamesPending {
+                class: Some("timed_out"),
+            });
+        }
+        let Some(store) = stores.iter().find(|s| s.kind().as_str() == mark.store) else {
+            return Err(NamesPending { class: None });
+        };
+        if let Probed::Kept { class } =
+            super::inflight::probe_one(vault.index(), *store, &mark.name)
+        {
+            return Err(NamesPending {
+                class: class.map(|class| class.word),
+            });
+        }
     }
     Ok(())
 }
@@ -644,9 +654,12 @@ pub(crate) fn listing_within(
     };
     let deadline = Instant::now() + wait;
     for store in stores {
-        match super::unused_and_pending_until(vault, &[*store], &BTreeSet::new(), deadline) {
+        let (unused, pending) =
+            super::unused_and_pending_until(vault, &[*store], &BTreeSet::new(), deadline);
+        listed.pending.extend(pending);
+        match unused {
             Err(error) => listed.errors.push((store.kind(), error.reason())),
-            Ok((entries, pending)) => {
+            Ok(entries) => {
                 for entry in entries {
                     match built.naming(&entry.name) {
                         Ok(Naming::NotNamed { .. }) => listed.entries.push(entry),
@@ -654,7 +667,6 @@ pub(crate) fn listing_within(
                         Err(reason) => listed.errors.push((store.kind(), reason)),
                     }
                 }
-                listed.pending.extend(pending);
             }
         }
     }

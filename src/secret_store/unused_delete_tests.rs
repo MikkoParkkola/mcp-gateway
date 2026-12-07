@@ -522,10 +522,7 @@ fn exists_error_writes_no_line() {
         store.calls()
     );
     assert!(
-        matches!(
-            got,
-            Err(DeleteRefused::TimedOut | DeleteRefused::NotAttempted(_))
-        ),
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
@@ -707,6 +704,10 @@ fn retired_name_with_a_failing_store_is_not_already_gone() {
     let before = index_bytes(dir.path());
     store.set_exists(StoreError::TimedOut);
     let got = delete_now(&vault, &store, &name, &sources);
-    assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
+    // Before the store's delete call: nothing was attempted, so it is safe to retry.
+    assert!(
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
+        "{ROW}: {got:?}"
+    );
     assert_eq!(index_bytes(dir.path()), before, "{ROW}: index changed");
 }

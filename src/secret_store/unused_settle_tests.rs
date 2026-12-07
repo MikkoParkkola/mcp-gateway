@@ -179,10 +179,14 @@ fn l18d_already_gone_settles_before_the_removal() {
 #[test]
 fn l18e_a_failed_settle_on_the_already_gone_arm_writes_nothing() {
     const ROW: &str = "L18e a_failed_settle_on_the_already_gone_arm_writes_nothing";
-    // The arm's store errors map as they always did: a timeout stays a
-    // timeout, anything else is the arm's read refusal.
+    // Both come before the store's delete call: nothing was attempted.
     let cases = [
-        (StoreError::TimedOut, Err(DeleteRefused::TimedOut)),
+        (
+            StoreError::TimedOut,
+            Err(DeleteRefused::NotAttempted(
+                "the secret store did not answer in time".to_owned(),
+            )),
+        ),
         (
             StoreError::Failed("injected settle failure".to_owned()),
             Err(DeleteRefused::NotAttempted(

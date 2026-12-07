@@ -244,10 +244,9 @@ fn vault_lock_released_after_refusals() {
         let (_dir, vault, store, name, _index, sources) = fault_entry();
         store.set_exists(StoreError::TimedOut);
         let got = delete_unused(&vault, &store, &name, &sources, soon());
-        assert_eq!(
-            got,
-            Err(DeleteRefused::TimedOut),
-            "{ROW}: timed out {got:?}"
+        assert!(
+            matches!(got, Err(DeleteRefused::NotAttempted(_))),
+            "{ROW}: timed out before the store call {got:?}"
         );
         hold_vault(vault.lock_path().to_path_buf()).release();
     }

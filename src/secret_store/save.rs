@@ -390,7 +390,7 @@ pub(crate) fn unused_entries_until(
     referenced: &BTreeSet<String>,
     deadline: Instant,
 ) -> Result<Vec<UnusedEntry>, StoreError> {
-    unused_and_pending_until(vault, stores, referenced, deadline).map(|(unused, _)| unused)
+    unused_and_pending_until(vault, stores, referenced, deadline).0
 }
 
 /// An entry whose delete may still be running: the probe kept its mark.
@@ -406,15 +406,19 @@ pub(crate) struct PendingEntry {
 
 /// [`unused_entries_until`], plus every entry the probe left pending. A
 /// pending entry is neither surely there nor surely gone, so its store is not
-/// asked: it is listed as pending, never as unused.
+/// asked: it is listed as pending, never as unused. The pending rows stand
+/// even when an ordinary entry's existence check fails.
 pub(crate) fn unused_and_pending_until(
     vault: &Vault,
     stores: &[&dyn SecretStore],
     referenced: &BTreeSet<String>,
     deadline: Instant,
-) -> Result<(Vec<UnusedEntry>, Vec<PendingEntry>), StoreError> {
+) -> (Result<Vec<UnusedEntry>, StoreError>, Vec<PendingEntry>) {
     // A save holding the lock may have created entries it has not committed.
-    let _lock = take_lock(&vault.lock_path, deadline)?;
+    let _lock = match take_lock(&vault.lock_path, deadline) {
+        Ok(lock) => lock,
+        Err(error) => return (Err(error), Vec::new()),
+    };
     // A delete's mark is settled first where no call can still be running, so
     // an entry whose late delete landed is not listed again.
     let mut pending = Vec::new();
@@ -429,6 +433,18 @@ pub(crate) fn unused_and_pending_until(
             });
         }
     }
+    let unused = unused_listed(vault, stores, referenced, &pending);
+    (unused, pending)
+}
+
+/// The ordinary unused entries: every live row not referenced and not pending
+/// whose store says it exists.
+fn unused_listed(
+    vault: &Vault,
+    stores: &[&dyn SecretStore],
+    referenced: &BTreeSet<String>,
+    pending: &[PendingEntry],
+) -> Result<Vec<UnusedEntry>, StoreError> {
     let mut unused = Vec::new();
     for live in vault.index.live()? {
         if referenced.contains(&live.name) {
@@ -452,5 +468,5 @@ pub(crate) fn unused_and_pending_until(
             });
         }
     }
-    Ok((unused, pending))
+    Ok(unused)
 }

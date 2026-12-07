@@ -203,14 +203,20 @@ pub(super) fn probe_all(
         let Some(store) = stores.iter().find(|s| s.kind().as_str() == mark.store) else {
             continue;
         };
-        let outcome = match take(index, &mark.name) {
-            Ok(_held) => resolve(index, *store, &mark.name),
-            Err(NotTaken::Busy) => Probed::Kept { class: None },
-            Err(NotTaken::Failed(why)) => Probed::Kept {
-                class: Some(Class::lock(why)),
-            },
-        };
+        let outcome = probe_one(index, *store, &mark.name);
         probed.push((mark, store.kind(), outcome));
     }
     probed
+}
+
+/// One mark on `store`, probed under its own lock. A lock held elsewhere, or
+/// one that cannot be taken, keeps the mark.
+pub(super) fn probe_one(index: &Index, store: &dyn SecretStore, name: &str) -> Probed {
+    match take(index, name) {
+        Ok(_held) => resolve(index, store, name),
+        Err(NotTaken::Busy) => Probed::Kept { class: None },
+        Err(NotTaken::Failed(why)) => Probed::Kept {
+            class: Some(Class::lock(why)),
+        },
+    }
 }
