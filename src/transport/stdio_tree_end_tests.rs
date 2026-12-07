@@ -11,6 +11,10 @@ use std::time::Duration;
 
 use super::*;
 
+/// The unrecorded mark's invariant: inserted marked, cleared only by an anchored view, kept from the return on.
+#[path = "stdio_tree_end_unrecorded_tests.rs"]
+mod unrecorded;
+
 fn pid(n: i32) -> Pid {
     Pid::from_raw(n).expect("non-zero pid")
 }
