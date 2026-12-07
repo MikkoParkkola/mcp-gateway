@@ -246,6 +246,15 @@ async fn a_dropped_delete_keeps_the_config_locks_until_its_worker_ends() {
         config_locks_held(&ctx).await,
         "{ROW}: the dropped request released the locks while its worker ran"
     );
+    // The sidecar alone, the lock another gateway process would wait on.
+    assert!(
+        matches!(
+            crate::config_persistence::lock::lock_config_deferred(&ctx.config_path, Instant::now())
+                .await,
+            Err(crate::config_persistence::lock::NotLocked::Busy)
+        ),
+        "{ROW}: the config sidecar was released while its worker ran"
+    );
     drop(vault);
     while config_locks_held(&ctx).await {
         assert!(

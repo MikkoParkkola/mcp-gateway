@@ -260,12 +260,19 @@ async fn locked_delete(ctx: Arc<ReloadContext>, name: String, store: String) -> 
         SecretStoreChoice::Keychain
     };
     // The config load, the vault and the store calls all block: they run off the
-    // async workers. The locks stay in this task, which waits for the worker.
+    // async workers. The config sidecar, the lock other gateway processes see,
+    // moves into the worker and lives until its last store call, even if this
+    // task is dropped at runtime shutdown. The reload lock is in-process: it
+    // stays in this task, released when the task ends.
     let worker = Arc::clone(&ctx);
     let entry = name.clone();
-    let target = held.locked.target.clone();
+    let sidecar = held.locked;
     let joined = tokio::task::spawn_blocking(move || {
-        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::NotAttempted)?;
+        // Named whole, so the closure owns the lock and not just its path
+        // (a field use alone would capture only the path).
+        let sidecar = &sidecar;
+        let sources =
+            naming_sources(&worker, &sidecar.target).map_err(DeleteRefused::NotAttempted)?;
         let vault = ui_vault(config_dir(&worker.config_path), configured, target_store)
             .map_err(|_| DeleteRefused::NotAttempted(VAULT_FAILED.to_owned()))?;
         delete_unused(
@@ -277,8 +284,8 @@ async fn locked_delete(ctx: Arc<ReloadContext>, name: String, store: String) -> 
         )
     })
     .await;
-    // Released only once the worker has come back, with or without an answer.
-    drop(held);
+    // What is left of `held`, the reload lock, drops when this function
+    // returns: after the worker has come back.
     let Ok(outcome) = joined else {
         return audited(&name, &store, &lost_task());
     };
