@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **An anonymous daily heartbeat.** Official release builds send one small
-  report a day: project, event, version, runtime, an install id and the
-  install date. `DO_NOT_TRACK` or `NO_TELEMETRY` turns it off, and it stays
-  off under CI. Startup and requests never wait for it. The README's
-  Privacy section has the details.
+- **An anonymous daily heartbeat.** Release builds send one small report a
+  day: project, event, version, runtime, an install id and the install date;
+  debug builds send nothing. Official releases (release binaries, images and
+  crates.io installs) report their version as published; a release build you
+  compile yourself adds `+source` (for example `3.5.3+source`). `DO_NOT_TRACK`
+  or `NO_TELEMETRY` turns it off, and it stays off under CI. Startup and
+  requests never wait for it. The README's Privacy section has the details.
   ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
 
 ### Fixed
@@ -42,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   come from the `tar` bundled with npm, and no npm release ships a fixed `tar`
   yet. The default image does not carry npm.
   ([#5654](https://github.com/MikkoParkkola/mcp-gateway/pull/5654))
+- **node-tar CVE-2026-140229 in the `-full` image's npm is excepted until
+  2027-01-02.** It triggers only while `npx` extracts a package, which then
+  runs that package anyway. npm cannot use the fixed `tar` 8 yet; replacing
+  npm with pnpm is planned.
+- **RUSTSEC-2024-0449 stays excepted, now until 2027-06-30.** It flags
+  `unsafe-libyaml` as unmaintained, not as a vulnerability; the exception holds
+  until the move off `serde_yaml`.
 
 ### Removed
 
