@@ -211,13 +211,16 @@ fn w9_an_unparseable_candidate_is_refused_while_a_mark_exists() {
 }
 
 /// A `file:` path that reaches the entry's file by a link, and does not carry
-/// its suffix, names it: the identity is read in the files store's folder.
+/// its suffix, names it: the identity is read in the files store's folder. The
+/// mark is a files-store one and the store a real one, as on the route.
 #[cfg(unix)]
 #[test]
 fn w10_a_file_alias_names_a_pending_entry() {
     const ROW: &str = "W10 a_file_alias_names_a_pending_entry";
-    let (rig, _) = marked_rig();
-    let entries = FilesStore::new(rig.dir.path()).entries_dir().to_path_buf();
+    let rig = fault_rig();
+    plant(rig.dir.path(), &op_line(&rig.name, "files", "deleting"));
+    let files = FilesStore::new(rig.dir.path());
+    let entries = files.entries_dir().to_path_buf();
     std::fs::create_dir_all(&entries).expect("fixture: the secrets folder");
     std::fs::write(entries.join(&rig.name), b"v").expect("fixture: the entry file");
     let alias = rig.dir.path().join("alias");
@@ -229,13 +232,25 @@ fn w10_a_file_alias_names_a_pending_entry() {
         "fixture: the alias path carries the suffix"
     );
     let hold = hold_vault(lock_of(rig.dir.path(), &rig.name));
-    let got = check(&rig.vault, &rig.store, candidate.as_bytes());
+    let got = check(&rig.vault, &files, candidate.as_bytes());
     hold.release();
     assert_eq!(got, Err(NamesPending { class: None }), "{ROW}");
+    assert_eq!(
+        pending(rig.dir.path()),
+        vec![(rig.name.clone(), "files".to_owned())],
+        "{ROW}: mark lost"
+    );
 }
 
-/// Two named marks; the first probe stalls until the budget is spent. The
-/// second is not probed: its mark stays, and the writer is refused.
+/// Moves the writer check's clock past `soon()` from inside the next probe.
+fn spend_the_budget_in_the_probe(store: &super::super::delete_tests::Fault) {
+    store.on_settle(|| {
+        super::super::seam::WRITER_SKEW.with(|skew| skew.set(Duration::from_secs(60)));
+    });
+}
+
+/// Two named marks; the first probe spends the budget. The second is not
+/// probed: its mark stays, and the writer is refused.
 #[test]
 fn w11_a_probe_past_the_budget_leaves_the_rest_pending() {
     const ROW: &str = "W11 a_probe_past_the_budget_leaves_the_rest_pending";
@@ -246,28 +261,22 @@ fn w11_a_probe_past_the_budget_leaves_the_rest_pending() {
         .delete(&rig.name)
         .expect("fixture: the late delete lands");
     rig.store.clear();
-    // limit-under-test (fires-only): the first probe outlasts this budget
-    let deadline = Instant::now() + Duration::from_millis(50);
-    rig.store.on_settle(move || {
-        while Instant::now() <= deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    });
+    spend_the_budget_in_the_probe(&rig.store);
     let mut candidate = naming(&rig.name);
     candidate.extend_from_slice(format!("other: \"keychain:{other}\"\n").as_bytes());
-    let got = pending_named(
-        rig.dir.path(),
-        || Ok(rig.vault.clone()),
-        &[&rig.store],
-        &candidate,
-        deadline,
-    );
+    let got = check(&rig.vault, &rig.store, &candidate);
+    super::super::seam::WRITER_SKEW.with(|skew| skew.set(Duration::ZERO));
     assert_eq!(
         got,
         Err(NamesPending {
             class: Some("timed_out")
         }),
         "{ROW}"
+    );
+    assert!(
+        rig.store.saw(&format!("exists {}", rig.name)),
+        "{ROW}: the first mark was not probed: {:?}",
+        rig.store.calls()
     );
     assert!(
         !rig.store.saw(&format!("exists {other}")),
@@ -278,6 +287,33 @@ fn w11_a_probe_past_the_budget_leaves_the_rest_pending() {
         pending(rig.dir.path()),
         vec![(other, "keychain".to_owned())],
         "{ROW}: the unprobed mark was settled"
+    );
+}
+
+/// The last named mark's probe ends it but spends the budget: the write is
+/// refused, not made late.
+#[test]
+fn w13_a_last_probe_past_the_budget_refuses_the_write() {
+    const ROW: &str = "W13 a_last_probe_past_the_budget_refuses_the_write";
+    let (rig, _) = marked_rig();
+    rig.store
+        .delete(&rig.name)
+        .expect("fixture: the late delete lands");
+    rig.store.clear();
+    spend_the_budget_in_the_probe(&rig.store);
+    let got = check(&rig.vault, &rig.store, &naming(&rig.name));
+    super::super::seam::WRITER_SKEW.with(|skew| skew.set(Duration::ZERO));
+    assert_eq!(
+        got,
+        Err(NamesPending {
+            class: Some("timed_out")
+        }),
+        "{ROW}"
+    );
+    assert!(
+        rig.store.saw(&format!("exists {}", rig.name)),
+        "{ROW}: the mark was not probed: {:?}",
+        rig.store.calls()
     );
 }
 

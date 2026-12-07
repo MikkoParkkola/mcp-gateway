@@ -212,6 +212,18 @@ pub(super) async fn delete_unused_entry(
     let Some(ctx) = state.meta_mcp.reload_context() else {
         return no_reload_write().into_response();
     };
+    // Spawned, not run in this future: a dropped request detaches the task
+    // instead of dropping it, so the reload lock and the config sidecar it
+    // takes stay held until the delete's worker has ended.
+    let task = tokio::spawn(locked_delete(ctx, name.clone(), store.clone()));
+    task.await
+        .unwrap_or_else(|_| audited(&name, &store, &lost_task()))
+}
+
+/// The delete from the reload lock on, run as its own task by
+/// [`delete_unused_entry`]. The worker's closure cannot own the locks (they
+/// borrow `ctx`), so this task holds them across the worker's whole run.
+async fn locked_delete(ctx: Arc<ReloadContext>, name: String, store: String) -> Response {
     let held = match ctx.hold_config(RELOAD_LOCK_WAIT).await {
         Ok(held) => held,
         Err(ConfigWriteError::Busy) => return audited(&name, &store, &DeleteRefused::Busy),
@@ -248,13 +260,12 @@ pub(super) async fn delete_unused_entry(
         SecretStoreChoice::Keychain
     };
     // The config load, the vault and the store calls all block: they run off the
-    // async workers, and the worker owns both locks. A request dropped mid-delete
-    // drops only this future, so the locks stay held until the worker ends.
+    // async workers. The locks stay in this task, which waits for the worker.
     let worker = Arc::clone(&ctx);
     let entry = name.clone();
+    let target = held.locked.target.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        let sources =
-            naming_sources(&worker, &held.locked.target).map_err(DeleteRefused::NotAttempted)?;
+        let sources = naming_sources(&worker, &target).map_err(DeleteRefused::NotAttempted)?;
         let vault = ui_vault(config_dir(&worker.config_path), configured, target_store)
             .map_err(|_| DeleteRefused::NotAttempted(VAULT_FAILED.to_owned()))?;
         delete_unused(
@@ -266,6 +277,8 @@ pub(super) async fn delete_unused_entry(
         )
     })
     .await;
+    // Released only once the worker has come back, with or without an answer.
+    drop(held);
     let Ok(outcome) = joined else {
         return audited(&name, &store, &lost_task());
     };

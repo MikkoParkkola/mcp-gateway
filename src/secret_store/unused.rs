@@ -573,7 +573,7 @@ pub(crate) fn pending_named(
         if !named(&mark.name)? {
             continue;
         }
-        if Instant::now() >= deadline {
+        if writer_now() >= deadline {
             return Err(NamesPending {
                 class: Some("timed_out"),
             });
@@ -589,7 +589,25 @@ pub(crate) fn pending_named(
             });
         }
     }
+    // A probe that ran past the budget spent the write's time: refused, not written late.
+    if writer_now() >= deadline {
+        return Err(NamesPending {
+            class: Some("timed_out"),
+        });
+    }
     Ok(())
+}
+/// The clock [`pending_named`] checks its budget against; a row can move it
+/// forward from inside a probe.
+fn writer_now() -> Instant {
+    #[cfg(test)]
+    {
+        Instant::now() + seam::WRITER_SKEW.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        Instant::now()
+    }
 }
 /// [`pending_named`] for the config at `config_path`, over the vault, the
 /// files store beside it and the OS keychain: the ones a delete from the admin
@@ -683,6 +701,9 @@ mod seam {
         /// Runs once the store's delete has answered, before its outcome line.
         pub(super) static BEFORE_OUTCOME: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
+        /// Added to the writer check's clock on this thread.
+        pub(super) static WRITER_SKEW: Cell<std::time::Duration> =
+            const { Cell::new(std::time::Duration::ZERO) };
     }
 }
 #[cfg(test)]
