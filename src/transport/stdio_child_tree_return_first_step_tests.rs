@@ -46,29 +46,19 @@ fn dead(pid: Pid) -> bool {
     }
 }
 
-/// SIGKILLs the pid however the row ends, so a red run leaves no hour-long
-/// sleeper behind.
-#[cfg(target_os = "linux")]
-struct KillOnDrop(Pid);
-
-#[cfg(target_os = "linux")]
-impl Drop for KillOnDrop {
-    fn drop(&mut self) {
-        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::KILL);
-    }
-}
-
 /// (i) A descendant that left the leader's group (setsid) is out of reach of
 /// the group kill. The first step at the return records it, and K kills it by
-/// identity. It ignores TERM, HUP and INT and sleeps an hour, so only a SIGKILL
-/// ends it inside the row's limit from K's return; it is no child of the test,
-/// so no waitid can name the signal. Sabotage: K's walk reports the member
-/// killed without sending the kill -> red at "dead".
+/// identity. It ignores TERM, HUP and INT and waits on the leader's stdin (fd 3,
+/// since an async list's own stdin is /dev/null), which the transport holds
+/// open until the row ends: only a SIGKILL ends it inside the row's limit from
+/// K's return, and the transport's drop ends it on any other path. It is no
+/// child of the test, so no waitid can name the signal. Sabotage: K's walk
+/// reports the member killed without sending the kill -> red at "dead".
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
-    let outlives = "setsid sh -c \"trap '' TERM HUP INT; exec sleep 3600\"";
-    let script = format!("{outlives} </dev/null >/dev/null 2>&1 & echo $! > d.pid\n{RUNS}");
+    let outlives = "setsid sh -c \"trap '' TERM HUP INT; read -r x\"";
+    let script = format!("exec 3<&0\n{outlives} <&3 >/dev/null 2>&1 & echo $! > d.pid\n{RUNS}");
     let (w, t) = started(&script, None).await;
     let pid = leader(&t).await;
     let path = w.path().join("d.pid");
@@ -82,7 +72,6 @@ async fn r_return_k_kills_an_outside_group_descendant_the_snapshot_recorded() {
         .parse()
         .expect("a pid");
     let outside = Pid::from_raw(raw).expect("non-zero pid");
-    let _cleanup = KillOnDrop(outside);
     poll_until("the descendant leaves the group", || {
         rustix::process::getpgid(Some(outside)).is_ok_and(|group| group != pid)
     })

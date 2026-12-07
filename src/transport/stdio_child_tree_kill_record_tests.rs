@@ -33,8 +33,8 @@ async fn r_released_a_tree_dropped_before_its_kill_landed_releases_its_ending() 
     drop(tree);
     let state = end.lock().expect("lock").state;
     let sent = signal_log::take(pid);
-    // The failed kill left the leader running: end it by hand.
-    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    // The failed kill left the leader running: the transport's drop, at the
+    // row's end, closes its stdin and ends it.
     assert!(
         sent.iter().any(|s| matches!(s, Sent::KillFailed { .. })),
         "premise: the drop's kill failed: {sent:?}"
