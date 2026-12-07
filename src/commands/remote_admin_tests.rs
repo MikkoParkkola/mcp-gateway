@@ -650,7 +650,10 @@ fn assert_unshown(outcome: &CliOutcome, argv: &[&str]) {
         String::from_utf8_lossy(outcome.stdout()),
         outcome.stderr()
     );
-    assert!(!shown.contains(VALUE), "{argv:?}: the value is shown: {shown}");
+    assert!(
+        !shown.contains(VALUE),
+        "{argv:?}: the value is shown: {shown}"
+    );
 }
 
 /// CLIREMOTE.16: `-e NAME`, `--env-file FILE` and `--env-file -` each put the
@@ -679,7 +682,12 @@ async fn a_remote_add_sends_env_values_by_name_or_file() {
             )],
             "{argv:?}: the one request"
         );
-        assert_eq!(outcome.exit(), CliExit::Ok, "{argv:?}: {}", outcome.stderr());
+        assert_eq!(
+            outcome.exit(),
+            CliExit::Ok,
+            "{argv:?}: {}",
+            outcome.stderr()
+        );
     }
 }
 
@@ -706,8 +714,16 @@ async fn a_bad_env_input_is_refused_before_any_send() {
         })
         .await;
         assert!(sent.is_empty(), "{argv:?}: sent {sent:?}");
-        assert_eq!(outcome.exit(), CliExit::Usage, "{argv:?}: {}", outcome.stderr());
-        assert!(!outcome.stderr().is_empty(), "{argv:?}: the refusal says why");
+        assert_eq!(
+            outcome.exit(),
+            CliExit::Usage,
+            "{argv:?}: {}",
+            outcome.stderr()
+        );
+        assert!(
+            !outcome.stderr().is_empty(),
+            "{argv:?}: the refusal says why"
+        );
         assert_unshown(&outcome, &argv);
     }
 }
@@ -753,6 +769,9 @@ fn every_route_the_commands_use_is_stable() {
                     .zip(&sent)
                     .all(|(t, s)| t == s || (t.starts_with('{') && t.ends_with('}')))
         });
-        assert!(stable, "{argv:?}: {method} {path} is not in the stable route list");
+        assert!(
+            stable,
+            "{argv:?}: {method} {path} is not in the stable route list"
+        );
     }
 }

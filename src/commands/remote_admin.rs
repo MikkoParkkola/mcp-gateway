@@ -399,7 +399,11 @@ where
         // Before api runs: a refused input sends nothing, and its message
         // names the problem, never a value.
         match values(inputs) {
-            Ok(env) => put(body.get_or_insert_with(|| json!({})), "env", Some(json!(env))),
+            Ok(env) => put(
+                body.get_or_insert_with(|| json!({})),
+                "env",
+                Some(json!(env)),
+            ),
             Err(message) => {
                 return CliError::new(
                     CliExit::Usage,

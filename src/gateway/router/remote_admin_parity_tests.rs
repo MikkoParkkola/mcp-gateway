@@ -392,9 +392,9 @@ fn references(body: &Value, side: &str) -> Vec<String> {
 
 /// `text` with each of `references` replaced by one placeholder.
 fn unreferenced(text: &str, references: &[String]) -> String {
-    references
-        .iter()
-        .fold(text.to_owned(), |text, r| text.replace(r.as_str(), "<reference>"))
+    references.iter().fold(text.to_owned(), |text, r| {
+        text.replace(r.as_str(), "<reference>")
+    })
 }
 
 /// One step under the admin key: see [`same_as`].
@@ -709,9 +709,18 @@ async fn a_remote_add_with_env_values_matches_the_ui() {
     )
     .await;
     let yaml = cli_gw.yaml();
-    assert!(!yaml.contains(SECRET), "the secret is in gateway.yaml: {yaml}");
-    assert!(yaml.contains("API_TOKEN"), "premise: the env key landed: {yaml}");
-    assert!(yaml.contains("debug"), "an ordinary value stays as typed: {yaml}");
+    assert!(
+        !yaml.contains(SECRET),
+        "the secret is in gateway.yaml: {yaml}"
+    );
+    assert!(
+        yaml.contains("API_TOKEN"),
+        "premise: the env key landed: {yaml}"
+    );
+    assert!(
+        yaml.contains("debug"),
+        "an ordinary value stays as typed: {yaml}"
+    );
 }
 
 /// The UI request and the command of each step of this slice, for a caller
@@ -733,7 +742,15 @@ fn refused_steps() -> Vec<(reqwest::Method, String, Option<Value>, Vec<&'static 
             Method::POST,
             "/ui/api/discovery/adopt".to_owned(),
             Some(json!({"find_id": "f", "revision": "r"})),
-            vec!["discovery", "adopt", "f", "--source", "gateway", "--revision", "r"],
+            vec![
+                "discovery",
+                "adopt",
+                "f",
+                "--source",
+                "gateway",
+                "--revision",
+                "r",
+            ],
         ),
         (
             Method::DELETE,
