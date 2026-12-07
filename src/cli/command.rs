@@ -337,7 +337,7 @@ pub(crate) enum Command {
         #[arg(long)]
         force: bool,
 
-        /// Show what would change and write nothing
+        /// Show what would change without writing anything
         #[arg(
             long,
             long_help = super::dry_run_long_help!("Show what would change and write nothing")
@@ -369,7 +369,7 @@ pub(crate) enum Command {
         #[arg(long)]
         yes: bool,
 
-        /// Show what would change and write nothing; asks nothing
+        /// Show what would change without writing anything
         #[arg(
             long,
             long_help = super::dry_run_long_help!("Show what would change and write nothing; asks nothing")

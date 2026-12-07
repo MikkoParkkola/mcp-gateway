@@ -160,7 +160,7 @@ pub enum CapCommand {
         #[arg(long)]
         force: bool,
 
-        /// Show what --write-config would change and write nothing
+        /// Show what would change without writing anything
         #[arg(
             long,
             requires = "write_config",
