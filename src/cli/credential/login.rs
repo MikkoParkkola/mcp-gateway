@@ -142,7 +142,23 @@ pub(crate) fn login(
     intent.created = false;
     write_intent(root, name, &intent)?;
     reached(Step::Intended)?;
-    if let Err(error) = create(backend, &intent.entry, secret) {
+    match stage(backend, &intent.entry, secret) {
+        // A scratch already at the name is not this login's: nothing of this
+        // login was written, so only the intent goes, and nothing is deleted.
+        Err(CredentialError::Store(StoreError::Exists)) => {
+            files::clear_intent(root, name)?;
+            return Err(CredentialError::Store(StoreError::Exists));
+        }
+        Err(error) => {
+            undo(root, backend, name, &intent)?;
+            return Err(error);
+        }
+        Ok(()) => {}
+    }
+    if let Backend::Files { .. } = backend {
+        reached(Step::ScratchWritten)?;
+    }
+    if let Err(error) = publish(backend, &intent.entry, secret) {
         // Undone under the same rules as a crash; an undo that cannot decide
         // keeps the intent and reports that instead.
         undo(root, backend, name, &intent)?;
@@ -175,19 +191,26 @@ fn take(path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, CredentialE
     })
 }
 
-/// Creates `entry` holding `secret`, never replacing: the keychain's create,
-/// or on files an owner-only scratch hard-linked to the entry.
-fn create(backend: Backend<'_>, entry: &str, secret: &[u8]) -> Result<(), CredentialError> {
+/// On files, writes `secret` to `entry`'s scratch, a new owner-only file; one
+/// already there is `Exists`. The keychain has no scratch.
+fn stage(backend: Backend<'_>, entry: &str, secret: &[u8]) -> Result<(), CredentialError> {
     let Backend::Files { root } = backend else {
-        return write_secret(backend, entry, secret);
+        return Ok(());
     };
     if secret.is_empty() {
         return Err(CredentialError::Store(StoreError::Empty));
     }
     super::fits(secret, MAX_BYTES, StoreKind::Files)?;
-    files::write_scratch(root, entry, secret)?;
-    reached(Step::ScratchWritten)?;
-    files::link_scratch(root, entry)
+    files::write_scratch(root, entry, secret)
+}
+
+/// Creates `entry`, never replacing: the keychain's create, or on files the
+/// staged scratch hard-linked to the entry.
+fn publish(backend: Backend<'_>, entry: &str, secret: &[u8]) -> Result<(), CredentialError> {
+    match backend {
+        Backend::Keychain { .. } => write_secret(backend, entry, secret),
+        Backend::Files { root } => files::link_scratch(root, entry),
+    }
 }
 
 /// Finishes or undoes a login that died under the lock; `_held` is the
@@ -280,13 +303,18 @@ fn ours_on_keychain(root: &Path, name: &str, entry: &str) -> Result<bool, Creden
 
 /// This root's store id, made on first use: under the root lock a fresh id is
 /// published without ever replacing one, so two first uses agree on one id.
+/// An id read without the lock may have been linked a moment ago by another
+/// process that has not synced it yet, so its folder is synced before the id
+/// names any entry: an id this login uses survives a power cut.
 fn store_id(root: &Path, deadline: Instant) -> Result<String, CredentialError> {
     if let Some(id) = read_store_id(root)? {
+        files::sync_store_id(root)?;
         return Ok(id);
     }
     let (path, _pin) = files::root_lock_path(root)?;
     let _held = take(&path, deadline)?;
     if let Some(id) = read_store_id(root)? {
+        files::sync_store_id(root)?;
         return Ok(id);
     }
     let record = StoreId {
@@ -295,6 +323,10 @@ fn store_id(root: &Path, deadline: Instant) -> Result<String, CredentialError> {
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| CredentialError::Failed(format!("encode the store id: {e}")))?;
+    // Bounded as its reader is, so a published id can always be read back.
+    if bytes.len() > MAX_BYTES {
+        return Err(CredentialError::Refused("store id over the size bound"));
+    }
     files::publish_store_id(root, &bytes)?;
     read_store_id(root)?.ok_or(CredentialError::Missing)
 }
@@ -317,10 +349,18 @@ fn read_store_id(root: &Path) -> Result<Option<String>, CredentialError> {
     Ok(Some(record.id))
 }
 
+/// The root's resolved path, encoded losslessly as hex of its OS bytes (unix)
+/// or UTF-16 units (Windows), so two distinct roots never share a record.
 fn canonical(root: &Path) -> Result<String, CredentialError> {
     let path = std::fs::canonicalize(root)
         .map_err(|e| CredentialError::Failed(format!("resolve the store root: {e}")))?;
-    Ok(path.to_string_lossy().into_owned())
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
+    #[cfg(windows)]
+    let bytes: Vec<u8> = std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    Ok(hex::encode(bytes))
 }
 
 /// A files store must sit at the root that holds the lock, intent and profile.

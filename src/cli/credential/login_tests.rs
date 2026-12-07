@@ -160,6 +160,10 @@ fn a_login_killed_at_any_step_is_recovered_whole_on_files() {
                     let got = login_files(root.path(), b"new");
                     assert_eq!(got, stopped(step), "{row}: the stop");
                 }
+                // A kill leaves the crash state: past the intent, it is still there.
+                let left = listed(root.path(), "intents");
+                let want_left = !matches!(step, Step::Locked | Step::Cleared);
+                assert_eq!(!left.is_empty(), want_left, "{row}: intent after the kill");
                 let before = usize::from(relogin);
                 let (expect, keys) = if activated(step) {
                     (Some(&b"new"[..]), before + 1)

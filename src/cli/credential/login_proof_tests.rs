@@ -289,3 +289,60 @@ fn an_oversized_intent_is_refused_before_writing() {
         assert!(listed(root.path(), sub).is_empty(), "{sub}");
     }
 }
+
+/// A scratch already at the chosen name, hard-linked to a file already at the
+/// entry, is not this login's: the login fails `Exists`, both files stay
+/// byte-identical, and only the intent is cleared.
+#[test]
+fn a_scratch_already_there_is_never_taken_as_proof() {
+    let root = private_tempdir().unwrap();
+    let dir = root.path().to_path_buf();
+    {
+        let _hook = at_step(move |step| {
+            if step == Step::Intended {
+                let entry = intent_entry(&dir);
+                let files = Backend::Files { root: &dir };
+                assert_eq!(write_secret(files, &entry, b"foreign"), Ok(()));
+                let keys = dir.join("credentials");
+                std::fs::hard_link(keys.join(&entry), keys.join(format!("{entry}~new"))).unwrap();
+            }
+            false
+        });
+        let got = login_files(root.path(), b"new");
+        assert_eq!(got, Err(CredentialError::Store(StoreError::Exists)));
+    }
+    let keys = listed(root.path(), "credentials");
+    assert_eq!(keys.len(), 2, "entry and foreign scratch kept: {keys:?}");
+    let entry = keys[0].clone();
+    assert_eq!(files_value(root.path(), &entry), b"foreign");
+    assert!(listed(root.path(), "intents").is_empty(), "intent cleared");
+}
+
+/// Two distinct roots whose names differ only in bytes that are not UTF-8
+/// (both read lossily as U+FFFD) have distinct store id records: one root's
+/// id copied into the other refuses keychain logins there.
+#[cfg(target_os = "linux")]
+#[test]
+fn roots_differing_in_non_utf8_bytes_never_share_a_store_id() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let base = private_tempdir().unwrap();
+    let one = base.path().join(std::ffi::OsStr::from_bytes(b"r\xff"));
+    let two = base.path().join(std::ffi::OsStr::from_bytes(b"r\xfe"));
+    assert_eq!(one.to_string_lossy(), two.to_string_lossy(), "lossy forms collide");
+    for root in [&one, &two] {
+        crate::events::create_private_dir(root).unwrap();
+    }
+    let vault = TestVault::working();
+    assert!(login_as(&one, chain(&vault), NAME, b"k").is_ok());
+    let id = std::fs::read(one.join("store").join("id.json")).unwrap();
+    crate::events::create_private_dir(&two.join("store")).unwrap();
+    let (private, link) = (
+        crate::config_persistence::FileMode::Private,
+        crate::config_persistence::Symlink::Replace,
+    );
+    let target = two.join("store").join("id.json");
+    crate::config_persistence::write_atomic(&target, &id, private, link).unwrap();
+    let got = login_as(&two, chain(&vault), NAME, b"copy");
+    assert!(matches!(got, Err(CredentialError::Refused(_))), "{got:?}");
+    assert_eq!(vault.names().len(), 1, "nothing written");
+}

@@ -270,6 +270,13 @@ pub(super) fn read_store_id(root: &Path) -> Result<Option<Vec<u8>>, CredentialEr
     read_named(root, STORE, "id")
 }
 
+/// Syncs the store id's folder, so an id another process linked and has not
+/// synced yet is durable before this one uses it.
+pub(super) fn sync_store_id(root: &Path) -> Result<(), CredentialError> {
+    let (dir, _pin) = readable_dir(root, STORE)?;
+    sync_dir_of(&dir.join("id.json")).map_err(|e| failed("sync the store id folder", &e))
+}
+
 /// Publishes `bytes` as the store id unless one is there: written to an
 /// owner-only scratch, synced, then hard-linked to `id`, which never replaces
 /// an existing id. The caller holds the root lock, so the scratch is its own.
