@@ -333,8 +333,12 @@ pub(super) fn cut_kill(
 /// so a minimum phase is room for the reaper to collect what a pass killed.
 pub(crate) const FINAL_RESERVE: std::time::Duration = super::reaper::MIN_PHASE.saturating_mul(3);
 
-// The three shares are one minimum phase each: snapshots that use their whole share still leave K one.
-const _: () = assert!(FINAL_RESERVE.as_nanos() == 3 * super::reaper::MIN_PHASE.as_nanos());
+// The three shares are one minimum phase each: snapshots that use their whole share still leave K one. Block
+// form: a bare `assert!` as the const's expression trips semicolon_in_expressions_from_non_local_macros under
+// Kani's toolchain.
+const _: () = {
+    assert!(FINAL_RESERVE.as_nanos() == 3 * super::reaper::MIN_PHASE.as_nanos());
+};
 
 /// One published handover: its leader pid beside its lock, and whether its first step is still to run.
 #[derive(Debug)]
