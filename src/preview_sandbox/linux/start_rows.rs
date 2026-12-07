@@ -101,11 +101,40 @@ async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
     let spawn = |_: &'static std::path::Path, _: &super::plan::Plan| -> Result<_, Refusal> {
         panic!("a refused prepare spawned")
     };
-    let probed = super::probe_with(blocking, spawn, &super::HostFacts::default()).await;
+    let host = super::HostFacts::default();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let probed = super::probe_with(blocking, spawn, &host, deadline).await;
     task.abort();
     assert_eq!(probed, Err(Refusal::Step("the row's prepare".into())));
     let beaten = beats.load(Ordering::SeqCst);
     assert!(beaten >= 100, "the heartbeat beat {beaten} times in 2 s");
+}
+
+/// R11f, kills "the probe ends at its deadline while its prepare still runs"
+/// (the availability lock would then free beside a running prepare): a
+/// prepare that outlasts the deadline has returned before the probe does,
+/// and the probe answers its refusal.
+#[tokio::test]
+async fn r11f_the_probe_ends_only_after_its_prepare() {
+    let finished = Arc::new(AtomicUsize::new(0));
+    let marked = Arc::clone(&finished);
+    let late = move || {
+        std::thread::sleep(Duration::from_millis(500));
+        marked.store(1, Ordering::SeqCst);
+        Err(Refusal::Step("the row's prepare".into()))
+    };
+    let spawn = |_: &'static std::path::Path, _: &super::plan::Plan| -> Result<_, Refusal> {
+        panic!("a refused prepare spawned")
+    };
+    let host = super::HostFacts::default();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(100);
+    let probed = super::probe_with(late, spawn, &host, deadline).await;
+    assert_eq!(
+        finished.load(Ordering::SeqCst),
+        1,
+        "the probe ended before its prepare: {probed:?}"
+    );
+    assert_eq!(probed, Err(Refusal::Step("the row's prepare".into())));
 }
 
 /// The real prepare for `target` in `phase`, run through [`start_with`] on

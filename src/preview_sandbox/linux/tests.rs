@@ -698,16 +698,17 @@ async fn r48_the_probe_reads_the_sandboxs_words_and_a_run_never_does() {
     // name it; one that dropped them falls through to the host's facts.
     const HELPER_LINE: &str =
         "echo 'preview-sandbox: refused at checking descriptors (inherited: [5])' >&2; exit 97";
+    let by = || tokio::time::Instant::now() + crate::preview_sandbox::PROBE_DEADLINE;
     let apparmor = HostFacts {
         apparmor_restricts_userns: Some("1".into()),
         ..HostFacts::default()
     };
     assert_eq!(
-        probe_with(probe_prepare, fake_launcher(DENIED), &apparmor).await,
+        probe_with(probe_prepare, fake_launcher(DENIED), &apparmor, by()).await,
         Err(Refusal::AppArmorRestricted)
     );
     assert_eq!(
-        probe_with(probe_prepare, fake_launcher(HELPER_LINE), &apparmor).await,
+        probe_with(probe_prepare, fake_launcher(HELPER_LINE), &apparmor, by()).await,
         Err(Refusal::Step(
             "checking descriptors (inherited: [5])".into()
         ))
@@ -717,7 +718,7 @@ async fn r48_the_probe_reads_the_sandboxs_words_and_a_run_never_does() {
         ..HostFacts::default()
     };
     assert_eq!(
-        probe_with(probe_prepare, fake_launcher(DENIED), &container).await,
+        probe_with(probe_prepare, fake_launcher(DENIED), &container, by()).await,
         Err(Refusal::Container)
     );
     let runtime = tempfile::tempdir().expect("runtime");

@@ -205,12 +205,10 @@ pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub(crate) struct StartFailed {
     pub(crate) refusal: Refusal,
+    // Read by the Linux probe, which reaps it; off Linux no start spawns one.
     #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the preview route keeps a process a refused start could not reap"
-        )
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only the Linux sandbox spawns a process")
     )]
     pub(crate) unreaped: Option<tokio::process::Child>,
 }

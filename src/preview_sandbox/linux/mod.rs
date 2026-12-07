@@ -171,7 +171,8 @@ where
 /// helper's.
 pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
     let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
-    probe_with(probe_prepare, spawn, &HostFacts::read()).await
+    let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
+    probe_with(probe_prepare, spawn, &HostFacts::read(), deadline).await
 }
 
 /// The probe's prepare: `/bin/true` in the run phase, nothing protected.
@@ -190,12 +191,22 @@ fn probe_prepare() -> Result<launcher::Prepared, Refusal> {
 
 /// [`probe`] with the prepare, the spawn and the host's facts given, so a
 /// row can stand a fake launcher in for `unshare` and name the host.
+///
+/// It returns only once its prepare has returned and any child it spawned is
+/// reaped, never at the deadline alone: the availability lock is held until
+/// it returns, so two probes never overlap. The caller's answer is bounded by
+/// `Availability`, not here.
+///
+/// The probe shares [`start_with`] with every preview start but launches
+/// through `launch_with`, not `launch_prepared`: it alone reads the sandbox's
+/// stderr, to name the host's refusal, and a preview start drops that stderr
+/// unread because it may hold package output.
 async fn probe_with(
     prepare: impl FnOnce() -> Result<launcher::Prepared, Refusal> + Send + 'static,
     spawn: impl FnOnce(&'static Path, &plan::Plan) -> Result<tokio::process::Child, Refusal>,
     host: &HostFacts,
+    deadline: tokio::time::Instant,
 ) -> Result<(), Refusal> {
-    let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
     let launch = |mut prepared: launcher::Prepared| async move {
         let unshare = prepared.unshare;
         let spawn = |plan: &plan::Plan| spawn(unshare, plan);
@@ -207,10 +218,15 @@ async fn probe_with(
             (Ok(Started { mut child, .. }), _) => {
                 drop(child.stdin.take());
                 let stderr = child.stderr.take();
-                match child.wait().await {
-                    Ok(status) if status.success() => return Ok(()),
-                    Ok(_) => classify_with(&super::probe_stderr(stderr).await, host),
-                    Err(e) => Refusal::Step(format!("waiting for the probe ({e})")),
+                match tokio::time::timeout_at(deadline, child.wait()).await {
+                    Ok(Ok(status)) if status.success() => return Ok(()),
+                    Ok(Ok(_)) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
+                    Err(_) => {
+                        // Killing `unshare` ends the namespace; `kill` reaps it.
+                        let _ = child.kill().await;
+                        super::probe_unanswered()
+                    }
                 }
             }
             (
@@ -220,20 +236,24 @@ async fn probe_with(
                     stderr,
                 }),
             ) => classify_with(&super::probe_stderr(stderr).await, host),
-            (Err(failed), _) => failed.refusal,
+            (Err(failed), _) => {
+                // ponytail: an unbounded reap of a killed `unshare`; one stuck
+                // in the kernel would hold the probe lock, while callers are
+                // still answered within the deadline by `Availability`.
+                if let Some(mut child) = failed.unreaped {
+                    let _ = child.wait().await;
+                }
+                failed.refusal
+            }
         };
         Err(Box::new(super::StartFailed {
             refusal,
             unreaped: None,
         }))
     };
-    // Dropping the child at the deadline kills `unshare` and the namespace.
-    tokio::time::timeout_at(deadline, start_with(prepare, launch, deadline))
+    start_with(prepare, launch, deadline)
         .await
-        .map_or_else(
-            |_| Err(super::probe_unanswered()),
-            |done| done.map_err(|failed| failed.refusal),
-        )
+        .map_err(|failed| failed.refusal)
 }
 
 fn find_unshare() -> Result<&'static Path, Refusal> {
