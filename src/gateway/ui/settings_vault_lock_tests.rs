@@ -192,6 +192,7 @@ async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
 
 /// Whether the reload lock or the config sidecar is held elsewhere: taking
 /// both, in their order, is refused as busy within a short wait.
+#[cfg(unix)]
 async fn config_locks_held(ctx: &crate::config_reload::ReloadContext) -> bool {
     matches!(
         ctx.hold_config(std::time::Duration::from_millis(50)).await,
