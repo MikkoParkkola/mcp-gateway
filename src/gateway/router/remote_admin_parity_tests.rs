@@ -108,7 +108,7 @@ impl Gw {
     async fn new(url: &str) -> Self {
         let dir = crate::test_dir_keep::kept_tempdir();
         let path = dir.path().join("gateway.yaml");
-        crate::gateway::test_helpers::write_owner_only(&path, &start(url)).expect("write config");
+        crate::gateway::test_helpers::write_owner_only(&path, start(url)).expect("write config");
         let key = |bearer: &str, name: &str, admin: bool| ApiKeyConfig {
             key: None,
             key_sha256: Some(crate::config::api_key_digest_spec(bearer.as_bytes())),
