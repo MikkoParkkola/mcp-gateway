@@ -248,21 +248,20 @@ async fn probe_with(
                     }
                 }
             }
-            (
-                Err(_),
-                Some(launcher::Ending {
-                    how: launcher::How::EndedSilently,
-                    stderr,
-                }),
-            ) => classify_with(&super::probe_stderr(stderr).await, host),
-            (Err(failed), _) => {
+            (Err(failed), ending) => {
                 // ponytail: an unbounded reap of a killed `unshare`; one stuck
                 // in the kernel would hold the probe lock, while callers are
                 // still answered within the deadline by `Availability`.
                 if let Some(mut child) = failed.unreaped {
                     let _ = child.wait().await;
                 }
-                failed.refusal
+                match ending {
+                    Some(launcher::Ending {
+                        how: launcher::How::EndedSilently,
+                        stderr,
+                    }) => classify_with(&super::probe_stderr(stderr).await, host),
+                    _ => failed.refusal,
+                }
             }
         };
         Err(Box::new(super::StartFailed {
