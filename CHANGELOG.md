@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MCP clients can complete `server/discover`.** Discovery responses now carry
+  the required cache hints, with a zero TTL so clients do not cache them.
+
 - **`x-mcp-header` mirroring covers nested properties and encoded values.**
   `mirror_headers` walked only `inputSchema.properties`, so an annotation on a
   property inside a nested object (`filter.repo`) was silently left out of the
