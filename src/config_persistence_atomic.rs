@@ -174,8 +174,9 @@ fn write_at(
             None
         }
     };
-    // Windows: a private copy is owned by the gateway's account, so a
-    // `Private` save keeps the target's owner or refuses (WRITER.5).
+    // Windows: `Private` replaces only a target whose owner passes
+    // `windows::private_owner_allows`, before any scratch; the scratch itself
+    // follows the private creation policy of `create_new_private` (WRITER.5).
     #[cfg(windows)]
     if mode == FileMode::Private && target_meta.is_some() {
         windows::private_owner_allows(target)?;
