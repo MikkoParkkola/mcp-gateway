@@ -1,0 +1,75 @@
+# trivy exceptions for the -full image only (Trivy's YAML ignore format).
+#
+# Why this file exists apart from .trivyignore: the plain format can only
+# ignore a CVE id everywhere, while this one scopes each entry to a single
+# package path. These entries cover only npm's bundled node-tar, so the same
+# CVE ids found in any other copy of tar still fail the scan. Each entry
+# expires, after which trivy fails again and the exception must be re-checked.
+#
+# Only the full-variant scans in ci.yml and docker.yml load this file. The
+# default image has no npm and keeps using .trivyignore.
+vulnerabilities:
+  - id: CVE-2026-140229
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140230
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140231
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140234
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140235
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140236
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140238
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140239
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140240
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140242
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar (GHSA-ph3c-p786-j4rp, CWE-1284): a non-finite PAX size causes entry loss and an uncaught exception; fixed in 7.5.24, but that fix is not taken because 7.5.22 and later add 4 HIGH CVEs (including a symlink escape) that only tar 8 fixes, and npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); npm''s bundled 7.5.21 is kept; remove when npm supports tar 8.'
+  - id: CVE-2026-140244
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140245
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140246
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140247
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140249
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140250
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
