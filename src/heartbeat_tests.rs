@@ -79,7 +79,7 @@ async fn request_is_exactly_the_six_fields() {
             "install_id",
             "project",
             "runtime",
-            "version"
+            "version",
         ]
         .into()
     );
