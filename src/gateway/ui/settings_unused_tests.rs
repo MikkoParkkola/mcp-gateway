@@ -399,7 +399,6 @@ fn refusal_statuses() {
         (DeleteRefused::Named, StatusCode::CONFLICT),
         (DeleteRefused::Pending, StatusCode::CONFLICT),
         (DeleteRefused::Busy, StatusCode::CONFLICT),
-        (DeleteRefused::KeychainUnavailable, StatusCode::CONFLICT),
         (DeleteRefused::TimedOut, StatusCode::SERVICE_UNAVAILABLE),
         (
             DeleteRefused::NotAttempted("nothing sent".into()),
@@ -523,20 +522,6 @@ async fn delete_refuses_hard_linked_entry_behind_symlinked_config() {
     assert_eq!(status, StatusCode::CONFLICT, "{ROW}: hard link {body}");
     assert_eq!(body["error"], "named", "{ROW}: refused as named");
     assert!(entry.is_file(), "{ROW}: file remains");
-}
-
-/// Where the system keychain can finish a timed-out delete after the route has
-/// released its locks, a keychain delete is refused before anything is touched.
-#[cfg(any(target_os = "macos", windows))]
-#[tokio::test]
-async fn delete_route_keychain_refused_here() {
-    const ROW: &str = "delete_route_keychain_refused_here";
-    let route = Route::new(BASE).await;
-    let before = route.text();
-    let (status, body) = decode(delete(&route, SHAPED, "keychain", true).await).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-    assert_eq!(body["error"], "keychain_delete_unavailable", "{ROW}");
-    assert_eq!(route.text(), before, "{ROW}: gateway.yaml unchanged");
 }
 
 /// A delete that finds the config being written answers 409 busy with a Retry-After,

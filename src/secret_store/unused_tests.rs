@@ -460,26 +460,3 @@ fn capability_symlink_loop_refuses() {
     assert_eq!(got, Err(super::CAP_UNREAD.to_owned()), "{ROW}");
 }
 
-/// The keychain guard's force switch exists only in test builds: the production text of
-/// `unused.rs` (every test-only item blanked by the shared reader) never names it, so no
-/// release build can force the macOS and Windows keychain guard off.
-#[cfg(tp4)]
-#[test]
-fn keychain_guard_seam_is_test_only() {
-    const ROW: &str = "keychain_guard_seam_is_test_only";
-    let text = include_str!("unused.rs");
-    // The switch and its one read are in this file, so a scan that finds nothing proves something.
-    assert!(
-        text.matches("GUARD_KEYCHAIN").count() >= 2,
-        "{ROW}: the switch and its read are in unused.rs"
-    );
-    let production = crate::test_source_text::production_text(text);
-    for (i, line) in production.lines().enumerate() {
-        assert!(
-            !line.contains("GUARD_KEYCHAIN"),
-            "{ROW}: unused.rs:{} names the switch outside cfg(test): {}",
-            i + 1,
-            line.trim()
-        );
-    }
-}

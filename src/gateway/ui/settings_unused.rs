@@ -33,10 +33,6 @@ const VAULT_FAILED: &str = "the vault could not be opened";
 const LOCK_FAILED: &str = "the config lock could not be taken";
 const DELETE_FAILED: &str = "the delete did not finish";
 const NO_KEYCHAIN: &str = "no keychain on this platform";
-/// Why a keychain delete is refused where the system keychain can finish a
-/// timed-out delete after this route has released its locks.
-const KEYCHAIN_GUARDED: &str = "keychain entries cannot be deleted from Settings on this platform yet: \
-     the system keychain can finish a timed-out delete later, after a config may name the entry again";
 
 type Opened = Arc<dyn SecretStore + Send + Sync>;
 
@@ -57,8 +53,7 @@ pub(super) fn refusal_status(refused: &DeleteRefused) -> StatusCode {
         | DeleteRefused::Named
         | DeleteRefused::Pending
         | DeleteRefused::Busy
-        | DeleteRefused::NotAttempted(_)
-        | DeleteRefused::KeychainUnavailable => StatusCode::CONFLICT,
+        | DeleteRefused::NotAttempted(_) => StatusCode::CONFLICT,
         DeleteRefused::TimedOut | DeleteRefused::Unconfirmed(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -213,10 +208,6 @@ pub(super) async fn delete_unused_entry(
     if !is_generated_name(&name) {
         return refusal_response(&DeleteRefused::BadName);
     }
-    if cfg!(any(target_os = "macos", windows)) && store == "keychain" {
-        // The first of two copies: delete_unused refuses it again for any other caller.
-        return refusal_response(&DeleteRefused::KeychainUnavailable);
-    }
     let Some(ctx) = state.meta_mcp.reload_context() else {
         return no_reload_write().into_response();
     };
@@ -342,7 +333,6 @@ fn refusal_parts(refused: &DeleteRefused) -> (&'static str, &str) {
         DeleteRefused::Named => ("named", "a source still names that entry"),
         DeleteRefused::Pending => ("pending", "a config write is still unsettled"),
         DeleteRefused::Busy => ("busy", "a lock this delete needs is held"),
-        DeleteRefused::KeychainUnavailable => ("keychain_delete_unavailable", KEYCHAIN_GUARDED),
         DeleteRefused::TimedOut => ("timed_out", "the secret store did not answer in time"),
         DeleteRefused::NotAttempted(text) => ("not_attempted", text),
         DeleteRefused::Unconfirmed(text) => ("failed", text),

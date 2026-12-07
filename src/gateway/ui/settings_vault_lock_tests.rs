@@ -176,9 +176,8 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 }
 
 /// A keychain delete on a files config never takes the row's own lock. A test
-/// build has no keychain client on any target (`os_secret_store()` is `None`):
-/// macOS and Windows refuse the delete up front, and every other target
-/// answers that there is none, before the vault. Which
+/// build has no keychain client on any target (`os_secret_store()` is `None`),
+/// so every target answers that there is none, before the vault. Which
 /// lock a real keychain delete takes is pinned by the opener's own rows and by
 /// the delete site's source row.
 #[tokio::test]
@@ -191,16 +190,8 @@ async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
         !own.exists(),
         "{ROW} no lock in the row's directory: {body}"
     );
-    if cfg!(any(target_os = "macos", windows)) {
-        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-        assert_eq!(
-            body["error"], "keychain_delete_unavailable",
-            "{ROW}: {body}"
-        );
-    } else {
-        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-        assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
-    }
+    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+    assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
 }
 
 /// Every Rust file under src/gateway/ui as (file name, text), sorted; with
