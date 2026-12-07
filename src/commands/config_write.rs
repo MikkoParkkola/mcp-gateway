@@ -99,7 +99,8 @@ impl RewriteMode {
 }
 
 /// Where and how a CLI command writes the config: the file, what a write that cannot be made in place does
-/// (`--force`), and whether it writes at all (`--dry-run`).
+/// (`--force`), and whether it writes at all (`--dry-run`). Built only by `add`, which needs the `webui` feature.
+#[cfg(feature = "webui")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ConfigWrite<'a> {
     /// The config file.
