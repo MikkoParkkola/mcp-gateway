@@ -22,9 +22,10 @@
 //! whatever the listener's return and the saves took. A runner that has
 //! fallen behind reaches the drain with a window of 0, and the drain returns
 //! on its first look. A row that waited for the drain with a timer of its own
-//! then got no turn inside it, and the audit drain saw only A. With a 0 audit
-//! window the writes need not have finished as `run` returns, so a row
-//! checks they landed only when the audit drain had time to wait.
+//! then got no turn inside it, and the audit drain saw only A. The audit
+//! drain's window is real time too, so the plain row gives it a fixed window
+//! through a test seam and checks every run that the writes ended inside it;
+//! the stalled row keeps the exhausted budget and claims only the order.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -63,12 +64,17 @@ fn invoke_in_flight(port: u16) -> tokio::task::JoinHandle<()> {
 /// How the runner behaves once the stop is triggered.
 #[derive(Clone, Copy)]
 enum Runner {
-    /// As fast as it happens to be.
+    /// As fast as it happens to be, with the audit drain given
+    /// [`AUDIT_WINDOW`] whatever the budget left.
     AsIs,
     /// Fallen behind: the one runtime thread is blocked from the stop's first
     /// checkpoint, just after the budget starts, until past the drains' end.
     Stalled,
 }
+
+/// The plain row's audit-drain window: far past any write's time, so the
+/// drain waits for the writes, never for the clock.
+const AUDIT_WINDOW: Duration = Duration::from_secs(30);
 
 /// The log line `run` writes on the runtime thread as the stop's first
 /// checkpoint starts, right after the budget's start is fixed.
@@ -94,40 +100,19 @@ impl std::io::Write for StallAtBudgetStart {
     }
 }
 
-/// What one run of the scenario could check.
-#[derive(Debug, PartialEq, Eq)]
-enum Checked {
-    /// The audit drain had a window: the order and the writes' completion.
-    OrderAndCompletion,
-    /// The audit drain had none: only the order.
-    OrderOnly,
-}
-
-/// How many times the plain row runs the scenario for an audit window.
-const ATTEMPTS: usize = 3;
-
 #[tokio::test]
 async fn a_record_handed_off_at_the_listener_deadline_lands_before_shutdown_ends() {
-    // A runner that falls behind leaves the audit drain no window, and then
-    // completion cannot be checked; the scenario runs again rather than pass
-    // unchecked.
-    for _ in 0..ATTEMPTS {
-        if handed_off_at_the_deadline(Runner::AsIs).await == Checked::OrderAndCompletion {
-            return;
-        }
-    }
-    panic!("no attempt gave the audit drain a window: completion never checked");
+    handed_off_at_the_deadline(Runner::AsIs).await;
 }
 
 // One runtime thread: the stall's subscriber is thread-local, and the
 // checkpoint task that logs `BUDGET_STARTED` runs on that same thread.
 #[tokio::test(flavor = "current_thread")]
 async fn a_runner_fallen_behind_still_drains_the_late_hand_off_first() {
-    let checked = handed_off_at_the_deadline(Runner::Stalled).await;
-    assert_eq!(checked, Checked::OrderOnly, "a stalled runner leaves no audit window");
+    handed_off_at_the_deadline(Runner::Stalled).await;
 }
 
-async fn handed_off_at_the_deadline(runner: Runner) -> Checked {
+async fn handed_off_at_the_deadline(runner: Runner) {
     let _stall = match runner {
         Runner::AsIs => None,
         Runner::Stalled => {
@@ -161,6 +146,9 @@ async fn handed_off_at_the_deadline(runner: Runner) -> Checked {
     let inflight = inflight.await.expect("run hands over its in-flight gate");
     jobs.seams.hold_commit.store(true, Ordering::SeqCst);
     jobs.seams.gate_jobs.store(true, Ordering::SeqCst);
+    if let Runner::AsIs = runner {
+        *jobs.seams.drain_window.lock().expect("drain window") = Some(AUDIT_WINDOW);
+    }
 
     // What the still-finishing request holds, taken by the drain's hook; and
     // the window the in-flight drain was given, set as the hook runs.
@@ -236,10 +224,15 @@ async fn handed_off_at_the_deadline(runner: Runner) -> Checked {
     }
     if audit_window.is_zero() {
         // A 0 audit window waits for nothing, so the writes may still be
-        // running as `run` returns: only the order above is claimed.
+        // running as `run` returns: only the order above is claimed, and only
+        // the stalled row may end here.
+        assert!(
+            matches!(runner, Runner::Stalled),
+            "the audit drain had no window: completion never checked"
+        );
         eprintln!("completion skipped, audit window 0");
         client.abort();
-        return Checked::OrderOnly;
+        return;
     }
     eprintln!(
         "completion checked, audit window {} ms",
@@ -267,22 +260,34 @@ async fn handed_off_at_the_deadline(runner: Runner) -> Checked {
         "the handed-off record landed before run returned: {records:?}"
     );
     client.abort();
-    Checked::OrderAndCompletion
 }
 
 /// A row that ends before its drain leaves no hook behind: a later drain on a
-/// gate at the same address (here, the same gate) runs nothing.
+/// gate at the same address (here, the same gate) runs nothing, while another
+/// gate's hook still runs.
 #[test]
 fn a_hook_dropped_before_its_drain_never_runs() {
-    let gate = Arc::new(tokio::sync::Semaphore::new(1));
-    let ran = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&ran);
-    let hook = move |_: Duration| seen.store(true, Ordering::SeqCst);
-    let guard = super::on_inflight_drain_for_test(&gate, hook);
+    let (gate, other) = (
+        Arc::new(tokio::sync::Semaphore::new(1)),
+        Arc::new(tokio::sync::Semaphore::new(1)),
+    );
+    let (ran, other_ran) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (seen, other_seen) = (Arc::clone(&ran), Arc::clone(&other_ran));
+    let guard = super::on_inflight_drain_for_test(&gate, move |_: Duration| {
+        seen.store(true, Ordering::SeqCst);
+    });
+    let _other = super::on_inflight_drain_for_test(&other, move |_: Duration| {
+        other_seen.store(true, Ordering::SeqCst);
+    });
     drop(guard);
     super::run_inflight_drain_hook(&gate, Duration::ZERO);
+    super::run_inflight_drain_hook(&other, Duration::ZERO);
     assert!(
         !ran.load(Ordering::SeqCst),
         "a dropped guard's hook ran in a later drain"
+    );
+    assert!(
+        other_ran.load(Ordering::SeqCst),
+        "dropping one guard removed another gate's hook"
     );
 }

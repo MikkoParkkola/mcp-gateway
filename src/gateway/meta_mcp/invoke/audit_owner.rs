@@ -98,6 +98,9 @@ pub(crate) struct JobSeams {
     pub(crate) job_gate: Notify,
     /// One record per drain, in the order the drains started.
     pub(crate) drains: std::sync::Mutex<Vec<DrainRecord>>,
+    /// The window every drain uses instead of the one it was given, so a row
+    /// checks the writes' completion whatever time a slow runner left.
+    pub(crate) drain_window: std::sync::Mutex<Option<std::time::Duration>>,
     pub(crate) draining: Notify,
     /// Set to park the drain between its `drained` store and its last count
     /// read: it signals `between_store_and_load`, then waits for `resume_load`.
@@ -188,6 +191,13 @@ impl AuditJobs {
     /// are still open (0 when all ended).
     pub(crate) async fn drain(&self, within: std::time::Duration) -> usize {
         #[cfg(test)]
+        let within = self
+            .seams
+            .drain_window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or(within);
+        #[cfg(test)]
         let record = {
             let open = self.open.load(Ordering::Acquire);
             let mut drains = self
@@ -225,6 +235,7 @@ impl AuditJobs {
             self.seams.between_store_and_load.notify_one();
             self.seams.resume_load.notified().await;
         }
+        let left = self.open.load(Ordering::SeqCst);
         #[cfg(test)]
         if let Some(entry) = self
             .seams
@@ -233,9 +244,9 @@ impl AuditJobs {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_mut(record)
         {
-            entry.left = Some(self.open.load(Ordering::SeqCst));
+            entry.left = Some(left);
         }
-        self.open.load(Ordering::SeqCst)
+        left
     }
 
     /// Park the request at its commit while `hold_commit` is set.
