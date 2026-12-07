@@ -16,6 +16,15 @@
 # installed tar version afterwards. These entries expire on 2027-01-02, the
 # same date as the 4.0 line's entries (PR #5605), so both lines are re-checked
 # together.
+#
+# CVE-2026-140229 (GHSA-9239-v992-p74f) is a decompression DoS in tar. Its fix
+# exists only in tar 8, a rewrite of the stream API, and npm 11.x and 12.x
+# both still require tar ^7, so npm cannot take it yet (npm/cli#10404, open).
+# The flaw fires only while npx unpacks a package, and npx then runs that
+# package's own code anyway, so it adds no exposure beyond trusting the
+# package. The planned fix replaces npm in the full image with pnpm and an
+# npx shim, which removes npm's tar altogether.
+CVE-2026-140229 exp:2027-01-02
 CVE-2026-140230 exp:2027-01-02
 CVE-2026-140231 exp:2027-01-02
 CVE-2026-140234 exp:2027-01-02
