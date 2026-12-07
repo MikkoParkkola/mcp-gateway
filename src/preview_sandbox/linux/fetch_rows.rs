@@ -597,7 +597,7 @@ test -x /bin/ls && test -x /bin/rm && test -x /bin/mv && echo tools-present
 test -f "$d/ca.pem" && echo ca-present
 (echo x > "$d/ca.pem") 2>/dev/null && echo ca-writable
 (/bin/mv "$d/ca.pem" "$d/moved") 2>/dev/null && echo ca-moved && /bin/mv "$d/moved" "$d/ca.pem"
-(/bin/rm -f "$d/ca.pem") 2>/dev/null && echo ca-unlinked
+[ -e "$d/ca.pem" ] && (/bin/rm "$d/ca.pem") 2>/dev/null && echo ca-unlinked
 test -f "$d/ca.pem" && echo ca-kept
 test -f "$d/empty-user.npmrc" && test -f "$d/empty-global.npmrc" && echo npmrc-present
 test -s "$d/empty-user.npmrc" || test -s "$d/empty-global.npmrc" || echo npmrc-empty
@@ -675,6 +675,8 @@ fn ca_checks_see_a_writable_directory_without_path() {
 
 /// Kills "`certs-empty` passes when the listing fails": an `empty-certs` the
 /// script cannot list prints no `certs-empty`; an empty readable one does.
+/// Kills "the listing drops `-q`" too: a file named by a newline alone would
+/// then read as an empty listing.
 #[cfg(tp4)]
 #[test]
 fn certs_empty_needs_a_listing_that_ran() {
@@ -689,6 +691,14 @@ fn certs_empty_needs_a_listing_that_ran() {
     assert!(
         ca_checks_in(dir.path()).contains(&"certs-empty".to_owned()),
         "an empty readable directory is certs-empty"
+    );
+    let newline = certs.join("\n");
+    std::fs::write(&newline, "").expect("newline-named file");
+    let with_newline = ca_checks_in(dir.path());
+    std::fs::remove_file(&newline).expect("remove the newline-named file");
+    assert!(
+        !with_newline.contains(&"certs-empty".to_owned()),
+        "{with_newline:?}"
     );
     std::fs::set_permissions(&certs, std::fs::Permissions::from_mode(0o000)).expect("chmod");
     let unlistable = ca_checks_in(dir.path());
