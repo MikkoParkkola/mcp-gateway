@@ -39,8 +39,7 @@ jobs:
     outputs:
       publish: ${{ steps.decide.outputs.publish }}
     steps:
-      - id: decide
-        env:
+      - env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -49,9 +48,10 @@ jobs:
             exit 1
           fi
           echo "release commit: $GITHUB_SHA"
-          # Past the refusal every run is at a release tag: a v* tag push or a
-          # dispatch at the tag it names. Both publish.
-          echo "publish=1" >> "$GITHUB_OUTPUT"
+      # Past the refusal every run is at a release tag: a v* tag push or a
+      # dispatch at the tag it names. Both publish.
+      - id: decide
+        run: echo "publish=1" >> "$GITHUB_OUTPUT"
 
   # Release backstop for the dependency-vulnerability gate. ci.yml runs
   # `cargo audit` on every PR/push (RustSec advisories); this re-scans the

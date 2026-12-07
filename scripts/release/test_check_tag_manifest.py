@@ -2626,7 +2626,11 @@ class WorkflowWiring(unittest.TestCase):
         # to after the event. A dispatch runs at `--ref <tag>`, so a dispatch
         # from anywhere else would build one commit and label it another.
         self.assertNotIn("ls-remote", "\n".join(live_lines("release.yml")), "release.yml must not look a tag up again")
-        (block,) = steps("release.yml", "resolve")
+        # resolve has two steps: the refusal, run below, and `decide`, which only
+        # writes the publish decision to GITHUB_OUTPUT.
+        block, decide = steps("release.yml", "resolve")
+        self.assertIn("id: decide", "\n".join(decide))
+        self.assertIn('echo "publish=1" >> "$GITHUB_OUTPUT"', "\n".join(decide))
         start = next(i for i, l in enumerate(block) if re.match(r"^\s*run:\s*\|\s*$", l))
         indent = len(block[start]) - len(block[start].lstrip())
         body = textwrap.dedent("\n".join(
