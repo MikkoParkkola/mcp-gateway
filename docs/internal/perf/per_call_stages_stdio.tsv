@@ -565,3 +565,6 @@ src/gateway/server/stop_checkpoints.rs	usage	-	built once per stop, off the requ
 src/gateway/server/stop_checkpoints.rs	transitions	-	built once per stop, off the request path
 src/gateway/server/stop_checkpoints.rs	cost	-	built once per stop, off the request path
 src/gateway/server/stop_checkpoints.rs	classes	-	built once per stop, off the request path
+src/gateway/server/test_seams.rs	on_inflight_drain_for_test	-	test-only (cfg(test)): registers a row's in-flight drain hook
+src/gateway/server/test_seams.rs	run_inflight_drain_hook	-	test-only (cfg(test)): compiled out of every build but tests; once per stop
+src/gateway/server/test_seams.rs	hook_key	-	test-only (cfg(test)): the drain hook registry's key
