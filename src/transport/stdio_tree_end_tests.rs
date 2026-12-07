@@ -537,6 +537,35 @@ fn r_fold_the_warn_line_never_names_a_pid_the_stop_killed() {
     assert_eq!(raws(&left.signalled), [9501]);
 }
 
+/// Design (d) at the fold: two leaders published past the snapshot budget, so no member of either is on record.
+/// K signals both and still names them `unvisited`; the final pass finds them signalled. In the wait one is reaped
+/// and one stays signalled: both stay `unvisited` through `merge` and `settle`, since their descendants were never
+/// reached. Sabotage: the fold drops a pid it signalled or saw reaped from `unvisited` whatever its record -> red.
+#[test]
+fn r_unrecorded_a_leader_with_no_members_on_record_stays_unvisited_through_the_fold() {
+    let fake = Fake::new();
+    let reaped_in_wait = end(9601, EndState::Pending);
+    let still_signalled = end(9602, EndState::Pending);
+    for tree in [&reaped_in_wait, &still_signalled] {
+        tree.lock().expect("lock").unrecorded = true;
+    }
+    let ends = [Arc::clone(&reaped_in_wait), Arc::clone(&still_signalled)];
+    let mut left = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(raws(&left.signalled), [9601, 9602]);
+    assert_eq!(raws(&left.unvisited), [9601, 9602]);
+    let last = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(
+        fake.calls(),
+        [Call::Group(9601), Call::Group(9602)],
+        "the final pass sends nothing to a tree K signalled"
+    );
+    reaped_in_wait.lock().expect("lock").state = EndState::Reaped;
+    left.merge(last);
+    left.settle(&[(pid(9601), reaped_in_wait), (pid(9602), still_signalled)]);
+    assert_eq!(raws(&left.unvisited), [9601, 9602], "{left:?}");
+    assert_eq!(raws(&left.signalled), [9602], "{left:?}");
+}
+
 /// M9: admission only moves on: a copy asking for `Finalized` after `Closed` leaves it `Closed`, so a later
 /// handover still kills at once. Sabotage: the copy sets admission as asked -> red.
 #[test]

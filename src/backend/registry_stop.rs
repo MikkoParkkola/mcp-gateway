@@ -93,16 +93,18 @@ impl BackendRegistry {
         // Trees handed over gracefully before this stop (an idle close, a
         // restart) are cut to `deadline` by the reaper; wait for their kills.
         self.stop_deadline.wait_handed(return_at).await;
-        // The return. From the deadline's move on, a handover (an idle
-        // release racing this return) is killed on its own first step, on the
-        // handing-over thread; then every live tree is retired, so its ending
-        // is published before the kill at the return reads the list. A retired
-        // tree's first step only snapshots it, all of them within one budget:
-        // the freeze and the kills wait for K and the reaper.
+        // The return begins: every wait is cut to now, and one snapshot
+        // budget is fixed, ending half a reserve after the return point. Each
+        // tree retired below (or handed over by a release racing it) publishes
+        // its ending, then records its members while that budget lasts and does
+        // nothing more; a tree reached after it is only published, flagged as
+        // having no members on record.
         self.stop_deadline.begin_return(deadline);
         sweep.retire();
-        // Every published tree not yet signalled or reaped is killed now, by
-        // the gated group kill; the reaper still reaps them.
+        // K: each published tree not yet signalled or reaped gets the gated
+        // group kill, and every recorded member goes through the identity
+        // gate. The reaper's later steps freeze and sweep what is left, and
+        // reap.
         #[cfg(unix)]
         self.stop_deadline.end_at_return(deadline).await;
         self.stop_deadline.wait_handed(deadline).await;
