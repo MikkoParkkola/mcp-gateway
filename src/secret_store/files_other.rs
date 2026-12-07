@@ -19,6 +19,8 @@ pub(super) struct Dir(PathBuf);
 
 #[expect(clippy::unnecessary_wraps, reason = "the unix open can fail")]
 pub(super) fn open(dir: &Path, _pin: &Pin) -> Result<Option<Dir>, StoreError> {
+    #[cfg(windows)]
+    crate::private_fs::after_dir_judged(dir);
     Ok(Some(Dir(dir.to_owned())))
 }
 

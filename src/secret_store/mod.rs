@@ -321,4 +321,8 @@ mod choose_tests;
 mod files_swap_tests;
 #[cfg(tp4)]
 #[cfg(test)]
+#[cfg(windows)]
+mod files_swap_windows_tests;
+#[cfg(tp4)]
+#[cfg(test)]
 mod rollback_tests;
