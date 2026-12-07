@@ -100,6 +100,9 @@ pub(super) trait Ports {
     fn kill_member(&self, member: Member, by: Instant) -> Result<(), MemberRefused>;
 }
 
+/// What every R line opens with: the return's own, and a late handover's line naming itself.
+pub(super) const R_PREFIX: &str = "unresolved shutdown outcomes for stdio trees at the stop's return:";
+
 /// R: every list a pid list, absent kinds empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Report {
@@ -146,8 +149,7 @@ impl Report {
         if fields.iter().all(|(_, pids)| pids.is_empty()) {
             return None;
         }
-        let mut line =
-            String::from("unresolved shutdown outcomes for stdio trees at the stop's return:");
+        let mut line = String::from(R_PREFIX);
         for (name, pids) in fields {
             let _ = write!(line, " {name}=[");
             for (at, pid) in pids.iter().enumerate() {
@@ -355,7 +357,9 @@ pub(super) enum Admission {
 }
 
 /// Every tree handed over under one stop deadline, and how far the stop's return has got. Held only to push an
-/// entry, read the flags or copy the list: no snapshot, probe or signal runs under it.
+/// entry, read the flags or copy the list: no snapshot, probe or signal runs under it. R's copy of it is the last
+/// look the return takes; a handover that publishes after admission closed is killed on its own thread and names
+/// itself in its own warn line, so none goes unreported even when it lands after R's copy.
 #[derive(Debug, Default)]
 pub(super) struct Published {
     entries: Vec<Entry>,

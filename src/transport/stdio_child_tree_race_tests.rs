@@ -517,3 +517,25 @@ async fn r_late_closed_r_names_a_handover_published_after_the_final_copy() {
     assert!(r.contains(&raw), "R missed the late handover: {r:?}");
     drop((kept, tree));
 }
+
+/// R-after-report: a handover published once the return has assembled R is killed at once and names itself in its
+/// own warn line (R's prefix, `unvisited`), since no report will read it. "After R" is certain here: the return
+/// has ended. Sabotage: no self-warn in the Closed arm -> red.
+#[tokio::test]
+async fn r_after_report_a_late_handover_names_itself() {
+    let (_w, t) = started(STAYS, None).await;
+    let deadline = joined(&t);
+    let pid = leader(&t).await;
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    let stop = tokio::time::Instant::now() + Duration::from_secs(1);
+    tokio::time::timeout(HANG_BOUND, deadline.end_at_return(stop))
+        .await
+        .expect("an empty return ends at once");
+    let raw = pid.as_raw_nonzero().get();
+    let named: &'static str = Box::leak(format!("unvisited=[{raw}]").into_boxed_str());
+    let (capture, seen) = crate::test_log_capture::live_count(named);
+    tree.publish_to(&deadline);
+    let count = *seen.borrow();
+    drop(capture);
+    assert_eq!(count, 1, "a handover published after R did not name itself");
+}
