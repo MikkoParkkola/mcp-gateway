@@ -25,6 +25,12 @@ use crate::security::TransparencyLogger;
 const BEARER: &str = "remote-admin-parity-key-4f1c";
 /// A key that is not an admin.
 const VIEWER: &str = "remote-admin-parity-viewer-9b2e";
+/// An admin key scoped to backend `a` only, so not a gateway admin.
+const SCOPED: &str = "remote-admin-parity-scoped-3a7d";
+/// An admin key whose expiry has passed.
+const EXPIRED: &str = "remote-admin-parity-expired-6e0b";
+/// A key no longer in the key list: what a revoke leaves behind.
+const REVOKED: &str = "remote-admin-parity-revoked-1c48";
 /// The starting `gateway.yaml`, with backend `a` at `url`.
 fn start(url: &str) -> String {
     format!(
@@ -127,6 +133,14 @@ impl Gw {
             api_keys: vec![
                 key(BEARER, "parity-admin", true),
                 key(VIEWER, "parity-viewer", false),
+                ApiKeyConfig {
+                    backends: vec!["a".to_string()],
+                    ..key(SCOPED, "parity-scoped-admin", true)
+                },
+                ApiKeyConfig {
+                    expires_at: Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+                    ..key(EXPIRED, "parity-expired-admin", true)
+                },
             ],
             ..Default::default()
         };
@@ -612,4 +626,96 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         ui_gw.events()
     );
     assert!(ui_gw.yaml().contains("found"), "premise: the adopt landed");
+}
+
+/// CLIREMOTE.16: env values from `--env-file` reach the gateway in the add
+/// request's `env`, as the UI sends them: the same answer, the same
+/// gateway.yaml (the secret value as a store reference, never as text, and an
+/// ordinary value as typed) and the same audit record.
+#[tokio::test]
+async fn a_remote_add_with_env_values_matches_the_ui() {
+    const SECRET: &str = "parity-env-secret-value-0f3e9a71c2";
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let env = json!({"API_TOKEN": SECRET, "LOG_LEVEL": "debug"});
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let file = dir.path().join("env.json");
+    std::fs::write(&file, env.to_string()).expect("the env file writes");
+    let file = file.to_str().expect("a UTF-8 temp path");
+    same(
+        (&ui_gw, &cli_gw),
+        (201, CliExit::Ok),
+        (
+            reqwest::Method::POST,
+            "/ui/api/backends",
+            Some(json!({"name": "envy", "url": "http://127.0.0.1:9/mcp", "env": env})),
+        ),
+        &[
+            "add",
+            "envy",
+            "--url",
+            "http://127.0.0.1:9/mcp",
+            "--env-file",
+            file,
+        ],
+    )
+    .await;
+    let yaml = cli_gw.yaml();
+    assert!(!yaml.contains(SECRET), "the secret is in gateway.yaml: {yaml}");
+    assert!(yaml.contains("API_TOKEN"), "premise: the env key landed: {yaml}");
+    assert!(yaml.contains("debug"), "an ordinary value stays as typed: {yaml}");
+}
+
+/// The UI request and the command of each step of this slice, for a caller
+/// the gateway refuses before it reads anything.
+fn refused_steps() -> Vec<(reqwest::Method, String, Option<Value>, Vec<&'static str>)> {
+    use reqwest::Method;
+    let mut steps: Vec<_> = first_steps()
+        .into_iter()
+        .map(|(_, method, path, body, argv)| (method, path.to_owned(), body, argv.to_vec()))
+        .collect();
+    steps.extend([
+        (
+            Method::GET,
+            "/ui/api/discovery".to_owned(),
+            None,
+            vec!["discovery", "list", "--source", "gateway"],
+        ),
+        (
+            Method::POST,
+            "/ui/api/discovery/adopt".to_owned(),
+            Some(json!({"find_id": "f", "revision": "r"})),
+            vec!["discovery", "adopt", "f", "--source", "gateway", "--revision", "r"],
+        ),
+        (
+            Method::DELETE,
+            "/ui/api/backends/a".to_owned(),
+            None,
+            vec!["remove", "a", "--yes"],
+        ),
+    ]);
+    steps
+}
+
+/// CLIREMOTE.17: a non-admin, a scoped admin, a revoked key and an expired
+/// key each get the UI's own refusal through every command of this slice:
+/// the same status and body, the gateway's reason shown verbatim, exit 3,
+/// and nothing written or audited differently.
+#[tokio::test]
+async fn each_refused_credential_gets_the_ui_refusal() {
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let before = ui_gw.yaml();
+    for (bearer, want) in [(VIEWER, 403), (SCOPED, 403), (REVOKED, 401), (EXPIRED, 401)] {
+        for (method, path, body, argv) in refused_steps() {
+            same_as(
+                (&ui_gw, &cli_gw),
+                (bearer, (want, CliExit::AuthRefused)),
+                (method, path.as_str(), body),
+                &argv,
+            )
+            .await;
+        }
+    }
+    assert_eq!(ui_gw.yaml(), before, "premise: no refused step wrote");
 }

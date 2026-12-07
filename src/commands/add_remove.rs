@@ -470,7 +470,7 @@ impl<'de> serde::Deserialize<'de> for EnvFile {
 
 /// `--env-file`'s bytes, from the file or (`-`) stdin, read at most one
 /// byte past the bound so an oversized input is refused, not truncated.
-fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let limit = u64::try_from(ENV_FILE_MAX_BYTES).unwrap_or(u64::MAX) + 1;
     let mut bytes = Vec::new();

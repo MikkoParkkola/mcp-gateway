@@ -45,6 +45,28 @@ pub(crate) struct Call {
     pub(crate) json: bool,
     /// The question `remove` asks before sending, as it does locally.
     pub(crate) ask: Option<String>,
+    /// `add`'s env inputs, resolved into the body's `env` just before the send.
+    pub(crate) env: Option<EnvInputs>,
+}
+
+/// `add`'s `-e NAME`s and `--env-file` path, as given: their values are read
+/// only when the command runs, never while routing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EnvInputs {
+    pub(crate) names: Vec<String>,
+    pub(crate) file: Option<std::path::PathBuf>,
+}
+
+/// The values `inputs` name: each `-e NAME` from `lookup`, then the
+/// `--env-file` bytes `read` gives (`-` is stdin), under the local add's own
+/// rules ([`super::add_remove::env_inputs`]); a refusal never holds a value.
+pub(crate) fn env_values(
+    inputs: &EnvInputs,
+    lookup: impl Fn(&str) -> Option<String>,
+    read: impl Fn(&std::path::Path) -> Result<Vec<u8>, String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let _ = (inputs, lookup, read);
+    Ok(std::collections::BTreeMap::new())
 }
 
 /// Where a parsed command runs.
@@ -323,6 +345,7 @@ fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
         after: After::Plain,
         json: false,
         ask: None,
+        env: None,
     }
 }
 
@@ -357,17 +380,20 @@ pub(crate) const SNAPSHOT_NOTE: &str =
     "config show: a sanitized snapshot of the running gateway's config, not gateway.yaml text.\n";
 
 /// Send `call` through api's validation and `send`, once, and apply its check.
+/// `values` resolves the call's env inputs, if any, before anything is sent.
 pub(crate) async fn run_with<F, Fut>(
     call: &Call,
     base: &str,
     tls: &LinkTls,
     lookup: impl Fn(&str) -> Option<String>,
+    values: impl FnOnce(&EnvInputs) -> Result<std::collections::BTreeMap<String, String>, String>,
     send: F,
 ) -> CliOutcome
 where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
+    let _ = values;
     let args = ApiArgs {
         method: call.method.clone(),
         path: call.path.clone(),
@@ -461,6 +487,8 @@ pub(crate) async fn run_for_tests(
         &base,
         &tls,
         |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
+        // A row's env values come from its --env-file only.
+        |inputs| env_values(inputs, |_| None, super::add_remove::read_env_file),
         |request| async move {
             let reply = admin_call_url(
                 request.method,
@@ -511,6 +539,13 @@ pub(crate) async fn run(
                 &base,
                 &tls,
                 |name| (name == TOKEN_ENV).then(|| token.clone()).flatten(),
+                |inputs| {
+                    env_values(
+                        inputs,
+                        |name| std::env::var(name).ok(),
+                        super::add_remove::read_env_file,
+                    )
+                },
                 |request| async move {
                     admin_call_url(
                         request.method,
