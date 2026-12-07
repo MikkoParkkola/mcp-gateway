@@ -218,6 +218,44 @@ fn wizard_first_run_dry_run_counts_a_folder_init_creates() {
     assert!(home.join(".cursor/mcp.json").exists());
 }
 
+/// The same, with the output path spelled through a symlink (as macOS's `/tmp` is): the preview still names Cursor,
+/// which the real run exports to.
+#[cfg(unix)]
+#[test]
+fn wizard_first_run_dry_run_counts_a_folder_named_through_a_link() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    std::os::unix::fs::symlink(home, home.join("zq-link")).expect("link");
+    let target = home.join("zq-link").join(".cursor").join("gateway.yaml");
+    let target = target.to_str().expect("utf-8").to_owned();
+    let args = [
+        "setup",
+        "wizard",
+        "--yes",
+        "--configure-client",
+        "--output",
+        &target,
+    ];
+    let mut dry = args.to_vec();
+    dry.push("--dry-run");
+    let preview = run(home, &dry, None);
+    let stdout = text(&preview.stdout);
+    assert!(
+        preview.status.success(),
+        "{stdout}\n{}",
+        text(&preview.stderr)
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.trim_start().starts_with("Cursor") && l.contains("Created")),
+        "{stdout}"
+    );
+    let real = run(home, &args, None);
+    assert!(real.status.success(), "{}", text(&real.stderr));
+    assert!(home.join(".cursor/mcp.json").exists());
+}
+
 /// `cap discover --write-config --dry-run`: a candidate with nothing bound for the store is a plain add, a candidate
 /// named like a configured backend says it replaces it, and the size caveat goes only with stored values.
 #[test]

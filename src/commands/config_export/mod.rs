@@ -30,10 +30,12 @@ use crate::cli::stdout::println;
 
 mod backup;
 mod entry_url;
+mod preview;
 mod watch;
 
 pub use backup::rollback_client_config;
 use backup::{create_backup, verify_gateway_entry};
+pub(crate) use preview::Preview;
 use entry_url::{GatewayEntry, gateway_url, print_notes, probe_addr, url_notes};
 
 #[cfg(tp1)]
@@ -127,35 +129,6 @@ mod tests_seam {
                 hook(path);
             }
         });
-    }
-}
-
-/// Whether an export writes, or only reports what it would write.
-#[derive(Clone, Copy)]
-pub(crate) enum Preview<'a> {
-    /// Write each client config.
-    Apply,
-    /// Write nothing. `created` are the paths the real run creates before it exports (the wizard's first run): a
-    /// client folder among them, or above one of them, counts as there.
-    DryRun { created: &'a [PathBuf] },
-}
-
-impl Preview<'_> {
-    fn from_dry_run(dry_run: bool) -> Self {
-        if dry_run {
-            Self::DryRun { created: &[] }
-        } else {
-            Self::Apply
-        }
-    }
-
-    /// Whether `dir` is there when the export runs: on disk, or made before it.
-    fn has_dir(self, dir: &Path) -> bool {
-        let created = match self {
-            Self::Apply => &[][..],
-            Self::DryRun { created } => created,
-        };
-        dir.exists() || created.iter().any(|c| c.starts_with(dir))
     }
 }
 
