@@ -182,3 +182,57 @@ fn the_store_delete_succeeds_once_the_entry_is_gone() {
         .delete("call-site")
         .expect("an entry already absent");
 }
+
+/// Whether a try of `lock` from another thread finds it held.
+fn held_elsewhere(lock: &std::path::Path) -> bool {
+    let lock = lock.to_path_buf();
+    std::thread::spawn(move || {
+        matches!(
+            crate::config_persistence::lock::lock_file_blocking(
+                &lock,
+                "the in-flight lock",
+                Instant::now()
+            ),
+            Err(crate::config_persistence::lock::NotLocked::Busy)
+        )
+    })
+    .join()
+    .expect("lock try")
+}
+
+/// The store's own `delete_holding` (the macro every Windows delete goes
+/// through) keeps the name's in-flight lock with a parked native call after
+/// the caller gave up at its bound, and frees it only once that call ends.
+/// The call is parked on a release signal, so no claim rests on a time window.
+#[test]
+fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
+    const ROW: &str = "windows delete_holding_keeps_the_lock_after_the_caller_times_out (guard)";
+    use crate::secret_store::{SecretStore, StoreError};
+    /// The caller's wait, which runs out while the call is parked.
+    // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
+    const WAIT: Duration = Duration::from_millis(50);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lock = dir.path().join("parked.lock");
+    let held = crate::config_persistence::lock::lock_file_blocking(
+        &lock,
+        "the in-flight lock",
+        Instant::now(),
+    )
+    .expect("take the lock");
+    let store = WindowsKeychain::with_timing(WAIT, Duration::ZERO);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    crate::config::keychain::park::set(gate);
+    let got = store.delete_holding(&fresh("parked"), held);
+    assert_eq!(got, Err(StoreError::TimedOut), "{ROW}");
+    // The call has not been released: the lock must still be its.
+    assert!(
+        held_elsewhere(&lock),
+        "{ROW}: the lock went with the caller"
+    );
+    drop(release);
+    let freed = Instant::now() + Duration::from_secs(30);
+    while held_elsewhere(&lock) {
+        assert!(Instant::now() < freed, "{ROW}: the lock outlived the call");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

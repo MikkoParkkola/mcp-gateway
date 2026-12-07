@@ -58,11 +58,12 @@ pub(crate) enum DeleteRefused {
     #[cfg(feature = "webui")]
     Pending,
     Busy,
-    /// A keychain delete on macOS or Windows: the native call can finish after its
-    /// bound and after the locks are released, so it is refused for now.
-    KeychainUnavailable,
+    /// The store's delete call did not answer in time: it may still land.
     TimedOut,
-    Failed(String),
+    /// Nothing was sent to the store: a lock, the index or a read refused first.
+    NotAttempted(String),
+    /// The store was asked to delete, and how that ended is not confirmed.
+    Unconfirmed(String),
 }
 /// What a delete did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,10 +145,7 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     let root = sources.config.as_os_str().as_encoded_bytes();
     absorb(&mut hasher, 1, root);
     absorb(&mut hasher, 2, config.expose_str().as_bytes());
-    texts.push(ascii_lower(config.expose_str().as_bytes()));
-    let parsed =
-        crate::yaml::from_str::<Value>(config.expose_str()).map_err(|_| CONFIG_PARSE.to_owned())?;
-    take_strings(parsed, &mut scalars);
+    config_texts(config.expose_str(), &mut texts, &mut scalars)?;
     for path in &sources.env_files {
         let bytes = read_regular(path, "an env file could not be read")?;
         absorb(&mut hasher, 3, path.as_os_str().as_encoded_bytes());
@@ -169,19 +167,55 @@ fn corpus(sources: &NamingSources) -> Result<Corpus, String> {
     for dir in &sources.capability_dirs {
         read_caps(dir, &mut hasher, &mut texts, &mut scalars)?;
     }
+    let files = scalar_texts(&scalars, &mut texts)?;
+    Ok(Corpus {
+        texts,
+        files,
+        digest: hex::encode(hasher.finalize()),
+        entries_dir: sources.entries_dir.clone(),
+    })
+}
+/// A config's own text, lower-cased, into `texts`, and its parsed scalars
+/// and keys into `scalars`. A config that does not parse is an error.
+fn config_texts(
+    text: &str,
+    texts: &mut Vec<WipedText>,
+    scalars: &mut Vec<WipedText>,
+) -> Result<(), String> {
+    texts.push(ascii_lower(text.as_bytes()));
+    let parsed = crate::yaml::from_str::<Value>(text).map_err(|_| CONFIG_PARSE.to_owned())?;
+    take_strings(parsed, scalars);
+    Ok(())
+}
+/// Each scalar, lower-cased, into `texts`; the identities its `file:` values
+/// resolve to are returned.
+fn scalar_texts(
+    scalars: &[WipedText],
+    texts: &mut Vec<WipedText>,
+) -> Result<BTreeSet<FileId>, String> {
     let mut files = BTreeSet::new();
-    for scalar in &scalars {
+    for scalar in scalars {
         let scalar = scalar.expose_str();
         texts.push(lowered(scalar));
         if let Some(rest) = scalar.strip_prefix("file:").filter(|rest| !rest.is_empty()) {
             record_file(Path::new(rest), &mut files)?;
         }
     }
+    Ok(files)
+}
+/// The corpus of one candidate config alone, by the same rule as [`corpus`]:
+/// what a config about to be written names.
+fn candidate_corpus(candidate: &[u8], entries_dir: &Path) -> Result<Corpus, String> {
+    let text = std::str::from_utf8(candidate).map_err(|_| CONFIG_PARSE.to_owned())?;
+    let mut texts = Vec::new();
+    let mut scalars = Vec::new();
+    config_texts(text, &mut texts, &mut scalars)?;
+    let files = scalar_texts(&scalars, &mut texts)?;
     Ok(Corpus {
         texts,
         files,
-        digest: hex::encode(hasher.finalize()),
-        entries_dir: sources.entries_dir.clone(),
+        digest: String::new(),
+        entries_dir: entries_dir.to_path_buf(),
     })
 }
 /// `path`'s bytes through the zeroing read, when it is a regular file.
@@ -306,8 +340,15 @@ fn owned_exactly<I: Iterator<Item = char> + Clone>(chars: I) -> WipedText {
     text.extend(chars);
     WipedText::from(text)
 }
+/// A refusal before the store's delete is called: nothing was attempted.
 fn refuse(sentence: &str) -> DeleteRefused {
-    DeleteRefused::Failed(sentence.to_owned())
+    DeleteRefused::NotAttempted(sentence.to_owned())
+}
+/// A store read that timed out before the delete was called: nothing was attempted.
+const NO_ANSWER: &str = "the secret store did not answer in time";
+/// The store's delete was called and what it did is not confirmed.
+fn unconfirmed(sentence: &str) -> DeleteRefused {
+    DeleteRefused::Unconfirmed(sentence.to_owned())
 }
 fn unrecorded(_: StoreError) -> DeleteRefused {
     refuse("the removal could not be recorded")
@@ -326,9 +367,6 @@ pub(crate) fn delete_unused(
     if cfg!(not(unix)) && store.kind() == StoreKind::Files {
         return Err(refuse(LINKS_UNVERIFIED));
     }
-    if store.kind() == StoreKind::Keychain && keychain_delete_guarded() {
-        return Err(DeleteRefused::KeychainUnavailable);
-    }
     let _held =
         lock_file_blocking(vault.lock_path(), "the secret vault", deadline).map_err(|error| {
             if matches!(error, NotLocked::Busy) {
@@ -343,7 +381,7 @@ pub(crate) fn delete_unused(
     let in_flight = take(index, name).map_err(|error| match error {
         NotTaken::Busy => DeleteRefused::Busy,
         NotTaken::Failed(why) => {
-            DeleteRefused::Failed(format!("the in-flight lock could not be taken: {why}"))
+            DeleteRefused::NotAttempted(format!("the in-flight lock could not be taken: {why}"))
         }
     })?;
     // An earlier delete's mark is settled under the lock just taken; one the
@@ -357,8 +395,8 @@ pub(crate) fn delete_unused(
     if marked {
         match resolve(index, store, name) {
             Probed::Kept { class } => {
-                let why = class.unwrap_or_default();
-                return Err(DeleteRefused::Failed(format!(
+                let why = class.map(|class| class.text).unwrap_or_default();
+                return Err(DeleteRefused::NotAttempted(format!(
                     "an earlier delete of this entry could not be settled: {why}"
                 )));
             }
@@ -411,11 +449,11 @@ fn delete_settled(
         return match store.exists(name) {
             Ok(false) => Ok(Deleted::AlreadyGone),
             Ok(true) => Err(DeleteRefused::NotListed),
-            Err(StoreError::TimedOut) => Err(DeleteRefused::TimedOut),
+            Err(StoreError::TimedOut) => Err(refuse(NO_ANSWER)),
             Err(_) => Err(refuse("the secret store could not be read")),
         };
     }
-    let previous = match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    let previous = match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } => digest,
     };
@@ -425,13 +463,13 @@ fn delete_settled(
             // The absence is made durable before the index records it.
             match store.settle_absent(name) {
                 Ok(()) => {}
-                Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+                Err(StoreError::TimedOut) => return Err(refuse(NO_ANSWER)),
                 Err(_) => return Err(refuse("the secret store could not be read")),
             }
             index.append_removed_in(name, kind).map_err(unrecorded)?;
             return Ok(Deleted::AlreadyGone);
         }
-        Err(StoreError::TimedOut) => return Err(DeleteRefused::TimedOut),
+        Err(StoreError::TimedOut) => return Err(refuse(NO_ANSWER)),
         Err(_) => return Err(refuse("the secret store could not be read")),
     }
     #[cfg(test)]
@@ -440,7 +478,7 @@ fn delete_settled(
             run();
         }
     });
-    match naming(sources, name).map_err(DeleteRefused::Failed)? {
+    match naming(sources, name).map_err(DeleteRefused::NotAttempted)? {
         Naming::Named => return Err(DeleteRefused::Named),
         Naming::NotNamed { digest } if digest != previous => return Err(DeleteRefused::Named),
         Naming::NotNamed { .. } => {}
@@ -465,20 +503,142 @@ fn delete_settled(
             if let Err(error) = index.append_ended(name, kind) {
                 tracing::warn!(entry = %name, %error, "a refused delete's end was not recorded; a later probe ends it");
             }
-            return Err(refuse("the secret store could not delete the entry"));
+            return Err(unconfirmed("the secret store could not delete the entry"));
         }
     }
     #[cfg(test)]
     if seam::STOP_AFTER_STORE_DELETE.with(std::cell::Cell::get) {
-        return Err(refuse("stopped at the seam"));
+        return Err(unconfirmed("stopped at the seam"));
     }
-    index.append_removed_in(name, kind).map_err(unrecorded)?;
+    index
+        .append_removed_in(name, kind)
+        .map_err(|_| unconfirmed("the removal could not be recorded"))?;
     Ok(Deleted::Removed)
 }
-/// What [`listing`] found: unused entries, and each store that could not be read.
+/// Why a config write is refused: a candidate that names an entry whose
+/// delete is still pending, with the probe's error word when one kept it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamesPending {
+    pub(crate) class: Option<&'static str>,
+}
+
+/// Refuses `candidate`, a config about to be written, when it names an entry
+/// whose delete is still pending, by the unused check's naming rule. The marks
+/// are read from `config_dir`'s index without a lock; only when one is named
+/// is the vault opened and locked, the index read again, and each named mark
+/// probed while `deadline` lasts. The vault lock is released on return.
+pub(crate) fn pending_named(
+    config_dir: &Path,
+    open_vault: impl FnOnce() -> Result<Vault, StoreError>,
+    stores: &[&dyn SecretStore],
+    candidate: &[u8],
+    deadline: Instant,
+) -> Result<(), NamesPending> {
+    const FAILED: NamesPending = NamesPending {
+        class: Some("failed"),
+    };
+    const LOCK: NamesPending = NamesPending {
+        class: Some("lock"),
+    };
+    let marks = super::index::Index::at(config_dir)
+        .pending()
+        .map_err(|_| FAILED)?;
+    if marks.is_empty() {
+        return Ok(());
+    }
+    // Unparseable, or a `file:` value that cannot be stat'ed: refused. File
+    // identities are read in the files store's own folder, as a delete reads them.
+    let files = super::FilesStore::new(config_dir);
+    let corpus = candidate_corpus(candidate, files.entries_dir()).map_err(|_| FAILED)?;
+    let named = |name: &str| -> Result<bool, NamesPending> {
+        match corpus.naming(name) {
+            Ok(Naming::Named) => Ok(true),
+            Ok(Naming::NotNamed { .. }) => Ok(false),
+            Err(_) => Err(FAILED),
+        }
+    };
+    let mut any = false;
+    for mark in &marks {
+        any |= named(&mark.name)?;
+    }
+    if !any {
+        return Ok(());
+    }
+    let vault = open_vault().map_err(|_| FAILED)?;
+    let _held =
+        lock_file_blocking(vault.lock_path(), "the secret vault", deadline).map_err(|_| LOCK)?;
+    // Read again under the lock. Only a named mark is probed, and only while
+    // the budget lasts: a named mark still pending, probed or not, refuses.
+    for mark in vault.index().pending().map_err(|_| FAILED)? {
+        if !named(&mark.name)? {
+            continue;
+        }
+        if writer_now() >= deadline {
+            return Err(NamesPending {
+                class: Some("timed_out"),
+            });
+        }
+        let Some(store) = stores.iter().find(|s| s.kind().as_str() == mark.store) else {
+            return Err(NamesPending { class: None });
+        };
+        if let Probed::Kept { class } =
+            super::inflight::probe_one(vault.index(), *store, &mark.name)
+        {
+            return Err(NamesPending {
+                class: class.map(|class| class.word),
+            });
+        }
+    }
+    // A probe that ran past the budget spent the write's time: refused, not written late.
+    if writer_now() >= deadline {
+        return Err(NamesPending {
+            class: Some("timed_out"),
+        });
+    }
+    Ok(())
+}
+/// The clock [`pending_named`] checks its budget against; a row can move it
+/// forward from inside a probe.
+fn writer_now() -> Instant {
+    #[cfg(test)]
+    {
+        Instant::now() + seam::WRITER_SKEW.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        Instant::now()
+    }
+}
+/// [`pending_named`] for the config at `config_path`, over the vault, the
+/// files store beside it and the OS keychain: the ones a delete from the admin
+/// route uses.
+pub(crate) fn pending_named_at(
+    config_path: &Path,
+    candidate: &[u8],
+    deadline: Instant,
+) -> Result<(), NamesPending> {
+    let dir = config_path.parent().unwrap_or(Path::new("."));
+    let files = super::FilesStore::new(dir);
+    let keychain = crate::config::keychain::os_secret_store();
+    let mut stores: Vec<&dyn SecretStore> = vec![&files];
+    if let Some(store) = &keychain {
+        let store: &dyn SecretStore = store.as_ref();
+        stores.push(store);
+    }
+    pending_named(
+        dir,
+        || Vault::for_config_dir(dir),
+        &stores,
+        candidate,
+        deadline,
+    )
+}
+/// What [`listing`] found: unused entries, entries whose delete is still
+/// pending, and each store that could not be read.
 #[derive(Debug, Default)]
 pub(crate) struct Listing {
     pub(crate) entries: Vec<UnusedEntry>,
+    pub(crate) pending: Vec<super::PendingEntry>,
     pub(crate) errors: Vec<(StoreKind, String)>,
 }
 /// Unused entries per store, each filtered by one read of every naming source. A
@@ -512,7 +672,10 @@ pub(crate) fn listing_within(
     };
     let deadline = Instant::now() + wait;
     for store in stores {
-        match super::unused_entries_until(vault, &[*store], &BTreeSet::new(), deadline) {
+        let (unused, pending) =
+            super::unused_and_pending_until(vault, &[*store], &BTreeSet::new(), deadline);
+        listed.pending.extend(pending);
+        match unused {
             Err(error) => listed.errors.push((store.kind(), error.reason())),
             Ok(entries) => {
                 for entry in entries {
@@ -527,16 +690,6 @@ pub(crate) fn listing_within(
     }
     listed
 }
-/// macOS and Windows refuse a keychain delete until a late-landing delete is handled.
-/// The route refuses first; this second copy keeps any other caller out, so lifting
-/// the guard means removing both.
-fn keychain_delete_guarded() -> bool {
-    #[cfg(test)]
-    if let Some(forced) = seam::GUARD_KEYCHAIN.with(std::cell::Cell::get) {
-        return forced;
-    }
-    cfg!(any(target_os = "macos", windows))
-}
 /// Per-thread seams inside [`delete_unused`], set by a row.
 #[cfg(test)]
 mod seam {
@@ -545,11 +698,12 @@ mod seam {
         pub(super) static BEFORE_RECHECK: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
         pub(super) static STOP_AFTER_STORE_DELETE: Cell<bool> = const { Cell::new(false) };
-        /// `Some` forces the keychain guard on or off for this thread; `None` follows the platform.
-        pub(super) static GUARD_KEYCHAIN: Cell<Option<bool>> = const { Cell::new(None) };
         /// Runs once the store's delete has answered, before its outcome line.
         pub(super) static BEFORE_OUTCOME: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
+        /// Added to the writer check's clock on this thread.
+        pub(super) static WRITER_SKEW: Cell<std::time::Duration> =
+            const { Cell::new(std::time::Duration::ZERO) };
     }
 }
 #[cfg(test)]
