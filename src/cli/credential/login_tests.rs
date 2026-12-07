@@ -298,7 +298,7 @@ fn an_intent_from_another_store_is_refused() {
 /// binary rerun on one ignored row, which logs in `ea` and stops at a step.
 mod two_processes {
     use std::path::{Path, PathBuf};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Stdio};
     use std::time::{Duration, Instant};
 
     use super::{NAME, Step, at_step, listed, login_files, settled};
@@ -341,9 +341,8 @@ mod two_processes {
     }
 
     fn spawn(case: &str, root: &Path, signals: &Path) -> Child {
-        let mut child = Command::new(std::env::current_exe().unwrap());
+        let mut child = crate::test_home::test_binary();
         child.args(["--exact", CHILD, "--ignored", "--nocapture"]);
-        child.envs(crate::test_home::child_env());
         child.env(CASE, case).env(ROOT, root).env(SIGNALS, signals);
         let mut child = child.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(60);
