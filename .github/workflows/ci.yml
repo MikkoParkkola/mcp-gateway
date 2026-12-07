@@ -249,6 +249,8 @@ jobs:
         run: |
           python3 scripts/ci/check_swap_jobs.py --self-test
           python3 scripts/ci/check_swap_jobs.py
+          # The helper's own rows: each part's lint carries its part, the rest none (the census reads only the call).
+          python3 scripts/ci/test_lib_parts_run.py Run Clippy
       # The shared lib test binary: a failed or hung build turns every consumer red, and no consumer builds its own.
       - name: The shared lib test binary fails closed
         run: |
@@ -629,7 +631,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      # The lib test target one part at a time (one rustc of it whole peaked at 14.04 GiB on a 16 GB runner), then
+      # every other target, then the production code with the part unset (scripts/ci/lib-parts.sh clippy).
+      - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
       # ignores a disallowed path it cannot resolve, so each clippy.toml clock
       # entry is proven to still bite by planting a read in a scratch copy.
@@ -793,7 +797,9 @@ jobs:
         with:
           # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
           save-if: false
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      # One part at a time, as the Linux job (scripts/ci/lib-parts.sh clippy). Git Bash: a lint touches no ACL.
+      - shell: bash
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       # MIK-8449: the registry-ban pass (MIK-8387) over the Windows build, so
       # `cfg(windows)` production code is linted like the Linux job's; only
       # the dedicated config carries the ban, and no other job compiles that

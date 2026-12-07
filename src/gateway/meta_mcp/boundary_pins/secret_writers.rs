@@ -41,14 +41,12 @@ const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.
 /// writes only through its own `apply`.
 /// Found by the scan and cross-checked by a text search of the tree (the
 /// review packet lists both).
-const WRITERS: [&str; 15] = [
+const WRITERS: [&str; 13] = [
     "plan_config",
     "write_config_and_reload",
     "write_config_and_reload_outcome",
     "mutate_config_and_reload_with",
     "edit_config_text",
-    "write_config",
-    "write_config_text",
     "write_config_with",
     "write_spliced",
     "write_yaml_at",
