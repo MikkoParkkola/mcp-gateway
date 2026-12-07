@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   releases. ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
 - **url 2.5.9** (RUSTSEC-2026-0592).
   ([#5653](https://github.com/MikkoParkkola/mcp-gateway/pull/5653))
+- **quinn-proto 0.11.19 and quinn-udp 0.5.16** (RUSTSEC-2026-0523, -0524,
+  -0538). ([#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116))
 - **The `-full` image's node-tar CVEs are excepted until 2027-01-02.** They
   come from the `tar` bundled with npm, and no npm release ships a fixed `tar`
   yet. The default image does not carry npm.
