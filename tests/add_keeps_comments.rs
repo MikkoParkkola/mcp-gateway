@@ -159,15 +159,23 @@ fn an_invalid_config_is_refused_and_left_unwritten() {
     );
 }
 
-/// The web UI and admin write through `backend_ops::write_config`.
+/// The web UI and admin change one backend at a time and refuse a write that
+/// cannot keep the file's comments (`CommentLoss::Refuse`). The UI's own writer
+/// (`edit_text`) is `pub(crate)`, so this drives the closest public route, the
+/// planner in the same mode; the UI routes' own rows live beside them in the crate.
 #[cfg(feature = "webui")]
-fn ui_write(path: &Path, change: impl FnOnce(&mut mcp_gateway::config::Config)) -> String {
-    use mcp_gateway::config_persistence::load_existing_or_default;
-    use mcp_gateway::gateway::test_helpers::write_config_fixture;
-    let mut config = load_existing_or_default(path).expect("config loads");
-    change(&mut config);
-    write_config_fixture(path, &config).expect("write config");
-    std::fs::read_to_string(path).expect("read")
+fn ui_write(
+    path: &Path,
+    change: impl FnOnce(&mut mcp_gateway::config::Config),
+) -> Result<String, String> {
+    use mcp_gateway::cli_support::SecretPlan;
+    use mcp_gateway::config_persistence::{CommentLoss, ConfigPlan, plan_config};
+    plan_config(path, CommentLoss::Refuse, |config| {
+        change(config);
+        Ok(SecretPlan::none())
+    })
+    .and_then(ConfigPlan::apply)?;
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
 fn echo_backend() -> mcp_gateway::config::BackendConfig {
@@ -178,14 +186,15 @@ const NOTED: &str = "# kept by hand\nbackends:\n  # why old exists\n  old:\n    
 
 #[cfg(feature = "webui")]
 #[test]
-fn a_single_backend_add_and_remove_through_the_ui_writer_keep_comments() {
+fn plan_config_in_refuse_mode_keeps_comments_on_a_single_backend_add_and_remove() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("gateway.yaml");
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, NOTED).expect("write");
 
     let added = ui_write(&path, |c| {
         c.backends.insert("new".into(), echo_backend());
-    });
+    })
+    .expect("added");
     assert!(
         added.contains("# kept by hand") && added.contains("# why old exists"),
         "{added}"
@@ -194,7 +203,8 @@ fn a_single_backend_add_and_remove_through_the_ui_writer_keep_comments() {
 
     let removed = ui_write(&path, |c| {
         c.backends.remove("new");
-    });
+    })
+    .expect("removed");
     assert!(
         removed.contains("# kept by hand") && removed.contains("# why old exists"),
         "{removed}"
@@ -204,16 +214,17 @@ fn a_single_backend_add_and_remove_through_the_ui_writer_keep_comments() {
 
 #[cfg(feature = "webui")]
 #[test]
-fn a_change_outside_backends_takes_the_full_rewrite() {
+fn plan_config_in_refuse_mode_refuses_a_change_outside_backends() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("gateway.yaml");
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, NOTED).expect("write");
-    let written = ui_write(&path, |c| c.server.port += 1);
-    assert!(
-        !written.contains("# kept by hand"),
-        "only a backends change is spliced:\n{written}"
+    let error = ui_write(&path, |c| c.server.port += 1).expect_err("refused");
+    assert!(error.starts_with("Not saved"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        NOTED,
+        "a refused write leaves the file as it was"
     );
-    mcp_gateway::config::Config::load_literal(Some(&path)).expect("the rewrite loads");
 }
 
 /// MIK-8017: several backends at once are spliced in turn and written once

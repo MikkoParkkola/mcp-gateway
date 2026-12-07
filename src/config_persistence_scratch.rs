@@ -31,7 +31,7 @@ pub(super) const SCRATCH_ATTEMPTS: u64 = 8;
 
 /// Replace `path` with `text` atomically: exclusive scratch, `sync_all`, rename.
 ///
-/// The neutral-named door onto the same mechanism as [`write_config_text`](super::write_config_text),
+/// The same mechanism the config writers use,
 /// for files that are neither config nor YAML. The identity-grants file needs
 /// it for a reason stronger than credential hygiene: `IdentityGrantFile`
 /// defaults BOTH `schema_version` and `grants`, and the schema check compares
