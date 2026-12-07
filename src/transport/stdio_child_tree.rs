@@ -428,7 +428,9 @@ impl ChildTree {
             sweep.snapshot_within(&mut super::sweep::PlatformTable::new(), limit);
         }
         if let Some(sweep) = self.sweep.as_ref() {
-            self.publish_members(sweep);
+            // Read after the snapshot: a leader still running now ran through it.
+            let view = end_link::View::of(self.leader_state());
+            self.publish_members(sweep, view);
         }
     }
 
@@ -453,6 +455,9 @@ impl ChildTree {
         if let Some(pid) = self.pid {
             signal_log::record(pid, signal_log::Sent::SweepRan);
         }
+        // Read before the sweep, which kills the root: whether it starts while
+        // the leader still anchors the tree.
+        let view = end_link::View::of(self.leader_state());
         // The last verified view goes to the stop's kill at its return.
         let report = super::tree_end::run_sweep_into(
             &mut sweep,
@@ -460,6 +465,8 @@ impl ChildTree {
             super::sweep::process_budget(),
             self.end.as_deref(),
         );
+        // The members again, with the unrecorded mark, in one hold.
+        self.publish_members(&sweep, view);
         // Test record only: the sweep's own SIGKILL of the root, so no ending
         // is silent (the group kill that follows is recorded by its sender).
         #[cfg(test)]

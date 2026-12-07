@@ -115,7 +115,7 @@ async fn r_return_trees_past_the_bound_are_published_only_and_named_unvisited() 
     let pid = leader(&t).await;
     signal_log::arm(pid);
     let deadline = Arc::new(StopDeadline::default());
-    // The budget ended half a reserve before this deadline: already past.
+    // The budget ended two minimum phases before this deadline: already past.
     deadline.begin_return(tokio::time::Instant::now());
     let mut tree = t.child.lock().tree.take().expect("a started tree");
     tree.publish_to(&deadline);

@@ -40,11 +40,11 @@ impl StopDeadline {
         self.move_earlier(std::time::Instant::now());
     }
 
-    /// The end of the snapshots at the return: half the final reserve past the return point. K keeps the
-    /// other half, so the snapshots never eat the time K has to kill.
+    /// The end of the snapshots at the return: one minimum phase, the first share of the final reserve, past the
+    /// return point. K and the final pass keep one share each after it, so the snapshots never eat their time.
     #[cfg(unix)]
     fn snapshot_until(deadline: tokio::time::Instant) -> tokio::time::Instant {
-        Self::return_at(deadline) + tree_end::FINAL_RESERVE / 2
+        Self::return_at(deadline) + super::MIN_PHASE
     }
 
     /// A published handover has run its first step.

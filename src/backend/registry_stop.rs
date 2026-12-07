@@ -94,7 +94,8 @@ impl BackendRegistry {
         // restart) are cut to `deadline` by the reaper; wait for their kills.
         self.stop_deadline.wait_handed(return_at).await;
         // The return begins: every wait is cut to now, and one snapshot
-        // budget is fixed, ending half a reserve after the return point. Each
+        // budget is fixed, ending one minimum phase after the return point (K
+        // and the final pass keep one each after it). Each
         // tree retired below (or handed over by a release racing it) publishes
         // its ending, then records its members while that budget lasts and does
         // nothing more; a tree reached after it is only published, flagged as

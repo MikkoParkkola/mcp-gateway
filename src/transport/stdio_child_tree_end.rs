@@ -25,6 +25,11 @@ impl ChildTree {
             return;
         };
         let (end, admission, snapshot_until) = deadline.publish(pid);
+        // A return snapshot is armed: until one taken while the leader anchors the tree stores its members, none
+        // is on record, so any pass that runs meanwhile names the leader `unvisited`.
+        if admission == Admission::Open && snapshot_until.is_some() {
+            Self::locked(&end).unrecorded = true;
+        }
         self.end = Some(end);
         self.published_by = Some(Arc::clone(deadline));
         match admission {
@@ -60,8 +65,8 @@ impl ChildTree {
     /// before K: a snapshot while the return's shared bound lasts, its members
     /// copied into the ending, and nothing else. No freeze and no kill: K
     /// kills the group and the recorded members, and the reaper's later steps
-    /// run the sweep. Past the bound the tree is published only, and one with
-    /// no member on record is marked so R names it.
+    /// run the sweep. Past the bound the tree is published only; its ending
+    /// stays marked unrecorded (set at publish), so R names it.
     pub(super) fn first_step_at_return(
         &mut self,
         until: std::time::Instant,
@@ -69,9 +74,6 @@ impl ChildTree {
     ) {
         if now < until {
             self.sweep_snapshot(until - now);
-        } else if let Some(end) = self.end.as_ref() {
-            let mut end = Self::locked(end);
-            end.unrecorded = end.members.is_empty();
         }
     }
 
@@ -112,8 +114,11 @@ impl ChildTree {
 
     /// Copy the sweep's members, by identity, into the ending: the newest
     /// verified view, which the stop's kill may reach through the identity gate.
+    /// The unrecorded mark is cleared in the same hold, and only for a view
+    /// taken while the leader anchored the tree: once it has exited, its
+    /// descendants are reparented and an empty view says nothing of them.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn publish_members(&self, sweep: &super::super::sweep::Sweep) {
+    pub(super) fn publish_members(&self, sweep: &super::super::sweep::Sweep, view: View) {
         let Some(end) = self.end.as_ref() else {
             return;
         };
@@ -123,7 +128,9 @@ impl ChildTree {
             .collect();
         let mut end = Self::locked(end);
         end.members = members;
-        end.unrecorded = false;
+        if view == View::Anchored {
+            end.unrecorded = false;
+        }
     }
 
     /// The first-escalation group kill, under the ending's lock: sent only
@@ -173,5 +180,26 @@ impl ChildTree {
             end.state = EndState::Reaped;
         }
         status
+    }
+}
+
+/// Whether a members view was taken while the leader anchored its tree (running, so its descendants were still
+/// attached to it): only such a view may clear the unrecorded mark.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum View {
+    Anchored,
+    Unanchored,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl View {
+    /// The view a leader in `state` anchors.
+    pub(super) fn of(state: super::Leader) -> Self {
+        if state == super::Leader::Running {
+            Self::Anchored
+        } else {
+            Self::Unanchored
+        }
     }
 }

@@ -22,7 +22,8 @@ impl Member {
 }
 
 /// The sweep's run, then every member it knows copied into `end`, those only its freeze loop found included:
-/// the last verified view, which K reaches through the identity gate.
+/// the last verified view, which K reaches through the identity gate. The unrecorded mark is the caller's: only
+/// it knows whether the leader anchored the tree.
 pub(in crate::transport::stdio) fn run_sweep_into(
     sweep: &mut Sweep,
     table: &mut dyn ProcessTable,
@@ -36,7 +37,6 @@ pub(in crate::transport::stdio) fn run_sweep_into(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         end.members = members;
-        end.unrecorded = false;
     }
     report
 }

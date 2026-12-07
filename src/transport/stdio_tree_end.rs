@@ -312,11 +312,15 @@ pub(super) fn cut_kill(
     (kill, kill < term_sent_at + super::reaper::MIN_PHASE)
 }
 
-/// What the stop keeps back before its deadline for K, the wait for handovers in flight and the final pass:
-/// two minimum phases, taken from the backend stage's own budget, never added to it. A process killed by SIGKILL
-/// outside an uninterruptible wait exits within milliseconds, so this is room for the reaper to collect what K
-/// killed.
-pub(crate) const FINAL_RESERVE: std::time::Duration = super::reaper::MIN_PHASE.saturating_mul(2);
+/// What the stop keeps back before its deadline for its return: three minimum phases, taken from the backend
+/// stage's own budget, never added to it. One share each, in order: the snapshots of the handovers the stop's
+/// retire makes (from the return point), K and the wait for handovers in flight (to [`k_cutoff`]), and the final
+/// pass (to the deadline). A process killed by SIGKILL outside an uninterruptible wait exits within milliseconds,
+/// so a minimum phase is room for the reaper to collect what a pass killed.
+pub(crate) const FINAL_RESERVE: std::time::Duration = super::reaper::MIN_PHASE.saturating_mul(3);
+
+// The three shares are one minimum phase each: snapshots that use their whole share still leave K one.
+const _: () = assert!(FINAL_RESERVE.as_nanos() == 3 * super::reaper::MIN_PHASE.as_nanos());
 
 /// One published handover: its leader pid beside its lock, and whether its first step is still to run.
 #[derive(Debug)]
@@ -368,7 +372,8 @@ impl Published {
 
     /// A handover's first action: publish its tree's ending, before any snapshot, and learn how far the stop's
     /// return has got. Amortized O(1) under the mutex: the list is pruned only once it has doubled since the last
-    /// prune, so a long-lived gateway's handovers never grow it without bound.
+    /// prune, so reaped handovers never grow it without bound; an entry not yet reaped (a Released one included)
+    /// stays for the return to kill and to name.
     pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, Admission) {
         if self.entries.len() >= self.prune_at {
             self.prune();
@@ -675,7 +680,8 @@ impl Report {
 
     /// Bring the leader lists to what the endings show now: a reaped tree is named nowhere but `hurried` (and
     /// `unvisited` when its members were never recorded); a tree
-    /// any sender signalled and not yet reaped is `signalled`; one whose lock is held is `busy`; a hurried mark
+    /// any sender signalled and not yet reaped is `signalled`; a Released one is `refused_gone` only; one whose lock
+    /// is held is `busy`; a hurried mark
     /// is kept. Member lists stay as the passes left them: a reaped leader says nothing of its members.
     fn settle(&mut self, ends: &[(Pid, Arc<Mutex<TreeEnd>>)]) {
         let named = |list: &[Pid], pid: Pid| list.contains(&pid);
@@ -724,7 +730,17 @@ impl Report {
                         self.unvisited.retain(|other| *other != pid);
                     }
                 }
-                EndState::Pending | EndState::Released => {}
+                EndState::Released => {
+                    // Its latest outcome: never signalled, its pid no longer ours. Earlier leader outcomes of
+                    // the same ending are superseded, so R names one.
+                    if !named(&self.refused_gone, pid) {
+                        self.refused_gone.push(pid);
+                    }
+                    for list in [&mut self.unproven, &mut self.failed, &mut self.busy] {
+                        list.retain(|other| *other != pid);
+                    }
+                }
+                EndState::Pending => {}
             }
         }
     }
