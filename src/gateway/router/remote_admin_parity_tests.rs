@@ -228,9 +228,13 @@ fn json_of(bytes: &[u8], side: &str) -> Value {
     serde_json::from_slice(bytes).unwrap_or_else(|e| panic!("{side}: a malformed body ({e})"))
 }
 
-/// The exit a gateway answer of `status` gives (the shared exit table).
-fn exit_for(status: u16) -> CliExit {
+/// The CLI's documented exit for a gateway answer: the shared exit table by
+/// status, and 6 for a revive the gateway answered without rebuilding.
+fn exit_for(status: u16, body: &Value) -> CliExit {
+    let not_revived = body.get("transport_rebuilt").is_some()
+        && (body["transport_rebuilt"] == false || body["status"] == "not_revived");
     match status {
+        200..=299 if not_revived => CliExit::Gateway,
         200..=299 => CliExit::Ok,
         401 | 403 => CliExit::AuthRefused,
         404 => CliExit::NotFound,
@@ -304,18 +308,22 @@ fn agree(
     );
     assert_eq!(
         ran.exit,
-        exit_for(*status),
+        exit_for(*status, &answered),
         "{argv:?}: the exit for {status}: {}",
         ran.stderr
     );
-    if ran.exit == CliExit::Ok {
-        // The body printed as the gateway sent it; none for an empty answer.
+    if (200..300).contains(status) {
+        // The body printed as the gateway sent it (a revive's exit 6 keeps
+        // it too); none for an empty answer.
         assert_eq!(
             json_of(&ran.stdout, &cli_side),
             answered,
             "{argv:?}: stdout is the gateway's body"
         );
-    } else if let Some(reason) = answered["error"].as_str() {
+    } else {
+        let reason = answered["error"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{argv:?}: a refusal names its error: {answered}"));
         assert!(
             ran.stderr.contains(reason),
             "{argv:?}: the gateway's reason {reason:?} in {}",

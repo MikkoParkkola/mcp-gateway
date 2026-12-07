@@ -24,11 +24,13 @@ const SHELL: &[&str] = &[
 /// leave, and a local run (exit 0 with a write, or 1) cannot pass.
 #[tokio::test]
 async fn a_remote_add_or_remove_writes_nothing_locally() {
-    if !crate::test_home::rerun_isolated(
+    if crate::test_home::isolate(
         "cli::entry::remote_tests::a_remote_add_or_remove_writes_nothing_locally",
         SHELL,
         &[],
-    ) {
+    )
+    .is_some()
+    {
         return;
     }
     let dir = tempfile::tempdir().expect("tempdir");

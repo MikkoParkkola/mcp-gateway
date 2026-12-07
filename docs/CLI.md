@@ -78,7 +78,8 @@ names a gateway: then they send the web UI's request to it instead. With a gatew
 splits it back with its own host's rules; for anything that needs quoting, pass the whole command with
 `--command`, quoted for the gateway's shell. `list` (without `--available`) and
 `get` read the local file only and refuse a gateway destination. Sent to a gateway, `add` prints the gateway's JSON
-answer; `remove` prints nothing when the gateway answers 204, and the gateway's JSON `note` when it answers 200
+answer; `remove` prints the gateway's JSON answer as sent: nothing for a 204 without a body, and the
+gateway's JSON `note` when it answers 200
 (the file kept comment lines it could not place); `list --available` prints the gateway's library as JSON.
 
 ## Request bodies

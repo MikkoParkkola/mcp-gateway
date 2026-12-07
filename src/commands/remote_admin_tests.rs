@@ -490,11 +490,13 @@ const SHELL: &[&str] = &[
 /// is the runner's state too.
 #[test]
 fn without_a_destination_add_remove_and_list_stay_local() {
-    if !crate::test_home::rerun_isolated(
+    if crate::test_home::isolate(
         "commands::remote_admin_tests::without_a_destination_add_remove_and_list_stay_local",
         SHELL,
         &[],
-    ) {
+    )
+    .is_some()
+    {
         return;
     }
     for argv in [
@@ -523,11 +525,13 @@ fn without_a_destination_add_remove_and_list_stay_local() {
 /// refuses it, and `--local` keeps both on the local file.
 #[test]
 fn an_exported_destination_is_remote_unless_local() {
-    if !crate::test_home::rerun_isolated(
+    if crate::test_home::isolate(
         "commands::remote_admin_tests::an_exported_destination_is_remote_unless_local",
         SHELL,
         &[("MCP_GATEWAY_URL", GW)],
-    ) {
+    )
+    .is_some()
+    {
         return;
     }
     let route = |argv: &[&str]| {

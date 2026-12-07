@@ -33,40 +33,50 @@ pub(crate) fn test_binary() -> Command {
     command
 }
 
-/// Rerun the row `name` (its full test path) alone in a child test process
-/// without the variables in `remove` and with `set` added, and assert it
-/// passed there. `true` inside that child, where the row runs its body;
-/// `false` in the parent, which has checked the child and returns. For a row
-/// whose input is the process environment, which a parallel test must not set.
-pub(crate) fn rerun_isolated(name: &str, remove: &[&str], set: &[(&str, &str)]) -> bool {
-    const MARK: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
-    // Only the child this call started runs the body: the marker names this
-    // row, so a marker inherited from anywhere else starts a child instead.
-    if std::env::var_os(MARK).is_some_and(|mark| mark == name) {
+/// The marker [`isolate`] sets in its child: the row's own path.
+pub(crate) const ISOLATED: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
+
+/// Run the test `name` (its full path) alone in a child test process
+/// without the variables in `remove` and with `set` added. In the parent:
+/// asserts the child passed exactly one test and returns its stdout. In that
+/// child: checks `remove` is gone and returns `None`, and the row runs its
+/// body. Only the child this call started runs the body: the marker names the
+/// row, so a marker inherited from elsewhere starts a child instead.
+///
+/// `--exact` plus the `1 passed` assertion is load-bearing: a child that
+/// matched no test exits 0, and the parent would pass a row that never ran.
+pub(crate) fn isolate(name: &str, remove: &[&str], set: &[(&str, &str)]) -> Option<String> {
+    if std::env::var_os(ISOLATED).is_some_and(|mark| mark == name) {
         for var in remove {
             assert!(
                 std::env::var_os(var).is_none(),
                 "{name}: {var} reached the isolated child"
             );
         }
-        return true;
+        return None;
     }
     let mut child = test_binary();
     child
-        .args([name, "--exact", "--test-threads=1"])
-        .env(MARK, name);
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(ISOLATED, name);
     for var in remove {
         child.env_remove(var);
     }
     child.envs(set.iter().copied());
-    let out = child.output().expect("the test binary runs");
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let output = child
+        .output()
+        .expect("re-executing the test binary must succeed");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "{name} in a child process:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
+        output.status.success(),
+        "isolated child failed for {name}\n--- child stdout ---\n{stdout}\n--- child stderr ---\n{stderr}"
     );
-    false
+    assert!(
+        stdout.contains("1 passed"),
+        "isolated child for {name} did not run exactly one test\n--- child stdout ---\n{stdout}"
+    );
+    Some(stdout)
 }
 
 /// The call the scan looks for, built so this file's own text never matches it.
