@@ -569,7 +569,6 @@ fn privacy_text_states_the_facts() {
         "security.posture: hardened",
         "`install_date`",
         "at most six fields",
-        "Every release",
         "official release build",
         "`cargo install mcp-gateway`",
         "a build from any packaged .crate counts",
@@ -577,6 +576,14 @@ fn privacy_text_states_the_facts() {
         "`MCP_GATEWAY_OFFICIAL_RELEASE=1`",
     ] {
         assert!(text.contains(fact), "PRIVACY.md does not state {fact:?}");
+    }
+    // Whole sentences, read with line breaks and runs of spaces as one space,
+    // so a sentence that wraps still matches and a changed word does not.
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for sentence in [
+        "Every release build sends; builds with debug assertions, such as `cargo run` or any debug-profile build, send nothing.",
+    ] {
+        assert!(flat.contains(sentence), "PRIVACY.md does not say {sentence:?}");
     }
     for gone in [
         "The JSON has five fields",
@@ -622,22 +629,40 @@ fn yaml_block<'a>(text: &'a str, indent: usize, key: &str) -> Vec<&'a str> {
     out
 }
 
-/// W1. release.yml's `build` job sets the official marker for every step,
-/// on a tag push only (never on a dispatch).
+/// W1. release.yml decides once whether a run publishes (`resolve`), and both
+/// the `build` job's official marker and every publishing job's `if:` read
+/// that one value, so a binary is marked official exactly when it is published.
 #[test]
-fn the_release_build_job_sets_the_official_marker() {
+fn the_release_marker_follows_the_publish_decision() {
     let Some(text) = repo_file(PinnedFile::ReleaseWorkflow) else {
         return;
     };
+    let decision = "needs.resolve.outputs.publish";
+    let resolve = yaml_block(&text, 2, "resolve:").join("\n");
+    assert!(
+        resolve.contains("publish: ${{ steps.decide.outputs.publish }}"),
+        "resolve does not output the publish decision"
+    );
     let job = yaml_block(&text, 2, "build:");
     assert!(!job.is_empty(), "release.yml has no build job");
     let job_text = job.join("\n");
     let env = yaml_block(&job_text, 4, "env:");
-    let want = format!("{OFFICIAL_VAR}: {TAG_ONLY}");
+    let want = format!("{OFFICIAL_VAR}: ${{{{ {decision} }}}}");
     assert!(
         env.iter().any(|l| l.trim() == want),
         "the build job's own env lacks {want}: {env:?}"
     );
+    for name in ["release", "publish", "npm-publish", "homebrew-update"] {
+        let job = yaml_block(&text, 2, &format!("{name}:"));
+        assert!(!job.is_empty(), "release.yml has no {name} job");
+        assert!(
+            job.iter().any(|l| {
+                let l = l.trim();
+                l.starts_with("if: ") && l.contains(&format!("{decision} == '1'"))
+            }),
+            "{name} does not gate on the publish decision"
+        );
+    }
 }
 
 /// W2. ci.yml's docker-build passes the marker only on a tag push, to both
@@ -748,10 +773,11 @@ fn the_crate_ships_and_calls_the_official_module() {
     );
 }
 
-/// W6. `Build::current` reads only the compile flags, through `classify`;
-/// the official cfg is read by `Origin::current`, whose answer `send` reports.
+/// W6. `Build::current` passes exactly the two compile flags to `classify`,
+/// and nothing in `impl Build` reads the official cfg; `Origin::current`
+/// reads it, and `send` reports that origin's version.
 #[test]
-fn build_current_reads_the_official_cfg() {
+fn build_reads_only_compile_flags_and_send_reports_the_origin() {
     // From `head` to the first `end` after it.
     fn body_of<'a>(code: &'a str, head: &str, end: &str) -> &'a str {
         let at = code.find(head).expect(head);
@@ -760,8 +786,14 @@ fn build_current_reads_the_official_cfg() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src/heartbeat.rs")).expect("heartbeat.rs");
     let code = crate::test_source_text::production_text(&text);
-    let build = body_of(&code, "impl Build {", "\n    }\n");
-    assert!(build.contains("Self::classify("), "{build}");
+    // The whole impl, `current` and `classify` both: it ends at the first
+    // closing brace in column 0.
+    let build = body_of(&code, "impl Build {", "\n}\n");
+    assert!(build.contains("fn classify("), "{build}");
+    assert!(
+        build.contains("Self::classify(cfg!(debug_assertions), cfg!(test))"),
+        "{build}"
+    );
     assert!(!build.contains("mcp_gateway_official"), "{build}");
     let origin = body_of(&code, "impl Origin {", "\n    }\n");
     assert!(origin.contains("cfg!(mcp_gateway_official)"), "{origin}");

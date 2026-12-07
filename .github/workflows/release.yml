@@ -31,8 +31,14 @@ jobs:
   resolve:
     name: Refuse a dispatch away from the tag
     runs-on: ubuntu-latest
+    # The one publish decision: `1` when this run publishes. The build job's
+    # official-release marker and every publishing job's `if:` read this same
+    # value, so a binary is marked official exactly when it is published.
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
     steps:
-      - env:
+      - id: decide
+        env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -41,6 +47,9 @@ jobs:
             exit 1
           fi
           echo "release commit: $GITHUB_SHA"
+          # Past the refusal every run is at a release tag: a v* tag push or a
+          # dispatch at the tag it names. Both publish.
+          echo "publish=1" >> "$GITHUB_OUTPUT"
 
   # Release backstop for the dependency-vulnerability gate. ci.yml runs
   # `cargo audit` on every PR/push (RustSec advisories); this re-scans the
@@ -254,7 +263,7 @@ jobs:
         run: scripts/ci/memory-tripwire.sh 2048 "$RUNNER_TEMP/memory-trend.txt"
 
   build:
-    needs: verify
+    needs: [resolve, verify]
     strategy:
       fail-fast: false
       matrix:
@@ -286,11 +295,12 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
-    # Marks these binaries as official release builds on a tag push only, so
-    # their daily heartbeat reports the version as published; any other build
-    # reports it with +source (scripts/dev/official-build.rs).
+    # Marks these binaries as official release builds exactly when this run
+    # publishes them (resolve's decision), so their daily heartbeat reports the
+    # version as published; any other build reports it with +source
+    # (scripts/dev/official-build.rs).
     env:
-      MCP_GATEWAY_OFFICIAL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
+      MCP_GATEWAY_OFFICIAL_RELEASE: ${{ needs.resolve.outputs.publish }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -352,7 +362,8 @@ jobs:
           retention-days: 90
 
   release:
-    needs: [build, verify, packaged-suite]
+    needs: [resolve, build, verify, packaged-suite]
+    if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
     # One release job per tag at a time, and never cancelled mid-publish: two
     # runs racing on one draft could each verify a set the other replaced.
@@ -524,7 +535,8 @@ jobs:
           scripts/release/verify-release-assets.sh published-final "$VERSION" --doc mcp-gateway.1 $BINARIES
 
   publish:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
+    if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
 
     steps:
@@ -546,7 +558,8 @@ jobs:
           CARGO_REGISTRIES_CRATES_IO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   npm-publish:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
+    if: needs.resolve.outputs.publish == '1'
     # Must stay GitHub-hosted. npm rejects a provenance bundle signed on a
     # self-hosted runner ("Unsupported GitHub Actions runner environment:
     # self-hosted"), so a third-party runner costs the build attestation.
@@ -607,12 +620,12 @@ jobs:
         run: npm publish --access public --provenance --tag "${DIST_TAG}" --registry https://registry.npmjs.org
 
   homebrew-update:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
     # Skipped on a prerelease. The tap carries one stable formula, so bumping it
     # to an rc pushes the candidate to every `brew upgrade` — the ungraded
     # exposure this channel exists to prevent. Nothing depends on this job, so a
     # skip does not read as a failure.
-    if: needs.verify.outputs.is_prerelease != 'true'
+    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'
     runs-on: ubuntu-latest
 
     steps:

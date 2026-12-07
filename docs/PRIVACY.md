@@ -87,16 +87,17 @@ mcp-gateway version; the operating system and processor architecture, such as
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
 you set it); and `install_date`, the first UTC day a check that was not
-skipped recorded for that install id (an install older than this version gets
-the day of its first such check after upgrading), kept beside it in
-`heartbeat/install-date`. A missing date is filled in; the field is left out only
+skipped recorded for that install id, kept beside it in
+`heartbeat/install-date`. A valid date already recorded for the same install id
+is kept, across upgrades too; a missing one is filled in by the next check that
+is not skipped. The field is left out only
 when the date file cannot be read safely, cannot be created, or fails the format
 check.
 
 An official release build reports the version as published (`4.0.0`): the
 binaries on the GitHub release page, plus the Homebrew and npm packages that
-install them; the release container image; and a build of a packaged crate,
-which is what `cargo install mcp-gateway` does;
+install them; the release container image; and a build of a packaged crate
+whose directory holds no `.git`, which is what `cargo install mcp-gateway` does;
 a build from any packaged .crate counts, not only the published one. A release
 build you compile yourself from a
 git checkout, `cargo build --release` included, reports it with `+source` added
@@ -132,7 +133,8 @@ at start and then hourly for the day's slot. Command-line tools such as
 ignored. It never sends from a development build, `security.posture: hardened`,
 a run where a CI variable such as `CI` or `GITHUB_ACTIONS` reaches the gateway
 set to anything other than empty, `0` or `false`, or an environment where
-`HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set to a non-empty value. Only
+`HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`, in upper or lower case, is set to a
+non-empty value. Only
 those proxy variables are read: a proxy set only in your system settings is not
 detected. Set `DO_NOT_TRACK=1` to turn it off; `NO_TELEMETRY=1` is honoured
 too.
