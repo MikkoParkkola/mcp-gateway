@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
 use super::create_router;
@@ -24,7 +25,42 @@ use crate::security::TransparencyLogger;
 const BEARER: &str = "remote-admin-parity-key-4f1c";
 /// A key that is not an admin.
 const VIEWER: &str = "remote-admin-parity-viewer-9b2e";
-const START: &str = "# keep me\nsecrets:\n  store: files\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n";
+/// The starting `gateway.yaml`, with backend `a` at `url`.
+fn start(url: &str) -> String {
+    format!(
+        "# keep me\nsecrets:\n  store: files\nbackends:\n  a:\n    http_url: \"{url}\" # first\n"
+    )
+}
+
+/// A loopback MCP server that answers initialize and tools/list, so a
+/// revive of `a` can rebuild its transport.
+async fn upstream() -> String {
+    let app = axum::Router::new().route(
+        "/mcp",
+        axum::routing::post(|body: axum::Json<Value>| async move {
+            let id = body["id"].clone();
+            if id.is_null() {
+                return axum::http::StatusCode::ACCEPTED.into_response();
+            }
+            let result = match body["method"].as_str() {
+                Some("initialize") => json!({"protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "parity-upstream", "version": "0"}}),
+                _ => json!({"tools": []}),
+            };
+            axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+        }),
+    );
+    // port-check: the listener serves on in the spawned task
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a loopback port");
+    let address = listener.local_addr().expect("its address");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{address}/mcp")
+}
 
 /// One find in another client's config, the same on both gateways.
 struct Finds;
@@ -58,7 +94,7 @@ impl ScanSource for Finds {
     }
 }
 
-/// A served gateway over `START`, with an admin key, an audit log, a reload
+/// A served gateway over `start(url)`, with an admin key, an audit log, a reload
 /// context and a discovery cache that scans nothing on this host.
 struct Gw {
     base: String,
@@ -69,10 +105,10 @@ struct Gw {
 }
 
 impl Gw {
-    async fn new() -> Self {
+    async fn new(url: &str) -> Self {
         let dir = crate::test_dir_keep::kept_tempdir();
         let path = dir.path().join("gateway.yaml");
-        crate::gateway::test_helpers::write_owner_only(&path, START).expect("write config");
+        crate::gateway::test_helpers::write_owner_only(&path, &start(url)).expect("write config");
         let key = |bearer: &str, name: &str, admin: bool| ApiKeyConfig {
             key: None,
             key_sha256: Some(crate::config::api_key_digest_spec(bearer.as_bytes())),
@@ -484,7 +520,8 @@ fn first_steps() -> [Step; 7] {
 #[tokio::test]
 async fn each_command_matches_the_ui_on_a_served_gateway() {
     use reqwest::Method;
-    let (ui_gw, cli_gw) = (Gw::new().await, Gw::new().await);
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
     let pair = (&ui_gw, &cli_gw);
     for (want, method, path, body, argv) in first_steps() {
         let revive = path.ends_with("/revive");
