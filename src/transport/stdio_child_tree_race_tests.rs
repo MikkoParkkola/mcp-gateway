@@ -70,7 +70,10 @@ async fn r_lock_first_step_the_return_counts_a_tree_being_reaped_busy_and_sends_
         "premise: the reap parked holding the ending's lock"
     );
     let stop = tokio::time::Instant::now() + Duration::from_secs(1);
-    deadline.end_at_return(stop).await;
+    // A watchdog only: the return never waits past `stop`, so only a hang reaches it.
+    tokio::time::timeout(HANG_BOUND, deadline.end_at_return(stop))
+        .await
+        .expect("the return ends by its deadline");
     let raw = pid.as_raw_nonzero().get();
     assert_eq!(listed(&deadline, 0, "busy"), [raw], "K names the tree busy");
     // The final pass owns one minimum phase before the deadline: a host stall
