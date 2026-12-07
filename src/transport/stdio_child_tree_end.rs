@@ -72,18 +72,22 @@ impl ChildTree {
         end.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The tree is being dropped: an ending still Pending (its last kill did not land) becomes Released under its
+    /// lock, before the child handle goes, since the pid may name another process once it is reaped elsewhere.
+    pub(super) fn release_end(&self) {
+        if let Some(end) = self.end.as_ref() {
+            let mut end = Self::locked(end);
+            if end.state == EndState::Pending {
+                end.state = EndState::Released;
+            }
+        }
+    }
+
     /// Record that this tree's kill came under a minimum phase after its
     /// SIGTERM.
     pub(super) fn mark_hurried(&self) {
         if let Some(end) = self.end.as_ref() {
             Self::locked(end).hurried = true;
-        }
-    }
-
-    /// Record when this tree's SIGTERM really went out.
-    pub(super) fn note_term_sent(&self, at: std::time::Instant) {
-        if let Some(end) = self.end.as_ref() {
-            Self::locked(end).term_sent_at = Some(at);
         }
     }
 
@@ -122,7 +126,9 @@ impl ChildTree {
                     end.state = EndState::Signalled;
                 }
             }
-            EndState::Signalled | EndState::Reaped => self.signals_closed = true,
+            EndState::Signalled | EndState::Reaped | EndState::Released => {
+                self.signals_closed = true;
+            }
         }
     }
 

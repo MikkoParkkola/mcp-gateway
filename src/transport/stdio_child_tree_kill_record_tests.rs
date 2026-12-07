@@ -10,6 +10,38 @@ use crate::transport::signal_log::{self, Esrch, Sent};
 /// A leader that keeps running until its stdin closes (the transport's drop).
 const RUNS: &str = "while IFS= read -r l; do :; done";
 
+/// C2, the drop: a tree dropped while its ending is still Pending (its last kill fails here, EPERM injected once)
+/// leaves the ending Released before the child handle goes, so the stop's return never probes or signals that
+/// pid again. The sweep is taken out so only the drop's own kill runs. Sabotage: the drop leaves the ending
+/// Pending -> red.
+#[tokio::test]
+async fn r_released_a_tree_dropped_before_its_kill_landed_releases_its_ending() {
+    use super::super::super::reaper::StopDeadline;
+    use super::super::super::tree_end::EndState;
+    let (_w, t) = started(RUNS, None).await;
+    let pid = leader(&t).await;
+    signal_log::arm(pid);
+    signal_log::inject(pid, Esrch::Perm);
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    tree.publish_to(&std::sync::Arc::new(StopDeadline::default()));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        tree.sweep = None;
+        tree.sweep_root = None;
+    }
+    let end = std::sync::Arc::clone(tree.end.as_ref().expect("premise: published"));
+    drop(tree);
+    let state = end.lock().expect("lock").state;
+    let sent = signal_log::take(pid);
+    // The failed kill left the leader running: end it by hand.
+    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    assert!(
+        sent.iter().any(|s| matches!(s, Sent::KillFailed { .. })),
+        "premise: the drop's kill failed: {sent:?}"
+    );
+    assert_eq!(state, EndState::Released, "a dropped Pending ending was left Pending");
+}
+
 /// R-reaper-hurried: the reaper's own SIGTERM is read as landing a whole kill reserve after its step, so the
 /// stop's slack cuts the kill under a minimum phase after it: the tree's ending is marked hurried, which R names.
 /// A hand clock places the send; the step is driven by hand. Sabotage: the step drops the hurried mark -> red.

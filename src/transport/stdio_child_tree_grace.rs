@@ -179,23 +179,34 @@ impl ChildTree {
                 signal_log::record(pid, signal_log::Sent::SkipLate { late });
             }
         }
-        if planned && due && fits && grace.term_sent_at.is_none() && self.send_group_term() {
-            // Read after the send, not at the step's start: the kill waits
-            // its minimum phase from the SIGTERM that really went out.
-            let sent = clock();
-            grace.term_sent_at = Some(sent);
-            self.note_term_sent(sent);
-            if now >= grace.kill_at {
-                tracing::warn!(
-                    pid = self.wrapper.id(),
-                    late_ms = now.saturating_duration_since(grace.kill_at).as_millis(),
-                    "stdio backend's SIGTERM came due while the reaper ran late; sent it before the kill"
-                );
-            } else {
-                tracing::warn!(
-                    pid = self.wrapper.id(),
-                    "stdio backend did not exit after its stdin closed; sent SIGTERM"
-                );
+        if planned && due && fits && grace.term_sent_at.is_none() {
+            // The send and its note under the ending's lock: the stop's return
+            // never reads this tree between the SIGTERM and the record of it.
+            let end = self.end.clone();
+            let mut held = end
+                .as_deref()
+                .map(|end| end.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            if self.send_group_term() {
+                // Read after the send, not at the step's start: the kill waits
+                // its minimum phase from the SIGTERM that really went out.
+                let sent = clock();
+                grace.term_sent_at = Some(sent);
+                if let Some(end) = held.as_mut() {
+                    end.term_sent_at = Some(sent);
+                }
+                drop(held);
+                if now >= grace.kill_at {
+                    tracing::warn!(
+                        pid = self.wrapper.id(),
+                        late_ms = now.saturating_duration_since(grace.kill_at).as_millis(),
+                        "stdio backend's SIGTERM came due while the reaper ran late; sent it before the kill"
+                    );
+                } else {
+                    tracing::warn!(
+                        pid = self.wrapper.id(),
+                        "stdio backend did not exit after its stdin closed; sent SIGTERM"
+                    );
+                }
             }
         }
         // The kill waits its minimum phase after the real SIGTERM, unless the

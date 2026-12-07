@@ -398,17 +398,16 @@ async fn r_admission_closed_a_handover_after_the_final_copy_kills_before_its_sna
     );
 }
 
-/// R-K-hurried, the real half: a tree that ignores SIGTERM had it `gap` before
-/// the return (the step's clock is fixed there); the return's kill comes under
-/// a minimum phase after it at a 40 ms gap, so the tree is hurried in R, and not
-/// at 150 ms (both sides). Sabotage: the return ignores the SIGTERM time -> red.
+/// R-K-hurried, the real half: a tree that ignores SIGTERM has its SIGTERM on
+/// record at an instant the step's fixed clock gives; the return's kill reads
+/// the live clock. A SIGTERM recorded ahead of now is always under a minimum
+/// phase before the kill, so the tree is hurried in R; one 150 ms before now is
+/// never, however the host stalls (both sides, neither a race against the
+/// clock). Sabotage: the return ignores the SIGTERM time -> red.
 #[tokio::test]
 async fn r_k_hurried_the_return_marks_a_tree_it_kills_too_soon_after_its_sigterm() {
-    // limit-under-test (injected-clock): staged SIGTERM ages under and over MIN_PHASE, no wait
-    for (gap, hurried) in [
-        (Duration::from_millis(40), true),
-        (Duration::from_millis(150), false),
-    ] {
+    // limit-under-test (injected-clock): staged SIGTERM instants, ahead and behind, no wait
+    for (ahead, hurried) in [(true, true), (false, false)] {
         let (_w, t) = started(&format!("trap '' TERM\n{STAYS}"), None).await;
         let deadline = joined(&t);
         let pid = leader(&t).await;
@@ -422,9 +421,13 @@ async fn r_k_hurried_the_return_marks_a_tree_it_kills_too_soon_after_its_sigterm
             },
             None,
         );
-        let sent_at = std::time::Instant::now()
-            .checked_sub(gap)
-            .expect("the clock is past the gap");
+        let now = std::time::Instant::now();
+        let sent_at = if ahead {
+            now + Duration::from_secs(30)
+        } else {
+            now.checked_sub(Duration::from_millis(150))
+                .expect("the clock is past the gap")
+        };
         assert!(
             matches!(tree.reap_step(sent_at), Reap::Pending),
             "premise: SIGTERM went out and the tree waits"
@@ -442,7 +445,7 @@ async fn r_k_hurried_the_return_marks_a_tree_it_kills_too_soon_after_its_sigterm
         assert_eq!(
             listed(&deadline, 0, "hurried"),
             named,
-            "a kill {gap:?} after SIGTERM is hurried only under the minimum phase"
+            "a kill is hurried only under the minimum phase after its SIGTERM (ahead: {ahead})"
         );
         drop(tree);
     }

@@ -471,3 +471,156 @@ fn r_busy_a_tree_held_when_r_is_read_is_named_busy() {
     left.settle(&[(pid(9002), Arc::clone(&ending))]);
     assert_eq!(raws(&left.busy), [9002]);
 }
+
+/// C2: a Released ending (its tree dropped before its leader was reaped or signalled, so the pid may name
+/// another process) gets no probe and no group kill; it is named `refused_gone`, and its members still go through
+/// the identity gate. Sabotage: Released treated as Pending -> a group kill -> red.
+#[test]
+fn r_released_k_sends_nothing_to_a_released_leader_and_names_it() {
+    let fake = Fake::new();
+    let ends = [end_with(9101, EndState::Released, &[9111])];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(fake.calls(), [Call::Member(9111)], "the leader got nothing");
+    assert_eq!(raws(&report.refused_gone), [9101]);
+    assert!(report.signalled.is_empty(), "{report:?}");
+}
+
+/// H6: a leader that is Gone, Unproven or refuses its group kill still has its recorded members walked, each
+/// through the identity gate. Sabotage: members queued only after a landed group kill -> red.
+#[test]
+fn r_members_k_walks_the_members_whatever_the_leader_answers() {
+    let mut fake = Fake::new();
+    fake.probes.insert(9201, Probe::Gone);
+    fake.probes.insert(9202, Probe::Unproven);
+    fake.refuse_group
+        .insert(9203, rustix::io::Errno::PERM.raw_os_error());
+    let ends = [
+        end_with(9201, EndState::Pending, &[9211]),
+        end_with(9202, EndState::Pending, &[9221]),
+        end_with(9203, EndState::Pending, &[9231]),
+    ];
+    let report = kill_at_return(&ends, &fake, fake.far_deadline());
+    assert_eq!(
+        fake.calls(),
+        [
+            Call::Group(9203),
+            Call::Member(9211),
+            Call::Member(9221),
+            Call::Member(9231)
+        ]
+    );
+    assert_eq!(raws(&report.failed), [9203]);
+}
+
+/// M9: admission only moves on: a copy asking for `Finalized` after `Closed` leaves it `Closed`, so a later
+/// handover still kills at once. Sabotage: the copy sets admission as asked -> red.
+#[test]
+fn r_admission_never_moves_back() {
+    let mut published = Published::default();
+    let _ = published.take_copy(Admission::Closed);
+    let _ = published.take_copy(Admission::Finalized);
+    let (_, admission) = published.publish(pid(9301));
+    assert_eq!(admission, Admission::Closed);
+}
+
+/// M10: publication prunes only now and then, yet a long-lived gateway's list stays bounded: a thousand
+/// handovers, each reaped before the next publishes, leave the list short. Sabotage: publish never prunes -> red.
+#[test]
+fn r_published_the_list_stays_bounded_over_many_reaped_handovers() {
+    let mut published = Published::default();
+    for n in 1..=1000 {
+        let (end, _) = published.publish(pid(n));
+        published.landed(&end);
+        end.lock().expect("lock").state = EndState::Reaped;
+    }
+    assert!(
+        published.copy().len() <= 32,
+        "the list grew to {}",
+        published.copy().len()
+    );
+}
+
+/// H3: past the deadline a held entry is not tried again. Three trees are held through the first pass; at the
+/// retry two are free, and the first one's group kill takes the clock past the deadline: the second is not tried
+/// and is named busy with the third. Sabotage: the retry checks the deadline once per round -> two group kills ->
+/// red.
+#[test]
+fn r_deadline_a_held_entry_is_not_retried_past_the_deadline() {
+    use std::sync::mpsc;
+    /// Releases the held trees at the retry's first look at the clock; a group kill costs past the deadline.
+    struct Retry {
+        clock: Cell<Instant>,
+        deadline: Instant,
+        looks: Cell<u32>,
+        release: RefCell<Option<mpsc::Sender<()>>>,
+        released: mpsc::Receiver<()>,
+        calls: RefCell<Vec<Call>>,
+    }
+    impl Ports for Retry {
+        fn now(&self) -> Instant {
+            self.looks.set(self.looks.get() + 1);
+            // Three looks in the first pass (one per entry), then the retry's own.
+            if self.looks.get() == 4
+                && let Some(release) = self.release.borrow_mut().take()
+            {
+                release.send(()).expect("the holder waits");
+                self.released.recv().expect("the holder released");
+            }
+            self.clock.get()
+        }
+        fn probe(&self, _: Pid) -> Probe {
+            Probe::Running
+        }
+        fn kill_group(&self, leader: Pid) -> Result<(), i32> {
+            self.calls.borrow_mut().push(Call::Group(raw(leader)));
+            self.clock.set(self.deadline + Duration::from_millis(1));
+            Ok(())
+        }
+        fn kill_member(&self, _: Member, _: Instant) -> Result<(), MemberRefused> {
+            Ok(())
+        }
+    }
+    let ends = [
+        end(9401, EndState::Pending),
+        end(9402, EndState::Pending),
+        end(9403, EndState::Pending),
+    ];
+    let (release, go) = mpsc::channel::<()>();
+    let (done, released) = mpsc::channel::<()>();
+    let (holding, held) = mpsc::channel::<()>();
+    let to_hold: Vec<_> = ends.iter().map(Arc::clone).collect();
+    let holder = std::thread::spawn(move || {
+        let guards: Vec<_> = to_hold.iter().map(|end| end.lock().expect("lock")).collect();
+        holding.send(()).expect("the row waits");
+        go.recv().expect("the retry looks");
+        // The first two are freed for the retry; the third stays held to the end.
+        let mut guards = guards.into_iter();
+        drop(guards.next());
+        drop(guards.next());
+        done.send(()).expect("the retry waits");
+        let _third = guards.next();
+        let _ = go.recv();
+    });
+    held.recv().expect("premise: all three held");
+    let start = Instant::now();
+    let ports = Retry {
+        clock: Cell::new(start),
+        deadline: start + Duration::from_secs(10),
+        looks: Cell::new(0),
+        release: RefCell::new(Some(release)),
+        released,
+        calls: RefCell::new(Vec::new()),
+    };
+    // The pids beside the locks, as published: `kill_at_return` would block on the held locks to read them.
+    let published: Vec<_> = [9401, 9402, 9403]
+        .into_iter()
+        .zip(&ends)
+        .map(|(n, end)| (pid(n), Arc::clone(end)))
+        .collect();
+    let report = kill_published(&published, &ports, ports.deadline);
+    let calls = ports.calls.borrow().clone();
+    drop(ports);
+    holder.join().expect("the holder ends");
+    assert_eq!(calls, [Call::Group(9401)], "only the first freed tree was killed");
+    assert_eq!(raws(&report.busy), [9402, 9403]);
+}

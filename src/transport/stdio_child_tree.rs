@@ -728,6 +728,8 @@ impl Drop for ChildTree {
     /// could not take. Gated like every other group signal.
     fn drop(&mut self) {
         self.start_kill();
+        #[cfg(unix)]
+        self.release_end();
     }
 }
 

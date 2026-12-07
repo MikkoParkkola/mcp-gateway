@@ -20,6 +20,9 @@ pub(super) enum EndState {
     Signalled,
     /// The reaper reaped the leader; nothing may be sent to its pid again.
     Reaped,
+    /// The tree was dropped before its leader was reaped or signalled: its child handle is gone, so the pid may
+    /// already name another process. Nothing is sent to it; R names it `refused_gone`.
+    Released,
 }
 
 /// A member the sweep recorded, by identity: its pid and its start time.
@@ -182,7 +185,10 @@ pub(super) fn kill_published(
     members.walk(ports, deadline, &mut report);
     while !held.is_empty() && ports.now() < deadline {
         std::thread::yield_now();
-        held.retain(|entry| !try_leader(entry, ports, &mut report, &mut members));
+        // Past the deadline an entry is not tried again: it stays held, named busy.
+        held.retain(|entry| {
+            ports.now() >= deadline || !try_leader(entry, ports, &mut report, &mut members)
+        });
         members.walk(ports, deadline, &mut report);
     }
     report.busy = held.iter().map(|(pid, _)| *pid).collect();
@@ -243,8 +249,15 @@ fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, membe
             members.later.extend_from_slice(&end.members);
             return;
         }
+        EndState::Released => {
+            report.refused_gone.push(end.pid);
+            members.later.extend_from_slice(&end.members);
+            return;
+        }
         EndState::Pending => {}
     }
+    // Every member goes through the identity gate, whatever its leader's answer below.
+    members.now.extend_from_slice(&end.members);
     match ports.probe(end.pid) {
         Probe::Gone => report.refused_gone.push(end.pid),
         Probe::Unproven => report.unproven.push(end.pid),
@@ -263,7 +276,6 @@ fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, membe
                 end.hurried = true;
                 report.hurried.push(end.pid);
             }
-            members.now.extend_from_slice(&end.members);
         }
     }
 }
@@ -293,8 +305,8 @@ struct Entry {
     in_flight: bool,
 }
 
-/// How far the stop's return has got, as a handover sees it when it publishes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How far the stop's return has got, as a handover sees it when it publishes. Ordered: admission only moves on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Admission {
     /// No return yet: the handover goes on as planned.
     #[default]
@@ -312,20 +324,19 @@ pub(super) enum Admission {
 pub(super) struct Published {
     entries: Vec<Entry>,
     admission: Admission,
+    /// The list length at which `publish` prunes next.
+    prune_at: usize,
 }
 
 impl Published {
     /// A handover's first action: publish its tree's ending, before any snapshot, and learn how far the stop's
-    /// return has got. Only entries proven reaped are dropped here: one the reaper gave up on, or whose tree is
-    /// gone unreaped, stays for the return to kill and to name, so the list is as long as the live handovers.
+    /// return has got. Amortized O(1) under the mutex: the list is pruned only once it has doubled since the last
+    /// prune, so a long-lived gateway's handovers never grow it without bound.
     pub(super) fn publish(&mut self, pid: Pid) -> (Arc<Mutex<TreeEnd>>, Admission) {
-        self.entries.retain(|entry| {
-            entry.in_flight
-                || !entry
-                    .end
-                    .try_lock()
-                    .is_ok_and(|end| end.state == EndState::Reaped)
-        });
+        if self.entries.len() >= self.prune_at {
+            self.prune();
+            self.prune_at = self.entries.len().saturating_mul(2).max(16);
+        }
         let end = Arc::new(Mutex::new(TreeEnd::new(pid)));
         self.entries.push(Entry {
             pid,
@@ -344,10 +355,23 @@ impl Published {
         }
     }
 
-    /// Move admission on to `to` and copy the list, in one hold.
+    /// Move admission on to `to` (never back) and copy the list, in one hold, pruned first.
     fn take_copy(&mut self, to: Admission) -> Vec<(Pid, Arc<Mutex<TreeEnd>>)> {
-        self.admission = to;
+        self.admission = self.admission.max(to);
+        self.prune();
         self.copy()
+    }
+
+    /// Drop only entries proven reaped: one the reaper gave up on, or whose tree is gone unreaped, stays for the
+    /// return to kill and to name.
+    fn prune(&mut self) {
+        self.entries.retain(|entry| {
+            entry.in_flight
+                || !entry
+                    .end
+                    .try_lock()
+                    .is_ok_and(|end| end.state == EndState::Reaped)
+        });
     }
 
     /// Test-only: whether K has read the list.
@@ -427,12 +451,14 @@ impl Ports for HostPorts {
         }
     }
 
-    /// A kill that found the group already ended counts as landed, as it does for `start_kill`.
+    /// A kill that found the group already ended (ESRCH) counts as landed, as it does for `start_kill`. EPERM is a
+    /// failure here, unconfirmed: the macOS zombie-only reading needs a table scan, which K's bounded pass does not
+    /// make (the reaper's own kill still makes it).
     fn kill_group(&self, leader: Pid) -> Result<(), i32> {
         let sent = rustix::process::kill_process_group(leader, rustix::process::Signal::KILL);
         let errno = sent.err().map(rustix::io::Errno::raw_os_error);
         let landed = match errno {
-            Some(errno) if !group_kill_landed(Some(leader), Some(errno)) => Err(errno),
+            Some(errno) if !group_kill_landed(None, Some(errno)) => Err(errno),
             _ => Ok(()),
         };
         #[cfg(test)]
@@ -550,11 +576,12 @@ async fn wait_until(by: tokio::time::Instant, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Whether every one of `ends` is reaped; one whose lock is held is not known to be.
+/// Whether every one of `ends` is done: reaped, or released with nothing left to send. One whose lock is held is
+/// not known to be.
 fn all_reaped(ends: &[(Pid, Arc<Mutex<TreeEnd>>)]) -> bool {
     ends.iter().all(|(_, end)| {
         end.try_lock()
-            .is_ok_and(|end| end.state == EndState::Reaped)
+            .is_ok_and(|end| matches!(end.state, EndState::Reaped | EndState::Released))
     })
 }
 
@@ -634,135 +661,16 @@ impl Report {
                         list.retain(|other| *other != pid);
                     }
                 }
-                EndState::Pending => {}
+                EndState::Pending | EndState::Released => {}
             }
         }
     }
 }
 
-/// Test-only parking places inside a handover, the reap and the first kill, so a row opens a race window by
-/// parking a thread there, never by timing. Each is armed for one leader pid, so rows running at once never
-/// share one; a parked thread waits until its gate is released (its drop releases it too), bounded so a hang
-/// fails by name.
+/// Test-only parking places inside a handover, the reap and the first kill.
 #[cfg(test)]
-pub(crate) mod seam {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, Instant};
-
-    /// Where a thread parks.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum At {
-        /// A handover, before it publishes its tree's ending.
-        BeforePublish,
-        /// A handover, inside its snapshot (after it published).
-        InSnapshot,
-        /// A handover, after its first step and before it stops counting as in flight.
-        BeforeInflightDrop,
-        /// The reap, holding the ending's lock, before it collects the leader.
-        BeforeReap,
-        /// The first kill, holding the ending's lock, after its check and before its send.
-        StartKillBeforeSend,
-        /// The stop's return, right before its final copy of the list (keyed by that list, not a pid).
-        BeforeFinalCopy,
-    }
-
-    /// One armed place: reached by the parked thread, released by the row.
-    #[derive(Debug, Default)]
-    pub(crate) struct Gate {
-        reached: AtomicBool,
-        released: AtomicBool,
-    }
-
-    /// Releases its gate when dropped, so a failed row never leaves a thread parked.
-    #[derive(Debug)]
-    pub(crate) struct Armed(Arc<Gate>);
-
-    static ARMED: Mutex<Vec<(At, usize, Arc<Gate>)>> = Mutex::new(Vec::new());
-
-    /// The longest any parked thread or waiting row waits: only a hang reaches it.
-    const HANG: Duration = Duration::from_secs(60);
-
-    /// The key a place is armed by for a leader pid.
-    fn pid_key(pid: rustix::process::Pid) -> usize {
-        usize::try_from(pid.as_raw_nonzero().get()).unwrap_or(usize::MAX)
-    }
-
-    /// The key a return's own place is armed by: its published list's address.
-    pub(crate) fn key_of<T>(published: &T) -> usize {
-        std::ptr::from_ref(published) as usize
-    }
-
-    /// Arm `at` for the leader `pid`: the next thread to reach it there parks.
-    pub(crate) fn arm(at: At, pid: rustix::process::Pid) -> Armed {
-        arm_keyed(at, pid_key(pid))
-    }
-
-    /// Arm `at` under `key`.
-    pub(crate) fn arm_keyed(at: At, key: usize) -> Armed {
-        let gate = Arc::new(Gate::default());
-        ARMED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((at, key, Arc::clone(&gate)));
-        Armed(gate)
-    }
-
-    /// Park here if a row armed `at` for `pid`: once, until released.
-    pub(crate) fn here(at: At, pid: Option<rustix::process::Pid>) {
-        if let Some(pid) = pid {
-            here_keyed(at, pid_key(pid));
-        }
-    }
-
-    /// Park here if a row armed `at` under `key`: once, until released.
-    pub(crate) fn here_keyed(at: At, key: usize) {
-        let gate = {
-            let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(index) = armed
-                .iter()
-                .position(|(place, armed_key, _)| *place == at && *armed_key == key)
-            else {
-                return;
-            };
-            armed.swap_remove(index).2
-        };
-        gate.reached.store(true, Ordering::SeqCst);
-        let by = Instant::now() + HANG;
-        while !gate.released.load(Ordering::SeqCst) {
-            assert!(
-                Instant::now() < by,
-                "a thread parked at {at:?} was never released"
-            );
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    impl Armed {
-        /// Whether a thread has parked here, waiting for it up to the hang bound.
-        pub(crate) fn wait_reached(&self) -> bool {
-            let by = Instant::now() + HANG;
-            while !self.0.reached.load(Ordering::SeqCst) {
-                if Instant::now() >= by {
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            true
-        }
-
-        /// Let the parked thread go on.
-        pub(crate) fn release(&self) {
-            self.0.released.store(true, Ordering::SeqCst);
-        }
-    }
-
-    impl Drop for Armed {
-        fn drop(&mut self) {
-            self.release();
-        }
-    }
-}
+#[path = "stdio_tree_end_seam.rs"]
+pub(crate) mod seam;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "stdio_tree_end_sweep.rs"]
