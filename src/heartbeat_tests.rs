@@ -259,6 +259,24 @@ fn a_test_build_reader_is_dev() {
     assert_eq!(Snapshot::from_process().build, Build::Dev);
 }
 
+/// D9b. The compile flags of a release build (no debug assertions, not a
+/// test) classify as a release, and that build sends; either flag alone
+/// makes a development build, which skips.
+#[test]
+fn release_flags_classify_as_a_sending_release() {
+    let build = Build::classify(false, false);
+    assert_eq!(build, Build::Release);
+    let mut s = release();
+    s.build = build;
+    assert_eq!(decide(&s), Ok(()));
+    for (debug_assertions, test) in [(true, false), (false, true), (true, true)] {
+        let build = Build::classify(debug_assertions, test);
+        assert_eq!(build, Build::Dev, "{debug_assertions} {test}");
+        s.build = build;
+        assert_eq!(decide(&s), Err(Skip::DevBuild));
+    }
+}
+
 /// A skipped check opens no connection and creates nothing; the same
 /// fixture with the release snapshot sends once (the in-row control).
 async fn skipped_sends_nothing(snapshot: Snapshot, why: Skip) {

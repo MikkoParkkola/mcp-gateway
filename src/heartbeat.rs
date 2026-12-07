@@ -94,7 +94,13 @@ pub(crate) fn reported_version(origin: Origin) -> String {
 impl Build {
     /// This binary's build.
     pub(crate) const fn current() -> Self {
-        if cfg!(debug_assertions) || cfg!(test) {
+        Self::classify(cfg!(debug_assertions), cfg!(test))
+    }
+
+    /// The build for these compile flags: either flag makes a development
+    /// build; with neither it is a release build, which sends.
+    pub(crate) const fn classify(debug_assertions: bool, test: bool) -> Self {
+        if debug_assertions || test {
             Self::Dev
         } else {
             Self::Release

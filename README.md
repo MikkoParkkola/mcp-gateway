@@ -530,21 +530,23 @@ The body is JSON with these fields and no others:
 
 - `project`: always `mcp-gateway`
 - `event`: always `heartbeat`
-- `version`: the mcp-gateway version. Official releases send it as
-  published (`3.5.3`): the binaries and images this project's release jobs
-  publish, and the crate installed from crates.io. A release build you
-  compile yourself sends it with `+source` added (`3.5.3+source`), so
-  self-built installs are counted apart
+- `version`: the mcp-gateway version. Official builds send it as published
+  (`3.5.3`): the binaries and images this project's release jobs publish,
+  the crate installed from crates.io, and any build compiled with
+  `MCP_GATEWAY_OFFICIAL_RELEASE=1` set. Every other release build, such as
+  one you compile yourself from a checkout, sends it with `+source` added
+  (`3.5.3+source`), so those installs are counted apart
 - `runtime`: the operating system and processor architecture, for example
   `linux/x86_64`
 - `install_id`: a random value, created by the first check that is not
   skipped and kept in `heartbeat/install-id` inside the gateway's data
   directory (`~/.mcp-gateway`, or `MCP_GATEWAY_CONFIG_DIR` when that is set)
-- `install_date`: the first UTC day (`2026-12-06`) on which this install id
-  was recorded, kept beside it in `heartbeat/install-date`. An install that
-  already has an id fills it in on its first check after upgrading, so there
-  it is the day of that check. Left out when that file cannot be read or
-  written, and the heartbeat is still sent
+- `install_date`: the UTC day (`2026-12-06`) of the first check that
+  recorded it for this install id, kept beside the id in
+  `heartbeat/install-date`. A skipped check (opted out, in CI, behind a
+  proxy) records nothing, so an install that already has an id gets the day
+  of its first check after upgrading that is not skipped. Left out when that
+  file cannot be read or written, and the heartbeat is still sent
 
 Nothing else goes in it: no hostname or username, no configuration, no backend
 or tool names, nothing a client sent. The connection ends at Cloudflare, which
@@ -568,7 +570,7 @@ No heartbeat is sent:
   detected;
 - from a development build: one with debug assertions, such as `cargo run`
   or any build in the debug profile. Every release build sends, official or
-  self-built (see `version` above);
+  not (see `version` above);
 - on Windows, where the 3.5 line sends no heartbeat at all (4.0 does);
 - from a pod the Helm chart deploys: the heartbeat writes only under its data
   directory, and the chart sets neither `HOME` nor `MCP_GATEWAY_CONFIG_DIR`,
