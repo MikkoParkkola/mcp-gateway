@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The typed administration commands against a served router: for the same
 //! admin key, each command and the web UI's own request give the same status,
-//! body, gateway.yaml and audit record, on two gateways that start the same.
+//! body, `gateway.yaml` and audit record, on two gateways that start the same.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -324,7 +324,7 @@ async fn same_as(
 }
 
 /// The same raw status and body on both sides; the CLI's documented exit and
-/// output for that answer; the same gateway.yaml and audit record.
+/// output for that answer; the same `gateway.yaml` and audit record.
 fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<u8>), ran: &Ran) {
     let ui_side = format!("UI {argv:?}");
     let cli_side = format!("CLI {argv:?}");
@@ -373,7 +373,7 @@ fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<
 
 /// A backend the gateway cannot rebuild: `a`, still registered right after
 /// its first revive, is stopped on both sides; each revive then answers 200
-/// with transport_rebuilt false, and the CLI exits 6 with that body.
+/// with `transport_rebuilt` false, and the CLI exits 6 with that body.
 async fn not_rebuilt(pair: (&Gw, &Gw)) {
     pair.0.stop_backend("a").await;
     pair.1.stop_backend("a").await;
@@ -390,16 +390,19 @@ async fn not_rebuilt(pair: (&Gw, &Gw)) {
     );
 }
 
-/// CLIREMOTE.15: every command of this slice, in an order that changes the
-/// config, against a gateway driven by the UI's requests and one driven by
-/// the commands.
-#[tokio::test]
-async fn each_command_matches_the_ui_on_a_served_gateway() {
+/// One step: the status it exists to get, the UI's request, the command.
+type Step = (
+    u16,
+    reqwest::Method,
+    &'static str,
+    Option<Value>,
+    &'static [&'static str],
+);
+
+/// The steps before discovery, each with the status it exists to get.
+fn first_steps() -> [Step; 7] {
     use reqwest::Method;
-    let (ui_gw, cli_gw) = (Gw::new().await, Gw::new().await);
-    let pair = (&ui_gw, &cli_gw);
-    // Each step with the status it exists to get.
-    let first: [(u16, Method, &str, Option<Value>, &[&str]); 7] = [
+    [
         (
             201,
             Method::POST,
@@ -449,8 +452,18 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
             None,
             &["registry", "search", "search"],
         ),
-    ];
-    for (want, method, path, body, argv) in first {
+    ]
+}
+
+/// CLIREMOTE.15: every command of this slice, in an order that changes the
+/// config, against a gateway driven by the UI's requests and one driven by
+/// the commands.
+#[tokio::test]
+async fn each_command_matches_the_ui_on_a_served_gateway() {
+    use reqwest::Method;
+    let (ui_gw, cli_gw) = (Gw::new().await, Gw::new().await);
+    let pair = (&ui_gw, &cli_gw);
+    for (want, method, path, body, argv) in first_steps() {
         let revive = path.ends_with("/revive");
         let (answer, _) = same(pair, want, (method, path, body), argv).await;
         if revive {
