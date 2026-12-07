@@ -10,12 +10,15 @@ use std::path::{Path, PathBuf};
 /// [`write_atomic`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileMode {
-    /// Owner-only whatever the target had. On unix this is mode 0600, which is
-    /// mode bits only: Linux and Android also drop an access list the new file
-    /// got from its folder, but macOS does not strip one. On Windows it is an
-    /// owner-only DACL, and the new file's owner is the one Windows gives the
-    /// gateway's new files (its own account, or the Administrators group for
-    /// an elevated gateway), not necessarily the target's.
+    /// Unix: mode 0600 whatever the target had. That is the mode bits only:
+    /// Linux and Android also drop an access list the new file got from its
+    /// folder, but macOS does not strip one, so on macOS an inherited ACL can
+    /// still let other users in. Windows: the new file is owned by the account
+    /// the gateway runs as (its token user) and carries a protected DACL with
+    /// one entry, for that account. A volume that keeps no access lists (FAT,
+    /// exFAT) cannot hold either, so a `Private` save there is refused and no
+    /// file is written. Which existing Windows targets may be replaced: see
+    /// [`write_atomic`].
     Private,
     /// On unix the mode bits are kept or narrowed, never widened; see
     /// `inherit_mode`. Access can still be wider than the mode bits show: on
@@ -41,32 +44,46 @@ pub enum Symlink {
 }
 
 /// Replace `path` with `bytes` atomically. A failure before the rename leaves the
-/// old file untouched and removes the scratch. NO directory fsync: a failure after
+/// old file untouched, and the writer then tries to remove its scratch; see
+/// below for when that removal can fail. NO directory fsync: a failure after
 /// the rename would report a committed write as failed (MIK-8664 AC PR7.8).
 ///
 /// Owner rules. On unix, for a regular file the writer finds at the path, the
 /// new file belongs to that file's owner. A process that may hand a file over
 /// (root) does so, so a gateway running as root no longer turns a user's file
 /// into a root-owned one. Any other process saving a file someone else owns
-/// is refused with `foreign-owner`. On Windows, a `Private` save refuses a
-/// target owned by an account the gateway cannot give a new file to
-/// (`foreign-owner`); an elevated gateway's Administrators-owned target is
-/// accepted, and the new file's owner is the one Windows gives the gateway's
-/// new files. An `Inherit` save keeps the target's access list or refuses. A
-/// symlink replaced in place (`Symlink::Replace`), or no file at all, has no
-/// owner to keep.
+/// is refused with `foreign-owner`.
+///
+/// On Windows, on a volume that keeps access lists, a `Private` save replaces
+/// an existing target only when its owner is one of two accounts: the account
+/// the gateway runs as (its token user), or the default owner its token gives
+/// new files (the Administrators group for an elevated gateway). Any other
+/// owner, or none, is refused with `foreign-owner` before any scratch exists.
+/// The new file is then owned by the gateway's own account (see
+/// [`FileMode::Private`]), so an Administrators-owned target becomes owned by
+/// that account. On a volume without access lists the owner is not checked,
+/// and the private create itself refuses (see [`FileMode::Private`]).
+///
+/// A Windows `Inherit` save over an existing target, on a volume that keeps
+/// access lists, keeps the target's owner and access list or is refused; on a
+/// volume without access list support it creates the file with the default
+/// settings (see [`FileMode::Inherit`]). A symlink replaced in place
+/// (`Symlink::Replace`), or no file at all, has no owner to keep.
 ///
 /// On unix the writer tries to remove its scratch file on every failure. The
 /// four refusals below leave the target untouched; if removing the scratch
 /// itself fails, that error is returned instead and the scratch can stay.
+/// Off unix the writer also tries, but a removal that fails is not reported:
+/// the original error is returned and the scratch can stay.
 /// Each refusal is an
 /// `io::ErrorKind::PermissionDenied` error whose message starts with its
 /// code:
-/// - `foreign-owner`: the target's owner is one this process cannot give a
-///   new file to (above). Run the gateway as that owner or give it the file.
-/// - `target-changed`: the writer could not confirm that the target and the
-///   new copy were unchanged just before the swap, usually because another
-///   process replaced or changed one of them. Save again.
+/// - `foreign-owner`: the target's owner fails the owner rules above. Run the
+///   gateway as that owner or give it the file.
+/// - `target-changed`: the check just before the rename found that the
+///   target or the new copy no longer matched the writer's snapshot, usually
+///   because another process replaced or changed one of them. Save again. A
+///   change made after that check and before the rename is not caught.
 /// - `label-not-kept` (Linux, Android): the target's `SELinux` or SMACK label
 ///   could not be read, could not be set on the new file, or did not read
 ///   back. Allow the gateway to read and set it or drop the label.
@@ -92,8 +109,8 @@ pub fn write_atomic(
 
 /// [`write_atomic`] with `check` run once the scratch's bytes are written and
 /// synced, before the rename (on unix also before the scratch's access is
-/// settled; elsewhere after the scratch is closed): an `Err` removes it and
-/// leaves `path` untouched. Config history's save checks there that its
+/// settled; elsewhere after the scratch is closed): an `Err` leaves `path`
+/// untouched, and the writer tries to remove the scratch as above. Config history's save checks there that its
 /// record is still the store's newest (design D-2), so a save past its
 /// deadline never renames over newer history.
 pub(crate) fn write_atomic_checked(
@@ -479,7 +496,7 @@ mod label_tests;
 #[path = "config_persistence_winacl_tests.rs"]
 mod winacl_tests;
 
-// WRITER.5: a Windows `Private` save keeps the owner or refuses.
+// WRITER.5: a Windows `Private` save checks the target's owner or refuses.
 #[cfg(tp3)]
 #[cfg(all(test, windows))]
 #[path = "config_persistence_winpriv_tests.rs"]
