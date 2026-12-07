@@ -288,30 +288,45 @@ fn m7_identity_loss_and_failure_are_told_apart() {
     assert!(table.attempted(11).is_empty() && table.attempted(12).is_empty());
 }
 
-/// Z2, on this host's real table: a child that has exited and not been waited
-/// for reads Zombie, and a by-pid Kill to it answers Ok (done, nothing to send),
-/// not a refusal that would swell the sweep's unconfirmed count. Green before
-/// the zombie rule too (it sent then); a guard against turning it into a refusal.
+/// What this host's table reads for an exited child not yet waited for, and how a by-pid Kill to it answers.
+/// macOS libproc answers ESRCH for an unreaped zombie, so there it reads Gone and the Kill is refused as Mismatch;
+/// either way nothing is sent to it. A macOS that starts reporting Zombie fails Z2 by name.
+#[cfg(target_os = "linux")]
+const UNREAPED: (ProcState, Result<Handle, SignalError>) = (ProcState::Zombie, Ok(Handle::ByPid));
+#[cfg(target_os = "macos")]
+const UNREAPED: (ProcState, Result<Handle, SignalError>) =
+    (ProcState::Gone, Err(SignalError::Mismatch));
+
+/// Z2, on this host's real table: a child that has exited and not been waited for reads as this host's table
+/// reads it (`UNREAPED`), and a by-pid Kill to it sends nothing: Ok on Linux (done), Mismatch on macOS. Never a
+/// signal to a zombie, and never a refusal that would swell the sweep's unconfirmed count.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn z2_the_real_table_answers_ok_for_a_zombie() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
     let mut child = std::process::Command::new("sleep")
         .arg("0.2")
         .spawn()
         .expect("spawn a short sleep");
     let who = PlatformTable::identity_of(child.id()).expect("premise: its start time reads");
-    let mut table = PlatformTable::new();
+    let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid fits")).expect("non-zero pid");
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let by = std::time::Instant::now() + Duration::from_secs(10);
-    while table.state(who) != ProcState::Zombie {
-        assert!(
-            std::time::Instant::now() < by,
-            "premise: it never read Zombie"
-        );
+    // Exited and still unreaped, by the kernel's own view: the test is its parent.
+    while !waitid(WaitId::Pid(pid), options).is_ok_and(|exited| exited.is_some()) {
+        assert!(std::time::Instant::now() < by, "premise: it never exited");
         std::thread::sleep(ms(10));
     }
+    let mut table = PlatformTable::new();
+    let (reads, answers) = UNREAPED;
+    assert_eq!(
+        table.state(who),
+        reads,
+        "this host's table reads an unreaped zombie differently: update UNREAPED"
+    );
     let answer = table.signal(who, Sig::Kill, false);
     child.wait().expect("reap");
-    assert_eq!(answer, Ok(Handle::ByPid));
+    assert_eq!(answer, answers, "a by-pid Kill to a zombie");
 }
 
 /// R-member-fresh: a member first found by the freeze loop's collect, never by a snapshot, survives the sweep;
