@@ -113,19 +113,7 @@ async fn a_runner_fallen_behind_still_drains_the_late_hand_off_first() {
 }
 
 async fn handed_off_at_the_deadline(runner: Runner) {
-    let _stall = match runner {
-        Runner::AsIs => None,
-        Runner::Stalled => {
-            crate::test_log_capture::keep_interest_open();
-            Some(tracing::subscriber::set_default(
-                tracing_subscriber::fmt()
-                    .with_ansi(false)
-                    .with_max_level(tracing::Level::INFO)
-                    .with_writer(|| StallAtBudgetStart)
-                    .finish(),
-            ))
-        }
-    };
+    let _stall = stall_subscriber(runner);
     let minute = Duration::from_secs(60);
     let dir = crate::test_dir_keep::kept_tempdir();
     let log = dir.path().join("audit.log");
@@ -179,28 +167,7 @@ async fn handed_off_at_the_deadline(runner: Runner) {
     *finishing.lock().expect("finishing") = Some(permit);
     trigger.send(()).expect("run still holds the trigger");
 
-    let ended = tokio::time::timeout(minute, async {
-        loop {
-            tokio::select! {
-                () = jobs.seams.draining.notified() => {
-                    let open = jobs
-                        .seams
-                        .drains
-                        .lock()
-                        .expect("drains")
-                        .last()
-                        .map(|drain| drain.open);
-                    if open.is_some_and(|open| open > 0) {
-                        jobs.seams.open_gate();
-                    }
-                }
-                ended = &mut server => break ended,
-            }
-        }
-    })
-    .await
-    .expect("run returns within a minute of the trigger");
-    let ended = ended.expect("run does not panic");
+    let ended = until_run_returns(&jobs, &mut server).await;
     assert!(ended.is_ok(), "a graceful shutdown returns Ok: {ended:?}");
     let inflight_window = inflight_window
         .lock()
@@ -238,6 +205,64 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         "completion checked, audit window {} ms",
         audit_window.as_millis()
     );
+    assert_completion(audit, &job_b, &log);
+    client.abort();
+}
+
+/// For the stalled row, a subscriber whose writer blocks at [`BUDGET_STARTED`];
+/// held for the row's length.
+fn stall_subscriber(runner: Runner) -> Option<tracing::subscriber::DefaultGuard> {
+    match runner {
+        Runner::AsIs => None,
+        Runner::Stalled => {
+            crate::test_log_capture::keep_interest_open();
+            Some(tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_ansi(false)
+                    .with_max_level(tracing::Level::INFO)
+                    .with_writer(|| StallAtBudgetStart)
+                    .finish(),
+            ))
+        }
+    }
+}
+
+/// Open the job gate as each drain reports a job open, until `run` returns
+/// (within a minute of the trigger); its result.
+async fn until_run_returns<T>(
+    jobs: &crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs,
+    server: &mut tokio::task::JoinHandle<T>,
+) -> T {
+    let ended = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            tokio::select! {
+                () = jobs.seams.draining.notified() => {
+                    let open = jobs
+                        .seams
+                        .drains
+                        .lock()
+                        .expect("drains")
+                        .last()
+                        .map(|drain| drain.open);
+                    if open.is_some_and(|open| open > 0) {
+                        jobs.seams.open_gate();
+                    }
+                }
+                ended = &mut *server => break ended,
+            }
+        }
+    })
+    .await
+    .expect("run returns within a minute of the trigger");
+    ended.expect("run does not panic")
+}
+
+/// The writes ended inside the audit drain, and both landed.
+fn assert_completion(
+    audit: crate::gateway::meta_mcp::invoke::audit_owner::DrainRecord,
+    job_b: &AtomicBool,
+    log: &std::path::Path,
+) {
     // Read from the drain itself, not after `run`: no write that ended later
     // can stand in for one the drain waited for.
     assert_eq!(
@@ -249,7 +274,7 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         job_b.load(Ordering::SeqCst),
         "the late hand-off landed before run returned"
     );
-    let records: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+    let records: Vec<serde_json::Value> = std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
@@ -259,7 +284,6 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         records.iter().any(|record| record["server"] == "ghost"),
         "the handed-off record landed before run returned: {records:?}"
     );
-    client.abort();
 }
 
 /// A row that ends before its drain leaves no hook behind: a later drain on a
@@ -271,7 +295,10 @@ fn a_hook_dropped_before_its_drain_never_runs() {
         Arc::new(tokio::sync::Semaphore::new(1)),
         Arc::new(tokio::sync::Semaphore::new(1)),
     );
-    let (ran, other_ran) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (ran, other_ran) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
     let (seen, other_seen) = (Arc::clone(&ran), Arc::clone(&other_ran));
     let guard = super::on_inflight_drain_for_test(&gate, move |_: Duration| {
         seen.store(true, Ordering::SeqCst);
