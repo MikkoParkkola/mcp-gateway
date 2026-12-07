@@ -113,6 +113,8 @@ src/personal_accounts/worker.rs	offload	spawn-blocking	1	raised-at-join	personal
 src/personal_accounts/worker.rs	refresh_after_rejection	spawn-blocking	1	raised-at-join	refreshes a personal-account credential lease; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	refresh_if_expired	spawn-blocking	1	raised-at-join	refreshes a credential lease if expired; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	release_by	spawn-blocking	1	no-refusal-inside	standalone custody shutdown whose release thread could not start: drops the account store on the blocking pool, and the call waits for its done signal
+src/preview_sandbox/linux/mod.rs	start_with	spawn-blocking	1	outside-calls	a command preview's prepare (plan, version probes, socket binds) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
+src/preview_sandbox/mod.rs	check_with	spawn	1	outside-calls	the preview availability probe, which holds the one-probe lock until its sandbox is cleaned up; its answer goes to the web UI preview route, not to a tool call
 src/preview_sandbox/proxy.rs	begin_fetch	spawn	1	outside-calls	the preview fetch's deadline timer: revokes that fetch's proxy credential at the deadline; no call's answer waits on it
 src/preview_sandbox/proxy.rs	bind	spawn	1	outside-calls	the preview proxy's accept loop over its Unix socket, aborted when the proxy drops; it hands each connection to serve_connection, and no call's answer waits on it
 src/preview_sandbox/proxy.rs	serve_connection	spawn	1	outside-calls	serves one connection to the preview sandbox's allowlist proxy (the fetch's npm/uv traffic); its 407/403 answers go to the sandbox, not to a tool call
