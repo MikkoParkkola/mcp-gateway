@@ -295,7 +295,12 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         ),
         (Method::POST, "/ui/api/reload", None, &["config", "reload"]),
         (Method::GET, "/ui/api/config", None, &["config", "show"]),
-        (Method::GET, "/ui/api/registry", None, &["list", "--available"]),
+        (
+            Method::GET,
+            "/ui/api/registry",
+            None,
+            &["list", "--available"],
+        ),
         (
             Method::GET,
             "/ui/api/registry/search?q=search",
