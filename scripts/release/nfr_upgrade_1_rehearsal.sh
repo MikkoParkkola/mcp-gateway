@@ -58,10 +58,18 @@ record() { # id status detail
 write_results() {
   printf '[\n  %s\n]\n' "$(IFS=,$'\n  '; echo "${RESULTS[*]}")" > "$RESULTS_JSON"
 }
-# On any exit, an interrupt included: give phase 7's read-only folder its
-# write access back, so RUN_DIR can be removed, then write the results.
+# On any exit, an interrupt included: stop a gateway this script still owns,
+# give phase 7's read-only folder its write access back, so RUN_DIR can be
+# removed, then write the results. Both start empty here, so a value inherited
+# from the environment is never acted on; RO_DIR is set only once phase 7 has
+# created its folder, and only a folder under this run's root is touched.
+RO_DIR=""
+GW_PID=""
 on_exit() {
-  [[ -n "${RO_DIR:-}" && -d "$RO_DIR" ]] && chmod 755 "$RO_DIR" 2>/dev/null
+  [[ -n "$GW_PID" ]] && stop_gateway "gateway left running at exit"
+  if [[ -n "$RO_DIR" && "$RO_DIR" == "$RUN_DIR/read-only."* && -d "$RO_DIR" ]]; then
+    chmod 755 "$RO_DIR" 2>/dev/null
+  fi
   write_results
 }
 trap on_exit EXIT
@@ -148,7 +156,7 @@ CONFIG_SHA_BEFORE="$(shasum -a 256 "$CONFIG_PATH" | awk '{print $1}')"
 
 # ── process control ─────────────────────────────────────────────────────────
 GW_PID=""
-start_gateway() { # binary label [config] [serve|refuse]
+start_gateway() { # binary label [config] [serve|refuse]; 0 serving, 1 exited, 2 timed out
   local bin="$1" label="$2" config="${3:-$CONFIG_PATH}" expect="${4:-serve}"
   HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$config" \
     "$bin" serve \
@@ -171,8 +179,10 @@ start_gateway() { # binary label [config] [serve|refuse]
     fi
     sleep 0.2
   done
+  # 2, not 1: a caller expecting a refusal must tell a hang from an exit, even
+  # if the child exits just after this deadline.
   echo "FATAL: $label never answered /health" >&2
-  return 1
+  return 2
 }
 stop_gateway() {
   local label="${1:-gateway}"
@@ -471,6 +481,13 @@ echo "-- phase 5: a config owned by another account, saved by 4.0 --"
 # Helpers for the refusal phases (5-7).
 owner_of() { python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_uid)' "$1"; }
 sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+# Whether `file` still has the digest `before`: both must be real digests, so
+# two failed reads never compare equal.
+same_sha() { # file before
+  local now
+  now="$(sha_of "$1")" || return 1
+  [[ "$2" =~ ^[0-9a-f]{64}$ && "$now" == "$2" ]]
+}
 # A root-built fixture: sudo without a password, never a prompt, and the
 # gateway itself unprivileged (root would keep any owner and never refuse).
 can_sudo() { [[ "$(id -u)" -ne 0 ]] && sudo -n true 2>/dev/null; }
@@ -535,7 +552,7 @@ if can_sudo; then
   SAVE_EXIT=$?
   if [[ "$(owner_of "$OWNED")" != "0" ]]; then
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "the save handed the file to uid $(owner_of "$OWNED") (exit $SAVE_EXIT)"
-  elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$OWNED")" == "$OWNED_SHA" ]] \
+  elif [[ "$SAVE_EXIT" -ne 0 ]] && same_sha "$OWNED" "$OWNED_SHA" \
     && says_documented "foreign-owner:" "$LOG_DIR/phase5-foreign-owner-save.stderr.log" \
       "file=$OWNED" "file=$(realpath_of "$OWNED")" "owner=0" "uid=$(id -u)"; then
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "PASS" "a save to a root-owned 0640 config refused with the documented foreign-owner sentence naming this file, uid 0 and uid $(id -u); bytes and owner unchanged"
@@ -569,7 +586,7 @@ else
     SAVE_EXIT=$?
     if [[ -z "$LABEL_BEFORE" ]]; then
       record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "the gateway's account cannot read back the security.selinux label root set, so the fixture proves nothing"
-    elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$LABELLED")" == "$LABELLED_SHA" && "$(label_of "$LABELLED")" == "$LABEL_BEFORE" ]] \
+    elif [[ "$SAVE_EXIT" -ne 0 && "$(label_of "$LABELLED")" == "$LABEL_BEFORE" ]] && same_sha "$LABELLED" "$LABELLED_SHA" \
       && says_documented "label-not-kept:" "$LOG_DIR/phase6-label-save.stderr.log" \
         "file=$LABELLED" "file=$(realpath_of "$LABELLED")" "label=security.selinux" "uid=$(id -u)"; then
       record "PHASE6.LINUX_LABEL_NOT_KEPT" "PASS" "a save to a config carrying security.selinux refused with the documented label-not-kept sentence naming this file, the label and uid $(id -u); bytes and label unchanged"
@@ -592,7 +609,7 @@ else
   cp "$CONFIG_40" "$RO_CONFIG"
   chmod 555 "$RO_DIR"
   if start_gateway "$BIN_400" "phase7-read-only" "$RO_CONFIG"; then
-    RO_ENTRIES="$(ls -A "$RO_DIR" | wc -l | tr -d ' ')"
+    RO_ENTRIES="$(find "$RO_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
     stop_gateway "phase7-read-only"
     if [[ "$RO_ENTRIES" == "1" ]]; then
       record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "PASS" "4.0 started on a config in a read-only folder and created nothing beside it"
@@ -614,17 +631,20 @@ else
   # start refused even with write access back). The unit row
   # prepare_refuses_a_retired_manifest_it_can_lock
   # (src/config_reload/startup_settle_tests.rs) covers it.
-  if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG" refuse; then
+  start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG" refuse
+  START_RC=$?
+  if [[ "$START_RC" -eq 0 ]]; then
     stop_gateway "phase7-read-only-artifact"
     record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 started with a config-write file in a read-only folder"
-  elif kill -0 "$GW_PID" 2>/dev/null; then
+  elif [[ "$START_RC" -ne 1 ]]; then
+    # Timed out: a hang, even if the child exits after the deadline.
     stop_gateway "phase7-read-only-artifact"
     record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 neither served nor exited before the start deadline; a refusal must exit"
   else
     wait "$GW_PID"
     START_EXIT=$?
     GW_PID=""
-    if [[ "$START_EXIT" -eq 1 && "$(sha_of "$RO_DIR/gateway.yaml.abandoned")" == "$ABANDONED_SHA" ]] \
+    if [[ "$START_EXIT" -eq 1 ]] && same_sha "$RO_DIR/gateway.yaml.abandoned" "$ABANDONED_SHA" \
       && says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
       record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited 1 with the documented sentence and left the file's bytes alone (the retired-manifest exception is covered by a unit row, not rehearsed)"
     else
