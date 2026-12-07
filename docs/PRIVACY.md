@@ -103,8 +103,7 @@ no `.git`), which is what `cargo install mcp-gateway` does;
 a build from any packaged .crate counts, not only the published one. A release
 build you compile yourself from a
 git checkout, `cargo build --release` included, reports it with `+source` added
-(`4.0.0+source`), or as published when built with
-`MCP_GATEWAY_OFFICIAL_RELEASE=1`, so self-built installs are counted apart.
+(`4.0.0+source`), so self-built installs are counted apart.
 
 It contains no hostname, no username, no configuration, no backend or tool
 name, and nothing a client sent. Cloudflare terminates the connection, so

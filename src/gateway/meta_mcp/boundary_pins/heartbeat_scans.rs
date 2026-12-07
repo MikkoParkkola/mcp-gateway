@@ -572,7 +572,6 @@ fn privacy_text_states_the_facts() {
         "`cargo install mcp-gateway`",
         "a build from any packaged .crate counts",
         "`+source`",
-        "`MCP_GATEWAY_OFFICIAL_RELEASE=1`",
     ] {
         assert!(text.contains(fact), "PRIVACY.md does not state {fact:?}");
     }
