@@ -8,8 +8,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::future::BoxFuture;
 use axum::response::IntoResponse;
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::create_router;
