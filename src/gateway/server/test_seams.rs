@@ -251,14 +251,20 @@ pub(super) fn on_inflight_drain_for_test(
     INFLIGHT_DRAIN_HOOKS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((std::sync::Arc::as_ptr(gate) as usize, id, Box::new(hook)));
+        .push((hook_key(gate), id, Box::new(hook)));
     InflightDrainHookGuard(id)
+}
+
+/// The registry key of `gate`: its address, the same for register and lookup.
+#[cfg(test)]
+fn hook_key(gate: &tokio::sync::Semaphore) -> usize {
+    std::ptr::from_ref(gate) as usize
 }
 
 /// Called by the in-flight drain: run the hook a row set for `gate`, if any.
 #[cfg(test)]
 pub(super) fn run_inflight_drain_hook(gate: &tokio::sync::Semaphore, window: std::time::Duration) {
-    let key = std::ptr::from_ref(gate) as usize;
+    let key = hook_key(gate);
     let hook = {
         let mut hooks = INFLIGHT_DRAIN_HOOKS
             .lock()

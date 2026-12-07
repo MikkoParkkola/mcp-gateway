@@ -94,19 +94,40 @@ impl std::io::Write for StallAtBudgetStart {
     }
 }
 
+/// What one run of the scenario could check.
+#[derive(Debug, PartialEq, Eq)]
+enum Checked {
+    /// The audit drain had a window: the order and the writes' completion.
+    OrderAndCompletion,
+    /// The audit drain had none: only the order.
+    OrderOnly,
+}
+
+/// How many times the plain row runs the scenario for an audit window.
+const ATTEMPTS: usize = 3;
+
 #[tokio::test]
 async fn a_record_handed_off_at_the_listener_deadline_lands_before_shutdown_ends() {
-    handed_off_at_the_deadline(Runner::AsIs).await;
+    // A runner that falls behind leaves the audit drain no window, and then
+    // completion cannot be checked; the scenario runs again rather than pass
+    // unchecked.
+    for _ in 0..ATTEMPTS {
+        if handed_off_at_the_deadline(Runner::AsIs).await == Checked::OrderAndCompletion {
+            return;
+        }
+    }
+    panic!("no attempt gave the audit drain a window: completion never checked");
 }
 
 // One runtime thread: the stall's subscriber is thread-local, and the
 // checkpoint task that logs `BUDGET_STARTED` runs on that same thread.
 #[tokio::test(flavor = "current_thread")]
 async fn a_runner_fallen_behind_still_drains_the_late_hand_off_first() {
-    handed_off_at_the_deadline(Runner::Stalled).await;
+    let checked = handed_off_at_the_deadline(Runner::Stalled).await;
+    assert_eq!(checked, Checked::OrderOnly, "a stalled runner leaves no audit window");
 }
 
-async fn handed_off_at_the_deadline(runner: Runner) {
+async fn handed_off_at_the_deadline(runner: Runner) -> Checked {
     let _stall = match runner {
         Runner::AsIs => None,
         Runner::Stalled => {
@@ -218,7 +239,7 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         // running as `run` returns: only the order above is claimed.
         eprintln!("completion skipped, audit window 0");
         client.abort();
-        return;
+        return Checked::OrderOnly;
     }
     eprintln!(
         "completion checked, audit window {} ms",
@@ -246,6 +267,7 @@ async fn handed_off_at_the_deadline(runner: Runner) {
         "the handed-off record landed before run returned: {records:?}"
     );
     client.abort();
+    Checked::OrderAndCompletion
 }
 
 /// A row that ends before its drain leaves no hook behind: a later drain on a
