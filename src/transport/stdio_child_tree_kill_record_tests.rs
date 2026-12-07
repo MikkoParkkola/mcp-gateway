@@ -39,7 +39,11 @@ async fn r_released_a_tree_dropped_before_its_kill_landed_releases_its_ending() 
         sent.iter().any(|s| matches!(s, Sent::KillFailed { .. })),
         "premise: the drop's kill failed: {sent:?}"
     );
-    assert_eq!(state, EndState::Released, "a dropped Pending ending was left Pending");
+    assert_eq!(
+        state,
+        EndState::Released,
+        "a dropped Pending ending was left Pending"
+    );
 }
 
 /// R-reaper-hurried: the reaper's own SIGTERM is read as landing a whole kill reserve after its step, so the
@@ -61,7 +65,10 @@ async fn r_reaper_hurried_a_kill_cut_under_a_minimum_phase_marks_the_ending_hurr
     );
     let now = std::time::Instant::now();
     let landed = now + KILL_RESERVE;
-    assert!(tree.in_grace(now, &|| landed), "premise: the tree still waits");
+    assert!(
+        tree.in_grace(now, &|| landed),
+        "premise: the tree still waits"
+    );
     let end = tree
         .end
         .as_ref()

@@ -346,7 +346,11 @@ fn r_member_fresh_k_kills_a_member_only_the_freeze_loop_found() {
     let mut table = Fake::new(&[(10, 1)]);
     let mut sweep = Sweep::new(id(10), cfg());
     sweep.snapshot(&mut table);
-    assert_eq!(sweep.members().count(), 0, "premise: no snapshot saw a member");
+    assert_eq!(
+        sweep.members().count(),
+        0,
+        "premise: no snapshot saw a member"
+    );
     // The root forks at the sweep's first look, before its stop: only the freeze loop's collect can find 1001.
     let first_look = table.ops + 1;
     table.proc(10).fork_at = Some(first_look);
