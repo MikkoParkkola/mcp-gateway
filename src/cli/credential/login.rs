@@ -85,7 +85,10 @@ fn random_hex() -> Result<String, CredentialError> {
 }
 
 fn is_hex32(part: &str) -> bool {
-    part.len() == 32 && part.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    part.len() == 32
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Saves `secret` under a fresh entry of profile `name` at `origin` and makes
@@ -121,7 +124,9 @@ pub(crate) fn login(
         live => live.map(|live| live.entry),
     };
     let entry = match backend {
-        Backend::Keychain { .. } => format!("{}.{name}.{}", store_id(root, deadline)?, random_hex()?),
+        Backend::Keychain { .. } => {
+            format!("{}.{name}.{}", store_id(root, deadline)?, random_hex()?)
+        }
         Backend::Files { .. } => format!("{name}.{}", random_hex()?),
     };
     files::check_name(&entry)?;
@@ -238,7 +243,10 @@ fn undo(
         }
         reached(Step::RecoveryDeletedEntry)?;
     } else if read_secret(backend, entry).is_ok() {
-        tracing::warn!(entry, "a login's entry no profile names is kept, listed for cleanup");
+        tracing::warn!(
+            entry,
+            "a login's entry no profile names is kept, listed for cleanup"
+        );
     }
     finish(root, backend, name, intent)
 }
@@ -296,8 +304,8 @@ fn read_store_id(root: &Path) -> Result<Option<String>, CredentialError> {
     let Some(bytes) = files::read_store_id(root)? else {
         return Ok(None);
     };
-    let record: StoreId = serde_json::from_slice(&bytes)
-        .map_err(|_| CredentialError::Refused("not a store id"))?;
+    let record: StoreId =
+        serde_json::from_slice(&bytes).map_err(|_| CredentialError::Refused("not a store id"))?;
     if !is_hex32(&record.id) {
         return Err(CredentialError::Refused("not a store id"));
     }

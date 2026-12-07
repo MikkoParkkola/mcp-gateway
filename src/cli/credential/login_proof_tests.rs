@@ -59,7 +59,11 @@ fn a_foreign_file_at_the_chosen_name_survives() {
             let files = Backend::Files { root: root.path() };
             assert_eq!(recover_as(root.path(), files, NAME), Ok(()), "{row}");
         } else {
-            assert_eq!(got, Err(CredentialError::Store(StoreError::Exists)), "{row}");
+            assert_eq!(
+                got,
+                Err(CredentialError::Store(StoreError::Exists)),
+                "{row}"
+            );
         }
         assert_eq!(files_value(root.path(), &entry), b"foreign", "{row}");
         settled(root.path(), &row, None, 1);
@@ -160,7 +164,10 @@ fn a_copied_root_refuses_and_first_uses_agree_on_one_id() {
     let id = std::fs::read(root.path().join("store").join("id.json")).unwrap();
     crate::events::create_private_dir(&copy.path().join("store")).unwrap();
     let target = copy.path().join("store").join("id.json");
-    let (private, link) = (crate::config_persistence::FileMode::Private, crate::config_persistence::Symlink::Replace);
+    let (private, link) = (
+        crate::config_persistence::FileMode::Private,
+        crate::config_persistence::Symlink::Replace,
+    );
     crate::config_persistence::write_atomic(&target, &id, private, link).unwrap();
     let got = login_as(copy.path(), chain(&vault), NAME, b"copy");
     assert!(matches!(got, Err(CredentialError::Refused(_))), "{got:?}");
@@ -218,12 +225,19 @@ fn an_inconclusive_files_check_keeps_the_intent_and_the_scratch() {
         let _kill = kill_at(Step::Marked);
         assert_eq!(login_files(root.path(), b"new"), stopped(Step::Marked));
     }
-    let scratch = root.path().join("credentials").join(format!("{}~new", intent_entry(root.path())));
+    let scratch = root
+        .path()
+        .join("credentials")
+        .join(format!("{}~new", intent_entry(root.path())));
     std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o000)).unwrap();
     let got = recover_as(root.path(), files, NAME);
     assert!(got.is_err(), "{got:?}");
     assert_eq!(listed(root.path(), "intents"), vec!["p.json"]);
-    assert_eq!(listed(root.path(), "credentials").len(), 2, "entry and scratch");
+    assert_eq!(
+        listed(root.path(), "credentials").len(),
+        2,
+        "entry and scratch"
+    );
     std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(recover_as(root.path(), files, NAME), Ok(()));
     settled(root.path(), "files", None, 0);
@@ -262,7 +276,14 @@ fn an_oversized_intent_is_refused_before_writing() {
     let root = private_tempdir().unwrap();
     let files = Backend::Files { root: root.path() };
     let origin = "o".repeat(super::MAX_BYTES);
-    let got = super::login::login(root.path(), files, NAME, &origin, b"k", super::login_tests::soon());
+    let got = super::login::login(
+        root.path(),
+        files,
+        NAME,
+        &origin,
+        b"k",
+        super::login_tests::soon(),
+    );
     assert!(matches!(got, Err(CredentialError::Refused(_))), "{got:?}");
     for sub in ["credentials", "profiles", "intents"] {
         assert!(listed(root.path(), sub).is_empty(), "{sub}");

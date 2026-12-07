@@ -140,8 +140,10 @@ fn unlink_if_same(dir: &Path, entry: &str, file: std::fs::File) -> Result<bool, 
     let held = crate::held_dir::HeldDir::open_owned(dir, me)
         .map_err(|_| CredentialError::Refused("the key folder could not be held"))?
         .ok_or(CredentialError::Missing)?;
-    held.unlink_if_same(entry, &file)
-        .map_err(|e| failed("take back the key", &e))
+    let result = held.unlink_if_same(entry, &file);
+    // Taken by value to match the Windows twin, which must close it first.
+    drop(file);
+    result.map_err(|e| failed("take back the key", &e))
 }
 
 /// Both handles are closed before the remove: a file with a handle open
@@ -149,15 +151,16 @@ fn unlink_if_same(dir: &Path, entry: &str, file: std::fs::File) -> Result<bool, 
 #[cfg(windows)]
 fn unlink_if_same(dir: &Path, entry: &str, file: std::fs::File) -> Result<bool, CredentialError> {
     let path = dir.join(entry);
-    let ours = crate::win_acl::file_identity(&file).map_err(|e| failed("identify the scratch", &e))?;
+    let ours =
+        crate::win_acl::file_identity(&file).map_err(|e| failed("identify the scratch", &e))?;
     drop(file);
     let now = match crate::private_read::open_nofollow(&path) {
         Ok(now) => now,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
         Err(e) => return Err(failed("open the key", &e)),
     };
-    let same = crate::win_acl::file_identity(&now).map_err(|e| failed("identify the key", &e))?
-        == ours;
+    let same =
+        crate::win_acl::file_identity(&now).map_err(|e| failed("identify the key", &e))? == ours;
     drop(now);
     if !same {
         return Ok(false);

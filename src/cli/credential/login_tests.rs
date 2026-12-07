@@ -11,7 +11,6 @@ use super::login::{MAX_PROFILE_NAME, Step, login, recover};
 use super::test_vault::{TestVault, private_tempdir};
 use super::{Backend, CredentialError, Profile, files, read_profile, read_secret};
 use crate::fs_lock::ExclusiveFileLock;
-use crate::secret_store::StoreError;
 
 pub(super) const NAME: &str = "p";
 pub(super) const ORIGIN: &str = "https://gateway.test";
@@ -103,11 +102,21 @@ pub(super) fn live_key(root: &Path, backend: Backend<'_>, row: &str) -> Option<V
 /// none), the store holds `keys` keys and no scratch, and no intent is left.
 pub(super) fn settled(root: &Path, row: &str, expect: Option<&[u8]>, keys: usize) {
     let files = Backend::Files { root };
-    assert_eq!(live_key(root, files, row).as_deref(), expect, "{row}: live key");
+    assert_eq!(
+        live_key(root, files, row).as_deref(),
+        expect,
+        "{row}: live key"
+    );
     let held = listed(root, "credentials");
     assert_eq!(held.len(), keys, "{row}: keys {held:?}");
-    assert!(held.iter().all(|k| !k.ends_with("~new")), "{row}: scratch {held:?}");
-    assert!(listed(root, "intents").is_empty(), "{row}: an intent is left");
+    assert!(
+        held.iter().all(|k| !k.ends_with("~new")),
+        "{row}: scratch {held:?}"
+    );
+    assert!(
+        listed(root, "intents").is_empty(),
+        "{row}: an intent is left"
+    );
 }
 
 const FILES_STEPS: [Step; 8] = [
@@ -181,7 +190,10 @@ pub(super) fn settled_chain(
     assert_eq!(live.as_deref(), expect, "{row}: live key");
     let names = vault.names();
     assert_eq!(names.len(), keys, "{row}: items {names:?}");
-    assert!(listed(root, "intents").is_empty(), "{row}: an intent is left");
+    assert!(
+        listed(root, "intents").is_empty(),
+        "{row}: an intent is left"
+    );
 }
 
 /// K1..K6 on the keychain. A kill after the create returned but before the
@@ -277,7 +289,10 @@ fn each_login_takes_a_fresh_random_entry() {
     for n in 0..3_u8 {
         let entry = login_files(root.path(), &[b'k', n]).unwrap().entry;
         let random = entry.strip_prefix("p.").unwrap();
-        assert!(random.len() == 32 && !random.contains('.'), "{entry}");
+        assert!(
+            random.len() == 32 && !random.contains('.'),
+            "{entry}: not a fresh p.<32 hex> entry"
+        );
         assert!(!seen.contains(&entry), "{entry} reused");
         seen.push(entry);
     }
@@ -414,7 +429,10 @@ mod two_processes {
         let passed = printed.contains("pause passed in the child");
         assert!(run.status.success() && passed, "R1: {printed}");
         settled(root.path(), "R1: the child's login", Some(b"child"), 1);
-        assert!(login_files(root.path(), b"parent").is_ok(), "R1: after release");
+        assert!(
+            login_files(root.path(), b"parent").is_ok(),
+            "R1: after release"
+        );
         settled(root.path(), "R1", Some(b"parent"), 2);
     }
 
