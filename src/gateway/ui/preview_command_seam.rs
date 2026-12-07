@@ -15,7 +15,7 @@ use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
 
 /// What the fake start does once called.
 enum Start {
-    Started(Duration, Started),
+    Started(Duration, Box<Started>),
     Refused(Duration, Refusal),
     Unreaped(tokio::process::Child, Refusal),
 }
@@ -39,7 +39,7 @@ impl Scripted {
     }
 
     pub(crate) fn started_after(delay: Duration, started: Started) -> Self {
-        Self(Script::Start(Start::Started(delay, started)))
+        Self(Script::Start(Start::Started(delay, Box::new(started))))
     }
 
     pub(crate) fn refused_after(delay: Duration, refusal: Refusal) -> Self {
@@ -137,7 +137,7 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
         let answer = match start {
             Start::Started(delay, started) => {
                 tokio::time::sleep(delay).await;
-                Ok(started)
+                Ok(*started)
             }
             Start::Refused(delay, refusal) => {
                 tokio::time::sleep(delay).await;

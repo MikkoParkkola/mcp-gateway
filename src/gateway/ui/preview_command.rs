@@ -15,8 +15,7 @@ use tokio::process::Child;
 use super::Busy;
 use crate::backend::PreviewListing;
 use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
-use crate::protocol::JsonRpcResponse;
-use crate::transport::{PipeFailure, PreviewPipe, Transport, preview_handshake};
+use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
 /// How a command preview ended badly. Closed set: every text is the
 /// gateway's own, with at most a method name and a numeric code.
@@ -27,7 +26,10 @@ pub(super) enum PreviewFailure {
     OutputClosed,
     InputClosed,
     NotJsonRpc,
-    ErrorCode { method: &'static str, code: i32 },
+    ErrorCode {
+        method: &'static str,
+        code: i32,
+    },
     UnsupportedVersion,
     FrameOverCap,
     OverBudget,
@@ -40,7 +42,6 @@ pub(super) enum PreviewFailure {
 
 impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {
-        return StatusCode::OK;
         match self {
             Self::Deadline => StatusCode::GATEWAY_TIMEOUT,
             Self::TeardownOverdue => StatusCode::INTERNAL_SERVER_ERROR,
@@ -55,7 +56,6 @@ impl PreviewFailure {
 
 impl std::fmt::Display for PreviewFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        return f.write_str("red");
         match self {
             Self::Deadline => f.write_str("the server did not answer within 30 s"),
             Self::Exited => f.write_str("the server exited before it answered"),
@@ -105,10 +105,31 @@ pub(super) fn command_of(
     Some(Ok((target, protocol_version.clone())))
 }
 
+/// A refusal as describe answers it: 422 with the refusal's own text.
+pub(super) fn refused(refusal: &Refusal) -> Response {
+    super::flat_error(StatusCode::UNPROCESSABLE_ENTITY, refusal.to_string()).into_response()
+}
+
+/// A confirmed command preview on `state`'s gateway, hiding the loaded
+/// config file's folder as well.
+pub(super) async fn run_on(
+    state: &crate::gateway::router::AppState,
+    busy: Busy,
+    name: String,
+    (target, configured): (Target, Option<String>),
+    described: Value,
+) -> Response {
+    let config_path = state
+        .meta_mcp
+        .reload_context()
+        .map(|context| context.config_path.clone());
+    let protected = protected_dir(config_path.as_deref());
+    run(busy, name, target, protected, configured, described).await
+}
+
 /// The loaded config file's folder, which the sandbox hides as well; with no
 /// config file loaded, nothing beyond the sandbox's own list (D8).
 pub(super) fn protected_dir(config_path: Option<&Path>) -> Vec<PathBuf> {
-    return Vec::new();
     config_path
         .and_then(Path::parent)
         .map(Path::to_path_buf)
@@ -119,7 +140,6 @@ pub(super) fn protected_dir(config_path: Option<&Path>) -> Vec<PathBuf> {
 /// Whether describe may offer `target` a preview: the command's own plan
 /// first, then the host (D1, D2). No token is minted on a refusal.
 pub(super) async fn admit(target: &Target) -> Result<(), Refusal> {
-    return Ok(());
     crate::preview_sandbox::check(target)?;
     host().await
 }
@@ -148,7 +168,6 @@ pub(super) async fn run(
     configured: Option<String>,
     described: Value,
 ) -> Response {
-    return super::flat_error(StatusCode::NOT_IMPLEMENTED, "red").into_response();
     let began = tokio::time::Instant::now();
     let deadline = began + super::PREVIEW_CAP;
     let (returned, start_returned) = tokio::sync::oneshot::channel();
@@ -164,7 +183,10 @@ pub(super) async fn run(
     let task = tokio::spawn(job.run(busy, returned));
     // A start that returned, or a task that ended without saying so: either
     // way the task's own answer follows.
-    if tokio::time::timeout_at(deadline, start_returned).await.is_err() {
+    if tokio::time::timeout_at(deadline, start_returned)
+        .await
+        .is_err()
+    {
         return PreviewFailure::Deadline.answer();
     }
     task.await.unwrap_or_else(|_| {
@@ -199,11 +221,11 @@ impl Job {
         // namespace's PID 1 and everything in it; the reaper holds Busy.
         let _ = child.start_kill();
         let closing = tokio::time::Instant::now();
-        let reaper = tokio::spawn(async move {
-            reap(child).await;
-            drop(busy);
-        });
-        if tokio::time::timeout(super::TEARDOWN_CAP, reaper).await.is_err() {
+        let reaper = spawn_reaper(child, busy);
+        if tokio::time::timeout(super::TEARDOWN_CAP, reaper)
+            .await
+            .is_err()
+        {
             return PreviewFailure::TeardownOverdue.answer();
         }
         let teardown = closing.elapsed();
@@ -223,10 +245,7 @@ impl Job {
     /// Busy until it is.
     fn refused(&self, failed: StartFailed, busy: Busy) -> Response {
         if let Some(child) = failed.unreaped {
-            tokio::spawn(async move {
-                reap(child).await;
-                drop(busy);
-            });
+            spawn_reaper(child, busy);
             return PreviewFailure::TeardownOverdue.answer();
         }
         if tokio::time::Instant::now() >= self.deadline {
@@ -242,65 +261,24 @@ impl Job {
             return Err(PreviewFailure::Protocol);
         };
         if let Some(stderr) = child.stderr.take() {
-            tokio::spawn(drain(stderr));
+            spawn_drain(stderr);
         }
         let pipe = PreviewPipe::new(stdin, stdout);
-        let tap = Tap {
-            pipe: &pipe,
-            error: parking_lot::Mutex::new(None),
-        };
         let steps = async {
-            preview_handshake(&tap, self.configured.as_deref())
+            preview_handshake(&pipe, self.configured.as_deref())
                 .await
                 .map_err(|_| Phase::Handshake)?;
-            crate::backend::list_tools_for_preview(&self.name, &tap)
+            crate::backend::list_tools_for_preview(&self.name, &pipe)
                 .await
                 .map_err(|_| Phase::Listing)
         };
         let outcome = match tokio::time::timeout_at(self.deadline, steps).await {
             Err(_) => Err(PreviewFailure::Deadline),
             Ok(Ok(listing)) => Ok(listing),
-            Ok(Err(phase)) => Err(classify(&pipe, &tap, phase, child).await),
+            Ok(Err(phase)) => Err(classify(&pipe, phase, child).await),
         };
         let _ = pipe.close().await;
         outcome
-    }
-}
-
-/// The pipe, noting the method and code of a JSON-RPC error answer, so a
-/// failed handshake or listing names them without the server's own text.
-struct Tap<'a> {
-    pipe: &'a PreviewPipe,
-    error: parking_lot::Mutex<Option<(&'static str, i32)>>,
-}
-
-#[async_trait::async_trait]
-impl Transport for Tap<'_> {
-    async fn request(&self, method: &str, params: Option<Value>) -> crate::Result<JsonRpcResponse> {
-        let answer = self.pipe.request(method, params).await?;
-        if let Some(error) = &answer.error {
-            let named = match method {
-                "initialize" => Some("initialize"),
-                "tools/list" => Some("tools/list"),
-                _ => None,
-            };
-            if let Some(named) = named {
-                *self.error.lock() = Some((named, error.code));
-            }
-        }
-        Ok(answer)
-    }
-
-    async fn notify(&self, method: &str, params: Option<Value>) -> crate::Result<()> {
-        self.pipe.notify(method, params).await
-    }
-
-    fn is_connected(&self) -> bool {
-        self.pipe.is_connected()
-    }
-
-    async fn close(&self) -> crate::Result<()> {
-        self.pipe.close().await
     }
 }
 
@@ -318,7 +296,7 @@ const EXIT_GRACE: Duration = Duration::from_millis(100);
 
 /// The closed failure for a step that returned an error: the pipe's own kind
 /// first, then a JSON-RPC error's method and code, then the revision check.
-async fn classify(pipe: &PreviewPipe, tap: &Tap<'_>, phase: Phase, child: &mut Child) -> PreviewFailure {
+async fn classify(pipe: &PreviewPipe, phase: Phase, child: &mut Child) -> PreviewFailure {
     match pipe.failure() {
         Some(PipeFailure::OutputEnded) => {
             let until = tokio::time::Instant::now() + EXIT_GRACE;
@@ -336,10 +314,21 @@ async fn classify(pipe: &PreviewPipe, tap: &Tap<'_>, phase: Phase, child: &mut C
         Some(PipeFailure::NotJsonRpc) => PreviewFailure::NotJsonRpc,
         Some(PipeFailure::FrameOverCap) => PreviewFailure::FrameOverCap,
         Some(PipeFailure::OverBudget) => PreviewFailure::OverBudget,
-        None => match (*tap.error.lock(), phase) {
-            (Some((method, code)), _) => PreviewFailure::ErrorCode { method, code },
+        None => match (pipe.error_answer(), phase) {
+            (Some((method, code)), _) => match method.as_str() {
+                "initialize" => PreviewFailure::ErrorCode {
+                    method: "initialize",
+                    code,
+                },
+                "tools/list" => PreviewFailure::ErrorCode {
+                    method: "tools/list",
+                    code,
+                },
+                _ => PreviewFailure::Protocol,
+            },
             (None, Phase::Handshake) => PreviewFailure::UnsupportedVersion,
-            (None, Phase::Listing) => PreviewFailure::Protocol,
+            // The shared drain refuses an unreadable page (list_drain.rs).
+            (None, Phase::Listing) => PreviewFailure::Malformed,
         },
     }
 }
@@ -369,10 +358,22 @@ async fn reap(child: Child) {
     }
 }
 
-/// A child's stderr, read into nothing: the stream is the package's as much
-/// as the helper's, so no byte of it is kept or shown (D4, D5).
-async fn drain(mut stderr: tokio::process::ChildStderr) {
-    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+/// Starts a task that reaps the killed `child` and then lets `busy` go, so
+/// no next preview starts while this one's process exists (D4).
+fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        reap(child).await;
+        drop(busy);
+    })
+}
+
+/// Starts a task that reads a child's stderr into nothing: the stream is the
+/// package's as much as the helper's, so no byte of it is kept or shown (D4,
+/// D5). It ends when the child's end of the pipe closes.
+fn spawn_drain(mut stderr: tokio::process::ChildStderr) {
+    tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+    });
 }
 
 #[cfg(test)]

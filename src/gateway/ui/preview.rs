@@ -252,13 +252,9 @@ pub(super) async fn preview_backend(
     if let Some(refusal) = refusal(&backend) {
         return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refusal.reason()).into_response();
     }
-    let command = match command::command_of(&backend) {
-        Some(Ok(found)) => Some(found),
-        Some(Err(refused)) => {
-            return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refused.to_string())
-                .into_response();
-        }
-        None => None,
+    let command = match command::command_of(&backend).transpose() {
+        Ok(command) => command,
+        Err(refusal) => return command::refused(&refusal),
     };
     let (transport, url) = transport_label(&backend);
     let described = json!({
@@ -277,27 +273,14 @@ pub(super) async fn preview_backend(
     };
 
     let Some(token) = request.confirm else {
-        // A command server is offered a preview only when its plan and this
-        // host both allow one: a refusal mints no token (D1).
+        // A command preview is offered only when its plan and the host allow one.
         if let Some((target, _)) = &command
-            && let Err(refused) = command::admit(target).await
+            && let Err(refusal) = command::admit(target).await
         {
-            return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refused.to_string())
-                .into_response();
+            return command::refused(&refusal);
         }
         let payload = Payload::mint_preview(principal, digest, now);
-        return match state.continuation.keyring().mint(&payload) {
-            Ok(confirm) => (
-                StatusCode::ACCEPTED,
-                Json(json!({"confirm": confirm, "preview": described})),
-            )
-                .into_response(),
-            Err(_) => flat_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cannot issue a confirmation now",
-            )
-            .into_response(),
-        };
+        return described_answer(&state, &payload, &described);
     };
 
     // Busy first, then redeem: a busy answer never spends the token.
@@ -312,13 +295,8 @@ pub(super) async fn preview_backend(
         .into_response();
     }
     let name = add.name;
-    if let Some((target, configured)) = command {
-        let config_path = state
-            .meta_mcp
-            .reload_context()
-            .map(|context| context.config_path.clone());
-        let protected = command::protected_dir(config_path.as_deref());
-        return command::run(busy, name, target, protected, configured, described).await;
+    if let Some(found) = command {
+        return command::run_on(&state, busy, name, found, described).await;
     }
     // A task, not this request's future: a client that disconnects drops the
     // request, never the teardown, and the guard goes only once that is done.
@@ -330,6 +308,23 @@ pub(super) async fn preview_backend(
     task.await.unwrap_or_else(|_| {
         flat_error(StatusCode::INTERNAL_SERVER_ERROR, "the preview failed").into_response()
     })
+}
+
+/// The describe step's answer: what a run would do, and the confirmation
+/// token that admits it.
+fn described_answer(state: &AppState, payload: &Payload, described: &Value) -> Response {
+    match state.continuation.keyring().mint(payload) {
+        Ok(confirm) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"confirm": confirm, "preview": described})),
+        )
+            .into_response(),
+        Err(_) => flat_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cannot issue a confirmation now",
+        )
+        .into_response(),
+    }
 }
 
 /// Open, check and spend a preview confirmation in one step.

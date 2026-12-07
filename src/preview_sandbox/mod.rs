@@ -213,14 +213,20 @@ pub(crate) struct StartFailed {
             feature = "sandbox-fixtures",
             feature = "webui"
         )),
-        expect(dead_code, reason = "only the Linux sandbox, the fixtures and the preview route read it")
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox, the fixtures and the preview route read it"
+        )
     )]
     pub(crate) refusal: Refusal,
     // Read by the Linux probe and the preview route, which reap it; off Linux
     // without the web UI nothing reads it.
     #[cfg_attr(
         not(any(target_os = "linux", feature = "webui")),
-        expect(dead_code, reason = "only the Linux sandbox and the preview route read it")
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox and the preview route read it"
+        )
     )]
     pub(crate) unreaped: Option<tokio::process::Child>,
 }

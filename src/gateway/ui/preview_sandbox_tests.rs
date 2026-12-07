@@ -169,7 +169,10 @@ async fn opened(response: Response) -> (u16, Value) {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 /// A refusal or failure: exactly `{"error": text}` under `status`.
@@ -344,8 +347,7 @@ async fn r5o_an_empty_listing_answers_200() {
 /// R5p: exiting just after the listing is not a failure.
 #[tokio::test(flavor = "current_thread")]
 async fn r5p_an_exit_after_the_listing_answers_200() {
-    let (_server, response) =
-        run_f1(&[("TOOLS", &two_tools()), ("EXIT_AFTER_LIST", "1")]).await;
+    let (_server, response) = run_f1(&[("TOOLS", &two_tools()), ("EXIT_AFTER_LIST", "1")]).await;
     let (status, body) = opened(response).await;
     assert_eq!(status, 200, "body {body}");
     assert_eq!(body["tools"].as_array().map(Vec::len), Some(2));
@@ -412,7 +414,11 @@ async fn r7_a_server_request_gets_the_fixed_refusal() {
     let (status, body) = opened(response).await;
     assert_eq!(status, 200, "body {body}");
     let lines = server.lines();
-    assert_eq!(lines.len(), 4, "initialize, refusal, initialized, tools/list: {lines:?}");
+    assert_eq!(
+        lines.len(),
+        4,
+        "initialize, refusal, initialized, tools/list: {lines:?}"
+    );
     let refusal: Value = serde_json::from_str(&lines[1]).expect("refusal line");
     assert_eq!(refusal["id"], json!("s1"));
     assert_eq!(refusal["error"]["code"], json!(-32601));
@@ -421,8 +427,7 @@ async fn r7_a_server_request_gets_the_fixed_refusal() {
 /// R9c: a megabyte on stderr before the first answer does not stall it.
 #[tokio::test(flavor = "current_thread")]
 async fn r9c_stderr_is_drained() {
-    let (_server, response) =
-        run_f1(&[("STDERR_BYTES", "1048576"), ("TOOLS", &two_tools())]).await;
+    let (_server, response) = run_f1(&[("STDERR_BYTES", "1048576"), ("TOOLS", &two_tools())]).await;
     let (status, body) = opened(response).await;
     assert_eq!(status, 200, "body {body}");
 }
@@ -433,7 +438,10 @@ async fn r9c_stderr_is_drained() {
 #[tokio::test(flavor = "current_thread")]
 async fn r4_a_forged_refusal_on_stderr_is_an_exit() {
     let (_server, response) = run_f1(&[
-        ("STDERR_LINE", "preview-sandbox: refused at CANARY-4 binding"),
+        (
+            "STDERR_LINE",
+            "preview-sandbox: refused at CANARY-4 binding",
+        ),
         ("ON_INIT", "exit:3"),
     ])
     .await;
@@ -480,7 +488,10 @@ async fn r5k_the_refusal_write_finds_the_input_shut() {
 /// R5d, R5e: a frame that is not JSON, and an error that is not JSON-RPC.
 #[tokio::test(flavor = "current_thread")]
 async fn r5d_r5e_frames_that_are_not_json_rpc() {
-    for knobs in [[("BEFORE", "not json {")], [("ON_INIT", "error:\"CANARY-5e\"")]] {
+    for knobs in [
+        [("BEFORE", "not json {")],
+        [("ON_INIT", "error:\"CANARY-5e\"")],
+    ] {
         let (_server, response) = run_f1(&knobs).await;
         failed_with(response, PreviewFailure::NotJsonRpc).await;
     }
@@ -536,8 +547,16 @@ async fn r6a_a_frame_past_the_cap() {
 #[test]
 fn r5m_failure_texts_and_statuses() {
     let own = [
-        (PreviewFailure::Deadline, 504, "the server did not answer within 30 s"),
-        (PreviewFailure::Exited, 502, "the server exited before it answered"),
+        (
+            PreviewFailure::Deadline,
+            504,
+            "the server did not answer within 30 s",
+        ),
+        (
+            PreviewFailure::Exited,
+            502,
+            "the server exited before it answered",
+        ),
         (
             PreviewFailure::OutputClosed,
             502,
@@ -566,7 +585,11 @@ fn r5m_failure_texts_and_statuses() {
             502,
             "the server's tools/list result is malformed",
         ),
-        (PreviewFailure::Protocol, 502, "the server broke the MCP protocol"),
+        (
+            PreviewFailure::Protocol,
+            502,
+            "the server broke the MCP protocol",
+        ),
     ];
     for (failure, status, text) in own {
         assert_eq!(failure.to_string(), text);
@@ -621,11 +644,21 @@ async fn r8b_an_overrunning_start_is_answered_at_the_deadline() {
     let key = fresh_key();
     let began = tokio::time::Instant::now();
     let response = confirmed(key, None).await;
-    assert_eq!(began.elapsed(), Duration::from_secs(30), "answered at the deadline");
+    assert_eq!(
+        began.elapsed(),
+        Duration::from_secs(30),
+        "answered at the deadline"
+    );
     assert_eq!(seam::starts_finished(), 0, "the start still runs");
     failed_with(response, PreviewFailure::Deadline).await;
-    assert!(Busy::for_key(key).is_none(), "Busy kept while the start runs");
-    assert!(freed_within(key, Duration::from_secs(20)).await, "freed after the reap");
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy kept while the start runs"
+    );
+    assert!(
+        freed_within(key, Duration::from_secs(20)).await,
+        "freed after the reap"
+    );
     assert_eq!(seam::starts_finished(), 1);
 }
 
@@ -639,7 +672,10 @@ async fn r9_busy_until_the_reap_then_the_answer() {
     let key = fresh_key();
     let first = tokio::spawn(confirmed(key, None));
     tokio::time::sleep(Duration::from_millis(700)).await;
-    assert!(Busy::for_key(key).is_none(), "a second run finds Busy taken");
+    assert!(
+        Busy::for_key(key).is_none(),
+        "a second run finds Busy taken"
+    );
     let (status, _) = opened(first.await.expect("run task")).await;
     assert_eq!(status, 200);
     assert_eq!(seam::reaps(), 1, "reaped before the answer");

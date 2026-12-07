@@ -410,7 +410,10 @@ async fn a_command_preview_is_refused_on_a_host_without_the_sandbox() {
     {
         let suffix = mcp_gateway::preview_sandbox::Refusal::Unsupported.to_string();
         let tail = suffix.rsplit_once(';').map_or("", |(_, tail)| tail);
-        assert!(said.ends_with(tail), "the refusal carries its reason: {body}");
+        assert!(
+            said.ends_with(tail),
+            "the refusal carries its reason: {body}"
+        );
     }
     assert!(!marker.exists(), "the command never ran");
 }

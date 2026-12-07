@@ -74,6 +74,10 @@ struct Wire {
 pub(crate) struct PreviewPipe {
     wire: tokio::sync::Mutex<Wire>,
     failure: parking_lot::Mutex<Option<PipeFailure>>,
+    /// The method and code of the last answer that was a JSON-RPC error:
+    /// this pipe's own method name and a number, never the server's text.
+    #[cfg(feature = "webui")]
+    error_answer: parking_lot::Mutex<Option<(String, i32)>>,
     closed: AtomicBool,
     refused: AtomicU64,
 }
@@ -90,6 +94,8 @@ impl PreviewPipe {
                 frame: Vec::new(),
             }),
             failure: parking_lot::Mutex::new(None),
+            #[cfg(feature = "webui")]
+            error_answer: parking_lot::Mutex::new(None),
             closed: AtomicBool::new(false),
             refused: AtomicU64::new(0),
         }
@@ -100,7 +106,16 @@ impl PreviewPipe {
         *self.failure.lock()
     }
 
-    /// How many of the server's own requests got the fixed refusal.
+    /// The method and code of the last error answer, if one came. Read only
+    /// by the web UI's preview route, so built only with it.
+    #[cfg(feature = "webui")]
+    pub(crate) fn error_answer(&self) -> Option<(String, i32)> {
+        self.error_answer.lock().clone()
+    }
+
+    /// How many of the server's own requests got the fixed refusal. Read
+    /// only by the pipe's rows.
+    #[cfg(test)]
     pub(crate) fn client_requests_refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
     }
@@ -207,6 +222,10 @@ impl PreviewPipe {
                 serde_json::from_value(value).map_err(|_| self.fail(PipeFailure::NotJsonRpc))?;
             // An answer to an id this pipe never sent is dropped.
             if answer.id == Some(RequestId::Number(id)) {
+                #[cfg(feature = "webui")]
+                if let Some(error) = &answer.error {
+                    *self.error_answer.lock() = Some((method.to_owned(), error.code));
+                }
                 return Ok(answer);
             }
         }
