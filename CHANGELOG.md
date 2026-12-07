@@ -45,9 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   yet. The default image does not carry npm.
   ([#5654](https://github.com/MikkoParkkola/mcp-gateway/pull/5654))
 - **node-tar CVE-2026-140229 in the `-full` image's npm is excepted until
-  2027-01-02.** It triggers only while `npx` extracts a package, which then
-  runs that package anyway. npm cannot use the fixed `tar` 8 yet; replacing
-  npm with pnpm is planned.
+  2027-01-02.** The exception accepts a denial of service while that npm
+  extracts an affected package archive, one that the operator's config chose
+  to fetch. No npm release can use the fixed `tar` 8 yet; a move to pnpm is
+  planned.
   ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
 - **RUSTSEC-2024-0449 stays excepted, now until 2027-06-30.** It flags
   `unsafe-libyaml` as unmaintained, not as a vulnerability; the exception holds
