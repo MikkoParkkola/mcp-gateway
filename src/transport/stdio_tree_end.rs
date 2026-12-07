@@ -577,11 +577,11 @@ impl Ports for HostPorts {
 /// a wait that ends early only once no handover is in flight and every published tree is reaped; then the final
 /// pass over everything published by then, late ones included, until the deadline; then a wait, never past the
 /// deadline, for the reaps of what was killed. R's warn line is logged when any list is not empty. Returns K's
-/// report and the final pass's, apart.
+/// report and the final pass's, apart, then R as settled.
 pub(super) async fn end_at_return(
     published: &parking_lot::Mutex<Published>,
     deadline: tokio::time::Instant,
-) -> [Report; 2] {
+) -> [Report; 3] {
     let last_call = k_cutoff(deadline);
     let first = published.lock().take_copy(Admission::Finalized);
     let k_pass = kill_published(&first, &HostPorts, last_call.into_std());
@@ -605,6 +605,9 @@ pub(super) async fn end_at_return(
     let mut last_pass = kill_published(&last, &HostPorts, deadline.into_std());
     last_pass.in_flight = in_flight;
     wait_until(deadline, || all_reaped(&last)).await;
+    // A row may park the return right before it assembles R.
+    #[cfg(test)]
+    seam::here_keyed(seam::At::BeforeReport, seam::key_of(published));
     // R tells what is left at the return, so it is read from the endings now, after the passes and the wait.
     let mut left = k_pass.clone();
     left.merge(last_pass.clone());
@@ -612,7 +615,7 @@ pub(super) async fn end_at_return(
     if let Some(line) = left.line() {
         tracing::warn!("{line}");
     }
-    [k_pass, last_pass]
+    [k_pass, last_pass, left]
 }
 
 /// When K's pass and the wait for handovers in flight end: one minimum phase before `deadline`, which the final

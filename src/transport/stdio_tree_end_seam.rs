@@ -24,6 +24,8 @@ pub(crate) enum At {
     StartKillBeforeSend,
     /// The stop's return, right before its final copy of the list (keyed by that list, not a pid).
     BeforeFinalCopy,
+    /// The stop's return, after its final pass and wait, right before it assembles R (keyed by the list).
+    BeforeReport,
 }
 
 /// One armed place: reached by the parked thread, released by the row.

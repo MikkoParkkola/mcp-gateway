@@ -97,11 +97,11 @@ impl StopDeadline {
         tree_end::seam::key_of(&self.published)
     }
 
-    /// Test-only: the last return's two passes, K's and then the final one's,
+    /// Test-only: the last return's reports, K's, the final pass's and R as settled,
     /// each as its lists by name with raw pids, so a row can tell which pass
-    /// sent a kill.
+    /// sent a kill and what R names.
     #[cfg(all(test, unix))]
-    pub(crate) fn last_return_for_test(&self) -> Option<[PassLists; 2]> {
+    pub(crate) fn last_return_for_test(&self) -> Option<[PassLists; 3]> {
         self.last_report.lock().as_ref().map(|passes| {
             passes.each_ref().map(|pass| {
                 pass.fields()

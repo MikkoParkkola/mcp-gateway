@@ -466,3 +466,39 @@ async fn r_k_hurried_the_return_marks_a_tree_it_kills_too_soon_after_its_sigterm
         drop(tree);
     }
 }
+
+/// R-late-closed: a handover published once admission has closed (after the final pass's copy) is killed on the
+/// handing thread and is in neither pass, yet R, assembled after it, names its never-recorded leader `unvisited`.
+/// The return is parked right before it assembles R, on its own thread. Sabotage: R settles over the final pass's
+/// copy only -> red.
+#[tokio::test]
+async fn r_late_closed_r_names_a_handover_published_after_the_final_copy() {
+    let (_wa, a) = started(STAYS, None).await;
+    let deadline = joined(&a);
+    let _ = leader(&a).await;
+    let mut kept = a.child.lock().tree.take().expect("a started tree");
+    kept.publish_to(&deadline);
+    let (_wb, b) = started(STAYS, None).await;
+    let late = leader(&b).await;
+    let mut tree = b.child.lock().tree.take().expect("a started tree");
+    let parked = seam::arm_keyed(At::BeforeReport, deadline.seam_key_for_test());
+    let returning = {
+        let deadline = Arc::clone(&deadline);
+        let stop = tokio::time::Instant::now() + Duration::from_secs(1);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            runtime.block_on(deadline.end_at_return(stop));
+        })
+    };
+    assert!(parked.wait_reached(), "premise: the return reached R");
+    tree.publish_to(&deadline);
+    parked.release();
+    returning.join().expect("the return ends");
+    let raw = late.as_raw_nonzero().get();
+    let r = listed(&deadline, 2, "unvisited");
+    assert!(r.contains(&raw), "R missed the late handover: {r:?}");
+    drop((kept, tree));
+}

@@ -43,6 +43,17 @@ fn r_unrecorded_a_reaped_marked_ending_after_the_return_stays_in_r() {
     );
 }
 
+/// Settle alone, on an empty report, names a retained reaped ending that is still marked: no pass has to have
+/// read it. Sabotage: settle reads the mark only from the passes' lists -> red.
+#[test]
+fn r_unrecorded_settle_alone_names_a_retained_marked_ending() {
+    let e = end(1504, EndState::Reaped);
+    e.lock().expect("lock").unrecorded = true;
+    let mut report = Report::default();
+    report.settle(&[(pid(1504), Arc::clone(&e))]);
+    assert_eq!(raws(&report.unvisited), [1504], "{report:?}");
+}
+
 /// Before any return, reaped entries are pruned, marked or not: the list stays bounded however many handovers a
 /// long-lived gateway makes. (A crashed backend reaped before any stop goes unreported, as before.)
 #[test]
