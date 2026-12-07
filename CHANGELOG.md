@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-12-07
+
+### Added
+
+- **An anonymous daily heartbeat.** Official release builds send one small
+  report a day: project, event, version, runtime, an install id, the install
+  date and a machine id. `DO_NOT_TRACK` or `NO_TELEMETRY` turns it off, and it
+  stays off under CI. Startup and requests never wait for it. The README's
+  Privacy section has the details.
+  ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
+
+### Fixed
+
+- **A stop no longer hangs on an open HTTP connection.** The HTTP server waited
+  without limit for every accepted connection to close, and a streaming
+  response never does, so a stop ran into the container's kill timeout and the
+  teardown after it (in-flight drain, `stop_all`, shutdown saves) never ran.
+  The wait is now bounded by `server.shutdown_timeout`. By
+  [@terafin](https://github.com/terafin)
+  ([#5043](https://github.com/MikkoParkkola/mcp-gateway/pull/5043)), ported in
+  [#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116).
+
+### Security
+
+- **Dependency advisories.** serde_json 1.0.157 (RUSTSEC-2026-0649, -0650);
+  chacha20 and pin-project-lite, both yanked, moved to their current patch
+  releases. ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+- **url 2.5.9** (RUSTSEC-2026-0592).
+  ([#5653](https://github.com/MikkoParkkola/mcp-gateway/pull/5653))
+- **The `-full` image's node-tar CVEs are excepted until 2027-01-02.** They
+  come from the `tar` bundled with npm, and no npm release ships a fixed `tar`
+  yet. The default image does not carry npm.
+  ([#5654](https://github.com/MikkoParkkola/mcp-gateway/pull/5654))
+
 ### Removed
 
 - **`cloudflare_manage`, a built-in capability that failed on every call.** It
