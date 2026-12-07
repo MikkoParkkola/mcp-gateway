@@ -136,10 +136,12 @@ fn assert_control_bound(prepared: &launcher::Prepared) {
     assert_eq!(mode, 0o700, "{}", dir.display());
 }
 
-/// R47, kills "the prepare binds outside the runtime" (the blocking closure
-/// without the runtime entered panics at the bind): the real prepare for `sh`
-/// binds its control socket, and for an npx target its proxy too, whose
-/// accept task answers a CONNECT with no credential 407.
+/// R47, kills "the prepare binds no control socket": the real prepare for
+/// `sh`, run in the blocking closure, binds its control socket, and for an
+/// npx target its proxy too, whose accept task answers a CONNECT with no
+/// credential 407. Tokio's blocking threads already carry the runtime, so
+/// no row can kill dropping the closure's explicit `enter()`; it stays so
+/// the bind never depends on that.
 #[tokio::test(flavor = "current_thread")]
 async fn r47_the_real_prepare_binds_inside_the_blocking_closure() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
