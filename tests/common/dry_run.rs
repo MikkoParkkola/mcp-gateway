@@ -85,7 +85,8 @@ pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Every file and folder under `root`, a file with its bytes, leaving out only config lock sidecars
+/// Every file, folder and symlink under `root`: a file with its bytes, a link with its target (never followed, so a
+/// dangling link or one to a parent is recorded as itself), leaving out only config lock sidecars
 /// (`.<name>.yaml.lock`), which a dry run may create. A folder counts, so a store that made its own folder or lock on
 /// open shows.
 pub fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
@@ -95,7 +96,13 @@ pub fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         for entry in std::fs::read_dir(&dir).expect("dir").flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
+            let kind = entry.file_type().expect("file type");
+            if kind.is_symlink() {
+                let target = std::fs::read_link(&path).expect("link target");
+                let mut text = b"link:".to_vec();
+                text.extend_from_slice(target.to_string_lossy().as_bytes());
+                found.insert(path.clone(), Some(text));
+            } else if kind.is_dir() {
                 found.insert(path.clone(), None);
                 dirs.push(path);
             } else if !(name.starts_with('.') && name.ends_with(".yaml.lock")) {
