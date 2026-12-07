@@ -21,7 +21,8 @@ fn joined(t: &StdioTransport) -> Arc<StopDeadline> {
     deadline
 }
 
-/// The raw pids `list` names in `pass` (0: the kill at the return, 1: the final pass) of the last return.
+/// The raw pids `list` names in `pass` (0: the kill at the return, 1: the final pass, 2: R as settled) of the last
+/// return.
 fn listed(deadline: &StopDeadline, pass: usize, list: &str) -> Vec<i32> {
     let passes = deadline
         .last_return_for_test()
@@ -497,6 +498,7 @@ async fn r_late_closed_r_names_a_handover_published_after_the_final_copy() {
     let late = leader(&b).await;
     let mut tree = b.child.lock().tree.take().expect("a started tree");
     let parked = seam::arm_keyed(At::BeforeReport, deadline.seam_key_for_test());
+    let (done, ended) = std::sync::mpsc::channel();
     let returning = {
         let deadline = Arc::clone(&deadline);
         let stop = tokio::time::Instant::now() + Duration::from_secs(1);
@@ -506,12 +508,17 @@ async fn r_late_closed_r_names_a_handover_published_after_the_final_copy() {
                 .build()
                 .expect("runtime");
             runtime.block_on(deadline.end_at_return(stop));
+            let _ = done.send(());
         })
     };
     assert!(parked.wait_reached(), "premise: the return reached R");
     tree.publish_to(&deadline);
     parked.release();
-    returning.join().expect("the return ends");
+    // Bounded, as the lock row's return: a hang fails by name, never by the harness.
+    ended
+        .recv_timeout(HANG_BOUND)
+        .expect("the return ends by its deadline");
+    returning.join().expect("the return thread");
     let raw = late.as_raw_nonzero().get();
     let r = listed(&deadline, 2, "unvisited");
     assert!(r.contains(&raw), "R missed the late handover: {r:?}");

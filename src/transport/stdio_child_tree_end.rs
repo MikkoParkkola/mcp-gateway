@@ -38,6 +38,14 @@ impl ChildTree {
                 self.kill_first = true;
                 self.ending = Ending::Now;
                 self.start_kill();
+                // The return may already have taken R's copy, so this tree names itself: killed on its own thread,
+                // its members never recorded. Published in the window before R's copy, it is named twice, never
+                // missed.
+                tracing::warn!(
+                    "{} unvisited=[{}]",
+                    super::super::tree_end::R_PREFIX,
+                    pid.as_raw_nonzero().get()
+                );
             }
         }
     }
