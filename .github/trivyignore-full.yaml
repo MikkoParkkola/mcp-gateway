@@ -45,6 +45,10 @@ vulnerabilities:
     paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
     expired_at: 2027-01-02
     statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
+  - id: CVE-2026-140242
+    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
+    expired_at: 2027-01-02
+    statement: 'npm''s bundled node-tar (GHSA-ph3c-p786-j4rp, CWE-1284): a non-finite PAX size causes entry loss and an uncaught exception; fixed in 7.5.24, but that fix is not taken because 7.5.22 and later add 4 HIGH CVEs (including a symlink escape) that only tar 8 fixes, and npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); npm''s bundled 7.5.21 is kept; remove when npm supports tar 8.'
   - id: CVE-2026-140244
     paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
     expired_at: 2027-01-02
