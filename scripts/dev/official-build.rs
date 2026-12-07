@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The official-build rule and the package's build script (Cargo.toml's
 //! `build`), which prints the cfg; the heartbeat rows include this file as a
-//! module to test the rule itself. Only a build this rule calls official
-//! compiles with `cfg(mcp_gateway_official)`, and only such a release build
-//! sends the heartbeat.
+//! module to test the rule itself. A build this rule calls official compiles
+//! with `cfg(mcp_gateway_official)`, and its heartbeat reports the plain
+//! version; every other build adds `+source`.
 
 use std::path::{Path, PathBuf};
 

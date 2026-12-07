@@ -446,7 +446,8 @@ jobs:
           target: runtime
           load: true
           tags: ${{ steps.meta.outputs.tags }}
-          # The released image is an official build: it sends the heartbeat.
+          # The released image is an official build: its heartbeat reports
+          # the plain version, without +source.
           build-args: |
             MCP_GATEWAY_OFFICIAL_RELEASE=1
 

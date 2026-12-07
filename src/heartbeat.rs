@@ -3,10 +3,11 @@
 //! The daily anonymous heartbeat: at most one POST per UTC day per data
 //! directory to the shared receiver, with `project`, `event`, `version`,
 //! `runtime`, `install_id` and, when it can be read or recorded,
-//! `install_date`, and nothing else. Sent only by official release builds;
-//! skipped on Windows (the 3.5 line sends none there), in every other build,
-//! CI and a proxied environment, and under `DO_NOT_TRACK` or
-//! `NO_TELEMETRY`. README.md, "Privacy", states exactly what is sent and stored.
+//! `install_date`, and nothing else. `version` carries `+source` unless this
+//! is an official build. Skipped on Windows (the 3.5 line sends none there),
+//! in development builds, CI and a proxied environment, and under
+//! `DO_NOT_TRACK` or `NO_TELEMETRY`. README.md, "Privacy", states exactly what
+//! is sent and stored.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -52,8 +53,7 @@ pub(crate) const PROXY: [&str; 6] = [
 ];
 
 /// Which build this is: a build with debug assertions (or a test build) is
-/// a development build and never sends, and so is a release build that is
-/// not an official one ([`Origin`]).
+/// a development build and never sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Build {
     Dev,
@@ -62,6 +62,7 @@ pub(crate) enum Build {
 
 /// Where a build came from: `Official` only when the build script set
 /// `cfg(mcp_gateway_official)` (`scripts/dev/official-build.rs` has the rule).
+/// It never decides whether a check sends, only the version it reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
     Official,
@@ -79,24 +80,24 @@ impl Origin {
     }
 }
 
+/// The `version` a build of `origin` reports: the crate version as published
+/// for an official build, else the same with semver build metadata `+source`,
+/// so self-built installs are counted apart.
+pub(crate) fn reported_version(origin: Origin) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match origin {
+        Origin::Official => version.to_owned(),
+        Origin::Unmarked => format!("{version}+source"),
+    }
+}
+
 impl Build {
     /// This binary's build.
     pub(crate) const fn current() -> Self {
-        let profile = if cfg!(debug_assertions) || cfg!(test) {
+        if cfg!(debug_assertions) || cfg!(test) {
             Self::Dev
         } else {
             Self::Release
-        };
-        Self::gate(profile, Origin::current())
-    }
-
-    /// A release profile counts as a release only from an official build;
-    /// everything else is a development build.
-    pub(crate) const fn gate(profile: Self, origin: Origin) -> Self {
-        if matches!((profile, origin), (Self::Release, Origin::Official)) {
-            Self::Release
-        } else {
-            Self::Dev
         }
     }
 }
@@ -546,7 +547,7 @@ async fn send(
     struct Payload<'a> {
         project: &'a str,
         event: &'a str,
-        version: &'a str,
+        version: String,
         runtime: String,
         install_id: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -555,7 +556,7 @@ async fn send(
     let payload = Payload {
         project: PROJECT,
         event: EVENT,
-        version: env!("CARGO_PKG_VERSION"),
+        version: reported_version(Origin::current()),
         runtime: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
         install_id,
         install_date,

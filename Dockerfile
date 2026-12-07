@@ -14,7 +14,8 @@ FROM rust:1.98-slim AS builder
 WORKDIR /app
 
 # "1" only in the tag-only release job: marks the binary an official build,
-# the only kind that sends the heartbeat. Unset or anything else: it does not.
+# whose heartbeat reports its version without `+source`. Unset or anything
+# else: an unmarked build.
 ARG MCP_GATEWAY_OFFICIAL_RELEASE=""
 ENV MCP_GATEWAY_OFFICIAL_RELEASE=${MCP_GATEWAY_OFFICIAL_RELEASE}
 
