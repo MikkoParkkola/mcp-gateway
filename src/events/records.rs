@@ -417,16 +417,48 @@ pub(crate) fn verified_file(principal: &str, url: &str) -> String {
     std::format!("{digest}.json")
 }
 
-/// Create `dir` (and parents) owner-only.
+/// Create `dir` (and parents) owner-only. Unix: mkdir only creates; the
+/// directory is then opened without following a link and its owner judged
+/// through that handle before anything changes, so another account's
+/// directory is refused with its mode untouched. Only this account's own is
+/// made 0700, through the same handle.
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        use crate::held_dir::{HeldDir, Refused};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        let shown = dir.display();
+        let held = match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
+            Ok(Some(held)) => held,
+            Ok(None) => {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    std::format!("{shown} vanished as it was made"),
+                ));
+            }
+            Err(Refused::ForeignOwner) => {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    std::format!(
+                        "{shown} belongs to another account; refusing to use it as a private directory"
+                    ),
+                ));
+            }
+            Err(Refused::NotDir) => {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    std::format!("{shown} is not a directory (a link is not followed)"),
+                ));
+            }
+            Err(Refused::Io(e)) => return Err(e),
+        };
+        held.set_mode(0o700)
     }
     #[cfg(windows)]
     {

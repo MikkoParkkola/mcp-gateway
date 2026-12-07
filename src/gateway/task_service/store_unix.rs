@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::{RECORD_MODE, STORE_MODE, StoreError};
+use super::{RECORD_MODE, StoreError};
 use crate::fs_lock::DirPin;
 
 pub(super) use std::fs::rename;
@@ -44,13 +44,23 @@ pub(super) fn open_record(path: &Path) -> Result<fs::File, StoreError> {
         })
 }
 
+/// The mode is judged by the caller; this judges the owner through a handle
+/// opened without following a link: the directory must be this account's.
 #[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "unix judges by mode; nothing to hold"
-)]
-pub(super) fn judge_store_dir(_dir: &Path) -> Result<DirPin, StoreError> {
-    Ok(DirPin())
+pub(super) fn judge_store_dir(dir: &Path) -> Result<DirPin, StoreError> {
+    use crate::held_dir::{HeldDir, Refused};
+    let shown_path = dir.display();
+    match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
+        Ok(Some(_)) => Ok(DirPin()),
+        Ok(None) | Err(Refused::NotDir | Refused::ForeignOwner) => {
+            tracing::warn!(path = %shown_path, "task store directory is not this account's own directory");
+            Err(StoreError::UnsafeStore)
+        }
+        Err(Refused::Io(error)) => {
+            tracing::warn!(%error, path = %shown_path, "task store directory unreadable");
+            Err(StoreError::Uninspectable)
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -59,18 +69,13 @@ pub(super) fn has_mode(meta: &fs::Metadata, expected: u32) -> bool {
     meta.mode() & 0o7777 == expected
 }
 
+/// The shared private-directory helper: owner judged before any chmod.
 #[cfg(unix)]
 pub(super) fn create_private_dir(dir: &Path) -> Result<(), StoreError> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(STORE_MODE)
-        .create(dir)
-        .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(STORE_MODE)))
-        .map_err(|error| {
-            tracing::warn!(%error, path = %dir.display(), "task store directory not created");
-            StoreError::Unavailable
-        })
+    crate::events::create_private_dir(dir).map_err(|error| {
+        tracing::warn!(%error, path = %dir.display(), "task store directory not created");
+        StoreError::Unavailable
+    })
 }
 
 /// A scratch record: `mode` is masked by the process umask, so the record is
