@@ -43,7 +43,7 @@ impl ScanSource for Finds {
             },
             ServerMetadata::default(),
         );
-        found.entry_digest = "digest-found".to_owned();
+        "digest-found".clone_into(&mut found.entry_digest);
         let scan = ClientScan {
             finds: vec![found],
             fingerprint: self.fingerprint(),

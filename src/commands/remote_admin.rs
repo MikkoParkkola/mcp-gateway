@@ -10,7 +10,9 @@ use std::process::ExitCode;
 
 use mcp_gateway::cli::api::{ApiArgs, ApiMethod};
 use mcp_gateway::cli::dashboard_link::GatewayArg;
-use mcp_gateway::cli::remote_admin::RemoteArgs;
+use mcp_gateway::cli::remote_admin::{
+    BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand, RemoteArgs, UnsetField,
+};
 use serde_json::{Value, json};
 
 use super::api::{ApiRequest, run_api_with};
@@ -61,68 +63,85 @@ pub(crate) enum Route<'a> {
 /// the gateway-only commands), local otherwise. Decides from the arguments
 /// alone: nothing is read, written or sent.
 pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
-    use mcp_gateway::cli::remote_admin::{
-        BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand,
-    };
-    let remote_of = |remote: &RemoteArgs, local: bool| !local && remote.gateway.is_some();
     let Some(command) = command else {
         return Route::Local;
     };
-    let (call, remote) = match command {
-        Command::Add {
-            name,
-            command,
-            url,
-            description,
-            env_vars,
-            env_file,
-            keep_as_text,
-            force,
-            trailing_command,
-            remote,
-            local,
-        } => {
-            if !remote_of(remote, *local) {
-                return Route::Local;
-            }
-            if !env_vars.is_empty() || env_file.is_some() || !keep_as_text.is_empty() || *force {
-                return Route::Refused(
-                    "add",
-                    "with a gateway destination, add takes no -e, --env-file, --keep-as-text \
-                     and no --force"
-                        .to_owned(),
-                );
-            }
-            let command = if trailing_command.is_empty() {
-                command.clone()
-            } else {
-                // The gateway splits `command` back into argv, so each
-                // argument is quoted to survive that split (an empty one or one
-                // with a space included).
-                // ponytail: quoted by this host's rules; a quoted argument can
-                // split differently on a gateway on another OS. An argv field
-                // on the route would remove that ceiling.
-                let Some(joined) = crate::transport::join_command(trailing_command) else {
-                    return Route::Refused(
-                        "add",
-                        "a command argument holds a NUL byte and cannot be sent".to_owned(),
-                    );
-                };
-                Some(joined)
-            };
-            let mut body = json!({ "name": name });
-            put(&mut body, "command", command.map(Value::from));
-            put(&mut body, "url", url.clone().map(Value::from));
-            put(
-                &mut body,
-                "description",
-                description.clone().map(Value::from),
+    match command {
+        Command::Add { .. } => add_route(command),
+        Command::Remove { .. } | Command::List { .. } | Command::Get { .. } => local_route(command),
+        Command::Backends(backends) => backends_route(backends),
+        Command::Registry(_) | Command::Discovery(_) | Command::Config(_) => read_route(command),
+        _ => Route::Local,
+    }
+}
+
+/// Whether a command with a local form goes to the gateway.
+fn remote_of(remote: &RemoteArgs, local: bool) -> bool {
+    !local && remote.gateway.is_some()
+}
+
+/// `add`: the web UI's backend add, or the local path.
+fn add_route(cmd: &Command) -> Route<'_> {
+    let Command::Add {
+        name,
+        command,
+        url,
+        description,
+        env_vars,
+        env_file,
+        keep_as_text,
+        force,
+        trailing_command,
+        remote,
+        local,
+    } = cmd
+    else {
+        return Route::Local;
+    };
+    if !remote_of(remote, *local) {
+        return Route::Local;
+    }
+    if !env_vars.is_empty() || env_file.is_some() || !keep_as_text.is_empty() || *force {
+        return Route::Refused(
+            "add",
+            "with a gateway destination, add takes no -e, --env-file, --keep-as-text \
+             and no --force"
+                .to_owned(),
+        );
+    }
+    let command = if trailing_command.is_empty() {
+        command.clone()
+    } else {
+        // The gateway splits `command` back into argv, so each argument is
+        // quoted to survive that split (an empty one or one with a space).
+        // ponytail: quoted by this host's rules; a quoted argument can split
+        // differently on a gateway on another OS. An argv field on the route
+        // would remove that ceiling.
+        let Some(joined) = crate::transport::join_command(trailing_command) else {
+            return Route::Refused(
+                "add",
+                "a command argument holds a NUL byte and cannot be sent".to_owned(),
             );
-            (
-                call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)),
-                remote,
-            )
-        }
+        };
+        Some(joined)
+    };
+    let mut body = json!({ "name": name });
+    put(&mut body, "command", command.map(Value::from));
+    put(&mut body, "url", url.clone().map(Value::from));
+    put(
+        &mut body,
+        "description",
+        description.clone().map(Value::from),
+    );
+    Route::Remote(
+        call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)),
+        remote,
+    )
+}
+
+/// `remove`, `list` and `get`: the UI's request, a refusal, or the local path.
+fn local_route(cmd: &Command) -> Route<'_> {
+    let (call, remote) = match cmd {
         Command::Remove {
             name,
             force,
@@ -168,7 +187,15 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             }
             return Route::Refused("get", LOCAL_READ_ONLY.replace("{}", "get"));
         }
-        Command::Backends(BackendsCommand::Update {
+        _ => return Route::Local,
+    };
+    Route::Remote(call, remote)
+}
+
+/// `backends update` and `backends revive`: always the gateway.
+fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
+    let (call, remote) = match cmd {
+        BackendsCommand::Update {
             name,
             command,
             url,
@@ -178,7 +205,7 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             allowed_tools,
             unset,
             remote,
-        }) => {
+        } => {
             let Some(path) = named(routes::UI_BACKEND, name) else {
                 return Route::Refused("backends update", unnamed(name));
             };
@@ -203,7 +230,7 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             );
             // Each field `--unset` names goes as null: the route's "clear it".
             for field in unset {
-                let mcp_gateway::cli::remote_admin::UnsetField::AllowedTools = field;
+                let UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
             }
             // An empty PATCH would still run the audited writer for no change.
@@ -215,7 +242,7 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             }
             (call(ApiMethod::Patch, path, Some(body)), remote)
         }
-        Command::Backends(BackendsCommand::Revive { name, remote }) => {
+        BackendsCommand::Revive { name, remote } => {
             let Some(path) = named(routes::UI_BACKEND_REVIVE, name) else {
                 return Route::Refused("backends revive", unnamed(name));
             };
@@ -223,6 +250,13 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
             call.after = After::Revive;
             (call, remote)
         }
+    };
+    Route::Remote(call, remote)
+}
+
+/// `registry`, `discovery` and `config`: always the gateway.
+fn read_route(cmd: &Command) -> Route<'_> {
+    let (call, remote) = match cmd {
         Command::Registry(RegistryCommand::Search { query, remote }) => {
             let mut path = routes::UI_REGISTRY_SEARCH.to_owned();
             if let Some(query) = query {

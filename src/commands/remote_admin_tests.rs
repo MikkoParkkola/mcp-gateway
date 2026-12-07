@@ -61,12 +61,12 @@ async fn drive(
     (sent.into_inner().expect("sent"), outcome)
 }
 
-fn answer(status: StatusCode, body: &Value) -> Result<AdminResponse, AdminCallError> {
-    Ok(AdminResponse {
+fn answer(status: StatusCode, body: &Value) -> AdminResponse {
+    AdminResponse {
         status,
         headers: HeaderMap::new(),
         body: body.to_string().into_bytes(),
-    })
+    }
 }
 
 fn lost() -> Result<AdminResponse, AdminCallError> {
@@ -78,8 +78,18 @@ fn lost() -> Result<AdminResponse, AdminCallError> {
     })
 }
 
+/// One command's argv and the request it must send: method, path, body.
+type Row = (Vec<&'static str>, &'static str, &'static str, Option<Value>);
+
 /// (argv, method, path, body) for every command in the acceptance list.
-fn rows() -> Vec<(Vec<&'static str>, &'static str, &'static str, Option<Value>)> {
+fn rows() -> Vec<Row> {
+    let mut rows = backend_rows();
+    rows.extend(read_rows());
+    rows
+}
+
+/// The rows of the backend changes: add, remove, update, revive.
+fn backend_rows() -> Vec<Row> {
     vec![
         (
             vec!["add", "tavily", "--gateway", GW],
@@ -163,6 +173,12 @@ fn rows() -> Vec<(Vec<&'static str>, &'static str, &'static str, Option<Value>)>
             "/ui/api/backends/tavily/revive",
             None,
         ),
+    ]
+}
+
+/// The rows of the registry, discovery and config commands.
+fn read_rows() -> Vec<Row> {
+    vec![
         (
             vec!["list", "--available", "--gateway", GW],
             "GET",
@@ -222,7 +238,7 @@ fn rows() -> Vec<(Vec<&'static str>, &'static str, &'static str, Option<Value>)>
 async fn each_command_sends_the_ui_request_once() {
     let rows = rows();
     for (argv, method, path, body) in &rows {
-        let (sent, outcome) = drive(argv, || answer(StatusCode::OK, &json!({}))).await;
+        let (sent, outcome) = drive(argv, || Ok(answer(StatusCode::OK, &json!({})))).await;
         assert_eq!(
             sent,
             [((*method).to_owned(), (*path).to_owned(), body.clone())],
@@ -259,7 +275,7 @@ async fn a_lost_answer_to_a_change_is_uncertain_and_never_resent() {
 async fn the_gateway_refusal_is_kept() {
     let refusal = json!({"error": "Backend 'nope' not found"});
     let (sent, outcome) = drive(&["remove", "nope", "--yes", "--gateway", GW], || {
-        answer(StatusCode::NOT_FOUND, &refusal)
+        Ok(answer(StatusCode::NOT_FOUND, &refusal))
     })
     .await;
     assert_eq!(sent.len(), 1);
@@ -282,7 +298,7 @@ async fn remove_keeps_the_204_and_the_200_note() {
     assert_eq!(empty.stderr(), "", "a 204 notes nothing");
     let note = json!({"note": "comment lines kept"});
     let (_, noted) = drive(&["remove", "a", "--yes", "--gateway", GW], || {
-        answer(StatusCode::OK, &note)
+        Ok(answer(StatusCode::OK, &note))
     })
     .await;
     assert_eq!(noted.exit(), CliExit::Ok);
@@ -299,7 +315,7 @@ async fn a_revive_that_did_not_rebuild_exits_6_with_its_body() {
         json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": false}),
     ] {
         let (sent, outcome) = drive(&["backends", "revive", "a", "--gateway", GW], || {
-            answer(StatusCode::OK, &body)
+            Ok(answer(StatusCode::OK, &body))
         })
         .await;
         assert_eq!(sent.len(), 1);
@@ -309,7 +325,7 @@ async fn a_revive_that_did_not_rebuild_exits_6_with_its_body() {
     }
     let revived = json!({"backend": "a", "status": "revived", "breaker_was_open": true, "transport_rebuilt": true});
     let (_, outcome) = drive(&["backends", "revive", "a", "--gateway", GW], || {
-        answer(StatusCode::OK, &revived)
+        Ok(answer(StatusCode::OK, &revived))
     })
     .await;
     assert_eq!(outcome.exit(), CliExit::Ok);
@@ -318,7 +334,7 @@ async fn a_revive_that_did_not_rebuild_exits_6_with_its_body() {
 #[tokio::test]
 async fn config_show_says_it_is_a_snapshot() {
     let (_, outcome) = drive(&["config", "show", "--gateway", GW], || {
-        answer(StatusCode::OK, &json!({"backends": {}}))
+        Ok(answer(StatusCode::OK, &json!({"backends": {}})))
     })
     .await;
     assert_eq!(outcome.exit(), CliExit::Ok);
@@ -339,11 +355,9 @@ async fn a_name_stays_one_path_segment() {
         ("a#b", "/ui/api/backends/a%23b/revive"),
         ("a b", "/ui/api/backends/a%20b/revive"),
     ] {
+        let revived = json!({"status": "revived", "transport_rebuilt": true});
         let (sent, outcome) = drive(&["backends", "revive", name, "--gateway", GW], || {
-            answer(
-                StatusCode::OK,
-                &json!({"status": "revived", "transport_rebuilt": true}),
-            )
+            Ok(answer(StatusCode::OK, &revived))
         })
         .await;
         assert_eq!(
@@ -359,7 +373,7 @@ async fn a_name_stays_one_path_segment() {
 async fn a_name_that_would_leave_its_segment_is_refused_unsent() {
     let (sent, outcome) = drive(
         &["backends", "revive", "a/../../keys", "--gateway", GW],
-        || answer(StatusCode::OK, &json!({})),
+        || Ok(answer(StatusCode::OK, &json!({}))),
     )
     .await;
     assert!(sent.is_empty(), "nothing is sent: {sent:?}");
@@ -403,7 +417,7 @@ async fn a_remote_add_keeps_each_command_argument() {
     let argv = ["npx", "two words", ""];
     let mut line = vec!["add", "split", "--gateway", GW, "--"];
     line.extend(argv);
-    let (sent, _) = drive(&line, || answer(StatusCode::OK, &json!({}))).await;
+    let (sent, _) = drive(&line, || Ok(answer(StatusCode::OK, &json!({})))).await;
     let [(_, _, Some(body))] = sent.as_slice() else {
         panic!("one request with a body: {sent:?}");
     };
