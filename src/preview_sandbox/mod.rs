@@ -204,6 +204,12 @@ pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 /// process when it was not reaped within `TEARDOWN_CAP` (Linux).
 #[derive(Debug)]
 pub(crate) struct StartFailed {
+    // Read by the Linux start and probe, and by the helper-taking start that
+    // only tests and fixtures build; off Linux nothing else reads it.
+    #[cfg_attr(
+        not(any(target_os = "linux", test, feature = "sandbox-fixtures")),
+        expect(dead_code, reason = "only the Linux sandbox and the fixtures read it")
+    )]
     pub(crate) refusal: Refusal,
     // Read by the Linux probe, which reaps it; off Linux no start spawns one.
     #[cfg_attr(
