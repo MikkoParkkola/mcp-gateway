@@ -308,12 +308,7 @@ async fn same_as(
 
 /// The same raw status and body on both sides; the CLI's documented exit and
 /// output for that answer; the same gateway.yaml and audit record.
-fn agree(
-    (ui_gw, cli_gw): (&Gw, &Gw),
-    argv: &[&str],
-    (status, body): &(u16, Vec<u8>),
-    ran: &Ran,
-) {
+fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<u8>), ran: &Ran) {
     let ui_side = format!("UI {argv:?}");
     let cli_side = format!("CLI {argv:?}");
     assert_eq!(ran.raw.0, *status, "{argv:?}: the same status");
