@@ -154,10 +154,29 @@ async fn r11d_every_caller_answers_within_the_deadline() {
 }
 
 /// R11g, kills "availability answers something other than its probe's
-/// answer" (the closure's send): the process's own `availability()` answers
-/// what a direct probe answers on this host, a success or the same refusal.
+/// answer" (the closure's send): asked with the gateway binary the sandbox
+/// rows use, a capable host is available where the sandbox is required
+/// (Linux CI), and elsewhere the answer is a direct probe's.
 #[tokio::test]
 async fn r11g_availability_answers_its_probe() {
-    let direct = super::probe().await;
-    assert_eq!(super::availability().await, direct);
+    let required =
+        cfg!(target_os = "linux") && std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some();
+    let bin = std::env::var_os("PREVIEW_SANDBOX_GATEWAY_BIN")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file());
+    let Some(bin) = bin else {
+        assert!(
+            !required,
+            "the sandbox is required here but PREVIEW_SANDBOX_GATEWAY_BIN names no gateway binary"
+        );
+        eprintln!("skipped: PREVIEW_SANDBOX_GATEWAY_BIN names no gateway binary");
+        return;
+    };
+    let given = bin.clone();
+    let asked = super::ask(fresh(), move || Ok(given)).await;
+    if required {
+        assert_eq!(asked, Ok(()));
+    } else {
+        assert_eq!(asked, super::os::probe(&bin).await);
+    }
 }

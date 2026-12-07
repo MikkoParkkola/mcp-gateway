@@ -111,30 +111,30 @@ async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
 }
 
 /// R11f, kills "the probe ends at its deadline while its prepare still runs"
-/// (the availability lock would then free beside a running prepare): a
-/// prepare that outlasts the deadline has returned before the probe does,
-/// and the probe answers its refusal.
+/// (the availability lock would then free beside a running prepare): with
+/// its deadline already past, the probe stays pending while its prepare is
+/// held, and once released answers the prepare's refusal.
 #[tokio::test]
 async fn r11f_the_probe_ends_only_after_its_prepare() {
-    let finished = Arc::new(AtomicUsize::new(0));
-    let marked = Arc::clone(&finished);
-    let late = move || {
-        std::thread::sleep(Duration::from_millis(500));
-        marked.store(1, Ordering::SeqCst);
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let held = move || {
+        let _ = gate.recv();
         Err(Refusal::Step("the row's prepare".into()))
     };
     let spawn = |_: &'static std::path::Path, _: &super::plan::Plan| -> Result<_, Refusal> {
         panic!("a refused prepare spawned")
     };
     let host = super::HostFacts::default();
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(100);
-    let probed = super::probe_with(late, spawn, &host, deadline).await;
-    assert_eq!(
-        finished.load(Ordering::SeqCst),
-        1,
-        "the probe ended before its prepare: {probed:?}"
+    let probe = super::probe_with(held, spawn, &host, tokio::time::Instant::now());
+    tokio::pin!(probe);
+    // Bounded only so a broken row ends: the old code answered at once.
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut probe).await;
+    assert!(
+        early.is_err(),
+        "the probe ended before its prepare: {early:?}"
     );
-    assert_eq!(probed, Err(Refusal::Step("the row's prepare".into())));
+    release.send(()).expect("the prepare is waiting");
+    assert_eq!(probe.await, Err(Refusal::Step("the row's prepare".into())));
 }
 
 /// The real prepare for `target` in `phase`, run through [`start_with`] on

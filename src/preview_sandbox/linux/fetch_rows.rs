@@ -790,22 +790,46 @@ fn script_package(name: &'static str, script: &[u8]) -> Package {
 }
 
 /// F2-T2 after a fetch, kills "the run child inherits or can reach the
-/// control connection once a fetch ran": nothing the fetched package's bin
-/// can list is a socket, while its listing does run (positive control).
+/// control connection once a fetch ran": the fetched package's bin lists
+/// its own descriptors completely, none a socket, and the helper's stay
+/// closed ([`fd_scan_problems`]).
 #[cfg(tp4)]
 #[tokio::test]
 async fn f2_t2_after_a_fetch_the_run_child_holds_no_control_connection() {
-    let script = b"#!/bin/sh\nls -l /proc/self/fd/; ls -l /proc/1/fd/ 2>&1; true\n";
-    let fake = script_package("mcp-fds", script);
+    use super::fd_scan::{FD_SCAN, fd_scan_problems};
+    let script = format!("#!/bin/sh\n{FD_SCAN}\n");
+    let fake = script_package("mcp-fds", script.as_bytes());
     let Some(ran) = npx("mcp-fds", &[], vec![fake], Bundle::Registry).await else {
         return;
     };
     let out = ran.expect("the fetch and the run succeeded");
-    assert!(
-        out.contains(" -> "),
-        "positive control: the listing ran: {out}"
-    );
-    assert!(!out.contains("socket:"), "{out}");
+    assert_eq!(fd_scan_problems(&out), Vec::<String>::new(), "{out}");
+}
+
+/// Kills "the descriptor rows pass when a listing never ran": a complete
+/// scan passes; a partial one fails, though the rows' former check (an
+/// arrow somewhere, no socket) passed it; so does a socket, an unresolved
+/// link, a readable helper and a scan cut short.
+#[cfg(tp4)]
+#[test]
+fn the_fd_scan_refuses_a_partial_listing() {
+    use super::fd_scan::fd_scan_problems;
+    let good =
+        "l 0 -> pipe:[1]\nl 1 -> pipe:[2]\nl 2 -> pipe:[3]\nself-listed\nhelper-closed\ndone\n";
+    assert_eq!(fd_scan_problems(good), Vec::<String>::new());
+    // The target's own listing failed; only another descriptor line shows.
+    let partial = "l 4 -> /dev/null\nhelper-closed\ndone\n";
+    assert!(partial.contains(" -> ") && !partial.contains("socket:"));
+    assert!(!fd_scan_problems(partial).is_empty(), "{partial}");
+    let unresolved = format!("{good}ls: cannot read symbolic link '/proc/self/fd/5'\n");
+    for bad in [
+        good.replace("pipe:[3]", "socket:[9]"),
+        unresolved,
+        good.replace("helper-closed\n", ""),
+        good.replace("done\n", ""),
+    ] {
+        assert!(!fd_scan_problems(&bad).is_empty(), "{bad}");
+    }
 }
 
 /// The CA files' checks, run by the fetched package's bin in the run phase.

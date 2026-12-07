@@ -8,6 +8,8 @@
 //! is set.
 #![cfg(target_os = "linux")]
 
+#[path = "../src/preview_sandbox/linux/fd_scan.rs"]
+mod fd_scan;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 #[path = "common/preview_sandbox.rs"]
@@ -82,11 +84,12 @@ async fn finish(mut child: tokio::process::Child) -> Output {
 }
 
 /// R1, kills "the helper never connects" and "the handshake does not
-/// finish": a preview's target runs once the start has returned. That the
-/// target cannot run before the gateway's status is R23's
+/// finish": after the handshake, the preview's target runs and its output
+/// arrives. It does not pin when the target starts: that it cannot run
+/// before the gateway's status is R23's
 /// (`r23_the_status_and_the_close_come_before_the_target`, which holds the
-/// helper at its strict check): the helper may exec the target just before
-/// the gateway reads its `run` line, so this row cannot pin the order.
+/// helper at its strict check). The helper may exec the target just before
+/// the gateway reads its `run` line.
 #[tokio::test]
 async fn r1_a_preview_runs_its_target_after_the_handshake() {
     require_private_home!();
@@ -104,6 +107,20 @@ async fn r1_a_preview_runs_its_target_after_the_handshake() {
 #[tokio::test]
 async fn r6b_a_helper_that_never_connects_is_refused() {
     require_private_home!();
+    // The launcher's own list (UNSHARE in src/preview_sandbox/linux/mod.rs,
+    // private to the crate): without util-linux unshare the start refuses
+    // before any spawn, so the row has nothing to check.
+    if !["/usr/bin/unshare", "/bin/unshare"]
+        .iter()
+        .any(|p| Path::new(p).is_file())
+    {
+        assert!(
+            std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_none(),
+            "the sandbox is required here but util-linux unshare is missing"
+        );
+        eprintln!("skipped: util-linux unshare is not installed");
+        return;
+    }
     let started = tokio::time::timeout(
         FETCH_GUARD,
         start_preview_with_helper(
@@ -275,19 +292,19 @@ async fn f2_t1_the_unshares_only_child_is_the_helper() {
 }
 
 /// F2-T2, kills "the run child inherits or can reach the control connection":
-/// nothing the target can list is a socket.
+/// the target lists its own descriptors completely, none a socket, and the
+/// helper's stay closed (the scan shared with the lib's after-a-fetch row).
 #[tokio::test]
 async fn f2_t2_the_run_child_holds_no_control_connection() {
     require_private_home!();
-    let Some(Started { mut child, .. }) =
-        running("ls -l /proc/self/fd/; ls -l /proc/1/fd/ 2>&1; true").await
-    else {
+    let Some(Started { mut child, .. }) = running(fd_scan::FD_SCAN).await else {
         return;
     };
     drop(child.stdin.take());
     let out = finish(child).await;
     assert!(out.status.success(), "{}", out.stderr);
-    assert!(!out.stdout.contains("socket:"), "{}", out.stdout);
+    let problems = fd_scan::fd_scan_problems(&out.stdout);
+    assert_eq!(problems, Vec::<String>::new(), "{}", out.stdout);
 }
 
 /// T3-T5: this binary's gateway home routes to the test-home override.

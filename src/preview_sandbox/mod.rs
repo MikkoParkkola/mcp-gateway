@@ -313,12 +313,6 @@ fn ambient_runtime_dir(lookup: impl Fn(&str) -> Option<OsString>) -> Option<OsSt
 /// How long the probe's `/bin/true` may take through the whole setup.
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
-/// Run the real setup once with `/bin/true` as the target. Any failure is the
-/// refusal every command preview answers.
-async fn probe() -> Result<(), Refusal> {
-    os::probe(&gateway()?).await
-}
-
 /// The probe with the gateway binary named, for integration tests, as
 /// [`start_preview_with_helper`] is for `start_preview`. Test builds only:
 /// the `sandbox-fixtures` feature, which a release build refuses.
@@ -420,18 +414,28 @@ impl Availability {
 
 static AVAILABILITY: Availability = Availability::new();
 
-/// The host's answer: see [`Availability`]. Only R11g calls it until the
-/// preview route does.
-#[cfg_attr(
-    not(all(test, tp1)),
-    expect(dead_code, reason = "the preview route calls it")
-)]
+/// The host's answer: see [`Availability`]. Its rows ask [`ask`] on their
+/// own instances, so nothing calls this until the preview route does.
+#[expect(dead_code, reason = "the preview route calls it")]
 pub(crate) async fn availability() -> Result<(), Refusal> {
-    AVAILABILITY
-        .check_with(|answer| async move {
-            let _ = answer.send(probe().await);
-        })
-        .await
+    ask(&AVAILABILITY, gateway).await
+}
+
+/// `on`'s answer, probing (the real setup once, with `/bin/true` as the
+/// target) with the gateway binary `gateway` names. Any failure is the
+/// refusal every command preview answers.
+async fn ask(
+    on: &'static Availability,
+    gateway: impl FnOnce() -> Result<PathBuf, Refusal> + Send + 'static,
+) -> Result<(), Refusal> {
+    on.check_with(|answer| async move {
+        let probed = match gateway() {
+            Ok(gateway) => os::probe(&gateway).await,
+            Err(refusal) => Err(refusal),
+        };
+        let _ = answer.send(probed);
+    })
+    .await
 }
 
 #[cfg(tp1)]

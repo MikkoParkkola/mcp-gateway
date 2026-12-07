@@ -856,6 +856,9 @@ fn classify_with(stderr: &str, host: &HostFacts) -> Refusal {
 
 #[cfg(test)]
 mod elf_fixture;
+#[cfg(tp4)]
+#[cfg(test)]
+mod fd_scan;
 #[cfg(test)]
 mod fetch_pypi;
 #[cfg(test)]
