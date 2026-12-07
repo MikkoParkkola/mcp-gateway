@@ -16,21 +16,25 @@ pub enum FileMode {
     /// still let other users in. Windows: the new file is owned by the account
     /// the gateway runs as (its token user) and carries a protected DACL with
     /// one entry, for that account. A volume that keeps no access lists (FAT,
-    /// exFAT) cannot hold either, so a `Private` save there is refused and no
-    /// file is written. Which existing Windows targets may be replaced: see
-    /// [`write_atomic`].
+    /// exFAT) cannot hold either, so a `Private` save there is refused: the
+    /// target is not replaced, and the empty scratch the create made is
+    /// deleted, or, when that deletion fails, the failure is appended to the
+    /// error and the empty scratch stays. Which existing Windows targets may
+    /// be replaced: see [`write_atomic`].
     Private,
     /// On unix the mode bits are kept or narrowed, never widened; see
     /// `inherit_mode`. Access can still be wider than the mode bits show: on
     /// macOS an ACL entry inherited from the folder is not stripped. With no
-    /// target the new file takes what its folder gives it. On unix the group
+    /// regular file to inherit from, the new file gets the platform's normal
+    /// creation defaults (on unix the umask, or the folder's default ACL). On
+    /// unix the group
     /// is kept when the process may take it; the full mode is kept only when
     /// the group matched and both files are proven to carry no POSIX access
     /// ACL (only Linux and Android can prove it), otherwise the mode is cut
     /// to the owner's bits. On Windows, on a volume that keeps access lists,
-    /// the target's own access list is kept or the save is refused; on a
-    /// volume without access list support the file is created with the
-    /// defaults.
+    /// the target's own owner and access list are kept or the save is
+    /// refused; on a volume without access list support the file is created
+    /// with the defaults.
     Inherit,
 }
 
@@ -48,8 +52,9 @@ pub enum Symlink {
 /// below for when that removal can fail. NO directory fsync: a failure after
 /// the rename would report a committed write as failed (MIK-8664 AC PR7.8).
 ///
-/// Owner rules. On unix, for a regular file the writer finds at the path, the
-/// new file belongs to that file's owner. A process that may hand a file over
+/// Owner rules. On unix, for a regular file the writer finds at the path when
+/// the save begins (its snapshot), the new file belongs to that snapshot's
+/// owner. A process that may hand a file over
 /// (root) does so, so a gateway running as root no longer turns a user's file
 /// into a root-owned one. Any other process saving a file someone else owns
 /// is refused with `foreign-owner`.
@@ -59,6 +64,11 @@ pub enum Symlink {
 /// the gateway runs as (its token user), or the default owner its token gives
 /// new files (the Administrators group for an elevated gateway). Any other
 /// owner, or none, is refused with `foreign-owner` before any scratch exists.
+/// Before that test, a target that cannot be opened to read its owner, a
+/// volume that cannot be asked whether it keeps access lists, an owner that
+/// cannot be read, and a token whose user or default owner cannot be read
+/// are each refused with `descriptor-unreadable`; that also comes before the
+/// no-ACL refusal below.
 /// The new file is then owned by the gateway's own account (see
 /// [`FileMode::Private`]), so an Administrators-owned target becomes owned by
 /// that account. On a volume without access lists the owner is not checked,
@@ -67,22 +77,31 @@ pub enum Symlink {
 /// A Windows `Inherit` save over an existing target, on a volume that keeps
 /// access lists, keeps the target's owner and access list or is refused; on a
 /// volume without access list support it creates the file with the default
-/// settings (see [`FileMode::Inherit`]). A symlink replaced in place
+/// settings (see [`FileMode::Inherit`]). On Windows both modes judge the entry
+/// the writer inspected before creating its scratch; the rename does not
+/// check it again, so an entry swapped in after that is replaced unchecked.
+/// A symlink replaced in place
 /// (`Symlink::Replace`), or no file at all, has no owner to keep.
 ///
 /// On unix the writer tries to remove its scratch file on every failure. The
 /// four refusals below leave the target untouched; if removing the scratch
 /// itself fails, that error is returned instead and the scratch can stay.
-/// Off unix the writer also tries, but a removal that fails is not reported:
-/// the original error is returned and the scratch can stay.
+/// Off unix the writer also tries, and in most paths a removal that fails is
+/// not reported: the original error is returned and the scratch can stay.
+/// Two Windows paths do report it: an `Inherit` scratch created with the
+/// target's protected list that then fails its check returns the removal
+/// error instead, and the no-ACL private-create refusal appends it to its
+/// message.
 /// Each refusal is an
 /// `io::ErrorKind::PermissionDenied` error whose message starts with its
 /// code:
 /// - `foreign-owner`: the target's owner fails the owner rules above. Run the
 ///   gateway as that owner or give it the file.
 /// - `target-changed`: the check just before the rename found that the
-///   target or the new copy no longer matched the writer's snapshot, usually
-///   because another process replaced or changed one of them. Save again. A
+///   target no longer matched the writer's snapshot, or that the new copy no
+///   longer had the owner, group and mode it was given (on Linux and Android
+///   also its labels and stripped ACL), usually because another process
+///   replaced or changed one of them. Save again. A
 ///   change made after that check and before the rename is not caught.
 /// - `label-not-kept` (Linux, Android): the target's `SELinux` or SMACK label
 ///   could not be read, could not be set on the new file, or did not read

@@ -64,7 +64,9 @@ pub(super) fn write_yaml_at(path: &Path, yaml: &str) -> Result<(), String> {
     // The shared writer, with the same owner rules as every other save: on
     // Unix the config keeps its owner or the save refuses; on Windows the new
     // file is owned by the gateway's account, after the owner check in
-    // `write_atomic`. Owner-only, and a link at `path` is replaced.
+    // `write_atomic`. `FileMode::Private`: mode 0600 on Unix (mode bits only;
+    // macOS keeps an ACL inherited from the folder), and a link at `path` is
+    // replaced.
     super::write_atomic(
         path,
         yaml.as_bytes(),

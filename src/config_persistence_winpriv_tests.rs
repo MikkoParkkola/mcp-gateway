@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! WRITER.5: on Windows a `Private` save keeps the file's owner or refuses
-//! `foreign-owner` before any scratch exists, as on unix. The private copy is
-//! always owned by the account the gateway runs as, so a file another account
-//! owns is refused rather than handed over. Owners other than the token's
-//! own are planted with the restore privilege, which CI's elevated runner has.
+//! WRITER.5: on Windows a `Private` save checks the file's owner before any
+//! scratch exists and refuses `foreign-owner` unless the owner is the token's
+//! user or its default owner. The private copy is always owned by the account
+//! the gateway runs as, so an accepted Administrators-owned file becomes the
+//! user's (W4), and a file another account owns is refused rather than handed
+//! over. Owners other than the token's own are planted with the restore
+//! privilege, which CI's elevated runner has.
 
 use std::path::Path;
 
@@ -70,8 +72,10 @@ fn w2_a_private_save_over_the_users_own_file_keeps_its_owner() {
     assert_eq!(owner_of(row, &path), user_sid(), "{row}: owner changed");
 }
 
-/// W3: where the volume keeps no access lists (FAT, exFAT; answered by the
-/// seam) there is no owner to keep, so the SYSTEM-owned file saves.
+/// W3: when the owner check is told the volume keeps no access lists (the
+/// seam answers it; the test still runs on an ACL-capable volume), the owner
+/// is not checked, so the SYSTEM-owned file saves. This pins the owner-check
+/// exemption only: on a real FAT or exFAT volume the private create refuses.
 #[test]
 fn w3_a_volume_without_access_lists_has_no_owner_to_keep() {
     let row = "WINPRIV-W3";
