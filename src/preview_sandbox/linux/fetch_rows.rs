@@ -564,7 +564,7 @@ test -f $d/ca.pem && echo ca-present
 (mv $d/ca.pem $d/moved) 2>/dev/null && echo ca-moved
 test -f $d/empty-user.npmrc && test -f $d/empty-global.npmrc && echo npmrc-present
 test -s $d/empty-user.npmrc || test -s $d/empty-global.npmrc || echo npmrc-empty
-test -d $d/empty-certs && [ -z "$(ls -A $d/empty-certs)" ] && echo certs-empty
+test -d $d/empty-certs && [ -z "$(/bin/ls -A $d/empty-certs)" ] && echo certs-empty
 (touch $d/new) 2>/dev/null && echo dir-writable
 true
 "#;

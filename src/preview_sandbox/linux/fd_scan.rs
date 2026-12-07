@@ -7,9 +7,11 @@
 
 /// Lists the target's own descriptors (a complete listing, or no
 /// `self-listed`), then tries the helper's (PID 1), which must stay closed.
+/// `ls` is absolute: after a fetch the run's PATH holds only node's directory
+/// and the install's bin, and a missing `ls` would print `helper-closed`.
 pub(crate) const FD_SCAN: &str = concat!(
-    "ls -l /proc/self/fd/ && echo self-listed; ",
-    "ls /proc/1/fd >/dev/null 2>&1 || echo helper-closed; ",
+    "/bin/ls -l /proc/self/fd/ && echo self-listed; ",
+    "/bin/ls /proc/1/fd >/dev/null 2>&1 || echo helper-closed; ",
     "echo done"
 );
 
