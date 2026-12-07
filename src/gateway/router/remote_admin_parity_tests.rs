@@ -428,8 +428,13 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     ];
     for (method, path, body, argv) in first {
         let revive = path.ends_with("/revive");
-        same(pair, (method, path, body), argv).await;
+        let (answer, _) = same(pair, (method, path, body), argv).await;
         if revive {
+            // Two matching 404s would pass the comparison: require a revive.
+            assert_eq!(
+                answer["backend"], "a",
+                "premise: the revive reached backend a: {answer}"
+            );
             not_rebuilt(pair).await;
         }
     }
