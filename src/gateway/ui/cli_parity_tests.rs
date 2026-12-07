@@ -398,7 +398,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         LocalOnly("the CLI's own key store on this host: a pasted key or its profile"),
     ),
     site(
-        "src/cli/entry.rs",
+        "src/cli/entry_discovered_write.rs",
         "write_discovered_to_config",
         SPLICE,
         PartB(1, "adds discovered servers to the config"),
