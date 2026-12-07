@@ -86,7 +86,9 @@ impl BackendRegistry {
         // lifecycle lock cannot outrun the stage. What it leaves running is
         // retired below.
         if tokio::time::timeout_at(return_at, stop).await.is_err() {
-            warn!("backend stop did not finish by its deadline; retiring what is left");
+            warn!(
+                "backend stop did not finish by its return point, one reserve before its deadline; the kill at the return follows"
+            );
         }
         // Trees handed over gracefully before this stop (an idle close, a
         // restart) are cut to `deadline` by the reaper; wait for their kills.

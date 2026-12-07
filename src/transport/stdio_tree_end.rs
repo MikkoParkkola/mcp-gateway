@@ -98,6 +98,9 @@ pub(super) struct Report {
     pub(super) skipped_identity: Vec<Pid>,
     pub(super) unvisited: Vec<Pid>,
     pub(super) hurried: Vec<Pid>,
+    /// Members this pass killed: not a key of the warn line, read only when the passes are folded, so no list
+    /// names a pid the stop killed.
+    pub(super) killed: Vec<Pid>,
 }
 
 impl Report {
@@ -184,7 +187,10 @@ pub(super) fn kill_published(
     }
     members.walk(ports, deadline, &mut report);
     while !held.is_empty() && ports.now() < deadline {
-        std::thread::yield_now();
+        // A short pause between rounds, never past the deadline: the holder is a bounded syscall section.
+        std::thread::sleep(
+            std::time::Duration::from_millis(1).min(deadline.saturating_duration_since(ports.now())),
+        );
         // Past the deadline an entry is not tried again: it stays held, named busy.
         held.retain(|entry| {
             ports.now() >= deadline || !try_leader(entry, ports, &mut report, &mut members)
@@ -214,7 +220,7 @@ impl Queue {
                 continue;
             }
             match ports.kill_member(member, deadline) {
-                Ok(()) => {}
+                Ok(()) => report.killed.push(member.pid),
                 Err(MemberRefused::Identity) => report.skipped_identity.push(member.pid),
                 Err(MemberRefused::Failed) => report.failed.push(member.pid),
             }
@@ -617,6 +623,12 @@ impl Report {
         for list in [&mut self.refused_gone, &mut self.unproven, &mut self.failed] {
             list.retain(|pid| !signalled.contains(pid));
         }
+        // No list names a pid either pass killed, or a leader either pass signalled.
+        self.killed.extend(last.killed);
+        let done: Vec<Pid> = self.killed.iter().chain(&signalled).copied().collect();
+        for list in [&mut self.failed, &mut self.skipped_identity, &mut self.unvisited] {
+            list.retain(|pid| !done.contains(pid));
+        }
     }
 
     /// Bring the leader lists to what the endings show now: a reaped tree is named nowhere but `hurried`; a tree
@@ -644,6 +656,7 @@ impl Report {
                         &mut self.failed,
                         &mut self.busy,
                         &mut self.in_flight,
+                        &mut self.unvisited,
                     ] {
                         list.retain(|other| *other != pid);
                     }
@@ -657,6 +670,7 @@ impl Report {
                         &mut self.unproven,
                         &mut self.failed,
                         &mut self.busy,
+                        &mut self.unvisited,
                     ] {
                         list.retain(|other| *other != pid);
                     }

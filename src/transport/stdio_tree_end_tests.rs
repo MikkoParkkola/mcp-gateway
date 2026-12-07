@@ -512,6 +512,31 @@ fn r_members_k_walks_the_members_whatever_the_leader_answers() {
     assert_eq!(raws(&report.failed), [9203]);
 }
 
+/// G2: the fold never names a pid the stop killed or a leader it signalled. A member K left unvisited and the
+/// final pass killed; one K killed that the final pass then found gone (skipped by identity); a leader K never
+/// reached that the final pass signalled: none stays listed but `signalled`. Sabotage: the fold keeps the passes'
+/// lists as they are -> red.
+#[test]
+fn r_fold_the_warn_line_never_names_a_pid_the_stop_killed() {
+    let mut left = Report {
+        unvisited: vec![pid(9501), pid(9511)],
+        killed: vec![pid(9512)],
+        ..Report::default()
+    };
+    let last = Report {
+        signalled: vec![pid(9501)],
+        killed: vec![pid(9511)],
+        skipped_identity: vec![pid(9512)],
+        ..Report::default()
+    };
+    left.merge(last);
+    assert!(
+        left.unvisited.is_empty() && left.skipped_identity.is_empty(),
+        "{left:?}"
+    );
+    assert_eq!(raws(&left.signalled), [9501]);
+}
+
 /// M9: admission only moves on: a copy asking for `Finalized` after `Closed` leaves it `Closed`, so a later
 /// handover still kills at once. Sabotage: the copy sets admission as asked -> red.
 #[test]
