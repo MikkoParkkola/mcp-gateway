@@ -526,7 +526,7 @@ UTC day for each data directory, to
 `https://telemetry.revaluator.ai/v1/heartbeat`. The request gives up after 3
 seconds, a failure is ignored, and neither startup nor any request waits for it.
 
-The body is JSON with exactly five fields:
+The body is JSON with these fields and no others:
 
 - `project`: always `mcp-gateway`
 - `event`: always `heartbeat`
@@ -536,16 +536,19 @@ The body is JSON with exactly five fields:
 - `install_id`: a random value, created by the first check that is not
   skipped and kept in `heartbeat/install-id` inside the gateway's data
   directory (`~/.mcp-gateway`, or `MCP_GATEWAY_CONFIG_DIR` when that is set)
+- `install_date`: the UTC day (`2026-12-06`) that id was first used, kept
+  beside it in `heartbeat/install-date`; left out when that file cannot be
+  read or written, and the heartbeat is still sent
 
 Nothing else goes in it: no hostname or username, no configuration, no backend
 or tool names, nothing a client sent. The connection ends at Cloudflare, which
 sees your address the way any HTTPS server does. The receiver's record holds
-the five fields, the time the heartbeat arrived, and a city name and a country
+these fields, the time the heartbeat arrived, and a city name and a country
 code that Cloudflare derives from the address; the address itself is not put
-in the record. Records are kept for three months. The id stays the same until
-you delete the `heartbeat/` directory, so the heartbeats of one install can be
-linked to each other. That directory also holds one empty file per day a send
-was claimed, which never leaves your machine.
+in the record. Records are kept for three months. The id and its date stay
+the same until you delete the `heartbeat/` directory, so the heartbeats of one
+install can be linked to each other. That directory also holds one empty file
+per day a send was claimed, which never leaves your machine.
 
 No heartbeat is sent:
 
@@ -557,8 +560,10 @@ No heartbeat is sent:
   anything but empty, since the heartbeat never goes through a proxy; an
   empty one does not count, and proxies set only in system settings are not
   detected;
-- from a development build (one with debug assertions); a release build you
-  compile yourself does send;
+- from any build but an official release: the binaries and images this
+  project's release jobs publish, and the crate installed from crates.io. A
+  development build (one with debug assertions), and a release build you
+  compile yourself from a checkout, send nothing;
 - on Windows, where the 3.5 line sends no heartbeat at all (4.0 does);
 - from a pod the Helm chart deploys: the heartbeat writes only under its data
   directory, and the chart sets neither `HOME` nor `MCP_GATEWAY_CONFIG_DIR`,
