@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! WRITER.5: on Windows a `Private` save checks the file's owner before any
-//! scratch exists and refuses `foreign-owner` unless the owner is the token's
-//! user or its default owner. The private copy is always owned by the account
+//! scratch exists, when the volume reports access-list support (W3 pins the
+//! skip otherwise), and refuses `foreign-owner` unless the owner is the
+//! token's user or its default owner. The private copy is always owned by the account
 //! the gateway runs as, so an accepted Administrators-owned file becomes the
 //! user's (W4), and a file another account owns is refused rather than handed
 //! over. Owners other than the token's own are planted with the restore

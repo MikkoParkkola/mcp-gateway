@@ -32,9 +32,10 @@ pub enum FileMode {
     /// the group matched and both files are proven to carry no POSIX access
     /// ACL (only Linux and Android can prove it), otherwise the mode is cut
     /// to the owner's bits. On Windows, on a volume that keeps access lists,
-    /// the target's own owner and access list are kept or the save is
-    /// refused; on a volume without access list support the file is created
-    /// with the defaults.
+    /// the owner and access list of the target as the writer inspected it are
+    /// kept or the save is refused (the rename does not check it again; see
+    /// [`write_atomic`]); on a volume without access list support the file is
+    /// created with the defaults.
     Inherit,
 }
 
@@ -100,7 +101,8 @@ pub enum Symlink {
 /// - `target-changed`: the check just before the rename found that the
 ///   target no longer matched the writer's snapshot, or that the new copy no
 ///   longer had the owner, group and mode it was given (on Linux and Android
-///   also its labels and stripped ACL), usually because another process
+///   also its labels and stripped ACL), or that the scratch's name no longer
+///   names the open scratch, usually because another process
 ///   replaced or changed one of them. Save again. A
 ///   change made after that check and before the rename is not caught.
 /// - `label-not-kept` (Linux, Android): the target's `SELinux` or SMACK label
