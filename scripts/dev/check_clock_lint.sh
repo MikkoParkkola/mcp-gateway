@@ -11,11 +11,13 @@
 #
 # It checks HEAD out into a scratch worktree, plants one violation per
 # entry plus an alias, a function-pointer use and a test-scope boundary in a
-# new module, runs clippy once (lib and lib tests, all features) and checks
+# new module, lints every target through scripts/ci/lib-parts.sh clippy (the
+# lib test target one part at a time, all features) and checks
 # the JSON diagnostics: every plant is reported as clippy::disallowed_methods
 # at its own file and line, the read inside the allowed test module is not,
-# and nothing outside the plant file is (the clean control). It fails closed:
-# clippy must exit 0, the build must finish with success, and any error-level
+# and nothing outside the plant file is (the clean control, over every part's
+# test code). It fails closed: the lint must exit 0, every one of its builds
+# must finish with success and none may be missing, and any error-level
 # diagnostic fails the check, so a broken build can never pass as "the lint
 # bites". Before any cargo run the checker is itself proven on synthetic
 # diagnostics (a clean run passes; an unrelated error, a failed build, a
@@ -41,12 +43,13 @@ cleanup() {
 trap cleanup EXIT
 
 # The checker. Arguments: clippy JSON, plant file, plant path as clippy names
-# it, clippy's exit status, clippy's stderr.
+# it, clippy's exit status, clippy's stderr, the number of builds the lint runs.
 checker="$tmp/check.py"
 cat > "$checker" <<'PY'
 import json, re, sys
 
-out, plant_path, plant, rc, stderr = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+out, plant_path, plant, rc, stderr, builds = (sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5],
+                                              int(sys.argv[6]))
 want, allowed = {}, {}
 for number, line in enumerate(open(plant_path), 1):
     if m := re.search(r"// PLANT (\w+)", line):
@@ -54,14 +57,14 @@ for number, line in enumerate(open(plant_path), 1):
     if m := re.search(r"// ALLOWED (\w+)", line):
         allowed[m.group(1)] = number
 
-hits, elsewhere, errors, finished = set(), [], [], None
+hits, elsewhere, errors, finished = set(), [], [], []
 for raw in open(out):
     try:
         msg = json.loads(raw)
     except ValueError:
         continue
     if msg.get("reason") == "build-finished":
-        finished = bool(msg.get("success"))
+        finished.append(bool(msg.get("success")))
         continue
     if msg.get("reason") != "compiler-message":
         continue
@@ -82,8 +85,12 @@ for raw in open(out):
 failed = []
 if rc != 0:
     failed.append(f"clippy exited {rc}: the plants were not linted by a clean build")
-if finished is not True:
-    failed.append("the build did not finish with success" if finished is False else "no build completion was reported")
+if not finished:
+    failed.append("no build completion was reported")
+elif not all(finished):
+    failed.append(f"{finished.count(False)} of {len(finished)} builds did not finish with success")
+if finished and len(finished) != builds:
+    failed.append(f"{len(finished)} builds finished, not the {builds} the lint's phases run: a phase went missing")
 if errors:
     failed.append("error-level diagnostics:\n  " + "\n  ".join(e.strip() for e in errors[:5]))
 for name, line in want.items():
@@ -115,24 +122,29 @@ hit='{"reason":"compiler-message","message":{"level":"warning","code":{"code":"c
 unrelated='{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"unrelated compile error","spans":[]}}'
 ok_end='{"reason":"build-finished","success":true}'
 bad_end='{"reason":"build-finished","success":false}'
-proof() { # name, want (pass|fail), clippy rc, json lines...
-  local name=$1 want=$2 rc=$3 got
-  shift 3
+proof() { # name, want (pass|fail), clippy rc, builds expected, json lines...
+  local name=$1 want=$2 rc=$3 builds=$4 got
+  shift 4
   printf '%s\n' "$@" > "$fake/out.json"
-  if python3 -I "$checker" "$fake/out.json" "$fake/plant.rs" src/p.rs "$rc" "$fake/stderr" > "$fake/log" 2>&1; then got=pass; else got=fail; fi
+  if python3 -I "$checker" "$fake/out.json" "$fake/plant.rs" src/p.rs "$rc" "$fake/stderr" "$builds" > "$fake/log" 2>&1; then got=pass; else got=fail; fi
   if [ "$got" != "$want" ]; then
     echo "check_clock_lint: FAIL: checker proof '$name' should $want but did $got" >&2
     cat "$fake/log" >&2
     exit 1
   fi
 }
-proof clean_run pass 0 "$hit" "$ok_end"
-proof unrelated_error fail 0 "$hit" "$unrelated" "$ok_end"
-proof failed_build fail 0 "$hit" "$bad_end"
-proof no_build_completion fail 0 "$hit"
-proof clippy_exit_nonzero fail 101 "$hit" "$ok_end"
-proof plant_as_error fail 0 "${hit/\"level\":\"warning\"/\"level\":\"error\"}" "$ok_end"
-echo "check_clock_lint: checker proven on 6 synthetic runs"
+proof clean_run pass 0 1 "$hit" "$ok_end"
+proof unrelated_error fail 0 1 "$hit" "$unrelated" "$ok_end"
+proof failed_build fail 0 1 "$hit" "$bad_end"
+proof no_build_completion fail 0 1 "$hit"
+proof clippy_exit_nonzero fail 101 1 "$hit" "$ok_end"
+proof plant_as_error fail 0 1 "${hit/\"level\":\"warning\"/\"level\":\"error\"}" "$ok_end"
+# The lint runs once per helper phase, each ending in its own build-finished: every one must succeed, and none may
+# be missing, so a failed or skipped part cannot hide behind a later phase's success.
+proof first_of_two_builds_failed fail 0 2 "$hit" "$bad_end" "$ok_end"
+proof one_build_fewer fail 0 3 "$hit" "$ok_end" "$ok_end"
+proof every_build_succeeded pass 0 3 "$hit" "$ok_end" "$ok_end" "$ok_end"
+echo "check_clock_lint: checker proven on 9 synthetic runs"
 
 # A detached worktree, not a tar copy: `CARGO=spark-cargo` needs a git tree.
 git -C "$root" worktree add --quiet --detach "$scratch" HEAD
@@ -195,12 +207,19 @@ printf '\nmod clock_lint_plants;\n' >> "$scratch/src/lib.rs"
 # They are rustc arguments, not RUSTFLAGS, so CI's compiled dependencies stay
 # valid.
 out="$scratch/clippy.json"
+# One build per helper phase: parts 1..N, the other targets at part 0, the production code unset. N is the scratch
+# tree's, counted by its own helper as the lint's phases are.
+n="$(cd "$scratch" && ./scripts/ci/lib-parts.sh count)"
+builds=$((n + 2))
 rc=0
 (
   cd "$scratch"
+  # The scratch tree's own helper; it runs ${CARGO:-cargo}, so CARGO=spark-cargo still reaches the lint.
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}" \
-    ${CARGO:-cargo} clippy --lib --tests --all-features --message-format=json -- \
+    ./scripts/ci/lib-parts.sh clippy --all-features --message-format=json -- \
     -D warnings -W clippy::disallowed_methods --cap-lints warn
 ) > "$out" 2> "$scratch/clippy.stderr" || rc=$?
+# The helper's per-phase peak lines (printed where GNU time exists) would go with the scratch tree: log them.
+grep '^lib-parts: clippy phase ' "$scratch/clippy.stderr" >&2 || true
 
-python3 -I "$checker" "$out" "$scratch/$plant" "$plant" "$rc" "$scratch/clippy.stderr"
+python3 -I "$checker" "$out" "$scratch/$plant" "$plant" "$rc" "$scratch/clippy.stderr" "$builds"
