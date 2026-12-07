@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the one start (`start_with`): the prepare runs off the runtime's
-//! thread, the deadline is checked after it, and a launch happens at most once.
+//! thread, for the start and the probe alike, binds its sockets there, the
+//! deadline is checked after it, and a launch happens at most once.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use super::start_with;
-use crate::preview_sandbox::{Refusal, StartFailed};
+use super::{launcher, start_with};
+use crate::preview_sandbox::{Refusal, StartFailed, Target};
 
 /// The launch closure's answer.
 type Launched = std::future::Ready<Result<u8, Box<StartFailed>>>;
@@ -85,4 +86,94 @@ async fn r21c_a_blocking_prepare_leaves_the_runtime_free() {
     assert!(started.is_ok());
     let beaten = beats.load(Ordering::SeqCst);
     assert!(beaten >= 100, "the heartbeat beat {beaten} times in 2 s");
+}
+
+/// R11e, kills "the probe's prepare runs on the runtime's thread": the same
+/// 2 s blocking prepare through the probe leaves the heartbeat beating at
+/// least 100 times; the prepare refuses, so nothing is spawned.
+#[tokio::test(flavor = "current_thread")]
+async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
+    let (beats, task) = heartbeat();
+    let blocking = || {
+        std::thread::sleep(Duration::from_secs(2));
+        Err(Refusal::Step("the row's prepare".into()))
+    };
+    let spawn = |_: &'static std::path::Path, _: &super::plan::Plan| -> Result<_, Refusal> {
+        panic!("a refused prepare spawned")
+    };
+    let probed = super::probe_with(blocking, spawn, &super::HostFacts::default()).await;
+    task.abort();
+    assert_eq!(probed, Err(Refusal::Step("the row's prepare".into())));
+    let beaten = beats.load(Ordering::SeqCst);
+    assert!(beaten >= 100, "the heartbeat beat {beaten} times in 2 s");
+}
+
+/// The real prepare for `target` in `phase`, run through [`start_with`] on
+/// the test's current-thread runtime, the launch handing the result back.
+async fn prepared(target: Target, phase: launcher::Phase) -> launcher::Prepared {
+    let ambient = super::Ambient {
+        ca_bundle: None,
+        runtime_dir: None,
+        path: std::env::var_os("PATH"),
+    };
+    let prepare = move || launcher::prepare(&target, &[], ambient, phase);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let launch = |prepared| std::future::ready(Ok(prepared));
+    match start_with(prepare, launch, deadline).await {
+        Ok(prepared) => prepared,
+        Err(failed) => panic!("the prepare refused: {}", failed.refusal),
+    }
+}
+
+/// The control socket `prepared` bound exists, in an owner-only directory.
+fn assert_control_bound(prepared: &launcher::Prepared) {
+    use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+    let control = std::path::Path::new(&prepared.plan.control);
+    let meta = std::fs::metadata(control).expect("the control socket exists");
+    assert!(meta.file_type().is_socket(), "{}", control.display());
+    let dir = control.parent().expect("the socket's directory");
+    let mode = std::fs::metadata(dir).expect("dir").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "{}", dir.display());
+}
+
+/// R47, kills "the prepare binds outside the runtime" (the blocking closure
+/// without the runtime entered panics at the bind): the real prepare for `sh`
+/// binds its control socket, and for an npx target its proxy too, whose
+/// accept task answers a CONNECT with no credential 407.
+#[tokio::test(flavor = "current_thread")]
+async fn r47_the_real_prepare_binds_inside_the_blocking_closure() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let sh = Target {
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    let run = prepared(sh, launcher::Phase::Run).await;
+    assert_control_bound(&run);
+    assert!(run.proxy.is_none(), "the run phase started a proxy");
+
+    if super::fetch_rows::host_npx().is_none() {
+        return;
+    }
+    let npx = Target {
+        program: "npx".into(),
+        args: vec!["mcp-fake".into()],
+    };
+    let phase = launcher::Phase::Fetch {
+        resolve: Arc::new(super::fetch_rows::TestResolve),
+        connect: Arc::new(super::fetch_rows::TestDialer(0)),
+    };
+    let fetch = prepared(npx, phase).await;
+    assert_control_bound(&fetch);
+    let proxy = fetch.proxy.as_ref().expect("the fetch phase's proxy");
+    let mut client = tokio::net::UnixStream::connect(proxy.unix_path())
+        .await
+        .expect("the proxy's socket accepts");
+    let ask = "CONNECT registry.npmjs.org:443 HTTP/1.1\r\nHost: registry.npmjs.org:443\r\n\r\n";
+    client.write_all(ask.as_bytes()).await.expect("write");
+    let mut head = [0_u8; 12];
+    tokio::time::timeout(Duration::from_secs(10), client.read_exact(&mut head))
+        .await
+        .expect("the proxy answered within 10 s")
+        .expect("read");
+    assert_eq!(&head, b"HTTP/1.1 407", "{}", String::from_utf8_lossy(&head));
 }

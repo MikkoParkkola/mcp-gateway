@@ -91,7 +91,7 @@ pub(super) fn gateway_bin() -> Option<PathBuf> {
 }
 
 /// The `npx` on this host's PATH, or `None` to skip.
-fn host_npx() -> Option<PathBuf> {
+pub(super) fn host_npx() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path)
         .map(|d| d.join("npx"))
@@ -841,6 +841,17 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
     }
     let fake = script_package("mcp-sleeper", b"#!/bin/sh\nexec sleep 30\n");
     let registry = Registry::start(vec![fake], "CA snapshot CA").await;
+    let mut started = started_npx(&gateway, &registry, "mcp-sleeper").await;
+    let unshare = started.child.id().expect("unshare is running");
+    let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
+    let text = String::from_utf8_lossy(&cmdline).into_owned();
+    let _ = started.child.kill().await;
+    assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
+}
+
+/// `npx spec` started through the fetch step against `registry`, its CA as
+/// the bundle, no `XDG_RUNTIME_DIR`: the started preview, or a panic.
+async fn started_npx(gateway: &Path, registry: &Registry, spec: &str) -> Started {
     let dir = tempfile::tempdir().expect("dir");
     let bundle = dir.path().join("bundle.pem");
     std::fs::write(&bundle, &registry.ca_pem).expect("bundle");
@@ -851,10 +862,10 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
     };
     let target = Target {
         program: PathBuf::from("npx"),
-        args: vec!["mcp-sleeper".into()],
+        args: vec![spec.into()],
     };
     let start = start_fetching_with(
-        &gateway,
+        gateway,
         &target,
         &[],
         tokio::time::Instant::now() + GUARD,
@@ -862,13 +873,43 @@ async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
         Arc::new(TestResolve),
         Arc::new(TestDialer(registry.port)),
     );
-    let mut started = tokio::time::timeout(GUARD, start)
+    tokio::time::timeout(GUARD, start)
         .await
         .expect("the fetch preview ended within the guard")
-        .expect("the fetch and the start succeeded");
-    let unshare = started.child.id().expect("unshare is running");
-    let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
-    let text = String::from_utf8_lossy(&cmdline).into_owned();
-    let _ = started.child.kill().await;
-    assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
+        .expect("the fetch and the start succeeded")
+}
+
+/// R14a (R15), kills m-fetch-left-none: a plain program started through
+/// `start_preview_with_helper` gets a record naming no fetch, and an npx
+/// target fetched from the fake registry one naming the proxy's allowlist.
+#[cfg(tp4)]
+#[tokio::test]
+async fn r14a_the_record_names_the_fetch_exactly_when_one_ran() {
+    use crate::preview_sandbox::start_preview_with_helper;
+    let Some(gateway) = gateway_bin() else {
+        return;
+    };
+    if host_npx().is_none() || !sandbox_runs(&gateway).await {
+        return;
+    }
+    // Outside `/tmp`, where the plan refuses to bind a program.
+    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch");
+    let plain = Target {
+        program: super::elf_fixture::sh_elf(scratch.path(), "plain", "exec sleep 30"),
+        args: Vec::new(),
+    };
+    let deadline = tokio::time::Instant::now() + GUARD;
+    let started = start_preview_with_helper(&gateway, &plain, &[], deadline, None, None)
+        .await
+        .expect("the plain preview started");
+    assert_eq!(started.isolation.network.fetch, None);
+    drop(started);
+
+    let fake = script_package("mcp-record", b"#!/bin/sh\nexec sleep 30\n");
+    let registry = Registry::start(vec![fake], "record CA").await;
+    let started = started_npx(&gateway, &registry, "mcp-record").await;
+    assert_eq!(
+        started.isolation.network.fetch.as_deref(),
+        Some("registry.npmjs.org:443, pypi.org:443, files.pythonhosted.org:443")
+    );
 }
