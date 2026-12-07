@@ -128,6 +128,7 @@ root_doc_allowlist=(
   ".gitleaksignore"
   ".license-scope-exclude"
   ".trivyignore"
+  ".trivyignore.yaml"
   "Cargo.lock"
   "Cargo.toml"
   "Dockerfile"
