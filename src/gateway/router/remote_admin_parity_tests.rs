@@ -22,6 +22,8 @@ use crate::discovery::{DiscoveredServer, DiscoverySource, ServerMetadata};
 use crate::security::TransparencyLogger;
 
 const BEARER: &str = "remote-admin-parity-key-4f1c";
+/// A key that is not an admin.
+const VIEWER: &str = "remote-admin-parity-viewer-9b2e";
 const START: &str = "# keep me\nsecrets:\n  store: files\nbackends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\" # first\n";
 
 /// One find in another client's config, the same on both gateways.
@@ -70,18 +72,21 @@ impl Gw {
         let dir = crate::test_dir_keep::kept_tempdir();
         let path = dir.path().join("gateway.yaml");
         crate::gateway::test_helpers::write_owner_only(&path, START).expect("write config");
-        let key = ApiKeyConfig {
+        let key = |bearer: &str, name: &str, admin: bool| ApiKeyConfig {
             key: None,
-            key_sha256: Some(crate::config::api_key_digest_spec(BEARER.as_bytes())),
-            name: "parity-admin".to_string(),
+            key_sha256: Some(crate::config::api_key_digest_spec(bearer.as_bytes())),
+            name: name.to_string(),
             backends: vec!["*".to_string()],
-            admin: true,
+            admin,
             kind: crate::config::ApiKeyKind::Shared,
             ..Default::default()
         };
         let auth = AuthConfig {
             enabled: true,
-            api_keys: vec![key],
+            api_keys: vec![
+                key(BEARER, "parity-admin", true),
+                key(VIEWER, "parity-viewer", false),
+            ],
             ..Default::default()
         };
         let (mut state, store) =
@@ -141,43 +146,86 @@ impl Gw {
         std::fs::read_to_string(self.dir.path().join("gateway.yaml")).expect("config reads")
     }
 
-    /// The `event` of every audit record, in order.
-    fn events(&self) -> Vec<String> {
+    /// The stable fields of every audit record, in order; an unreadable
+    /// record fails. Timestamps, ids and chain hashes differ between two
+    /// gateways by design and are left out.
+    fn events(&self) -> Vec<Value> {
         std::fs::read_to_string(self.log.path())
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter_map(|entry| entry["event"].as_str().map(str::to_owned))
+            .map(|line| {
+                let entry: Value = serde_json::from_str(line)
+                    .unwrap_or_else(|e| panic!("an unreadable audit record ({e}): {line}"));
+                let stable: serde_json::Map<String, Value> = STABLE
+                    .iter()
+                    .filter_map(|key| entry.get(*key).map(|v| ((*key).to_owned(), v.clone())))
+                    .collect();
+                Value::Object(stable)
+            })
             .collect()
     }
 }
 
-/// The web UI's request: `method path` with `body`, under the admin key.
-/// Its status and JSON body (`Null` for none).
-async fn ui(gw: &Gw, method: reqwest::Method, path: &str, body: Option<&Value>) -> (u16, Value) {
+/// The audit record fields two gateways must agree on for the same change.
+const STABLE: [&str; 8] = [
+    "event",
+    "operation",
+    "backend",
+    "outcome",
+    "result",
+    "status",
+    "route",
+    "method",
+];
+
+/// The web UI's request: `method path` with `body`, under `bearer`. Its
+/// status and raw body.
+async fn ui(
+    gw: &Gw,
+    bearer: &str,
+    (method, path, body): (reqwest::Method, &str, Option<&Value>),
+) -> (u16, Vec<u8>) {
     let mut request = reqwest::Client::new()
         .request(method, format!("{}{path}", gw.base))
-        .bearer_auth(BEARER);
+        .bearer_auth(bearer);
     if let Some(body) = body {
         request = request.json(body);
     }
     let response = request.send().await.expect("the gateway answers");
     let status = response.status().as_u16();
     let bytes = response.bytes().await.expect("the body reads");
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    (status, bytes.to_vec())
 }
 
-/// The command `argv` against `gw`: its exit and its stdout as JSON (`Null`
-/// for none).
-async fn cli(gw: &Gw, argv: &[&str]) -> (CliExit, Value, String) {
+/// What one command run gave: its exit and output, and the raw status and
+/// body the gateway sent it.
+struct Ran {
+    exit: CliExit,
+    stdout: Vec<u8>,
+    stderr: String,
+    raw: (u16, Vec<u8>),
+}
+
+/// The command `argv` against `gw` under `bearer`, its destination given as
+/// `--gateway` and resolved as production resolves it.
+async fn cli(gw: &Gw, bearer: &str, argv: &[&str]) -> Ran {
     let mut words = argv.to_vec();
     words.extend(["--gateway", gw.base.as_str()]);
-    let out = crate::commands::remote_admin::run_for_tests(&words, &gw.base, BEARER).await;
-    let stdout = serde_json::from_slice(out.stdout()).unwrap_or(Value::Null);
-    (out.exit(), stdout, out.stderr().to_owned())
+    let (out, raw) = crate::commands::remote_admin::run_for_tests(&words, bearer).await;
+    Ran {
+        exit: out.exit(),
+        stdout: out.stdout().to_vec(),
+        stderr: out.stderr().to_owned(),
+        raw: raw.unwrap_or_else(|| panic!("{argv:?}: the gateway sent no answer")),
+    }
+}
+
+/// `bytes` as JSON, `Null` for none; anything else fails.
+fn json_of(bytes: &[u8], side: &str) -> Value {
+    if bytes.is_empty() {
+        return Value::Null;
+    }
+    serde_json::from_slice(bytes).unwrap_or_else(|e| panic!("{side}: a malformed body ({e})"))
 }
 
 /// The exit a gateway answer of `status` gives (the shared exit table).
@@ -211,47 +259,67 @@ fn masked(body: &Value, side: &str) -> Value {
     body
 }
 
-/// One step: the UI's request on `ui_gw`, the command on `cli_gw`, then
-/// [`agree`]. Both bodies.
+/// One step under the admin key: see [`same_as`].
 async fn same(
+    pair: (&Gw, &Gw),
+    request: (reqwest::Method, &str, Option<Value>),
+    argv: &[&str],
+) -> (Value, Value) {
+    same_as(pair, BEARER, request, argv).await
+}
+
+/// One step: the UI's request on the first gateway, the command on the
+/// second, both under `bearer`, then [`agree`]. Both bodies as JSON.
+async fn same_as(
     (ui_gw, cli_gw): (&Gw, &Gw),
+    bearer: &str,
     (method, path, body): (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
 ) -> (Value, Value) {
-    let (status, ui_body) = ui(ui_gw, method, path, body.as_ref()).await;
-    let (exit, cli_body, stderr) = cli(cli_gw, argv).await;
-    agree(
-        (ui_gw, cli_gw),
-        (status, &ui_body),
-        (exit, &cli_body, &stderr),
-        argv,
-    );
-    (ui_body, cli_body)
+    let answer = ui(ui_gw, bearer, (method, path, body.as_ref())).await;
+    let ran = cli(cli_gw, bearer, argv).await;
+    agree((ui_gw, cli_gw), argv, &answer, &ran);
+    (
+        json_of(&answer.1, &format!("UI {argv:?}")),
+        json_of(&ran.raw.1, &format!("CLI {argv:?}")),
+    )
 }
 
-/// The same answer (exit for status; body, or the UI's reason on a refusal),
-/// the same gateway.yaml and the same audit record.
+/// The same raw status and body on both sides; the CLI's documented exit and
+/// output for that answer; the same gateway.yaml and audit record.
 fn agree(
     (ui_gw, cli_gw): (&Gw, &Gw),
-    (status, ui_body): (u16, &Value),
-    (exit, cli_body, stderr): (CliExit, &Value, &str),
     argv: &[&str],
+    (status, body): &(u16, Vec<u8>),
+    ran: &Ran,
 ) {
+    let ui_side = format!("UI {argv:?}");
+    let cli_side = format!("CLI {argv:?}");
+    assert_eq!(ran.raw.0, *status, "{argv:?}: the same status");
+    let answered = json_of(&ran.raw.1, &cli_side);
     assert_eq!(
-        exit,
-        exit_for(status),
-        "{argv:?}: the UI got {status}: {stderr}"
+        masked(&answered, &cli_side),
+        masked(&json_of(body, &ui_side), &ui_side),
+        "{argv:?}: the same body"
     );
-    if exit == CliExit::Ok {
+    assert_eq!(
+        ran.exit,
+        exit_for(*status),
+        "{argv:?}: the exit for {status}: {}",
+        ran.stderr
+    );
+    if ran.exit == CliExit::Ok {
+        // The body printed as the gateway sent it; none for an empty answer.
         assert_eq!(
-            masked(cli_body, &format!("CLI {argv:?}")),
-            masked(ui_body, &format!("UI {argv:?}")),
-            "{argv:?}: the same body"
+            json_of(&ran.stdout, &cli_side),
+            answered,
+            "{argv:?}: stdout is the gateway's body"
         );
-    } else if let Some(reason) = ui_body["error"].as_str() {
+    } else if let Some(reason) = answered["error"].as_str() {
         assert!(
-            stderr.contains(reason),
-            "{argv:?}: the UI's reason {reason:?} in {stderr}"
+            ran.stderr.contains(reason),
+            "{argv:?}: the gateway's reason {reason:?} in {}",
+            ran.stderr
         );
     }
     assert_eq!(
@@ -330,11 +398,10 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     let (ui_id, ui_revision) = listed(&ui_listing);
     let (cli_id, cli_revision) = listed(&cli_listing);
     let adopt = json!({"find_id": ui_id, "revision": ui_revision});
-    let (status, ui_body) = ui(
+    let answer = ui(
         &ui_gw,
-        Method::POST,
-        "/ui/api/discovery/adopt",
-        Some(&adopt),
+        BEARER,
+        (Method::POST, "/ui/api/discovery/adopt", Some(&adopt)),
     )
     .await;
     let argv = [
@@ -346,8 +413,8 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         "--revision",
         cli_revision.as_str(),
     ];
-    let (exit, cli_body, stderr) = cli(&cli_gw, &argv).await;
-    agree(pair, (status, &ui_body), (exit, &cli_body, &stderr), &argv);
+    let ran = cli(&cli_gw, BEARER, &argv).await;
+    agree(pair, &argv, &answer, &ran);
     for name in ["fresh", "nope"] {
         let path = format!("/ui/api/backends/{name}");
         same(
@@ -357,6 +424,19 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         )
         .await;
     }
+    // A principal that is not an admin: the same refusal on both sides, and
+    // nothing written or audited differently.
+    let (refused, _) = same_as(
+        pair,
+        VIEWER,
+        (Method::POST, "/ui/api/reload", None),
+        &["config", "reload"],
+    )
+    .await;
+    assert!(
+        !refused.is_null(),
+        "premise: the non-admin reload was answered"
+    );
     assert!(
         ui_gw.events().len() >= 4,
         "premise: the changes were audited: {:?}",

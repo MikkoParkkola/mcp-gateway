@@ -223,22 +223,19 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
                 "stop_when_idle_for_secs",
                 stop_when_idle_for_secs.map(Value::from),
             );
-            put(
-                &mut body,
-                "allowed_tools",
-                allowed_tools.clone().map(Value::from),
-            );
+            // An explicitly empty `--allowed-tools ""` is the empty list: no tool.
+            let allowed_tools = allowed_tools.as_ref().map(|tools| {
+                tools
+                    .iter()
+                    .filter(|tool| !tool.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+            put(&mut body, "allowed_tools", allowed_tools.map(Value::from));
             // Each field `--unset` names goes as null: the route's "clear it".
             for field in unset {
                 let UnsetField::AllowedTools = field;
                 put(&mut body, "allowed_tools", Some(Value::Null));
-            }
-            // An empty PATCH would still run the audited writer for no change.
-            if body.as_object().is_some_and(serde_json::Map::is_empty) {
-                return Route::Refused(
-                    "backends update",
-                    "give at least one field to change".to_owned(),
-                );
             }
             (call(ApiMethod::Patch, path, Some(body)), remote)
         }
@@ -419,25 +416,41 @@ fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcom
 const NOT_REVIVED_NOTE: &str =
     "backends revive: the gateway did not rebuild the backend's transport.\n";
 
-/// A typed command on its production send, for the router's parity rows that
-/// drive it against a served router: `argv` after `mcp-gateway`, its
-/// `--gateway` included, with `bearer` as the credential. Asks nothing.
+/// A typed command on its production resolution and send, for the router's
+/// parity rows that drive it against a served router: `argv` after
+/// `mcp-gateway`, its `--gateway` included, with `bearer` as the credential.
+/// Asks nothing. With the outcome, the raw status and body the gateway sent.
 #[cfg(test)]
-pub(crate) async fn run_for_tests(argv: &[&str], base: &str, bearer: &str) -> CliOutcome {
+pub(crate) async fn run_for_tests(
+    argv: &[&str],
+    bearer: &str,
+) -> (CliOutcome, Option<(u16, Vec<u8>)>) {
     use clap::Parser as _;
     let words = std::iter::once("mcp-gateway").chain(argv.iter().copied());
     let cli = crate::cli::Cli::try_parse_from(words)
         .unwrap_or_else(|e| panic!("{argv:?}: does not parse: {e}"));
-    let Route::Remote(call, _) = route(cli.command.as_ref()) else {
+    let Route::Remote(call, remote) = route(cli.command.as_ref()) else {
         panic!("{argv:?}: must go to the gateway");
     };
-    run_with(
+    // The destination and TLS exactly as production resolves them from the
+    // parsed arguments; a row never reads a config file.
+    let (base, tls) = dashboard_link_base(
+        remote.gateway.clone(),
+        remote.tls.clone(),
+        || Err("a parity row reads no config".to_owned()),
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{argv:?}: no destination: {e}"));
+    let raw = std::sync::Mutex::new(None);
+    let raw_ref = &raw;
+    let outcome = run_with(
         &call,
-        base,
-        &LinkTls::default(),
+        &base,
+        &tls,
         |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
         |request| async move {
-            admin_call_url(
+            let reply = admin_call_url(
                 request.method,
                 request.url,
                 &request.token,
@@ -445,10 +458,16 @@ pub(crate) async fn run_for_tests(argv: &[&str], base: &str, bearer: &str) -> Cl
                 request.body.as_ref(),
                 request.if_match.as_ref(),
             )
-            .await
+            .await;
+            if let Ok(response) = &reply {
+                *raw_ref.lock().expect("raw") =
+                    Some((response.status.as_u16(), response.body.clone()));
+            }
+            reply
         },
     )
-    .await
+    .await;
+    (outcome, raw.into_inner().expect("raw"))
 }
 
 /// The production send: resolve the destination as api does, then

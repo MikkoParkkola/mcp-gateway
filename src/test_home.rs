@@ -40,7 +40,15 @@ pub(crate) fn test_binary() -> Command {
 /// whose input is the process environment, which a parallel test must not set.
 pub(crate) fn rerun_isolated(name: &str, remove: &[&str], set: &[(&str, &str)]) -> bool {
     const MARK: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
-    if std::env::var_os(MARK).is_some() {
+    // Only the child this call started runs the body: the marker names this
+    // row, so a marker inherited from anywhere else starts a child instead.
+    if std::env::var_os(MARK).is_some_and(|mark| mark == name) {
+        for var in remove {
+            assert!(
+                std::env::var_os(var).is_none(),
+                "{name}: {var} reached the isolated child"
+            );
+        }
         return true;
     }
     let mut child = test_binary();

@@ -84,11 +84,12 @@ type Row = (Vec<&'static str>, &'static str, &'static str, Option<Value>);
 /// (argv, method, path, body) for every command in the acceptance list.
 fn rows() -> Vec<Row> {
     let mut rows = backend_rows();
+    rows.extend(update_rows());
     rows.extend(read_rows());
     rows
 }
 
-/// The rows of the backend changes: add, remove, update, revive.
+/// The rows of `add` and `remove`.
 fn backend_rows() -> Vec<Row> {
     vec![
         (
@@ -124,6 +125,12 @@ fn backend_rows() -> Vec<Row> {
             "/ui/api/backends/tavily",
             None,
         ),
+    ]
+}
+
+/// The rows of `backends update` and `backends revive`.
+fn update_rows() -> Vec<Row> {
+    vec![
         (
             vec![
                 "backends",
@@ -166,6 +173,26 @@ fn backend_rows() -> Vec<Row> {
                 "description": "d",
                 "allowed_tools": ["search", "extract"],
             })),
+        ),
+        (
+            vec!["backends", "update", "tavily", "--gateway", GW],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({})),
+        ),
+        (
+            vec![
+                "backends",
+                "update",
+                "tavily",
+                "--allowed-tools",
+                "",
+                "--gateway",
+                GW,
+            ],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({"allowed_tools": []})),
         ),
         (
             vec!["backends", "revive", "tavily", "--gateway", GW],
@@ -507,7 +534,6 @@ fn refusals_come_before_any_read_or_request() {
         vec!["add", "a", "--keep-as-text", "K", "--gateway", GW],
         vec!["add", "a", "--force", "--gateway", GW],
         vec!["remove", "a", "--force", "--gateway", GW],
-        vec!["backends", "update", "a", "--gateway", GW],
     ] {
         let cli = parse(&argv);
         assert!(
