@@ -107,18 +107,10 @@ async fn r1_a_preview_runs_its_target_after_the_handshake() {
 #[tokio::test]
 async fn r6b_a_helper_that_never_connects_is_refused() {
     require_private_home!();
-    // The launcher's own list (UNSHARE in src/preview_sandbox/linux/mod.rs,
-    // private to the crate): without util-linux unshare the start refuses
-    // before any spawn, so the row has nothing to check.
-    if !["/usr/bin/unshare", "/bin/unshare"]
-        .iter()
-        .any(|p| Path::new(p).is_file())
-    {
-        assert!(
-            std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_none(),
-            "the sandbox is required here but util-linux unshare is missing"
-        );
-        eprintln!("skipped: util-linux unshare is not installed");
+    // Only where a real helper starts: otherwise the start may refuse for
+    // another reason (no unshare, no user namespaces) and the row checks
+    // nothing.
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
         return;
     }
     let started = tokio::time::timeout(

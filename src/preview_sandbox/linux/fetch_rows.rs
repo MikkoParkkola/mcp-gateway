@@ -532,7 +532,8 @@ async fn f2_t2_after_a_fetch_the_run_child_holds_no_control_connection() {
 /// Kills "the descriptor rows pass when a listing never ran": a complete
 /// scan passes; a partial one fails, though the rows' former check (an
 /// arrow somewhere, no socket) passed it; so does a socket, an unresolved
-/// link, a readable helper and a scan cut short.
+/// link, a readable helper, a scan cut short, and a scan missing any one
+/// marker or standard descriptor.
 #[cfg(tp4)]
 #[test]
 fn the_fd_scan_refuses_a_partial_listing() {
@@ -548,24 +549,34 @@ fn the_fd_scan_refuses_a_partial_listing() {
     for bad in [
         good.replace("pipe:[3]", "socket:[9]"),
         unresolved,
+        good.replace("self-listed\n", ""),
         good.replace("helper-closed\n", ""),
         good.replace("done\n", ""),
+        good.replace("l 0 -> pipe:[1]\n", ""),
+        good.replace("l 1 -> pipe:[2]\n", ""),
+        good.replace("l 2 -> pipe:[3]\n", ""),
     ] {
+        assert_ne!(bad, good, "each case drops or changes one line");
         assert!(!fd_scan_problems(&bad).is_empty(), "{bad}");
     }
 }
 
 /// The CA files' checks, run by the fetched package's bin in the run phase.
+/// Every tool is absolute (after a fetch the run's PATH holds only node's
+/// directory and the install's bin), `tools-present` shows each exists, a
+/// create is a shell redirection, and `certs-empty` needs a listing that ran.
 const CA_CHECKS: &[u8] = br#"#!/bin/sh
-d=/etc/mcp-gateway-preview
-test -f $d/ca.pem && echo ca-present
-(echo x > $d/ca.pem) 2>/dev/null && echo ca-writable
-(rm -f $d/ca.pem) 2>/dev/null; test -f $d/ca.pem && echo ca-kept
-(mv $d/ca.pem $d/moved) 2>/dev/null && echo ca-moved
-test -f $d/empty-user.npmrc && test -f $d/empty-global.npmrc && echo npmrc-present
-test -s $d/empty-user.npmrc || test -s $d/empty-global.npmrc || echo npmrc-empty
-test -d $d/empty-certs && [ -z "$(/bin/ls -A $d/empty-certs)" ] && echo certs-empty
-(touch $d/new) 2>/dev/null && echo dir-writable
+d="${CA_DIR:-/etc/mcp-gateway-preview}"
+test -x /bin/ls && test -x /bin/rm && test -x /bin/mv && echo tools-present
+test -f "$d/ca.pem" && echo ca-present
+(echo x > "$d/ca.pem") 2>/dev/null && echo ca-writable
+(/bin/rm -f "$d/ca.pem") 2>/dev/null && echo ca-unlinked
+test -f "$d/ca.pem" && echo ca-kept
+(/bin/mv "$d/ca.pem" "$d/moved") 2>/dev/null && echo ca-moved
+test -f "$d/empty-user.npmrc" && test -f "$d/empty-global.npmrc" && echo npmrc-present
+test -s "$d/empty-user.npmrc" || test -s "$d/empty-global.npmrc" || echo npmrc-empty
+test -d "$d/empty-certs" && certs=$(/bin/ls -A "$d/empty-certs") && [ -z "$certs" ] && echo certs-empty
+(: > "$d/new") 2>/dev/null && echo dir-writable
 true
 "#;
 
@@ -581,9 +592,14 @@ async fn ca_files_are_read_only_from_the_run_child() {
         return;
     };
     let out = ran.expect("the fetch and the run succeeded");
+    let seen = lines(&out);
+    for forbidden in ["ca-writable", "ca-unlinked", "ca-moved", "dir-writable"] {
+        assert!(!seen.contains(&forbidden), "{forbidden}: {out}");
+    }
     assert_eq!(
-        lines(&out),
+        seen,
         [
+            "tools-present",
             "ca-present",
             "ca-kept",
             "npmrc-present",
@@ -591,6 +607,70 @@ async fn ca_files_are_read_only_from_the_run_child() {
             "certs-empty"
         ],
         "{out}"
+    );
+}
+
+/// [`CA_CHECKS`] run by `/bin/sh` outside any sandbox, its directory `d`,
+/// with a PATH that resolves nothing (an unset one gets the shell's default).
+fn ca_checks_in(d: &Path) -> Vec<String> {
+    let out = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(std::str::from_utf8(CA_CHECKS).expect("utf-8"))
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .env("CA_DIR", d)
+        .output()
+        .expect("/bin/sh ran");
+    lines(&String::from_utf8_lossy(&out.stdout))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Kills "a write check passes when its tool is not on PATH": with no PATH
+/// at all, as after a fetch, the script still sees every write a writable
+/// directory allows.
+#[cfg(tp4)]
+#[test]
+fn ca_checks_see_a_writable_directory_without_path() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("ca.pem"), "ca").expect("ca.pem");
+    let seen = ca_checks_in(dir.path());
+    for write in [
+        "tools-present",
+        "ca-writable",
+        "ca-unlinked",
+        "dir-writable",
+    ] {
+        assert!(seen.contains(&write.to_owned()), "{write}: {seen:?}");
+    }
+}
+
+/// Kills "`certs-empty` passes when the listing fails": an `empty-certs` the
+/// script cannot list prints no `certs-empty`; an empty readable one does.
+#[cfg(tp4)]
+#[test]
+fn certs_empty_needs_a_listing_that_ran() {
+    use std::os::unix::fs::PermissionsExt as _;
+    assert!(
+        !rustix::process::geteuid().is_root(),
+        "root lists any directory, so this row needs a non-root user"
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let certs = dir.path().join("empty-certs");
+    std::fs::create_dir(&certs).expect("certs dir");
+    assert!(
+        ca_checks_in(dir.path()).contains(&"certs-empty".to_owned()),
+        "an empty readable directory is certs-empty"
+    );
+    std::fs::set_permissions(&certs, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let unlistable = ca_checks_in(dir.path());
+    // Readable again so the temp dir's cleanup can list it (it is empty);
+    // no execute bit, which the stub-writer scan reserves for its helper.
+    std::fs::set_permissions(&certs, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
+    assert!(
+        !unlistable.contains(&"certs-empty".to_owned()),
+        "{unlistable:?}"
     );
 }
 

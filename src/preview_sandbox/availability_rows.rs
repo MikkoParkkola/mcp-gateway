@@ -159,12 +159,18 @@ async fn r11d_every_caller_answers_within_the_deadline() {
 /// R11g, kills "availability answers something other than its probe's
 /// answer" (the closure's send): asked with the gateway binary the sandbox
 /// rows use, a capable host is available where the sandbox is required
-/// (Linux CI), and elsewhere the answer is a direct probe's.
+/// (Linux CI), elsewhere on Linux the answer is a direct probe's, and off
+/// Linux it is `Unsupported`.
 #[cfg(tp1)]
 #[tokio::test]
 async fn r11g_availability_answers_its_probe() {
-    let required =
-        cfg!(target_os = "linux") && std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some();
+    if !cfg!(target_os = "linux") {
+        // Off Linux the probe refuses before it uses the binary: no fixture.
+        let asked = super::ask(fresh(), || Ok(std::path::PathBuf::from("/no-gateway"))).await;
+        assert_eq!(asked, Err(super::Refusal::Unsupported));
+        return;
+    }
+    let required = std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_some();
     let bin = std::env::var_os("PREVIEW_SANDBOX_GATEWAY_BIN")
         .map(std::path::PathBuf::from)
         .filter(|path| path.is_file());

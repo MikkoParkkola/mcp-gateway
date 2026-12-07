@@ -18,9 +18,8 @@ fn nvm_copy(npx: &std::path::Path, version: &str) -> (tempfile::TempDir, PathBuf
     for dir in [tree.join("bin"), tree.join("etc"), modules.clone()] {
         std::fs::create_dir_all(dir).expect("tree");
     }
-    // npm's builtin `npmrc` stays behind: L-npmrc plants a token in the host's
-    // and removes it again, so it can vanish mid-copy, and no row here wants
-    // the host's (L-tls2 writes its own).
+    // npm's builtin `npmrc` stays behind: no row here wants the host's
+    // (L-tls2 and L-npmrc write their own into this copy).
     let npm_dir = modules.join("npm");
     std::fs::create_dir_all(&npm_dir).expect("npm's package dir");
     for entry in std::fs::read_dir(npm_root).expect("npm's package dir") {

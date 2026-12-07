@@ -121,9 +121,10 @@ async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
 #[tokio::test]
 async fn r11f_the_probe_ends_only_after_its_prepare() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
-    let held = move || {
-        let _ = gate.recv();
-        Err(Refusal::Step("the row's prepare".into()))
+    let held = move || match gate.recv_timeout(Duration::from_secs(60)) {
+        Ok(()) => Err(Refusal::Step("the row's prepare".into())),
+        // Bounded so a broken row ends; the assert below names this answer.
+        Err(_) => Err(Refusal::Step("R11f: the prepare was never released".into())),
     };
     let spawn = |_: &'static std::path::Path, _: &super::plan::Plan| -> Result<_, Refusal> {
         panic!("a refused prepare spawned")
