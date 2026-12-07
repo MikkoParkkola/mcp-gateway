@@ -121,11 +121,7 @@ pub async fn cap_import_url(
         }
         Err(e) => {
             let why = e.to_string();
-            let why = if dry_run {
-                dry_run_reason(&why)
-            } else {
-                why
-            };
+            let why = if dry_run { dry_run_reason(&why) } else { why };
             fail(
                 CliExit::LocalFailure,
                 &format!("discovery failed: {why}"),
@@ -174,8 +170,12 @@ mod tests {
     fn a_dry_run_failure_names_no_redirect_host() {
         let canary = "zq-redirect-canary-0123456789";
         let errors = [
-            format!("Protocol error: SSRF check failed for base URL: SSRF blocked: '{canary}.example.net' resolves to 127.0.0.1"),
-            format!("Configuration error: No API spec found at https://{canary}.example.net — tried well-known paths, HTML scanning"),
+            format!(
+                "Protocol error: SSRF check failed for base URL: SSRF blocked: '{canary}.example.net' resolves to 127.0.0.1"
+            ),
+            format!(
+                "Configuration error: No API spec found at https://{canary}.example.net — tried well-known paths, HTML scanning"
+            ),
             "Configuration error: Failed to convert spec: bad".to_owned(),
         ];
         for error in &errors {
