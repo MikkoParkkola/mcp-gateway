@@ -242,7 +242,9 @@ fn w11_a_probe_past_the_budget_leaves_the_rest_pending() {
     let (rig, _) = marked_rig();
     let other = fresh_name("other", 1, 0xfeed);
     plant(rig.dir.path(), &op_line(&other, "keychain", "deleting"));
-    rig.store.delete(&rig.name).expect("fixture: the late delete lands");
+    rig.store
+        .delete(&rig.name)
+        .expect("fixture: the late delete lands");
     rig.store.clear();
     // limit-under-test (fires-only): the first probe outlasts this budget
     let deadline = Instant::now() + Duration::from_millis(50);

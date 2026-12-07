@@ -581,7 +581,8 @@ pub(crate) fn pending_named(
         let Some(store) = stores.iter().find(|s| s.kind().as_str() == mark.store) else {
             return Err(NamesPending { class: None });
         };
-        if let Probed::Kept { class } = super::inflight::probe_one(vault.index(), *store, &mark.name)
+        if let Probed::Kept { class } =
+            super::inflight::probe_one(vault.index(), *store, &mark.name)
         {
             return Err(NamesPending {
                 class: class.map(|class| class.word),
