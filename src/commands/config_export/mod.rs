@@ -104,6 +104,32 @@ struct SafeMergeResult {
     verified: bool,
 }
 
+/// Whether an export writes, or only reports what it would write.
+#[derive(Clone, Copy)]
+pub(crate) enum Preview<'a> {
+    /// Write each client config.
+    Apply,
+    /// Write nothing. `created` are the paths the real run creates before it exports (the wizard's first run): a
+    /// client folder among them, or above one of them, counts as there.
+    DryRun { created: &'a [PathBuf] },
+}
+
+impl Preview<'_> {
+    fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run {
+            Self::DryRun { created: &[] }
+        } else {
+            Self::Apply
+        }
+    }
+
+    /// Whether `dir` is there when the export runs: on disk, or made before it.
+    fn has_dir(self, dir: &Path) -> bool {
+        dir.exists()
+            || matches!(self, Self::DryRun { created } if created.iter().any(|c| c.starts_with(dir)))
+    }
+}
+
 // ── Core logic ────────────────────────────────────────────────────────────────
 
 /// Build the JSON entry to insert for this gateway instance.
@@ -207,6 +233,20 @@ pub fn merge_into_config(
     entry_name: &str,
     entry: &Value,
 ) -> Result<ExportAction, String> {
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
+    write_doc(path, &doc)?;
+    Ok(action)
+}
+
+/// The client config with the entry upserted, and whether that creates or updates the file, worked out read-only:
+/// the check a dry run reports and the real write makes before any backup. A file that does not parse as plain JSON,
+/// or whose server map is not an object, is refused here.
+fn planned_doc(
+    path: &Path,
+    servers_key: &str,
+    entry_name: &str,
+    entry: &Value,
+) -> Result<(Value, ExportAction), String> {
     let existed = path.exists();
     let mut doc: Value = if existed {
         let content = std::fs::read_to_string(path)
@@ -245,7 +285,11 @@ pub fn merge_into_config(
     } else {
         ExportAction::Created
     };
+    Ok((doc, action))
+}
 
+/// Write `doc` over the client config at `path`, atomically and owner-only.
+fn write_doc(path: &Path, doc: &Value) -> Result<(), String> {
     // Ensure parent directory exists before writing.
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -254,7 +298,7 @@ pub fn merge_into_config(
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
 
-    let json_str = serde_json::to_string_pretty(&doc)
+    let json_str = serde_json::to_string_pretty(doc)
         .map_err(|e| format!("JSON serialization failed: {e}"))?;
 
     let old_mode = file_mode(path);
@@ -266,7 +310,7 @@ pub fn merge_into_config(
         eprintln!("{note}");
     }
 
-    Ok(action)
+    Ok(())
 }
 
 /// The one stderr line `merge_into_config` prints when it tightened the file's
@@ -302,8 +346,10 @@ fn merge_into_config_with_safety(
     entry_name: &str,
     entry: &Value,
 ) -> Result<SafeMergeResult, String> {
+    // Checked before the backup: a file the merge refuses gets no backup it would never need.
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
     let backup_path = create_backup(path)?;
-    let action = merge_into_config(path, servers_key, entry_name, entry)?;
+    write_doc(path, &doc)?;
     verify_gateway_entry(path, servers_key, entry_name, entry)?;
 
     Ok(SafeMergeResult {
@@ -443,7 +489,16 @@ pub async fn run_config_export(
             );
         }
     };
-    export_config(&config, target, mode, name, watch, dry_run, config_path).await
+    export_config(
+        &config,
+        target,
+        mode,
+        name,
+        watch,
+        Preview::from_dry_run(dry_run),
+        config_path,
+    )
+    .await
 }
 
 /// The export of a loaded `config` (`config_path` names it and is watched under `watch`): `run_config_export` after
@@ -455,9 +510,10 @@ pub(crate) async fn export_config(
     mode: ConnectionMode,
     name: &str,
     watch: bool,
-    dry_run: bool,
+    preview: Preview<'_>,
     config_path: &Path,
 ) -> ExitCode {
+    let dry_run = matches!(preview, Preview::DryRun { .. });
     let resolved = resolve_mode(mode, config);
     // Decided before anything is printed or written: a URL no client can use
     // stops the export here.
@@ -509,7 +565,7 @@ pub(crate) async fn export_config(
     );
     println!();
 
-    let results = do_export(target, name, dry_run, &entry);
+    let results = do_export(target, name, preview, &entry);
 
     let mut written = 0usize;
     let mut failed = 0_usize;
@@ -569,13 +625,18 @@ pub(crate) async fn export_config(
 }
 
 /// Perform the actual export for all specs; returns a result per client.
-fn do_export(target: ExportTarget, name: &str, dry_run: bool, entry: &Value) -> Vec<ExportResult> {
+fn do_export(
+    target: ExportTarget,
+    name: &str,
+    preview: Preview<'_>,
+    entry: &Value,
+) -> Vec<ExportResult> {
     let specs = client_specs(target);
 
     specs
         .into_iter()
         .map(|spec| {
-            let (action, safety) = export_one_detailed(&spec, name, entry, dry_run);
+            let (action, safety) = export_one_detailed(&spec, name, entry, preview);
             ExportResult {
                 client: spec.label,
                 path: spec.path,
@@ -617,14 +678,14 @@ pub(super) fn export_one(
     entry: &Value,
     dry_run: bool,
 ) -> ExportAction {
-    export_one_detailed(spec, name, entry, dry_run).0
+    export_one_detailed(spec, name, entry, Preview::from_dry_run(dry_run)).0
 }
 
 fn export_one_detailed(
     spec: &ClientSpec,
     name: &str,
     entry: &Value,
-    dry_run: bool,
+    preview: Preview<'_>,
 ) -> (ExportAction, Option<ExportSafety>) {
     // For workspace-relative paths (Cursor, VS Code, Cline): skip if the
     // parent directory does not exist, since there is no project open.
@@ -634,7 +695,7 @@ fn export_one_detailed(
         || spec.label == "Cline")
         && let Some(parent) = spec.path.parent()
         && !parent.as_os_str().is_empty()
-        && !parent.exists()
+        && !preview.has_dir(parent)
     {
         return (
             ExportAction::Skipped(format!("no {} directory", parent.display())),
@@ -647,7 +708,7 @@ fn export_one_detailed(
     if spec.label != "Claude Code"
         && let Some(parent) = spec.path.parent()
         && !parent.as_os_str().is_empty()
-        && !parent.exists()
+        && !preview.has_dir(parent)
     {
         return (
             ExportAction::Skipped(format!("{} not installed", spec.label)),
@@ -655,13 +716,11 @@ fn export_one_detailed(
         );
     }
 
-    if dry_run {
-        // Dry-run: report what would happen without touching the filesystem.
-        let action = if spec.path.exists() {
-            ExportAction::Updated
-        } else {
-            ExportAction::Created
-        };
+    if let Preview::DryRun { .. } = preview {
+        // The real write's own read-only merge: a file it would refuse is reported FAILED, as the real run reports
+        // it, and nothing is touched.
+        let action = planned_doc(&spec.path, spec.servers_key, name, entry)
+            .map_or_else(ExportAction::Failed, |(_, action)| action);
         (action, None)
     } else {
         match merge_into_config_with_safety(&spec.path, spec.servers_key, name, entry) {

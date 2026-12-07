@@ -71,6 +71,7 @@ that writes nothing).
 
 - `added` and `removed`: backend names, from the keys of the config before and
   after the edit.
+- `replaced`: adopted candidates whose name the config held before the edit.
 - `skipped`: the adoption rule's plan-time skips, as the `Outcome::Skipped`
   values `SecretPlan::outcomes` already carries.
 - `also_creates`: paths besides the config that the real run would create
@@ -114,10 +115,17 @@ is 0.
 The four config writers' change lines come from `PlanView`, in this order:
 
 - `  create <path>`, for each entry of `also_creates`
-- `  add backend '<name>'`. An adoption candidate (`cap discover`, or a wizard
-  import whose values go to the store) is printed as conditional instead:
-  `  would adopt '<name>'; may be skipped when written: size`. The store
-  decides the size skip at apply.
+- `  add backend '<name>'`. Only a `cap discover` adoption candidate with a
+  value bound for the store is printed as conditional instead:
+  `  would adopt '<name>'; may be skipped when written: size`, because the
+  store decides the size skip at apply. A candidate with no such value is an
+  `add backend` line. A wizard or `add` import with stored values stays an
+  `add backend` line plus the store line: its oversized value refuses the
+  write rather than skipping the server.
+- `  replace backend '<name>'`, for an adopted candidate named like a backend
+  the file already holds (from the backend keys before the edit); with a value
+  bound for the store it reads
+  `  would replace '<name>'; may be skipped when written: size`.
 - `  remove backend '<name>'`
 - `  skip <describe_skipped text>`, from the same `describe_skipped` the real
   run uses

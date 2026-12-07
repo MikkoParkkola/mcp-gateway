@@ -166,7 +166,8 @@ fn s3_setup_refuses_a_literal_default() {
 /// Empty discovery on an existing config: with `--configure-client` the dry run still runs the client export's
 /// dry run, as the real run still exports. An unusable `server.public_url` makes that export refuse before it
 /// touches any client file, so a failing exit proves it ran; without `--configure-client` the preview alone
-/// succeeds. The config keeps its bytes either way.
+/// succeeds. Either way the config keeps its bytes, and no lock file is made: like the real run, the dry run plans
+/// no merge over a config it leaves alone.
 #[cfg(feature = "config-export")]
 #[tokio::test]
 async fn empty_discovery_dry_run_still_previews_the_client_export() {
@@ -175,8 +176,9 @@ async fn empty_discovery_dry_run_still_previews_the_client_export() {
     let text = "server:\n  public_url: not a url\n";
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, text).unwrap();
 
-    let without = preview_import(&path, CommentLoss::Refuse, &[], false).await;
-    let with = preview_import(&path, CommentLoss::Refuse, &[], true).await;
+    let dry = RewriteMode::DryRun;
+    let without = handle_empty_discovery(&path, CommentLoss::Refuse, false, dry).await;
+    let with = handle_empty_discovery(&path, CommentLoss::Refuse, true, dry).await;
 
     assert_eq!(without, ExitCode::SUCCESS);
     assert_ne!(
@@ -185,6 +187,10 @@ async fn empty_discovery_dry_run_still_previews_the_client_export() {
         "the export ran and refused the URL"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert!(
+        !dir.path().join(".gateway.yaml.lock").exists(),
+        "the dry run took the config lock"
+    );
 }
 
 #[test]
@@ -303,7 +309,7 @@ async fn empty_discovery_bootstraps_local_profile_when_config_missing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gateway.yaml");
 
-    let code = handle_empty_discovery(&path, false).await;
+    let code = handle_empty_discovery(&path, CommentLoss::Refuse, false, RewriteMode::Apply).await;
 
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(path.exists());
@@ -326,7 +332,7 @@ async fn empty_discovery_preserves_existing_config() {
     let existing = "server:\n  host: 127.0.0.1\n  port: 39400\n";
     mcp_gateway::gateway::test_helpers::write_owner_only(&path, existing).unwrap();
 
-    let code = handle_empty_discovery(&path, false).await;
+    let code = handle_empty_discovery(&path, CommentLoss::Refuse, false, RewriteMode::Apply).await;
 
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), existing);

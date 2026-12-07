@@ -63,10 +63,7 @@ pub async fn run_setup_command(
     // ── 1. Discover ────────────────────────────────────────────────────────
     let servers = discover_all_servers().await;
     if servers.is_empty() {
-        if write == RewriteMode::DryRun {
-            return preview_import(output, mode, &[], configure_client).await;
-        }
-        return handle_empty_discovery(output, configure_client).await;
+        return handle_empty_discovery(output, mode, configure_client, write).await;
     }
 
     print_discovery_summary(&servers);
@@ -120,7 +117,7 @@ pub async fn run_setup_command(
 
     // ── 5. Client config ───────────────────────────────────────────────────
     if configure_client {
-        let code = configure_ai_clients(output).await;
+        let code = configure_ai_clients(output, RewriteMode::Apply).await;
         if code != ExitCode::SUCCESS {
             return code;
         }
@@ -145,12 +142,28 @@ async fn discover_all_servers() -> Vec<DiscoveredServer> {
     }
 }
 
-async fn handle_empty_discovery(output: &Path, configure_client: bool) -> ExitCode {
+/// Nothing discovered: a missing config is bootstrapped (a dry run previews init's creations), an existing one is
+/// left as it is, and `--configure-client` still exports. One decision for both modes, so a dry run takes the path the
+/// real run takes: over an existing config it takes no lock and plans no merge.
+async fn handle_empty_discovery(
+    output: &Path,
+    mode: CommentLoss,
+    configure_client: bool,
+    write: RewriteMode,
+) -> ExitCode {
     println!("No MCP servers found in any AI client config.");
 
     let bootstrapped = if output.exists() {
         println!("Using existing gateway config at {}.", output.display());
+        if write == RewriteMode::DryRun {
+            super::dry_run::unchanged(
+                &mut io::stdout(),
+                &shown(&output.display().to_string()).to_string(),
+            );
+        }
         false
+    } else if write == RewriteMode::DryRun {
+        return preview_import(output, mode, &[], configure_client).await;
     } else {
         let code = bootstrap_local_profile(output);
         if code != ExitCode::SUCCESS {
@@ -160,10 +173,10 @@ async fn handle_empty_discovery(output: &Path, configure_client: bool) -> ExitCo
     };
 
     if configure_client {
-        return configure_ai_clients(output).await;
+        return configure_ai_clients(output, write).await;
     }
 
-    if !bootstrapped {
+    if !bootstrapped && write == RewriteMode::Apply {
         print_next_steps(output);
     }
     ExitCode::SUCCESS
@@ -177,7 +190,7 @@ fn bootstrap_local_profile(output: &Path) -> ExitCode {
     super::run_init_command(output, true, InitProfile::Local)
 }
 
-async fn configure_ai_clients(output: &Path) -> ExitCode {
+async fn configure_ai_clients(output: &Path, write: RewriteMode) -> ExitCode {
     #[cfg(feature = "config-export")]
     {
         super::config_export::run_config_export(
@@ -185,7 +198,7 @@ async fn configure_ai_clients(output: &Path) -> ExitCode {
             ConnectionMode::Proxy,
             "gateway",
             false,
-            false,
+            write == RewriteMode::DryRun,
             None,
             output,
         )
@@ -194,7 +207,7 @@ async fn configure_ai_clients(output: &Path) -> ExitCode {
 
     #[cfg(not(feature = "config-export"))]
     {
-        let _ = output;
+        let _ = (output, write);
         super::fail(
             super::CliExit::LocalFailure,
             "setup --configure-client requires the config-export feature",
@@ -388,6 +401,16 @@ async fn preview_import(
             &super::init_writable(output),
         );
     }
+    // init writes the path resolved, under the config lock, which refuses a pending journal: the same refusal here,
+    // read-only, so the preview makes neither the folder nor the lock sidecar.
+    let destination = mcp_gateway::identity_grants::journal::resolved(output);
+    if let Err(e) = mcp_gateway::config_persistence::refuse_pending_journal(&destination) {
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &e,
+            &super::init_writable(output),
+        );
+    }
     // init fills the admin credential's slot with the store's reference when it writes; the plan gets a
     // placeholder in the same place, so the template loads as the written file would.
     let template = match mcp_gateway::cli_support::filled_init_template(
@@ -414,8 +437,9 @@ async fn preview_import(
         view.creates = true;
         view.changes = true;
         view.added = added;
+        // init creates the folder of the path it resolved.
         if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty())
-            && !parent.exists()
+            && !destination.parent().is_some_and(Path::exists)
         {
             view.also_creates.push(parent.to_path_buf());
         }
@@ -448,7 +472,7 @@ async fn preview_import(
     init_view(&mut view, &planned);
     view.skipped.extend(merged.skipped);
     super::dry_run::print_plan(&mut io::stdout(), output, &view);
-    preview_clients(&planned, output, configure_client).await
+    preview_clients(&planned, output, configure_client, &view.also_creates).await
 }
 
 /// The wizard's dry run over a config that exists: the merge planned under the config lock and printed, then the
@@ -469,7 +493,7 @@ async fn preview_existing(
     let mut view = plan.view().clone();
     view.skipped.extend(merged.skipped);
     super::dry_run::print_plan(&mut io::stdout(), output, &view);
-    let code = preview_clients(&plan.config_for_preview(), output, configure_client).await;
+    let code = preview_clients(&plan.config_for_preview(), output, configure_client, &[]).await;
     drop(plan);
     code
 }
@@ -484,28 +508,37 @@ fn merge_refused(e: &str) -> ExitCode {
     )
 }
 
-/// The client export's dry run over `planned`, when `--configure-client` asks for it.
-async fn preview_clients(planned: &Config, output: &Path, configure_client: bool) -> ExitCode {
+/// The client export's dry run over `planned`, when `--configure-client` asks for it. `created` are the paths the
+/// real run makes before it exports (init's folder and sample files): a client folder among them, or above one of
+/// them, counts as there.
+async fn preview_clients(
+    planned: &Config,
+    output: &Path,
+    configure_client: bool,
+    created: &[std::path::PathBuf],
+) -> ExitCode {
     if !configure_client {
         return ExitCode::SUCCESS;
     }
     #[cfg(feature = "config-export")]
     {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let created: Vec<std::path::PathBuf> = created.iter().map(|p| cwd.join(p)).collect();
         super::config_export::export_config(
             planned,
             ExportTarget::All,
             ConnectionMode::Proxy,
             "gateway",
             false,
-            true,
+            super::config_export::Preview::DryRun { created: &created },
             output,
         )
         .await
     }
     #[cfg(not(feature = "config-export"))]
     {
-        let _ = (planned, output);
-        configure_ai_clients(output).await
+        let _ = (planned, created);
+        configure_ai_clients(output, RewriteMode::DryRun).await
     }
 }
 

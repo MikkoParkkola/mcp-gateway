@@ -303,15 +303,35 @@ fn cli_lock(path: &Path) -> Result<lock::Locked, String> {
         })
         .map_err(|e| not_locked(path, e))?;
     if locked.journal_pending {
-        return Err(format!(
-            "Not saved: {} has a write the gateway left pending ({}); start or reload the \
-             gateway, which recovers it (a reload on a gateway with an audit log records the \
-             recovery there), then run this command again.",
-            path.display(),
-            journal::journal_path(&locked.target).display()
-        ));
+        return Err(pending_refusal(path, &locked.target));
     }
     Ok(locked)
+}
+
+/// The refusal of a CLI write beside a pending replace journal: the CLI holds no audit sink, so its recovery would go
+/// unrecorded. `target` is `path` resolved.
+fn pending_refusal(path: &Path, target: &Path) -> String {
+    format!(
+        "Not saved: {} has a write the gateway left pending ({}); start or reload the \
+         gateway, which recovers it (a reload on a gateway with an audit log records the \
+         recovery there), then run this command again.",
+        path.display(),
+        journal::journal_path(target).display()
+    )
+}
+
+/// [`cli_lock`]'s pending-journal refusal, checked read-only and without the lock: for a preview of a write that
+/// creates the config, so it makes neither the folder nor the lock sidecar.
+///
+/// # Errors
+///
+/// The refusal `cli_lock` gives for the same `path`, word for word.
+pub(crate) fn refuse_pending_journal(path: &Path) -> Result<(), String> {
+    let target = crate::identity_grants::journal::resolved(path);
+    if journal::exists(&target) {
+        return Err(pending_refusal(path, &target));
+    }
+    Ok(())
 }
 
 /// How long a synchronous writer (the CLI) waits for another writer's
