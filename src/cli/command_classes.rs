@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Every leaf command's output class (design D7), and the four remote leaves on the shared error shape.
+//! Every leaf command's output class (design D7), and the remote leaves on the shared error shape.
 //!
 //! Two families of named lists each partition the leaf commands, keyed by the full command path as
 //! typed. The output classes: `JSON_CAPABLE`, `JSON_DEFAULT`, `PENDING_JSON` (empty; a new data command without a JSON form goes there), `ACTION`, `SCRIPT`. The safety lists: `CONFIRMS`, `PREVIEWS`, `CONFIRMS_AND_PREVIEWS`, `NEITHER`. `REMOTE_ON_SHARED_ERRORS` is a plain list, not a family: the local-errors behaviour table
@@ -50,8 +50,15 @@ pub(crate) const JSON_CAPABLE: &[&str] = &[
 pub(crate) const JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
     "provenance public-key",
+    "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
@@ -85,8 +92,15 @@ pub(crate) const SCRIPT: &[&str] = &["tool completions"];
 pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
+    "registry search",
 ];
 /// `JSON_CAPABLE` leaves whose `format` is free text (no declared values): each is classed JSON-capable only because
 /// a row runs it with `--format json` and parses its stdout (the lead, 2026-11-17: no inference).
@@ -117,6 +131,8 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "backends revive",
+    "backends update",
     "cap discover",
     "cap import",
     "cap install",
@@ -126,7 +142,11 @@ pub(crate) const NEITHER: &[&str] = &[
     "cap search",
     "cap test",
     "cap validate",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "doctor",
     "events dead-letters",
     "get",
@@ -144,6 +164,7 @@ pub(crate) const NEITHER: &[&str] = &[
     "provenance public-key",
     "provenance verify",
     "ranking eval",
+    "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
     "serve",

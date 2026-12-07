@@ -629,13 +629,12 @@ async fn config(
         return refused.into_response();
     }
 
-    // Build a sanitized config snapshot from AppState
     #[allow(
         clippy::disallowed_methods,
         reason = "Admin: the operator dashboard behind admin auth; not a tenant read"
     )]
     let backends = state.backends.all();
-    let servers: Vec<Value> = backends
+    let mut servers: Vec<Value> = backends
         .iter()
         .map(|b| {
             let s = b.status();
@@ -659,6 +658,7 @@ async fn config(
             })
         })
         .collect();
+    servers.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str())); // registry order varies
 
     // Each backend secret slot that holds a reference, as written, read from
     // the literal file: never a resolved value (ADR-028). The flat map and the

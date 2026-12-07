@@ -1,0 +1,596 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Each typed administration command, given a gateway destination, sends the
+//! one request the web UI sends for it, once; a lost answer to a change is
+//! exit 8 with no second send; root list and get refuse a destination.
+
+use std::sync::Mutex;
+
+use clap::Parser;
+use reqwest::StatusCode;
+use reqwest::header::HeaderMap;
+use serde_json::{Value, json};
+
+use super::cli_exit::{CliExit, CliOutcome};
+use super::dashboard_link::{AdminBody, AdminCallError, AdminFailureKind, AdminResponse, LinkTls};
+use super::remote_admin::{Route, run_with};
+use crate::cli::Cli;
+
+const GW: &str = "http://127.0.0.1:9";
+
+type Sent = Vec<(String, String, Option<Value>)>;
+
+fn parse(argv: &[&str]) -> Cli {
+    let mut full = vec!["mcp-gateway"];
+    full.extend_from_slice(argv);
+    Cli::try_parse_from(full).unwrap_or_else(|e| panic!("{argv:?}: does not parse: {e}"))
+}
+
+/// Run `argv` through the router and a scripted send answering `reply`.
+async fn drive(
+    argv: &[&str],
+    reply: impl Fn() -> Result<AdminResponse, AdminCallError>,
+) -> (Sent, CliOutcome) {
+    let cli = parse(argv);
+    let Route::Remote(call, _) = super::remote_admin::route(cli.command.as_ref()) else {
+        panic!("{argv:?}: must go to the gateway");
+    };
+    let sent = Mutex::new(Vec::new());
+    let outcome = run_with(
+        &call,
+        GW,
+        &LinkTls::default(),
+        |name| (name == super::dashboard_link::TOKEN_ENV).then(|| "row-credential".to_owned()),
+        |request| {
+            let body = request.body.as_ref().map(|body| match body {
+                AdminBody::Json(value) => value.clone(),
+                AdminBody::Yaml(_) => panic!("{argv:?}: sent YAML"),
+            });
+            let path = match request.url.query() {
+                Some(query) => format!("{}?{query}", request.url.path()),
+                None => request.url.path().to_owned(),
+            };
+            sent.lock()
+                .expect("sent")
+                .push((request.method.to_string(), path, body));
+            let answer = reply();
+            async move { answer }
+        },
+    )
+    .await;
+    (sent.into_inner().expect("sent"), outcome)
+}
+
+fn answer(status: StatusCode, body: &Value) -> AdminResponse {
+    AdminResponse {
+        status,
+        headers: HeaderMap::new(),
+        body: body.to_string().into_bytes(),
+    }
+}
+
+fn lost() -> Result<AdminResponse, AdminCallError> {
+    Err(AdminCallError {
+        kind: AdminFailureKind::ResponseLost,
+        detail: "connection reset".to_owned(),
+        status: None,
+        request_id: None,
+    })
+}
+
+/// One command's argv and the request it must send: method, path, body.
+type Row = (Vec<&'static str>, &'static str, &'static str, Option<Value>);
+
+/// (argv, method, path, body) for every command in the acceptance list.
+fn rows() -> Vec<Row> {
+    let mut rows = backend_rows();
+    rows.extend(update_rows());
+    rows.extend(read_rows());
+    rows
+}
+
+/// The rows of `add` and `remove`.
+fn backend_rows() -> Vec<Row> {
+    vec![
+        (
+            vec!["add", "tavily", "--gateway", GW],
+            "POST",
+            "/ui/api/backends",
+            Some(json!({"name": "tavily"})),
+        ),
+        (
+            vec![
+                "add",
+                "web",
+                "--url",
+                "https://mcp.example/mcp",
+                "--description",
+                "d",
+                "--gateway",
+                GW,
+            ],
+            "POST",
+            "/ui/api/backends",
+            Some(json!({"name": "web", "url": "https://mcp.example/mcp", "description": "d"})),
+        ),
+        (
+            vec!["add", "local", "--gateway", GW, "--", "npx", "-y", "srv"],
+            "POST",
+            "/ui/api/backends",
+            Some(json!({"name": "local", "command": "npx -y srv"})),
+        ),
+        (
+            vec!["remove", "tavily", "--yes", "--gateway", GW],
+            "DELETE",
+            "/ui/api/backends/tavily",
+            None,
+        ),
+    ]
+}
+
+/// The rows of `backends update` and `backends revive`.
+fn update_rows() -> Vec<Row> {
+    vec![
+        (
+            vec![
+                "backends",
+                "update",
+                "tavily",
+                "--enabled",
+                "false",
+                "--stop-when-idle-for-secs",
+                "0",
+                "--unset",
+                "allowed-tools",
+                "--gateway",
+                GW,
+            ],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({"enabled": false, "stop_when_idle_for_secs": 0, "allowed_tools": null})),
+        ),
+        (
+            vec![
+                "backends",
+                "update",
+                "tavily",
+                "--command",
+                "npx tavily",
+                "--url",
+                "https://t.example/mcp",
+                "--description",
+                "d",
+                "--allowed-tools",
+                "search,extract",
+                "--gateway",
+                GW,
+            ],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({
+                "command": "npx tavily",
+                "url": "https://t.example/mcp",
+                "description": "d",
+                "allowed_tools": ["search", "extract"],
+            })),
+        ),
+        (
+            vec!["backends", "update", "tavily", "--gateway", GW],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({})),
+        ),
+        (
+            vec![
+                "backends",
+                "update",
+                "tavily",
+                "--allowed-tools",
+                "",
+                "--gateway",
+                GW,
+            ],
+            "PATCH",
+            "/ui/api/backends/tavily",
+            Some(json!({"allowed_tools": []})),
+        ),
+        (
+            vec!["backends", "revive", "tavily", "--gateway", GW],
+            "POST",
+            "/ui/api/backends/tavily/revive",
+            None,
+        ),
+    ]
+}
+
+/// The rows of the registry, discovery and config commands.
+fn read_rows() -> Vec<Row> {
+    vec![
+        (
+            vec!["list", "--available", "--gateway", GW],
+            "GET",
+            "/ui/api/registry",
+            None,
+        ),
+        (
+            vec!["registry", "search", "web search", "--gateway", GW],
+            "GET",
+            "/ui/api/registry/search?q=web+search",
+            None,
+        ),
+        (
+            vec!["registry", "search", "--gateway", GW],
+            "GET",
+            "/ui/api/registry/search",
+            None,
+        ),
+        (
+            vec!["discovery", "list", "--source", "gateway", "--gateway", GW],
+            "GET",
+            "/ui/api/discovery",
+            None,
+        ),
+        (
+            vec![
+                "discovery",
+                "adopt",
+                "find-1",
+                "--source",
+                "gateway",
+                "--revision",
+                "rev-7",
+                "--gateway",
+                GW,
+            ],
+            "POST",
+            "/ui/api/discovery/adopt",
+            Some(json!({"find_id": "find-1", "revision": "rev-7"})),
+        ),
+        (
+            vec!["config", "show", "--gateway", GW],
+            "GET",
+            "/ui/api/config",
+            None,
+        ),
+        (
+            vec!["config", "reload", "--gateway", GW],
+            "POST",
+            "/ui/api/reload",
+            None,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn each_command_sends_the_ui_request_once() {
+    let rows = rows();
+    for (argv, method, path, body) in &rows {
+        let (sent, outcome) = drive(argv, || Ok(answer(StatusCode::OK, &json!({})))).await;
+        assert_eq!(
+            sent,
+            [((*method).to_owned(), (*path).to_owned(), body.clone())],
+            "{argv:?}: must send that request once"
+        );
+        assert_eq!(outcome.exit(), CliExit::Ok, "{argv:?}: a 200 exits 0");
+    }
+    assert!(rows.len() >= 14, "premise: every command has a row");
+}
+
+#[tokio::test]
+async fn a_lost_answer_to_a_change_is_uncertain_and_never_resent() {
+    let mut changes = 0;
+    for (argv, method, ..) in rows() {
+        if method == "GET" {
+            continue;
+        }
+        changes += 1;
+        let (sent, outcome) = drive(&argv, lost).await;
+        assert_eq!(sent.len(), 1, "{argv:?}: one send, no retry");
+        assert_eq!(
+            outcome.exit(),
+            CliExit::UncertainOutcome,
+            "{argv:?}: a lost answer is exit 8"
+        );
+    }
+    assert!(
+        changes >= 8,
+        "premise: the changes were driven, saw {changes}"
+    );
+}
+
+#[tokio::test]
+async fn the_gateway_refusal_is_kept() {
+    let refusal = json!({"error": "Backend 'nope' not found"});
+    let (sent, outcome) = drive(&["remove", "nope", "--yes", "--gateway", GW], || {
+        Ok(answer(StatusCode::NOT_FOUND, &refusal))
+    })
+    .await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(outcome.exit(), CliExit::NotFound);
+    assert!(outcome.stderr().contains("Backend 'nope' not found"));
+}
+
+#[tokio::test]
+async fn remove_keeps_the_204_and_the_200_note() {
+    let (_, empty) = drive(&["remove", "a", "--yes", "--gateway", GW], || {
+        Ok(AdminResponse {
+            status: StatusCode::NO_CONTENT,
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        })
+    })
+    .await;
+    assert_eq!(empty.exit(), CliExit::Ok);
+    assert!(empty.stdout().is_empty(), "a 204 prints nothing");
+    assert_eq!(empty.stderr(), "", "a 204 notes nothing");
+    let note = json!({"note": "comment lines kept"});
+    let (_, noted) = drive(&["remove", "a", "--yes", "--gateway", GW], || {
+        Ok(answer(StatusCode::OK, &note))
+    })
+    .await;
+    assert_eq!(noted.exit(), CliExit::Ok);
+    let printed: Value = serde_json::from_slice(noted.stdout()).expect("json stdout");
+    assert_eq!(printed, note, "the 200's note is printed as sent");
+}
+
+#[tokio::test]
+async fn a_revive_that_did_not_rebuild_exits_6_with_its_body() {
+    // Each failure signal on its own, then both.
+    for body in [
+        json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": true}),
+        json!({"backend": "a", "status": "revived", "breaker_was_open": false, "transport_rebuilt": false}),
+        json!({"backend": "a", "status": "not_revived", "breaker_was_open": true, "transport_rebuilt": false}),
+    ] {
+        let (sent, outcome) = drive(&["backends", "revive", "a", "--gateway", GW], || {
+            Ok(answer(StatusCode::OK, &body))
+        })
+        .await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(outcome.exit(), CliExit::Gateway, "{body}: exit 6");
+        let printed: Value = serde_json::from_slice(outcome.stdout()).expect("json stdout");
+        assert_eq!(printed, body, "the body is kept");
+    }
+    let revived = json!({"backend": "a", "status": "revived", "breaker_was_open": true, "transport_rebuilt": true});
+    let (_, outcome) = drive(&["backends", "revive", "a", "--gateway", GW], || {
+        Ok(answer(StatusCode::OK, &revived))
+    })
+    .await;
+    assert_eq!(outcome.exit(), CliExit::Ok);
+}
+
+#[tokio::test]
+async fn config_show_says_it_is_a_snapshot() {
+    let (_, outcome) = drive(&["config", "show", "--gateway", GW], || {
+        Ok(answer(StatusCode::OK, &json!({"backends": {}})))
+    })
+    .await;
+    assert_eq!(outcome.exit(), CliExit::Ok);
+    assert!(
+        outcome.stderr().contains("sanitized snapshot")
+            && outcome.stderr().contains("not gateway.yaml"),
+        "stderr: {}",
+        outcome.stderr()
+    );
+}
+
+#[tokio::test]
+async fn a_name_stays_one_path_segment() {
+    // Unencoded, `?` and `#` would end the path: the request would go to
+    // another backend's route with the rest as a query or fragment.
+    for (name, path) in [
+        ("a?x=1", "/ui/api/backends/a%3Fx=1/revive"),
+        ("a#b", "/ui/api/backends/a%23b/revive"),
+        ("a b", "/ui/api/backends/a%20b/revive"),
+    ] {
+        let revived = json!({"status": "revived", "transport_rebuilt": true});
+        let (sent, outcome) = drive(&["backends", "revive", name, "--gateway", GW], || {
+            Ok(answer(StatusCode::OK, &revived))
+        })
+        .await;
+        assert_eq!(
+            sent,
+            [("POST".to_owned(), path.to_owned(), None)],
+            "{name:?}: one request, its name one segment"
+        );
+        assert_eq!(outcome.exit(), CliExit::Ok);
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_would_leave_its_segment_is_refused_unsent() {
+    let (sent, outcome) = drive(
+        &["backends", "revive", "a/../../keys", "--gateway", GW],
+        || Ok(answer(StatusCode::OK, &json!({}))),
+    )
+    .await;
+    assert!(sent.is_empty(), "nothing is sent: {sent:?}");
+    assert_eq!(outcome.exit(), CliExit::Usage);
+}
+
+/// An empty, `.` or `..` name would be dropped or resolved by URL rules, so
+/// the request would reach the collection or its parent: refused unsent.
+#[test]
+fn a_name_that_is_no_segment_is_refused() {
+    for name in ["", ".", ".."] {
+        for argv in [
+            vec!["remove", name, "--yes", "--gateway", GW],
+            vec![
+                "backends",
+                "update",
+                name,
+                "--enabled",
+                "true",
+                "--gateway",
+                GW,
+            ],
+            vec!["backends", "revive", name, "--gateway", GW],
+        ] {
+            let cli = parse(&argv);
+            assert!(
+                matches!(
+                    super::remote_admin::route(cli.command.as_ref()),
+                    Route::Refused(..)
+                ),
+                "{argv:?}: must be refused"
+            );
+        }
+    }
+}
+
+/// Plain-word arguments go through, and the gateway's splitter reads them
+/// back exactly as given.
+#[tokio::test]
+async fn a_remote_add_keeps_each_command_argument() {
+    let argv = ["npx", "-y", "@scope/pkg@1.2", "--port=8080", "./a_b:c+d"];
+    let mut line = vec!["add", "split", "--gateway", GW, "--"];
+    line.extend(argv);
+    let (sent, _) = drive(&line, || Ok(answer(StatusCode::OK, &json!({})))).await;
+    let [(_, _, Some(body))] = sent.as_slice() else {
+        panic!("one request with a body: {sent:?}");
+    };
+    let command = body["command"].as_str().expect("a command string");
+    for split in [
+        crate::transport::split_command_unix(command),
+        crate::transport::split_command_windows(command),
+    ] {
+        assert_eq!(
+            split,
+            Some(argv.map(str::to_owned).to_vec()),
+            "{command:?} splits back into the arguments given"
+        );
+    }
+}
+
+/// An argument that needs quoting is refused before any request: a gateway
+/// on another OS could split it differently.
+#[test]
+fn a_remote_add_refuses_an_argument_that_needs_quoting() {
+    for odd in ["two words", "", "it's", "a\"b", "$HOME", "a;b"] {
+        let cli = parse(&["add", "x", "--gateway", GW, "--", "npx", odd]);
+        assert!(
+            matches!(
+                super::remote_admin::route(cli.command.as_ref()),
+                Route::Refused("add", _)
+            ),
+            "{odd:?}: must be refused, with no request built"
+        );
+    }
+}
+
+/// Every variable a parse or a send reads from the runner's shell.
+const SHELL: &[&str] = &[
+    "MCP_GATEWAY_URL",
+    "MCP_GATEWAY_TOKEN",
+    "MCP_GATEWAY_CLIENT_CERT",
+    "MCP_GATEWAY_CLIENT_KEY",
+    "MCP_GATEWAY_CA_CERT",
+];
+
+/// Run in a child process with none of [`SHELL`] set, so "no destination"
+/// is the runner's state too.
+#[test]
+fn without_a_destination_add_remove_and_list_stay_local() {
+    if crate::test_home::isolate(
+        "commands::remote_admin_tests::without_a_destination_add_remove_and_list_stay_local",
+        SHELL,
+        &[],
+    )
+    .is_some()
+    {
+        return;
+    }
+    for argv in [
+        vec!["add", "tavily"],
+        vec!["remove", "tavily", "--yes"],
+        vec!["list"],
+        vec!["list", "--available"],
+        vec!["get", "tavily"],
+        vec!["add", "tavily", "--gateway", GW, "--local"],
+        vec!["remove", "tavily", "--gateway", GW, "--local"],
+        vec!["list", "--gateway", GW, "--local"],
+        vec!["get", "tavily", "--gateway", GW, "--local"],
+    ] {
+        let cli = parse(&argv);
+        assert!(
+            matches!(
+                super::remote_admin::route(cli.command.as_ref()),
+                Route::Local
+            ),
+            "{argv:?}: must stay local"
+        );
+    }
+}
+
+/// An exported `MCP_GATEWAY_URL` is a destination: `add` goes remote, `list`
+/// refuses it, and `--local` keeps both on the local file.
+#[test]
+fn an_exported_destination_is_remote_unless_local() {
+    if crate::test_home::isolate(
+        "commands::remote_admin_tests::an_exported_destination_is_remote_unless_local",
+        SHELL,
+        &[("MCP_GATEWAY_URL", GW)],
+    )
+    .is_some()
+    {
+        return;
+    }
+    let route = |argv: &[&str]| {
+        let cli = parse(argv);
+        match super::remote_admin::route(cli.command.as_ref()) {
+            Route::Local => "local",
+            Route::Remote(..) => "remote",
+            Route::Refused(..) => "refused",
+        }
+    };
+    assert_eq!(route(&["add", "tavily"]), "remote");
+    assert_eq!(route(&["list"]), "refused");
+    assert_eq!(route(&["add", "tavily", "--local"]), "local");
+    assert_eq!(route(&["list", "--local"]), "local");
+}
+
+#[test]
+fn refusals_come_before_any_read_or_request() {
+    for argv in [
+        vec!["list", "--gateway", GW],
+        vec!["list", "--json", "--gateway", GW],
+        vec!["get", "tavily", "--gateway", GW],
+        vec!["add", "a", "-e", "TOKEN", "--gateway", GW],
+        vec!["add", "a", "--env-file", "x.json", "--gateway", GW],
+        vec!["add", "a", "--keep-as-text", "K", "--gateway", GW],
+        vec!["add", "a", "--force", "--gateway", GW],
+        vec!["remove", "a", "--force", "--gateway", GW],
+    ] {
+        let cli = parse(&argv);
+        assert!(
+            matches!(
+                super::remote_admin::route(cli.command.as_ref()),
+                Route::Refused(..)
+            ),
+            "{argv:?}: must be refused"
+        );
+    }
+}
+
+#[test]
+fn remote_remove_asks_unless_yes() {
+    let cli = parse(&["remove", "a", "--gateway", GW]);
+    let Route::Remote(call, _) = super::remote_admin::route(cli.command.as_ref()) else {
+        panic!("remote");
+    };
+    assert_eq!(call.ask.as_deref(), Some("Remove backend 'a'?"));
+}
+
+#[test]
+fn local_is_hidden_from_help() {
+    use clap::CommandFactory;
+    let mut cli = Cli::command();
+    for leaf in ["add", "remove", "list", "get"] {
+        let help = cli
+            .find_subcommand_mut(leaf)
+            .expect(leaf)
+            .render_long_help()
+            .to_string();
+        assert!(!help.contains("--local"), "{leaf}: --local shows in help");
+        assert!(help.contains("--gateway"), "premise: {leaf} help renders");
+    }
+}

@@ -533,6 +533,9 @@ mod relay_key_settlement_tests; // MIK-8488 PR-A: site 18's key release
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod reload_status_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod remote_admin_parity_tests;
 #[cfg(all(test, feature = "firewall"))]
 pub(super) mod route_matrix_driver_tests;
 #[cfg(all(test, feature = "firewall"))]

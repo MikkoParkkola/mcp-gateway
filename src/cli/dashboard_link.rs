@@ -46,10 +46,12 @@ pub struct DashboardLinkArgs {
 pub struct DashboardLinkTls {
     /// PEM client certificate for a listener that requires one
     /// (`mtls.require_client_cert`); pair with `--client-key`.
-    #[arg(long, env = "MCP_GATEWAY_CLIENT_CERT", requires = "client_key")]
+    // Paired when the destination is resolved, not by the parser: a command
+    // that stays local must not fail on a lone exported variable.
+    #[arg(long, env = "MCP_GATEWAY_CLIENT_CERT")]
     pub client_cert: Option<PathBuf>,
-    /// PEM private key for `--client-cert`.
-    #[arg(long, env = "MCP_GATEWAY_CLIENT_KEY", requires = "client_cert")]
+    /// Path to the PEM private key for `--client-cert`.
+    #[arg(long, env = "MCP_GATEWAY_CLIENT_KEY")]
     pub client_key: Option<PathBuf>,
     /// PEM CA the gateway's server certificate must chain to; replaces the
     /// built-in roots. Without it, a config-derived URL on an mTLS listener
