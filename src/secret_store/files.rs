@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use super::{SecretStore, StoreError, StoreKind, failed};
 
-// Unix holds the directory by handle for each call; elsewhere entries are
-// reached by path. One small API on both, so no path join compiles on unix.
+// Each call holds the directory by handle and reaches entries through it:
+// unix by openat and friends, Windows by handle-relative NtCreateFile. One
+// small API on both, so no entry path is joined on either.
 #[cfg(unix)]
 #[path = "files_unix.rs"]
 mod sys;
@@ -56,14 +57,17 @@ impl FilesStore {
 /// skipped the name check cannot reach outside the directory: not with a
 /// separator, a `.` or `..`, nor (on Windows) a drive prefix such as `C:x`,
 /// which a path join would follow; `:` is refused everywhere so the rule is
-/// one rule. (`settle_absent` names no entry; it uses the directory alone.)
+/// one rule. A trailing `.` or space is refused too (everywhere, the same
+/// way): Windows path opens strip it and the handle-relative create keeps it,
+/// so the entry and its `file:` reference would name different files.
+/// (`settle_absent` names no entry; it uses the directory alone.)
 fn entry(name: &str) -> Result<&str, StoreError> {
     let mut parts = Path::new(name).components();
     let plain = matches!(
         (parts.next(), parts.next()),
         (Some(std::path::Component::Normal(part)), None) if part == name
     );
-    if !plain || name.contains([':', '\\', '\0']) {
+    if !plain || name.contains([':', '\\', '\0']) || name.ends_with(['.', ' ']) {
         return Err(StoreError::Failed(
             "a secret entry name is not a file name".into(),
         ));
@@ -136,10 +140,10 @@ impl SecretStore for FilesStore {
         // still name the directory the entry went into, or it would resolve
         // elsewhere. Whoever reads the `file:` reference later resolves it by
         // path again; only a pinned store open checks it (a stated limit).
-        // Unix only (elsewhere `open` always finds the directory): if the
-        // check fails, the create is refused and tries to take its entry
-        // back through the handle, in two steps (compare its identity, then
-        // unlink by name); the error says if an entry was left or may remain.
+        // If the check fails, the create is refused and takes its entry back
+        // through the handle (unix: compare its identity, then unlink by name;
+        // Windows: delete through the entry's own unshared handle); the error
+        // says if an entry was left or may remain.
         let still = self.open();
         if !matches!(still, Ok(Some(_))) {
             #[cfg(unix)]
