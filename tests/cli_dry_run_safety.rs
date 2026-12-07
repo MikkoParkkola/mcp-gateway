@@ -26,14 +26,26 @@ fn dry_run_with_a_gateway_destination_is_refused_unsent() {
     let path = path.to_str().expect("utf-8").to_owned();
     let gateway = "http://127.0.0.1:9";
     for args in [
-        vec!["-c", path.as_str(), "add", "zq-new", "--command", "node server.js"],
+        vec![
+            "-c",
+            path.as_str(),
+            "add",
+            "zq-new",
+            "--command",
+            "node server.js",
+        ],
         vec!["-c", path.as_str(), "remove", "srv", "--yes"],
     ] {
         let mut args = args;
         args.extend(["--dry-run", "--gateway", gateway]);
         let before = snapshot(home);
         let out = run(home, &args, None);
-        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", text(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
         assert!(
             text(&out.stderr).contains("takes no --dry-run"),
             "{args:?}: {}",
