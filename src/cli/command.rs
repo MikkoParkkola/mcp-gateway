@@ -343,7 +343,7 @@ pub(crate) enum Command {
         /// Show what would change without writing anything
         #[arg(
             long,
-            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing. With a gateway destination (--gateway, or its environment variable) it is refused; pass --local to preview the local config")
+            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing. Refused with a gateway destination (--gateway, or its environment variable)")
         )]
         dry_run: bool,
 
@@ -383,7 +383,7 @@ pub(crate) enum Command {
         /// Show what would change without writing anything
         #[arg(
             long,
-            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing; asks nothing. With a gateway destination (--gateway, or its environment variable) it is refused; pass --local to preview the local config")
+            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing; asks nothing. Refused with a gateway destination (--gateway, or its environment variable)")
         )]
         dry_run: bool,
 
