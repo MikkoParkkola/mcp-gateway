@@ -26,11 +26,14 @@ pub(crate) use files::FilesStore;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{
-    LOCK_WAIT, NewSecret, SaveError, UnusedEntry, Vault, save_secrets, unused_entries,
-    unused_entries_until,
+    LOCK_WAIT, NewSecret, PendingEntry, SaveError, UnusedEntry, Vault, save_secrets,
+    unused_and_pending_until, unused_entries,
 };
 pub(crate) use secret_plan::PlannedBackend;
 pub use secret_plan::SecretPlan;
+// The config writer refuses a candidate naming an entry still being deleted,
+// in every build: a mark left by a web UI delete outlives the build that made it.
+pub(crate) use unused::pending_named_at;
 // The unused-entry delete and listing are reached through the admin UI routes;
 // doctor's count calls `unused::listing_within` from `report`.
 #[cfg(feature = "webui")]
