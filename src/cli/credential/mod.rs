@@ -279,8 +279,11 @@ mod login_tests;
 // Test-only: a login or a recovery calls this at each step it reaches; when
 // the hook answers true the call returns there, as if the process had died.
 #[cfg(test)]
+type StepHook = Option<Box<dyn Fn(login::Step) -> bool>>;
+
+#[cfg(test)]
 thread_local! {
-    static AT_STEP_FOR_TEST: std::cell::RefCell<Option<Box<dyn Fn(login::Step) -> bool>>> =
+    static AT_STEP_FOR_TEST: std::cell::RefCell<StepHook> =
         const { std::cell::RefCell::new(None) };
 }
 

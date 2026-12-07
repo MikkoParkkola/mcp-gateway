@@ -167,7 +167,13 @@ fn kind(backend: Backend<'_>) -> StoreKind {
     }
 }
 
-/// Test-only: the step hook may stop the call here, as a crash would.
+/// Test-only: the step hook may stop the call here, as a crash would. The
+/// `Result` is the seam the rows stop a call through; outside tests it is
+/// always `Ok`.
+#[cfg_attr(
+    not(test),
+    expect(clippy::unnecessary_wraps, reason = "the test hook returns its stop through it")
+)]
 fn reached(step: Step) -> Result<(), CredentialError> {
     #[cfg(test)]
     if super::AT_STEP_FOR_TEST.with_borrow(|hook| hook.as_ref().is_some_and(|stop| stop(step))) {
