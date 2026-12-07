@@ -33,6 +33,12 @@ FIXTURE_STUB="$REPO_ROOT/scripts/release/fixtures/nfr_upgrade_1_mount_stub.py"
 BIN_351="${BIN_351:?set BIN_351 to a 3.5.1 mcp-gateway binary}"
 BIN_400="${BIN_400:?set BIN_400 to the 4.0.0 mcp-gateway binary under test}"
 RUN_DIR="${RUN_DIR:-$(mktemp -d /tmp/nfr-upgrade-1.XXXXXX)}"
+# Every fixture path below is built from RUN_DIR: an empty or uncreatable one
+# would point them at the filesystem root, so stop here instead.
+if [[ -z "$RUN_DIR" ]] || ! mkdir -p "$RUN_DIR" || [[ ! -d "$RUN_DIR" ]]; then
+  echo "FATAL: no run folder (RUN_DIR='$RUN_DIR')" >&2
+  exit 1
+fi
 RESULTS_JSON="${RESULTS_JSON:-$RUN_DIR/results.json}"
 
 HOME_DIR="$RUN_DIR/home"
@@ -457,33 +463,45 @@ sha_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 # gateway itself unprivileged (root would keep any owner and never refuse).
 can_sudo() { [[ "$(id -u)" -ne 0 ]] && sudo -n true 2>/dev/null; }
 # The sentence UPGRADING documents for a refusal, found in upgrading.d by its
-# opening words, with each <name> part filled from a name=value argument (a
-# value may list alternatives with |, as a path seen through a symlink), then
-# matched against what the binary printed. A <name> left unfilled fails.
+# opening words, with each <name> part filled from name=value arguments (give a
+# name more than once for alternatives, as a path seen through a symlink), then
+# matched as literal text against what the binary printed. A <name> left
+# unfilled fails.
 says_documented() { # opening log_file [name=value...]
   python3 - "$REPO_ROOT/upgrading.d" "$@" <<'PY'
 import pathlib, re, sys
 folder, opening, log, *pairs = sys.argv[1:]
-values = dict(p.split("=", 1) for p in pairs)
+values = {}
+for name, value in (p.split("=", 1) for p in pairs):
+    values.setdefault(name, []).append(value)
 spans = [s for f in sorted(pathlib.Path(folder).glob("*.md"))
          for s in re.findall(r"`([^`]+)`", f.read_text()) if s.startswith(opening)]
 if len(spans) != 1:
     sys.exit(f"expected one documented sentence opening {opening!r}, found {len(spans)}")
-def fill(match):
-    name = match.group(1)
+def fill(name):
     if name not in values:
         sys.exit(f"no value given for <{name}> in {spans[0]!r}")
-    return "(?:" + "|".join(re.escape(v) for v in values[name].split("|")) + ")"
-parts = re.split(r"(<[^>]+>)", spans[0])
-pattern = "".join(fill(re.match(r"<([^>]+)>", p)) if p.startswith("<") else re.escape(p) for p in parts)
-text = " ".join(open(log, errors="replace").read().split())
-sys.exit(0 if re.search(pattern, text) else 1)
+    return "(?:" + "|".join(re.escape(v) for v in values[name]) + ")"
+parts = re.split(r"<([^>]+)>", spans[0])
+pattern = "".join(fill(p) if i % 2 else re.escape(p) for i, p in enumerate(parts))
+sys.exit(0 if re.search(pattern, open(log, errors="replace").read()) else 1)
 PY
 }
-# A path as given and as resolved, for a <file> the binary may print either way.
-both_paths() { printf '%s|%s' "$1" "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1")"; }
+# A path resolved through any symlink: the binary may print a <file> either
+# way, so a check passes file= twice, as given and resolved.
+realpath_of() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 # A fixture folder this run creates, so cleanup never touches one it found.
-fixture_dir() { mktemp -d "$RUN_DIR/$1.XXXXXX"; }
+# Run in this shell, never in $(...), so a failed create stops the script
+# before any path is built from it or any sudo step runs.
+fixture_dir() { # name variable
+  local made
+  made="$(mktemp -d "$RUN_DIR/$1.XXXXXX")"
+  if [[ -z "$made" || ! -d "$made" || "$made" != "$RUN_DIR/$1."* ]]; then
+    echo "FATAL: could not create the $1 fixture folder under $RUN_DIR" >&2
+    exit 1
+  fi
+  printf -v "$2" '%s' "$made"
+}
 # A save through the CLI: remove the mounted backend from `config`.
 save_config() { # config label
   HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$1" "$BIN_400" remove "$BACKEND_NAME" --yes \
@@ -495,7 +513,7 @@ save_config() { # config label
 # foreign-owner and leave the bytes and the owner alone, never succeed by
 # handing the file to the gateway's account.
 if can_sudo; then
-  OWNED_DIR="$(fixture_dir owned)"
+  fixture_dir owned OWNED_DIR
   OWNED="$OWNED_DIR/gateway.yaml"
   cp "$CONFIG_40" "$OWNED"
   sudo -n chown "0:$(id -g)" "$OWNED"
@@ -507,7 +525,7 @@ if can_sudo; then
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "the save handed the file to uid $(owner_of "$OWNED") (exit $SAVE_EXIT)"
   elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$OWNED")" == "$OWNED_SHA" ]] \
     && says_documented "foreign-owner:" "$LOG_DIR/phase5-foreign-owner-save.stderr.log" \
-      "file=$(both_paths "$OWNED")" "owner=0" "uid=$(id -u)"; then
+      "file=$OWNED" "file=$(realpath_of "$OWNED")" "owner=0" "uid=$(id -u)"; then
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "PASS" "a save to a root-owned 0640 config refused with the documented foreign-owner sentence naming this file, uid 0 and uid $(id -u); bytes and owner unchanged"
   else
     record "PHASE5.FOREIGN_OWNER_SAVE_REFUSED" "FAIL" "exit=$SAVE_EXIT; expected the documented foreign-owner refusal naming $OWNED, uid 0 and uid $(id -u), and unchanged bytes; see $LOG_DIR/phase5-foreign-owner-save.stderr.log"
@@ -528,7 +546,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
 elif ! can_sudo; then
   record "PHASE6.LINUX_LABEL_NOT_KEPT" "SKIPPED" "setting a security label needs passwordless sudo and an unprivileged run"
 else
-  LABELLED_DIR="$(fixture_dir labelled)"
+  fixture_dir labelled LABELLED_DIR
   LABELLED="$LABELLED_DIR/gateway.yaml"
   cp "$CONFIG_40" "$LABELLED"
   if sudo -n python3 -c 'import os,sys; os.setxattr(sys.argv[1], "security.selinux", b"system_u:object_r:etc_t:s0")' "$LABELLED" \
@@ -541,7 +559,7 @@ else
       record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "the gateway's account cannot read back the security.selinux label root set, so the fixture proves nothing"
     elif [[ "$SAVE_EXIT" -ne 0 && "$(sha_of "$LABELLED")" == "$LABELLED_SHA" && "$(label_of "$LABELLED")" == "$LABEL_BEFORE" ]] \
       && says_documented "label-not-kept:" "$LOG_DIR/phase6-label-save.stderr.log" \
-        "file=$(both_paths "$LABELLED")" "label=security.selinux" "uid=$(id -u)"; then
+        "file=$LABELLED" "file=$(realpath_of "$LABELLED")" "label=security.selinux" "uid=$(id -u)"; then
       record "PHASE6.LINUX_LABEL_NOT_KEPT" "PASS" "a save to a config carrying security.selinux refused with the documented label-not-kept sentence naming this file, the label and uid $(id -u); bytes and label unchanged"
     else
       record "PHASE6.LINUX_LABEL_NOT_KEPT" "FAIL" "exit=$SAVE_EXIT; expected the documented label-not-kept refusal naming $LABELLED, security.selinux and uid $(id -u), with bytes and label unchanged; see $LOG_DIR/phase6-label-save.stderr.log"
@@ -557,7 +575,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
   record "PHASE7.READ_ONLY_STARTS_UNLOCKED" "SKIPPED" "root writes any folder; run unprivileged"
   record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "SKIPPED" "root writes any folder; run unprivileged"
 else
-  RO_DIR="$(fixture_dir read-only)"
+  fixture_dir read-only RO_DIR
   RO_CONFIG="$RO_DIR/gateway.yaml"
   cp "$CONFIG_40" "$RO_CONFIG"
   chmod 555 "$RO_DIR"
@@ -575,9 +593,11 @@ else
   fi
   chmod 755 "$RO_DIR"
   printf 'left by a writer that died\n' > "$RO_DIR/gateway.yaml.abandoned"
+  ABANDONED_SHA="$(sha_of "$RO_DIR/gateway.yaml.abandoned")"
   chmod 555 "$RO_DIR"
-  # A refusal is the process exiting non-zero before the start deadline; one
-  # still running at the deadline is a hang, whatever it printed.
+  # A refusal is serve exiting 1, its load-failure code (src/cli/entry.rs),
+  # before the start deadline. One still running at the deadline is a hang,
+  # and a signal death (128+n) is not a refusal, whatever either printed.
   if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG"; then
     stop_gateway "phase7-read-only-artifact"
     record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 started with a config-write file in a read-only folder"
@@ -588,11 +608,11 @@ else
     wait "$GW_PID"
     START_EXIT=$?
     GW_PID=""
-    if [[ "$START_EXIT" -ne 0 ]] \
+    if [[ "$START_EXIT" -eq 1 && "$(sha_of "$RO_DIR/gateway.yaml.abandoned")" == "$ABANDONED_SHA" ]] \
       && says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
-      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited $START_EXIT with the documented sentence"
+      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited 1 with the documented sentence and left the file's bytes alone"
     else
-      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 exited $START_EXIT; expected a non-zero exit with the documented sentence; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
+      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 exited $START_EXIT; expected exit 1 with the documented sentence and the abandoned file unchanged; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
     fi
   fi
   chmod 755 "$RO_DIR"
@@ -600,8 +620,9 @@ fi
 
 echo "== done. Results: $RESULTS_JSON =="
 echo "Logs: $LOG_DIR"
-# PENDING (the refusal has not landed) and SKIPPED (this host cannot build the
-# fixture) are listed, not failed; CI pins which status each check must have.
+# PENDING (rehearsal coverage deferred to a later release) and SKIPPED (this
+# host cannot build the fixture) are listed, not failed; CI pins which status
+# each check must have.
 FAILED=0
 for r in "${RESULTS[@]}"; do
   [[ "$r" == *'"status":"FAIL"'* ]] && FAILED=$((FAILED + 1))
