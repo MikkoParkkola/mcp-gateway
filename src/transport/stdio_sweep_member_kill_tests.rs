@@ -308,11 +308,24 @@ const UNREAPED: (ProcState, Result<Handle, SignalError>) =
 #[test]
 fn z2_the_real_table_reads_and_answers_an_unreaped_zombie() {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-    let mut child = std::process::Command::new("cat")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn cat");
+    /// Kills and reaps the child, through its own handle, however the row ends before its normal reap.
+    struct Reaped(Option<std::process::Child>);
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let mut guard = Reaped(Some(
+        std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn cat"),
+    ));
+    let child = guard.0.as_mut().expect("the child");
     let who = PlatformTable::identity_of(child.id()).expect("premise: its start time reads");
     // EOF: it exits now, after its identity is on record.
     drop(child.stdin.take());
@@ -332,8 +345,8 @@ fn z2_the_real_table_reads_and_answers_an_unreaped_zombie() {
     let mut table = PlatformTable::new();
     let state = table.state(who);
     let answer = table.signal(who, Sig::Kill, false);
-    // Reaped before any assert, so a red row leaves no zombie behind.
-    child.wait().expect("reap");
+    // Reaped before any assert, so a red row leaves no zombie behind; the guard is then empty.
+    guard.0.take().expect("the child").wait().expect("reap");
     let (reads, answers) = UNREAPED;
     assert_eq!(
         state, reads,
