@@ -28,12 +28,23 @@ enum Carries {
 /// Keyed by the command path and the argument's id, so a same-named argument
 /// on another command is classed on its own.
 const CLASSED: &[(&str, &str, Carries)] = &[
+    ("add", "client_key", Carries::FilePath),
     ("add", "keep_as_text", Carries::Name),
     ("api", "client_key", Carries::FilePath),
     ("audit lookup-email", "client_key", Carries::FilePath),
+    ("backends revive", "client_key", Carries::FilePath),
+    ("backends update", "client_key", Carries::FilePath),
     ("cap import", "auth_key", Carries::Reference),
+    ("config reload", "client_key", Carries::FilePath),
+    ("config show", "client_key", Carries::FilePath),
     ("dashboard-link", "client_key", Carries::FilePath),
+    ("discovery adopt", "client_key", Carries::FilePath),
+    ("discovery list", "client_key", Carries::FilePath),
     ("events dead-letters", "client_key", Carries::FilePath),
+    ("get", "client_key", Carries::FilePath),
+    ("list", "client_key", Carries::FilePath),
+    ("registry search", "client_key", Carries::FilePath),
+    ("remove", "client_key", Carries::FilePath),
     ("tls issue-client", "ca_key", Carries::FilePath),
     ("tls issue-server", "ca_key", Carries::FilePath),
     ("tool invoke", "kv_args", Carries::ToolInput),
