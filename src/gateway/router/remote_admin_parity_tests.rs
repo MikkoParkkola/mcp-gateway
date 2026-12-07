@@ -295,22 +295,27 @@ fn masked(body: &Value, side: &str) -> Value {
 /// One step under the admin key: see [`same_as`].
 async fn same(
     pair: (&Gw, &Gw),
+    want: u16,
     request: (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
 ) -> (Value, Value) {
-    same_as(pair, BEARER, request, argv).await
+    same_as(pair, (BEARER, want), request, argv).await
 }
 
 /// One step: the UI's request on the first gateway, the command on the
-/// second, both under `bearer`, then [`agree`]. Both bodies as JSON.
+/// second, both under `bearer`; the UI's status is the step's intended
+/// `want` (so two matching refusals cannot pass for a success), then
+/// [`agree`]. Both bodies as JSON.
 async fn same_as(
     (ui_gw, cli_gw): (&Gw, &Gw),
-    bearer: &str,
+    (bearer, want): (&str, u16),
     (method, path, body): (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
 ) -> (Value, Value) {
     let answer = ui(ui_gw, bearer, (method, path, body.as_ref())).await;
     let ran = cli(cli_gw, bearer, argv).await;
+    eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
+    assert_eq!(answer.0, want, "{argv:?}: the step's intended status");
     agree((ui_gw, cli_gw), argv, &answer, &ran);
     (
         json_of(&answer.1, &format!("UI {argv:?}")),
@@ -374,6 +379,7 @@ async fn not_rebuilt(pair: (&Gw, &Gw)) {
     pair.1.stop_backend("a").await;
     let (not_revived, _) = same(
         pair,
+        200,
         (reqwest::Method::POST, "/ui/api/backends/a/revive", None),
         &["backends", "revive", "a"],
     )
@@ -392,45 +398,62 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     use reqwest::Method;
     let (ui_gw, cli_gw) = (Gw::new().await, Gw::new().await);
     let pair = (&ui_gw, &cli_gw);
-    let first: [(Method, &str, Option<Value>, &[&str]); 7] = [
+    // Each step with the status it exists to get.
+    let first: [(u16, Method, &str, Option<Value>, &[&str]); 7] = [
         (
+            201,
             Method::POST,
             "/ui/api/backends",
             Some(json!({"name": "fresh", "url": "http://127.0.0.1:9/mcp"})),
             &["add", "fresh", "--url", "http://127.0.0.1:9/mcp"],
         ),
         (
+            200,
             Method::PATCH,
             "/ui/api/backends/fresh",
             Some(json!({"description": "changed"})),
             &["backends", "update", "fresh", "--description", "changed"],
         ),
         (
+            200,
             Method::POST,
             "/ui/api/backends/a/revive",
             None,
             &["backends", "revive", "a"],
         ),
-        (Method::POST, "/ui/api/reload", None, &["config", "reload"]),
-        (Method::GET, "/ui/api/config", None, &["config", "show"]),
         (
+            200,
+            Method::POST,
+            "/ui/api/reload",
+            None,
+            &["config", "reload"],
+        ),
+        (
+            200,
+            Method::GET,
+            "/ui/api/config",
+            None,
+            &["config", "show"],
+        ),
+        (
+            200,
             Method::GET,
             "/ui/api/registry",
             None,
             &["list", "--available"],
         ),
         (
+            200,
             Method::GET,
             "/ui/api/registry/search?q=search",
             None,
             &["registry", "search", "search"],
         ),
     ];
-    for (method, path, body, argv) in first {
+    for (want, method, path, body, argv) in first {
         let revive = path.ends_with("/revive");
-        let (answer, _) = same(pair, (method, path, body), argv).await;
+        let (answer, _) = same(pair, want, (method, path, body), argv).await;
         if revive {
-            // Two matching 404s would pass the comparison: require a revive.
             assert_eq!(
                 answer["backend"], "a",
                 "premise: the revive reached backend a: {answer}"
@@ -440,6 +463,7 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     }
     let (ui_listing, cli_listing) = same(
         pair,
+        200,
         (Method::GET, "/ui/api/discovery", None),
         &["discovery", "list", "--source", "gateway"],
     )
@@ -473,11 +497,15 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         cli_revision.as_str(),
     ];
     let ran = cli(&cli_gw, BEARER, &argv).await;
+    eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
+    assert_eq!(answer.0, 201, "{argv:?}: the adopt's intended status");
     agree(pair, &argv, &answer, &ran);
-    for name in ["fresh", "nope"] {
+    // A removal that exists to succeed, then one of a backend never added.
+    for (want, name) in [(204, "fresh"), (404, "nope")] {
         let path = format!("/ui/api/backends/{name}");
         same(
             pair,
+            want,
             (Method::DELETE, path.as_str(), None),
             &["remove", name, "--yes"],
         )
@@ -485,17 +513,13 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     }
     // A principal that is not an admin: the same refusal on both sides, and
     // nothing written or audited differently.
-    let (refused, _) = same_as(
+    same_as(
         pair,
-        VIEWER,
+        (VIEWER, 403),
         (Method::POST, "/ui/api/reload", None),
         &["config", "reload"],
     )
     .await;
-    assert!(
-        !refused.is_null(),
-        "premise: the non-admin reload was answered"
-    );
     assert!(
         ui_gw.events().len() >= 4,
         "premise: the changes were audited: {:?}",
