@@ -146,6 +146,9 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build
+        # Marks the binaries official: only these send the heartbeat.
+        env:
+          MCP_GATEWAY_OFFICIAL_RELEASE: "1"
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Rename binary

@@ -446,6 +446,9 @@ jobs:
           target: runtime
           load: true
           tags: ${{ steps.meta.outputs.tags }}
+          # The released image is an official build: it sends the heartbeat.
+          build-args: |
+            MCP_GATEWAY_OFFICIAL_RELEASE=1
 
       - name: Trivy image scan (block on fixable HIGH/CRITICAL CVEs)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -469,6 +472,8 @@ jobs:
           target: runtime-full
           load: true
           tags: ${{ steps.meta.outputs.tags_full }}
+          build-args: |
+            MCP_GATEWAY_OFFICIAL_RELEASE=1
 
       - name: Trivy the full variant (block on fixable HIGH/CRITICAL CVEs)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
