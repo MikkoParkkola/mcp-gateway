@@ -102,14 +102,14 @@ impl std::io::Write for StallAtBudgetStart {
 
 #[tokio::test]
 async fn a_record_handed_off_at_the_listener_deadline_lands_before_shutdown_ends() {
-    handed_off_at_the_deadline(Runner::AsIs).await;
+    Box::pin(handed_off_at_the_deadline(Runner::AsIs)).await;
 }
 
 // One runtime thread: the stall's subscriber is thread-local, and the
 // checkpoint task that logs `BUDGET_STARTED` runs on that same thread.
 #[tokio::test(flavor = "current_thread")]
 async fn a_runner_fallen_behind_still_drains_the_late_hand_off_first() {
-    handed_off_at_the_deadline(Runner::Stalled).await;
+    Box::pin(handed_off_at_the_deadline(Runner::Stalled)).await;
 }
 
 async fn handed_off_at_the_deadline(runner: Runner) {
