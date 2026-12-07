@@ -354,6 +354,24 @@ fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<
     );
 }
 
+/// A backend the gateway cannot rebuild: `a`, still registered right after
+/// its first revive, is stopped on both sides; each revive then answers 200
+/// with transport_rebuilt false, and the CLI exits 6 with that body.
+async fn not_rebuilt(pair: (&Gw, &Gw)) {
+    pair.0.stop_backend("a").await;
+    pair.1.stop_backend("a").await;
+    let (not_revived, _) = same(
+        pair,
+        (reqwest::Method::POST, "/ui/api/backends/a/revive", None),
+        &["backends", "revive", "a"],
+    )
+    .await;
+    assert_eq!(
+        not_revived["transport_rebuilt"], false,
+        "premise: the revive did not rebuild: {not_revived}"
+    );
+}
+
 /// CLIREMOTE.15: every command of this slice, in an order that changes the
 /// config, against a gateway driven by the UI's requests and one driven by
 /// the commands.
@@ -397,7 +415,11 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         ),
     ];
     for (method, path, body, argv) in first {
+        let revive = path.ends_with("/revive");
         same(pair, (method, path, body), argv).await;
+        if revive {
+            not_rebuilt(pair).await;
+        }
     }
     let (ui_listing, cli_listing) = same(
         pair,
@@ -444,21 +466,6 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         )
         .await;
     }
-    // A backend the gateway cannot rebuild (stopped on both sides): each
-    // revive answers 200 with transport_rebuilt false, and the CLI exits 6
-    // with that body.
-    ui_gw.stop_backend("a").await;
-    cli_gw.stop_backend("a").await;
-    let (not_revived, _) = same(
-        pair,
-        (Method::POST, "/ui/api/backends/a/revive", None),
-        &["backends", "revive", "a"],
-    )
-    .await;
-    assert_eq!(
-        not_revived["transport_rebuilt"], false,
-        "premise: the revive did not rebuild: {not_revived}"
-    );
     // A principal that is not an admin: the same refusal on both sides, and
     // nothing written or audited differently.
     let (refused, _) = same_as(
