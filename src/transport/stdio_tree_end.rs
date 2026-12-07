@@ -146,7 +146,8 @@ impl Report {
         if fields.iter().all(|(_, pids)| pids.is_empty()) {
             return None;
         }
-        let mut line = String::from("unresolved shutdown outcomes for stdio trees at the stop's return:");
+        let mut line =
+            String::from("unresolved shutdown outcomes for stdio trees at the stop's return:");
         for (name, pids) in fields {
             let _ = write!(line, " {name}=[");
             for (at, pid) in pids.iter().enumerate() {
