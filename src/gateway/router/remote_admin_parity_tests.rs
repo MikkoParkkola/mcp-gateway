@@ -175,24 +175,55 @@ impl Gw {
         std::fs::read_to_string(self.dir.path().join("gateway.yaml")).expect("config reads")
     }
 
-    /// The stable fields of every audit record, in order; an unreadable
-    /// record fails. Timestamps, ids and chain hashes differ between two
-    /// gateways by design and are left out.
+    /// The stable fields of every audit record: see [`audit_records`].
     fn events(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.log.path())
-            .unwrap_or_default()
-            .lines()
-            .map(|line| {
-                let entry: Value = serde_json::from_str(line)
-                    .unwrap_or_else(|e| panic!("an unreadable audit record ({e}): {line}"));
-                let stable: serde_json::Map<String, Value> = STABLE
-                    .iter()
-                    .filter_map(|key| entry.get(*key).map(|v| ((*key).to_owned(), v.clone())))
-                    .collect();
-                Value::Object(stable)
-            })
-            .collect()
+        audit_records(&self.log.path())
     }
+}
+
+/// The stable fields of every audit record in the log at `path`, in order.
+/// An unreadable log, an unreadable record, or a record without a string
+/// `event` fails: none of them may compare as an empty or equal log.
+/// Timestamps, ids and chain hashes differ between two gateways by design and
+/// are left out.
+fn audit_records(path: &std::path::Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("the audit log reads ({e}): {}", path.display()));
+    text.lines()
+        .map(|line| {
+            let entry: Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("an unreadable audit record ({e}): {line}"));
+            assert!(
+                entry["event"].is_string(),
+                "an audit record names its event: {line}"
+            );
+            let stable: serde_json::Map<String, Value> = STABLE
+                .iter()
+                .filter_map(|key| entry.get(*key).map(|v| ((*key).to_owned(), v.clone())))
+                .collect();
+            Value::Object(stable)
+        })
+        .collect()
+}
+
+/// An audit log that cannot be read fails the comparison; it never counts as
+/// an empty log on both sides.
+#[test]
+#[should_panic(expected = "the audit log reads")]
+fn an_unreadable_audit_log_fails() {
+    let _ = audit_records(std::path::Path::new(
+        "/nonexistent/remote-admin-parity/audit.jsonl",
+    ));
+}
+
+/// A line that is JSON but names no event is not an audit record.
+#[test]
+#[should_panic(expected = "an audit record names its event")]
+fn a_record_without_an_event_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("audit.jsonl");
+    std::fs::write(&path, "{\"operation\":\"add\"}\n").expect("write log");
+    let _ = audit_records(&path);
 }
 
 /// The audit record fields two gateways must agree on for the same change.
@@ -257,20 +288,6 @@ fn json_of(bytes: &[u8], side: &str) -> Value {
     serde_json::from_slice(bytes).unwrap_or_else(|e| panic!("{side}: a malformed body ({e})"))
 }
 
-/// The CLI's documented exit for a gateway answer: the shared exit table by
-/// status, and 6 for a revive the gateway answered without rebuilding.
-fn exit_for(status: u16, body: &Value) -> CliExit {
-    let not_revived = body.get("transport_rebuilt").is_some()
-        && (body["transport_rebuilt"] == false || body["status"] == "not_revived");
-    match status {
-        200..=299 if not_revived => CliExit::Gateway,
-        200..=299 => CliExit::Ok,
-        401 | 403 => CliExit::AuthRefused,
-        404 => CliExit::NotFound,
-        _ => CliExit::Gateway,
-    }
-}
-
 /// `body` with each listed find's `find_id` checked and masked: it is an HMAC
 /// under a key each gateway draws for itself, so two gateways never agree.
 /// Only entries holding a `find_id` are touched: other bodies (the config
@@ -295,7 +312,7 @@ fn masked(body: &Value, side: &str) -> Value {
 /// One step under the admin key: see [`same_as`].
 async fn same(
     pair: (&Gw, &Gw),
-    want: u16,
+    want: (u16, CliExit),
     request: (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
 ) -> (Value, Value) {
@@ -303,12 +320,13 @@ async fn same(
 }
 
 /// One step: the UI's request on the first gateway, the command on the
-/// second, both under `bearer`; the UI's status is the step's intended
-/// `want` (so two matching refusals cannot pass for a success), then
-/// [`agree`]. Both bodies as JSON.
+/// second, both under `bearer`. `want` is the step's intended status and the
+/// CLI's exit for it, both written out, never derived from the answer (so
+/// two matching refusals cannot pass for a success); then [`agree`]. Both
+/// bodies as JSON.
 async fn same_as(
     (ui_gw, cli_gw): (&Gw, &Gw),
-    (bearer, want): (&str, u16),
+    (bearer, (want, exit)): (&str, (u16, CliExit)),
     (method, path, body): (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
 ) -> (Value, Value) {
@@ -316,16 +334,21 @@ async fn same_as(
     let ran = cli(cli_gw, bearer, argv).await;
     eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
     assert_eq!(answer.0, want, "{argv:?}: the step's intended status");
-    agree((ui_gw, cli_gw), argv, &answer, &ran);
+    agree((ui_gw, cli_gw), argv, (&answer, exit), &ran);
     (
         json_of(&answer.1, &format!("UI {argv:?}")),
         json_of(&ran.raw.1, &format!("CLI {argv:?}")),
     )
 }
 
-/// The same raw status and body on both sides; the CLI's documented exit and
-/// output for that answer; the same `gateway.yaml` and audit record.
-fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<u8>), ran: &Ran) {
+/// The same raw status and body on both sides; the CLI's intended `exit` and
+/// its output for that answer; the same `gateway.yaml` and audit record.
+fn agree(
+    (ui_gw, cli_gw): (&Gw, &Gw),
+    argv: &[&str],
+    ((status, body), exit): (&(u16, Vec<u8>), CliExit),
+    ran: &Ran,
+) {
     let ui_side = format!("UI {argv:?}");
     let cli_side = format!("CLI {argv:?}");
     assert_eq!(ran.raw.0, *status, "{argv:?}: the same status");
@@ -336,9 +359,8 @@ fn agree((ui_gw, cli_gw): (&Gw, &Gw), argv: &[&str], (status, body): &(u16, Vec<
         "{argv:?}: the same body"
     );
     assert_eq!(
-        ran.exit,
-        exit_for(*status, &answered),
-        "{argv:?}: the exit for {status}: {}",
+        ran.exit, exit,
+        "{argv:?}: the intended exit for {status}: {}",
         ran.stderr
     );
     if (200..300).contains(status) {
@@ -379,7 +401,7 @@ async fn not_rebuilt(pair: (&Gw, &Gw)) {
     pair.1.stop_backend("a").await;
     let (not_revived, _) = same(
         pair,
-        200,
+        (200, CliExit::Gateway),
         (reqwest::Method::POST, "/ui/api/backends/a/revive", None),
         &["backends", "revive", "a"],
     )
@@ -390,9 +412,10 @@ async fn not_rebuilt(pair: (&Gw, &Gw)) {
     );
 }
 
-/// One step: the status it exists to get, the UI's request, the command.
+/// One step: the status it exists to get and the CLI's exit for it, the UI's
+/// request, the command.
 type Step = (
-    u16,
+    (u16, CliExit),
     reqwest::Method,
     &'static str,
     Option<Value>,
@@ -404,49 +427,49 @@ fn first_steps() -> [Step; 7] {
     use reqwest::Method;
     [
         (
-            201,
+            (201, CliExit::Ok),
             Method::POST,
             "/ui/api/backends",
             Some(json!({"name": "fresh", "url": "http://127.0.0.1:9/mcp"})),
             &["add", "fresh", "--url", "http://127.0.0.1:9/mcp"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::PATCH,
             "/ui/api/backends/fresh",
             Some(json!({"description": "changed"})),
             &["backends", "update", "fresh", "--description", "changed"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::POST,
             "/ui/api/backends/a/revive",
             None,
             &["backends", "revive", "a"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::POST,
             "/ui/api/reload",
             None,
             &["config", "reload"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::GET,
             "/ui/api/config",
             None,
             &["config", "show"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::GET,
             "/ui/api/registry",
             None,
             &["list", "--available"],
         ),
         (
-            200,
+            (200, CliExit::Ok),
             Method::GET,
             "/ui/api/registry/search?q=search",
             None,
@@ -471,12 +494,18 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
                 answer["backend"], "a",
                 "premise: the revive reached backend a: {answer}"
             );
+            // Written out, not derived: this revive rebuilds (exit 0, by its
+            // table entry); the stopped one below does not (exit 6).
+            assert_eq!(
+                answer["transport_rebuilt"], true,
+                "the first revive rebuilds: {answer}"
+            );
             not_rebuilt(pair).await;
         }
     }
     let (ui_listing, cli_listing) = same(
         pair,
-        200,
+        (200, CliExit::Ok),
         (Method::GET, "/ui/api/discovery", None),
         &["discovery", "list", "--source", "gateway"],
     )
@@ -512,9 +541,12 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     let ran = cli(&cli_gw, BEARER, &argv).await;
     eprintln!("parity step {argv:?}: UI {}, CLI {}", answer.0, ran.raw.0);
     assert_eq!(answer.0, 201, "{argv:?}: the adopt's intended status");
-    agree(pair, &argv, &answer, &ran);
+    agree(pair, &argv, (&answer, CliExit::Ok), &ran);
     // A removal that exists to succeed, then one of a backend never added.
-    for (want, name) in [(204, "fresh"), (404, "nope")] {
+    for (want, name) in [
+        ((204, CliExit::Ok), "fresh"),
+        ((404, CliExit::NotFound), "nope"),
+    ] {
         let path = format!("/ui/api/backends/{name}");
         same(
             pair,
@@ -528,7 +560,7 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     // nothing written or audited differently.
     same_as(
         pair,
-        (VIEWER, 403),
+        (VIEWER, (403, CliExit::AuthRefused)),
         (Method::POST, "/ui/api/reload", None),
         &["config", "reload"],
     )

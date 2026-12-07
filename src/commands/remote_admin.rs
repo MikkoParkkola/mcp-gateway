@@ -129,8 +129,9 @@ fn add_route(cmd: &Command) -> Route<'_> {
         if !trailing_command.iter().all(|arg| plain_word(arg)) {
             return Route::Refused(
                 "add",
-                "a command argument needs quoting, which the gateway's shell may read \
-                 differently; pass the command with --command, quoted for the gateway's shell"
+                "a command argument needs quoting, which the gateway may split differently; \
+                 pass the command with --command, quoted the way the gateway's argument \
+                 parser splits it"
                     .to_owned(),
             );
         }

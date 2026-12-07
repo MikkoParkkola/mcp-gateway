@@ -74,9 +74,9 @@ revive` exits 6, with the gateway's answer on stdout, when the backend's transpo
 `add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
 names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
 `--env-file`, `--keep-as-text` or `--force`, and `remove` takes no `--force`. With a gateway, a command after
-`--` is sent only when every argument is a plain word (letters, digits and `. _ / : = @ + -`), because the gateway
-splits it back with its own host's rules; for anything that needs quoting, pass the whole command with
-`--command`, quoted for the gateway's shell. `list` (without `--available`) and
+`--` is sent only when every argument is a plain word (ASCII letters and digits and `. _ / : = @ + -`), because the
+gateway splits the command string into arguments with its own host's rules; for anything else, pass the whole
+command with `--command`, quoted the way the destination gateway's argument parser splits it. `list` (without `--available`) and
 `get` read the local file only and refuse a gateway destination. Sent to a gateway, `add` prints the gateway's JSON
 answer; `remove` prints the gateway's JSON answer as sent: nothing for a 204 without a body, and the
 gateway's JSON `note` when it answers 200
