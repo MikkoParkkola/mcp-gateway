@@ -75,6 +75,9 @@ pub(crate) enum CredentialError {
         path: std::path::PathBuf,
         why: &'static str,
     },
+    /// A profile name over the longest one a login can store: the limit and
+    /// the name's length, both in bytes.
+    NameTooLong { limit: usize, got: usize },
     /// The OS failed: the operation and its reason.
     Failed(String),
 }
@@ -275,6 +278,10 @@ mod select_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod login_tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+mod login_proof_tests;
 
 // Test-only: a login or a recovery calls this at each step it reaches; when
 // the hook answers true the call returns there, as if the process had died.

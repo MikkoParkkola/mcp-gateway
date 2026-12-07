@@ -59,6 +59,12 @@ impl TestVault {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Creates answer Ok again.
+    pub(super) fn allow_creates(&self) {
+        self.creates_time_out
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// From now on every delete fails and removes nothing.
     pub(super) fn fail_deletes(&self) {
         self.fail_deletes

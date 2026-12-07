@@ -1,20 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A login that a crash at any step leaves whole or as it was: the next login
-//! finds the complete new profile with exactly the key it names, or the state
-//! before the login. One exception: a key write that timed out may still land,
-//! so its intent and entry are kept and that profile refuses logins until a
-//! later sweep resolves them.
+//! finds the complete new profile with exactly the key it names, or the
+//! profile from before the login. Nothing is ever deleted that this protocol
+//! cannot prove it created for this profile; anything it cannot prove stays
+//! and is reported. A leftover is acceptable, a wrong delete is not.
 //!
-//! Every login holds the profile's lock from before its intent is written
-//! until after it is cleared, so an intent found under the lock belongs to a
-//! login that died, and is finished or undone before anything else is
-//! written. The order: intent, secret, profile (activation), previous key
-//! deleted, intent cleared.
+//! Every login picks a fresh entry name with 128 random bits, never reused, so
+//! a late call from an earlier login can only touch that login's own entry.
+//! Every login and recovery of a profile holds that profile's lock from before
+//! its intent is written until after it is cleared. The order: intent, key,
+//! `created` mark, profile (activation), scratch removed, intent cleared. The
+//! previous key stays: retiring it is not this protocol's job.
+//!
+//! Stated residuals, none of them a wrong delete: a keychain create that timed
+//! out, or that returned before its `created` mark was written, may leave an
+//! entry no profile names, reported for cleanup; an ownership check that cannot
+//! decide keeps the intent (and the scratch) until a later run decides it.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{
@@ -30,29 +34,26 @@ use crate::secret_store::{StoreError, StoreKind};
 pub(crate) enum Step {
     Locked,
     Intended,
-    SecretTimedOut,
+    ScratchWritten,
     SecretWritten,
+    Marked,
     Activated,
-    PreviousDeleted,
+    ScratchRemoved,
     Cleared,
     RecoveryDeletedEntry,
-    RecoveryDeletedPrevious,
 }
 
-/// How often a login waiting for the profile's lock, or retrying its intent,
-/// tries again.
+/// How often a login waiting for a lock tries again.
 const POLL: Duration = Duration::from_millis(25);
 
-/// The most entry numbers a login steps past when a name is taken.
-const MAX_STEPS: u64 = 64;
+/// The longest profile name: a keychain entry `<id>.<name>.<r>` (two 32-hex
+/// parts and two dots) must stay within the store's 200-byte name rule.
+pub(crate) const MAX_PROFILE_NAME: usize = 200 - 32 - 1 - 32 - 1;
 
-/// Entries whose key write timed out in this process, by root: the abandoned
-/// call lives as long as the process, so recovery here never deletes them,
-/// even when the intent could not be marked `timed_out`.
-static TIMED_OUT: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
-
-/// A login in flight, as its intent file holds it: the new profile, and the
-/// entry the profile named before it (`None` for a first login).
+/// A login in flight, as its intent file holds it: the new profile, the
+/// entry the profile named before it (kept, never deleted), and whether the
+/// key's create returned Ok (`created`), the only proof a keychain rollback
+/// deletes on.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Intent {
@@ -60,57 +61,38 @@ struct Intent {
     entry: String,
     backend: String,
     previous: Option<String>,
-    /// The secret write ended in `TimedOut`: the abandoned call may still
-    /// create the entry, so nothing here deletes it; a later sweep resolves it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    timed_out: bool,
+    created: bool,
 }
 
-/// The entry a profile's `n`th key is saved under: `<name>.<n>`. Profile
-/// names may hold `.`, but `n` is a `u64` written in digits only, so cutting
-/// an entry at its last `.` gives back exactly one profile name: no two
-/// profiles can ever name the same entry, and a login only ever deletes or
-/// replaces entries its own profile made.
-fn entry_for(name: &str, n: u64) -> String {
-    format!("{name}.{n}")
+/// The store id record: which root first used the keychain, so a copied root
+/// (another path) never acts on the original's entries.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoreId {
+    id: String,
+    root: String,
 }
 
-/// The `n` of `entry` when it is one of `name`'s entries.
-fn number_of(name: &str, entry: &str) -> Option<u64> {
-    let digits = entry.strip_prefix(name)?.strip_prefix('.')?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+/// 128 random bits from the OS source, as 32 lowercase hex characters.
+fn random_hex() -> Result<String, CredentialError> {
+    use ring::rand::SecureRandom as _;
+    let mut bytes = [0_u8; 16];
+    #[allow(clippy::disallowed_methods, reason = "id: a login's entry name")]
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| CredentialError::Failed("no OS randomness".to_owned()))?;
+    Ok(hex::encode(bytes))
 }
 
-/// The first free entry after `previous`: a name some other item already
-/// holds is stepped past, never touched, at most [`MAX_STEPS`] times.
-fn free_entry(
-    backend: Backend<'_>,
-    name: &str,
-    previous: Option<&str>,
-) -> Result<String, CredentialError> {
-    let start = previous
-        .and_then(|entry| number_of(name, entry))
-        .unwrap_or(0);
-    for n in start.saturating_add(1)..=start.saturating_add(MAX_STEPS) {
-        let entry = entry_for(name, n);
-        files::check_name(&entry)?;
-        match read_secret(backend, &entry) {
-            Err(CredentialError::Missing) => return Ok(entry),
-            Ok(_) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(CredentialError::Refused("no free entry within 64 steps"))
+fn is_hex32(part: &str) -> bool {
+    part.len() == 32 && part.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Saves `secret` as the next key of profile `name` at `origin` and makes that
-/// profile the live one, all or nothing across a crash; returns the profile.
-/// Waits for the profile's lock until `deadline`, then fails `Busy` with
-/// nothing written. A leftover intent is recovered first; one recovery must
-/// keep stops the login before it writes.
+/// Saves `secret` under a fresh entry of profile `name` at `origin` and makes
+/// that profile the live one, all or nothing across a crash; returns the
+/// profile. Waits for the profile's lock until `deadline`, then fails `Busy`
+/// with nothing written. A leftover intent is recovered first; one recovery
+/// cannot decide stops the login before it writes.
 pub(crate) fn login(
     root: &Path,
     backend: Backend<'_>,
@@ -120,14 +102,14 @@ pub(crate) fn login(
     deadline: Instant,
 ) -> Result<Profile, CredentialError> {
     same_root(root, backend)?;
+    if name.len() > MAX_PROFILE_NAME {
+        return Err(CredentialError::NameTooLong {
+            limit: MAX_PROFILE_NAME,
+            got: name.len(),
+        });
+    }
     let (lock_path, _pin) = files::lock_path(root, name)?;
-    let lock = ExclusiveFileLock::acquire_until(&lock_path, POLL, deadline).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::TimedOut {
-            CredentialError::Store(StoreError::Busy)
-        } else {
-            CredentialError::Failed(format!("take the login lock: {e}"))
-        }
-    })?;
+    let lock = take(&lock_path, deadline)?;
     reached(Step::Locked)?;
     recover(root, backend, name, &lock)?;
     let previous = match read_profile(root, name)? {
@@ -138,88 +120,78 @@ pub(crate) fn login(
         }
         live => live.map(|live| live.entry),
     };
-    if let (Some(previous), Backend::Files { .. }) = (&previous, backend) {
-        // The files store deletes only names it accepts; one it would refuse
-        // must not reach an intent nothing could then clear.
-        files::check_name(previous)?;
-    }
-    let profile = Profile {
-        origin: origin.to_owned(),
-        entry: free_entry(backend, name, previous.as_deref())?,
-        backend: kind(backend),
+    let entry = match backend {
+        Backend::Keychain { .. } => format!("{}.{name}.{}", store_id(root, deadline)?, random_hex()?),
+        Backend::Files { .. } => format!("{name}.{}", random_hex()?),
     };
+    files::check_name(&entry)?;
     let mut intent = Intent {
-        origin: profile.origin.clone(),
-        entry: profile.entry.clone(),
-        backend: profile.backend.as_str().to_owned(),
-        previous: previous.clone(),
-        timed_out: true,
+        origin: origin.to_owned(),
+        entry,
+        backend: kind(backend).as_str().to_owned(),
+        previous,
+        created: true,
     };
-    // Bound the larger, marked form, so the rewrite below always fits too.
+    // Bound the marked form, so the rewrite below always fits too.
     encode(&intent)?;
-    intent.timed_out = false;
+    intent.created = false;
     write_intent(root, name, &intent)?;
     reached(Step::Intended)?;
-    // Direct to the store, so a timed-out create is not in the vault index;
-    // the kept intent records it until a later sweep reconciles it.
-    match write_secret(backend, &profile.entry, secret) {
-        Ok(()) => {}
-        Err(CredentialError::Store(StoreError::TimedOut)) => {
-            TIMED_OUT
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert((root.to_path_buf(), profile.entry.clone()));
-            reached(Step::SecretTimedOut)?;
-            intent.timed_out = true;
-            mark_until(root, name, &intent, deadline)?;
-            return Err(CredentialError::Store(StoreError::TimedOut));
-        }
-        Err(CredentialError::Store(StoreError::Exists)) => {
-            // Nothing written: the name appeared after the check above.
-            files::clear_intent(root, name)?;
-            return Err(CredentialError::Store(StoreError::Exists));
-        }
-        Err(error) => return Err(error),
+    if let Err(error) = create(backend, &intent.entry, secret) {
+        // Undone under the same rules as a crash; an undo that cannot decide
+        // keeps the intent and reports that instead.
+        undo(root, backend, name, &intent)?;
+        return Err(error);
     }
     reached(Step::SecretWritten)?;
+    intent.created = true;
+    write_intent(root, name, &intent)?;
+    reached(Step::Marked)?;
+    let profile = Profile {
+        origin: intent.origin.clone(),
+        entry: intent.entry.clone(),
+        backend: kind(backend),
+    };
     write_profile(root, name, &profile)?;
     reached(Step::Activated)?;
-    if let Some(previous) = &previous {
-        read_secret(backend, &profile.entry)?;
-        delete_secret(backend, previous)?;
-    }
-    reached(Step::PreviousDeleted)?;
-    files::clear_intent(root, name)?;
+    finish(root, backend, name, &intent)?;
     reached(Step::Cleared)?;
     Ok(profile)
 }
 
-/// Writes the `timed_out` intent, retrying until `deadline` (at least once):
-/// left unmarked, a later process would treat the entry as never written and
-/// delete it while the abandoned call might still create it.
-fn mark_until(
-    root: &Path,
-    name: &str,
-    intent: &Intent,
-    deadline: Instant,
-) -> Result<(), CredentialError> {
-    loop {
-        match write_intent(root, name, intent) {
-            Err(error) if Instant::now() >= deadline => return Err(error),
-            Err(_) => std::thread::sleep(POLL),
-            Ok(()) => return Ok(()),
+/// The lock at `path`, waited for until `deadline`, then `Busy`.
+fn take(path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, CredentialError> {
+    ExclusiveFileLock::acquire_until(path, POLL, deadline).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            CredentialError::Store(StoreError::Busy)
+        } else {
+            CredentialError::Failed(format!("take the login lock: {e}"))
         }
+    })
+}
+
+/// Creates `entry` holding `secret`, never replacing: the keychain's create,
+/// or on files an owner-only scratch hard-linked to the entry.
+fn create(backend: Backend<'_>, entry: &str, secret: &[u8]) -> Result<(), CredentialError> {
+    let Backend::Files { root } = backend else {
+        return write_secret(backend, entry, secret);
+    };
+    if secret.is_empty() {
+        return Err(CredentialError::Store(StoreError::Empty));
     }
+    super::fits(secret, MAX_BYTES, StoreKind::Files)?;
+    files::write_scratch(root, entry, secret)?;
+    reached(Step::ScratchWritten)?;
+    files::link_scratch(root, entry)
 }
 
 /// Finishes or undoes a login that died under the lock; `_held` is the
 /// profile's lock, which the caller holds. No intent: nothing to do. The
-/// profile names the intent's entry (activated): the activation is synced,
-/// the new key read back, then the previous key deleted. Otherwise the new
-/// entry is deleted and the old profile and key stay. The intent is cleared
-/// only after its delete succeeded, so running this again after any failure
-/// is safe. Refused, keeping the intent, when it names another store or
-/// another root, or its key write timed out.
+/// profile names the intent's entry (activated): the activation is synced and
+/// the intent cleaned up. Otherwise the new entry is undone, and the old
+/// profile and its key stay. Refused, keeping the intent, when it names
+/// another store or another root; an ownership check that cannot decide keeps
+/// it too, so running this again after any failure is safe.
 pub(crate) fn recover(
     root: &Path,
     backend: Backend<'_>,
@@ -237,28 +209,110 @@ pub(crate) fn recover(
             "the login intent names another store",
         ));
     }
-    let timed_out_here = TIMED_OUT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&(root.to_path_buf(), intent.entry.clone()));
-    if intent.timed_out || timed_out_here {
-        return Err(CredentialError::Refused(
-            "an earlier login's key write timed out and may still land; it is kept",
-        ));
-    }
-    let activated = read_profile(root, name)?.is_some_and(|live| live.entry == intent.entry);
-    if activated {
+    if read_profile(root, name)?.is_some_and(|live| live.entry == intent.entry) {
         files::sync_profiles(root, name)?;
-        if let Some(previous) = &intent.previous {
-            read_secret(backend, &intent.entry)?;
-            delete_secret(backend, previous)?;
-        }
-        reached(Step::RecoveryDeletedPrevious)?;
+        finish(root, backend, name, &intent)
     } else {
-        delete_secret(backend, &intent.entry)?;
+        undo(root, backend, name, &intent)
+    }
+}
+
+/// Rolls back the intent's entry, deleting it only with proof this login
+/// created it: on the keychain the `created` mark and the entry in this
+/// root's namespace for `name`; on files the entry being the very file of its
+/// scratch. An entry without proof stays and is reported. Then [`finish`].
+fn undo(
+    root: &Path,
+    backend: Backend<'_>,
+    name: &str,
+    intent: &Intent,
+) -> Result<(), CredentialError> {
+    let entry = intent.entry.as_str();
+    let proven = match backend {
+        Backend::Keychain { .. } => intent.created && ours_on_keychain(root, name, entry)?,
+        Backend::Files { root: keys } => files::take_back(keys, entry)? == files::TakeBack::Removed,
+    };
+    if proven {
+        if let Backend::Keychain { .. } = backend {
+            delete_secret(backend, entry)?;
+        }
         reached(Step::RecoveryDeletedEntry)?;
+    } else if read_secret(backend, entry).is_ok() {
+        tracing::warn!(entry, "a login's entry no profile names is kept, listed for cleanup");
+    }
+    finish(root, backend, name, intent)
+}
+
+/// The cleanup order: the scratch first, the intent last, so a crash between
+/// them leaves an intent whose cleanup simply runs again.
+fn finish(
+    root: &Path,
+    backend: Backend<'_>,
+    name: &str,
+    intent: &Intent,
+) -> Result<(), CredentialError> {
+    if let Backend::Files { root: keys } = backend {
+        files::remove_scratch(keys, &intent.entry)?;
+        reached(Step::ScratchRemoved)?;
     }
     files::clear_intent(root, name)
+}
+
+/// `entry` is `<id>.<name>.<r>` for this root's store id and exactly 32
+/// lowercase hex characters of `<r>`, so profile `a` never claims an entry of
+/// profile `a.b`.
+fn ours_on_keychain(root: &Path, name: &str, entry: &str) -> Result<bool, CredentialError> {
+    let Some(id) = read_store_id(root)? else {
+        return Ok(false);
+    };
+    Ok(entry
+        .strip_prefix(&format!("{id}.{name}."))
+        .is_some_and(is_hex32))
+}
+
+/// This root's store id, made on first use: under the root lock a fresh id is
+/// published without ever replacing one, so two first uses agree on one id.
+fn store_id(root: &Path, deadline: Instant) -> Result<String, CredentialError> {
+    if let Some(id) = read_store_id(root)? {
+        return Ok(id);
+    }
+    let (path, _pin) = files::root_lock_path(root)?;
+    let _held = take(&path, deadline)?;
+    if let Some(id) = read_store_id(root)? {
+        return Ok(id);
+    }
+    let record = StoreId {
+        id: random_hex()?,
+        root: canonical(root)?,
+    };
+    let bytes = serde_json::to_vec(&record)
+        .map_err(|e| CredentialError::Failed(format!("encode the store id: {e}")))?;
+    files::publish_store_id(root, &bytes)?;
+    read_store_id(root)?.ok_or(CredentialError::Missing)
+}
+
+/// The store id, refused when the record names another root (a copy).
+fn read_store_id(root: &Path) -> Result<Option<String>, CredentialError> {
+    let Some(bytes) = files::read_store_id(root)? else {
+        return Ok(None);
+    };
+    let record: StoreId = serde_json::from_slice(&bytes)
+        .map_err(|_| CredentialError::Refused("not a store id"))?;
+    if !is_hex32(&record.id) {
+        return Err(CredentialError::Refused("not a store id"));
+    }
+    if record.root != canonical(root)? {
+        return Err(CredentialError::Refused(
+            "a copied store root refuses keychain logins",
+        ));
+    }
+    Ok(Some(record.id))
+}
+
+fn canonical(root: &Path) -> Result<String, CredentialError> {
+    let path = std::fs::canonicalize(root)
+        .map_err(|e| CredentialError::Failed(format!("resolve the store root: {e}")))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// A files store must sit at the root that holds the lock, intent and profile.
