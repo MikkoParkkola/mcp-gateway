@@ -52,20 +52,51 @@ pub(crate) const PROXY: [&str; 6] = [
 ];
 
 /// Which build this is: a build with debug assertions (or a test build) is
-/// a development build and never sends.
+/// a development build and never sends, and so is a release build that is
+/// not an official one ([`Origin`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Build {
     Dev,
     Release,
 }
 
+/// Where a build came from: `Official` only when the build script set
+/// `cfg(mcp_gateway_official)` (`scripts/dev/official-build.rs` has the rule).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Official,
+    Unmarked,
+}
+
+impl Origin {
+    /// This binary's origin.
+    pub(crate) const fn current() -> Self {
+        if cfg!(mcp_gateway_official) {
+            Self::Official
+        } else {
+            Self::Unmarked
+        }
+    }
+}
+
 impl Build {
     /// This binary's build.
     pub(crate) const fn current() -> Self {
-        if cfg!(debug_assertions) || cfg!(test) {
+        let profile = if cfg!(debug_assertions) || cfg!(test) {
             Self::Dev
         } else {
             Self::Release
+        };
+        Self::gate(profile, Origin::current())
+    }
+
+    /// A release profile counts as a release only from an official build;
+    /// everything else is a development build.
+    pub(crate) const fn gate(profile: Self, origin: Origin) -> Self {
+        if matches!((profile, origin), (Self::Release, Origin::Official)) {
+            Self::Release
+        } else {
+            Self::Dev
         }
     }
 }
@@ -908,3 +939,8 @@ mod fail_tests;
 #[cfg(test)]
 #[path = "heartbeat_scan_tests.rs"]
 mod scan_tests;
+
+// Several rows call `prepare`, which keeps no state off unix on this line.
+#[cfg(all(test, unix))]
+#[path = "heartbeat_date_tests.rs"]
+mod date_tests;
