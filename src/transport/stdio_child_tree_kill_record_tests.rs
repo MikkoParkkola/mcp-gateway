@@ -76,8 +76,15 @@ async fn r_reaper_hurried_a_kill_cut_under_a_minimum_phase_marks_the_ending_hurr
         .lock()
         .expect("lock")
         .clone();
-    assert_eq!(end.term_sent_at, Some(landed), "premise: the SIGTERM is on record");
-    assert!(end.hurried, "a kill cut under a minimum phase did not mark the ending hurried");
+    assert_eq!(
+        end.term_sent_at,
+        Some(landed),
+        "premise: the SIGTERM is on record"
+    );
+    assert!(
+        end.hurried,
+        "a kill cut under a minimum phase did not mark the ending hurried"
+    );
 }
 
 // Premise of the failed-kill row: its bound ends before the stretched grace, so
