@@ -288,44 +288,57 @@ fn m7_identity_loss_and_failure_are_told_apart() {
     assert!(table.attempted(11).is_empty() && table.attempted(12).is_empty());
 }
 
-/// What this host's table reads for an exited child not yet waited for, and how a by-pid Kill to it answers.
-/// macOS libproc answers ESRCH for an unreaped zombie, so there it reads Gone and the Kill is refused as Mismatch;
-/// either way nothing is sent to it. A macOS that starts reporting Zombie fails Z2 by name.
+/// What this host's table reads for an exited child not yet waited for, and what a by-pid Kill to it returns.
+/// macOS libproc answers ESRCH for an unreaped zombie, so there it reads Gone and the Kill returns Mismatch. A macOS
+/// that starts reporting Zombie fails Z2 by name.
 #[cfg(target_os = "linux")]
 const UNREAPED: (ProcState, Result<Handle, SignalError>) = (ProcState::Zombie, Ok(Handle::ByPid));
 #[cfg(target_os = "macos")]
 const UNREAPED: (ProcState, Result<Handle, SignalError>) =
     (ProcState::Gone, Err(SignalError::Mismatch));
 
-/// Z2, on this host's real table: a child that has exited and not been waited for reads as this host's table
-/// reads it (`UNREAPED`), and a by-pid Kill to it sends nothing: Ok on Linux (done), Mismatch on macOS. Never a
-/// signal to a zombie, and never a refusal that would swell the sweep's unconfirmed count.
+/// Z2, on this host's real table: a platform state and return-value check. A child that has exited and not been
+/// waited for reads as this host's table reads it (`UNREAPED`), and a by-pid Kill to it returns what `UNREAPED`
+/// says (Ok on Linux, Mismatch on macOS), never a refusal that would swell the sweep's unconfirmed count. It cannot
+/// show that no signal went out: a signal to a process that already exited changes nothing observable. That a
+/// zombie is sent no Kill is pinned on the in-memory table, which logs every send:
+/// `a_zombie_member_is_sent_no_by_pid_kill` and `z1_a_zombie_member_gets_no_kill_at_either_read`.
+/// The child is `cat` on a piped stdin, so it outlives the identity read and exits only when the pipe closes.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn z2_the_real_table_answers_ok_for_a_zombie() {
+fn z2_the_real_table_reads_and_answers_an_unreaped_zombie() {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-    let mut child = std::process::Command::new("sleep")
-        .arg("0.2")
+    let mut child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
         .spawn()
-        .expect("spawn a short sleep");
+        .expect("spawn cat");
     let who = PlatformTable::identity_of(child.id()).expect("premise: its start time reads");
+    // EOF: it exits now, after its identity is on record.
+    drop(child.stdin.take());
     let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid fits")).expect("non-zero pid");
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let by = std::time::Instant::now() + Duration::from_secs(10);
     // Exited and still unreaped, by the kernel's own view: the test is its parent.
-    while !waitid(WaitId::Pid(pid), options).is_ok_and(|exited| exited.is_some()) {
+    loop {
+        match waitid(WaitId::Pid(pid), options) {
+            Ok(Some(_)) => break,
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Err(errno) => panic!("waitid on our own child: {errno}"),
+        }
         assert!(std::time::Instant::now() < by, "premise: it never exited");
         std::thread::sleep(ms(10));
     }
     let mut table = PlatformTable::new();
+    let state = table.state(who);
+    let answer = table.signal(who, Sig::Kill, false);
+    // Reaped before any assert, so a red row leaves no zombie behind.
+    child.wait().expect("reap");
     let (reads, answers) = UNREAPED;
     assert_eq!(
-        table.state(who),
-        reads,
+        state, reads,
         "this host's table reads an unreaped zombie differently: update UNREAPED"
     );
-    let answer = table.signal(who, Sig::Kill, false);
-    child.wait().expect("reap");
     assert_eq!(answer, answers, "a by-pid Kill to a zombie");
 }
 
