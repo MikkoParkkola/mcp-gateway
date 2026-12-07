@@ -85,11 +85,19 @@ pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// One snapshot entry: kinds never compare equal to each other, so a link and a file holding its target's text differ.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Entry {
+    Dir,
+    File(Vec<u8>),
+    Link(PathBuf),
+}
+
 /// Every file, folder and symlink under `root`: a file with its bytes, a link with its target (never followed, so a
 /// dangling link or one to a parent is recorded as itself), leaving out only config lock sidecars
 /// (`.<name>.yaml.lock`), which a dry run may create. A folder counts, so a store that made its own folder or lock on
 /// open shows.
-pub fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+pub fn snapshot(root: &Path) -> BTreeMap<PathBuf, Entry> {
     let mut found = BTreeMap::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -99,14 +107,15 @@ pub fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
             let kind = entry.file_type().expect("file type");
             if kind.is_symlink() {
                 let target = std::fs::read_link(&path).expect("link target");
-                let mut text = b"link:".to_vec();
-                text.extend_from_slice(target.to_string_lossy().as_bytes());
-                found.insert(path.clone(), Some(text));
+                found.insert(path.clone(), Entry::Link(target));
             } else if kind.is_dir() {
-                found.insert(path.clone(), None);
+                found.insert(path.clone(), Entry::Dir);
                 dirs.push(path);
             } else if !(name.starts_with('.') && name.ends_with(".yaml.lock")) {
-                found.insert(path.clone(), Some(std::fs::read(&path).expect("bytes")));
+                found.insert(
+                    path.clone(),
+                    Entry::File(std::fs::read(&path).expect("bytes")),
+                );
             }
         }
     }

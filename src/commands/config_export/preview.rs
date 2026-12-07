@@ -38,21 +38,27 @@ impl Preview<'_> {
     }
 }
 
-/// `path` with its longest existing ancestor resolved through symlinks and the rest appended: a path that does not
-/// exist yet still compares by the place it will be.
+/// `path` with its longest existing ancestor resolved through symlinks and the rest appended, its `..` and `.` taken
+/// as written (a part that does not exist yet is no link): a path that does not exist yet still compares by the place
+/// it will be.
 fn resolved_prefix(path: &Path) -> PathBuf {
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if let Ok(mut real) = std::fs::canonicalize(existing) {
             for part in rest.iter().rev() {
-                real.push(part);
+                if part == std::ffi::OsStr::new("..") {
+                    real.pop();
+                } else if part != std::ffi::OsStr::new(".") {
+                    real.push(part);
+                }
             }
             return real;
         }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_owned());
+        // The last component itself: `file_name` gives none for `..`.
+        match (existing.parent(), existing.components().next_back()) {
+            (Some(parent), Some(last)) => {
+                rest.push(last.as_os_str().to_owned());
                 existing = parent;
             }
             _ => return path.to_path_buf(),

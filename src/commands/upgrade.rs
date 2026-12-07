@@ -493,14 +493,17 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let current_str = env!("CARGO_PKG_VERSION");
     let current = SemVer::parse(current_str).expect("CARGO_PKG_VERSION is always valid semver");
 
-    // A link to nothing is refused in both modes, before either touches it: the real run cannot create a folder
-    // through it, and a dry run must not read it as a fresh install.
-    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) && !dir.exists() {
+    // A link to nothing, at the data folder or any folder above it, is refused in both modes before either touches
+    // it: the real run cannot create a folder through it, and a dry run must not read it as a fresh install.
+    if let Some(link) = dir.ancestors().find(|p| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) && !p.exists()
+    }) {
         return super::fail(
             super::CliExit::LocalFailure,
             &format!(
-                "data directory {} is a symlink to a path that does not exist.",
-                dir.display()
+                "data directory {}: {} is a symlink to a path that does not exist.",
+                dir.display(),
+                link.display()
             ),
             "Point the link at a folder, or pass another --data-dir.",
         );

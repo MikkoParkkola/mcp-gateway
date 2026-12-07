@@ -119,6 +119,55 @@ fn upgrade_dry_run_refuses_a_dangling_data_dir() {
     assert_refused_alike(home, &["upgrade", "--data-dir", &data]);
 }
 
+/// The same with the data folder below the dangling link: the real run cannot create it, so the dry run refuses too.
+#[cfg(unix)]
+#[test]
+fn upgrade_dry_run_refuses_a_data_dir_below_a_dangling_link() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let link = home.join("zq-dangling-data");
+    std::os::unix::fs::symlink(home.join("zq-nowhere"), &link).expect("link");
+    let data = link.join("sub");
+    let data = data.to_str().expect("utf-8").to_owned();
+    assert_refused_alike(home, &["upgrade", "--data-dir", &data]);
+}
+
+/// A first-run wizard whose output path climbs through a missing folder (`zq-scratch/../.cursor`): the preview counts
+/// Cursor as the real run, which creates `.cursor`, does.
+#[test]
+fn wizard_first_run_dry_run_counts_a_folder_named_through_dot_dot() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let target = home
+        .join("zq-scratch")
+        .join("..")
+        .join(".cursor")
+        .join("gateway.yaml");
+    let target = target.to_str().expect("utf-8").to_owned();
+    let args = [
+        "setup",
+        "wizard",
+        "--yes",
+        "--configure-client",
+        "--dry-run",
+        "--output",
+        &target,
+    ];
+    let preview = run(home, &args, None);
+    let stdout = text(&preview.stdout);
+    assert!(
+        preview.status.success(),
+        "{stdout}\n{}",
+        text(&preview.stderr)
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.trim_start().starts_with("Cursor") && l.contains("Created")),
+        "{stdout}"
+    );
+}
+
 /// A first-run wizard beside a pending replace journal: `init` refuses it under the lock, so the dry run gives the
 /// same refusal and exit code, and creates nothing.
 #[test]
