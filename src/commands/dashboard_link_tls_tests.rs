@@ -356,8 +356,8 @@ fn the_certificate_and_key_flags_go_together() {
 fn a_lone_certificate_does_not_stop_a_local_command() {
     use clap::Parser as _;
     for args in [
-        ["mcp-gateway", "list", "--client-cert", "c.crt"],
-        ["mcp-gateway", "get", "--client-key", "c.key"],
+        ["mcp-gateway", "list", "--client-cert", "c.crt"].as_slice(),
+        ["mcp-gateway", "get", "x", "--client-key", "c.key"].as_slice(),
     ] {
         assert!(
             mcp_gateway::cli::Cli::try_parse_from(args).is_ok(),

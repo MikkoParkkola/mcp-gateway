@@ -868,6 +868,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway add --keep-as-text` | INTERNAL | rare escape hatch for secret detection | `#[arg(hide = true)]`: still accepted, gone from `--help`; UPGRADING names it | src/cli/command.rs:301 |
 | `mcp-gateway add --url` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:301 |
 | `mcp-gateway add <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:301 |
+| `mcp-gateway add --gateway` | KEEP | a running gateway to add the backend to, in place of the local config (env MCP_GATEWAY_URL; no `--url` alias, which is the backend's own URL) | - | src/cli/remote_admin.rs |
+| `mcp-gateway add --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway add --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway add --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway add --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs |
 | `mcp-gateway add <TRAILING_COMMAND>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:301 |
 | `mcp-gateway api` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:196 |
 | `mcp-gateway api --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:196 |
@@ -915,6 +920,18 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway audit verify --export` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:315 |
 | `mcp-gateway audit verify --jwk` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:315 |
 | `mcp-gateway audit verify --path` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:315 |
+| `mcp-gateway backends` | KEEP | administers a running gateway's backends: the web UI's backend requests | - | src/cli/command.rs |
+| `mcp-gateway backends revive` | KEEP | resets a backend's breaker and rebuilds its transport on a running gateway (POST /ui/api/backends/{name}/revive) | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends revive <NAME>` | KEEP | the backend to revive | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update` | KEEP | changes a backend on a running gateway; only the fields given are sent (PATCH /ui/api/backends/{name}) | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update <NAME>` | KEEP | the backend to change | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --command` | KEEP | the PATCH's `command` field | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --url` | KEEP | the PATCH's `url` field | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --description` | KEEP | the PATCH's `description` field | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --enabled` | KEEP | the PATCH's `enabled` field; on and off need a value | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --stop-when-idle-for-secs` | KEEP | the PATCH's idle option, named as the request field | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --allowed-tools` | KEEP | the list form of `allowed_tools`, so absent, null and a list all stay reachable | - | src/cli/remote_admin.rs |
+| `mcp-gateway backends update --unset` | KEEP | sends a field as null (only `allowed-tools` has a null meaning) | - | src/cli/remote_admin.rs |
 | `mcp-gateway cap` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:60 |
 | `mcp-gateway cap --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:60 |
 | `mcp-gateway cap -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:60 |
@@ -988,6 +1005,9 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:28 |
 | `mcp-gateway cap validate -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:28 |
 | `mcp-gateway cap validate <FILE>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:28 |
+| `mcp-gateway config` | KEEP | shows or reloads a running gateway's config | - | src/cli/command.rs |
+| `mcp-gateway config reload` | KEEP | reloads a running gateway's config from its file (POST /ui/api/reload) | - | src/cli/remote_admin.rs |
+| `mcp-gateway config show` | KEEP | prints a running gateway's sanitized config snapshot, not gateway.yaml text (GET /ui/api/config) | - | src/cli/remote_admin.rs |
 | `mcp-gateway dashboard-link` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:189 |
 | `mcp-gateway dashboard-link --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:189 |
 | `mcp-gateway dashboard-link -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:189 |
@@ -997,6 +1017,13 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway dashboard-link --gateway` | KEEP | where the request goes: a running gateway's base URL (env MCP_GATEWAY_URL; order: flag, variable, the address in --config) | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway dashboard-link --url` | KEEP | hidden alias of `--gateway` (the old spelling, kept so scripts keep working; not in help) | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway dashboard-link -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:25 |
+| `mcp-gateway discovery` | KEEP | lists and adopts servers a running gateway found on its host | - | src/cli/command.rs |
+| `mcp-gateway discovery adopt` | KEEP | makes one find a disabled backend at the listing's revision (POST /ui/api/discovery/adopt) | - | src/cli/remote_admin.rs |
+| `mcp-gateway discovery adopt <FIND_ID>` | KEEP | the find, as the listing printed it | - | src/cli/remote_admin.rs |
+| `mcp-gateway discovery adopt --revision` | KEEP | the listing's revision, sent unchanged | - | src/cli/remote_admin.rs |
+| `mcp-gateway discovery adopt --source` | KEEP | where the finds come from; only `gateway` today | - | src/cli/remote_admin.rs |
+| `mcp-gateway discovery list` | KEEP | lists a running gateway's finds (GET /ui/api/discovery) | - | src/cli/remote_admin.rs |
+| `mcp-gateway discovery list --source` | KEEP | where the finds come from; only `gateway` today | - | src/cli/remote_admin.rs |
 | `mcp-gateway doctor` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:422 |
 | `mcp-gateway doctor --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:422 |
 | `mcp-gateway doctor -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:422 |
@@ -1034,6 +1061,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway get --config` | REMOVE | a second `--config` with its own `gateway.yaml` default beside the global one (and its `MCP_GATEWAY_CONFIG` form) | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:385 |
 | `mcp-gateway get -c` | REMOVE | short alias of `--config` | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:385 |
 | `mcp-gateway get <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:385 |
+| `mcp-gateway get --gateway` | KEEP | refused: `get` reads the local config file only (exit 2 before any read) | - | src/cli/remote_admin.rs |
+| `mcp-gateway get --client-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway get --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway get --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway get --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs |
 | `mcp-gateway hash-key` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:136 |
 | `mcp-gateway hash-key --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:136 |
 | `mcp-gateway hash-key -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:136 |
@@ -1154,6 +1186,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway list --config` | REMOVE | a second `--config` with its own `gateway.yaml` default beside the global one (and its `MCP_GATEWAY_CONFIG` form) | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:371 |
 | `mcp-gateway list -c` | REMOVE | short alias of `--config` | deduplicated: the global `--config` is `global = true`, so `<command> --config <path>` keeps parsing; only the subcommand's own `gateway.yaml` default goes; see upgrading.d/3755.md | src/cli/command.rs:371 |
 | `mcp-gateway list --json` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:371 |
+| `mcp-gateway list --gateway` | KEEP | with `--available`, the gateway's library; without it, refused (exit 2 before any read) | - | src/cli/remote_admin.rs |
+| `mcp-gateway list --client-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway list --client-key` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway list --ca-cert` | KEEP | the shared TLS flags ride with `--gateway` (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway list --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs |
 | `mcp-gateway provenance` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:111 |
 | `mcp-gateway provenance --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:111 |
 | `mcp-gateway provenance -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:111 |
@@ -1179,6 +1216,9 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway ranking eval --format` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:347 |
 | `mcp-gateway ranking eval -f` | INTERNAL | short alias of `--format` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:347 |
 | `mcp-gateway ranking eval <FILE>` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/subcommands.rs:347 |
+| `mcp-gateway registry` | KEEP | searches a running gateway's server library | - | src/cli/command.rs |
+| `mcp-gateway registry search` | KEEP | searches a running gateway's server library (GET /ui/api/registry/search) | - | src/cli/remote_admin.rs |
+| `mcp-gateway registry search <QUERY>` | KEEP | the keyword, matched against name, description and category | - | src/cli/remote_admin.rs |
 | `mcp-gateway remove` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:350 |
 | `mcp-gateway remove -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:350 |
@@ -1187,6 +1227,11 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway remove --force` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove --yes` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
 | `mcp-gateway remove <NAME>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:350 |
+| `mcp-gateway remove --gateway` | KEEP | a running gateway to remove the backend from, in place of the local config (env MCP_GATEWAY_URL) | - | src/cli/remote_admin.rs |
+| `mcp-gateway remove --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway remove --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway remove --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs |
+| `mcp-gateway remove --local` | INTERNAL | keeps the local config file when MCP_GATEWAY_URL is exported | `#[arg(hide = true)]`: accepted, not in help or docs | src/cli/command.rs |
 | `mcp-gateway runtime` | INTERNAL | sandbox substrate compiler behind the non-default `runtime-substrate` feature (feature runtime-substrate) | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:537 |
 | `mcp-gateway runtime --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:537 |
 | `mcp-gateway runtime -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:537 |
