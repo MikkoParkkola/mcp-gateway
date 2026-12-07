@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The owner-only file side of the store: one file per key under
-//! `<root>/credentials` and one profile per name under `<root>/profiles`.
+//! `<root>/credentials`, one profile per name under `<root>/profiles`, a
+//! login's intent per profile name under `<root>/intents`, and a login's lock
+//! file per profile name under `<root>/locks`.
 //!
 //! A store directory is judged before anything is created in it or changed
 //! about it: a link, a non-directory or another user's directory is refused
@@ -26,6 +28,9 @@ const PROFILES: &str = "profiles";
 const INTENTS: &str = "intents";
 const LOCKS: &str = "locks";
 
+/// The longest entry or profile name, in bytes.
+const MAX_NAME: usize = 200;
+
 /// Saves `value` as `entry`, durably.
 pub(super) fn write_entry(root: &Path, entry: &str, value: &[u8]) -> Result<(), CredentialError> {
     one_name(entry)?;
@@ -43,19 +48,12 @@ pub(super) fn read_entry(root: &Path, entry: &str) -> Result<Vec<u8>, Credential
 /// Removes `entry`; one already absent, or a store never created, is done.
 pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialError> {
     one_name(entry)?;
-    let (dir, _pin) = match readable_dir(root, KEYS) {
-        Err(CredentialError::Missing) => return Ok(()),
-        judged => judged?,
-    };
-    let path = dir.join(entry);
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(failed("remove the key file", &e))
-        }
-        // An absent entry is synced too: an earlier call may have removed it
-        // and then failed its sync, and the removal must survive a power cut.
-        _ => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
-    }
+    remove_synced(
+        root,
+        KEYS,
+        entry,
+        ("remove the key file", "sync the key directory"),
+    )
 }
 
 /// Replaces the profile `name` with `bytes`, durably.
@@ -82,16 +80,47 @@ pub(super) fn read_intent(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Cr
 /// is done, and its folder is synced all the same, as a key's delete is.
 pub(super) fn clear_intent(root: &Path, name: &str) -> Result<(), CredentialError> {
     one_name(name)?;
-    let (dir, _pin) = match readable_dir(root, INTENTS) {
+    remove_synced(
+        root,
+        INTENTS,
+        &format!("{name}.json"),
+        ("remove the login intent", "sync the intent directory"),
+    )
+}
+
+/// Syncs the profiles folder, so a profile replaced there (even by a call that
+/// died before its own sync) survives a power cut.
+pub(super) fn sync_profiles(root: &Path, name: &str) -> Result<(), CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = readable_dir(root, PROFILES)?;
+    sync_dir_of(&dir.join(format!("{name}.json")))
+        .map_err(|e| failed("sync the profile directory", &e))
+}
+
+/// The name rule every entry and profile name meets, for a caller to check a
+/// name before it records it.
+pub(super) fn check_name(name: &str) -> Result<(), CredentialError> {
+    one_name(name)
+}
+
+/// Removes `root/sub/file`; one already absent, or a folder never created, is
+/// done. An absent file is synced too: an earlier call may have removed it and
+/// then failed its sync, and the removal must survive a power cut. `steps`
+/// names the remove and the sync in an error.
+fn remove_synced(
+    root: &Path,
+    sub: &str,
+    file: &str,
+    steps: (&str, &str),
+) -> Result<(), CredentialError> {
+    let (dir, _pin) = match readable_dir(root, sub) {
         Err(CredentialError::Missing) => return Ok(()),
         judged => judged?,
     };
-    let path = dir.join(format!("{name}.json"));
+    let path = dir.join(file);
     match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(failed("remove the login intent", &e))
-        }
-        _ => sync_dir_of(&path).map_err(|e| failed("sync the intent directory", &e)),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(steps.0, &e)),
+        _ => sync_dir_of(&path).map_err(|e| failed(steps.1, &e)),
     }
 }
 
@@ -121,10 +150,15 @@ fn read_named(root: &Path, sub: &str, name: &str) -> Result<Option<Vec<u8>>, Cre
 /// Takes a name only if it is one file name that is safe on every platform
 /// and has a single spelling: lower case only (on a disk that ignores case,
 /// `Work` and `work` would be the same file), digits, `.`, `_` and `-`, with
-/// no `.` first or last, and no Windows device name before the first `.`.
+/// no `.` first or last, no Windows device name before the first `.`, and at
+/// most [`MAX_NAME`] bytes, so the name with a `.json` or `.lock` ending still
+/// fits every file system's 255-byte limit.
 fn one_name(name: &str) -> Result<(), CredentialError> {
     if name.is_empty() {
         return Err(CredentialError::Refused("a name cannot be empty"));
+    }
+    if name.len() > MAX_NAME {
+        return Err(CredentialError::Refused("a name is longer than 200 bytes"));
     }
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
     if !name.bytes().all(allowed) {

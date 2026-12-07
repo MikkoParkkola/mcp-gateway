@@ -119,7 +119,10 @@ impl SecretStore for TestVault {
         }
         entries.insert(name.to_owned(), value.to_vec());
         self.log.lock().unwrap().push(format!("create {name}"));
-        if self.creates_time_out.load(std::sync::atomic::Ordering::SeqCst) {
+        if self
+            .creates_time_out
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Err(StoreError::TimedOut);
         }
         Ok(format!("keychain:{name}"))
@@ -128,7 +131,9 @@ impl SecretStore for TestVault {
     /// An absent entry is removed already, as the real keychains answer.
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         if self.fail_deletes.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(StoreError::Failed("the test vault refuses deletes".to_owned()));
+            return Err(StoreError::Failed(
+                "the test vault refuses deletes".to_owned(),
+            ));
         }
         self.entries.lock().unwrap().remove(name);
         self.log.lock().unwrap().push(format!("delete {name}"));
