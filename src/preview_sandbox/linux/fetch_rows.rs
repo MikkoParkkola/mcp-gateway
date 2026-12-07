@@ -15,12 +15,12 @@ use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
 use super::fetch_registry::{Package, Registry};
-use super::{Ambient, launcher};
+use super::Ambient;
 use crate::preview_sandbox::proxy::{Connect, Resolve};
 use crate::preview_sandbox::{Refusal, Started, Target};
 
-/// A fetching start with the proxy's resolver and dialer given: the prepare
-/// in the fetch phase, then the launch, as the one start runs them.
+/// A start through the production path, the phase chosen from the command
+/// plan as for every preview, with the proxy's resolver and dialer given.
 async fn start_fetching_with(
     helper: &Path,
     target: &Target,
@@ -30,9 +30,8 @@ async fn start_fetching_with(
     resolve: Arc<dyn Resolve>,
     connect: Arc<dyn Connect>,
 ) -> Result<Started, Refusal> {
-    let phase = launcher::Phase::Fetch { resolve, connect };
-    let mut prepared = launcher::prepare(target, protected, ambient, phase)?;
-    launcher::launch_prepared(&mut prepared, helper, deadline)
+    let (helper, target, protected) = (helper.to_owned(), target.clone(), protected.to_vec());
+    super::start_phased(helper, target, protected, deadline, ambient, resolve, connect)
         .await
         .map_err(|failed| failed.refusal)
 }

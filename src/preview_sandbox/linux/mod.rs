@@ -81,8 +81,8 @@ fn refuse(step: &str) -> ExitCode {
 }
 
 /// Start `target` inside a fresh namespace set and private root, once its
-/// helper has reported its setup by `deadline`. A process not reaped in
-/// time after a refusal is dropped, which kills it.
+/// helper has reported its setup by `deadline`. A refusal after `unshare`
+/// existed hands back the killed process when it was not reaped in time.
 ///
 /// `protected` names the gateway's config paths beyond the ones the launcher
 /// resolves itself (the data dir and the OS config dir's `mcp-gateway`).
@@ -95,30 +95,49 @@ pub(super) async fn start(
 ) -> Result<Started, Box<super::StartFailed>> {
     use super::proxy::System;
     use std::sync::Arc;
+    let ambient = Ambient {
+        ca_bundle,
+        runtime_dir,
+        path: std::env::var_os("PATH"),
+    };
+    start_phased(
+        helper,
+        target,
+        protected,
+        deadline,
+        ambient,
+        Arc::new(System),
+        Arc::new(System),
+    )
+    .await
+}
+
+/// [`start`] with the fetch proxy's resolver and dialer given (the rows
+/// pass fakes). The phase follows the command plan: a fetch phase whenever
+/// it names a package fetcher, the run alone otherwise.
+async fn start_phased(
+    helper: PathBuf,
+    target: Target,
+    protected: Vec<PathBuf>,
+    deadline: tokio::time::Instant,
+    ambient: Ambient,
+    resolve: std::sync::Arc<dyn super::proxy::Resolve>,
+    connect: std::sync::Arc<dyn super::proxy::Connect>,
+) -> Result<Started, Box<super::StartFailed>> {
     let refused = |refusal| {
         Box::new(super::StartFailed {
             refusal,
             unreaped: None,
         })
     };
-    // The phase follows the command plan: a fetch phase whenever it names a
-    // package fetcher, the run alone otherwise.
     let fetches = super::fetch::plan(&target)
         .map_err(refused)?
         .fetch
         .is_some();
     let phase = if fetches {
-        launcher::Phase::Fetch {
-            resolve: Arc::new(System),
-            connect: Arc::new(System),
-        }
+        launcher::Phase::Fetch { resolve, connect }
     } else {
         launcher::Phase::Run
-    };
-    let ambient = Ambient {
-        ca_bundle,
-        runtime_dir,
-        path: std::env::var_os("PATH"),
     };
     let prepare = move || launcher::prepare(&target, &protected, ambient, phase);
     let launch = |mut prepared: launcher::Prepared| async move {
