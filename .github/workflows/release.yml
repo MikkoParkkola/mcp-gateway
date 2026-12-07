@@ -31,9 +31,11 @@ jobs:
   resolve:
     name: Refuse a dispatch away from the tag
     runs-on: ubuntu-latest
-    # The one publish decision: `1` when this run publishes. The build job's
-    # official-release marker and every publishing job's `if:` read this same
-    # value, so a binary is marked official exactly when it is published.
+    # The one publish decision: `1` when this run is authorized to publish.
+    # The build job's official-release marker and every publishing job's `if:`
+    # read this same value, so only builds intended for release are marked
+    # official. A run that fails before `release` can still leave marked build
+    # artifacts that were never published.
     outputs:
       publish: ${{ steps.decide.outputs.publish }}
     steps:
@@ -295,8 +297,8 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
-    # Marks these binaries as official release builds exactly when this run
-    # publishes them (resolve's decision), so their daily heartbeat reports the
+    # Marks these binaries as official release builds when this run is
+    # authorized to publish (resolve's decision), so their daily heartbeat reports the
     # version as published; any other build reports it with +source
     # (scripts/dev/official-build.rs).
     env:

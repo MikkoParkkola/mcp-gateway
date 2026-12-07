@@ -78,9 +78,10 @@ browser makes. Those are reviewed by hand against this page.
 A release build of the mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
 sends at most one POST per UTC day for each data directory that
 persists to `https://telemetry.revaluator.ai/v1/heartbeat`.
-On the 3.5 line, builds for Windows send no daily heartbeat. Every release
-build sends; builds with debug assertions, such as `cargo run` or any
-debug-profile build, send nothing. The JSON has at most six fields and no
+On the 3.5 line, builds for Windows send no daily heartbeat. Whether a build
+sends follows its compile flags: a build with debug assertions off sends, from
+the release profile or a custom one; a build with debug assertions on, the
+default for `cargo run` and the dev profile, sends nothing. The JSON has at most six fields and no
 others: `project`, always `mcp-gateway`; `event`, always `heartbeat`; the
 mcp-gateway version; the operating system and processor architecture, such as
 `linux/x86_64`; `install_id`, a random value stored in
@@ -97,7 +98,8 @@ check.
 An official release build reports the version as published (`4.0.0`): the
 binaries on the GitHub release page, plus the Homebrew and npm packages that
 install them; the release container image; and a build of a packaged crate
-whose directory holds no `.git`, which is what `cargo install mcp-gateway` does;
+(its directory holds the `.cargo_vcs_info.json` cargo writes into a .crate and
+no `.git`), which is what `cargo install mcp-gateway` does;
 a build from any packaged .crate counts, not only the published one. A release
 build you compile yourself from a
 git checkout, `cargo build --release` included, reports it with `+source` added

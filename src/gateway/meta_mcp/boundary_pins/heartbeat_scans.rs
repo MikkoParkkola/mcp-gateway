@@ -581,7 +581,7 @@ fn privacy_text_states_the_facts() {
     // so a sentence that wraps still matches and a changed word does not.
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for sentence in [
-        "Every release build sends; builds with debug assertions, such as `cargo run` or any debug-profile build, send nothing.",
+        "Whether a build sends follows its compile flags: a build with debug assertions off sends, from the release profile or a custom one; a build with debug assertions on, the default for `cargo run` and the dev profile, sends nothing.",
     ] {
         assert!(
             flat.contains(sentence),
@@ -632,11 +632,27 @@ fn yaml_block<'a>(text: &'a str, indent: usize, key: &str) -> Vec<&'a str> {
     out
 }
 
-/// W1. release.yml decides once whether a run publishes (`resolve`), and both
-/// the `build` job's official marker and every publishing job's `if:` read
-/// that one value, so a binary is marked official exactly when it is published.
+/// W1. release.yml decides once whether a run is authorized to publish
+/// (`resolve`), and both the `build` job's official marker and every
+/// publishing job's job-level `if:` read that one value, each job needing
+/// `resolve` directly.
 #[test]
 fn the_release_marker_follows_the_publish_decision() {
+    // A job-level line (exactly four spaces in): a step's `if:` or `needs:`
+    // is deeper and does not count.
+    fn job_level(line: &str) -> bool {
+        line.starts_with("    ") && !line.starts_with("     ")
+    }
+    // The job's own `needs: [..]` names `dep`.
+    fn needs_directly(job: &[&str], dep: &str) -> bool {
+        job.iter().any(|l| {
+            job_level(l)
+                && l.trim()
+                    .strip_prefix("needs: [")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .is_some_and(|list| list.split(',').any(|n| n.trim() == dep))
+        })
+    }
     let Some(text) = repo_file(PinnedFile::ReleaseWorkflow) else {
         return;
     };
@@ -648,6 +664,10 @@ fn the_release_marker_follows_the_publish_decision() {
     );
     let job = yaml_block(&text, 2, "build:");
     assert!(!job.is_empty(), "release.yml has no build job");
+    assert!(
+        needs_directly(&job, "resolve"),
+        "build does not need resolve directly"
+    );
     let job_text = job.join("\n");
     let env = yaml_block(&job_text, 4, "env:");
     let want = format!("{OFFICIAL_VAR}: ${{{{ {decision} }}}}");
@@ -655,15 +675,25 @@ fn the_release_marker_follows_the_publish_decision() {
         env.iter().any(|l| l.trim() == want),
         "the build job's own env lacks {want}: {env:?}"
     );
-    for name in ["release", "publish", "npm-publish", "homebrew-update"] {
+    for (name, gate) in [
+        ("release", format!("{decision} == '1'")),
+        ("publish", format!("{decision} == '1'")),
+        ("npm-publish", format!("{decision} == '1'")),
+        (
+            "homebrew-update",
+            format!("{decision} == '1' && needs.verify.outputs.is_prerelease != 'true'"),
+        ),
+    ] {
         let job = yaml_block(&text, 2, &format!("{name}:"));
         assert!(!job.is_empty(), "release.yml has no {name} job");
+        let want = format!("if: {gate}");
         assert!(
-            job.iter().any(|l| {
-                let l = l.trim();
-                l.starts_with("if: ") && l.contains(&format!("{decision} == '1'"))
-            }),
-            "{name} does not gate on the publish decision"
+            job.iter().any(|l| job_level(l) && l.trim() == want),
+            "{name}'s job-level if: is not exactly {want:?}"
+        );
+        assert!(
+            needs_directly(&job, "resolve"),
+            "{name} does not need resolve directly"
         );
     }
 }
