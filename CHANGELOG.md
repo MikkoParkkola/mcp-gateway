@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Daily anonymous usage ping from official release builds.** Once a day per
+  data directory, a running gateway (stdio or HTTP) posts one small JSON body
+  so the project can see how many installs are active. The body holds
+  `project`, `event`, `version`, `runtime` (OS and CPU architecture), a random
+  `install_id`, and `install_date`, the UTC day first recorded for that
+  install id. Only official release builds send it: the published binaries and
+  images, and any build from a packaged `.crate`. A build from a git checkout
+  without the release marker sends nothing, and so do debug builds, Windows
+  builds, CI runs, hosts with a proxy variable set, and pods from the Helm
+  chart. `DO_NOT_TRACK=1` or `NO_TELEMETRY=1` turns it off. Startup and
+  requests never wait on it. PRIVACY.md lists every field and what the
+  receiver keeps.
+
 ### Removed
 
 - **`cloudflare_manage`, a built-in capability that failed on every call.** It
