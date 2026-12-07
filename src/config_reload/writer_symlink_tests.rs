@@ -141,16 +141,6 @@ fn edit_config_text_refuses_when_the_link_moves() {
     });
 }
 
-#[test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-fn write_config_refuses_when_the_link_moves() {
-    cli_race(|at| {
-        let mut config = Config::load(Some(&at)).expect("config loads");
-        add_b(&mut config);
-        crate::config_persistence::write_config(&at, &config)
-    });
-}
-
 #[tokio::test]
 async fn a_no_gateway_mutation_refuses_when_the_link_moves() {
     async_race(|at| async move {

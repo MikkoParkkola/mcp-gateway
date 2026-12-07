@@ -233,6 +233,39 @@ pub(crate) fn gate(
     Ok(())
 }
 
+/// The capability executor's arm: `read_only` is the definition it is about
+/// to run, so a reload after the gate cannot turn the call into a write.
+pub(crate) fn gate_capability(read_only: bool) -> crate::Result<()> {
+    match current() {
+        Some(call) => confirmed(&call, read_only),
+        None => Ok(()),
+    }
+}
+
+fn confirmed(call: &UiCall, read_only: bool) -> crate::Result<()> {
+    if call.confirm == Confirm::DeclaredReadOnlyOnly && !read_only {
+        call.confirm_refused.store(true, Ordering::SeqCst);
+        return Err(ui_call_refused(
+            DecisionKind::ToolPolicy,
+            "this tool is not declared read-only; confirm_write is required",
+        ));
+    }
+    Ok(())
+}
+
+/// A refusal by this gate's `kind` of check, noted so the call's decision
+/// record names the check that refused it.
+fn ui_call_refused(kind: DecisionKind, message: &str) -> crate::Error {
+    crate::gateway::meta_mcp::invoke::audit::note_refused_by(kind, None);
+    // A gateway refusal of the delivery this call answers: its record says so.
+    crate::gateway::delivery_facts::raise(crate::gateway::delivery_facts::ResponseEffect::Refused);
+    crate::Error::Forbidden {
+        code: crate::error::rpc_codes::INVALID_REQUEST,
+        status: axum::http::StatusCode::FORBIDDEN.as_u16(),
+        message: message.to_owned(),
+    }
+}
+
 /// Test-only: a hook run once, the next time a call on this thread passes
 /// [`gate`], so a row can change what the dispatch is about to run after the
 /// gate judged it (a capability reloaded as a write). The same shape as
@@ -269,39 +302,6 @@ pub(crate) mod gate_seam {
         if let Some(hook) = AFTER_GATE.with(|slot| slot.borrow_mut().take()) {
             hook();
         }
-    }
-}
-
-/// The capability executor's arm: `read_only` is the definition it is about
-/// to run, so a reload after the gate cannot turn the call into a write.
-pub(crate) fn gate_capability(read_only: bool) -> crate::Result<()> {
-    match current() {
-        Some(call) => confirmed(&call, read_only),
-        None => Ok(()),
-    }
-}
-
-fn confirmed(call: &UiCall, read_only: bool) -> crate::Result<()> {
-    if call.confirm == Confirm::DeclaredReadOnlyOnly && !read_only {
-        call.confirm_refused.store(true, Ordering::SeqCst);
-        return Err(ui_call_refused(
-            DecisionKind::ToolPolicy,
-            "this tool is not declared read-only; confirm_write is required",
-        ));
-    }
-    Ok(())
-}
-
-/// A refusal by this gate's `kind` of check, noted so the call's decision
-/// record names the check that refused it.
-fn ui_call_refused(kind: DecisionKind, message: &str) -> crate::Error {
-    crate::gateway::meta_mcp::invoke::audit::note_refused_by(kind, None);
-    // A gateway refusal of the delivery this call answers: its record says so.
-    crate::gateway::delivery_facts::raise(crate::gateway::delivery_facts::ResponseEffect::Refused);
-    crate::Error::Forbidden {
-        code: crate::error::rpc_codes::INVALID_REQUEST,
-        status: axum::http::StatusCode::FORBIDDEN.as_u16(),
-        message: message.to_owned(),
     }
 }
 
