@@ -256,7 +256,7 @@ fn an_unreadable_audit_log_fails() {
 #[test]
 #[should_panic(expected = "an audit record names its event")]
 fn a_record_without_an_event_fails() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = crate::test_dir_keep::kept_tempdir();
     let path = dir.path().join("audit.jsonl");
     std::fs::write(&path, "{\"operation\":\"add\"}\n").expect("write log");
     let _ = audit_records(&path);
