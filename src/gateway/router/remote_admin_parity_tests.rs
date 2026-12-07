@@ -114,6 +114,18 @@ impl Gw {
             state.transparency_log = Some(Arc::clone(&log));
         }
         let running = Config::load(Some(&path)).expect("config loads");
+        // Backend `a` from the config, registered as serve registers it, so a
+        // revive reaches a real backend rather than a 404.
+        let backend = crate::backend::Backend::new(
+            "a",
+            running.backends["a"].clone(),
+            &FailsafeConfig::default(),
+            Duration::from_secs(5),
+        );
+        assert!(
+            state.backends.register(Arc::new(backend)),
+            "backend a registers"
+        );
         let ctx = ReloadContext::new(
             path,
             Arc::new(LiveConfig::new(running)),
