@@ -464,9 +464,8 @@ impl ChildTree {
             &mut super::sweep::PlatformTable::new(),
             super::sweep::process_budget(),
             self.end.as_deref(),
+            view,
         );
-        // The members again, with the unrecorded mark, in one hold.
-        self.publish_members(&sweep, view);
         // Test record only: the sweep's own SIGKILL of the root, so no ending
         // is silent (the group kill that follows is recorded by its sender).
         #[cfg(test)]

@@ -41,8 +41,10 @@ pub(super) struct TreeEnd {
     pub(super) members: Vec<Member>,
     pub(super) term_sent_at: Option<Instant>,
     pub(super) hurried: bool,
-    /// Published at the stop's return past the snapshot budget, with no member on record: K cannot reach its
-    /// members, so R names the leader `unvisited`.
+    /// No member is on record from a view taken while the leader anchored its tree, so K cannot reach its
+    /// descendants and R names the leader `unvisited`. Set when the ending is inserted, in the same hold, whatever
+    /// the admission; cleared only by a view taken while the leader ran, in the hold that stores its members. From
+    /// the return on, a marked ending is never pruned and settle never drops its `unvisited`.
     pub(super) unrecorded: bool,
 }
 
@@ -56,6 +58,14 @@ impl TreeEnd {
             term_sent_at: None,
             hurried: false,
             unrecorded: false,
+        }
+    }
+
+    /// The end a handover publishes: marked unrecorded until a view of its tree is on record.
+    fn published(pid: Pid) -> Self {
+        Self {
+            unrecorded: true,
+            ..Self::new(pid)
         }
     }
 }
@@ -379,7 +389,7 @@ impl Published {
             self.prune();
             self.prune_at = self.entries.len().saturating_mul(2).max(16);
         }
-        let end = Arc::new(Mutex::new(TreeEnd::new(pid)));
+        let end = Arc::new(Mutex::new(TreeEnd::published(pid)));
         self.entries.push(Entry {
             pid,
             end: Arc::clone(&end),
@@ -405,14 +415,16 @@ impl Published {
     }
 
     /// Drop only entries proven reaped: one the reaper gave up on, or whose tree is gone unreaped, stays for the
-    /// return to kill and to name.
+    /// return to kill and to name. From the return on (its snapshots armed, or K's copy taken), a reaped entry still
+    /// marked unrecorded stays too, so a pass reads it and R names it; before any return no report is pending, so
+    /// it goes, and a long-lived gateway's list stays bounded.
     fn prune(&mut self) {
+        let returning = self.snapshot_until.is_some() || self.admission != Admission::Open;
         self.entries.retain(|entry| {
             entry.in_flight
-                || !entry
-                    .end
-                    .try_lock()
-                    .is_ok_and(|end| end.state == EndState::Reaped)
+                || !entry.end.try_lock().is_ok_and(|end| {
+                    end.state == EndState::Reaped && !(returning && end.unrecorded)
+                })
         });
     }
 
@@ -696,7 +708,16 @@ impl Report {
             if end.hurried && !named(&self.hurried, pid) {
                 self.hurried.push(pid);
             }
-            // A leader whose members were never recorded stays `unvisited`, reaped or signalled.
+            // A leader whose members were never recorded stays `unvisited`, whatever its state: read off the
+            // ending itself, so one no pass reached is named too.
+            if end.unrecorded {
+                if !named(&self.unrecorded, pid) {
+                    self.unrecorded.push(pid);
+                }
+                if !named(&self.unvisited, pid) {
+                    self.unvisited.push(pid);
+                }
+            }
             let unrecorded = named(&self.unrecorded, pid);
             match end.state {
                 EndState::Reaped => {
@@ -755,7 +776,7 @@ pub(crate) mod seam;
 #[path = "stdio_tree_end_sweep.rs"]
 mod sweep_link;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use sweep_link::run_sweep_into;
+pub(super) use sweep_link::{View, run_sweep_into, store_members};
 
 #[cfg(tp5)]
 #[cfg(test)]

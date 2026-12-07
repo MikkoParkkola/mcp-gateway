@@ -320,7 +320,7 @@ fn z2_the_real_table_answers_ok_for_a_zombie() {
 #[test]
 fn r_member_fresh_k_kills_a_member_only_the_freeze_loop_found() {
     use crate::transport::stdio::tree_end::{
-        Member, MemberRefused, Ports, Probe, TreeEnd, kill_published, run_sweep_into,
+        Member, MemberRefused, Ports, Probe, TreeEnd, View, kill_published, run_sweep_into,
     };
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
@@ -357,7 +357,13 @@ fn r_member_fresh_k_kills_a_member_only_the_freeze_loop_found() {
     table.fail = Some((1001, Sig::Kill, SignalError::Denied));
     let leader = rustix::process::Pid::from_raw(10).expect("non-zero pid");
     let end = Arc::new(Mutex::new(TreeEnd::new(leader)));
-    run_sweep_into(&mut sweep, &mut table, &PidfdBudget::new(4), Some(&end));
+    run_sweep_into(
+        &mut sweep,
+        &mut table,
+        &PidfdBudget::new(4),
+        Some(&end),
+        View::Anchored,
+    );
     assert_eq!(
         table.state_of(1001),
         ProcState::Running,

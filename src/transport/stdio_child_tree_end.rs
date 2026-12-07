@@ -24,12 +24,8 @@ impl ChildTree {
         let (Some(pid), None) = (self.pid, self.end.as_ref()) else {
             return;
         };
+        // Inserted marked unrecorded, in the hold that publishes it (see `TreeEnd::unrecorded`).
         let (end, admission, snapshot_until) = deadline.publish(pid);
-        // A return snapshot is armed: until one taken while the leader anchors the tree stores its members, none
-        // is on record, so any pass that runs meanwhile names the leader `unvisited`.
-        if admission == Admission::Open && snapshot_until.is_some() {
-            Self::locked(&end).unrecorded = true;
-        }
         self.end = Some(end);
         self.published_by = Some(Arc::clone(deadline));
         match admission {
@@ -119,17 +115,8 @@ impl ChildTree {
     /// descendants are reparented and an empty view says nothing of them.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn publish_members(&self, sweep: &super::super::sweep::Sweep, view: View) {
-        let Some(end) = self.end.as_ref() else {
-            return;
-        };
-        let members = sweep
-            .members()
-            .filter_map(super::super::tree_end::Member::of)
-            .collect();
-        let mut end = Self::locked(end);
-        end.members = members;
-        if view == View::Anchored {
-            end.unrecorded = false;
+        if let Some(end) = self.end.as_ref() {
+            super::super::tree_end::store_members(end, sweep, view);
         }
     }
 
@@ -183,14 +170,8 @@ impl ChildTree {
     }
 }
 
-/// Whether a members view was taken while the leader anchored its tree (running, so its descendants were still
-/// attached to it): only such a view may clear the unrecorded mark.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum View {
-    Anchored,
-    Unanchored,
-}
+pub(super) use super::super::tree_end::View;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl View {
