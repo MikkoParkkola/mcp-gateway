@@ -58,7 +58,14 @@ record() { # id status detail
 write_results() {
   printf '[\n  %s\n]\n' "$(IFS=,$'\n  '; echo "${RESULTS[*]}")" > "$RESULTS_JSON"
 }
-trap write_results EXIT
+# On any exit, an interrupt included: give phase 7's read-only folder its
+# write access back, so RUN_DIR can be removed, then write the results.
+on_exit() {
+  [[ -n "${RO_DIR:-}" && -d "$RO_DIR" ]] && chmod 755 "$RO_DIR" 2>/dev/null
+  write_results
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 echo "== NFR.UPGRADE.1 rehearsal =="
 echo "RUN_DIR=$RUN_DIR"
@@ -141,8 +148,8 @@ CONFIG_SHA_BEFORE="$(shasum -a 256 "$CONFIG_PATH" | awk '{print $1}')"
 
 # ── process control ─────────────────────────────────────────────────────────
 GW_PID=""
-start_gateway() { # binary label [config]
-  local bin="$1" label="$2" config="${3:-$CONFIG_PATH}"
+start_gateway() { # binary label [config] [serve|refuse]
+  local bin="$1" label="$2" config="${3:-$CONFIG_PATH}" expect="${4:-serve}"
   HOME="$HOME_DIR" MCP_GATEWAY_CONFIG="$config" \
     "$bin" serve \
     > "$LOG_DIR/$label.stdout.log" 2> "$LOG_DIR/$label.stderr.log" &
@@ -153,6 +160,11 @@ start_gateway() { # binary label [config]
       return 0
     fi
     if ! kill -0 "$GW_PID" 2>/dev/null; then
+      if [[ "$expect" == "refuse" ]]; then
+        # The caller checks the exit code and the sentence; not a fault here.
+        echo "  $label exited before opening $PORT, as a refusal should; checking it"
+        return 1
+      fi
       echo "FATAL: $label exited before opening $PORT; see $LOG_DIR/$label.stderr.log" >&2
       cat "$LOG_DIR/$label.stderr.log" >&2
       return 1
@@ -598,7 +610,11 @@ else
   # A refusal is serve exiting 1, its load-failure code (src/cli/entry.rs),
   # before the start deadline. One still running at the deadline is a hang,
   # and a signal death (128+n) is not a refusal, whatever either printed.
-  if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG"; then
+  # Not rehearsed here: the retired-manifest exception UPGRADING names (a
+  # start refused even with write access back). The unit row
+  # prepare_refuses_a_retired_manifest_it_can_lock
+  # (src/config_reload/startup_settle_tests.rs) covers it.
+  if start_gateway "$BIN_400" "phase7-read-only-artifact" "$RO_CONFIG" refuse; then
     stop_gateway "phase7-read-only-artifact"
     record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 started with a config-write file in a read-only folder"
   elif kill -0 "$GW_PID" 2>/dev/null; then
@@ -610,7 +626,7 @@ else
     GW_PID=""
     if [[ "$START_EXIT" -eq 1 && "$(sha_of "$RO_DIR/gateway.yaml.abandoned")" == "$ABANDONED_SHA" ]] \
       && says_documented "This gateway could not confirm" "$LOG_DIR/phase7-read-only-artifact.stderr.log"; then
-      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited 1 with the documented sentence and left the file's bytes alone"
+      record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "PASS" "with gateway.yaml.abandoned beside it, 4.0 exited 1 with the documented sentence and left the file's bytes alone (the retired-manifest exception is covered by a unit row, not rehearsed)"
     else
       record "PHASE7.READ_ONLY_ARTIFACT_REFUSED" "FAIL" "4.0 exited $START_EXIT; expected exit 1 with the documented sentence and the abandoned file unchanged; see $LOG_DIR/phase7-read-only-artifact.stderr.log"
     fi
