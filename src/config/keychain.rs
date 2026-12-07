@@ -117,8 +117,8 @@ pub(crate) fn bounded_holding<T: Send + 'static>(
     held: crate::secret_store::InFlight,
     call: impl FnOnce() -> Result<T, KeychainError> + Send + 'static,
 ) -> Result<T, KeychainError> {
-    drop(held);
     bounded(bound, delay, move || {
+        let _held = held;
         // A call that panics may already have reached the store, so its
         // outcome is open: a timeout, never a definite failure.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
