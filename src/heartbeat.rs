@@ -84,6 +84,26 @@ impl Build {
             _ => Self::Dev,
         }
     }
+
+    /// Red-run shim: the current rule under the new rows' name.
+    pub(crate) const fn classify(debug_assertions: bool, test: bool) -> Self {
+        let profile = if debug_assertions || test {
+            Self::Dev
+        } else {
+            Self::Release
+        };
+        let origin = if cfg!(mcp_gateway_official) {
+            Origin::Official
+        } else {
+            Origin::Unmarked
+        };
+        Self::gate(profile, origin)
+    }
+}
+
+/// Red-run shim: the version the current `send` reports, whatever the origin.
+pub(crate) fn reported_version(_origin: Origin) -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
 }
 
 /// Whether the build script marked this compile official

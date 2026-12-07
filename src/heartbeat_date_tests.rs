@@ -451,6 +451,55 @@ fn a_dev_profile_is_always_dev() {
     );
 }
 
+/// G4. A release build without the official mark sends, and reports its
+/// version with `+source`.
+#[test]
+fn an_unmarked_release_sends_a_source_version() {
+    assert_eq!(
+        reported_version(Origin::Unmarked),
+        format!("{}+source", env!("CARGO_PKG_VERSION"))
+    );
+    let mut s = release();
+    s.build = Build::classify(false, false);
+    assert_eq!(decide(&s), Ok(()));
+}
+
+/// G5. An official build reports the crate version as published; an
+/// unmarked one does not (control).
+#[test]
+fn an_official_build_sends_the_plain_version() {
+    assert_eq!(
+        reported_version(Origin::Official),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_ne!(
+        reported_version(Origin::Unmarked),
+        env!("CARGO_PKG_VERSION"),
+        "control"
+    );
+}
+
+/// G6. The sent body carries this compile's own version: `+source` exactly
+/// when the build script did not mark it official.
+#[tokio::test]
+async fn the_sent_version_follows_the_mark() {
+    let rx = Listener::start(Answer::NoContent).await;
+    let dir = tempfile::tempdir().expect("dir");
+    assert_eq!(
+        heartbeat_once(&release(), dir.path(), &test_client(), &rx.url(), nov19).await,
+        Outcome::Sent
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(&rx.requests()[0].body).expect("a JSON object");
+    let plain = env!("CARGO_PKG_VERSION");
+    let want = if cfg!(mcp_gateway_official) {
+        plain.to_owned()
+    } else {
+        format!("{plain}+source")
+    };
+    assert_eq!(body["version"], want);
+}
+
 /// O1. The marker `1` alone is official.
 #[test]
 fn the_marker_alone_is_official() {
