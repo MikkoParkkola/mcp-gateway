@@ -583,7 +583,10 @@ fn privacy_text_states_the_facts() {
     for sentence in [
         "Every release build sends; builds with debug assertions, such as `cargo run` or any debug-profile build, send nothing.",
     ] {
-        assert!(flat.contains(sentence), "PRIVACY.md does not say {sentence:?}");
+        assert!(
+            flat.contains(sentence),
+            "PRIVACY.md does not say {sentence:?}"
+        );
     }
     for gone in [
         "The JSON has five fields",
