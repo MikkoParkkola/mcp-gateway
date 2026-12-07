@@ -438,3 +438,36 @@ fn m7_k_files_an_identity_loss_and_a_failure_apart() {
         "a member still ours and alive was not named failed"
     );
 }
+
+/// R-busy, the passes' source: a tree the final pass found held, released by the time R is read and still
+/// Pending, stays `busy`, since the return never acted on it and `settle` sees a free lock. Sabotage: merge
+/// drops the final pass's busy list -> red.
+#[test]
+fn r_busy_a_tree_held_through_the_final_pass_and_released_before_r_stays_busy() {
+    let held_then_freed = end(9001, EndState::Pending);
+    let last = Report {
+        busy: vec![pid(9001)],
+        ..Report::default()
+    };
+    let mut left = Report::default();
+    left.merge(last);
+    left.settle(&[(pid(9001), held_then_freed)]);
+    assert_eq!(raws(&left.busy), [9001]);
+}
+
+/// R-busy, `settle`'s source: a tree the final pass found free and signalled, held when R is read (the reaper
+/// stepping it), is named `busy`: its ending is not confirmed at the return. Sabotage: `settle` skips a held
+/// lock -> red.
+#[test]
+fn r_busy_a_tree_held_when_r_is_read_is_named_busy() {
+    let ending = end(9002, EndState::Signalled);
+    let last = Report {
+        signalled: vec![pid(9002)],
+        ..Report::default()
+    };
+    let mut left = Report::default();
+    left.merge(last);
+    let _held = ending.lock().expect("lock");
+    left.settle(&[(pid(9002), Arc::clone(&ending))]);
+    assert_eq!(raws(&left.busy), [9002]);
+}

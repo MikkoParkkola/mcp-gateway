@@ -570,6 +570,8 @@ impl Report {
         self.skipped_identity.extend(last.skipped_identity);
         self.unvisited.extend(last.unvisited);
         self.hurried.extend(last.hurried);
+        // Kept beside `settle`'s re-read, which cannot see this case: a tree held through the final pass and
+        // released, still Pending, before R is read. `settle` names the opposite one: free in the pass, held at R.
         self.busy = last.busy;
         self.in_flight = last.in_flight;
         for list in [
