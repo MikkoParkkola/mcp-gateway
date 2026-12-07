@@ -338,10 +338,10 @@ pub(crate) enum Command {
         force: bool,
 
         /// Show what would change and write nothing
-        ///
-        /// May create the empty lock file next to the config and wait for another writer. Refusals of the secret
-        /// store, and failures only the write itself meets, are not predicted.
-        #[arg(long)]
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change and write nothing")
+        )]
         dry_run: bool,
 
         /// Stdio command and arguments (after `--` separator, claude/codex style)
@@ -370,10 +370,10 @@ pub(crate) enum Command {
         yes: bool,
 
         /// Show what would change and write nothing; asks nothing
-        ///
-        /// May create the empty lock file next to the config and wait for another writer. Refusals of the secret
-        /// store, and failures only the write itself meets, are not predicted.
-        #[arg(long)]
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change and write nothing; asks nothing")
+        )]
         dry_run: bool,
     },
 

@@ -10,8 +10,20 @@ use mcp_gateway::{cli::ConnectionMode, config::Config};
 
 use super::{
     ClientSpec, ExportAction, ExportTarget, build_gateway_entry, client_specs, export_one,
-    merge_into_config, merge_into_config_with_safety, resolve_mode, rollback_client_config,
+    merge_into_config_with_safety, resolve_mode, rollback_client_config,
 };
+
+/// The merge without its backup and check: the entry upserted, then written.
+fn merge_into_config(
+    path: &Path,
+    servers_key: &str,
+    entry_name: &str,
+    entry: &Value,
+) -> Result<ExportAction, String> {
+    let (doc, action) = super::planned_doc(path, servers_key, entry_name, entry)?;
+    super::write_doc(path, &doc)?;
+    Ok(action)
+}
 
 fn default_config() -> Config {
     Config::default()

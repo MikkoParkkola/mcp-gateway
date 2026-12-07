@@ -112,7 +112,18 @@ fn wizard_first_run_dry_run_refuses_a_pending_journal() {
     write_owner_only(&home.join(".gateway.yaml.replace-journal"), "{}\n");
     let target = home.join("gateway.yaml");
     let target = target.to_str().expect("utf-8").to_owned();
-    assert_refused_alike(home, &["setup", "wizard", "--yes", "--output", &target]);
+    let args = ["setup", "wizard", "--yes", "--output", &target];
+    // The refusal by name; then, beside the real run, the same stderr and exit code.
+    let mut dry = args.to_vec();
+    dry.push("--dry-run");
+    let preview = dry_run::run_logging(home, &dry, None, "warn");
+    assert!(!preview.status.success(), "{}", text(&preview.stdout));
+    assert!(
+        text(&preview.stderr).contains("has a write the gateway left pending"),
+        "{}",
+        text(&preview.stderr)
+    );
+    assert_refused_alike(home, &args);
 }
 
 /// A client config the export cannot merge (not JSON, or a server map that is not an object): the dry run reports

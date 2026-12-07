@@ -227,17 +227,6 @@ fn which_mcp_gateway() -> Option<PathBuf> {
 /// The write is atomic (tempfile + rename in the same directory).
 ///
 /// Returns the action taken, or an error string if the operation failed.
-pub fn merge_into_config(
-    path: &Path,
-    servers_key: &str,
-    entry_name: &str,
-    entry: &Value,
-) -> Result<ExportAction, String> {
-    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
-    write_doc(path, &doc)?;
-    Ok(action)
-}
-
 /// The client config with the entry upserted, and whether that creates or updates the file, worked out read-only:
 /// the check a dry run reports and the real write makes before any backup. A file that does not parse as plain JSON,
 /// or whose server map is not an object, is refused here.

@@ -29,6 +29,19 @@
 
 pub mod api;
 pub mod audit_lookup;
+
+/// The long help of a config writer's `--dry-run`: its short help `$first`, then the note all four share, so the
+/// note is written once.
+macro_rules! dry_run_long_help {
+    ($first:literal) => {
+        concat!(
+            $first,
+            "\n\nMay create the empty lock file next to the config and wait for another writer. Refusals of the \
+             secret store, and failures only the write itself meets, are not predicted."
+        )
+    };
+}
+pub(crate) use dry_run_long_help;
 mod command;
 /// The leaf commands' output classes and the remote leaves on the shared error shape, enforced by its rows.
 #[cfg(test)]
