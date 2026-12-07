@@ -59,6 +59,7 @@ async fn r_reaper_hurried_a_kill_cut_under_a_minimum_phase_marks_the_ending_hurr
     tree.set_ending(
         Ending::Graceful {
             eof: Duration::ZERO,
+            // limit-under-test (injected-clock): the phase is judged against instants the row hands in
             term: Duration::from_millis(10),
         },
         None,

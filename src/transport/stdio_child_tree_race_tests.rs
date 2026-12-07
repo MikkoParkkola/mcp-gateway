@@ -425,6 +425,7 @@ async fn r_k_hurried_the_return_marks_a_tree_it_kills_too_soon_after_its_sigterm
         let sent_at = if ahead {
             now + Duration::from_secs(30)
         } else {
+            // limit-under-test (injected-clock): a staged instant handed to the step, never waited on
             now.checked_sub(Duration::from_millis(150))
                 .expect("the clock is past the gap")
         };

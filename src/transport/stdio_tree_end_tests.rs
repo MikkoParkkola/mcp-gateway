@@ -627,6 +627,7 @@ fn r_deadline_a_held_entry_is_not_retried_past_the_deadline() {
         }
         fn kill_group(&self, leader: Pid) -> Result<(), i32> {
             self.calls.borrow_mut().push(Call::Group(raw(leader)));
+            // limit-under-test (injected-clock): the hand clock jumps past the deadline, nothing waits
             self.clock.set(self.deadline + Duration::from_millis(1));
             Ok(())
         }
