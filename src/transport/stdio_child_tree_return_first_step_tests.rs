@@ -235,6 +235,37 @@ async fn r_unrecorded_a_snapshot_after_the_leader_exited_keeps_the_mark() {
     );
 }
 
+/// A handover still inside its return snapshot has recorded nothing yet: a pass that runs then (K's, or the
+/// final one) must name the leader `unvisited`, since none of its members is on record. Sabotage: the mark is
+/// set only once the snapshot ends -> red.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn r_unrecorded_a_pass_during_the_return_snapshot_names_the_leader_unvisited() {
+    use super::super::super::tree_end::seam::{self, At};
+    let (_w, t) = started(RUNS, None).await;
+    let pid = leader(&t).await;
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    tree.publish_to(&returning_with_room());
+    let shared = Arc::clone(tree.end.as_ref().expect("published"));
+    let parked = seam::arm(At::InSnapshot, pid);
+    let step = std::thread::spawn(move || {
+        let _ = tree.reap_step(std::time::Instant::now());
+        tree
+    });
+    assert!(
+        parked.wait_reached(),
+        "premise: the first step is inside its snapshot"
+    );
+    let report = kill_at_return(&[shared], &HostPorts, std::time::Instant::now() + ROW_LIMIT);
+    parked.release();
+    drop(step.join().expect("the first step ends"));
+    assert_eq!(
+        report.unvisited,
+        [pid],
+        "a pass during the snapshot did not name the leader: {report:?}"
+    );
+}
+
 /// Within the budget, but no sweep can be built (the leader's start time unreadable): the first step records
 /// nothing, so the ending is marked unrecorded and R names the leader. Sabotage: the mark is set only past the
 /// budget -> red.
