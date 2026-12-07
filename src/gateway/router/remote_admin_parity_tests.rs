@@ -192,14 +192,18 @@ fn exit_for(status: u16) -> CliExit {
 
 /// `body` with each listed find's `find_id` checked and masked: it is an HMAC
 /// under a key each gateway draws for itself, so two gateways never agree.
-fn masked(body: &Value) -> Value {
+/// Only entries holding a `find_id` are touched: other bodies (the config
+/// snapshot) have a `servers` list too.
+fn masked(body: &Value, side: &str) -> Value {
     let mut body = body.clone();
     if let Some(servers) = body["servers"].as_array_mut() {
         for server in servers {
-            let id = server["find_id"].as_str().unwrap_or_default();
+            let Some(id) = server.get("find_id").and_then(Value::as_str) else {
+                continue;
+            };
             assert!(
                 id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-                "a find id is 64 hex digits: {id:?}"
+                "{side}: a find id is 64 hex digits: {id:?} in {server}"
             );
             server["find_id"] = Value::from("<find_id>");
         }
@@ -240,8 +244,8 @@ fn agree(
     );
     if exit == CliExit::Ok {
         assert_eq!(
-            masked(cli_body),
-            masked(ui_body),
+            masked(cli_body, &format!("CLI {argv:?}")),
+            masked(ui_body, &format!("UI {argv:?}")),
             "{argv:?}: the same body"
         );
     } else if let Some(reason) = ui_body["error"].as_str() {
