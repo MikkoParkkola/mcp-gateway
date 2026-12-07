@@ -294,20 +294,16 @@ pub(crate) fn judge_dir(dir: &File, configured: &Path) -> Result<(), PrivacyRefu
 
 /// What every files-store call checks of its held directory, as unix checks
 /// "a real directory, this account's own": the object rules of [`judge_dir`]
-/// and the owner. The owner is this user or the token's default owner (an
-/// elevated run creates as Administrators), so the account's own directory
-/// passes. The DACL rules (P1-P3, P5) stay with the probe, which repairs.
+/// and the owner, by the same owner rule as P4 in [`refusals`] (this user).
+/// The DACL rules (P1-P3, P5) stay with the probe, which repairs.
 pub(crate) fn judge_dir_owned(dir: &File, configured: &Path) -> Result<(), PrivacyRefusal> {
     judge_dir_object(dir, configured)?;
     let inspection = crate::win_acl::inspect(dir).map_err(|_| PrivacyRefusal::Unreadable)?;
-    let owner = inspection.owner.ok_or(PrivacyRefusal::Unreadable)?;
-    if &owner == user().map_err(|_| PrivacyRefusal::Unreadable)? {
-        return Ok(());
-    }
-    match crate::win_acl::current_owner_sid() {
-        Ok(token_owner) if token_owner == owner => Ok(()),
-        Ok(_) => Err(PrivacyRefusal::ForeignOwner(owner.to_sddl())),
-        Err(_) => Err(PrivacyRefusal::Unreadable),
+    let user = user().map_err(|_| PrivacyRefusal::Unreadable)?;
+    match inspection.owner {
+        Some(owner) if &owner == user => Ok(()),
+        Some(owner) => Err(PrivacyRefusal::ForeignOwner(owner.to_sddl())),
+        None => Err(PrivacyRefusal::Unreadable),
     }
 }
 
