@@ -13,20 +13,34 @@ use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visit
 
 /// The first object key `serde_json`'s `raw_value` feature reads specially:
 /// `Value` takes the member's string as a nested JSON document, which stands
-/// for the whole object, and accepts no member after it.
+/// for the whole object, and accepts no member after it. The nested document
+/// may not start or end with whitespace, and no object inside it may lead
+/// with this key (RUSTSEC-2026-0649, serde_json 1.0.157).
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
+
+/// The whitespace `serde_json` refuses around a nested raw-value document.
+const RAW_VALUE_PADDING: [char; 4] = [' ', '\n', '\t', '\r'];
 
 /// `None` when `Value` rejects `text`; otherwise whether the `Value` it would
 /// build is an object, an array or a string (the redactor's gate).
 pub(crate) fn walkable(text: &str) -> Option<bool> {
-    shape(text).map(|shape| matches!(shape, Shape::Container | Shape::String))
+    shape(text, RawToken::Follow).map(|shape| matches!(shape, Shape::Container | Shape::String))
 }
 
-fn shape(text: &str) -> Option<Shape> {
+fn shape(text: &str, token: RawToken) -> Option<Shape> {
     let mut de = serde_json::Deserializer::from_str(text);
-    let shape = Any.deserialize(&mut de).ok()?;
+    let shape = Any(token).deserialize(&mut de).ok()?;
     de.end().ok()?;
     Some(shape)
+}
+
+/// What an object led by [`RAW_VALUE_TOKEN`] means where it is read.
+#[derive(Clone, Copy)]
+enum RawToken {
+    /// In the document itself: the member's string is a nested document.
+    Follow,
+    /// Inside a nested raw-value document, where `serde_json` refuses it.
+    Refuse,
 }
 
 #[derive(Clone, Copy)]
@@ -37,7 +51,7 @@ enum Shape {
 }
 
 /// One value, read and dropped: the shape of the `Value` it would be.
-struct Any;
+struct Any(RawToken);
 
 impl<'de> DeserializeSeed<'de> for Any {
     type Value = Shape;
@@ -74,7 +88,7 @@ impl<'de> Visitor<'de> for Any {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Shape, A::Error> {
-        while seq.next_element_seed(Any)?.is_some() {}
+        while seq.next_element_seed(Any(self.0))?.is_some() {}
         Ok(Shape::Container)
     }
 
@@ -83,14 +97,24 @@ impl<'de> Visitor<'de> for Any {
         // raw-value member returns at once, so the deserializer's own end of
         // the map rejects any member after it.
         match map.next_key_seed(Key)? {
-            Some(true) => {
-                let nested: String = map.next_value()?;
-                shape(&nested).ok_or_else(|| de::Error::custom("invalid raw value"))
-            }
+            Some(true) => match self.0 {
+                RawToken::Follow => {
+                    let nested: String = map.next_value()?;
+                    if nested.starts_with(RAW_VALUE_PADDING) || nested.ends_with(RAW_VALUE_PADDING)
+                    {
+                        return Err(de::Error::custom(
+                            "RawValue has leading or trailing whitespace",
+                        ));
+                    }
+                    shape(&nested, RawToken::Refuse)
+                        .ok_or_else(|| de::Error::custom("invalid raw value"))
+                }
+                RawToken::Refuse => Err(de::Error::custom("unsupported nesting of RawValue")),
+            },
             Some(false) => {
-                map.next_value_seed(Any)?;
+                map.next_value_seed(Any(self.0))?;
                 while map.next_key_seed(Key)?.is_some() {
-                    map.next_value_seed(Any)?;
+                    map.next_value_seed(Any(self.0))?;
                 }
                 Ok(Shape::Container)
             }
