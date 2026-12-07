@@ -136,8 +136,11 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `add` | 17 |  |  |  | `mcp-gateway add --config`; `mcp-gateway add -c` |
 | `api` | 14 |  |  |  |  |
 | `audit` | 31 |  |  |  |  |
+| `backends` | 27 |  |  |  |  |
 | `cap` | 79 |  |  |  |  |
+| `config` | 18 |  |  |  |  |
 | `dashboard-link` | 10 |  |  |  |  |
+| `discovery` | 22 |  |  |  |  |
 | `doctor` | 13 |  |  |  |  |
 | `events` | 17 |  |  |  |  |
 | `get` | 9 |  |  |  | `mcp-gateway get --config`; `mcp-gateway get -c` |
@@ -150,6 +153,7 @@ Generated from the tables at the end; each row there carries the reason and migr
 | `list` | 9 |  |  |  | `mcp-gateway list --config`; `mcp-gateway list -c` |
 | `provenance` | 16 |  |  |  |  |
 | `ranking` |  |  |  | `mcp-gateway ranking`; `mcp-gateway ranking --help`; `mcp-gateway ranking -h`; `mcp-gateway ranking eval`; `mcp-gateway ranking eval --format`; `mcp-gateway ranking eval --help`; `mcp-gateway ranking eval -f`; `mcp-gateway ranking eval -h`; `mcp-gateway ranking eval <FILE>`; `mcp-gateway ranking help` |  |
+| `registry` | 12 |  |  |  |  |
 | `remove` | 11 |  |  |  | `mcp-gateway remove --config`; `mcp-gateway remove -c` |
 | `runtime` |  |  |  | `mcp-gateway runtime`; `mcp-gateway runtime --help`; `mcp-gateway runtime -h`; `mcp-gateway runtime compile`; `mcp-gateway runtime compile --both`; `mcp-gateway runtime compile --help`; `mcp-gateway runtime compile -h`; `mcp-gateway runtime compile <DESCRIPTOR>`; `mcp-gateway runtime help` |  |
 | `serve` | 4 |  |  |  |  |
