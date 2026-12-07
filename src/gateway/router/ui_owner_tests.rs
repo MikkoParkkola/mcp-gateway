@@ -152,7 +152,11 @@ async fn the_config_snapshot_lists_servers_by_name() {
         .iter()
         .filter_map(|s| s["name"].as_str())
         .collect();
-    assert_eq!(names, ["apple", "banana", "kiwi", "mango", "zebra"], "{body}");
+    assert_eq!(
+        names,
+        ["apple", "banana", "kiwi", "mango", "zebra"],
+        "{body}"
+    );
 }
 
 /// O9: `/ui/api/status`, open to every caller, never carries an owner. An
