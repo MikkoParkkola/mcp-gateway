@@ -10,6 +10,37 @@ use crate::transport::signal_log::{self, Esrch, Sent};
 /// A leader that keeps running until its stdin closes (the transport's drop).
 const RUNS: &str = "while IFS= read -r l; do :; done";
 
+/// R-reaper-hurried: the reaper's own SIGTERM is read as landing a whole kill reserve after its step, so the
+/// stop's slack cuts the kill under a minimum phase after it: the tree's ending is marked hurried, which R names.
+/// A hand clock places the send; the step is driven by hand. Sabotage: the step drops the hurried mark -> red.
+#[tokio::test]
+async fn r_reaper_hurried_a_kill_cut_under_a_minimum_phase_marks_the_ending_hurried() {
+    use super::super::super::reaper::{KILL_RESERVE, StopDeadline};
+    let (_w, t) = started(RUNS, None).await;
+    let _ = leader(&t).await;
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    tree.publish_to(&std::sync::Arc::new(StopDeadline::default()));
+    tree.set_ending(
+        Ending::Graceful {
+            eof: Duration::ZERO,
+            term: Duration::from_millis(10),
+        },
+        None,
+    );
+    let now = std::time::Instant::now();
+    let landed = now + KILL_RESERVE;
+    assert!(tree.in_grace(now, &|| landed), "premise: the tree still waits");
+    let end = tree
+        .end
+        .as_ref()
+        .expect("premise: published")
+        .lock()
+        .expect("lock")
+        .clone();
+    assert_eq!(end.term_sent_at, Some(landed), "premise: the SIGTERM is on record");
+    assert!(end.hurried, "a kill cut under a minimum phase did not mark the ending hurried");
+}
+
 // Premise of the failed-kill row: its bound ends before the stretched grace, so
 // the A5 settle signal cannot come due inside it and stand in for the retry.
 const _: () = assert!(ROW_LIMIT.as_nanos() < HANG_BOUND.as_nanos());
