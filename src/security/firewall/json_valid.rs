@@ -17,7 +17,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visit
 /// `Value` takes the member's string as a nested JSON document, which stands
 /// for the whole object, and accepts no member after it. The nested document
 /// may not start or end with whitespace, and no object inside it may lead
-/// with this key (RUSTSEC-2026-0649 and RUSTSEC-2026-0650, serde_json 1.0.157).
+/// with this key (RUSTSEC-2026-0649 and RUSTSEC-2026-0650, `serde_json` 1.0.157).
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
 /// The whitespace `serde_json` refuses around a nested raw-value document.
