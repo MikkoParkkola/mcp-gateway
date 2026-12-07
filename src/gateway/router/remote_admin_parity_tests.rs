@@ -183,24 +183,76 @@ fn exit_for(status: u16) -> CliExit {
     }
 }
 
-/// One step: the UI's request on `ui_gw`, the command on `cli_gw`, then the
-/// same answer, the same gateway.yaml and the same audit record.
+/// `body` with each listed find's `find_id` checked and masked: it is an HMAC
+/// under a key each gateway draws for itself, so two gateways never agree.
+fn masked(body: &Value) -> Value {
+    let mut body = body.clone();
+    if let Some(servers) = body["servers"].as_array_mut() {
+        for server in servers {
+            let id = server["find_id"].as_str().unwrap_or_default();
+            assert!(
+                id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+                "a find id is 64 hex digits: {id:?}"
+            );
+            server["find_id"] = Value::from("<find_id>");
+        }
+    }
+    body
+}
+
+/// One step: the UI's request on `ui_gw`, the command on `cli_gw`, then
+/// [`agree`]. Both bodies.
 async fn same(
     (ui_gw, cli_gw): (&Gw, &Gw),
     (method, path, body): (reqwest::Method, &str, Option<Value>),
     argv: &[&str],
-) -> Value {
+) -> (Value, Value) {
     let (status, ui_body) = ui(ui_gw, method, path, body.as_ref()).await;
     let (exit, cli_body, stderr) = cli(cli_gw, argv).await;
-    assert_eq!(exit, exit_for(status), "{argv:?}: the UI got {status}: {stderr}");
+    agree(
+        (ui_gw, cli_gw),
+        (status, &ui_body),
+        (exit, &cli_body, &stderr),
+        argv,
+    );
+    (ui_body, cli_body)
+}
+
+/// The same answer (exit for status; body, or the UI's reason on a refusal),
+/// the same gateway.yaml and the same audit record.
+fn agree(
+    (ui_gw, cli_gw): (&Gw, &Gw),
+    (status, ui_body): (u16, &Value),
+    (exit, cli_body, stderr): (CliExit, &Value, &str),
+    argv: &[&str],
+) {
+    assert_eq!(
+        exit,
+        exit_for(status),
+        "{argv:?}: the UI got {status}: {stderr}"
+    );
     if exit == CliExit::Ok {
-        assert_eq!(cli_body, ui_body, "{argv:?}: the same body");
+        assert_eq!(
+            masked(cli_body),
+            masked(ui_body),
+            "{argv:?}: the same body"
+        );
     } else if let Some(reason) = ui_body["error"].as_str() {
-        assert!(stderr.contains(reason), "{argv:?}: the UI's reason {reason:?} in {stderr}");
+        assert!(
+            stderr.contains(reason),
+            "{argv:?}: the UI's reason {reason:?} in {stderr}"
+        );
     }
-    assert_eq!(cli_gw.yaml(), ui_gw.yaml(), "{argv:?}: the same gateway.yaml");
-    assert_eq!(cli_gw.events(), ui_gw.events(), "{argv:?}: the same audit record");
-    ui_body
+    assert_eq!(
+        cli_gw.yaml(),
+        ui_gw.yaml(),
+        "{argv:?}: the same gateway.yaml"
+    );
+    assert_eq!(
+        cli_gw.events(),
+        ui_gw.events(),
+        "{argv:?}: the same audit record"
+    );
 }
 
 /// CLIREMOTE.15: every command of this slice, in an order that changes the
@@ -243,32 +295,43 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
     for (method, path, body, argv) in first {
         same(pair, (method, path, body), argv).await;
     }
-    let listing = same(
+    let (ui_listing, cli_listing) = same(
         pair,
         (Method::GET, "/ui/api/discovery", None),
         &["discovery", "list", "--source", "gateway"],
     )
     .await;
-    let find_id = listing["servers"][0]["find_id"]
-        .as_str()
-        .expect("a listed find");
-    let revision = listing["revision"].as_str().expect("a listing revision");
-    let adopt = json!({"find_id": find_id, "revision": revision});
+    // Each side adopts the find its own listing named, at that listing's
+    // revision: a find id holds only on the gateway that listed it.
+    let listed = |listing: &Value| {
+        let id = listing["servers"][0]["find_id"].as_str();
+        let revision = listing["revision"].as_str();
+        (
+            id.expect("a listed find").to_owned(),
+            revision.expect("a listing revision").to_owned(),
+        )
+    };
+    let (ui_id, ui_revision) = listed(&ui_listing);
+    let (cli_id, cli_revision) = listed(&cli_listing);
+    let adopt = json!({"find_id": ui_id, "revision": ui_revision});
+    let (status, ui_body) = ui(
+        &ui_gw,
+        Method::POST,
+        "/ui/api/discovery/adopt",
+        Some(&adopt),
+    )
+    .await;
     let argv = [
         "discovery",
         "adopt",
-        find_id,
+        cli_id.as_str(),
         "--source",
         "gateway",
         "--revision",
-        revision,
+        cli_revision.as_str(),
     ];
-    same(
-        pair,
-        (Method::POST, "/ui/api/discovery/adopt", Some(adopt)),
-        &argv,
-    )
-    .await;
+    let (exit, cli_body, stderr) = cli(&cli_gw, &argv).await;
+    agree(pair, (status, &ui_body), (exit, &cli_body, &stderr), &argv);
     for name in ["fresh", "nope"] {
         let path = format!("/ui/api/backends/{name}");
         same(
