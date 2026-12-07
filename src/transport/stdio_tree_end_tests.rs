@@ -686,3 +686,24 @@ fn r_deadline_a_held_entry_is_not_retried_past_the_deadline() {
     );
     assert_eq!(raws(&report.busy), [9402, 9403]);
 }
+
+/// R-released-settle: K's group kill fails on a Pending tree (EPERM), the tree is then dropped (Released), and the
+/// final pass names it `refused_gone`: R names one outcome for the ending, the latest. Sabotage: settle leaves a
+/// Released leader's earlier failure -> red.
+#[test]
+fn r_released_settle_names_one_outcome_for_a_released_leader() {
+    let mut fake = Fake::new();
+    fake.refuse_group.insert(1301, 1);
+    let e = end(1301, EndState::Pending);
+    let mut k = kill_at_return(std::slice::from_ref(&e), &fake, fake.far_deadline());
+    assert_eq!(raws(&k.failed), [1301], "premise: K's kill failed");
+    e.lock().expect("lock").state = EndState::Released;
+    let last = kill_at_return(std::slice::from_ref(&e), &fake, fake.far_deadline());
+    k.merge(last);
+    k.settle(&[(pid(1301), Arc::clone(&e))]);
+    assert_eq!(raws(&k.refused_gone), [1301], "the latest outcome: {k:?}");
+    assert!(
+        k.failed.is_empty(),
+        "a Released leader is still named failed: {k:?}"
+    );
+}

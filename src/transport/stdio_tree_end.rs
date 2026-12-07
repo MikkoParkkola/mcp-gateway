@@ -565,9 +565,7 @@ pub(super) async fn end_at_return(
     published: &parking_lot::Mutex<Published>,
     deadline: tokio::time::Instant,
 ) -> [Report; 2] {
-    let last_call = deadline
-        .checked_sub(super::reaper::MIN_PHASE)
-        .unwrap_or(deadline);
+    let last_call = k_cutoff(deadline);
     let first = published.lock().take_copy(Admission::Finalized);
     let k_pass = kill_published(&first, &HostPorts, last_call.into_std());
     wait_until(last_call, || {
@@ -598,6 +596,14 @@ pub(super) async fn end_at_return(
         tracing::warn!("{line}");
     }
     [k_pass, last_pass]
+}
+
+/// When K's pass and the wait for handovers in flight end: one minimum phase before `deadline`, which the final
+/// pass keeps for itself.
+pub(super) fn k_cutoff(deadline: tokio::time::Instant) -> tokio::time::Instant {
+    deadline
+        .checked_sub(super::reaper::MIN_PHASE)
+        .unwrap_or(deadline)
 }
 
 /// Wait, looking again at the reaper's own tick (or at `by`, if that comes first), until `done` holds or `by`

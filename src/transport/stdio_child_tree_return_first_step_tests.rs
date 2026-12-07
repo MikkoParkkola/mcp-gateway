@@ -181,3 +181,80 @@ async fn r_return_no_freeze_runs_before_k() {
         "the sweep runs on a later step: {sent:?}"
     );
 }
+
+/// The return's three cuts: snapshots that use their whole budget still leave K a minimum phase before its
+/// cutoff, and the final pass keeps its own before the deadline. Sabotage: the snapshots end at K's cutoff -> red.
+#[tokio::test]
+async fn r_return_full_snapshots_still_leave_k_a_minimum_phase() {
+    use super::super::super::reaper::MIN_PHASE;
+    use super::super::super::tree_end::k_cutoff;
+    let (_w, t) = started(RUNS, None).await;
+    let _ = leader(&t).await;
+    let at = tokio::time::Instant::now() + HANG_BOUND;
+    let deadline = Arc::new(StopDeadline::default());
+    deadline.begin_return(at);
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    tree.publish_to(&deadline);
+    let until = tree.snapshot_until.expect("premise: a snapshot bound");
+    let k_ends = k_cutoff(at).into_std();
+    assert!(
+        until + MIN_PHASE <= k_ends,
+        "full snapshots leave K under a minimum phase: {until:?} vs {k_ends:?}"
+    );
+    assert!(
+        k_ends + MIN_PHASE <= at.into_std(),
+        "the final pass keeps a minimum phase"
+    );
+}
+
+/// Past the budget the ending is marked unrecorded; the leader then exits, its descendants reparented, and a
+/// later snapshot finds nothing. That view was not taken while the leader anchored the tree, so the mark stays
+/// and R still names the leader `unvisited`. Sabotage: any snapshot clears the mark -> red.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn r_unrecorded_a_snapshot_after_the_leader_exited_keeps_the_mark() {
+    let (_w, t) = started(RUNS, None).await;
+    let pid = leader(&t).await;
+    let deadline = Arc::new(StopDeadline::default());
+    deadline.begin_return(tokio::time::Instant::now());
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    tree.publish_to(&deadline);
+    assert!(matches!(
+        tree.reap_step(std::time::Instant::now()),
+        Reap::Pending
+    ));
+    assert!(ending(&tree).unrecorded, "premise: marked past the budget");
+    // The transport's drop closes the leader's stdin: it exits, unreaped.
+    drop(Arc::into_inner(t).expect("the only handle"));
+    poll_until("the leader exits", || kernel_view(pid) == Some(true)).await;
+    tree.sweep_snapshot(HANG_BOUND);
+    let end = ending(&tree);
+    assert!(
+        end.unrecorded,
+        "a snapshot after the leader exited cleared the mark: {end:?}"
+    );
+}
+
+/// Within the budget, but no sweep can be built (the leader's start time unreadable): the first step records
+/// nothing, so the ending is marked unrecorded and R names the leader. Sabotage: the mark is set only past the
+/// budget -> red.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn r_unrecorded_a_return_snapshot_with_no_sweep_marks_the_ending() {
+    let (_w, t) = started(RUNS, None).await;
+    let _ = leader(&t).await;
+    let mut tree = t.child.lock().tree.take().expect("a started tree");
+    // Both: a snapshot rebuilds a missing sweep from its root.
+    tree.sweep = None;
+    tree.sweep_root = None;
+    tree.publish_to(&returning_with_room());
+    assert!(matches!(
+        tree.reap_step(std::time::Instant::now()),
+        Reap::Pending
+    ));
+    let end = ending(&tree);
+    assert!(
+        end.unrecorded,
+        "a return snapshot that recorded nothing left the ending unmarked: {end:?}"
+    );
+}
