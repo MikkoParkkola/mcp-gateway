@@ -12,9 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **An anonymous daily heartbeat.** Official release builds send one small
-  report a day: project, event, version, runtime, an install id, the install
-  date and a machine id. `DO_NOT_TRACK` or `NO_TELEMETRY` turns it off, and it
-  stays off under CI. Startup and requests never wait for it. The README's
+  report a day: project, event, version, runtime, an install id and the
+  install date. `DO_NOT_TRACK` or `NO_TELEMETRY` turns it off, and it stays
+  off under CI. Startup and requests never wait for it. The README's
   Privacy section has the details.
   ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
 
