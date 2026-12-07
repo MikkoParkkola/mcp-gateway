@@ -90,7 +90,11 @@ impl Gw {
             TransparencyLogger::open(Arc::new(
                 crate::security::transparency_log::TransparencyLogConfig {
                     enabled: true,
-                    path: dir.path().join("audit.jsonl").to_string_lossy().into_owned(),
+                    path: dir
+                        .path()
+                        .join("audit.jsonl")
+                        .to_string_lossy()
+                        .into_owned(),
                     key_id: "remote-admin-parity".to_string(),
                     ..Default::default()
                 },
@@ -160,7 +164,10 @@ async fn ui(gw: &Gw, method: reqwest::Method, path: &str, body: Option<&Value>) 
     let response = request.send().await.expect("the gateway answers");
     let status = response.status().as_u16();
     let bytes = response.bytes().await.expect("the body reads");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 /// The command `argv` against `gw`: its exit and its stdout as JSON (`Null`

@@ -373,7 +373,15 @@ fn a_name_that_is_no_segment_is_refused() {
     for name in ["", ".", ".."] {
         for argv in [
             vec!["remove", name, "--yes", "--gateway", GW],
-            vec!["backends", "update", name, "--enabled", "true", "--gateway", GW],
+            vec![
+                "backends",
+                "update",
+                name,
+                "--enabled",
+                "true",
+                "--gateway",
+                GW,
+            ],
             vec!["backends", "revive", name, "--gateway", GW],
         ] {
             let cli = parse(&argv);
