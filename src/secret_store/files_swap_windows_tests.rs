@@ -125,16 +125,13 @@ fn w_create_never_writes_through_the_junction() {
         !rig.elsewhere.path().join(&name).exists(),
         "created through the junction"
     );
-    match swap {
+    if swap == Swap::Landed {
         // The path no longer names the judged directory: refused, taken back.
-        Swap::Landed => {
-            assert!(got.is_err(), "a stale reference: {got:?}");
-            assert!(!judged(&rig, swap).join(&name).exists(), "left behind");
-        }
-        _ => {
-            assert_eq!(got, Ok(()));
-            assert!(judged(&rig, swap).join(&name).exists(), "not created");
-        }
+        assert!(got.is_err(), "a stale reference: {got:?}");
+        assert!(!judged(&rig, swap).join(&name).exists(), "left behind");
+    } else {
+        assert_eq!(got, Ok(()));
+        assert!(judged(&rig, swap).join(&name).exists(), "not created");
     }
 }
 
