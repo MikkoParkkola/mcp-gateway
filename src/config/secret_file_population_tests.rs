@@ -379,7 +379,7 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the control peer's /proc/<pid>/stat and status (start time, parent pid, uids) through one directory fd; the kernel's process table, no secret",
     ),
     (
-        "src/preview_sandbox/linux/mod.rs",
+        "src/preview_sandbox/linux/host_facts.rs",
         "kernel settings under /proc/sys, read to name why a host refuses user namespaces; no secret",
     ),
     (
@@ -400,6 +400,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     (
         "src/preview_sandbox/linux/fetch_rows.rs",
+        "test-only (cfg(test)): writes the fetch rows' CA bundle and a copy of the host's npm with hostile npmrc files into scratch dirs, and canary files under /usr/local (two new files, and a planted token line in npm's builtin npmrc) that it removes or restores; no secret",
+    ),
+    (
+        "src/preview_sandbox/linux/fetch_rows/npm_tree_rows.rs",
         "test-only (cfg(test)): writes the fetch rows' CA bundle and a copy of the host's npm with hostile npmrc files into scratch dirs, and canary files under /usr/local (two new files, and a planted token line in npm's builtin npmrc) that it removes or restores; no secret",
     ),
     (
