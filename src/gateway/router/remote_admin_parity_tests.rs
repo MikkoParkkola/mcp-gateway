@@ -25,7 +25,7 @@ use crate::security::TransparencyLogger;
 const BEARER: &str = "remote-admin-parity-key-4f1c";
 /// A key that is not an admin.
 const VIEWER: &str = "remote-admin-parity-viewer-9b2e";
-/// An admin key scoped to backend `a` only, so not a gateway admin.
+/// An admin key scoped to one backend no step touches, so not a gateway admin.
 const SCOPED: &str = "remote-admin-parity-scoped-3a7d";
 /// An admin key whose expiry has passed.
 const EXPIRED: &str = "remote-admin-parity-expired-6e0b";
@@ -134,11 +134,16 @@ impl Gw {
                 key(BEARER, "parity-admin", true),
                 key(VIEWER, "parity-viewer", false),
                 ApiKeyConfig {
-                    backends: vec!["a".to_string()],
+                    backends: vec!["untouched".to_string()],
                     ..key(SCOPED, "parity-scoped-admin", true)
                 },
                 ApiKeyConfig {
-                    expires_at: Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+                    // A fixed past instant: both gateways hold the same key.
+                    expires_at: Some(
+                        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                            .expect("a fixed instant")
+                            .with_timezone(&chrono::Utc),
+                    ),
                     ..key(EXPIRED, "parity-expired-admin", true)
                 },
             ],
@@ -426,8 +431,12 @@ fn agree(
             "{argv:?}: stdout is the gateway's body"
         );
     } else {
-        let reason = answered["error"]
+        // A UI refusal's `error` is its text; the auth layer's 401 is a
+        // JSON-RPC error whose text is `error.message`.
+        let error = &answered["error"];
+        let reason = error
             .as_str()
+            .or_else(|| error["message"].as_str())
             .unwrap_or_else(|| panic!("{argv:?}: a refusal names its error: {answered}"));
         assert!(
             ran.stderr.contains(reason),
