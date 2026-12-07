@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The daily anonymous heartbeat: at most one POST per UTC day per data
-//! directory to the shared receiver, with five fields and nothing else.
-//! Skipped on Windows (the 3.5 line sends none there), in development
-//! builds, CI and a proxied environment, and under `DO_NOT_TRACK` or
+//! directory to the shared receiver, with `project`, `event`, `version`,
+//! `runtime`, `install_id` and, when it can be read or recorded,
+//! `install_date`, and nothing else. Sent only by official release builds;
+//! skipped on Windows (the 3.5 line sends none there), in every other build,
+//! CI and a proxied environment, and under `DO_NOT_TRACK` or
 //! `NO_TELEMETRY`. README.md, "Privacy", states exactly what is sent and stored.
 
 use std::collections::BTreeMap;
@@ -190,7 +192,10 @@ fn sync_dir_of(path: &Path) -> std::io::Result<()> {
 
 /// Off unix there is no heartbeat state, so a check never touches a file.
 #[cfg(not(unix))]
-fn prepare(_data_dir: &Path, _date: chrono::NaiveDate) -> Result<String, Outcome> {
+fn prepare(
+    _data_dir: &Path,
+    _date: chrono::NaiveDate,
+) -> Result<(String, Option<String>), Outcome> {
     Err(Outcome::Skipped(Skip::Windows))
 }
 
@@ -211,30 +216,18 @@ fn state_dir(data_dir: &Path) -> std::io::Result<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    require_private(&dir, Kind::Dir)?;
+    require_private_dir(&dir)?;
     Ok(dir)
 }
 
-/// What an existing entry must be.
+/// `path` is a real directory (not a link) that only this account can reach.
 #[cfg(unix)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Dir,
-    File,
-}
-
-/// `path` is a real `kind` (not a link) that only this account can reach.
-#[cfg(unix)]
-fn require_private(path: &Path, kind: Kind) -> std::io::Result<()> {
+fn require_private_dir(path: &Path) -> std::io::Result<()> {
     let refused =
         |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why.to_owned());
     let meta = std::fs::symlink_metadata(path)?;
-    let right_kind = match kind {
-        Kind::Dir => meta.is_dir(),
-        Kind::File => meta.is_file(),
-    };
-    if !right_kind {
-        return Err(refused("not the expected kind of entry"));
+    if !meta.is_dir() {
+        return Err(refused("not a directory"));
     }
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -251,17 +244,64 @@ fn is_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The longest state file the heartbeat reads; anything longer is invalid.
+#[cfg(unix)]
+const MAX_STATE_FILE: u64 = 64;
+
+/// The bytes of the private state file at `path`, `None` when nothing is
+/// there. The open never follows a link and never blocks (a FIFO planted at
+/// the name cannot hold the thread); the opened handle must be a regular
+/// file only this account can reach, and at most [`MAX_STATE_FILE`] bytes.
+#[cfg(unix)]
+fn read_private_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use rustix::fs::{Mode, OFlags};
+    use std::io::Read as _;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = match rustix::fs::open(path, flags, Mode::empty()) {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(e) => {
+            let e = std::io::Error::from(e);
+            return if e.kind() == std::io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(e)
+            };
+        }
+    };
+    // Judged on the handle itself, so the entry checked is the one read.
+    let meta = file.metadata()?;
+    let refused =
+        |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why.to_owned());
+    if !meta.is_file() {
+        return Err(refused("not a regular file"));
+    }
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(refused("group or world access"));
+        }
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_STATE_FILE + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_STATE_FILE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "longer than any valid state file",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 /// The published id, `None` when there is none yet. An entry that is not a
 /// private file, or does not hold exactly an id, is an error: it is never
 /// replaced, so that install stays silent rather than minting a second id.
 #[cfg(unix)]
 fn read_install_id(dir: &Path) -> std::io::Result<Option<String>> {
-    let path = dir.join("install-id");
-    if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    let Some(bytes) = read_private_file(&dir.join("install-id"))? else {
         return Ok(None);
-    }
-    require_private(&path, Kind::File)?;
-    let id = std::fs::read_to_string(&path)?;
+    };
+    let id = String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8"))?;
     if !is_id(&id) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -271,20 +311,36 @@ fn read_install_id(dir: &Path) -> std::io::Result<Option<String>> {
     Ok(Some(id))
 }
 
+/// A new private scratch file in `dir` holding `text`, synced; removed again
+/// when any step fails.
+#[cfg(unix)]
+fn write_scratch(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    let scratch = dir.join(format!("scratch-{}", uuid::Uuid::new_v4().simple()));
+    let written = create_new_private(&scratch).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    match written {
+        Ok(()) => Ok(scratch),
+        Err(e) => {
+            let _ = std::fs::remove_file(&scratch);
+            Err(e)
+        }
+    }
+}
+
 /// Publish a new id whole: a private scratch file, synced, hard-linked to
 /// `install-id` (a link never replaces a name). When another process won the
 /// name first, its id is the one used.
 #[cfg(unix)]
 fn publish_id(dir: &Path) -> std::io::Result<String> {
-    use std::io::Write as _;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let scratch = dir.join(format!("scratch-{id}"));
-    let written = create_new_private(&scratch).and_then(|mut f| {
-        f.write_all(id.as_bytes())?;
-        f.sync_all()
+    let linked = write_scratch(dir, &id).and_then(|scratch| {
+        let linked = std::fs::hard_link(&scratch, dir.join("install-id"));
+        let _ = std::fs::remove_file(&scratch);
+        linked
     });
-    let linked = written.and_then(|()| std::fs::hard_link(&scratch, dir.join("install-id")));
-    let _ = std::fs::remove_file(&scratch);
     match linked {
         Ok(()) => {
             sync_dir_of(&dir.join("install-id"))?;
@@ -314,18 +370,86 @@ fn claim_day(dir: &Path, date: chrono::NaiveDate) -> std::io::Result<bool> {
     }
 }
 
-/// The filesystem half of a check: the dir, the id, the day's claim. Runs
-/// on its own thread; any failure stops the check before the send.
+/// The owner id and date of an `install-date` line: exactly `<id> <YYYY-MM-DD>`
+/// with a real calendar day, nothing before, between or after.
 #[cfg(unix)]
-fn prepare(data_dir: &Path, date: chrono::NaiveDate) -> Result<String, Outcome> {
+fn parse_date_line(bytes: &[u8]) -> Option<(&str, chrono::NaiveDate)> {
+    let line = std::str::from_utf8(bytes).ok()?;
+    let (id, date) = line.split_once(' ')?;
+    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    // The round trip refuses forms the parser tolerates, such as `2026-1-5`.
+    (is_id(id) && parsed.to_string() == date).then_some((id, parsed))
+}
+
+/// The date `install-date` records for `id`, if it holds a valid line for it.
+#[cfg(unix)]
+fn recorded_date(path: &Path, id: &str) -> Option<String> {
+    let bytes = read_private_file(path).ok()??;
+    let (owner, date) = parse_date_line(&bytes)?;
+    (owner == id).then(|| date.to_string())
+}
+
+/// The install date kept beside `id` in `install-date` as `<id> <date>`.
+/// Missing: written with `today`, by link so racing checks keep one date.
+/// A valid line for another id (the id was reset): replaced by a rename over
+/// it. Anything else at the name (a link, a directory, a shared, unreadable,
+/// oversized or malformed file) gives no date and is left as it is; the
+/// check then sends without the field.
+#[cfg(unix)]
+fn install_date(dir: &Path, id: &str, today: chrono::NaiveDate) -> Option<String> {
+    let path = dir.join("install-date");
+    let line = format!("{id} {today}");
+    let read = read_private_file(&path).ok()?;
+    let owner = match &read {
+        None => None,
+        Some(bytes) => Some(parse_date_line(bytes)?),
+    };
+    match owner {
+        Some((owner, date)) if owner == id => Some(date.to_string()),
+        Some(_) => {
+            let scratch = write_scratch(dir, &line).ok()?;
+            if std::fs::rename(&scratch, &path).is_err() {
+                let _ = std::fs::remove_file(&scratch);
+                return None;
+            }
+            let _ = sync_dir_of(&path);
+            Some(today.to_string())
+        }
+        None => {
+            let scratch = write_scratch(dir, &line).ok()?;
+            let linked = std::fs::hard_link(&scratch, &path);
+            let _ = std::fs::remove_file(&scratch);
+            match linked {
+                Ok(()) => {
+                    let _ = sync_dir_of(&path);
+                    Some(today.to_string())
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    recorded_date(&path, id)
+                }
+                Err(_) => None,
+            }
+        }
+    }
+}
+
+/// The filesystem half of a check: the dir, the id, the install date, the
+/// day's claim. Runs on its own thread; any failure but the date's stops the
+/// check before the send.
+#[cfg(unix)]
+fn prepare(
+    data_dir: &Path,
+    date: chrono::NaiveDate,
+) -> Result<(String, Option<String>), Outcome> {
     let dir = state_dir(data_dir).map_err(|_| Outcome::NoId)?;
     let id = match read_install_id(&dir) {
         Ok(Some(id)) => id,
         Ok(None) => publish_id(&dir).map_err(|_| Outcome::NoId)?,
         Err(_) => return Err(Outcome::NoId),
     };
+    let installed = install_date(&dir, &id, date);
     match claim_day(&dir, date) {
-        Ok(true) => Ok(id),
+        Ok(true) => Ok((id, installed)),
         Ok(false) | Err(_) => Err(Outcome::NoClaim),
     }
 }
@@ -369,8 +493,8 @@ pub(crate) async fn heartbeat_once(
     if spawned.is_err() {
         return Outcome::NoId;
     }
-    let id = match rx.await {
-        Ok(Ok(id)) => id,
+    let (id, installed) = match rx.await {
+        Ok(Ok(found)) => found,
         Ok(Err(outcome)) => return outcome,
         Err(_) => return Outcome::NoId,
     };
@@ -380,12 +504,18 @@ pub(crate) async fn heartbeat_once(
     if today() != Some(date) {
         return Outcome::DateMoved;
     }
-    send(client, url, &id).await
+    send(client, url, &id, installed.as_deref()).await
 }
 
-/// The request: exactly the five fields. Any status but 2xx, and any error,
-/// is a failed send; none is retried.
-async fn send(client: &reqwest::Client, url: &str, install_id: &str) -> Outcome {
+/// The request: the five fields, plus `install_date` when there is one (left
+/// out, not null, when there is none). Any status but 2xx, and any error, is
+/// a failed send; none is retried.
+async fn send(
+    client: &reqwest::Client,
+    url: &str,
+    install_id: &str,
+    install_date: Option<&str>,
+) -> Outcome {
     #[derive(serde::Serialize)]
     struct Payload<'a> {
         project: &'a str,
@@ -393,6 +523,8 @@ async fn send(client: &reqwest::Client, url: &str, install_id: &str) -> Outcome 
         version: &'a str,
         runtime: String,
         install_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        install_date: Option<&'a str>,
     }
     let payload = Payload {
         project: PROJECT,
@@ -400,6 +532,7 @@ async fn send(client: &reqwest::Client, url: &str, install_id: &str) -> Outcome 
         version: env!("CARGO_PKG_VERSION"),
         runtime: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
         install_id,
+        install_date,
     };
     let Ok(body) = serde_json::to_vec(&payload) else {
         return Outcome::Failed;
