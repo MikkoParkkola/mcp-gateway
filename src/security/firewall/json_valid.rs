@@ -5,7 +5,9 @@
 //! decided without building it (MIK-8774). Read through the same
 //! deserializer as `Value`, so surrogates, number range, nesting depth and
 //! trailing characters are judged by the same code; the only memory it adds
-//! is `serde_json`'s own scratch for one escaped token.
+//! is `serde_json`'s own scratch for one escaped token, and an owned copy of
+//! each raw-value member's nested document while it is read (one level at a
+//! time, since a raw-value token inside one is refused).
 
 use std::fmt;
 
@@ -15,7 +17,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visit
 /// `Value` takes the member's string as a nested JSON document, which stands
 /// for the whole object, and accepts no member after it. The nested document
 /// may not start or end with whitespace, and no object inside it may lead
-/// with this key (RUSTSEC-2026-0649, serde_json 1.0.157).
+/// with this key (RUSTSEC-2026-0649 and RUSTSEC-2026-0650, serde_json 1.0.157).
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
 /// The whitespace `serde_json` refuses around a nested raw-value document.
