@@ -4869,7 +4869,7 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | `MCP_GATEWAY_AUTH__ENABLED`, `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK`, `MCP_GATEWAY_HOST`, `MCP_GATEWAY_SECRETS__STORE`, `MCP_GATEWAY_SERVER__PUBLIC_URL` | hidden | hidden variable: still read and applied; left out of the docs; UPGRADING names it |  |
 | `MCP_GATEWAY_KIND_CLUSTER`, `MCP_GATEWAY_KIND_KEEP`, `MCP_GATEWAY_KIND_NAMESPACE`, `MCP_GATEWAY_ROLLOUT_TIMEOUT`, `MCP_GATEWAY_RUNTIME_DOCKER_IMAGE`, `MCP_GATEWAY_RUNTIME_DOCKER_RESTART_IMAGE`, `MCP_GATEWAY_RUNTIME_DOCKER_SMOKE` | hidden | test-only; docs say so |  |
 | `MCP_GATEWAY_MUTANT`, `MCP_GATEWAY_MUTANT_CHILD`, `MCP_GATEWAY_TEST_CLOCK`, `MCP_GATEWAY_TEST_ERA_PROBE_CAP_MS`, `MCP_GATEWAY_TEST_HOLD_CAPABILITY_SCAN`, `MCP_GATEWAY_TEST_HOME_DIR`, `MCP_GATEWAY_TEST_PAUSE_AT_PUBLISHED`, `MCP_GATEWAY_TEST_SANDBOX_FAULT`, `MCP_GATEWAY_TEST_TRUST_CA` | hidden | test-only |  |
-| `MCP_GATEWAY_OFFICIAL_RELEASE` | hidden | unset: the build is unofficial and sends no heartbeat (a packaged .crate build is official without it) |  |
+| `MCP_GATEWAY_OFFICIAL_RELEASE` | hidden | unset: the build is unofficial and its heartbeat reports the version with +source (a packaged .crate build is official without it) |  |
 | `MCP_GATEWAY_PROTOCOL_REVISION_WINDOW` | hidden | replaces `server.protocol_revision_window`; see upgrading.d/8783.md |  |
 ### HTTP routes
 

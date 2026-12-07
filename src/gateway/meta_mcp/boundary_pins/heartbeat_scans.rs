@@ -4,7 +4,8 @@
 //! called and with what, that every gateway test helper and every launch of
 //! the gateway image in our scripts and workflows opts out, that the
 //! privacy page states the facts the code fixes, and that the official-build
-//! marker is wired where release builds are made (W1-W6).
+//! marker is wired where release builds are made (W1-W6); it picks the
+//! version a build reports, never whether it sends.
 //!
 //! They sit among the boundary pins, not in `src/heartbeat.rs`'s test
 //! modules, for one reason: D12 reads repository files the published crate
@@ -541,10 +542,10 @@ fn every_image_launch_sets_dnt() {
 }
 
 /// DOC1. docs/PRIVACY.md states the facts the code fixes, written out here as
-/// literals: the field names (`install_date` among them), which builds send,
-/// the receiver URL, the stored place and
+/// literals: the field names (`install_date` among them), which builds send
+/// and which version each reports, the receiver URL, the stored place and
 /// time, the three-month retention, the 3.5 line's Windows exception, every
-/// opt-out and proxy name; and the old "sends nothing" promise is gone.
+/// opt-out and proxy name; and the old "sends nothing" promises are gone.
 #[test]
 fn privacy_text_states_the_facts() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -568,14 +569,20 @@ fn privacy_text_states_the_facts() {
         "security.posture: hardened",
         "`install_date`",
         "at most six fields",
+        "Every release",
         "official release build",
         "`cargo install mcp-gateway`",
-        "A build from a git checkout, `cargo build --release` included, sends nothing",
         "a build from any packaged .crate counts",
+        "`+source`",
+        "`MCP_GATEWAY_OFFICIAL_RELEASE=1`",
     ] {
         assert!(text.contains(fact), "PRIVACY.md does not state {fact:?}");
     }
-    for gone in ["The JSON has five fields", "or `cargo build --release`;"] {
+    for gone in [
+        "The JSON has five fields",
+        "or `cargo build --release`;",
+        "A build from a git checkout, `cargo build --release` included, sends nothing",
+    ] {
         assert!(!text.contains(gone), "PRIVACY.md still says {gone:?}");
     }
     // The Windows exception sits in the paragraph that promises 3.5.3, so
@@ -615,7 +622,8 @@ fn yaml_block<'a>(text: &'a str, indent: usize, key: &str) -> Vec<&'a str> {
     out
 }
 
-/// W1. release.yml's `build` job sets the official marker for every step.
+/// W1. release.yml's `build` job sets the official marker for every step,
+/// on a tag push only (never on a dispatch).
 #[test]
 fn the_release_build_job_sets_the_official_marker() {
     let Some(text) = repo_file(PinnedFile::ReleaseWorkflow) else {
@@ -625,7 +633,7 @@ fn the_release_build_job_sets_the_official_marker() {
     assert!(!job.is_empty(), "release.yml has no build job");
     let job_text = job.join("\n");
     let env = yaml_block(&job_text, 4, "env:");
-    let want = format!("{OFFICIAL_VAR}: \"1\"");
+    let want = format!("{OFFICIAL_VAR}: {TAG_ONLY}");
     assert!(
         env.iter().any(|l| l.trim() == want),
         "the build job's own env lacks {want}: {env:?}"
@@ -740,14 +748,26 @@ fn the_crate_ships_and_calls_the_official_module() {
     );
 }
 
-/// W6. `Build::current` reads the official cfg through `gate`.
+/// W6. `Build::current` reads only the compile flags, through `classify`;
+/// the official cfg is read by `Origin::current`, whose answer `send` reports.
 #[test]
 fn build_current_reads_the_official_cfg() {
+    // From `head` to the first `end` after it.
+    fn body_of<'a>(code: &'a str, head: &str, end: &str) -> &'a str {
+        let at = code.find(head).expect(head);
+        &code[at..at + code[at..].find(end).expect("its end")]
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src/heartbeat.rs")).expect("heartbeat.rs");
     let code = crate::test_source_text::production_text(&text);
-    let at = code.find("const fn current()").expect("Build::current");
-    let body = &code[at..at + code[at..].find("\n    }\n").expect("its end")];
-    assert!(body.contains("Self::gate("), "{body}");
-    assert!(body.contains("cfg!(mcp_gateway_official)"), "{body}");
+    let build = body_of(&code, "impl Build {", "\n    }\n");
+    assert!(build.contains("Self::classify("), "{build}");
+    assert!(!build.contains("mcp_gateway_official"), "{build}");
+    let origin = body_of(&code, "impl Origin {", "\n    }\n");
+    assert!(origin.contains("cfg!(mcp_gateway_official)"), "{origin}");
+    let send = body_of(&code, "async fn send(", "\n}\n");
+    assert!(
+        send.contains("reported_version(Origin::current())"),
+        "send does not report this build's origin"
+    );
 }

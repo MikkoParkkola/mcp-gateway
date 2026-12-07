@@ -286,10 +286,11 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
-    # Marks these binaries as official release builds, the only builds that
-    # send the daily heartbeat (scripts/dev/official-build.rs).
+    # Marks these binaries as official release builds on a tag push only, so
+    # their daily heartbeat reports the version as published; any other build
+    # reports it with +source (scripts/dev/official-build.rs).
     env:
-      MCP_GATEWAY_OFFICIAL_RELEASE: "1"
+      MCP_GATEWAY_OFFICIAL_RELEASE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

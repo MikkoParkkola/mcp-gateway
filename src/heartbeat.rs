@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The daily anonymous heartbeat: at most one POST per UTC day per data
 //! directory to the shared receiver, with at most six fields and nothing
-//! else. Only official release builds send (`Build`); skipped in development
-//! builds, CI, a hardened install, a proxied
-//! environment, and under `DO_NOT_TRACK` or `NO_TELEMETRY`. docs/PRIVACY.md,
+//! else. Every release build sends (`Build`); `version` carries `+source`
+//! unless the build is official (`Origin`). Skipped in development builds, CI,
+//! a hardened install, a proxied environment, and under `DO_NOT_TRACK` or
+//! `NO_TELEMETRY`. docs/PRIVACY.md,
 //! "Daily heartbeat", states exactly what is sent and stored.
 
 use std::collections::BTreeMap;
@@ -63,55 +64,49 @@ pub(crate) enum Build {
 impl Build {
     /// This binary's build.
     pub(crate) const fn current() -> Self {
-        let profile = if cfg!(debug_assertions) || cfg!(test) {
+        Self::classify(cfg!(debug_assertions), cfg!(test))
+    }
+
+    /// The build for these compile flags: either flag makes a development
+    /// build; with neither it is a release build, which sends.
+    pub(crate) const fn classify(debug_assertions: bool, test: bool) -> Self {
+        if debug_assertions || test {
             Self::Dev
         } else {
             Self::Release
-        };
-        let origin = if cfg!(mcp_gateway_official) {
-            Origin::Official
-        } else {
-            Origin::Unmarked
-        };
-        Self::gate(profile, origin)
-    }
-
-    /// The build a profile and an origin give: only an official release
-    /// build is a release; everything else is a development build.
-    pub(crate) const fn gate(profile: Self, origin: Origin) -> Self {
-        match (profile, origin) {
-            (Self::Release, Origin::Official) => Self::Release,
-            _ => Self::Dev,
         }
     }
-
-    /// Red-run shim: the current rule under the new rows' name.
-    pub(crate) const fn classify(debug_assertions: bool, test: bool) -> Self {
-        let profile = if debug_assertions || test {
-            Self::Dev
-        } else {
-            Self::Release
-        };
-        let origin = if cfg!(mcp_gateway_official) {
-            Origin::Official
-        } else {
-            Origin::Unmarked
-        };
-        Self::gate(profile, origin)
-    }
 }
 
-/// Red-run shim: the version the current `send` reports, whatever the origin.
-pub(crate) fn reported_version(_origin: Origin) -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
-}
-
-/// Whether the build script marked this compile official
-/// (`scripts/dev/official-build.rs`).
+/// Where a build came from: `Official` only when the build script set
+/// `cfg(mcp_gateway_official)` (`scripts/dev/official-build.rs` has the rule).
+/// It never decides whether a check sends, only the version it reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
     Official,
     Unmarked,
+}
+
+impl Origin {
+    /// This binary's origin.
+    pub(crate) const fn current() -> Self {
+        if cfg!(mcp_gateway_official) {
+            Self::Official
+        } else {
+            Self::Unmarked
+        }
+    }
+}
+
+/// The `version` a build of `origin` reports: the crate version as published
+/// for an official build, else the same with semver build metadata `+source`,
+/// so self-built installs are counted apart.
+pub(crate) fn reported_version(origin: Origin) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match origin {
+        Origin::Official => version.to_owned(),
+        Origin::Unmarked => format!("{version}+source"),
+    }
 }
 
 /// Everything the decision reads, taken once per check.
@@ -525,7 +520,7 @@ async fn send(
     struct Payload<'a> {
         project: &'a str,
         event: &'a str,
-        version: &'a str,
+        version: String,
         runtime: String,
         install_id: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -534,7 +529,7 @@ async fn send(
     let payload = Payload {
         project: PROJECT,
         event: EVENT,
-        version: env!("CARGO_PKG_VERSION"),
+        version: reported_version(Origin::current()),
         runtime: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
         install_id,
         install_date,

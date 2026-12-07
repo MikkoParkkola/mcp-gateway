@@ -45,7 +45,8 @@ COPY benches ./benches
 COPY benchmarks ./benchmarks
 COPY capabilities ./capabilities
 # "1" only for a tag push (ci.yml docker-build): that image is an official
-# release build and sends the daily heartbeat; any other build sends nothing.
+# release build, whose daily heartbeat reports the version as published; any
+# other build reports it with +source.
 ARG MCP_GATEWAY_OFFICIAL_RELEASE
 RUN touch src/main.rs && MCP_GATEWAY_OFFICIAL_RELEASE="${MCP_GATEWAY_OFFICIAL_RELEASE}" cargo build --release
 

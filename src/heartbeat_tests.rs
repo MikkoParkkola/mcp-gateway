@@ -86,7 +86,7 @@ async fn request_is_exactly_the_six_fields() {
     assert_eq!(body["install_date"], "2026-11-19");
     assert_eq!(body["project"], "mcp-gateway");
     assert_eq!(body["event"], "heartbeat");
-    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["version"], reported_version(Origin::current()));
     assert_eq!(body["runtime"], expected_runtime());
     let id = body["install_id"].as_str().expect("a string id");
     assert!(is_install_id(id), "{id}");

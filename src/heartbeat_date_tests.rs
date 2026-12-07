@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the heartbeat's `install_date` (D1-D11), the body with and
-//! without it (B1-B3), the official-build gate (G1-G3) and its rule (O1-O7,
+//! without it (B1-B3), the version an official or self-built build reports
+//! (G1-G3) and the official rule (O1-O7,
 //! F1). Every "left out" row carries its own positive control.
 
 use std::collections::BTreeSet;
@@ -416,42 +417,7 @@ async fn every_sent_key_is_one_the_receiver_accepts() {
     assert!(sent.contains("install_date"), "{sent:?}");
 }
 
-/// G1. A release profile without the official mark is a development build.
-#[test]
-fn an_unmarked_release_is_a_dev_build() {
-    let build = Build::gate(Build::Release, Origin::Unmarked);
-    assert_eq!(build, Build::Dev);
-    let mut s = release();
-    s.build = build;
-    assert_eq!(decide(&s), Err(Skip::DevBuild));
-}
-
-/// G2. An official release build sends with nothing set.
-#[test]
-fn an_official_release_sends() {
-    let build = Build::gate(Build::Release, Origin::Official);
-    assert_eq!(build, Build::Release);
-    let mut s = release();
-    s.build = build;
-    assert!(s.env.is_empty());
-    assert_eq!(decide(&s), Ok(()));
-}
-
-/// G3. A development profile is a development build whatever its origin;
-/// an unmarked release is too (control).
-#[test]
-fn a_dev_profile_is_always_dev() {
-    for origin in [Origin::Official, Origin::Unmarked] {
-        assert_eq!(Build::gate(Build::Dev, origin), Build::Dev, "{origin:?}");
-    }
-    assert_eq!(
-        Build::gate(Build::Release, Origin::Unmarked),
-        Build::Dev,
-        "control"
-    );
-}
-
-/// G4. A release build without the official mark sends, and reports its
+/// G1. A release build without the official mark sends, and reports its
 /// version with `+source`.
 #[test]
 fn an_unmarked_release_sends_a_source_version() {
@@ -464,7 +430,7 @@ fn an_unmarked_release_sends_a_source_version() {
     assert_eq!(decide(&s), Ok(()));
 }
 
-/// G5. An official build reports the crate version as published; an
+/// G2. An official build reports the crate version as published; an
 /// unmarked one does not (control).
 #[test]
 fn an_official_build_sends_the_plain_version() {
@@ -479,7 +445,7 @@ fn an_official_build_sends_the_plain_version() {
     );
 }
 
-/// G6. The sent body carries this compile's own version: `+source` exactly
+/// G3. The sent body carries this compile's own version: `+source` exactly
 /// when the build script did not mark it official.
 #[tokio::test]
 async fn the_sent_version_follows_the_mark() {

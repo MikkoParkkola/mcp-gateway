@@ -3,7 +3,7 @@
 # Privacy
 
 mcp-gateway runs on your machine. Its author receives one thing from it: a
-small daily heartbeat from an official release build of the server, described under
+small daily heartbeat from a release build of the server, described under
 [Daily heartbeat](#daily-heartbeat), which `DO_NOT_TRACK=1` turns off. It sends
 nothing to any analytics, crash-reporting or update service. Its outbound
 connections go only to the destinations in the table below. Those are:
@@ -75,28 +75,33 @@ browser makes. Those are reviewed by hand against this page.
 
 ## Daily heartbeat
 
-A released mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
-sends at most one POST per UTC day for each data directory that persists to
-`https://telemetry.revaluator.ai/v1/heartbeat`.
-On the 3.5 line, builds for Windows send no daily heartbeat. "Released" means an
-official release build: the binaries on the GitHub release page, plus the
-Homebrew and npm packages that install them; the release container image; and a
-build of a packaged crate, which is what `cargo install mcp-gateway` does;
-a build from any packaged .crate counts, not only the published one.
-A build from a git checkout, `cargo build --release` included, sends nothing
-unless the release workflows' marker is set (only those workflows set it),
-and builds with debug assertions send nothing either. The JSON has at most six fields and no
+A release build of the mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
+sends at most one POST per UTC day for each data directory that
+persists to `https://telemetry.revaluator.ai/v1/heartbeat`.
+On the 3.5 line, builds for Windows send no daily heartbeat. Every release
+build sends; builds with debug assertions, such as `cargo run` or any
+debug-profile build, send nothing. The JSON has at most six fields and no
 others: `project`, always `mcp-gateway`; `event`, always `heartbeat`; the
 mcp-gateway version; the operating system and processor architecture, such as
 `linux/x86_64`; `install_id`, a random value stored in
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
-you set it); and `install_date`, the UTC day first recorded for that install id (for an install
-older than this version, the first UTC check date successfully recorded by this
-version), kept beside it in
+you set it); and `install_date`, the first UTC day a check that was not
+skipped recorded for that install id (an install older than this version gets
+the day of its first such check after upgrading), kept beside it in
 `heartbeat/install-date`. A missing date is filled in; the field is left out only
 when the date file cannot be read safely, cannot be created, or fails the format
 check.
+
+An official release build reports the version as published (`4.0.0`): the
+binaries on the GitHub release page, plus the Homebrew and npm packages that
+install them; the release container image; and a build of a packaged crate,
+which is what `cargo install mcp-gateway` does;
+a build from any packaged .crate counts, not only the published one. A release
+build you compile yourself from a
+git checkout, `cargo build --release` included, reports it with `+source` added
+(`4.0.0+source`), or as published when built with
+`MCP_GATEWAY_OFFICIAL_RELEASE=1`, so self-built installs are counted apart.
 
 It contains no hostname, no username, no configuration, no backend or tool
 name, and nothing a client sent. Cloudflare terminates the connection, so
@@ -136,7 +141,7 @@ too.
 
 | Call site | When | Where to |
 |---|---|---|
-| `src/heartbeat.rs` | a released server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
+| `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
 | `src/transport/websocket_pinned.rs` | the gateway talks to a WebSocket backend | the backends you configured |
 | `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
