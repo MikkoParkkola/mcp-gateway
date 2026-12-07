@@ -101,7 +101,10 @@ async fn r11b_one_probe_runs_at_a_time() {
         script.check_after(availability, 10),
         script.check_after(availability, 20),
     );
-    assert_eq!((one, two, three), (Err(refused(1)), Err(refused(2)), Err(refused(3))));
+    assert_eq!(
+        (one, two, three),
+        (Err(refused(1)), Err(refused(2)), Err(refused(3)))
+    );
     assert_eq!(script.most.load(Ordering::SeqCst), 1, "probes overlapped");
 
     let availability = fresh();

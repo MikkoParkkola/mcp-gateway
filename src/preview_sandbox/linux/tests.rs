@@ -703,11 +703,11 @@ async fn r48_the_probe_reads_the_sandboxs_words_and_a_run_never_does() {
         ..HostFacts::default()
     };
     assert_eq!(
-        probe_with(fake_launcher(DENIED), &apparmor).await,
+        probe_with(probe_prepare, fake_launcher(DENIED), &apparmor).await,
         Err(Refusal::AppArmorRestricted)
     );
     assert_eq!(
-        probe_with(fake_launcher(HELPER_LINE), &apparmor).await,
+        probe_with(probe_prepare, fake_launcher(HELPER_LINE), &apparmor).await,
         Err(Refusal::Step(
             "checking descriptors (inherited: [5])".into()
         ))
@@ -717,7 +717,7 @@ async fn r48_the_probe_reads_the_sandboxs_words_and_a_run_never_does() {
         ..HostFacts::default()
     };
     assert_eq!(
-        probe_with(fake_launcher(DENIED), &container).await,
+        probe_with(probe_prepare, fake_launcher(DENIED), &container).await,
         Err(Refusal::Container)
     );
     let runtime = tempfile::tempdir().expect("runtime");

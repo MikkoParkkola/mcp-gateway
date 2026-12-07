@@ -87,21 +87,44 @@ fn refuse(step: &str) -> ExitCode {
 /// `protected` names the gateway's config paths beyond the ones the launcher
 /// resolves itself (the data dir and the OS config dir's `mcp-gateway`).
 pub(super) async fn start(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
+    helper: PathBuf,
+    target: Target,
+    protected: Vec<PathBuf>,
     deadline: tokio::time::Instant,
-    runtime_dir: Option<OsString>,
-) -> Result<Started, Refusal> {
+    (ca_bundle, runtime_dir): (Option<OsString>, Option<OsString>),
+) -> Result<Started, Box<super::StartFailed>> {
+    use super::proxy::System;
+    use std::sync::Arc;
+    let refused = |refusal| {
+        Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        })
+    };
+    // The phase follows the command plan: a fetch phase whenever it names a
+    // package fetcher, the run alone otherwise.
+    let fetches = super::fetch::plan(&target)
+        .map_err(refused)?
+        .fetch
+        .is_some();
+    let phase = if fetches {
+        launcher::Phase::Fetch {
+            resolve: Arc::new(System),
+            connect: Arc::new(System),
+        }
+    } else {
+        launcher::Phase::Run
+    };
     let ambient = Ambient {
-        ca_bundle: None,
+        ca_bundle,
         runtime_dir,
         path: std::env::var_os("PATH"),
     };
-    let mut prepared = launcher::prepare(target, protected, ambient, launcher::Phase::Run)?;
-    launcher::launch_prepared(&mut prepared, helper, deadline)
-        .await
-        .map_err(|failed| failed.refusal)
+    let prepare = move || launcher::prepare(&target, &protected, ambient, phase);
+    let launch = |mut prepared: launcher::Prepared| async move {
+        launcher::launch_prepared(&mut prepared, &helper, deadline).await
+    };
+    start_with(prepare, launch, deadline).await
 }
 
 /// The one start: `prepare` on the blocking pool (it probes versions and
@@ -111,14 +134,16 @@ pub(super) async fn start_with<X, T, L>(
     prepare: impl FnOnce() -> Result<X, Refusal> + Send + 'static,
     launch: impl FnOnce(X) -> L,
     deadline: tokio::time::Instant,
-) -> Result<T, super::StartFailed>
+) -> Result<T, Box<super::StartFailed>>
 where
     X: Send + 'static,
-    L: std::future::Future<Output = Result<T, super::StartFailed>>,
+    L: std::future::Future<Output = Result<T, Box<super::StartFailed>>>,
 {
-    let refused = |refusal| super::StartFailed {
-        refusal,
-        unreaped: None,
+    let refused = |refusal| {
+        Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        })
     };
     let handle = tokio::runtime::Handle::current();
     let prepared = tokio::task::spawn_blocking(move || {
@@ -146,41 +171,46 @@ where
 /// helper's.
 pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
     let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
-    probe_with(spawn, &HostFacts::read()).await
+    probe_with(probe_prepare, spawn, &HostFacts::read()).await
 }
 
-/// [`probe`] with the spawn and the host's facts given, so a row can stand a
-/// fake launcher in for `unshare` and name the host.
-async fn probe_with(
-    spawn: impl FnOnce(&'static Path, &plan::Plan) -> Result<tokio::process::Child, Refusal>,
-    host: &HostFacts,
-) -> Result<(), Refusal> {
+/// The probe's prepare: `/bin/true` in the run phase, nothing protected.
+fn probe_prepare() -> Result<launcher::Prepared, Refusal> {
     let target = Target {
         program: PathBuf::from("/bin/true"),
         args: Vec::new(),
     };
-    let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
     let ambient = Ambient {
         ca_bundle: None,
         runtime_dir: None,
         path: std::env::var_os("PATH"),
     };
-    let answer = async {
-        let mut prepared = launcher::prepare(&target, &[], ambient, launcher::Phase::Run)?;
+    launcher::prepare(&target, &[], ambient, launcher::Phase::Run)
+}
+
+/// [`probe`] with the prepare, the spawn and the host's facts given, so a
+/// row can stand a fake launcher in for `unshare` and name the host.
+async fn probe_with(
+    prepare: impl FnOnce() -> Result<launcher::Prepared, Refusal> + Send + 'static,
+    spawn: impl FnOnce(&'static Path, &plan::Plan) -> Result<tokio::process::Child, Refusal>,
+    host: &HostFacts,
+) -> Result<(), Refusal> {
+    let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
+    let launch = |mut prepared: launcher::Prepared| async move {
         let unshare = prepared.unshare;
         let spawn = |plan: &plan::Plan| spawn(unshare, plan);
         let bounds = super::control::CONTROL_BOUNDS;
         let (launched, ending) =
             launcher::launch_with(&mut prepared, spawn, deadline, bounds, launcher::reap_exit)
                 .await;
-        match (launched, ending) {
+        let refusal = match (launched, ending) {
             (Ok(Started { mut child, .. }), _) => {
                 drop(child.stdin.take());
                 let stderr = child.stderr.take();
                 match child.wait().await {
-                    Ok(status) if status.success() => Ok(()),
-                    Ok(_) => Err(classify_with(&super::probe_stderr(stderr).await, host)),
-                    Err(e) => Err(Refusal::Step(format!("waiting for the probe ({e})"))),
+                    Ok(status) if status.success() => return Ok(()),
+                    Ok(_) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Err(e) => Refusal::Step(format!("waiting for the probe ({e})")),
                 }
             }
             (
@@ -189,14 +219,21 @@ async fn probe_with(
                     how: launcher::How::EndedSilently,
                     stderr,
                 }),
-            ) => Err(classify_with(&super::probe_stderr(stderr).await, host)),
-            (Err(failed), _) => Err(failed.refusal),
-        }
+            ) => classify_with(&super::probe_stderr(stderr).await, host),
+            (Err(failed), _) => failed.refusal,
+        };
+        Err(Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        }))
     };
     // Dropping the child at the deadline kills `unshare` and the namespace.
-    tokio::time::timeout_at(deadline, answer)
+    tokio::time::timeout_at(deadline, start_with(prepare, launch, deadline))
         .await
-        .unwrap_or_else(|_| Err(super::probe_unanswered()))
+        .map_or_else(
+            |_| Err(super::probe_unanswered()),
+            |done| done.map_err(|failed| failed.refusal),
+        )
 }
 
 fn find_unshare() -> Result<&'static Path, Refusal> {
@@ -244,62 +281,12 @@ fn launch(unshare: &Path, helper: &Path, plan: &Plan) -> Result<tokio::process::
         .map_err(|e| Refusal::Step(format!("starting unshare ({e})")))
 }
 
-/// [`start`] after the fetch step's handshake (`preview_sandbox::start_fetching`):
-/// the preview's own proxy and control socket, then the helper's session to
-/// `expired`, raced against `unshare` exiting. Any refusal after the spawn
-/// kills `unshare` (and with it the namespace) and reaps it before returning.
-pub(super) async fn start_fetching(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-    deadline: tokio::time::Instant,
-    ca_bundle: Option<OsString>,
-    runtime_dir: Option<OsString>,
-) -> Result<Started, Refusal> {
-    use super::proxy::System;
-    use std::sync::Arc;
-    uv_probe::staged_dark(target)?;
-    let ambient = Ambient {
-        ca_bundle,
-        runtime_dir,
-        path: std::env::var_os("PATH"),
-    };
-    start_fetching_with(
-        helper,
-        target,
-        protected,
-        deadline,
-        ambient,
-        Arc::new(System),
-        Arc::new(System),
-    )
-    .await
-}
-
-/// What `start_fetching` reads from the gateway's environment, passed in so
+/// What a start reads from the gateway's environment, passed in so
 /// the rows never change the process environment.
 struct Ambient {
     ca_bundle: Option<OsString>,
     runtime_dir: Option<OsString>,
     path: Option<OsString>,
-}
-
-/// [`start_fetching`] with the proxy's resolver and dialer given: production
-/// passes `System` for both; only the rows' `cfg(test)` fakes pass others.
-async fn start_fetching_with(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-    deadline: tokio::time::Instant,
-    ambient: Ambient,
-    resolve: std::sync::Arc<dyn super::proxy::Resolve>,
-    connect: std::sync::Arc<dyn super::proxy::Connect>,
-) -> Result<Started, Refusal> {
-    let phase = launcher::Phase::Fetch { resolve, connect };
-    let mut prepared = launcher::prepare(target, protected, ambient, phase)?;
-    launcher::launch_prepared(&mut prepared, helper, deadline)
-        .await
-        .map_err(|failed| failed.refusal)
 }
 
 /// The npm fetch a target needs, or `None` when it names no package (the
@@ -845,12 +832,12 @@ mod fetch_uv_real_fixture;
 mod fetch_uv_real_rows;
 #[cfg(test)]
 mod fetch_uv_rows;
-// The rows plant the plan's fault, which only a debug build has.
-#[cfg(all(test, debug_assertions))]
-mod status_rows;
 #[cfg(tp4)]
 #[cfg(test)]
 mod start_rows;
+// The rows plant the plan's fault, which only a debug build has.
+#[cfg(all(test, debug_assertions))]
+mod status_rows;
 #[cfg(tp4)]
 #[cfg(test)]
 mod tests;

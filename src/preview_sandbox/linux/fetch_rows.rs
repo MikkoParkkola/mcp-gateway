@@ -7,7 +7,7 @@
 
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,9 +15,27 @@ use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
 use super::fetch_registry::{Package, Registry};
-use super::{Ambient, start_fetching_with};
+use super::{Ambient, launcher};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
-use crate::preview_sandbox::{Refusal, Target};
+use crate::preview_sandbox::{Refusal, Started, Target};
+
+/// A fetching start with the proxy's resolver and dialer given: the prepare
+/// in the fetch phase, then the launch, as the one start runs them.
+async fn start_fetching_with(
+    helper: &Path,
+    target: &Target,
+    protected: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ambient: Ambient,
+    resolve: Arc<dyn Resolve>,
+    connect: Arc<dyn Connect>,
+) -> Result<Started, Refusal> {
+    let phase = launcher::Phase::Fetch { resolve, connect };
+    let mut prepared = launcher::prepare(target, protected, ambient, phase)?;
+    launcher::launch_prepared(&mut prepared, helper, deadline)
+        .await
+        .map_err(|failed| failed.refusal)
+}
 
 /// The address the rows' resolver gives every registry name: public in form,
 /// so every production address check runs on it; never dialled for real.
@@ -756,4 +774,101 @@ async fn rf6_a_failed_npm_install_never_reports_started() {
     tokio::time::timeout(GUARD, ended)
         .await
         .expect("the sandbox ended within the guard");
+}
+
+/// A package whose one bin, named after it, is `script`.
+fn script_package(name: &'static str, script: &[u8]) -> Package {
+    let mut bin = serde_json::Map::new();
+    bin.insert(name.to_owned(), "bin/cli.sh".into());
+    Package {
+        name,
+        version: "1.0.0",
+        manifest: serde_json::json!({ "bin": bin }),
+        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
+    }
+}
+
+/// The CA files' checks, run by the fetched package's bin in the run phase.
+const CA_CHECKS: &[u8] = br#"#!/bin/sh
+d=/etc/mcp-gateway-preview
+test -f $d/ca.pem && echo ca-present
+(echo x > $d/ca.pem) 2>/dev/null && echo ca-writable
+(rm -f $d/ca.pem) 2>/dev/null; test -f $d/ca.pem && echo ca-kept
+(mv $d/ca.pem $d/moved) 2>/dev/null && echo ca-moved
+test -f $d/empty-user.npmrc && test -f $d/empty-global.npmrc && echo npmrc-present
+test -s $d/empty-user.npmrc || test -s $d/empty-global.npmrc || echo npmrc-empty
+test -d $d/empty-certs && [ -z "$(ls -A $d/empty-certs)" ] && echo certs-empty
+(touch $d/new) 2>/dev/null && echo dir-writable
+true
+"#;
+
+/// 2b-1, kills "the CA files are missing or writable in the root": after an
+/// npx fetch, the run child finds `ca.pem` there and cannot write, remove or
+/// rename it, finds `empty-user.npmrc`, `empty-global.npmrc` and
+/// `empty-certs` there and empty, and cannot add anything beside them.
+#[cfg(tp4)]
+#[tokio::test]
+async fn ca_files_are_read_only_from_the_run_child() {
+    let fake = script_package("mcp-ca-files", CA_CHECKS);
+    let Some(ran) = npx("mcp-ca-files", &[], vec![fake], Bundle::Registry).await else {
+        return;
+    };
+    let out = ran.expect("the fetch and the run succeeded");
+    assert_eq!(
+        lines(&out),
+        [
+            "ca-present",
+            "ca-kept",
+            "npmrc-present",
+            "npmrc-empty",
+            "certs-empty"
+        ],
+        "{out}"
+    );
+}
+
+/// 2b-1: the CA snapshot of an npx fetch sits under host `/tmp` (no
+/// `XDG_RUNTIME_DIR` here), which staging covers, so "bind by pathname after
+/// staging" fails; this fails loudly if the temp dir is not `/tmp`.
+#[cfg(tp4)]
+#[tokio::test]
+async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
+    let Some(gateway) = gateway_bin() else {
+        return;
+    };
+    if host_npx().is_none() || !sandbox_runs(&gateway).await {
+        return;
+    }
+    let fake = script_package("mcp-sleeper", b"#!/bin/sh\nexec sleep 30\n");
+    let registry = Registry::start(vec![fake], "CA snapshot CA").await;
+    let dir = tempfile::tempdir().expect("dir");
+    let bundle = dir.path().join("bundle.pem");
+    std::fs::write(&bundle, &registry.ca_pem).expect("bundle");
+    let ambient = Ambient {
+        ca_bundle: Some(bundle.into_os_string()),
+        runtime_dir: None,
+        path: std::env::var_os("PATH"),
+    };
+    let target = Target {
+        program: PathBuf::from("npx"),
+        args: vec!["mcp-sleeper".into()],
+    };
+    let start = start_fetching_with(
+        &gateway,
+        &target,
+        &[],
+        tokio::time::Instant::now() + GUARD,
+        ambient,
+        Arc::new(TestResolve),
+        Arc::new(TestDialer(registry.port)),
+    );
+    let mut started = tokio::time::timeout(GUARD, start)
+        .await
+        .expect("the fetch preview ended within the guard")
+        .expect("the fetch and the start succeeded");
+    let unshare = started.child.id().expect("unshare is running");
+    let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
+    let text = String::from_utf8_lossy(&cmdline).into_owned();
+    let _ = started.child.kill().await;
+    assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
 }

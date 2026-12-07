@@ -10,8 +10,11 @@ use std::time::Duration;
 use super::start_with;
 use crate::preview_sandbox::{Refusal, StartFailed};
 
+/// The launch closure's answer.
+type Launched = std::future::Ready<Result<u8, Box<StartFailed>>>;
+
 /// A launch closure that counts its calls and answers the prepared value.
-fn counting(launches: &Arc<AtomicUsize>) -> impl FnOnce(u8) -> std::future::Ready<Result<u8, StartFailed>> {
+fn counting(launches: &Arc<AtomicUsize>) -> impl FnOnce(u8) -> Launched {
     let launches = Arc::clone(launches);
     move |x| {
         launches.fetch_add(1, Ordering::SeqCst);
@@ -45,7 +48,11 @@ async fn r21a_the_deadline_is_checked_after_the_prepare() {
             "the preview's deadline passed before the launch".into()
         ))
     );
-    assert_eq!(launches.load(Ordering::SeqCst), 0, "a late prepare launched");
+    assert_eq!(
+        launches.load(Ordering::SeqCst),
+        0,
+        "a late prepare launched"
+    );
 }
 
 /// A 10 ms heartbeat on the test's own (current-thread) runtime: its count.

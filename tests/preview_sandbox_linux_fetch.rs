@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The command preview's Linux fetch step, through the shipped binary
-//! (ADR-027 step 6): the control-socket handshake with the real launcher and
-//! the fetch's CA files in the root. Skipped like the run-phase rows in
-//! `preview_sandbox_linux.rs` on a host that refuses the sandbox, except where
-//! `PREVIEW_SANDBOX_REQUIRED` is set.
+//! The command preview's control-socket handshake with the real launcher,
+//! through the shipped binary (ADR-027 step 6). The fetch's own rows, which
+//! need a package fetched from the fake registry, are the lib's fetch rows.
+//! Skipped like the run-phase rows in `preview_sandbox_linux.rs` on a host
+//! whose probe refuses the sandbox, except where `PREVIEW_SANDBOX_REQUIRED`
+//! is set.
 #![cfg(target_os = "linux")]
 
 #[path = "common/gateway_bin.rs"]
@@ -18,11 +19,11 @@ mod private_home;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mcp_gateway::preview_sandbox::{Started, Target, start_fetching_with_helper};
-use preview_sandbox_common::{Output, skip_or_fail};
+use mcp_gateway::preview_sandbox::{Started, Target, start_preview_with_helper};
+use preview_sandbox_common::{Output, sandbox_runs};
 use tokio::io::AsyncReadExt as _;
 
-/// Hang guard for the fetch step's rows: over the 30 s setup bound.
+/// Hang guard for the start's rows: over the 30 s setup bound.
 const FETCH_GUARD: Duration = Duration::from_secs(45);
 
 fn far() -> tokio::time::Instant {
@@ -36,28 +37,22 @@ fn shell(script: &str) -> Target {
     }
 }
 
-/// Start `sh -c script` through the fetch step, or `None` where this host
-/// refuses the sandbox and the tests are not required.
-async fn fetching(script: &str) -> Option<Started> {
+/// Start `sh -c script`, or `None` where the probe says this host refuses
+/// the sandbox and the tests are not required; a start refused after that
+/// fails the row.
+async fn running(script: &str) -> Option<Started> {
+    let gateway = Path::new(gateway_bin::path());
+    if !sandbox_runs(gateway).await {
+        return None;
+    }
     let started = tokio::time::timeout(
         FETCH_GUARD,
-        start_fetching_with_helper(
-            Path::new(gateway_bin::path()),
-            &shell(script),
-            &[],
-            far(),
-            None,
-            None,
-        ),
+        start_preview_with_helper(gateway, &shell(script), &[], far(), None, None),
     )
     .await
-    .expect("the fetch step ended within the guard");
-    match started {
-        Ok(started) => Some(started),
-        Err(refusal) => {
-            skip_or_fail(&refusal).map(|_| unreachable!("skip_or_fail never returns output"))
-        }
-    }
+    .expect("the start ended within the guard")
+    .unwrap_or_else(|refusal| panic!("the probe passed, then the start refused: {refusal}"));
+    Some(started)
 }
 
 /// Everything a started preview printed, once it exits.
@@ -87,12 +82,12 @@ async fn finish(mut child: tokio::process::Child) -> Output {
 }
 
 /// R1, kills "the helper never connects", "the handshake does not finish"
-/// and "the target runs before or without the handshake": a fetching
-/// preview's target runs, and only once `start_fetching` has returned.
+/// and "the target runs before or without the handshake": a preview's target
+/// runs, and only once the start has returned.
 #[tokio::test]
-async fn r1_a_fetching_preview_runs_its_target_after_the_handshake() {
+async fn r1_a_preview_runs_its_target_after_the_handshake() {
     require_private_home!();
-    let Some(Started { mut child, .. }) = fetching("echo ran").await else {
+    let Some(Started { mut child, .. }) = running("echo ran").await else {
         return;
     };
     drop(child.stdin.take());
@@ -101,14 +96,14 @@ async fn r1_a_fetching_preview_runs_its_target_after_the_handshake() {
     assert_eq!(out.stdout, "ran\n");
 }
 
-/// R6b, kills "a helper that exits before connecting leaves `start_fetching`
+/// R6b, kills "a helper that exits before connecting leaves the start
 /// waiting forever": a "helper" that exits at once is refused, not awaited.
 #[tokio::test]
 async fn r6b_a_helper_that_never_connects_is_refused() {
     require_private_home!();
     let started = tokio::time::timeout(
         FETCH_GUARD,
-        start_fetching_with_helper(
+        start_preview_with_helper(
             Path::new("/bin/true"),
             &shell("true"),
             &[],
@@ -197,26 +192,40 @@ fn live_unshare_children(marker: &str) -> Vec<u32> {
     found
 }
 
-/// R6b, kills "a dropped `start_fetching` leaves the sandbox running": the
-/// future is polled once (the sandbox is spawned) and dropped; its `unshare`
-/// is killed.
+/// R6b, kills "a dropped start leaves the sandbox running": the start is
+/// polled until its `unshare` runs, still pending, then dropped; that
+/// `unshare` is killed.
 #[tokio::test]
 async fn r6b_a_dropped_start_leaves_no_sandbox_running() {
     use std::future::Future as _;
     use std::task::Poll;
     const MARKER: &str = "r6b-dropped-start";
     require_private_home!();
+    let gateway = Path::new(gateway_bin::path());
+    if !sandbox_runs(gateway).await {
+        return;
+    }
     let target = shell(&format!("sleep 30 # {MARKER}"));
-    let mut start = Box::pin(start_fetching_with_helper(
-        Path::new(gateway_bin::path()),
+    let mut start = Box::pin(start_preview_with_helper(
+        gateway,
         &target,
         &[],
         far(),
         None,
         None,
     ));
-    let first = std::future::poll_fn(|cx| Poll::Ready(start.as_mut().poll(cx))).await;
-    assert!(first.is_pending(), "the fetch step waits for the helper");
+    // The prepare runs off the runtime first, so `unshare` appears only after
+    // a few polls; the start stays pending until the helper connects.
+    let spawned = async {
+        while live_unshare_children(MARKER).is_empty() {
+            let polled = std::future::poll_fn(|cx| Poll::Ready(start.as_mut().poll(cx))).await;
+            assert!(polled.is_pending(), "the start waits for the helper");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(FETCH_GUARD, spawned)
+        .await
+        .expect("the start spawned its sandbox within the guard");
     drop(start);
     let gone = async {
         while !live_unshare_children(MARKER).is_empty() {
@@ -236,7 +245,7 @@ async fn f2_t1_the_unshares_only_child_is_the_helper() {
     use tokio::io::AsyncBufReadExt as _;
     require_private_home!();
     let Some(Started { mut child, .. }) =
-        fetching("(sleep 30 &); (sleep 30 &); echo up; sleep 30").await
+        running("(sleep 30 &); (sleep 30 &); echo up; sleep 30").await
     else {
         return;
     };
@@ -260,7 +269,7 @@ async fn f2_t1_the_unshares_only_child_is_the_helper() {
 async fn f2_t2_the_run_child_holds_no_control_connection() {
     require_private_home!();
     let Some(Started { mut child, .. }) =
-        fetching("ls -l /proc/self/fd/; ls -l /proc/1/fd/ 2>&1; true").await
+        running("ls -l /proc/self/fd/; ls -l /proc/1/fd/ 2>&1; true").await
     else {
         return;
     };
@@ -268,60 +277,6 @@ async fn f2_t2_the_run_child_holds_no_control_connection() {
     let out = finish(child).await;
     assert!(out.status.success(), "{}", out.stderr);
     assert!(!out.stdout.contains("socket:"), "{}", out.stdout);
-}
-
-/// 2b-1, kills "the CA files are missing or writable in the root": from the
-/// run child, `ca.pem` is there and cannot be written, removed or renamed,
-/// `empty-user.npmrc`, `empty-global.npmrc` and `empty-certs` are there and
-/// empty, and nothing can be added beside them.
-#[tokio::test]
-async fn ca_files_are_read_only_from_the_run_child() {
-    require_private_home!();
-    let script = "d=/etc/mcp-gateway-preview
-        test -f $d/ca.pem && echo ca-present
-        (echo x > $d/ca.pem) 2>/dev/null && echo ca-writable
-        (rm -f $d/ca.pem) 2>/dev/null; test -f $d/ca.pem && echo ca-kept
-        (mv $d/ca.pem $d/moved) 2>/dev/null && echo ca-moved
-        test -f $d/empty-user.npmrc && test -f $d/empty-global.npmrc && echo npmrc-present
-        test -s $d/empty-user.npmrc || test -s $d/empty-global.npmrc || echo npmrc-empty
-        test -d $d/empty-certs && [ -z \"$(ls -A $d/empty-certs)\" ] && echo certs-empty
-        (touch $d/new) 2>/dev/null && echo dir-writable
-        true";
-    let Some(Started { mut child, .. }) = fetching(script).await else {
-        return;
-    };
-    drop(child.stdin.take());
-    let out = finish(child).await;
-    assert!(out.status.success(), "{}", out.stderr);
-    let seen: Vec<&str> = out.stdout.lines().collect();
-    assert_eq!(
-        seen,
-        [
-            "ca-present",
-            "ca-kept",
-            "npmrc-present",
-            "npmrc-empty",
-            "certs-empty"
-        ],
-        "{}",
-        out.stdout
-    );
-}
-
-/// 2b-1: the CA snapshot sits under host `/tmp` (the rows pass no
-/// `XDG_RUNTIME_DIR`), which staging covers, so "bind by pathname after
-/// staging" fails; this fails loudly if the temp dir is not `/tmp`.
-#[tokio::test]
-async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
-    require_private_home!();
-    let Some(Started { mut child, .. }) = fetching("sleep 30").await else {
-        return;
-    };
-    let unshare = child.id().expect("unshare is running");
-    let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
-    let text = String::from_utf8_lossy(&cmdline).into_owned();
-    let _ = child.kill().await;
-    assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
 }
 
 /// T3-T5: this binary's gateway home routes to the test-home override.
