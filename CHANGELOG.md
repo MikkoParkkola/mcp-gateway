@@ -7,20 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.3] - 2026-12-07
+
 ### Added
 
-- **Daily anonymous usage ping from official release builds.** Once a day per
-  data directory, a running gateway (stdio or HTTP) posts one small JSON body
-  so the project can see how many installs are active. The body holds
-  `project`, `event`, `version`, `runtime` (OS and CPU architecture), a random
-  `install_id`, and `install_date`, the UTC day first recorded for that
-  install id. Only official release builds send it: the published binaries and
-  images, and any build from a packaged `.crate`. A build from a git checkout
-  without the release marker sends nothing, and so do debug builds, Windows
-  builds, CI runs, hosts with a proxy variable set, and pods from the Helm
-  chart. `DO_NOT_TRACK=1` or `NO_TELEMETRY=1` turns it off. Startup and
-  requests never wait on it. PRIVACY.md lists every field and what the
-  receiver keeps.
+- **An anonymous daily heartbeat.** Every release build sends one small report
+  a day with six fields: project, event, version, runtime, an install id and
+  the install date. Official releases (release binaries, images and crates.io
+  installs) report the plain version; a release build you compile yourself
+  adds `+source` (for example `3.5.3+source`). Debug builds, CI runs, Windows,
+  hosts with a proxy variable set and pods deployed by the Helm chart send
+  nothing, and `DO_NOT_TRACK` or
+  `NO_TELEMETRY` turns it off. Startup and requests never wait for it. The
+  README's Privacy section has the details.
+  ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
+
+### Fixed
+
+- **A stop no longer hangs on an open HTTP connection.** The HTTP server waited
+  without limit for every accepted connection to close, and a streaming
+  response never does, so a stop ran into the container's kill timeout and the
+  teardown after it (in-flight drain, `stop_all`, shutdown saves) never ran.
+  The wait is now bounded by `server.shutdown_timeout`. By
+  [@terafin](https://github.com/terafin)
+  ([#5043](https://github.com/MikkoParkkola/mcp-gateway/pull/5043)), ported in
+  [#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116).
+
+### Security
+
+- **Dependency advisories.** serde_json 1.0.157 (RUSTSEC-2026-0649, -0650);
+  chacha20 and pin-project-lite, both yanked, moved to their current patch
+  releases. ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+- **url 2.5.9** (RUSTSEC-2026-0592).
+  ([#5653](https://github.com/MikkoParkkola/mcp-gateway/pull/5653))
+- **quinn-proto 0.11.19 and quinn-udp 0.5.16** (RUSTSEC-2026-0523, -0524,
+  -0538). ([#5116](https://github.com/MikkoParkkola/mcp-gateway/pull/5116))
+- **The `-full` image's node-tar CVEs are excepted until 2027-01-02.** They
+  come from the `tar` bundled with npm, and no npm release ships a fixed `tar`
+  yet. The default image does not carry npm.
+  ([#5654](https://github.com/MikkoParkkola/mcp-gateway/pull/5654))
+- **node-tar CVE-2026-140229 in the `-full` image's npm is excepted until
+  2027-01-02.** The exception accepts a denial of service while that npm
+  extracts an affected package archive, one that the operator's config chose
+  to fetch. No npm release can use the fixed `tar` 8 yet; a move to pnpm is
+  planned.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
+- **RUSTSEC-2024-0449 stays excepted, now until 2027-06-30.** It flags
+  `unsafe-libyaml` as unmaintained, not as a vulnerability; the exception holds
+  until the move off `serde_yaml`. 4.0 still uses `serde_yaml` too, so that
+  move covers both lines.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
 
 ### Removed
 
@@ -30,8 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absolute` while search still listed the tool. The package it named was not
   available on the npm registry when checked in November 2026, and its npm
   scope belongs to an unrelated project, so the
-  capability is removed rather than repointed. 3.5 now ships 118 built-in
-  capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
+  capability is removed rather than repointed. Nothing that worked is lost.
+  3.5 now ships 118 built-in capabilities. ([#5168](https://github.com/MikkoParkkola/mcp-gateway/pull/5168))
 
 ## [3.5.2] - 2026-10-26
 
@@ -1508,6 +1544,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
 [3.5.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.0...v3.5.1
 [3.5.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.4.0...v3.5.0
