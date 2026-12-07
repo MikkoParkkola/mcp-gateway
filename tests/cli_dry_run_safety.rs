@@ -55,11 +55,7 @@ fn dry_run_with_a_gateway_destination_is_refused_unsent() {
         // `--gateway X --local --dry-run`: the local preview, exit 0, nothing written.
         args.push("--local");
         let local = run(home, &args, None);
-        assert!(
-            local.status.success(),
-            "{args:?}: {}",
-            text(&local.stderr)
-        );
+        assert!(local.status.success(), "{args:?}: {}", text(&local.stderr));
         assert_shared_format(&text(&local.stdout));
         assert_eq!(snapshot(home), before, "{args:?}: nothing written");
     }
@@ -94,11 +90,7 @@ fn dry_run_with_a_gateway_destination_is_refused_unsent() {
         // The refusal's own advice: --local previews the local config, exits 0 and writes nothing.
         args.push("--local");
         let local = dry_run::run_env(home, &args, &[("MCP_GATEWAY_URL", gateway)]);
-        assert!(
-            local.status.success(),
-            "{args:?}: {}",
-            text(&local.stderr)
-        );
+        assert!(local.status.success(), "{args:?}: {}", text(&local.stderr));
         assert_shared_format(&text(&local.stdout));
         assert_eq!(snapshot(home), before, "{args:?}: nothing written");
     }
