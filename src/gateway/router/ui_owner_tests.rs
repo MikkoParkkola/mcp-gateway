@@ -135,6 +135,26 @@ async fn o7b_a_backend_missing_from_the_generation_has_no_owner() {
     );
 }
 
+/// `/ui/api/config` lists its servers sorted by name, whatever order the
+/// registry yields them in: two gateways with the same backends give one
+/// body, and a script reading it sees one order.
+#[tokio::test]
+async fn the_config_snapshot_lists_servers_by_name() {
+    let (state, _dir) = test_router_app_state_with_auth(&auth()).await;
+    for name in ["mango", "apple", "zebra", "kiwi", "banana"] {
+        let _ = state.backends.register(http_backend_at(name, URL));
+    }
+    let (status, body) = get(&state, crate::gateway::routes::UI_CONFIG, Some(ADMIN)).await;
+    assert_eq!(status, 200, "{body}");
+    let names: Vec<&str> = body["servers"]
+        .as_array()
+        .expect("a server list")
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert_eq!(names, ["apple", "banana", "kiwi", "mango", "zebra"], "{body}");
+}
+
 /// O9: `/ui/api/status`, open to every caller, never carries an owner. An
 /// unscoped admin gets the full view, with the server listed and no
 /// `owner` in its row; a member key and an anonymous caller get the
