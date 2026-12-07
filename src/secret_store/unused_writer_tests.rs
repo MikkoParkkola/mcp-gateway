@@ -121,6 +121,7 @@ fn w6_a_vault_held_past_the_deadline_keeps_the_writer_refused() {
         || Ok(rig.vault.clone()),
         &[&rig.store],
         &naming(&rig.name),
+        // limit-under-test (fires-only): the row needs this deadline to pass while the vault stays held
         Instant::now() + Duration::from_millis(50),
     );
     hold.release();
