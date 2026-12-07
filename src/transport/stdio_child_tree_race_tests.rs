@@ -70,10 +70,25 @@ async fn r_lock_first_step_the_return_counts_a_tree_being_reaped_busy_and_sends_
         "premise: the reap parked holding the ending's lock"
     );
     let stop = tokio::time::Instant::now() + Duration::from_secs(1);
-    // A watchdog only: the return never waits past `stop`, so only a hang reaches it.
-    tokio::time::timeout(HANG_BOUND, deadline.end_at_return(stop))
-        .await
-        .expect("the return ends by its deadline");
+    // The return on its own thread, watched by a bounded receive: a lock wait
+    // inside it, which no async timeout can interrupt, still fails by name.
+    let (done, ended) = std::sync::mpsc::channel();
+    let returning = {
+        let deadline = Arc::clone(&deadline);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            runtime.block_on(deadline.end_at_return(stop));
+            let _ = done.send(());
+        })
+    };
+    let finished = ended.recv_timeout(HANG_BOUND);
+    // Released before any join, so a failed row never leaves the reaper parked.
+    park.release();
+    finished.expect("the return ends by its deadline");
+    returning.join().expect("the return thread");
     let raw = pid.as_raw_nonzero().get();
     assert_eq!(listed(&deadline, 0, "busy"), [raw], "K names the tree busy");
     // The final pass owns one minimum phase before the deadline: a host stall

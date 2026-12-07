@@ -146,7 +146,7 @@ impl Report {
         if fields.iter().all(|(_, pids)| pids.is_empty()) {
             return None;
         }
-        let mut line = String::from("stdio trees not yet reaped at the stop's return:");
+        let mut line = String::from("unresolved shutdown outcomes for stdio trees at the stop's return:");
         for (name, pids) in fields {
             let _ = write!(line, " {name}=[");
             for (at, pid) in pids.iter().enumerate() {
@@ -608,10 +608,13 @@ pub(super) async fn end_at_return(
     // A row may park the return right before it assembles R.
     #[cfg(test)]
     seam::here_keyed(seam::At::BeforeReport, seam::key_of(published));
-    // R tells what is left at the return, so it is read from the endings now, after the passes and the wait.
+    // R tells what is left at the return, so it is read from the endings now, after the passes and the wait,
+    // over a fresh copy: a handover published once admission closed was killed on its own thread and is in
+    // neither pass, but R still names what it left. The copy is for the report only; nothing is sent from it.
+    let everything = published.lock().copy();
     let mut left = k_pass.clone();
     left.merge(last_pass.clone());
-    left.settle(&last);
+    left.settle(&everything);
     if let Some(line) = left.line() {
         tracing::warn!("{line}");
     }

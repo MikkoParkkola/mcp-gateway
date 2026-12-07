@@ -455,9 +455,10 @@ impl ChildTree {
         if let Some(pid) = self.pid {
             signal_log::record(pid, signal_log::Sent::SweepRan);
         }
-        // Read before the sweep, which kills the root: whether it starts while
-        // the leader still anchors the tree.
-        let view = end_link::View::of(self.leader_state());
+        // The sweep kills the root, so no read after its collect can show the
+        // leader still anchored the tree: its view never clears the unrecorded
+        // mark (only a snapshot's can). That only ever adds an `unvisited` to R.
+        let view = end_link::View::Unanchored;
         // The last verified view goes to the stop's kill at its return.
         let report = super::tree_end::run_sweep_into(
             &mut sweep,
