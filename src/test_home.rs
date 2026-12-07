@@ -47,7 +47,11 @@ pub(crate) const ISOLATED: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
 /// matched no test exits 0, and the parent would pass a row that never ran.
 pub(crate) fn isolate(name: &str, remove: &[&str], set: &[(&str, &str)]) -> Option<String> {
     if std::env::var_os(ISOLATED).is_some_and(|mark| mark == name) {
-        for var in remove {
+        // A variable the row sets on purpose is scrubbed, then given back.
+        let scrubbed = remove
+            .iter()
+            .filter(|var| !set.iter().any(|(key, _)| key == *var));
+        for var in scrubbed {
             assert!(
                 std::env::var_os(var).is_none(),
                 "{name}: {var} reached the isolated child"
