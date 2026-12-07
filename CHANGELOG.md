@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a day with six fields: project, event, version, runtime, an install id and
   the install date. Official releases (release binaries, images and crates.io
   installs) report the plain version; a release build you compile yourself
-  adds `+source` (for example `3.5.3+source`). Debug builds, CI runs, Windows
-  and hosts with a proxy variable set send nothing, and `DO_NOT_TRACK` or
+  adds `+source` (for example `3.5.3+source`). Debug builds, CI runs, Windows,
+  hosts with a proxy variable set and pods deployed by the Helm chart send
+  nothing, and `DO_NOT_TRACK` or
   `NO_TELEMETRY` turns it off. Startup and requests never wait for it. The
   README's Privacy section has the details.
   ([#5181](https://github.com/MikkoParkkola/mcp-gateway/pull/5181))
