@@ -234,7 +234,10 @@ async fn a_dropped_delete_keeps_the_config_locks_until_its_worker_ends() {
     ));
     let bound = Instant::now() + crate::test_wait::HANG_BOUND;
     while !config_locks_held(&ctx).await {
-        assert!(Instant::now() < bound, "{ROW}: the delete never took the locks");
+        assert!(
+            Instant::now() < bound,
+            "{ROW}: the delete never took the locks"
+        );
         tokio::task::yield_now().await;
     }
     request.abort();
