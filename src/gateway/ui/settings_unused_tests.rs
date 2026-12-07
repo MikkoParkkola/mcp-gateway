@@ -482,7 +482,8 @@ async fn delete_refuses_env_named() {
     assert!(secret_file(&route, &name).is_file(), "{ROW} file remains");
 }
 
-/// Off Unix a files delete is refused before the store is touched: 503, and the file stays.
+/// Off Unix a files delete is refused before the store is touched: 409 `not_attempted`,
+/// and the file stays.
 #[cfg(not(unix))]
 #[tokio::test]
 async fn delete_route_files_refused_off_unix() {
@@ -492,7 +493,7 @@ async fn delete_route_files_refused_off_unix() {
     let response = delete(&route, &name, "files", true).await;
     assert_eq!(
         response.status(),
-        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::CONFLICT,
         "{ROW}: delete"
     );
     assert!(secret_file(&route, &name).is_file(), "{ROW}: file remains");
