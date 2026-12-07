@@ -169,15 +169,15 @@ pub fn assert_shared_format(preview: &str) {
 }
 
 /// The dry run of `args` and then the real run, both refused alike: same exit code, same stderr, and the dry run
-/// left every byte where it was. Logged at warn: the real run logs the store it opens and the dry run does not, and
-/// this compares what the commands print.
+/// left every byte where it was. Logging off: log lines carry timestamps, and the real run logs the store it opens
+/// while the dry run does not; the refusal itself is the command's own output, compared byte for byte.
 pub fn assert_refused_alike(home: &Path, args: &[&str]) {
     let before = snapshot(home);
     let mut dry: Vec<&str> = args.to_vec();
     dry.push("--dry-run");
-    let preview = run_logging(home, &dry, None, "warn");
+    let preview = run_logging(home, &dry, None, "off");
     assert_eq!(snapshot(home), before, "the dry run changed a file");
-    let real = run_logging(home, args, None, "warn");
+    let real = run_logging(home, args, None, "off");
     assert!(
         !real.status.success(),
         "the fixture must be refused: {}",

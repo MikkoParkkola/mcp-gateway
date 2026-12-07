@@ -133,7 +133,7 @@ fn wizard_first_run_dry_run_refuses_a_pending_journal() {
     // The refusal by name; then, beside the real run, the same stderr and exit code.
     let mut dry = args.to_vec();
     dry.push("--dry-run");
-    let preview = dry_run::run_logging(home, &dry, None, "warn");
+    let preview = dry_run::run_logging(home, &dry, None, "off");
     assert!(!preview.status.success(), "{}", text(&preview.stdout));
     assert!(
         text(&preview.stderr).contains("has a write the gateway left pending"),
@@ -356,9 +356,15 @@ fn skills_generate_dry_run_starts_with_the_header() {
         None,
     );
     let stdout = text(&install.stdout);
-    assert!(install.status.success(), "{stdout}\n{}", text(&install.stderr));
     assert!(
-        stdout.lines().any(|l| l.trim_start().starts_with("linked: ")),
+        install.status.success(),
+        "{stdout}\n{}",
+        text(&install.stderr)
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.trim_start().starts_with("linked: ")),
         "{stdout}"
     );
     assert_eq!(snapshot(home), before, "a dry run makes no link");

@@ -35,8 +35,8 @@ mod watch;
 
 pub use backup::rollback_client_config;
 use backup::{create_backup, verify_gateway_entry};
-pub(crate) use preview::Preview;
 use entry_url::{GatewayEntry, gateway_url, print_notes, probe_addr, url_notes};
+pub(crate) use preview::Preview;
 
 #[cfg(tp1)]
 #[cfg(test)]
@@ -107,29 +107,27 @@ struct SafeMergeResult {
 }
 
 /// A row's seam: a hook run between the merge's check and its backup, so the row can change the client file there.
-#[cfg(tp1)]
 #[cfg(test)]
-mod tests_seam {
-    use std::path::Path;
+type SeamHook = Box<dyn Fn(&Path)>;
 
-    type Hook = Box<dyn Fn(&Path)>;
+#[cfg(test)]
+thread_local! {
+    static SEAM: std::cell::RefCell<Option<SeamHook>> = const { std::cell::RefCell::new(None) };
+}
 
-    thread_local! {
-        static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
-    }
+/// Run `hook` at the seam on this thread, until replaced or cleared.
+#[cfg(test)]
+fn set_seam(hook: Option<SeamHook>) {
+    SEAM.with(|h| *h.borrow_mut() = hook);
+}
 
-    /// Run `hook` at the seam on this thread, until replaced or cleared.
-    pub(super) fn set(hook: Option<Hook>) {
-        HOOK.with(|h| *h.borrow_mut() = hook);
-    }
-
-    pub(super) fn between_check_and_backup(path: &Path) {
-        HOOK.with(|h| {
-            if let Some(hook) = h.borrow().as_ref() {
-                hook(path);
-            }
-        });
-    }
+#[cfg(test)]
+fn between_check_and_backup(path: &Path) {
+    SEAM.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook(path);
+        }
+    });
 }
 
 // ── Core logic ────────────────────────────────────────────────────────────────
@@ -230,7 +228,6 @@ fn which_mcp_gateway() -> Option<PathBuf> {
 ///
 /// Returns the action taken, or an error string if the operation failed.
 /// The merge without its backup and check: the entry upserted, then written. For the rows only.
-#[cfg(tp1)]
 #[cfg(test)]
 fn merge_into_config(
     path: &Path,
@@ -365,9 +362,8 @@ fn merge_into_config_with_safety(
     // Checked before the backup, so a file the merge refuses gets no backup; the merge itself is worked out again
     // from the file after the backup, so an edit another program made in between is kept, not overwritten.
     planned_doc(path, servers_key, entry_name, entry)?;
-    #[cfg(tp1)]
     #[cfg(test)]
-    tests_seam::between_check_and_backup(path);
+    between_check_and_backup(path);
     let backup_path = create_backup(path)?;
     let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
     write_doc(path, &doc)?;

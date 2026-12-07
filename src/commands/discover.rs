@@ -121,7 +121,11 @@ pub async fn cap_import_url(
         }
         Err(e) => {
             let why = e.to_string();
-            let why = if dry_run { without_url(&why, &url) } else { why };
+            let why = if dry_run {
+                without_url(&why, &url)
+            } else {
+                why
+            };
             fail(
                 CliExit::LocalFailure,
                 &format!("discovery failed: {why}"),

@@ -24,7 +24,7 @@ fn an_edit_between_check_and_backup_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mcp.json");
     std::fs::write(&path, r#"{"mcpServers":{"a":{"command":"a"}}}"#).unwrap();
-    super::tests_seam::set(Some(Box::new(|p: &Path| {
+    super::set_seam(Some(Box::new(|p: &Path| {
         std::fs::write(
             p,
             r#"{"mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}"#,
@@ -37,10 +37,13 @@ fn an_edit_between_check_and_backup_is_kept() {
         "gateway",
         &json!({"url": "http://127.0.0.1:39400/mcp"}),
     );
-    super::tests_seam::set(None);
+    super::set_seam(None);
     merged.expect("merged");
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(doc["mcpServers"].get("b").is_some(), "the edit was lost: {doc}");
+    assert!(
+        doc["mcpServers"].get("b").is_some(),
+        "the edit was lost: {doc}"
+    );
     assert!(doc["mcpServers"].get("gateway").is_some(), "{doc}");
 }
 
