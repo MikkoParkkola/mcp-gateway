@@ -28,11 +28,27 @@ pub fn run(home: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
 
 /// [`run`] with the log filter `log`.
 pub fn run_logging(home: &Path, args: &[&str], stdin: Option<&[u8]>, log: &str) -> Output {
+    run_with(home, args, stdin, log, &[])
+}
+
+/// [`run`] at info with the variables `env` set for the child (never an isolation variable).
+pub fn run_env(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    run_with(home, args, None, "info", env)
+}
+
+fn run_with(
+    home: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    log: &str,
+    env: &[(&str, &str)],
+) -> Output {
     let mut command = gateway_bin::command(home, gateway_bin::Inherit::Nothing);
     command
         .current_dir(home)
         .env("MCP_GATEWAY_CONFIG_DIR", home)
         .env("RUST_LOG", log)
+        .envs(gateway_bin::checked_env(env.iter().copied()))
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {

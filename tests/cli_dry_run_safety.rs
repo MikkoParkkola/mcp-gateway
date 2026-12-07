@@ -52,6 +52,55 @@ fn dry_run_with_a_gateway_destination_is_refused_unsent() {
             text(&out.stderr)
         );
         assert_eq!(snapshot(home), before, "{args:?}: nothing written");
+        // `--gateway X --local --dry-run`: the local preview, exit 0, nothing written.
+        args.push("--local");
+        let local = run(home, &args, None);
+        assert!(
+            local.status.success(),
+            "{args:?}: {}",
+            text(&local.stderr)
+        );
+        assert_shared_format(&text(&local.stdout));
+        assert_eq!(snapshot(home), before, "{args:?}: nothing written");
+    }
+    // The same destination from the environment: the same refusal, nothing sent.
+    for base in [
+        vec![
+            "-c",
+            path.as_str(),
+            "add",
+            "zq-new",
+            "--command",
+            "node server.js",
+        ],
+        vec!["-c", path.as_str(), "remove", "srv", "--yes"],
+    ] {
+        let mut args = base.clone();
+        args.push("--dry-run");
+        let before = snapshot(home);
+        let out = dry_run::run_env(home, &args, &[("MCP_GATEWAY_URL", gateway)]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stderr).contains("takes no --dry-run"),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(snapshot(home), before, "{args:?}: nothing written");
+        // The refusal's own advice: --local previews the local config, exits 0 and writes nothing.
+        args.push("--local");
+        let local = dry_run::run_env(home, &args, &[("MCP_GATEWAY_URL", gateway)]);
+        assert!(
+            local.status.success(),
+            "{args:?}: {}",
+            text(&local.stderr)
+        );
+        assert_shared_format(&text(&local.stdout));
+        assert_eq!(snapshot(home), before, "{args:?}: nothing written");
     }
 }
 

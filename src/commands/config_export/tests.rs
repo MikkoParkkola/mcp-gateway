@@ -47,17 +47,16 @@ fn an_edit_between_check_and_backup_is_kept() {
     assert!(doc["mcpServers"].get("gateway").is_some(), "{doc}");
 }
 
-/// A client path that is not a regular file (a socket here; a FIFO takes the same branch) is refused before it is
-/// opened, so the check never blocks.
-#[cfg(unix)]
+/// A client path that is not a regular file (a directory here; a FIFO or a socket takes the same branch) is refused
+/// before it is opened, so the check never blocks.
 #[test]
 fn a_special_client_path_is_refused_unopened() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mcp.json");
-    // A socket: not a regular file, and std makes one on every unix (rustix has no mknod on macOS).
-    let _socket = std::os::unix::net::UnixListener::bind(&path).expect("socket");
+    // A directory: not a regular file on every platform, and no socket-address length limit on a long temp path.
+    std::fs::create_dir(&path).expect("dir");
     let refused = super::planned_doc(&path, "mcpServers", "gateway", &json!({"url": "x"}))
-        .expect_err("a socket is no config");
+        .expect_err("a directory is no config");
     assert!(refused.contains("not a regular file"), "{refused}");
 }
 
