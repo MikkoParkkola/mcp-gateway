@@ -230,7 +230,7 @@ fn gateway() -> Result<PathBuf, Refusal> {
 /// `unshare` existed carries the killed process when it was not reaped.
 // Its one test caller is the Linux tp4 uv row.
 #[cfg_attr(
-    not(all(test, tp4, target_os = "linux")),
+    not(all(test, target_os = "linux")),
     expect(dead_code, reason = "the preview route calls it")
 )]
 pub(crate) async fn start_preview(
@@ -438,7 +438,6 @@ async fn ask(
     .await
 }
 
-#[cfg(tp1)]
 #[cfg(test)]
 mod availability_rows;
 #[cfg(tp1)]

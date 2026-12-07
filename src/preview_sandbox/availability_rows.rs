@@ -76,6 +76,7 @@ impl Script {
 
 /// R11a, kills "a refusal is kept" and "a success is not kept": refused,
 /// then probed again and available, then available with no third probe.
+#[cfg(tp1)]
 #[tokio::test(start_paused = true)]
 async fn r11a_a_success_is_kept_and_a_refusal_is_not() {
     let availability = fresh();
@@ -92,6 +93,7 @@ async fn r11a_a_success_is_kept_and_a_refusal_is_not() {
 /// success it waited for": while probe 1 runs, two callers queue; one probe
 /// runs at a time, in caller order; once one succeeds, the next caller in
 /// the queue is answered without a probe.
+#[cfg(tp1)]
 #[tokio::test(start_paused = true)]
 async fn r11b_one_probe_runs_at_a_time() {
     let availability = fresh();
@@ -123,6 +125,7 @@ async fn r11b_one_probe_runs_at_a_time() {
 /// 2 s after its deadline. Caller 1 is refused at exactly 10 s; a caller
 /// queued from 1 s is refused at exactly 11 s without probing; a call made
 /// at 11 s starts probe 2 only at 12 s.
+#[cfg(tp1)]
 #[tokio::test(start_paused = true)]
 async fn r11d_every_caller_answers_within_the_deadline() {
     use tokio::time::Instant;
@@ -157,6 +160,7 @@ async fn r11d_every_caller_answers_within_the_deadline() {
 /// answer" (the closure's send): asked with the gateway binary the sandbox
 /// rows use, a capable host is available where the sandbox is required
 /// (Linux CI), and elsewhere the answer is a direct probe's.
+#[cfg(tp1)]
 #[tokio::test]
 async fn r11g_availability_answers_its_probe() {
     let required =

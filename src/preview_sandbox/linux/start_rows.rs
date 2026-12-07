@@ -26,6 +26,7 @@ fn counting(launches: &Arc<AtomicUsize>) -> impl FnOnce(u8) -> Launched {
 /// R21a, kills "the deadline is not checked after the prepare" and "a late
 /// prepare still launches": an instant prepare launches once; a 600 ms one
 /// against a 300 ms deadline is refused no sooner than 600 ms, unlaunched.
+#[cfg(tp4)]
 #[tokio::test]
 async fn r21a_the_deadline_is_checked_after_the_prepare() {
     let launches = Arc::new(AtomicUsize::new(0));
@@ -72,6 +73,7 @@ fn heartbeat() -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
 /// R21c, kills "the prepare runs on the runtime's thread": on a
 /// current-thread runtime a prepare that blocks 2 s leaves a 10 ms heartbeat
 /// beating at least 100 times.
+#[cfg(tp4)]
 #[tokio::test(flavor = "current_thread")]
 async fn r21c_a_blocking_prepare_leaves_the_runtime_free() {
     let (beats, task) = heartbeat();
@@ -91,6 +93,7 @@ async fn r21c_a_blocking_prepare_leaves_the_runtime_free() {
 /// R11e, kills "the probe's prepare runs on the runtime's thread": the same
 /// 2 s blocking prepare through the probe leaves the heartbeat beating at
 /// least 100 times; the prepare refuses, so nothing is spawned.
+#[cfg(tp4)]
 #[tokio::test(flavor = "current_thread")]
 async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
     let (beats, task) = heartbeat();
@@ -114,6 +117,7 @@ async fn r11e_a_blocking_probe_prepare_leaves_the_runtime_free() {
 /// (the availability lock would then free beside a running prepare): with
 /// its deadline already past, the probe stays pending while its prepare is
 /// held, and once released answers the prepare's refusal.
+#[cfg(tp4)]
 #[tokio::test]
 async fn r11f_the_probe_ends_only_after_its_prepare() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
@@ -171,6 +175,7 @@ fn assert_control_bound(prepared: &launcher::Prepared) {
 /// credential 407. Tokio's blocking threads already carry the runtime, so
 /// no row can kill dropping the closure's explicit `enter()`; it stays so
 /// the bind never depends on that.
+#[cfg(tp4)]
 #[tokio::test(flavor = "current_thread")]
 async fn r47_the_real_prepare_binds_inside_the_blocking_closure() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
