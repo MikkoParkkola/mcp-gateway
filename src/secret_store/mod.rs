@@ -23,6 +23,12 @@ use std::sync::Arc;
 use crate::config::SecretStoreChoice;
 
 pub(crate) use files::FilesStore;
+// The events and task stores judge their private directories against the same
+// expected owner (and the same test stand-in) as the secrets directory.
+#[cfg(all(test, unix))]
+pub(crate) use inflight::TEST_OWNER;
+#[cfg(unix)]
+pub(crate) use inflight::expected_owner;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{

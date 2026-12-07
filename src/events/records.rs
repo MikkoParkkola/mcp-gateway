@@ -672,3 +672,9 @@ pub(crate) mod sync_fault {
 #[cfg(test)]
 #[path = "stored_identity_pin_tests.rs"]
 mod stored_identity_pin_tests;
+
+/// Another account's private directory is refused before its mode is touched.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "private_dir_owner_tests.rs"]
+mod private_dir_owner_tests;
