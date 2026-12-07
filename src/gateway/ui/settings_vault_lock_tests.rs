@@ -195,6 +195,7 @@ async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
 #[cfg(unix)]
 async fn config_locks_held(ctx: &crate::config_reload::ReloadContext) -> bool {
     matches!(
+        // limit-under-test (fires-only): a Busy answer within the wait proves the lock is held; a slow runner only delays the poll
         ctx.hold_config(std::time::Duration::from_millis(50)).await,
         Err(crate::config_reload::ConfigWriteError::Busy)
     )
