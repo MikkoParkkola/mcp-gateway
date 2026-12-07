@@ -152,6 +152,19 @@ fn dry_run_reason(error: &str) -> String {
     reason.to_owned()
 }
 
+/// Collect names of capabilities already present in `output_dir`.
+///
+/// Returns an empty list if the directory does not exist or cannot be read.
+async fn collect_existing_names(output_dir: &Path) -> Vec<String> {
+    let path = output_dir.to_string_lossy();
+    CapabilityLoader::load_directory(&path)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|cap| cap.name)
+        .collect()
+}
+
 #[cfg(tp2)]
 #[cfg(test)]
 mod tests {
@@ -171,17 +184,4 @@ mod tests {
             assert!(!reason.contains("example"), "{reason}");
         }
     }
-}
-
-/// Collect names of capabilities already present in `output_dir`.
-///
-/// Returns an empty list if the directory does not exist or cannot be read.
-async fn collect_existing_names(output_dir: &Path) -> Vec<String> {
-    let path = output_dir.to_string_lossy();
-    CapabilityLoader::load_directory(&path)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|cap| cap.name)
-        .collect()
 }
