@@ -48,9 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2027-01-02.** It triggers only while `npx` extracts a package, which then
   runs that package anyway. npm cannot use the fixed `tar` 8 yet; replacing
   npm with pnpm is planned.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
 - **RUSTSEC-2024-0449 stays excepted, now until 2027-06-30.** It flags
   `unsafe-libyaml` as unmaintained, not as a vulnerability; the exception holds
-  until the move off `serde_yaml`.
+  until the move off `serde_yaml`. 4.0 still uses `serde_yaml` too, so that
+  move covers both lines.
+  ([#5678](https://github.com/MikkoParkkola/mcp-gateway/pull/5678))
 
 ### Removed
 
