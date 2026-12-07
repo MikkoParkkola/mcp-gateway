@@ -8,10 +8,10 @@
 //! (`gateway_bin`), and the files store is pinned, so nothing here touches the runner's home or keychain.
 #![cfg(all(feature = "webui", feature = "config-export"))]
 
-#[path = "common/gateway_bin.rs"]
-mod gateway_bin;
 #[path = "common/dry_run.rs"]
 mod dry_run;
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
 
 use std::path::PathBuf;
 

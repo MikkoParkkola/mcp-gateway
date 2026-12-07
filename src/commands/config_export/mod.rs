@@ -125,8 +125,11 @@ impl Preview<'_> {
 
     /// Whether `dir` is there when the export runs: on disk, or made before it.
     fn has_dir(self, dir: &Path) -> bool {
-        dir.exists()
-            || matches!(self, Self::DryRun { created } if created.iter().any(|c| c.starts_with(dir)))
+        let created = match self {
+            Self::Apply => &[][..],
+            Self::DryRun { created } => created,
+        };
+        dir.exists() || created.iter().any(|c| c.starts_with(dir))
     }
 }
 
@@ -227,6 +230,20 @@ fn which_mcp_gateway() -> Option<PathBuf> {
 /// The write is atomic (tempfile + rename in the same directory).
 ///
 /// Returns the action taken, or an error string if the operation failed.
+/// The merge without its backup and check: the entry upserted, then written. For the rows only.
+#[cfg(tp1)]
+#[cfg(test)]
+fn merge_into_config(
+    path: &Path,
+    servers_key: &str,
+    entry_name: &str,
+    entry: &Value,
+) -> Result<ExportAction, String> {
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
+    write_doc(path, &doc)?;
+    Ok(action)
+}
+
 /// The client config with the entry upserted, and whether that creates or updates the file, worked out read-only:
 /// the check a dry run reports and the real write makes before any backup. A file that does not parse as plain JSON,
 /// or whose server map is not an object, is refused here.
@@ -287,8 +304,8 @@ fn write_doc(path: &Path, doc: &Value) -> Result<(), String> {
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
 
-    let json_str = serde_json::to_string_pretty(doc)
-        .map_err(|e| format!("JSON serialization failed: {e}"))?;
+    let json_str =
+        serde_json::to_string_pretty(doc).map_err(|e| format!("JSON serialization failed: {e}"))?;
 
     let old_mode = file_mode(path);
     // 0600 from creation, then rename (F18 W4): the client config holds other

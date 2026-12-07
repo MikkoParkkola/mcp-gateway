@@ -5,10 +5,10 @@
 //! real run would do (docs/design/dry-run-flags.md).
 #![cfg(all(feature = "webui", feature = "config-export"))]
 
-#[path = "common/gateway_bin.rs"]
-mod gateway_bin;
 #[path = "common/dry_run.rs"]
 mod dry_run;
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
 
 use dry_run::{
     CANARY, STORE_OPENED, assert_no_canary, assert_refused_alike, assert_shared_format,
@@ -148,9 +148,16 @@ fn export_dry_run_reports_an_unmergeable_client_config() {
             text(&preview.stdout)
         );
         let real = run(home, &args, None);
-        assert!(!real.status.success(), "{body}: the fixture must be refused");
+        assert!(
+            !real.status.success(),
+            "{body}: the fixture must be refused"
+        );
         assert_eq!(preview.status.code(), real.status.code(), "{body}");
-        assert_eq!(snapshot(home), before, "{body}: a refused merge leaves no backup");
+        assert_eq!(
+            snapshot(home),
+            before,
+            "{body}: a refused merge leaves no backup"
+        );
     }
 }
 
@@ -174,8 +181,15 @@ fn wizard_first_run_dry_run_counts_a_folder_init_creates() {
     dry.push("--dry-run");
     let preview = run(home, &dry, None);
     let stdout = text(&preview.stdout);
-    assert!(preview.status.success(), "{stdout}\n{}", text(&preview.stderr));
-    assert!(!home.join(".cursor").exists(), "the dry run created .cursor");
+    assert!(
+        preview.status.success(),
+        "{stdout}\n{}",
+        text(&preview.stderr)
+    );
+    assert!(
+        !home.join(".cursor").exists(),
+        "the dry run created .cursor"
+    );
     assert!(
         stdout
             .lines()
