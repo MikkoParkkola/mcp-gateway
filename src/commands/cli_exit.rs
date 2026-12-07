@@ -127,6 +127,16 @@ impl CliOutcome {
         }
     }
 
+    /// A success with the fixed `note` added to stderr and `exit` in place of 0; any other outcome as it was.
+    #[cfg(feature = "webui")]
+    pub(crate) fn amend_success(mut self, note: &'static str, exit: CliExit) -> Self {
+        if self.exit == CliExit::Ok {
+            self.stderr.push_str(note);
+            self.exit = exit;
+        }
+        self
+    }
+
     /// An outcome as given, for the emitter's rows: they stage what a write failure meets.
     #[cfg(all(test, feature = "webui"))]
     pub(crate) fn raw(stdout: Vec<u8>, stderr: String, exit: CliExit) -> Self {

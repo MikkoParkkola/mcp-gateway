@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 60 with the `runtime-substrate` feature, 59 without (A3: an empty
+/// The leaf commands at the base, as typed: 67 with the `runtime-substrate` feature, 66 without (A3: an empty
 /// tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
@@ -16,6 +16,8 @@ const LEAVES: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "backends revive",
+    "backends update",
     "cap discover",
     "cap import",
     "cap import-url",
@@ -26,7 +28,11 @@ const LEAVES: &[&str] = &[
     "cap search",
     "cap test",
     "cap validate",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "doctor",
     "events dead-letters",
     "get",
@@ -44,6 +50,7 @@ const LEAVES: &[&str] = &[
     "provenance public-key",
     "provenance verify",
     "ranking eval",
+    "registry search",
     "remove",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
@@ -111,12 +118,20 @@ const WANT_JSON_CAPABLE: &[&str] = &[
     "validate",
 ];
 
-/// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3).
+/// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3; the seven
+/// gateway administration leaves print the gateway's JSON body unchanged).
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
     "provenance public-key",
+    "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
@@ -150,12 +165,19 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The four commands on the shared error shape.
+/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
+    "registry search",
 ];
 
 fn real_leaves() -> Vec<String> {

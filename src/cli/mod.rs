@@ -72,6 +72,7 @@ pub mod invoke;
 mod man_page_render;
 pub mod output;
 pub mod redact;
+pub(crate) mod remote_admin;
 mod setup;
 pub mod skills;
 pub(crate) mod stdout;

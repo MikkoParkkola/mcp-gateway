@@ -15,6 +15,34 @@ use dry_run::{
     assert_store_unopened, config, cursor_clients, run, snapshot, text, write_owner_only,
 };
 
+/// `add` and `remove` with a gateway destination and `--dry-run`: a usage error before anything is sent, since the
+/// gateway cannot preview and sending would make the change. The destination is a closed local port, so a request
+/// would fail with a network exit, not 2.
+#[test]
+fn dry_run_with_a_gateway_destination_is_refused_unsent() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let path = config(home, "backends:\n  srv:\n    command: echo srv\n");
+    let path = path.to_str().expect("utf-8").to_owned();
+    let gateway = "http://127.0.0.1:9";
+    for args in [
+        vec!["-c", path.as_str(), "add", "zq-new", "--command", "node server.js"],
+        vec!["-c", path.as_str(), "remove", "srv", "--yes"],
+    ] {
+        let mut args = args;
+        args.extend(["--dry-run", "--gateway", gateway]);
+        let before = snapshot(home);
+        let out = run(home, &args, None);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", text(&out.stderr));
+        assert!(
+            text(&out.stderr).contains("takes no --dry-run"),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(snapshot(home), before, "{args:?}: nothing written");
+    }
+}
+
 /// `setup export --dry-run --rollback` is a usage error, and the client config keeps its bytes: a dry run never
 /// restores a backup.
 #[test]
