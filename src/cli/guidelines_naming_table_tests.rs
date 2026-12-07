@@ -152,14 +152,14 @@ const EXCEPTIONS: &[Exception] = &[
     Exception {
         long: "--command",
         leaf: "backends update",
-        meaning: "New stdio command",
-        ticket: "pending the lead's ruling, 2026-12-07: replaces the backend's command; no trailing form",
+        meaning: "Replace the backend's stdio command",
+        ticket: "ruled 2026-12-07: update replaces a field; add's text describes how a new backend gets its defaults",
     },
     Exception {
         long: "--description",
         leaf: "backends update",
-        meaning: "New description",
-        ticket: "pending the lead's ruling, 2026-12-07: replaces the description; no registry default",
+        meaning: "Replace the backend's description",
+        ticket: "ruled 2026-12-07: update replaces a field; add's text describes how a new backend gets its defaults",
     },
     Exception {
         long: "--force",

@@ -47,13 +47,13 @@ pub(crate) enum BackendsCommand {
     Update {
         /// Backend name
         name: String,
-        /// New stdio command
+        /// Replace the backend's stdio command
         #[arg(long)]
         command: Option<String>,
         /// HTTP URL for the server (streamable HTTP / SSE transport)
         #[arg(long)]
         url: Option<String>,
-        /// New description
+        /// Replace the backend's description
         #[arg(long)]
         description: Option<String>,
         /// Turn the backend on (`true`) or off (`false`)
