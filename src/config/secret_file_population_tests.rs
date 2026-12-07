@@ -379,7 +379,7 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the control peer's /proc/<pid>/stat and status (start time, parent pid, uids) through one directory fd; the kernel's process table, no secret",
     ),
     (
-        "src/preview_sandbox/linux/mod.rs",
+        "src/preview_sandbox/linux/host_facts.rs",
         "kernel settings under /proc/sys, read to name why a host refuses user namespaces; no secret",
     ),
     (
@@ -400,7 +400,11 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     (
         "src/preview_sandbox/linux/fetch_rows.rs",
-        "test-only (cfg(test)): writes the fetch rows' CA bundle and a copy of the host's npm with hostile npmrc files into scratch dirs, and canary files under /usr/local (two new files, and a planted token line in npm's builtin npmrc) that it removes or restores; no secret",
+        "test-only (cfg(test)): writes the registry's CA bundle into scratch dirs, makes and chmods an empty-certs dir in a temp dir for the CA script's own row, lists a dropped start's runtime dir, and reads /proc's pid list, stat and cmdline to find a preview's processes; no secret",
+    ),
+    (
+        "src/preview_sandbox/linux/fetch_rows/npm_tree_rows.rs",
+        "test-only (cfg(test)): copies the host's node and npm package (leaving npm's builtin npmrc behind) into a scratch tree under the crate dir, writes a hostile CA, hostile npmrc files, a token npmrc and a planted global package's config into that copy only, and lists /usr/local's node and npm directories without writing there; no secret",
     ),
     (
         "src/preview_sandbox/linux/fetch_shim_rows.rs",

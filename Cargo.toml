@@ -390,6 +390,24 @@ name = "task_upstream_recovery_sdk"
 path = "tests/task_upstream_recovery_sdk.rs"
 required-features = ["task-sdk-recovery"]
 
+# The preview sandbox's integration rows call its test-only doors. They need
+# `--features sandbox-fixtures` (CI builds --all-features); without it cargo
+# skips these three targets.
+[[test]]
+name = "preview_sandbox_linux"
+path = "tests/preview_sandbox_linux.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_linux_fetch"
+path = "tests/preview_sandbox_linux_fetch.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_inherited_fd"
+path = "tests/preview_sandbox_inherited_fd.rs"
+required-features = ["sandbox-fixtures"]
+
 [[bench]]
 name = "gateway_benchmarks"
 harness = false
