@@ -75,6 +75,15 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
     }
 }
 
+/// Whether `arg` is a plain word: non-empty, and only `A-Z a-z 0-9 . _ / : =
+/// @ + -`, so the unix and Windows splitters both read it back unchanged.
+fn plain_word(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/:=@+-".contains(&b))
+}
+
 /// Whether a command with a local form goes to the gateway.
 fn remote_of(remote: &RemoteArgs, local: bool) -> bool {
     !local && remote.gateway.is_some()
@@ -112,18 +121,20 @@ fn add_route(cmd: &Command) -> Route<'_> {
     let command = if trailing_command.is_empty() {
         command.clone()
     } else {
-        // The gateway splits `command` back into argv, so each argument is
-        // quoted to survive that split (an empty one or one with a space).
-        // ponytail: quoted by this host's rules; a quoted argument can split
-        // differently on a gateway on another OS. An argv field on the route
-        // would remove that ceiling.
-        let Some(joined) = crate::transport::join_command(trailing_command) else {
+        // The gateway splits `command` back into argv with its own host's
+        // rules. Plain words join to the same string under every splitter, so
+        // only they are sent; anything that needs quoting is refused, since a
+        // gateway on another OS could split it differently. Cross-OS argv
+        // needs an `args` array on the route (not in this API).
+        if !trailing_command.iter().all(|arg| plain_word(arg)) {
             return Route::Refused(
                 "add",
-                "a command argument holds a NUL byte and cannot be sent".to_owned(),
+                "a command argument needs quoting, which the gateway's shell may read \
+                 differently; pass the command with --command, quoted for the gateway's shell"
+                    .to_owned(),
             );
-        };
-        Some(joined)
+        }
+        Some(trailing_command.join(" "))
     };
     let mut body = json!({ "name": name });
     put(&mut body, "command", command.map(Value::from));

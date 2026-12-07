@@ -437,11 +437,11 @@ fn a_name_that_is_no_segment_is_refused() {
     }
 }
 
-/// The gateway splits `command` back into argv: an argument with a space,
-/// and an empty one, come back as they were given.
+/// Plain-word arguments go through, and the gateway's splitter reads them
+/// back exactly as given.
 #[tokio::test]
 async fn a_remote_add_keeps_each_command_argument() {
-    let argv = ["npx", "two words", ""];
+    let argv = ["npx", "-y", "@scope/pkg@1.2", "--port=8080", "./a_b:c+d"];
     let mut line = vec!["add", "split", "--gateway", GW, "--"];
     line.extend(argv);
     let (sent, _) = drive(&line, || Ok(answer(StatusCode::OK, &json!({})))).await;
@@ -449,11 +449,32 @@ async fn a_remote_add_keeps_each_command_argument() {
         panic!("one request with a body: {sent:?}");
     };
     let command = body["command"].as_str().expect("a command string");
-    assert_eq!(
-        crate::transport::split_command(command),
-        Some(argv.map(str::to_owned).to_vec()),
-        "{command:?} splits back into the arguments given"
-    );
+    for split in [
+        crate::transport::split_command_unix(command),
+        crate::transport::split_command_windows(command),
+    ] {
+        assert_eq!(
+            split,
+            Some(argv.map(str::to_owned).to_vec()),
+            "{command:?} splits back into the arguments given"
+        );
+    }
+}
+
+/// An argument that needs quoting is refused before any request: a gateway
+/// on another OS could split it differently.
+#[test]
+fn a_remote_add_refuses_an_argument_that_needs_quoting() {
+    for odd in ["two words", "", "it's", "a\"b", "$HOME", "a;b"] {
+        let cli = parse(&["add", "x", "--gateway", GW, "--", "npx", odd]);
+        assert!(
+            matches!(
+                super::remote_admin::route(cli.command.as_ref()),
+                Route::Refused("add", _)
+            ),
+            "{odd:?}: must be refused, with no request built"
+        );
+    }
 }
 
 /// Every variable a parse or a send reads from the runner's shell.
