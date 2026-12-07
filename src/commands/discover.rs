@@ -49,9 +49,14 @@ pub async fn cap_import_url(
 
     let engine = DiscoveryEngine::new(options);
 
-    // Origin only: the URL as given can carry a credential (userinfo, a token query).
-    let shown_url = mcp_gateway::security::sanitize::redact_url_for_diagnostics(&url);
-    println!("Discovering API spec from {shown_url} ...");
+    // The URL as given can carry a credential (userinfo, a token query, a token for a host name). The real run shows
+    // its origin only; a dry run shows nothing derived from it.
+    if dry_run {
+        println!("Discovering API spec ...");
+    } else {
+        let shown_url = mcp_gateway::security::sanitize::redact_url_for_diagnostics(&url);
+        println!("Discovering API spec from {shown_url} ...");
+    }
 
     match engine.discover(&url).await {
         Ok(caps) => {
@@ -114,12 +119,35 @@ pub async fn cap_import_url(
 
             ExitCode::SUCCESS
         }
-        Err(e) => fail(
-            CliExit::LocalFailure,
-            &format!("discovery failed: {e}"),
-            "Check that the URL is publicly reachable, add --auth if the API needs a credential, or use 'mcp-gateway cap import <file>' for a local spec file.",
-        ),
+        Err(e) => {
+            let why = e.to_string();
+            let why = if dry_run { without_url(&why, &url) } else { why };
+            fail(
+                CliExit::LocalFailure,
+                &format!("discovery failed: {why}"),
+                "Check that the URL is publicly reachable, add --auth if the API needs a credential, or use 'mcp-gateway cap import <file>' for a local spec file.",
+            )
+        }
     }
+}
+
+/// `text` with every part of `url` that could name it (the URL, its origin, its host) replaced: a dry run's
+/// diagnostics carry nothing derived from the URL.
+fn without_url(text: &str, url: &str) -> String {
+    const GIVEN: &str = "<the URL given>";
+    let mut out = text.replace(url, GIVEN);
+    out = out.replace(
+        &mcp_gateway::security::sanitize::redact_url_for_diagnostics(url),
+        GIVEN,
+    );
+    if let Some(host) = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .filter(|h| !h.is_empty())
+    {
+        out = out.replace(&host, GIVEN);
+    }
+    out
 }
 
 /// Collect names of capabilities already present in `output_dir`.

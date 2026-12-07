@@ -82,10 +82,17 @@ pub async fn run_skills_generate(
 
     let bundles = render_bundles(&caps);
     let total_commands: usize = bundles.iter().map(|b| b.command_docs.len()).sum();
+    // Worked out once, for the preview and the install alike.
+    let agent_paths = if install {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        default_agent_paths(&cwd)
+    } else {
+        vec![]
+    };
 
     // The preview opens with the shared header; the announcement belongs to the run that writes.
     if dry_run {
-        print_dry_run_summary(&bundles, total_commands, &out_dir);
+        print_dry_run_summary(&bundles, total_commands, &out_dir, &agent_paths);
         return ExitCode::SUCCESS;
     }
 
@@ -95,13 +102,6 @@ pub async fn run_skills_generate(
         total_commands,
         out_dir.display()
     );
-
-    let agent_paths = if install {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        default_agent_paths(&cwd)
-    } else {
-        vec![]
-    };
 
     match install_bundles(&bundles, &out_dir, &agent_paths).await {
         Ok(results) => {
@@ -438,6 +438,7 @@ fn print_dry_run_summary(
     bundles: &[mcp_gateway::skills::SkillBundle],
     total_commands: usize,
     out_dir: &Path,
+    agent_paths: &[PathBuf],
 ) {
     super::dry_run::header(
         &mut std::io::stdout(),
@@ -453,6 +454,15 @@ fn print_dry_run_summary(
         println!("    crust.json");
         for (name, _) in &bundle.command_docs {
             println!("    commands/{name}.md");
+        }
+        // `--install`: where the install links (or copies) the bundle, as it names each one.
+        for agent_root in agent_paths {
+            println!(
+                "    linked: {}",
+                agent_root
+                    .join(format!("mcp-gateway-{}", bundle.category))
+                    .display()
+            );
         }
     }
     super::dry_run::footer(&mut std::io::stdout(), "write them");

@@ -320,6 +320,17 @@ fn pending_refusal(path: &Path, target: &Path) -> String {
     )
 }
 
+/// [`cli_lock`] for a preview of a write that creates the config, held until the preview is printed: the busy-lock
+/// and pending-journal refusals the real write meets, word for word. It may create the empty lock file, the one file
+/// a dry run may make.
+///
+/// # Errors
+///
+/// As [`cli_lock`].
+pub(crate) fn lock_for_preview(path: &Path) -> Result<lock::Locked, String> {
+    cli_lock(path)
+}
+
 /// [`cli_lock`]'s pending-journal refusal, checked read-only and without the lock: for a preview of a write that
 /// creates the config, so it makes neither the folder nor the lock sidecar.
 ///
@@ -327,8 +338,8 @@ fn pending_refusal(path: &Path, target: &Path) -> String {
 ///
 /// The refusal `cli_lock` gives for the same `path`, word for word.
 pub(crate) fn refuse_pending_journal(path: &Path) -> Result<(), String> {
-    let target = crate::identity_grants::journal::resolved(path);
-    if journal::exists(&target) {
+    if lock::journal_pending(path) {
+        let target = crate::identity_grants::journal::resolved(path);
         return Err(pending_refusal(path, &target));
     }
     Ok(())

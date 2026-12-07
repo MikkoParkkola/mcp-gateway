@@ -17,6 +17,52 @@ fn default_config() -> Config {
     Config::default()
 }
 
+/// A client edit made between the merge's check and its backup is kept: the write is worked out from the file as it
+/// stands after the backup.
+#[test]
+fn an_edit_between_check_and_backup_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    std::fs::write(&path, r#"{"mcpServers":{"a":{"command":"a"}}}"#).unwrap();
+    super::tests_seam::set(Some(Box::new(|p: &Path| {
+        std::fs::write(
+            p,
+            r#"{"mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}"#,
+        )
+        .unwrap();
+    })));
+    let merged = merge_into_config_with_safety(
+        &path,
+        "mcpServers",
+        "gateway",
+        &json!({"url": "http://127.0.0.1:39400/mcp"}),
+    );
+    super::tests_seam::set(None);
+    merged.expect("merged");
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(doc["mcpServers"].get("b").is_some(), "the edit was lost: {doc}");
+    assert!(doc["mcpServers"].get("gateway").is_some(), "{doc}");
+}
+
+/// A client path that is not a regular file (a FIFO here) is refused before it is opened, so the check never blocks.
+#[cfg(unix)]
+#[test]
+fn a_fifo_client_path_is_refused_unopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &path,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .expect("mkfifo");
+    let refused = super::planned_doc(&path, "mcpServers", "gateway", &json!({"url": "x"}))
+        .expect_err("a FIFO is no config");
+    assert!(refused.contains("not a regular file"), "{refused}");
+}
+
 // ── build_gateway_entry ───────────────────────────────────────────────────────
 
 #[test]

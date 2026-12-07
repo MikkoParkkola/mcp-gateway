@@ -104,6 +104,32 @@ struct SafeMergeResult {
     verified: bool,
 }
 
+/// A row's seam: a hook run between the merge's check and its backup, so the row can change the client file there.
+#[cfg(tp1)]
+#[cfg(test)]
+mod tests_seam {
+    use std::path::Path;
+
+    type Hook = Box<dyn Fn(&Path)>;
+
+    thread_local! {
+        static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Run `hook` at the seam on this thread, until replaced or cleared.
+    pub(super) fn set(hook: Option<Hook>) {
+        HOOK.with(|h| *h.borrow_mut() = hook);
+    }
+
+    pub(super) fn between_check_and_backup(path: &Path) {
+        HOOK.with(|h| {
+            if let Some(hook) = h.borrow().as_ref() {
+                hook(path);
+            }
+        });
+    }
+}
+
 /// Whether an export writes, or only reports what it would write.
 #[derive(Clone, Copy)]
 pub(crate) enum Preview<'a> {
@@ -253,7 +279,18 @@ fn planned_doc(
     entry_name: &str,
     entry: &Value,
 ) -> Result<(Value, ExportAction), String> {
-    let existed = path.exists();
+    // Looked at before it is opened: a FIFO or a device would block the read, and only a regular file is a config.
+    let existed = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => {
+            return Err(format!(
+                "{} is not a regular file; nothing was written",
+                path.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("Cannot inspect {}: {e}", path.display())),
+    };
     let mut doc: Value = if existed {
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
@@ -352,9 +389,14 @@ fn merge_into_config_with_safety(
     entry_name: &str,
     entry: &Value,
 ) -> Result<SafeMergeResult, String> {
-    // Checked before the backup: a file the merge refuses gets no backup it would never need.
-    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
+    // Checked before the backup, so a file the merge refuses gets no backup; the merge itself is worked out again
+    // from the file after the backup, so an edit another program made in between is kept, not overwritten.
+    planned_doc(path, servers_key, entry_name, entry)?;
+    #[cfg(tp1)]
+    #[cfg(test)]
+    tests_seam::between_check_and_backup(path);
     let backup_path = create_backup(path)?;
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
     write_doc(path, &doc)?;
     verify_gateway_entry(path, servers_key, entry_name, entry)?;
 

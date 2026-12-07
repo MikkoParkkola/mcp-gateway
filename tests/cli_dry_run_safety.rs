@@ -66,19 +66,23 @@ fn export_dry_run_refuses_watch() {
     assert_eq!(snapshot(home), before);
 }
 
-/// `cap import-url --dry-run` never prints the credential a URL carries (userinfo, a token query), on either
-/// stream, logs included: refused at the address check, and for a name that does not resolve.
+/// `cap import-url --dry-run` prints nothing derived from the URL, on either stream, logs included: not its
+/// credential (userinfo, a token query) and not a host name that is itself the token. Refused at the address check,
+/// and for a name that does not resolve.
 #[test]
 fn import_url_dry_run_never_prints_url_credentials() {
-    for host in ["127.0.0.1", "zq-dry-run.invalid"] {
+    for url in [
+        format!("http://zquser:{CANARY}@127.0.0.1/api?token={CANARY}"),
+        format!("http://zquser:{CANARY}@zq-dry-run.invalid/api?token={CANARY}"),
+        format!("http://{CANARY}.invalid/api"),
+    ] {
         let home = tempfile::tempdir().expect("home");
         let home = home.path();
-        let url = format!("http://zquser:{CANARY}@{host}/api?token={CANARY}");
         let before = snapshot(home);
         let out = run(home, &["cap", "import-url", &url, "--dry-run"], None);
-        assert!(!out.status.success(), "{host}: {}", text(&out.stdout));
+        assert!(!out.status.success(), "{url}: {}", text(&out.stdout));
         assert_no_canary(&out);
-        assert_eq!(snapshot(home), before, "{host}: a dry run writes nothing");
+        assert_eq!(snapshot(home), before, "{url}: a dry run writes nothing");
     }
 }
 
@@ -100,6 +104,19 @@ fn upgrade_dry_run_creates_no_data_dir() {
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(!data.exists(), "the dry run created {}", data.display());
+}
+
+/// `upgrade --dry-run` with a data folder that is a link to nothing is refused as the real run refuses it, not read
+/// as a fresh install.
+#[cfg(unix)]
+#[test]
+fn upgrade_dry_run_refuses_a_dangling_data_dir() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let data = home.join("zq-dangling-data");
+    std::os::unix::fs::symlink(home.join("zq-nowhere"), &data).expect("link");
+    let data = data.to_str().expect("utf-8").to_owned();
+    assert_refused_alike(home, &["upgrade", "--data-dir", &data]);
 }
 
 /// A first-run wizard beside a pending replace journal: `init` refuses it under the lock, so the dry run gives the
@@ -283,6 +300,30 @@ fn skills_generate_dry_run_starts_with_the_header() {
     assert!(out.status.success(), "{stdout}\n{}", text(&out.stderr));
     assert_shared_format(&stdout);
     assert!(!out_dir.exists());
+
+    // With --install the preview names each link the install makes, and makes none.
+    let before = snapshot(home);
+    let install = run(
+        home,
+        &[
+            "skills",
+            "generate",
+            "--dry-run",
+            "--install",
+            "-C",
+            caps.to_str().expect("utf-8"),
+            "--out-dir",
+            out_dir.to_str().expect("utf-8"),
+        ],
+        None,
+    );
+    let stdout = text(&install.stdout);
+    assert!(install.status.success(), "{stdout}\n{}", text(&install.stderr));
+    assert!(
+        stdout.lines().any(|l| l.trim_start().starts_with("linked: ")),
+        "{stdout}"
+    );
+    assert_eq!(snapshot(home), before, "a dry run makes no link");
 }
 
 /// The store probe: a dry run that plans a stored value never opens the secret store, while the real run on the same

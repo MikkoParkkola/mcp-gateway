@@ -493,6 +493,18 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let current_str = env!("CARGO_PKG_VERSION");
     let current = SemVer::parse(current_str).expect("CARGO_PKG_VERSION is always valid semver");
 
+    // A link to nothing is refused in both modes, before either touches it: the real run cannot create a folder
+    // through it, and a dry run must not read it as a fresh install.
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) && !dir.exists() {
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &format!(
+                "data directory {} is a symlink to a path that does not exist.",
+                dir.display()
+            ),
+            "Point the link at a folder, or pass another --data-dir.",
+        );
+    }
     // Created only by a run that writes: a dry run reads the stamp, and a missing folder reads as a fresh install.
     if !dry_run && let Err(e) = std::fs::create_dir_all(&dir) {
         return super::fail(

@@ -401,16 +401,25 @@ async fn preview_import(
             &super::init_writable(output),
         );
     }
-    // init writes the path resolved, under the config lock, which refuses a pending journal: the same refusal here,
-    // read-only, so the preview makes neither the folder nor the lock sidecar.
+    // init writes the path resolved, under the config lock, which waits for another writer and refuses a pending
+    // journal. Where its folder exists the preview takes that lock too, and holds it until it has printed; where the
+    // folder is missing nothing can hold it, and the journal is checked read-only, so no folder is made.
     let destination = mcp_gateway::identity_grants::journal::resolved(output);
-    if let Err(e) = mcp_gateway::config_persistence::refuse_pending_journal(&destination) {
-        return super::fail(
-            super::CliExit::LocalFailure,
-            &e,
-            &super::init_writable(output),
-        );
-    }
+    let locked = if destination.parent().is_some_and(Path::exists) {
+        mcp_gateway::config_persistence::lock_for_preview(&destination).map(Some)
+    } else {
+        mcp_gateway::config_persistence::refuse_pending_journal(&destination).map(|()| None)
+    };
+    let held = match locked {
+        Ok(held) => held,
+        Err(e) => {
+            return super::fail(
+                super::CliExit::LocalFailure,
+                &e,
+                &super::init_writable(output),
+            );
+        }
+    };
     // init fills the admin credential's slot with the store's reference when it writes; the plan gets a
     // placeholder in the same place, so the template loads as the written file would.
     let template = match mcp_gateway::cli_support::filled_init_template(
@@ -426,8 +435,10 @@ async fn preview_import(
             );
         }
     };
-    // A config that appeared since the first look is the existing-file case, as the real run would find it.
+    // A config that appeared since the first look is the existing-file case, as the real run would find it; that
+    // preview takes the lock itself.
     if output.exists() {
+        drop(held);
         return preview_existing(output, mode, selected, configure_client).await;
     }
     // What init alone creates: the real first run commits it before the merge, so a refused merge still shows it.
