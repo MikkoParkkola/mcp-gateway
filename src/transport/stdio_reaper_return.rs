@@ -11,7 +11,8 @@ use super::StopDeadline;
 pub(crate) type PassLists = Vec<(&'static str, Vec<i32>)>;
 
 impl StopDeadline {
-    /// Publish a handover's ending, and learn how far the stop's return has got.
+    /// Publish a handover's ending, and learn, in the same hold, how far the stop's return has got and the
+    /// return's shared snapshot bound, if it has one.
     #[cfg(unix)]
     pub(in crate::transport::stdio) fn publish(
         &self,
@@ -19,8 +20,31 @@ impl StopDeadline {
     ) -> (
         std::sync::Arc<std::sync::Mutex<tree_end::TreeEnd>>,
         tree_end::Admission,
+        Option<std::time::Instant>,
     ) {
-        self.published.lock().publish(pid)
+        let mut published = self.published.lock();
+        let (end, admission) = published.publish(pid);
+        (end, admission, published.snapshot_until())
+    }
+
+    /// The stop's return begins under `deadline`: the deadline moves to now, so every wait is cut, and the
+    /// handovers the stop's retire makes from here on snapshot their trees, all of them within one budget,
+    /// and leave the freeze and the kills to K and the reaper.
+    pub(crate) fn begin_return(&self, deadline: tokio::time::Instant) {
+        #[cfg(unix)]
+        self.published
+            .lock()
+            .begin_return(Self::snapshot_until(deadline).into_std());
+        #[cfg(not(unix))]
+        let _ = deadline;
+        self.move_earlier(std::time::Instant::now());
+    }
+
+    /// The end of the snapshots at the return: half the final reserve past the return point. K keeps the
+    /// other half, so the snapshots never eat the time K has to kill.
+    #[cfg(unix)]
+    fn snapshot_until(deadline: tokio::time::Instant) -> tokio::time::Instant {
+        Self::return_at(deadline) + tree_end::FINAL_RESERVE / 2
     }
 
     /// A published handover has run its first step.

@@ -57,6 +57,11 @@ pub(super) struct ChildTree {
     /// before any sweep, whatever ending the handover planned.
     #[cfg(unix)]
     kill_first: bool,
+    /// Published once the stop's return began, before K read the list: the
+    /// first step only snapshots, within this shared bound (see
+    /// `first_step_at_return`).
+    #[cfg(unix)]
+    snapshot_until: Option<std::time::Instant>,
     #[cfg(all(test, unix))]
     pub(super) term_signals_sent: usize,
     #[cfg(test)]
@@ -229,6 +234,8 @@ impl ChildTree {
             published_by: None,
             #[cfg(unix)]
             kill_first: false,
+            #[cfg(unix)]
+            snapshot_until: None,
             #[cfg(all(test, unix))]
             term_signals_sent: 0,
             #[cfg(test)]
@@ -441,6 +448,11 @@ impl ChildTree {
             );
             return;
         };
+        // Test record only: the sweep runs now, its freeze first.
+        #[cfg(test)]
+        if let Some(pid) = self.pid {
+            signal_log::record(pid, signal_log::Sent::SweepRan);
+        }
         // The last verified view goes to the stop's kill at its return.
         let report = super::tree_end::run_sweep_into(
             &mut sweep,
@@ -502,6 +514,13 @@ impl ChildTree {
             .as_ref()
             .is_some_and(|held| held.load(std::sync::atomic::Ordering::SeqCst))
         {
+            return Reap::Pending;
+        }
+        // Handed over by the stop's own retire at its return: this step, on
+        // the stop's thread, only snapshots; the reaper's next one goes on.
+        #[cfg(unix)]
+        if let Some(until) = self.snapshot_until.take() {
+            self.first_step_at_return(until, clock());
             return Reap::Pending;
         }
         // Before the first signal, and on every step while the waits run: the

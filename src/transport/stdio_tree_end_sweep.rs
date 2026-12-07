@@ -32,9 +32,9 @@ pub(in crate::transport::stdio) fn run_sweep_into(
     let report = sweep.run(table, budget);
     if let Some(end) = end {
         let members = sweep.members().filter_map(Member::of).collect();
-        end.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .members = members;
+        let mut end = end.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        end.members = members;
+        end.unrecorded = false;
     }
     report
 }

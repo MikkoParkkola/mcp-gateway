@@ -41,6 +41,9 @@ pub(super) struct TreeEnd {
     pub(super) members: Vec<Member>,
     pub(super) term_sent_at: Option<Instant>,
     pub(super) hurried: bool,
+    /// Published at the stop's return past the snapshot budget, with no member on record: K cannot reach its
+    /// members, so R names the leader `unvisited`.
+    pub(super) unrecorded: bool,
 }
 
 impl TreeEnd {
@@ -52,6 +55,7 @@ impl TreeEnd {
             members: Vec::new(),
             term_sent_at: None,
             hurried: false,
+            unrecorded: false,
         }
     }
 }
@@ -96,11 +100,16 @@ pub(super) struct Report {
     pub(super) busy: Vec<Pid>,
     pub(super) in_flight: Vec<Pid>,
     pub(super) skipped_identity: Vec<Pid>,
+    /// Members the pass never reached by the deadline, and leaders whose members were never recorded (published
+    /// past the return's snapshot budget): either way, descendants the stop could not account for.
     pub(super) unvisited: Vec<Pid>,
     pub(super) hurried: Vec<Pid>,
     /// Members this pass killed: not a key of the warn line, read only when the passes are folded, so no list
     /// names a pid the stop killed.
     pub(super) killed: Vec<Pid>,
+    /// Leaders named `unvisited` because their members were never recorded: not a key of the warn line; the
+    /// fold keeps them `unvisited` even once signalled or reaped.
+    pub(super) unrecorded: Vec<Pid>,
 }
 
 impl Report {
@@ -249,6 +258,11 @@ fn try_leader(
 /// others; the gated group kill for a pending one whose leader is still ours, with its members queued first;
 /// the reason named otherwise.
 fn kill_leader(end: &mut TreeEnd, ports: &impl Ports, report: &mut Report, members: &mut Queue) {
+    // Whatever its state, a tree whose members were never recorded has descendants K cannot reach.
+    if end.unrecorded {
+        report.unvisited.push(end.pid);
+        report.unrecorded.push(end.pid);
+    }
     match end.state {
         EndState::Reaped => return,
         EndState::Signalled => {
@@ -332,9 +346,25 @@ pub(super) struct Published {
     admission: Admission,
     /// The list length at which `publish` prunes next.
     prune_at: usize,
+    /// Set when the stop's return begins: until then a handover published by the stop's own retire may snapshot
+    /// its tree on the stop's thread; past it, the tree is published only. Shared by every such handover.
+    snapshot_until: Option<Instant>,
 }
 
 impl Published {
+    /// The stop's return begins: handovers from now on snapshot until `until`, and do nothing else on the
+    /// handing thread before K.
+    pub(super) fn begin_return(&mut self, until: Instant) {
+        self.snapshot_until.get_or_insert(until);
+    }
+
+    /// The return's shared snapshot bound, while admission is still open: `None` before the return began, and
+    /// once K has read the list (a handover is then killed on its own first step instead).
+    pub(super) fn snapshot_until(&self) -> Option<Instant> {
+        self.snapshot_until
+            .filter(|_| self.admission == Admission::Open)
+    }
+
     /// A handover's first action: publish its tree's ending, before any snapshot, and learn how far the stop's
     /// return has got. Amortized O(1) under the mutex: the list is pruned only once it has doubled since the last
     /// prune, so a long-lived gateway's handovers never grow it without bound.
@@ -623,15 +653,21 @@ impl Report {
         for list in [&mut self.refused_gone, &mut self.unproven, &mut self.failed] {
             list.retain(|pid| !signalled.contains(pid));
         }
-        // No list names a pid either pass killed, or a leader either pass signalled.
+        // No list names a pid either pass killed, or a leader either pass signalled, except a leader whose
+        // members were never recorded: it stays `unvisited`.
         self.killed.extend(last.killed);
+        self.unrecorded.extend(last.unrecorded);
         let done: Vec<Pid> = self.killed.iter().chain(&signalled).copied().collect();
-        for list in [&mut self.failed, &mut self.skipped_identity, &mut self.unvisited] {
+        let unrecorded = self.unrecorded.clone();
+        for list in [&mut self.failed, &mut self.skipped_identity] {
             list.retain(|pid| !done.contains(pid));
         }
+        self.unvisited
+            .retain(|pid| unrecorded.contains(pid) || !done.contains(pid));
     }
 
-    /// Bring the leader lists to what the endings show now: a reaped tree is named nowhere but `hurried`; a tree
+    /// Bring the leader lists to what the endings show now: a reaped tree is named nowhere but `hurried` (and
+    /// `unvisited` when its members were never recorded); a tree
     /// any sender signalled and not yet reaped is `signalled`; one whose lock is held is `busy`; a hurried mark
     /// is kept. Member lists stay as the passes left them: a reaped leader says nothing of its members.
     fn settle(&mut self, ends: &[(Pid, Arc<Mutex<TreeEnd>>)]) {
@@ -647,6 +683,8 @@ impl Report {
             if end.hurried && !named(&self.hurried, pid) {
                 self.hurried.push(pid);
             }
+            // A leader whose members were never recorded stays `unvisited`, reaped or signalled.
+            let unrecorded = named(&self.unrecorded, pid);
             match end.state {
                 EndState::Reaped => {
                     for list in [
@@ -656,9 +694,11 @@ impl Report {
                         &mut self.failed,
                         &mut self.busy,
                         &mut self.in_flight,
-                        &mut self.unvisited,
                     ] {
                         list.retain(|other| *other != pid);
+                    }
+                    if !unrecorded {
+                        self.unvisited.retain(|other| *other != pid);
                     }
                 }
                 EndState::Signalled => {
@@ -670,9 +710,11 @@ impl Report {
                         &mut self.unproven,
                         &mut self.failed,
                         &mut self.busy,
-                        &mut self.unvisited,
                     ] {
                         list.retain(|other| *other != pid);
+                    }
+                    if !unrecorded {
+                        self.unvisited.retain(|other| *other != pid);
                     }
                 }
                 EndState::Pending | EndState::Released => {}

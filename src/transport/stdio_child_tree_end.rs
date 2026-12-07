@@ -24,11 +24,11 @@ impl ChildTree {
         let (Some(pid), None) = (self.pid, self.end.as_ref()) else {
             return;
         };
-        let (end, admission) = deadline.publish(pid);
+        let (end, admission, snapshot_until) = deadline.publish(pid);
         self.end = Some(end);
         self.published_by = Some(Arc::clone(deadline));
         match admission {
-            Admission::Open => {}
+            Admission::Open => self.snapshot_until = snapshot_until,
             Admission::Finalized => {
                 self.kill_first = true;
                 self.ending = Ending::Now;
@@ -53,6 +53,25 @@ impl ChildTree {
     pub(in crate::transport::stdio) fn first_step_ran(&mut self) {
         if let (Some(deadline), Some(end)) = (self.published_by.take(), self.end.as_ref()) {
             deadline.landed(end);
+        }
+    }
+
+    /// A handover's first step at the stop's return, on the stop's thread
+    /// before K: a snapshot while the return's shared bound lasts, its members
+    /// copied into the ending, and nothing else. No freeze and no kill: K
+    /// kills the group and the recorded members, and the reaper's later steps
+    /// run the sweep. Past the bound the tree is published only, and one with
+    /// no member on record is marked so R names it.
+    pub(super) fn first_step_at_return(
+        &mut self,
+        until: std::time::Instant,
+        now: std::time::Instant,
+    ) {
+        if now < until {
+            self.sweep_snapshot(until - now);
+        } else if let Some(end) = self.end.as_ref() {
+            let mut end = Self::locked(end);
+            end.unrecorded = end.members.is_empty();
         }
     }
 
@@ -102,7 +121,9 @@ impl ChildTree {
             .members()
             .filter_map(super::super::tree_end::Member::of)
             .collect();
-        Self::locked(end).members = members;
+        let mut end = Self::locked(end);
+        end.members = members;
+        end.unrecorded = false;
     }
 
     /// The first-escalation group kill, under the ending's lock: sent only

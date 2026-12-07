@@ -35,6 +35,8 @@ pub(crate) enum Sent {
     Unproven,
     /// The descendant sweep's own SIGKILL of the root, before the group kill.
     SweepKill,
+    /// The descendant sweep began its run (the freeze first), whatever it then killed.
+    SweepRan,
 }
 
 type Log = std::collections::BTreeMap<i32, Vec<Sent>>;

@@ -741,6 +741,10 @@ mod kill_record;
 /// The stop's return racing the reaper and late handovers, by parked seams.
 #[path = "stdio_child_tree_race_tests.rs"]
 mod race;
+/// A retire's handover at the stop's return: a snapshot only, then K.
+#[cfg(unix)]
+#[path = "stdio_child_tree_return_first_step_tests.rs"]
+mod return_first_step;
 /// The MCP stdio stop order (EOF, wait, SIGTERM, wait, kill) and its gateway
 /// stop deadline.
 #[path = "stdio_child_tree_stop_tests.rs"]
