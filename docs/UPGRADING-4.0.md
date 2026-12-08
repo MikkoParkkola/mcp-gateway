@@ -4785,14 +4785,14 @@ These need no action and have no startup notice.
 
 Stop 4.0 and let it exit before you start 3.x, so its final save is written first.
 
-Only 3.5.2 and later restore `costs.json`; 3.5.0 and 3.5.1 read the file at start but restore
+Only 3.5.2 and later restore `costs.json`; with cost governance on, 3.5.0 and 3.5.1 read the file at start but restore
 nothing. With cost governance on in the 3.x config and 3.x reading the directory where 4.0
 saved `costs.json`, 3.5.2 and later restore that file when `saved_at` is the current UTC day,
 so no swap of the file is needed. Leave it in place. Three more limits: 3.x checks only the UTC
 date of `saved_at` and ignores `day_basis`, so a 4.0 file saved on a local day that crosses UTC
 midnight can count prior-day spend, or miss current-day spend, in 3.x; 3.x restores the
 per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not restored; and
-if 3.x will read a different state directory, it does not see this file.
+if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
