@@ -57,11 +57,12 @@ Order of lookups in `initialize`:
 2. On a fetch or parse failure only, the origin form, as today.
 3. Then the existing fallback to the resource origin.
 
-Whichever document is used must name, in its `resource` field, exactly the
-identifier its well-known URL was built from (RFC 9728 §3.3): the full
-resource URL for the path-aware form, the origin for the origin form. So
-today's origin documents keep working, and a document naming anything else is
-refused. A mismatch is terminal for that document. It is not a reason to try
+The document's `resource` field must name this backend (RFC 9728 §3.3).
+For the path-aware form that means the full resource URL. For the origin form
+it means the origin or the full resource URL: many servers publish an
+origin-level document naming their MCP endpoint, and both values identify this
+backend. One trailing `/` is ignored. Anything else is refused. A mismatch is
+terminal for that document. It is not a reason to try
 the next lookup, because a server that answers with someone else's metadata
 must not get a second chance. The origin-as-authorization-server fallback
 runs only when both fetches fail or the document names no authorization
@@ -245,7 +246,13 @@ served to another.
 
 ### D9. Per-user Google accounts on a shared gateway (reopened by operator decision 4)
 
-Status: design, pending its own review.
+Status: superseded. The pairing-code journey below failed its confirmation
+review: redeeming the code inside the agent session lets an agent bind the
+wrong Google account. The operator chose a gateway-hosted browser sign-in
+against the user's own identity provider, then Google consent, binding only on
+an exact issuer and subject match, with no agent-callable step. That design is
+tracked separately. The reuse analysis, the guard, refresh and session notes
+below still hold; the journey itself does not.
 
 Reuse, not a new store. The gateway already has per-user account custody
 (`src/personal_accounts/`): encrypted per-user grants keyed by (principal
