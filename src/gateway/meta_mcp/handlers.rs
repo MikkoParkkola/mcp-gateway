@@ -64,18 +64,20 @@ impl MetaMcp {
 
         // Capabilities are rebuilt here rather than taken from `handshake`,
         // and that is the one thing discovery does NOT share with the
-        // handshake. The extension set is era-specific: `initialize` answers
-        // 2025 clients, which cannot use a 2026 extension and whose result is
-        // pinned byte-for-byte by an existing criterion, while this document is
-        // the 2026 surface and is where a peer looks for what the gateway
-        // speaks. Identity and the version list still come from one source, so
-        // the drift this guards against stays guarded.
+        // handshake. This document is the 2026 surface, where a peer looks for
+        // what the gateway speaks, so it carries the Events extension whenever
+        // the events service can serve it. A 2026-era `initialize` carries
+        // Tasks but never Events (it selects a 2025 revision), and a 2025-era
+        // one carries no extensions, its result pinned byte-for-byte by an
+        // existing criterion. Identity and the version list still come from
+        // one source, so the drift this guards against stays guarded.
         let capabilities = crate::gateway::meta_mcp_helpers::build_server_capabilities(
-            crate::gateway::meta_mcp_helpers::discovery_extensions(),
+            crate::gateway::meta_mcp_helpers::discovery_extensions(
+                self.events_offer(modern_enabled),
+            ),
             self.change_feed().for_discover(),
         );
 
-        let capabilities = self.capabilities_with_events(capabilities);
         let mut document = serde_json::json!({
             "resultType": "complete",
             "supportedVersions": versions,
@@ -148,8 +150,7 @@ impl MetaMcp {
         // `protocol::meta::classify_request` records.
         let result =
             build_initialize_result(negotiated_version, &instructions, era, self.change_feed());
-        let result = self.initialize_with_events(result);
-        JsonRpcResponse::success(id, result)
+        JsonRpcResponse::success_serialized(id, result)
     }
 
     /// The initialize instructions as this caller may read them: counts over

@@ -704,6 +704,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
             era,
             is_modern,
             declared_capabilities,
+            declared_extensions,
             protocol_revision_owned,
             header_profile,
             owner: owners.task,

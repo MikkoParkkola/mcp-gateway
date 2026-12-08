@@ -262,6 +262,15 @@ async fn meta_mcp_dispatch(
             if state.meta_mcp.events().is_some() =>
         'events: {
             let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
+            // SEP-3415: the client MAY declare the extension. What it
+            // negotiated is recorded; the request is served either way.
+            let negotiated = state.meta_mcp.events_negotiated(&intake.declared_extensions);
+            tracing::debug!(
+                method = %method,
+                events_negotiated =
+                    negotiated.contains(crate::protocol::extensions::Extension::Events),
+                "events request"
+            );
             let session = Some(session_id.as_str());
             let credential = match presented.credential(client.as_ref(), &state) {
                 Ok(credential) => credential,

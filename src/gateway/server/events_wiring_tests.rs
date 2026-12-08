@@ -85,7 +85,7 @@ fn wired_by(events_section: &str, vars: &str) -> (bool, bool, std::path::PathBuf
     let wired = runtime.block_on(async {
         let (meta, registry, store, dir, webhooks) = install_from(&config, dir);
         let wired = meta.events().is_some();
-        let advertised = meta.events().and_then(|hub| hub.capability()).is_some();
+        let advertised = meta.events().is_some_and(|hub| hub.offers_events());
         let path = dir.path().to_path_buf();
         webhooks.write().clear_events();
         drop((meta, registry, store, dir, webhooks));

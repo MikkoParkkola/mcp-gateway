@@ -159,11 +159,19 @@ pub(crate) fn extract_bool_or(args: &Value, key: &str, default: bool) -> bool {
 ///
 /// Source is [`discovery_extensions`], so the handshake and `server/discover`
 /// advertise the same list by construction rather than by agreement.
+///
+/// Events is never offered here, whatever the request's era. Its offer follows
+/// the revision `initialize` SELECTS, not the one a request names, and
+/// `initialize` only ever selects from `SUPPORTED_VERSIONS` (2025-11-25 and
+/// older), where SEP-3415 does not define the extension and `events/*` answers
+/// -32601 (`ADDED_IN_2026_07_28`).
 pub(crate) fn initialize_extensions(
     era: crate::protocol::meta::Era,
 ) -> std::collections::HashMap<String, Value> {
     match era {
-        crate::protocol::meta::Era::Modern => discovery_extensions(),
+        crate::protocol::meta::Era::Modern => {
+            discovery_extensions(crate::protocol::extensions::EventsOffer::NotOffered)
+        }
         // Byte-identity for a peer that declares nothing is what `DISCOVER.3`
         // pins, and an always-present `"extensions": {}` would break it: a key
         // that appears for every client is a handshake change, not an additive
@@ -179,9 +187,12 @@ pub(crate) fn initialize_extensions(
 /// same list by construction — see
 /// the cluster b capability and trace metadata design §3.1a
 /// for why the source is the implemented set and never a catalogue of known
-/// identifiers.
-pub(crate) fn discovery_extensions() -> std::collections::HashMap<String, Value> {
-    crate::protocol::extensions::ExtensionSet::gateway_declares().to_extensions()
+/// identifiers. `events` says whether the events service can serve this
+/// surface; Tasks is always declared.
+pub(crate) fn discovery_extensions(
+    events: crate::protocol::extensions::EventsOffer,
+) -> std::collections::HashMap<String, Value> {
+    crate::protocol::extensions::ExtensionSet::gateway_declares(events).to_extensions()
 }
 
 /// Build `ServerCapabilities` from an explicit extension source.

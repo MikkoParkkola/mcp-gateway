@@ -73,6 +73,8 @@ pub(super) struct Intake<'r> {
     pub(super) era: crate::protocol::meta::Era,
     pub(super) is_modern: bool,
     pub(super) declared_capabilities: crate::protocol::meta::Declared,
+    /// The extensions this request declared, parsed once by the classifier.
+    pub(super) declared_extensions: crate::protocol::extensions::ExtensionSet,
     pub(super) protocol_revision_owned: Option<String>,
     pub(super) header_profile: Option<String>,
     pub(super) owner: String,

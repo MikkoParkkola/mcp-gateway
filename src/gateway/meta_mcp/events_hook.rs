@@ -115,7 +115,9 @@ impl MetaMcp {
 
     /// Fill a search answer `out` with visible event entries after its tool
     /// rows, up to `limit` rows in all (MIK-7819), counting every event match
-    /// in `total_available`.
+    /// in `total_available`. A 2025-revision request gets its tool rows
+    /// untouched: `events/*` answers it -32601, so an event row would point it
+    /// at a method it cannot call.
     pub(super) fn add_events_to(
         &self,
         out: &mut serde_json::Value,
@@ -124,6 +126,9 @@ impl MetaMcp {
         caller: &super::MetaMcpCallerContext<'_>,
         session_id: Option<&str>,
     ) {
+        if !caller.is_modern {
+            return;
+        }
         let events = self.event_search_matches(query, usize::MAX, caller, session_id);
         let found = events.len() as u64;
         let Some(matches) = out["matches"].as_array_mut().filter(|_| found > 0) else {
@@ -140,36 +145,31 @@ impl MetaMcp {
         }
     }
 
-    /// `capabilities` as JSON, with `events` advertised when it applies.
-    pub(super) fn capabilities_with_events(
-        &self,
-        capabilities: impl serde::Serialize,
-    ) -> serde_json::Value {
-        let mut capabilities = serde_json::to_value(capabilities).unwrap_or_default();
-        self.advertise_events(&mut capabilities);
-        capabilities
-    }
-
-    /// An initialize result as JSON, with `events` advertised in its
-    /// capabilities when it applies.
-    pub(super) fn initialize_with_events(
-        &self,
-        result: impl serde::Serialize,
-    ) -> serde_json::Value {
-        let mut result = serde_json::to_value(result).unwrap_or_default();
-        self.advertise_events(&mut result["capabilities"]);
-        result
-    }
-
-    /// Add `events: {listChanged: false}` to a capabilities object when the
-    /// hub is installed and some source offers an event type (design §6.1).
-    /// With events off the object is untouched, byte for byte.
-    fn advertise_events(&self, capabilities: &mut serde_json::Value) {
-        if let Some(advertised) = self.events().and_then(|hub| hub.capability())
-            && let Some(map) = capabilities.as_object_mut()
-        {
-            map.insert("events".to_owned(), advertised);
+    /// Whether a surface read with the 2026 revision `modern` (enabled or not)
+    /// offers the Events extension (SEP-3415): the hub is installed, some
+    /// source offers an event type (design §6.1), and the revision that
+    /// carries `events/*` is on. Without it no request can reach the methods.
+    pub(super) fn events_offer(&self, modern: bool) -> crate::protocol::extensions::EventsOffer {
+        use crate::protocol::extensions::EventsOffer;
+        if modern && self.events().is_some_and(|hub| hub.offers_events()) {
+            EventsOffer::Offered
+        } else {
+            EventsOffer::NotOffered
         }
+    }
+
+    /// What one `events/*` request negotiated: the gateway's offer
+    /// intersected with the request's own declaration. Recorded, never a
+    /// gate: SEP-3415 lets a client leave the declaration out, so `events/*`
+    /// is served either way (gateway policy).
+    pub(crate) fn events_negotiated(
+        &self,
+        declared: &crate::protocol::extensions::ExtensionSet,
+    ) -> crate::protocol::extensions::ExtensionSet {
+        // `true`: only a 2026 request reaches `events/*` (a 2025 one is
+        // answered -32601 first), and one can only arrive with the revision on.
+        crate::protocol::extensions::ExtensionSet::gateway_declares(self.events_offer(true))
+            .negotiate(declared)
     }
 
     /// The controls every event payload passes, borrowed from this layer:

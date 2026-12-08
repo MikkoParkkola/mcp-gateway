@@ -4701,6 +4701,30 @@ A client whose requests `/mcp` accepts sees no change. Only `hardened` still
 refuses a plain legacy request on this route that is not an `initialize`
 declaring elicitation, as before.
 
+## 176. Events are advertised as the SEP-3415 extension, for 2026-07-28 only
+
+**Startup:** no notice
+
+The pre-releases advertised events with a top-level `capabilities.events`
+key, on `server/discover` and on `initialize`, and served `events/*` on every
+protocol revision. That key came from the design sketch before SEP-3415, which
+says it is not part of the extension. In 4.0.0:
+
+- `server/discover` lists the extension as
+  `capabilities.extensions["io.modelcontextprotocol/events"]`, an empty object,
+  while events are on, an event type is offered and `server.modern_protocol`
+  is on. The top-level `events` key is gone.
+- `initialize` lists no Events, on any revision it selects.
+- On a 2025 revision, `events/list`, `events/subscribe` and
+  `events/unsubscribe` answer -32601. SEP-3415 defines Events for 2026-07-28
+  and later only.
+- `gateway_search_tools` and `gateway_search` return event rows to a
+  2026-07-28 request only.
+
+A client that read the top-level key reads the `extensions` entry instead,
+and sends its `events/*` requests on 2026-07-28. Declaring the identifier in
+the request's client capabilities is optional; requests are served either way.
+
 ## Upgrading from 3.5.x: a walkthrough
 
 This is the path CI rehearses on every change: `scripts/release/nfr_upgrade_1_rehearsal.sh`

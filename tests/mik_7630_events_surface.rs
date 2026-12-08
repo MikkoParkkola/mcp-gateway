@@ -152,6 +152,24 @@ async fn a_2025_revision_peer_gets_no_events() {
         let answer = gw.legacy_rpc(ALICE, &session, method, params).await;
         assert_eq!(error(&answer)["code"], -32601, "{method}: {answer}");
     }
+
+    // A 2026-era `initialize` still SELECTS a 2025 revision, and the Events
+    // offer follows the selected revision: Tasks, never Events.
+    let modern_init = gw
+        .rpc(
+            Some(ALICE),
+            "initialize",
+            json!({"protocolVersion": "2025-11-25", "capabilities": {},
+                   "clientInfo": {"name": "events-test", "version": "1"}}),
+        )
+        .await;
+    let result = &modern_init["result"];
+    assert_eq!(result["protocolVersion"], "2025-11-25", "{modern_init}");
+    assert!(result["capabilities"].get("events").is_none(), "{modern_init}");
+    assert!(
+        result["capabilities"]["extensions"].get(EVENTS_EXT).is_none(),
+        "{modern_init}"
+    );
 }
 
 /// S4: a 2025-revision search returns its tool rows unchanged: no event row

@@ -20,6 +20,9 @@ pub enum Extension {
     /// `io.modelcontextprotocol/tasks` — long-running calls, polled rather than
     /// held open.
     Tasks,
+    /// `io.modelcontextprotocol/events` — SEP-3415 events, offered only while
+    /// the events service runs with something to offer.
+    Events,
 }
 
 impl Extension {
@@ -28,6 +31,7 @@ impl Extension {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Tasks => "io.modelcontextprotocol/tasks",
+            Self::Events => "io.modelcontextprotocol/events",
         }
     }
 
@@ -36,9 +40,24 @@ impl Extension {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "io.modelcontextprotocol/tasks" => Some(Self::Tasks),
+            "io.modelcontextprotocol/events" => Some(Self::Events),
             _ => None,
         }
     }
+}
+
+/// Whether this gateway offers the Events extension on a surface.
+///
+/// Tasks is always declared; Events depends on runtime state (the events
+/// service, its catalogue and the 2026 revision), so the caller that knows
+/// that state says which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventsOffer {
+    /// The events service can serve `events/*` to a peer reading this surface.
+    Offered,
+    /// It cannot: events are off, nothing is offered, or the peer's revision
+    /// has no Events.
+    NotOffered,
 }
 
 /// A set of extensions one party supports.
@@ -50,16 +69,11 @@ pub struct ExtensionSet {
 impl ExtensionSet {
     /// What this gateway declares: the single source of that answer.
     ///
-    /// Reached from `server/discover` through [`Self::to_extensions`], so the
-    /// advertised identifier and the negotiated one cannot drift — an earlier
-    /// revision of this comment said nothing called it, which stopped being
-    /// true the moment discovery advertised the extension.
-    ///
-    /// The `initialize` result deliberately does NOT carry it. The 2026-07-28
-    /// lifecycle scopes the handshake to "2025-11-25 and earlier", so the only
-    /// clients that reach `initialize` are the ones this extension is not for,
-    /// and adding a key to their result changes a wire answer they already
-    /// depend on to advertise something they can never use.
+    /// Reached from `server/discover` and from a 2026-era `initialize`
+    /// through [`Self::to_extensions`], so the advertised identifiers and the
+    /// negotiated ones cannot drift. A 2025-era `initialize` carries no
+    /// extensions at all (`meta_mcp_helpers::initialize_extensions`): the
+    /// peers on that path cannot reach the methods behind them.
     ///
     /// The task model in `super::tasks` is knowingly short of the extension
     /// specification for 4.0.0 — `input_required` is out of scope by design,
@@ -68,10 +82,12 @@ impl ExtensionSet {
     /// extension the gateway speaks, and MIK-7311 completes the model behind
     /// it.
     #[must_use]
-    pub fn gateway_declares() -> Self {
-        Self {
-            supported: vec![Extension::Tasks],
+    pub fn gateway_declares(events: EventsOffer) -> Self {
+        let mut supported = vec![Extension::Tasks];
+        if events == EventsOffer::Offered {
+            supported.push(Extension::Events);
         }
+        Self { supported }
     }
 
     /// Read a peer's declared extensions from its capabilities.
