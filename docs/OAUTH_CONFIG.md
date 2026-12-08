@@ -21,6 +21,12 @@ All fields live under `backends.<name>.oauth`:
 | `callback_port` | integer | OS-assigned | Fixed port for the callback server.  **Required when the provider's app settings enforce an exact redirect URI** (Slack, Figma, Linear, …). |
 | `callback_path` | string | `"/oauth/callback"` | URL path of the callback endpoint.  Override when the provider requires a specific path. |
 | `token_refresh_buffer_secs` | integer | `300` | Seconds before token expiry at which the background task proactively refreshes. |
+| `issuer` | string | unset | Pin the authorization server's issuer. Leave unset: the gateway discovers it from the resource's metadata and compares it exactly. Set it only for a provider whose two metadata documents spell the issuer differently, today Google (`"https://accounts.google.com"`). The pin must be `https`, must match what the resource advertises apart from one trailing `/`, and the discovered metadata must equal it exactly. |
+
+Discovery reads the resource's protected-resource metadata at the path-aware
+URL first (`https://host/.well-known/oauth-protected-resource/<path>`), then at
+the origin. A document whose `resource` names neither this backend's URL nor,
+for the origin form, its origin is refused.
 
 ### Redirect URI construction
 

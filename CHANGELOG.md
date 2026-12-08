@@ -58,6 +58,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OAuth discovery finds servers that publish path-aware metadata, such as
+  Google's hosted Workspace MCP servers.** The gateway read protected-resource
+  metadata only at the origin, got a 404 from servers that publish it at
+  `/.well-known/oauth-protected-resource/<path>` (RFC 9728), and could not
+  find their authorization server. It now tries the path-aware URL first,
+  refuses a document that names some other resource, and accepts an
+  `oauth.issuer` pin for providers whose metadata documents spell the issuer
+  differently (Google). `docs/REMOTE_BACKENDS.md` documents the Google setup.
+
 - **OAuth backends no longer lose their session after the second token
   expiry.** A refresh response without a new refresh token overwrote the
   stored one with nothing, so the following expiry forced interactive
