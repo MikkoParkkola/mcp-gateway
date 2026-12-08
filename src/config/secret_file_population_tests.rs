@@ -246,6 +246,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) heartbeat scans reading the crate's own sources, the privacy page, and the launch scripts, workflows and root Makefile they check; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/heartbeat_wiring_scans.rs",
+        "cfg(test) heartbeat wiring scans reading the crate's own sources, Cargo.toml, the build script, the workflows and the Dockerfile they check; no secret",
+    ),
+    (
         "src/transport/stdio_cache.rs",
         "writability probe for a backend's package cache: creates, writes and removes its own marker; reads nothing",
     ),

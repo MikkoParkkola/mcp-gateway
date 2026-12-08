@@ -392,7 +392,7 @@ mcp-gateway puts every backend tool description behind one audit surface and def
 Full walkthrough, PoC snippets, and roadmap: [docs/blog/security-aware-mcp-gateway.md](docs/blog/security-aware-mcp-gateway.md).
 
 - **OWASP Agentic AI Top 10 (self-assessed).** Controls are mapped across all 10 ASI risks at the gateway boundary in-tree. That is not a certification. Hardening follow-ups are tracked separately for SBOMs, release signing, live remote attestation discovery, multi-gateway signing, SQL-sink defaults, and collusion detection. See [docs/OWASP_AGENTIC_AI_COMPLIANCE.md](docs/OWASP_AGENTIC_AI_COMPLIANCE.md).
-- **Privacy.** No analytics, crash reports or update checks. A released server sends one small anonymous heartbeat a day (five fields, no hostname or configuration), off with `DO_NOT_TRACK=1`. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Privacy.** No analytics, crash reports or update checks. A release build of the server sends one small anonymous heartbeat a day (at most six fields, no hostname or configuration), off with `DO_NOT_TRACK=1`; debug builds send none. Official releases (release binaries, images, crates.io) report the version as published; a release build you compile yourself reports it with `+source`. `install_date` is the first UTC day a check that was not skipped recorded it. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### Recent additions
 

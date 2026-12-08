@@ -3,7 +3,7 @@
 # Privacy
 
 mcp-gateway runs on your machine. Its author receives one thing from it: a
-small daily heartbeat from an official release build of the server, described under
+small daily heartbeat from a release build of the server, described under
 [Daily heartbeat](#daily-heartbeat), which `DO_NOT_TRACK=1` turns off. It sends
 nothing to any analytics, crash-reporting or update service. Its outbound
 connections go only to the destinations in the table below. Those are:
@@ -75,28 +75,35 @@ browser makes. Those are reviewed by hand against this page.
 
 ## Daily heartbeat
 
-A released mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
-sends at most one POST per UTC day for each data directory that persists to
-`https://telemetry.revaluator.ai/v1/heartbeat`.
-On the 3.5 line, builds for Windows send no daily heartbeat. "Released" means an
-official release build: the binaries on the GitHub release page, plus the
-Homebrew and npm packages that install them; the release container image; and a
-build of a packaged crate, which is what `cargo install mcp-gateway` does;
-a build from any packaged .crate counts, not only the published one.
-A build from a git checkout, `cargo build --release` included, sends nothing
-unless the release workflows' marker is set (only those workflows set it),
-and builds with debug assertions send nothing either. The JSON has at most six fields and no
+A release build of the mcp-gateway server (from 4.0.0, and from 3.5.3 on the 3.5 line)
+sends at most one POST per UTC day for each data directory that
+persists to `https://telemetry.revaluator.ai/v1/heartbeat`.
+On the 3.5 line, builds for Windows send no daily heartbeat. Whether a build
+sends follows its compile flags: a build with debug assertions off sends, from
+the release profile or a custom one; a build with debug assertions on, the
+default for `cargo run` and the dev profile, sends nothing. The JSON has at most six fields and no
 others: `project`, always `mcp-gateway`; `event`, always `heartbeat`; the
 mcp-gateway version; the operating system and processor architecture, such as
 `linux/x86_64`; `install_id`, a random value stored in
 `heartbeat/install-id` under the gateway's data directory (by default
 `~/.mcp-gateway/heartbeat/install-id`, or under `MCP_GATEWAY_CONFIG_DIR` when
-you set it); and `install_date`, the UTC day first recorded for that install id (for an install
-older than this version, the first UTC check date successfully recorded by this
-version), kept beside it in
-`heartbeat/install-date`. A missing date is filled in; the field is left out only
+you set it); and `install_date`, the first UTC day a check that was not
+skipped recorded for that install id, kept beside it in
+`heartbeat/install-date`. A valid date already recorded for the same install id
+is kept, across upgrades too; a missing one is filled in by the next check that
+is not skipped. The field is left out only
 when the date file cannot be read safely, cannot be created, or fails the format
 check.
+
+An official release build reports the version as published (`4.0.0`): the
+binaries on the GitHub release page, plus the Homebrew and npm packages that
+install them; the release container image; and a build of a packaged crate
+(its directory holds the `.cargo_vcs_info.json` cargo writes into a .crate and
+no `.git`), which is what `cargo install mcp-gateway` does;
+a build from any packaged .crate counts, not only the published one. A release
+build you compile yourself from a
+git checkout, `cargo build --release` included, reports it with `+source` added
+(`4.0.0+source`), so self-built installs are counted apart.
 
 It contains no hostname, no username, no configuration, no backend or tool
 name, and nothing a client sent. Cloudflare terminates the connection, so
@@ -127,7 +134,8 @@ at start and then hourly for the day's slot. Command-line tools such as
 ignored. It never sends from a development build, `security.posture: hardened`,
 a run where a CI variable such as `CI` or `GITHUB_ACTIONS` reaches the gateway
 set to anything other than empty, `0` or `false`, or an environment where
-`HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` is set to a non-empty value. Only
+`HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`, in upper or lower case, is set to a
+non-empty value. Only
 those proxy variables are read: a proxy set only in your system settings is not
 detected. Set `DO_NOT_TRACK=1` to turn it off; `NO_TELEMETRY=1` is honoured
 too.
@@ -136,7 +144,7 @@ too.
 
 | Call site | When | Where to |
 |---|---|---|
-| `src/heartbeat.rs` | a released server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
+| `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
 | `src/transport/websocket_pinned.rs` | the gateway talks to a WebSocket backend | the backends you configured |
 | `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
