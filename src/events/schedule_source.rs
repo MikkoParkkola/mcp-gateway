@@ -219,6 +219,8 @@ pub(crate) struct ScheduleSource {
     timers: parking_lot::Mutex<HashMap<String, Timer>>,
     /// Last emitted tick per timer key, read from `dir` once.
     last: parking_lot::Mutex<Option<HashMap<String, DateTime<Utc>>>>,
+    /// See [`Self::dir_ok`].
+    dir_ok: std::sync::OnceLock<bool>,
 }
 
 impl ScheduleSource {
@@ -230,17 +232,32 @@ impl ScheduleSource {
             max_per_principal: hub.config.schedule.max_timers_per_principal,
             timers: parking_lot::Mutex::new(HashMap::new()),
             last: parking_lot::Mutex::new(None),
+            dir_ok: std::sync::OnceLock::new(),
         }
     }
 
-    fn load(dir: &Path) -> HashMap<String, DateTime<Utc>> {
-        if let Err(error) = super::records::create_private_dir(dir) {
-            tracing::warn!(%error, "events: schedule state directory not created");
+    fn load(&self) -> HashMap<String, DateTime<Utc>> {
+        if !self.dir_ok() {
+            return HashMap::new();
         }
-        super::records::load_records::<Fired>(dir)
+        super::records::load_records::<Fired>(&self.dir)
             .into_iter()
             .map(|(_, fired)| (fired.key, fired.last))
             .collect()
+    }
+
+    /// Whether `dir` passed `create_private_dir`, asked once. A refused
+    /// directory is neither read nor written, so no tick is recorded and,
+    /// by the floor's rule, none is sent.
+    fn dir_ok(&self) -> bool {
+        *self.dir_ok.get_or_init(|| {
+            let Err(error) = super::records::create_private_dir(&self.dir) else {
+                return true;
+            };
+            let path = self.dir.display();
+            tracing::warn!(%error, %path, "events: schedule state directory refused; scheduled ticks are not sent");
+            false
+        })
     }
 
     /// Fire every timer whose expression matches the minute of `now` and
@@ -261,7 +278,7 @@ impl ScheduleSource {
             .map(|(key, timer)| (key.clone(), timer.label.clone()))
             .collect();
         let mut guard = self.last.lock();
-        let last = guard.get_or_insert_with(|| Self::load(&self.dir));
+        let last = guard.get_or_insert_with(|| self.load());
         self.prune(last, minute);
         // Logged once `guard` is released.
         let mut unpersisted = Vec::new();
@@ -286,7 +303,10 @@ impl ScheduleSource {
                 last: minute,
             };
             // Not durable, not sent: an unrecorded tick could repeat after a
-            // restart and break the floor.
+            // restart and break the floor. A refused directory records none.
+            if !self.dir_ok() {
+                continue;
+            }
             if let Err(error) = super::records::write_record(&self.dir, &fired_file(&key), &fired)
                 .and_then(super::records::Placed::durable)
             {
@@ -329,6 +349,9 @@ impl ScheduleSource {
         drop(timers);
         for key in stale {
             last.remove(&key);
+            if !self.dir_ok() {
+                continue;
+            }
             if let Err(error) = super::records::remove_record(&self.dir, &fired_file(&key)) {
                 tracing::warn!(%error, "events: stale schedule tick state not removed");
             }
@@ -542,6 +565,9 @@ impl EventSource for ScheduleSource {
         self.timers.lock().remove(key);
         if let Some(last) = self.last.lock().as_mut() {
             last.remove(key);
+        }
+        if !self.dir_ok() {
+            return;
         }
         if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
             tracing::warn!(%error, "events: schedule tick state not removed");

@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::{RECORD_MODE, StoreError};
+use super::{RECORD_MODE, STORE_MODE, StoreError};
 use crate::fs_lock::DirPin;
 
 pub(super) use std::fs::rename;
@@ -44,23 +44,32 @@ pub(super) fn open_record(path: &Path) -> Result<fs::File, StoreError> {
         })
 }
 
-/// The mode is judged by the caller; this judges the owner through a handle
-/// opened without following a link: the directory must be this account's.
+/// Mode and owner, both judged on one handle opened without following a link.
 #[cfg(unix)]
-pub(super) fn judge_store_dir(dir: &Path) -> Result<DirPin, StoreError> {
+pub(super) fn judge_store_dir(dir: &Path) -> Result<(DirPin, Option<DirId>), StoreError> {
     use crate::held_dir::{HeldDir, Refused};
     let shown_path = dir.display();
-    match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
-        Ok(Some(_)) => Ok(DirPin()),
+    let held = match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
+        Ok(Some(held)) => held,
         Ok(None) | Err(Refused::NotDir | Refused::ForeignOwner) => {
             tracing::warn!(path = %shown_path, "task store directory is not this account's own directory");
-            Err(StoreError::UnsafeStore)
+            return Err(StoreError::UnsafeStore);
         }
         Err(Refused::Io(error)) => {
             tracing::warn!(%error, path = %shown_path, "task store directory unreadable");
-            Err(StoreError::Uninspectable)
+            return Err(StoreError::Uninspectable);
         }
+    };
+    // One fstat of the judged handle: its mode, and the identity the caller
+    // checks the path against once the rows are loaded.
+    let Ok(stat) = held.stat() else {
+        return Err(StoreError::Uninspectable);
+    };
+    if stat.mode & 0o7777 != STORE_MODE {
+        tracing::warn!(path = %shown_path, mode = stat.mode & 0o7777, "task store directory mode is not 0700 on the judged handle");
+        return Err(StoreError::UnsafeStore);
     }
+    Ok((DirPin(), Some(stat.id)))
 }
 
 #[cfg(unix)]

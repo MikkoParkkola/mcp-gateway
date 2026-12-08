@@ -29,6 +29,9 @@ pub(crate) struct Seen {
     dir: PathBuf,
     max_per_route: usize,
     routes: Mutex<Option<HashMap<String, SeenFile>>>,
+    /// Whether `dir` passed `create_private_dir`, asked once: a refused
+    /// directory is neither read nor written, and ids stay in memory.
+    dir_ok: std::sync::OnceLock<bool>,
 }
 
 impl Seen {
@@ -37,7 +40,19 @@ impl Seen {
             dir,
             max_per_route,
             routes: Mutex::new(None),
+            dir_ok: std::sync::OnceLock::new(),
         }
+    }
+
+    fn dir_ok(&self) -> bool {
+        *self.dir_ok.get_or_init(|| {
+            let Err(error) = super::records::create_private_dir(&self.dir) else {
+                return true;
+            };
+            let path = self.dir.display();
+            tracing::warn!(%error, %path, "events: seen directory refused; inbound ids are kept in memory only");
+            false
+        })
     }
 
     /// Record `key` for `route` at `now`; `false` when it was already seen
@@ -68,6 +83,9 @@ impl Seen {
                 file.seen.remove(&old);
             }
         }
+        if !self.dir_ok() {
+            return true;
+        }
         let persisted = write_record(&self.dir, &file_name(route), &*file)
             .and_then(super::records::Placed::durable);
         drop(guard);
@@ -80,8 +98,8 @@ impl Seen {
     }
 
     fn load(&self) -> HashMap<String, SeenFile> {
-        if let Err(error) = super::records::create_private_dir(&self.dir) {
-            tracing::warn!(%error, "events: seen directory not created");
+        if !self.dir_ok() {
+            return HashMap::new();
         }
         load_records::<SeenFile>(&self.dir)
             .into_iter()

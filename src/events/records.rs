@@ -428,36 +428,46 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         use std::io::{Error, ErrorKind};
         use std::os::unix::fs::DirBuilderExt as _;
 
-        use crate::held_dir::{HeldDir, Refused};
+        use crate::held_dir::{HeldDir, Refused, repair_unreadable};
+        let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
+            Refused::ForeignOwner => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!(
+                    "{shown} belongs to another account; refusing to use it as a private directory"
+                ),
+            ),
+            Refused::NotDir => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!("{shown} is not a directory (a link is not followed)"),
+            ),
+            Refused::Io(e) => e,
+        };
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
         let shown = dir.display();
-        let held = match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
-            Ok(Some(held)) => held,
-            Ok(None) => {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    std::format!("{shown} vanished as it was made"),
-                ));
+        let owner = crate::secret_store::expected_owner();
+        let opened = match HeldDir::open_owned(dir, owner) {
+            // Its owner cannot read it: repaired through a handle that needs
+            // no read permission, where the platform has one.
+            Err(Refused::Io(e)) if e.kind() == ErrorKind::PermissionDenied => {
+                if !repair_unreadable(dir, owner, 0o700).map_err(|why| refusal(why, &shown))? {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        std::format!("{shown} is not readable by its owner; chmod u+rwx it"),
+                    ));
+                }
+                HeldDir::open_owned(dir, owner)
             }
-            Err(Refused::ForeignOwner) => {
-                return Err(Error::new(
-                    ErrorKind::PermissionDenied,
-                    std::format!(
-                        "{shown} belongs to another account; refusing to use it as a private directory"
-                    ),
-                ));
-            }
-            Err(Refused::NotDir) => {
-                return Err(Error::new(
-                    ErrorKind::PermissionDenied,
-                    std::format!("{shown} is not a directory (a link is not followed)"),
-                ));
-            }
-            Err(Refused::Io(e)) => return Err(e),
+            other => other,
         };
+        let held = opened.map_err(|why| refusal(why, &shown))?.ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                std::format!("{shown} vanished as it was made"),
+            )
+        })?;
         held.set_mode(0o700)
     }
     #[cfg(windows)]
