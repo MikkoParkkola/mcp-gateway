@@ -343,7 +343,8 @@ impl OAuthClient {
         // terminal, since a server answering with another resource's metadata
         // gets no second chance (§3.3).
         let mut found = None;
-        if url::Url::parse(&self.resource_url).is_ok_and(|u| u.path().trim_matches('/') != "") {
+        if url::Url::parse(&self.resource_url).is_ok_and(|u| !u.path().trim_matches('/').is_empty())
+        {
             match ProtectedResourceMetadata::discover(&self.http_client, &self.resource_url).await {
                 Ok(meta) => {
                     require_resource(&meta.resource, &[&self.resource_url])?;
