@@ -294,6 +294,12 @@ async fn a_2025_revision_events_call_is_method_not_found() {
         ("events/list", json!({})),
         ("events/subscribe", subscribe_params(NOWHERE, &whsec(32))),
         ("events/unsubscribe", subscribe_params(NOWHERE, &whsec(32))),
+        // The revision gate is shared: every request method new in 2026-07-28
+        // gets the same answer (`notifications/tasks` is a notification).
+        ("subscriptions/listen", json!({"notifications": {}})),
+        ("tasks/get", json!({"taskId": "t-1"})),
+        ("tasks/update", json!({"taskId": "t-1"})),
+        ("tasks/cancel", json!({"taskId": "t-1"})),
     ];
     for (name, body) in calls {
         let response = gw
