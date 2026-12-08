@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use super::account_resolver_fixture::{
     ALICE_WORK_TOKEN, Bind, Custody, Descriptors, WORK, account_key, custody_always_refreshing,
-    execute, expected_identity_key, expected_identity_key_at, gateway_with_cache, grant, identity,
+    custody_with, execute, expected_identity_key, expected_identity_key_at, gateway,
+    gateway_with_cache, grant, identity, revoke_and_reconnect,
 };
 
 /// Expired at any clock, and the scripted rotation expires at once too, so
@@ -51,6 +52,36 @@ async fn two_calls(
         .map(|call| call.identity_key)
         .collect();
     (custody, keys, answers)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn installed_managed_backend_answers_to_the_custody_fence() {
+    // GIVEN: the production install over real custody, alice's slot seeded
+    let account = account_key("alice", WORK);
+    let seeded = grant(ALICE_WORK_TOKEN, u64::MAX);
+    let custody = custody_with(&[(account.clone(), seeded.clone())]);
+    let binding = expected_identity_key("alice", WORK);
+    let (meta, _dispatches) = gateway(
+        &[("mail", Bind::Account(WORK))],
+        &Descriptors::same(&[WORK]),
+        &custody.installed(),
+        std::slice::from_ref(&binding),
+    );
+    let backend = meta.backends.get("mail").expect("registered");
+    let slot = crate::backend::PoolKey::PerUser { binding };
+    assert!(
+        backend.has_slot_for_test(&slot),
+        "the fixture seeds alice's slot"
+    );
+
+    // WHEN: custody revokes and reconnects her, advancing the generation
+    revoke_and_reconnect(&custody, &account, &seeded, "synthetic-reconnected-access").await;
+
+    // THEN: the install attached the fence, so the old slot was retired
+    assert!(
+        !backend.has_slot_for_test(&slot),
+        "the account install must attach custody's fence to a managed backend"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -163,5 +163,35 @@ async fn until(what: &str, ready: impl Fn() -> bool) {
 
 #[path = "pool_retirement_path_tests.rs"]
 mod paths;
+/// The fence reads a binding only through `grant_of_binding`, and a `None`
+/// leaves a slot unfenced, so the decoder must round-trip what the encoder
+/// writes, including a generation that contains the separator.
+#[test]
+fn grant_of_binding_round_trips_the_encoder() {
+    // GIVEN: a lease whose grant generation holds the separator
+    let lease = CredentialLease {
+        account: alice(),
+        generation: "a:b:c".into(),
+        authorization_epoch: 7,
+        scopes: vec![DRIVE.into()],
+        descriptor_revision: "rev:1".into(),
+        token_revision: 9,
+        authorization_generation: 42,
+    };
+    let digest = alice().digest().expect("digest");
+    // WHEN: it is encoded and decoded
+    let binding = cache_binding(&alice(), &lease).expect("binding");
+    // THEN: the account and the authorization generation come back exactly,
+    // and a binding of any other shape is not mistaken for one
+    assert_eq!(
+        crate::personal_accounts::grant_of_binding(&binding),
+        Some((digest.as_str(), 42))
+    );
+    assert_eq!(
+        crate::personal_accounts::grant_of_binding("oidc:11:https://idp:1:a"),
+        None
+    );
+}
+
 #[path = "pool_retirement_race_tests.rs"]
 mod race;

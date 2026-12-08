@@ -51,6 +51,14 @@ fn one_field_mismatches(lease: &CredentialLease) -> Vec<(&'static str, Credentia
                 ..lease.clone()
             },
         ),
+        // A bare fence moves only this, so only this can refuse the lease.
+        (
+            "authorization_generation",
+            CredentialLease {
+                authorization_generation: lease.authorization_generation + 1,
+                ..lease.clone()
+            },
+        ),
     ];
     for (field, account) in one_field_apart() {
         cases.push((
