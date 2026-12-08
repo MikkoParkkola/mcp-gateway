@@ -384,8 +384,8 @@ fn started_at(root: &Path, entry: &str) -> Result<SystemTime, CredentialError> {
 
 /// Sweeps profile `name`'s records of keychain creates that may still land.
 /// Under the profile's lock it only snapshots the records (one naming the
-/// live profile's entry is never acted on: it is removed, or, when the
-/// removal fails, warned about and left in place); it then releases the
+/// live profile's entry is never acted on: the sweep tries to remove it and,
+/// on any removal error, warns and skips it); it then releases the
 /// lock and probes each entry, so no keychain call runs on a login's path or
 /// under the lock: a present item is deleted (its recorded 128-bit name is
 /// the proof), an absent one is kept, warned about from 24 hours, and dropped

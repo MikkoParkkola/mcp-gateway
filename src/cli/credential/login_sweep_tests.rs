@@ -383,7 +383,6 @@ fn a_readable_unremovable_live_record_is_never_acted_on() {
     let sweeps = root.path().join("sweeps");
     std::fs::create_dir_all(&sweeps).unwrap();
     std::fs::set_permissions(&sweeps, std::fs::Permissions::from_mode(0o700)).unwrap();
-    // Old enough that a fallthrough would probe the item and delete it.
     let record = serde_json::json!({ "entry": live, "started_at": 0 }).to_string();
     crate::config_persistence::write_atomic(
         &sweeps.join(format!("{live}.json")),
@@ -409,6 +408,7 @@ fn a_readable_unremovable_live_record_is_never_acted_on() {
         vault.names().contains(&live),
         "the live entry is never deleted"
     );
+    assert!(!probed(&vault, &live), "the live item is never probed");
     assert_eq!(
         listed(root.path(), "sweeps"),
         vec![format!("{live}.json")],
