@@ -139,19 +139,11 @@ async fn a_2025_revision_peer_gets_no_events() {
     let root = tempfile::tempdir().expect("root");
     let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
     gw.event_names(Some(ALICE), Some(EVENT)).await;
-    let (result, session) = gw.legacy_initialize(ALICE).await;
+    let (result, _) = gw.legacy_initialize(ALICE).await;
     assert_eq!(result["protocolVersion"], "2025-11-25", "{result}");
     let caps = &result["capabilities"];
     assert!(caps.get("events").is_none(), "{result}");
     assert!(caps["extensions"].get(EVENTS_EXT).is_none(), "{result}");
-    for (method, params) in [
-        ("events/list", json!({})),
-        ("events/subscribe", subscribe_params(NOWHERE, &whsec(32))),
-        ("events/unsubscribe", json!({"id": "sub-none"})),
-    ] {
-        let answer = gw.legacy_rpc(ALICE, &session, method, params).await;
-        assert_eq!(error(&answer)["code"], -32601, "{method}: {answer}");
-    }
 
     // A 2026-era `initialize` still SELECTS a 2025 revision, and the Events
     // offer follows the selected revision: Tasks, never Events.
@@ -170,6 +162,26 @@ async fn a_2025_revision_peer_gets_no_events() {
         result["capabilities"]["extensions"].get(EVENTS_EXT).is_none(),
         "{modern_init}"
     );
+}
+
+/// WIRE.4, the method half: on a 2025 session every `events/*` method the
+/// gateway serves is answered Method not found, as SEP-3415 says a server that
+/// does not offer the extension answers.
+#[tokio::test]
+async fn a_2025_revision_events_call_is_method_not_found() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+    let (_, legacy) = gw.legacy_initialize(ALICE).await;
+    let calls = [
+        ("events/list", json!({})),
+        ("events/subscribe", subscribe_params(NOWHERE, &whsec(32))),
+        ("events/unsubscribe", subscribe_params(NOWHERE, &whsec(32))),
+    ];
+    for (name, body) in calls {
+        let reply = gw.legacy_rpc(ALICE, &legacy, name, body).await;
+        assert_eq!(error(&reply)["code"], -32601, "2025 {name}: {reply}");
+    }
 }
 
 /// S4: a 2025-revision search returns its tool rows unchanged: no event row
