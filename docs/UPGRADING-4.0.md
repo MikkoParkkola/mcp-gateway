@@ -4741,7 +4741,8 @@ precautions it does not exercise.
 7. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
    `initialize` for it is then refused [PHASE3.MODERN_OFF_INITIALIZE_REFUSED].
 
-To go back, follow [Rolling back](#rolling-back): restore the config copy from step 1 and start
+To go back, follow [Rolling back](#rolling-back): stop 4.0 and let it exit, restore the config
+copy from step 1 and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
 
@@ -4782,8 +4783,14 @@ These need no action and have no startup notice.
 
 ## Rolling back
 
-With cost governance on, 3.5.x restores a `costs.json` that 4.0 saved the same UTC day as
-that day's spend, so no swap of the file is needed. Leave it in place.
+With cost governance on and 3.x reading the directory where 4.0 saved `costs.json`, 3.5.x
+restores that file when `saved_at` is the current UTC day, so no swap of the file is needed.
+Leave it in place. Four limits: 3.5.0 and 3.5.1 read the file at start but restore nothing, and
+only 3.5.2 and later restore it; 3.x checks only the UTC date of `saved_at` and ignores
+`day_basis`, so a 4.0 file saved on a local day that crosses UTC midnight can count prior-day
+spend, or miss current-day spend, in 3.x; 3.x restores the per-tool and per-key rows only, so
+spend 4.0 kept in its overflow totals is not restored; and if 3.x will read a different state
+directory, it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
