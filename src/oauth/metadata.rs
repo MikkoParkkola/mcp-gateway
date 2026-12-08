@@ -173,13 +173,18 @@ impl AuthorizationServerMetadata {
             IssuerSource::Origin => metadata.issuer.trim_end_matches('/') == base_url,
         };
         if !issuer_matches {
+            let redact = crate::security::sanitize::redact_url_for_diagnostics;
             return Err(Error::OAuth(format!(
-                "OAuth metadata issuer mismatch: discovered at {base_url}, metadata claims {}",
-                metadata.issuer
+                "OAuth metadata issuer mismatch: discovered at {}, metadata claims {}",
+                redact(base_url),
+                redact(&metadata.issuer)
             )));
         }
 
-        info!(issuer = %metadata.issuer, "Discovered authorization server");
+        info!(
+            issuer = %crate::security::sanitize::redact_url_for_diagnostics(&metadata.issuer),
+            "Discovered authorization server"
+        );
         Ok(metadata)
     }
 

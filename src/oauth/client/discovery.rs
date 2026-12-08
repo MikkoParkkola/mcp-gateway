@@ -96,6 +96,9 @@ mod tests {
         assert!(check_pin("https://idp", Some("https://idp/")).is_ok());
         assert!(check_pin("https://idp?x", Some("https://idp?x/")).is_err());
         assert!(check_pin("https://u@idp", Some("https://u@idp/")).is_err());
+        assert!(check_pin("https://idp\\x", Some("https://idp\\x/")).is_err());
+        assert!(check_pin("https://idp#f", Some("https://idp#f/")).is_err());
+        assert!(check_pin("https://idp/", Some("https://idp//")).is_err());
     }
 
     #[test]
