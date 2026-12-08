@@ -557,4 +557,23 @@ mod tests {
         // THEN: only brave_search granted
         assert_eq!(result, vec!["brave_search"]);
     }
+
+    #[test]
+    fn intersect_requested_glob_must_be_inside_the_policy_glob() {
+        // Downstream a trailing `*` is a prefix glob, so a requested glob is
+        // granted only when its own prefix lies inside the policy's. `x**`
+        // covers names starting "x*"; a request for `x*` covers every "x"
+        // name and `*` covers everything, so neither may pass.
+        let policy = vec!["**".to_string(), "brave_**".to_string()];
+        let requested = vec!["*".to_string(), "brave_*".to_string()];
+        assert!(intersect_scope_list(&policy, &requested).is_empty());
+
+        // A request narrower than the policy glob still passes.
+        let policy = vec!["brave_*".to_string()];
+        let requested = vec!["brave_web*".to_string(), "brave_*".to_string()];
+        assert_eq!(
+            intersect_scope_list(&policy, &requested),
+            vec!["brave_web*", "brave_*"]
+        );
+    }
 }
