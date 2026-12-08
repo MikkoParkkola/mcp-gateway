@@ -23,6 +23,9 @@ use super::storage::{TokenInfo, TokenStorage};
 use crate::security::{request_error_category, safe_oauth_http_error, safe_reqwest_message};
 use crate::{Error, Result};
 
+mod discovery;
+use discovery::{check_pin, require_resource};
+
 /// Provenance of a `client_id` (MIK-6750 r7, Defect 2).
 ///
 /// `purge_client_id_if_invalid` must never clear a [`Configured`](Self::Configured)
@@ -164,6 +167,9 @@ pub struct OAuthClient {
     /// Callback URL path (default: "/oauth/callback").
     callback_path: Option<String>,
 
+    /// Operator-pinned authorization-server issuer, if any.
+    pinned_issuer: Option<String>,
+
     /// Seconds before expiry at which the background task proactively refreshes.
     ///
     /// The task triggers when `time_until_expiry < max(lifetime * 10%, buffer)`.
@@ -235,6 +241,22 @@ pub struct OAuthClientConfig {
     pub callback_path: Option<String>,
     /// Seconds before expiry to proactively refresh (default: 300).
     pub token_refresh_buffer_secs: u64,
+    /// Pinned authorization-server issuer (see `OAuthConfig::issuer`).
+    pub issuer: Option<String>,
+}
+
+impl From<&crate::config::OAuthConfig> for OAuthClientConfig {
+    fn from(c: &crate::config::OAuthConfig) -> Self {
+        Self {
+            client_id: c.client_id.clone(),
+            client_secret: c.client_secret.clone(),
+            callback_host: c.callback_host.clone(),
+            callback_port: c.callback_port,
+            callback_path: c.callback_path.clone(),
+            token_refresh_buffer_secs: c.token_refresh_buffer_secs,
+            issuer: c.issuer.clone(),
+        }
+    }
 }
 
 // Manual `Debug` that redacts the fixed OAuth client secret (CWE-532, mirrors
@@ -250,6 +272,7 @@ impl std::fmt::Debug for OAuthClientConfig {
             .field("callback_port", &self.callback_port)
             .field("callback_path", &self.callback_path)
             .field("token_refresh_buffer_secs", &self.token_refresh_buffer_secs)
+            .field("issuer", &self.issuer)
             .finish()
     }
 }
@@ -288,6 +311,7 @@ impl OAuthClient {
             callback_host: cfg.callback_host,
             callback_port: cfg.callback_port,
             callback_path: cfg.callback_path,
+            pinned_issuer: cfg.issuer,
             token_refresh_buffer_secs: cfg.token_refresh_buffer_secs,
         }
     }
@@ -313,31 +337,54 @@ impl OAuthClient {
         // string is left and the two are indistinguishable.
         let mut issuer_source = IssuerSource::Origin;
 
-        // Try to discover protected resource metadata first
-        match ProtectedResourceMetadata::discover(&self.http_client, &base_url).await {
-            Ok(meta) => {
-                debug!(resource = %meta.resource, "Found protected resource metadata");
-
-                // Get authorization server from metadata
-                if let Some(auth_server) = meta.authorization_server() {
-                    self.oauth_base_url = Some(auth_server.to_string());
-                    issuer_source = IssuerSource::Advertised;
-                } else {
-                    // Fallback to same base URL
-                    self.oauth_base_url = Some(base_url.clone());
+        // Protected-resource metadata: the path-aware form first (RFC 9728
+        // §3.1), then the origin form. A fetch or parse failure falls through
+        // to the next form; a document that names some other resource is
+        // terminal, since a server answering with another resource's metadata
+        // gets no second chance (§3.3).
+        let mut found = None;
+        if url::Url::parse(&self.resource_url).is_ok_and(|u| u.path().trim_matches('/') != "") {
+            match ProtectedResourceMetadata::discover(&self.http_client, &self.resource_url).await {
+                Ok(meta) => {
+                    require_resource(&meta.resource, &[&self.resource_url])?;
+                    found = Some(meta);
                 }
-
-                // Use scopes from metadata if not specified
-                if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
-                    self.scopes.clone_from(&meta.scopes_supported);
+                Err(e) => debug!(error = %e, "No path-aware protected resource metadata"),
+            }
+        }
+        if found.is_none() {
+            match ProtectedResourceMetadata::discover(&self.http_client, &base_url).await {
+                Ok(meta) => {
+                    require_resource(&meta.resource, &[&base_url, &self.resource_url])?;
+                    found = Some(meta);
                 }
+                Err(e) => debug!(error = %e, "No protected resource metadata, using base URL"),
+            }
+        }
+        let advertised = found
+            .as_ref()
+            .and_then(ProtectedResourceMetadata::authorization_server)
+            .map(str::to_string);
+        if let Some(meta) = found {
+            debug!(resource = %meta.resource, "Found protected resource metadata");
+            // Use scopes from metadata if not specified
+            if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
+                self.scopes.clone_from(&meta.scopes_supported);
+            }
+            self.resource_metadata = Some(meta);
+        }
 
-                self.resource_metadata = Some(meta);
-            }
-            Err(e) => {
-                debug!(error = %e, "No protected resource metadata, using base URL");
-                self.oauth_base_url = Some(base_url.clone());
-            }
+        // An operator pin replaces the advertised spelling, but may not point
+        // anywhere else; the metadata is then held to the pin exactly.
+        if let Some(pin) = self.pinned_issuer.clone() {
+            check_pin(&pin, advertised.as_deref())?;
+            self.oauth_base_url = Some(pin);
+            issuer_source = IssuerSource::Advertised;
+        } else if let Some(auth_server) = advertised {
+            self.oauth_base_url = Some(auth_server);
+            issuer_source = IssuerSource::Advertised;
+        } else {
+            self.oauth_base_url = Some(base_url.clone());
         }
 
         // Discover authorization server metadata
@@ -1218,3 +1265,6 @@ mod cwe532_debug_redaction;
 
 #[cfg(test)]
 mod refresh_tests;
+
+#[cfg(test)]
+mod discovery_tests;

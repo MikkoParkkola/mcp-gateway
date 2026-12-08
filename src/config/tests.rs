@@ -693,14 +693,7 @@ fn backend_with_idp(idp: IdentityPropagationConfig) -> BackendConfig {
 fn oauth_cfg(enabled: bool) -> OAuthConfig {
     OAuthConfig {
         enabled,
-        scopes: vec![],
-        client_id: None,
-        client_secret: None,
-        callback_host: None,
-        callback_port: None,
-        callback_path: None,
-        token_refresh_buffer_secs: 300,
-        shared_account: false,
+        ..Default::default()
     }
 }
 
