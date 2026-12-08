@@ -81,7 +81,9 @@ browser, and every step checks one server-side offer row.
    - When the provider has `allowed_domains`, the `email` claim is present and
      its domain is on the list.
 
-   Then it compares `(iss, sub)` with the row's account key:
+   Then it compares the login identity with the row's requester, using the
+   issuer's subject rule (see Configuration: `(iss, sub)` by default,
+   `(iss, tid, oid)` for Entra):
    - equal: phase becomes `proven`, and the browser is redirected to Google;
    - different: the row is deleted and the browser is redirected to a result
      page that says the signed-in identity did not match.
@@ -168,11 +170,29 @@ key_server:
 - A persistent browser session: CUT. The proof lives in one offer row and
   one per-flow cookie.
 
-Known limitation: the login client must receive the same `sub` for a person
-as the bearer flow does. An IdP that issues a different subject to each
-client (Microsoft Entra's `sub` is per application) fails the setup check L3
-and is not supported in this round. Matching on a stable per-tenant claim is
-a follow-up if a deployment needs it.
+Subject matching per IdP, decided from the issuer, never configured:
+
+- Default: `sub`. The login token's `(iss, sub)` must equal the requester's.
+- Microsoft Entra: the issuer host is `login.microsoftonline.com`, or a
+  sovereign-cloud equivalent, with a `/{tenant}/v2.0` path. Entra's `sub` is
+  pairwise: "unique to an application ID", so the login client and the bearer
+  app see different values. Microsoft documents `oid` as "the immutable
+  identifier" that is the same for every app signing in that user, and
+  recommends `oid` with `tid` for sharing identity across services (Entra
+  ID-token claims reference, read 2026-12-08). For an Entra issuer the match
+  is therefore `iss` equal, and `tid` equal to both the requester's `tid` and
+  the tenant in the issuer path, and `oid` equal. A different tenant always
+  fails, because `oid` changes across tenants by design.
+- What that needs:
+  - The key server keeps `oid` and `tid` from verified bearer ID tokens on
+    `VerifiedIdentity`. These are new optional fields; nothing else changes,
+    and the account key stays `(iss, sub)` of the requester.
+  - The login leg asks for `openid profile email` on Entra, because `oid`
+    needs the `profile` scope.
+  - A requester whose bearer token lacks `oid` gets a refusal saying the
+    bearer app must request `profile`. It never falls back to `sub`.
+- Any other IdP whose login and bearer flows give one person different
+  subjects fails setup check L3, and the refusal names the issuer.
 
 ## Generation, so stale flows cannot publish
 
@@ -255,6 +275,9 @@ Every pass column is required in full.
 | T15 | Principals A and B bound to the same Google `sub`; A disconnects | both grants revoked; a pending callback for that `sub` cannot publish |
 | T16 | Startup with the login client id in `audiences`, equal to a descriptor's client id, discovery over http, or an issuer mismatch | refused |
 | T17 | A login ID token, and a Google ID token, presented as gateway bearers | both refused |
+| T17b | Entra-shaped issuer: login `sub` differs from the bearer `sub`, while `tid` and `oid` match | bound |
+| T17c | Entra-shaped issuer: `oid` differs, or `tid` differs from the issuer path or from the requester's, or the bearer token has no `oid` | refused; no fallback to `sub` |
+| T17d | Non-Entra issuer with matching `oid` but different `sub` | refused (the default rule is `sub`) |
 | T18 | Refresh reply with reordered scopes or extra `openid`; with a sibling descriptor's scope | the first usable; the second fenced, token not released |
 | T19 | `public_url` unset, or http on a non-loopback host; Google `redirect_uri` not `<public_url>/accounts/callback` | connect routes disabled; startup refused for the descriptor |
 | T20 | Pages, access log, traces on success and on every refusal | `no-store`, `no-referrer` and CSP present; no state, code, nonce, cookie or token anywhere |
