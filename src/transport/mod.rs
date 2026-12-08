@@ -84,6 +84,27 @@ pub fn resend_permission<S: std::hash::BuildHasher>(
     }
 }
 
+/// Whether the session a request rides may still be re-established, asked
+/// once per recovery. Set by the backend for the request's whole dispatch.
+pub(crate) type ResendGate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+tokio::task_local! {
+    static RESEND_GATE: ResendGate;
+}
+
+/// Run `request` with `gate` deciding every session recovery inside it.
+///
+/// A task-local rather than a `Transport` parameter: recovery is internal to
+/// one transport, and the trait is public API.
+pub(crate) async fn gated<F: std::future::Future>(gate: ResendGate, request: F) -> F::Output {
+    RESEND_GATE.scope(gate, request).await
+}
+
+/// The gate of the dispatch this runs in; with none, recovery is allowed.
+pub(crate) fn recovery_admitted() -> bool {
+    RESEND_GATE.try_with(|gate| gate()).unwrap_or(true)
+}
+
 /// Transport trait for MCP communication
 #[async_trait]
 pub trait Transport: Send + Sync {

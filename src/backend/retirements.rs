@@ -19,6 +19,10 @@ use dashmap::DashMap;
 use super::pool::{PoolKey, PooledEntry};
 use crate::transport::Transport;
 
+#[cfg(test)]
+#[path = "retirements_tests.rs"]
+mod retirements_tests;
+
 /// A backend's pool map, shared so the fence can reach it.
 pub(crate) type PoolMap = DashMap<PoolKey, Arc<PooledEntry>>;
 

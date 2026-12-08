@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use super::*;
-use std::collections::HashMap;
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 /// RFC-0061 §2.4 startup, driven through the lifecycle rather than through this
 /// transport alone: the handshake decision is taken in `Backend::start_entry`,
@@ -10,6 +9,7 @@ use std::time::Duration;
 mod modern_startup;
 /// MIK-7272.SUB.4 pre-dispatch classification across a followed redirect.
 mod pre_dispatch_redirect;
+mod resend_gate;
 
 /// Helper: create an `HttpTransport` for testing (streamable HTTP mode, no OAuth)
 fn make_transport(url: &str) -> Arc<HttpTransport> {

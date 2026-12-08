@@ -195,3 +195,6 @@ fn grant_of_binding_round_trips_the_encoder() {
 
 #[path = "pool_retirement_race_tests.rs"]
 mod race;
+
+#[path = "pool_retirement_poison_tests.rs"]
+mod poison;
