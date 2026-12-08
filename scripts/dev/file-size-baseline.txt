@@ -82,7 +82,6 @@
 947 src/gateway/meta_mcp_helpers_tests.rs
 888 src/backend/ops.rs
 878 src/personal_accounts/provider/provider_tests.rs
-860 src/personal_accounts/mod.rs
 852 src/protocol/types.rs
 849 src/mtls/cert_manager.rs
 848 tests/mik_7214_acs.rs
