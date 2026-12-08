@@ -43,7 +43,6 @@ pub mod cache;
 #[doc(hidden)]
 pub mod capability;
 #[doc(hidden)]
-pub mod chains;
 #[doc(hidden)]
 pub mod cli;
 #[doc(hidden)]

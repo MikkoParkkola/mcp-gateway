@@ -17,7 +17,6 @@ src/capability/executor	4
 src/capability/openapi	5
 src/capability/schema_validator	4
 src/capability/validator	1
-src/chains	1
 src/cli	1
 src/commands	2
 src/commands/cap	1
