@@ -347,14 +347,14 @@ async fn start(
 }
 
 /// Waits for a killed child; the tokio `Child` holds its pid until then, so
-/// the kill cannot reach a reused pid.
-async fn reap(child: Child) {
+/// the kill cannot reach a reused pid. Whether the wait confirmed the reap.
+async fn reap(child: Child) -> bool {
     #[cfg(test)]
-    seam::reap(child).await;
+    return seam::reap(child).await;
     #[cfg(not(test))]
     {
         let mut child = child;
-        let _ = child.wait().await;
+        child.wait().await.is_ok()
     }
 }
 
@@ -362,7 +362,7 @@ async fn reap(child: Child) {
 /// no next preview starts while this one's process exists (D4).
 fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        reap(child).await;
+        let _ = reap(child).await;
         drop(busy);
     })
 }

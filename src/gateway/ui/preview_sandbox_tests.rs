@@ -7,7 +7,8 @@
 //! Bodies are compared against the shared values (`Refusal`, `PipeFailure`,
 //! `PreviewFailure`); each text's literal is pinned once beside its
 //! definition. F1 is one `sh` MCP server driven by environment knobs, one
-//! per row: `ON_INIT` / `ON_LIST` say how it meets that method, `TOOLS` is
+//! per row: `ON_INIT` / `ON_LIST` say how it meets that method (and
+//! `ON_INIT_ONCE` how it meets the first initialize only), `TOOLS` is
 //! its listing, `SELECTS` the revision it picks, `BEFORE` a line it prints
 //! ahead of its first answer, `STDERR_BYTES` / `STDERR_LINE` its stderr,
 //! and `RECORD` the file that gets every line it reads.
@@ -56,8 +57,10 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*)
             if [ -n "$first" ] && [ -n "$BEFORE" ]; then printf '%s\n' "$BEFORE"; fi
+            knob="$ON_INIT"
+            if [ -n "$first" ] && [ -n "$ON_INIT_ONCE" ]; then knob="$ON_INIT_ONCE"; fi
             first=""
-            act "$ON_INIT" "{\"protocolVersion\":\"${SELECTS:-2025-06-18}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"f1\",\"version\":\"0\"}}" ;;
+            act "$knob" "{\"protocolVersion\":\"${SELECTS:-2025-06-18}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"f1\",\"version\":\"0\"}}" ;;
         *'"method":"tools/list"'*)
             act "$ON_LIST" "{\"tools\":${TOOLS:-[]}}"
             [ -z "$EXIT_AFTER_LIST" ] || exit 0 ;;
@@ -301,6 +304,66 @@ async fn r10t_the_start_gets_target_and_protected_unchanged() {
     assert_eq!(seam::started_with(), vec![(typed, protected)]);
 }
 
+// ── Through the HTTP handler (ROUTE.1) ──────────────────────────────────────
+
+/// An admin as the route's guard sees one.
+fn admin() -> crate::gateway::auth::AuthenticatedClient {
+    crate::gateway::auth::AuthenticatedClient {
+        name: "preview-admin".into(),
+        admin: true,
+        authenticated: true,
+        credential_kind: crate::security::audit::CredentialKind::ApiKey,
+        principal: crate::gateway::auth::principal_of("preview-admin-key"),
+        ..crate::gateway::auth::anonymous_client()
+    }
+}
+
+/// One `POST /ui/api/previews` with `body`, straight into the handler.
+async fn posted(state: &std::sync::Arc<crate::gateway::router::AppState>, body: &Value) -> (u16, Value) {
+    use axum::extract::{Extension, Json, State};
+    let request = serde_json::from_value(body.clone()).expect("preview body");
+    let guard = crate::gateway::ui::guard::Guard::for_route(
+        crate::gateway::ui::routes::UI_PREVIEWS,
+        &axum::http::Method::POST,
+        Some(admin()),
+    );
+    let response = crate::gateway::ui::preview::preview_backend(
+        State(std::sync::Arc::clone(state)),
+        Extension(state.live_config.generation()),
+        guard,
+        Json(request),
+    )
+    .await;
+    opened(response).await
+}
+
+/// ROUTE.1's first clause: describe admits a command server and mints a
+/// token, and the confirmed run goes to the sandbox's start and lists.
+#[tokio::test(flavor = "current_thread")]
+async fn the_handler_sends_a_confirmed_command_preview_to_the_sandbox() {
+    let (state, _store) = crate::gateway::router::tests::audience_state(
+        &crate::config::AuthConfig::default(),
+        (None, None),
+        |meta| meta,
+    )
+    .await;
+    let body = json!({"name": "f1", "command": "sh f1.sh"});
+    seam::script(Scripted::host(vec![Ok(())]));
+    let (status, described) = posted(&state, &body).await;
+    assert_eq!(status, 202, "describe: {described}");
+    let confirm = described["confirm"].as_str().expect("a token").to_owned();
+
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    let mut confirmed_body = body;
+    confirmed_body["confirm"] = json!(confirm);
+    let (status, listed) = posted(&state, &confirmed_body).await;
+    assert_eq!(status, 200, "run: {listed}");
+    assert_eq!(seam::started_with(), vec![(f1_target(), Vec::new())]);
+    assert_eq!(listed["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(listed["preview"]["isolation"]["os"], json!("linux"));
+}
+
 // ── Run: the listing and the isolation (ROUTE.1, D6) ────────────────────────
 
 /// R3: the tools, and the isolation exactly as the start returned it.
@@ -358,6 +421,22 @@ async fn r5p_an_exit_after_the_listing_answers_200() {
 #[tokio::test(flavor = "current_thread")]
 async fn r5i_a_tools_member_that_is_no_array_is_malformed() {
     let (_server, response) = run_f1(&[("TOOLS", "\"x\"")]).await;
+    failed_with(response, PreviewFailure::Malformed).await;
+}
+
+/// An initialize refused for its revision and then accepted on the retry
+/// leaves no error behind: a later listing failure is named for itself, not
+/// as the initialize's code.
+#[tokio::test(flavor = "current_thread")]
+async fn an_error_answer_retried_away_is_not_reported_later() {
+    let (_server, response) = run_f1(&[
+        (
+            "ON_INIT_ONCE",
+            r#"error:{"code":-32602,"message":"Unsupported protocol version (supported versions: 2025-06-18)"}"#,
+        ),
+        ("TOOLS", "\"x\""),
+    ])
+    .await;
     failed_with(response, PreviewFailure::Malformed).await;
 }
 
@@ -721,4 +800,20 @@ async fn r34_an_unreaped_start_answers_500_and_keeps_busy() {
     assert!(Busy::for_key(key).is_none(), "Busy kept until the reap");
     assert!(freed_within(key, Duration::from_secs(20)).await);
     assert_eq!(seam::reaps(), 1);
+}
+
+/// D4: a wait that fails confirms no reap, so the preview answers that its
+/// teardown did not finish and Busy stays taken: the next preview is refused
+/// as busy rather than started beside a process that may still exist.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_reap_keeps_busy_taken() {
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    seam::fail_reap();
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    assert!(
+        !freed_within(key, Duration::from_millis(500)).await,
+        "Busy stays taken after a failed reap"
+    );
 }

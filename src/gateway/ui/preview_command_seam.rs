@@ -52,12 +52,13 @@ impl Scripted {
     }
 }
 
-/// How the reap is held back: a wall-clock delay, or one that pauses
-/// tokio's clock after the real wait returned.
+/// How the reap is held back: a wall-clock delay, one that pauses tokio's
+/// clock after the real wait returned, or a wait that fails.
 #[derive(Clone, Copy)]
 enum Hold {
     Wall(Duration),
     Paused(Duration),
+    Fails,
 }
 
 #[derive(Default)]
@@ -89,6 +90,11 @@ pub(crate) fn delay_reap(delay: Duration) {
 
 pub(crate) fn delay_reap_paused(delay: Duration) {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Paused(delay)));
+}
+
+/// The next reap's wait fails, as `wait()` can on an OS error.
+pub(crate) fn fail_reap() {
+    STATE.with_borrow_mut(|state| state.hold = Some(Hold::Fails));
 }
 
 pub(crate) fn probes() -> usize {
@@ -159,8 +165,9 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
     }))
 }
 
-/// The real wait, then the row's hold, then the count.
-pub(super) async fn reap(mut child: tokio::process::Child) {
+/// The real wait, then the row's hold, then the count. Whether the wait
+/// confirmed the reap: a failing hold says no and counts nothing.
+pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
     let hold = STATE.with_borrow(|state| state.hold);
     match hold {
         Some(Hold::Wall(delay)) => {
@@ -172,9 +179,11 @@ pub(super) async fn reap(mut child: tokio::process::Child) {
             tokio::time::pause();
             tokio::time::sleep(delay).await;
         }
+        Some(Hold::Fails) => return false,
         None => {
             let _ = child.wait().await;
         }
     }
     STATE.with_borrow_mut(|state| state.reaps += 1);
+    true
 }
