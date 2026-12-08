@@ -98,7 +98,7 @@ impl PersonalAccountStore {
                         &account.oauth_issuer,
                         record,
                         expected.revocation_sequence,
-                    )?,
+                    )? || held.awaits_revocation(&digest),
                 )
             };
             // The generation is part of the comparison, and the commit below
@@ -106,7 +106,8 @@ impl PersonalAccountStore {
             // publish, even when the first left every grant field unchanged.
             // The subject the record carries is checked against its own
             // disconnect fence, so another principal's disconnect of the same
-            // provider account refuses this one too.
+            // provider account refuses this one too. So does a pending revoke
+            // of the grant this commit would replace.
             if !expected.account_unchanged(&current) || subject_fenced {
                 // Nothing written, nothing removed: the journey lost a race it
                 // was meant to lose, and the winner keeps the account.

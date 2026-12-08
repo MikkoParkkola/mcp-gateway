@@ -60,6 +60,17 @@ impl Authority {
             .get(&digest)
             .is_some_and(|fence| fence.pending || fence.moved_at > captured))
     }
+
+    /// Whether the grant at `digest` belongs to a subject whose revocation is
+    /// still pending. Its sealed record holds the refresh token that revoke
+    /// posts, so a commit replacing it would delete the only copy.
+    pub(in crate::personal_accounts) fn awaits_revocation(&self, digest: &str) -> bool {
+        self.entries
+            .get(digest)
+            .and_then(|entry| entry.provider_subject.as_ref())
+            .and_then(|subject| self.subject_fences.get(subject))
+            .is_some_and(|fence| fence.pending)
+    }
 }
 
 /// Move every grant holding `subject` to `target`, advancing each one's
