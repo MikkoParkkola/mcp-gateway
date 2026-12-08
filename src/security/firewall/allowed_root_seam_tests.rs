@@ -287,7 +287,9 @@ fn r33g_r33h_directory_read_errors_refuse() {
         let args = json!({"path": fx.path("safe/new.txt")});
         assert_eq!(forced(&fx, &args), Some(RootReason::Unresolvable), "{row}");
     }
-    let fx = Fx::new(&["path"], FirewallAction::Block);
+    let fx = seamed(Fx::new(&["path"], FirewallAction::Block), |fw| {
+        fw.with_root_budget(LOADED_ROOT_BUDGET)
+    });
     assert_eq!(forced(&fx, &json!({"path": fx.path("safe/new.txt")})), None);
 }
 
@@ -306,7 +308,7 @@ fn r44_reads_are_cached_within_a_call() {
             FirewallAction::Block,
         )]
     });
-    let fx = seamed(fx, |fw| fw.with_resolver(r));
+    let fx = seamed(fx, |fw| fw.with_resolver(r).with_root_budget(LOADED_ROOT_BUDGET));
     let paths: Vec<String> = (0..10).map(|i| fx.path(&format!("safe/n{i}"))).collect();
     assert_eq!(forced(&fx, &json!({"paths": paths})), None);
     let root = fx.dir.path().join("safe");
