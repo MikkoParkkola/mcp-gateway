@@ -257,6 +257,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The key server no longer recommends ES256 (P-256) for OIDC tokens.** The
+  module guidance now points operators who run their own identity provider at
+  ES384, or RS256 with a key of 3072 bits or more, and drops the claim that
+  P-256 is a post-quantum interim step. ES256 ID tokens still validate, but the
+  first one from each issuer logs a deprecation warning naming ES384.
+
 - **A crafted `costs.json` can no longer reset an exhausted daily budget.**
   Restoring the saved totals skipped a valid per-tool total when it would
   overflow the restored global sum, and restored a counter that had saturated
