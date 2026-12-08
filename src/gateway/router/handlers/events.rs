@@ -208,13 +208,9 @@ pub(super) async fn serve(
     // negotiated is recorded; the request is served either way.
     let negotiated = state
         .meta_mcp
-        .events_negotiated(&intake.declared_extensions);
-    tracing::debug!(
-        method = %method,
-        events_negotiated =
-            negotiated.contains(crate::protocol::extensions::Extension::Events),
-        "events request"
-    );
+        .events_negotiated(&intake.declared_extensions)
+        .contains(crate::protocol::extensions::Extension::Events);
+    tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
     let session = Some(intake.session_id.as_str());
     let client = intake.client.as_ref();
     let credential = match intake.presented.credential(client, state) {
@@ -273,6 +269,11 @@ mod cov_tests;
 #[cfg(test)]
 #[path = "events_clock_tests.rs"]
 mod clock_tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "events_serve_tests.rs"]
+mod serve_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]
