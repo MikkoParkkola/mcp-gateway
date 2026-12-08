@@ -200,16 +200,18 @@ async fn start_lock_waiter_rechecks_admission() {
     let key = per_user(&binding(3));
     let entry = backend.pooled_entry(&key).expect("admitted");
     let holder = entry.start_lock.lock().await;
-    let waiter = {
-        let (backend, key) = (Arc::clone(&backend), key.clone());
-        tokio::spawn(async move { backend.ensure_entry_started(&key).await.map(drop) })
-    };
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut waiter = std::pin::pin!(backend.ensure_entry_started(&key));
+    // The start lock is the first await in a start, so one poll that stays
+    // pending has passed the admission check and is parked on that lock.
+    assert!(
+        futures::poll!(waiter.as_mut()).is_pending(),
+        "the waiter must be parked on the held start lock"
+    );
     // WHEN: the generation is retired, then the lock is released
     fence.retire(DIGEST, 4);
     drop(holder);
     let started = tokio::time::timeout(BOUND, waiter).await.expect("bounded");
     // THEN: the waiter refuses as retired instead of opening a transport
-    let refused = started.expect("join").expect_err("must not start");
+    let refused = started.map(drop).expect_err("must not start");
     assert!(refused.to_string().contains("retired"), "{refused}");
 }
