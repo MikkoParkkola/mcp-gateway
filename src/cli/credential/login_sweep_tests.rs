@@ -140,9 +140,12 @@ fn t5_t9_an_absent_item_is_probed_and_kept_by_age() {
         let vault = TestVault::working();
         let entry = timed_out(root.path(), &vault);
         assert_eq!(vault.delete(&entry), Ok(()), "{row}: absent");
-        let got = sweep_at(root.path(), &vault, after);
+        let (got, warned) =
+            crate::test_log_capture::capture_warnings(|| sweep_at(root.path(), &vault, after));
         assert_eq!(got, vec![(entry.clone(), want)], "{row}");
         assert!(probed(&vault, &entry), "{row}: probed");
+        let named = warned.contains(&entry);
+        assert_eq!(named, want != Swept::Kept, "{row}: warning {warned:?}");
         assert_eq!(
             listed(root.path(), "sweeps").len(),
             usize::from(kept),
@@ -242,7 +245,7 @@ fn t12_logins_never_probe_and_the_sweep_probes_unlocked() {
     let touched = during.iter().any(|c| c.ends_with(entry.as_str()));
     assert!(!touched, "the login touched the record's entry: {during:?}");
     let (lock, _pin) = super::files::lock_path(root.path(), NAME).unwrap();
-    vault.on_exists(Box::new(move || {
+    vault.on_call(Box::new(move || {
         let free = crate::fs_lock::ExclusiveFileLock::acquire_until(
             &lock,
             Duration::from_secs(1),
@@ -250,11 +253,13 @@ fn t12_logins_never_probe_and_the_sweep_probes_unlocked() {
         );
         assert!(
             free.is_ok(),
-            "the sweep held the profile lock while probing"
+            "the sweep held the profile lock while probing or deleting"
         );
     }));
     let got = sweep_at(root.path(), &vault, Duration::ZERO);
-    assert_eq!(got, vec![(entry, Swept::Deleted)]);
+    assert_eq!(got, vec![(entry.clone(), Swept::Deleted)]);
+    assert!(probed(&vault, &entry), "probed");
+    assert!(vault.log().contains(&format!("delete {entry}")), "deleted");
 }
 
 /// T13: a create that lands after a first absent probe: the first sweep keeps
@@ -304,4 +309,54 @@ fn t14_a_failed_delete_or_a_crash_after_it_keeps_the_record() {
     );
     let again = sweep_at(root.path(), &vault, HOUR);
     assert_eq!(again, vec![(entry, Swept::Kept)]);
+}
+
+/// A keychain create answering `Exists` at the fresh name proves the item is
+/// NOT this login's: no record is made, the intent is cleared, and a later
+/// sweep leaves the item byte-identical.
+#[test]
+fn an_item_already_at_the_chosen_name_is_never_queued_for_deletion() {
+    let root = private_tempdir().unwrap();
+    let vault = std::sync::Arc::new(TestVault::working());
+    let dir = root.path().to_path_buf();
+    let plant = vault.clone();
+    {
+        let _hook = super::login_tests::at_step(move |step| {
+            if step == Step::Intended {
+                plant.plant(&intent_entry(&dir), b"foreign");
+            }
+            false
+        });
+        let got = login_as(root.path(), chain(&vault), NAME, b"new");
+        assert_eq!(got, Err(CredentialError::Store(StoreError::Exists)));
+    }
+    assert!(listed(root.path(), "intents").is_empty(), "intent cleared");
+    assert!(listed(root.path(), "sweeps").is_empty(), "no record");
+    let entry = vault.names().pop().unwrap();
+    assert!(sweep_at(root.path(), &vault, Duration::ZERO).is_empty());
+    let kept = super::read_secret(chain(&vault), &entry).unwrap();
+    assert_eq!(kept.expose_bytes(), b"foreign");
+}
+
+/// A record that cannot be read as one is skipped with a warning, and the
+/// profile's other records are still swept.
+#[test]
+fn a_corrupt_record_is_skipped_and_the_rest_are_swept() {
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    let entry = timed_out(root.path(), &vault);
+    let id = entry.split('.').next().unwrap();
+    let corrupt = format!("{id}.{NAME}.{}", "0".repeat(32));
+    let target = root.path().join("sweeps").join(format!("{corrupt}.json"));
+    let (private, link) = (
+        crate::config_persistence::FileMode::Private,
+        crate::config_persistence::Symlink::Replace,
+    );
+    crate::config_persistence::write_atomic(&target, b"{\"started_at\":", private, link).unwrap();
+    let (got, warned) = crate::test_log_capture::capture_warnings(|| {
+        sweep_at(root.path(), &vault, Duration::ZERO)
+    });
+    assert_eq!(got, vec![(entry, Swept::Deleted)], "the valid record swept");
+    assert!(warned.contains(&corrupt), "the corrupt one named: {warned:?}");
+    assert_eq!(listed(root.path(), "sweeps"), vec![format!("{corrupt}.json")]);
 }

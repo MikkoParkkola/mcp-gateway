@@ -41,7 +41,7 @@ pub(super) struct TestVault {
     on_exists: Mutex<Option<ExistsHook>>,
 }
 
-/// Run at every `exists` call, before it answers.
+/// Run at every `exists` and `delete` call, before it answers.
 pub(super) type ExistsHook = Box<dyn Fn() + Send>;
 
 impl TestVault {
@@ -64,8 +64,8 @@ impl TestVault {
         *self.exists_fails.lock().unwrap() = failure;
     }
 
-    /// Runs `hook` at every `exists` call.
-    pub(super) fn on_exists(&self, hook: ExistsHook) {
+    /// Runs `hook` at every `exists` and `delete` call, before it answers.
+    pub(super) fn on_call(&self, hook: ExistsHook) {
         *self.on_exists.lock().unwrap() = Some(hook);
     }
 
@@ -161,6 +161,9 @@ impl SecretStore for TestVault {
 
     /// An absent entry is removed already, as the real keychains answer.
     fn delete(&self, name: &str) -> Result<(), StoreError> {
+        if let Some(hook) = self.on_exists.lock().unwrap().as_ref() {
+            hook();
+        }
         if self.fail_deletes.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(StoreError::Failed(
                 "the test vault refuses deletes".to_owned(),
