@@ -1966,12 +1966,14 @@ mod backend_oauth_env_refs {
     use super::*;
 
     fn config_with(client_id: &str, client_secret: &str) -> Config {
-        let mut backend = BackendConfig::default();
-        backend.oauth = Some(OAuthConfig {
-            client_id: Some(client_id.to_string()),
-            client_secret: Some(client_secret.to_string()),
-            ..Default::default()
-        });
+        let backend = BackendConfig {
+            oauth: Some(OAuthConfig {
+                client_id: Some(client_id.to_string()),
+                client_secret: Some(client_secret.to_string()),
+                ..Default::default()
+            }),
+            ..BackendConfig::default()
+        };
         let mut config = Config::default();
         config.backends.insert("google_drive".to_string(), backend);
         config
