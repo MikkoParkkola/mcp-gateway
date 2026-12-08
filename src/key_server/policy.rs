@@ -589,7 +589,10 @@ mod tests {
         // name and `*` covers everything, so neither may pass.
         let policy = vec!["**".to_string(), "brave_**".to_string()];
         let requested = vec!["*".to_string(), "brave_*".to_string()];
-        assert!(intersect_scope_list(&policy, &requested).is_empty());
+        assert_eq!(
+            intersect_scope_list(&policy, &requested),
+            Vec::<String>::new()
+        );
 
         // A request narrower than the policy glob still passes.
         let policy = vec!["brave_*".to_string()];
