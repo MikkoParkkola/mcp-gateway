@@ -8,12 +8,13 @@
 //!
 //! # Interpretations of the design
 //!
-//! - Tenant and domain policy is one rule for the bearer and login paths
+//! - Domain policy is one rule for the bearer and login paths
 //!   ([`MembershipError`]). Entra's `email` is unverified and user-editable
-//!   ("nOAuth"), so on an Entra issuer `email` never decides: `tid` must be
-//!   the issuer-path tenant and listed in `allowed_tenants`, and
-//!   `allowed_domains` is not read. Elsewhere `allowed_domains` needs a
-//!   verified email and an exact domain match.
+//!   ("nOAuth"), so on an Entra issuer `email` never decides: the issuer-path
+//!   tenant is the boundary, and `allowed_domains` there is refused at
+//!   startup. If one reaches the verifier anyway, only a `tid` equal to that
+//!   tenant passes. Elsewhere `allowed_domains` needs a verified email and an
+//!   exact domain match, and on Google an `hd` equal to that domain.
 //! - `email_verified` counts only as the JSON boolean `true`; a string
 //!   `"true"` is refused. Domains compare exactly, case included.
 //! - `oid`/`tid` are kept on [`VerifiedIdentity`] only for Entra-shaped
@@ -24,6 +25,10 @@ use serde_json::Value;
 
 use super::{IdTokenClaims, OidcError, OidcVerifier, VerifiedIdentity, check_audience};
 use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
+
+/// Google's issuer, matched exactly. Its `hd` claim names the Workspace
+/// domain; a consumer account with a verified address at any domain has none.
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
 /// Microsoft Entra hosts, matched exactly (sovereign clouds included).
 const ENTRA_HOSTS: [&str; 4] = [
@@ -60,6 +65,8 @@ pub(super) struct LoginClaims {
     oid: Option<Value>,
     #[serde(default)]
     tid: Option<Value>,
+    #[serde(default)]
+    hd: Option<Value>,
 }
 
 /// A claim that is present, `null` included, is `Some`; only an absent one
@@ -107,14 +114,14 @@ pub enum LoginError {
     Membership(#[from] MembershipError),
 }
 
-/// Why an identity is outside a provider's `allowed_tenants` or
-/// `allowed_domains`. Shared by the bearer and browser-login paths.
+/// Why an identity is outside a provider's membership: the Entra issuer
+/// tenant, or `allowed_domains`. Shared by the bearer and browser-login paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MembershipError {
     /// `email_verified` is not `true` on a domain-restricted provider.
     #[error("token email is not verified")]
     EmailUnverified,
-    /// Entra `tid` is not an allowed tenant.
+    /// Entra `tid` is not the issuer-path tenant.
     #[error("token tenant is not allowed")]
     Tenant,
     /// The email domain is not exactly one of the allowed domains.
@@ -159,7 +166,9 @@ impl OidcVerifier {
         if !provider.audiences.is_empty() {
             check_audience(&claims.aud, &provider.audiences)?;
         }
-        claims.check_membership(provider)?;
+        if let Err(refusal) = claims.check_membership(provider) {
+            return Err(bearer_refusal(refusal, claims.email.as_deref()));
+        }
         Ok(claims.into_identity())
     }
 
@@ -261,38 +270,47 @@ impl IdTokenClaims {
         Ok(self.check_membership(provider)?)
     }
 
-    /// `allowed_tenants` and `allowed_domains`, one rule for both paths.
-    /// Entra's `email` is unverified and user-editable, so on Entra only `tid`
-    /// decides: it must be the issuer-path tenant and listed. Elsewhere a
-    /// verified email in an exactly matching domain decides.
+    /// Domain membership, shared by both paths. Entra's `email` cannot be
+    /// trusted (unverified, user-editable), so it is never read there: an
+    /// Entra provider restricted by domain, which startup refuses, admits
+    /// only its issuer-path tenant. Any other issuer needs a verified email
+    /// whose domain is listed exactly, and Google also an `hd` naming it.
     fn check_membership(&self, provider: &KeyServerProviderConfig) -> Result<(), MembershipError> {
-        if let Some(tenant) = entra_tenant(&provider.issuer) {
-            if provider.allowed_tenants.is_empty() && provider.allowed_domains.is_empty() {
-                return Ok(());
-            }
-            // Domains without tenants is refused at startup; here it admits nobody.
-            let tid = self.login.tid.as_ref().and_then(Value::as_str);
-            let listed = |t: &str| provider.allowed_tenants.iter().any(|a| a == t);
-            let ok = tid.is_some_and(|t| t == tenant && listed(t));
-            return ok.then_some(()).ok_or(MembershipError::Tenant);
-        }
-        if provider.allowed_domains.is_empty() {
+        let allow = &provider.allowed_domains;
+        if allow.is_empty() {
             return Ok(());
+        }
+        if let Some(tenant) = entra_tenant(&provider.issuer) {
+            let same = self.login.tid.as_ref().and_then(Value::as_str) == Some(tenant);
+            return same.then_some(()).ok_or(MembershipError::Tenant);
         }
         if self.login.email_verified != Some(Value::Bool(true)) {
             return Err(MembershipError::EmailUnverified);
         }
-        let domain = self
-            .email
-            .as_deref()
-            .and_then(|email| email.rsplit_once('@'))
-            .filter(|(local, _)| !local.is_empty())
-            .map(|(_, domain)| domain);
-        let allowed = domain.is_some_and(|d| provider.allowed_domains.iter().any(|a| a == d));
-        allowed
-            .then_some(())
-            .ok_or(MembershipError::DomainNotAllowed)
+        let matched = self.email.as_deref().and_then(|e| e.rsplit_once('@'));
+        let Some((_, domain)) =
+            matched.filter(|(l, d)| !l.is_empty() && allow.iter().any(|a| a == d))
+        else {
+            return Err(MembershipError::DomainNotAllowed);
+        };
+        let hosted = self.login.hd.as_ref().and_then(Value::as_str);
+        if provider.issuer == GOOGLE_ISSUER && hosted != Some(domain) {
+            return Err(MembershipError::HostedDomain);
+        }
+        Ok(())
     }
+}
+
+/// Map a refusal to the bearer error. A domain refusal keeps the variant
+/// that bearer callers matched before [`MembershipError`] was added, naming
+/// the part after the email's last `@` as it did then.
+#[allow(deprecated)]
+fn bearer_refusal(refusal: MembershipError, email: Option<&str>) -> OidcError {
+    if refusal != MembershipError::DomainNotAllowed {
+        return OidcError::Membership(refusal);
+    }
+    let tail = email.unwrap_or_default().split('@').next_back();
+    OidcError::DomainNotAllowed(tail.unwrap_or_default().to_string())
 }
 
 /// The tenant in an Entra-shaped issuer (`https://<entra host>/<tenant>/v2.0`),

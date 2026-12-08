@@ -233,24 +233,18 @@ impl KeyServerConfig {
         Ok(())
     }
 
-    /// Tenant and domain policy the runtime rule could not honour. Entra's
-    /// `email` is unverified and user-editable, so an Entra provider limits
-    /// sign-in by `allowed_tenants`; on any other issuer that list is inert.
+    /// Domain policy the runtime rule could not honour: Entra's `email` is
+    /// unverified and user-editable, so an Entra provider cannot restrict by
+    /// `allowed_domains`. Its issuer-path tenant already bounds who signs in.
     fn validate_membership(idx: usize, provider: &KeyServerProviderConfig) -> Result<()> {
         let entra = crate::key_server::oidc::entra_tenant(&provider.issuer).is_some();
-        let (domains, tenants) = (&provider.allowed_domains, &provider.allowed_tenants);
-        let why = if entra && tenants.is_empty() && !domains.is_empty() {
-            "is a Microsoft Entra issuer, whose `email` claim is unverified and \
-             user-editable, so `allowed_domains` cannot restrict it; list the \
-             permitted tenant ids in `allowed_tenants` instead"
-        } else if !entra && !tenants.is_empty() {
-            "sets `allowed_tenants`, which only a Microsoft Entra issuer honours; \
-             use `allowed_domains`"
-        } else {
+        if !entra || provider.allowed_domains.is_empty() {
             return Ok(());
-        };
+        }
         Err(Error::ConfigValidation(format!(
-            "key_server.oidc[{idx}] (issuer '{}') {why}",
+            "key_server.oidc[{idx}] (issuer '{}') is a Microsoft Entra issuer: its \
+             tenant is the membership boundary and `email` is never trusted on Entra \
+             (it is unverified and user-editable), so remove `allowed_domains`",
             provider.issuer
         )))
     }
@@ -313,19 +307,14 @@ pub struct KeyServerProviderConfig {
     /// (audience-confusion).
     #[serde(default)]
     pub audiences: Vec<String>,
-    /// Restrict to these email domains. Empty = any domain accepted. Read
-    /// only for issuers that assert a verified email (`email_verified` is
-    /// `true`); never on Microsoft Entra, whose `email` is unverified and
-    /// user-editable. An Entra provider uses `allowed_tenants` instead.
+    /// Restrict to these email domains. Empty = any domain accepted. Needs a
+    /// verified email (`email_verified` is `true`); on
+    /// `https://accounts.google.com` the `hd` claim must also equal the
+    /// matched domain. Refused at startup on a Microsoft Entra issuer, whose
+    /// `email` is unverified and user-editable: there the issuer's tenant is
+    /// the membership boundary.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
-    /// Microsoft Entra only: the tenant ids (`tid`) allowed to sign in. Empty
-    /// = any tenant the issuer accepts. On Entra this replaces
-    /// `allowed_domains`, which is never read there; an Entra provider that
-    /// sets `allowed_domains` without this list is refused at startup, as is
-    /// this list on a non-Entra provider.
-    #[serde(default)]
-    pub allowed_tenants: Vec<String>,
     /// Browser-login client for this provider. Its id may appear in no
     /// provider's `audiences` and must differ from every other login id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,13 +353,14 @@ pub struct KeyServerPolicyConfig {
 /// Match criteria for a policy rule. All non-`None` fields must match.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PolicyMatchConfig {
-    /// Email domain suffix (e.g., `"company.com"`).
+    /// Email domain suffix (e.g., `"company.com"`). Never matches a Microsoft
+    /// Entra identity, whose `email` is unverified and user-editable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
     /// Exact OIDC issuer URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
-    /// Exact email address.
+    /// Exact email address. Never matches a Microsoft Entra identity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     /// Required group membership.
@@ -411,7 +401,6 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
-            allowed_tenants: Vec::new(),
             login: None,
         }
     }

@@ -14,7 +14,6 @@ fn provider(issuer: &str, audiences: &[&str], login_id: Option<&str>) -> KeyServ
         auto_discover: true,
         audiences: audiences.iter().map(|a| (*a).to_string()).collect(),
         allowed_domains: Vec::new(),
-        allowed_tenants: Vec::new(),
         login: login_id.map(|id| KeyServerLoginConfig {
             client_id: id.to_string(),
             client_secret: "env:LOGIN_SECRET".to_string(),

@@ -67,7 +67,6 @@ impl LiveServer {
                 auto_discover: false,
                 audiences: Vec::new(),
                 allowed_domains: Vec::new(),
-                allowed_tenants: Vec::new(),
                 login: None,
             }],
             policies,

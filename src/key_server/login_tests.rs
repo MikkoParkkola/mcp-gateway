@@ -37,7 +37,6 @@ fn harness(domains: &[&str]) -> Harness {
             auto_discover: false,
             audiences: vec!["gw".to_string()],
             allowed_domains: domains.iter().map(|d| (*d).to_string()).collect(),
-            allowed_tenants: Vec::new(),
             login: Some(crate::config::KeyServerLoginConfig {
                 client_id: CLIENT.to_string(),
                 client_secret: "unused".to_string(),

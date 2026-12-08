@@ -127,7 +127,6 @@ fn provider(issuer: &str) -> KeyServerProviderConfig {
         auto_discover: true,
         audiences: vec!["gw".to_string()],
         allowed_domains: Vec::new(),
-        allowed_tenants: Vec::new(),
         login: None,
     }
 }

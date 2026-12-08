@@ -99,6 +99,12 @@ pub struct RequestedScopes {
 /// Evaluate whether an identity matches the rule's match criteria.
 fn matches_rule(criteria: &MatchCriteria, identity: &VerifiedIdentity) -> bool {
     // All non-None criteria must match.
+    // Entra's `email` is unverified and user-editable, so a rule keyed on it
+    // never selects an Entra identity: a user could pick their own scopes.
+    let on_email = criteria.domain.is_some() || criteria.email.is_some();
+    if on_email && crate::key_server::oidc::entra_tenant(&identity.issuer).is_some() {
+        return false;
+    }
     if let Some(ref domain) = criteria.domain {
         let email_domain = identity.email.split('@').next_back().unwrap_or("");
         if email_domain != domain {
