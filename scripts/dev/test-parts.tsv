@@ -106,7 +106,6 @@ src/security/ssrf	4
 src/semantic_search	1
 src/skills	5
 src/tool_profiles	3
-src/tracing_context	4
 src/transform/pipeline	4
 src/transport	5
 src/transport/http	2

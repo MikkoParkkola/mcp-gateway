@@ -248,8 +248,6 @@ pub mod tool_profiles;
 #[doc(hidden)]
 pub mod tool_registry;
 #[doc(hidden)]
-pub mod tracing_context;
-#[doc(hidden)]
 pub mod transform;
 #[doc(hidden)]
 pub mod transition;

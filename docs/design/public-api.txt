@@ -1840,15 +1840,6 @@ mcp_gateway::tool_registry::MetricsSnapshot struct
 mcp_gateway::tool_registry::RegistryEntry struct
 mcp_gateway::tool_registry::RegistryMetrics struct
 mcp_gateway::tool_registry::ToolRegistry struct
-mcp_gateway::tracing_context mod
-mcp_gateway::tracing_context::GatewayTrace struct
-mcp_gateway::tracing_context::Span struct
-mcp_gateway::tracing_context::SpanContext struct
-mcp_gateway::tracing_context::SpanId struct
-mcp_gateway::tracing_context::SpanKind enum
-mcp_gateway::tracing_context::SpanStatus enum
-mcp_gateway::tracing_context::TraceId struct
-mcp_gateway::tracing_context::TraceParent struct
 mcp_gateway::transform mod
 mcp_gateway::transform::FormatConfig struct
 mcp_gateway::transform::FormatType enum
