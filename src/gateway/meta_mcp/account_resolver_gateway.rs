@@ -277,7 +277,21 @@ pub(in super::super) async fn execute(
     server: &str,
     caller_identity: Option<&VerifiedIdentity>,
 ) -> crate::Result<Value> {
-    let context = caller(caller_identity);
+    execute_retrying(meta, server, caller_identity, &crate::protocol::mrtr::NO_RETRY).await
+}
+
+/// As [`execute`], carrying the client's retry fields, so an idempotency key
+/// reaches the gateway's replay cache.
+pub(in super::super) async fn execute_retrying(
+    meta: &MetaMcp,
+    server: &str,
+    caller_identity: Option<&VerifiedIdentity>,
+    retry: &crate::protocol::mrtr::RetryFields,
+) -> crate::Result<Value> {
+    let context = MetaMcpCallerContext {
+        retry,
+        ..caller(caller_identity)
+    };
     // ONE tool and ONE argument set for every principal: identical requests are
     // what make a crossed cache entry observable.
     let args = json!({ "tool": format!("{server}:read"), "arguments": { "folder": "inbox" } });

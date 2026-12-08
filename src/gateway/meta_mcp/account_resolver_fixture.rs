@@ -574,5 +574,5 @@ impl crate::transport::Transport for CapturingTransport {
 #[path = "account_resolver_gateway.rs"]
 mod gateway;
 pub(super) use gateway::{
-    Bind, Descriptors, execute, external_cfg, gateway, gateway_with_cache, slots,
+    Bind, Descriptors, execute, execute_retrying, external_cfg, gateway, gateway_with_cache, slots,
 };
