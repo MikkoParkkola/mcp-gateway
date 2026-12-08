@@ -54,7 +54,10 @@ fn capacity_holds_after_the_merge() {
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
     assert!(seen.first_sighting("r", "c", at(2)), "held in memory");
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("unlock");
-    assert!(seen.first_sighting("q", "x", at(3)), "merges the stored set");
+    assert!(
+        seen.first_sighting("q", "x", at(3)),
+        "merges the stored set"
+    );
     assert!(
         seen.first_sighting("r", "a", at(4)),
         "the oldest id fell out when the merged route was held to 2"

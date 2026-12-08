@@ -268,7 +268,8 @@ impl ScheduleSource {
         };
         for (_, fired) in stored {
             if state.stopped.contains(&fired.key) {
-                if let Err(error) = super::records::remove_record(&self.dir, &fired_file(&fired.key))
+                if let Err(error) =
+                    super::records::remove_record(&self.dir, &fired_file(&fired.key))
                 {
                     tracing::warn!(%error, "events: stopped timer's tick state not removed");
                 }

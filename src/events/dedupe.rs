@@ -83,11 +83,14 @@ impl Seen {
     pub(crate) fn first_sighting(&self, route: &str, key: &str, now: DateTime<Utc>) -> bool {
         let mut guard = self.state.lock();
         let persist = self.ready(&mut guard);
-        let file = guard.routes.entry(route.to_owned()).or_insert_with(|| SeenFile {
-            v: 1,
-            route: route.to_owned(),
-            seen: HashMap::new(),
-        });
+        let file = guard
+            .routes
+            .entry(route.to_owned())
+            .or_insert_with(|| SeenFile {
+                v: 1,
+                route: route.to_owned(),
+                seen: HashMap::new(),
+            });
         file.seen.retain(|_, at| now - *at < WINDOW);
         if file.seen.contains_key(key) {
             return false;
