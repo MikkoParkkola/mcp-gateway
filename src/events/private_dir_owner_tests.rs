@@ -70,6 +70,22 @@ fn this_accounts_directory_is_made_owner_only() {
     assert_eq!(mode(&fresh), 0o700);
 }
 
+/// A regular file at the path is refused as not a directory, and left as it
+/// was.
+#[test]
+fn a_regular_file_at_the_path_is_refused_as_not_a_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("events");
+    std::fs::write(&file, b"kept").unwrap();
+    let error = create_private_dir(&file).expect_err("a regular file is not a directory");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "refused as not a directory: {error}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+}
+
 #[test]
 fn a_trailing_slash_or_dot_does_not_follow_a_link() {
     let root = tempfile::tempdir().unwrap();

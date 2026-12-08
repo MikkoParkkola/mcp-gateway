@@ -621,3 +621,9 @@ impl EventsHub {
 #[cfg(test)]
 #[path = "schedule_source_tests.rs"]
 mod tests;
+
+/// Merge-before-write and the stopped-timer tombstone.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "schedule_merge_tests.rs"]
+mod merge_tests;

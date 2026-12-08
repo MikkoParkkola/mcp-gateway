@@ -121,6 +121,12 @@ fn file_name(route: &str) -> String {
     format!("{}.json", crate::hashing::sha256_hex(route.as_bytes()))
 }
 
+/// Merge-before-write and capacity after the merge.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "dedupe_merge_tests.rs"]
+mod merge_tests;
+
 #[cfg(tp5)]
 #[cfg(test)]
 mod tests {
