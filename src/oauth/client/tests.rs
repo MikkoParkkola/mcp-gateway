@@ -1087,17 +1087,17 @@ async fn resource_metadata_naming_no_authorization_server_falls_back_to_the_orig
 
 // =========================================================================
 // Refresh keeps the refresh token when the provider does not rotate it
-// (RFC 6749 §6: the server MAY issue a new one; Google never does)
+// (RFC 6749 §6: the server MAY issue a new one, and may omit it)
 // =========================================================================
 
 /// A token endpoint that answers every `refresh_token` grant with a fresh
-/// access token, expiring inside the 60 s buffer so each renewal attempt
-/// refreshes again. It returns `rotate_to` as a new refresh token when set and
-/// omits the field otherwise. Every other grant is refused, so a test cannot
+/// access token. Tests call the renewal path directly, so each call refreshes.
+/// It returns `rotate_once` as a new refresh token on the first refresh only
+/// and omits the field otherwise. Every other grant is refused, so a test cannot
 /// pass through the `client_credentials` fallback. Returns the issuer URL and
 /// the refresh tokens the endpoint received, in order.
 async fn serve_refresh_endpoint(
-    rotate_to: Option<&'static str>,
+    rotate_once: Option<&'static str>,
 ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     use axum::{Router, response::IntoResponse, routing::post};
     use std::collections::HashMap;
@@ -1112,15 +1112,17 @@ async fn serve_refresh_endpoint(
                 if form.get("grant_type").map(String::as_str) != Some("refresh_token") {
                     return axum::http::StatusCode::BAD_REQUEST.into_response();
                 }
-                log.lock()
-                    .unwrap()
-                    .push(form.get("refresh_token").cloned().unwrap_or_default());
+                let first = {
+                    let mut seen = log.lock().unwrap();
+                    seen.push(form.get("refresh_token").cloned().unwrap_or_default());
+                    seen.len() == 1
+                };
                 let mut body = serde_json::json!({
                     "access_token": "fresh-access",
                     "token_type": "Bearer",
                     "expires_in": 30,
                 });
-                if let Some(rt) = rotate_to {
+                if let (true, Some(rt)) = (first, rotate_once) {
                     body["refresh_token"] = serde_json::json!(rt);
                 }
                 axum::Json(body).into_response()
@@ -1184,14 +1186,17 @@ async fn a_refresh_without_a_new_refresh_token_keeps_the_old_one() {
 
 #[tokio::test]
 async fn a_rotated_refresh_token_replaces_the_old_one() {
+    // Rotates on the first refresh, omits on the second: the new token must
+    // replace the old one and then be the one kept.
     let (issuer, seen) = serve_refresh_endpoint(Some("rt-2")).await;
     let tmp = tempfile::tempdir().unwrap();
     let client = client_holding_refresh_token(tmp.path(), &issuer, "rt-1");
 
     assert!(client.attempt_background_renewal().await, "first refresh");
     assert!(client.attempt_background_renewal().await, "second refresh");
+    assert!(client.attempt_background_renewal().await, "third refresh");
 
-    assert_eq!(*seen.lock().unwrap(), vec!["rt-1", "rt-2"]);
+    assert_eq!(*seen.lock().unwrap(), vec!["rt-1", "rt-2", "rt-2"]);
     assert_eq!(
         client.current_token.read().clone().unwrap().refresh_token.as_deref(),
         Some("rt-2")

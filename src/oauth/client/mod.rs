@@ -984,9 +984,9 @@ impl OAuthClient {
             Error::OAuth(safe_reqwest_message("Failed to parse refresh response", &e))
         })?;
 
-        // RFC 6749 §6: the server MAY issue a new refresh token. When it does
-        // not (Google never does), the one just sent stays valid and must be
-        // kept, or the next expiry forces interactive authorization.
+        // RFC 6749 §6: the server MAY issue a new refresh token. When a
+        // successful response omits it, keep the one just sent; dropping it
+        // forces interactive authorization at the next expiry.
         let token = TokenInfo::from_response(
             token_response.access_token,
             token_response.token_type,
