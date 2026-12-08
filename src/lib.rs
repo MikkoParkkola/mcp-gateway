@@ -147,8 +147,7 @@ pub(crate) mod private_read;
 compile_error!(
     "the sandbox-fixtures feature is for tests only and cannot be built without debug_assertions"
 );
-#[doc(hidden)]
-pub mod projection;
+pub(crate) mod projection;
 #[doc(hidden)]
 pub mod protocol;
 pub(crate) mod protocol_imports;
