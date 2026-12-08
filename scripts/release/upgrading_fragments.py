@@ -229,7 +229,7 @@ def reference_errors(texts: dict[str, str], frozen_max: int) -> list[str]:
     `assemble` rewrites to the number."""
     return [
         f"{path}:{i}: `UPGRADING {m[1]}` is above {FRAGMENT_DIR}/{FROZEN_MAX} ({frozen_max}); "
-        f"name the entry by its title"
+        f"name the entry by its title, or cite its fragment as `{FRAGMENT_DIR}/<pr>.md`"
         for path, text in texts.items()
         for i, line in enumerate(text.splitlines(), 1)
         for m in CITE_ITEM.finditer(line)
@@ -413,8 +413,9 @@ def main(argv: list[str]) -> int:
         else:
             errors = check_doc(doc, ceiling, parsed) + errors
             cited = [*(ROOT / "docs").rglob("*.md"), ROOT / "README.md"]
-            texts = {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in cited if p.is_file()}
-            errors += reference_errors(texts, ceiling)
+            cited_texts = {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in cited if p.is_file()}
+            cited_texts |= {f"{FRAGMENT_DIR}/{n}": t for n, t in texts.items()}
+            errors += reference_errors(cited_texts, ceiling)
         for e in errors:
             print(f"error: {e}", file=sys.stderr)
         return 1 if errors else 0

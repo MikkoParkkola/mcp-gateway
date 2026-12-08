@@ -4757,10 +4757,17 @@ To go back, follow [Rolling back](#rolling-back): restore the config copy from s
 These need no action and have no startup notice.
 
 - **Cost budgets survive a restart.** Today's cost-governance spend is reloaded from
-  `costs.json` at startup, so a restart no longer resets the daily budgets. A budget that
-  has blocked stays blocked until the host's local midnight (daily budgets count local
-  days; see "Daily budgets count the host's local days"). Each process keeps its own `costs.json`.
-  Item 74 covers stdio.
+  `costs.json` at startup, so a restart no longer resets the daily budgets. Spend that was
+  saved still counts after the restart, so a budget it had exhausted stays exhausted; spend
+  recorded after the last save is lost if the gateway stops before saving again. A snapshot
+  saved by 4.0 resets at the host's local midnight (upgrading.d/8901.md, "Daily budgets
+  count the host's local days"); a `costs.json` from 3.x has no day basis and counts the
+  UTC day it was saved on. Processes that share one state directory share one
+  `costs.json`, and the last save wins. Item 74 covers stdio.
+- **Move the old `costs.json` aside before the first 4.0 start.** 3.x stored all-time
+  per-tool and per-key totals in it, with no day marker. 4.0 reads the same file as today's
+  spend, so a 3.x file saved on the same UTC day as the 4.0 start counts its all-time totals
+  against today's budgets and can block them at once. Move or delete it first.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
   add the directory to `capabilities.directories`.
