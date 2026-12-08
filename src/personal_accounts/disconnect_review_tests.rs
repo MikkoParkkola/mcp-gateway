@@ -60,14 +60,19 @@ fn forget_subject(store: &PersonalAccountStore, account: &AccountKey) {
     entry.provider_subject = None;
 }
 
-/// Record files on disk belonging to `account`.
-fn records_of(dir: &std::path::Path, account: &AccountKey) -> usize {
+/// Record files on disk belonging to `account`, by exact path.
+fn record_paths(dir: &std::path::Path, account: &AccountKey) -> Vec<std::path::PathBuf> {
     let prefix = format!("{}-", account.digest().expect("digest"));
     std::fs::read_dir(dir)
         .expect("store dir")
         .filter_map(Result::ok)
         .filter(|file| file.file_name().to_string_lossy().starts_with(&prefix))
-        .count()
+        .map(|file| file.path())
+        .collect()
+}
+
+fn records_of(dir: &std::path::Path, account: &AccountKey) -> usize {
+    record_paths(dir, account).len()
 }
 
 #[test]
@@ -152,4 +157,27 @@ fn offer_captured_while_pending_is_refused_after_settle() {
         store.settle_disconnect(&ticket).expect("settle again"),
         super::SettleOutcome::Settled
     );
+}
+
+#[test]
+fn reconsent_over_a_pending_revoke_keeps_its_record() {
+    use crate::personal_accounts::consent::GuardedCommit;
+    // GIVEN: alice's disconnect is pending, its revoke material on disk
+    let (_root, config, store) = initialized();
+    let google = key("alice", "https://accounts.google.com");
+    seed(&store, &google);
+    store
+        .begin_disconnect(&google)
+        .expect("begin")
+        .expect("ticket");
+    let retained = record_paths(&config.store_dir, &google);
+    assert_eq!(retained.len(), 1, "the revoke keeps one record");
+    // WHEN: she re-consents as another Google account, offered after begin
+    let offer = store.capture_consent(&google).expect("capture");
+    let outcome = store
+        .commit_grant_if_unchanged(&google, &offer, &record_for("sub-5678"))
+        .expect("answers");
+    // THEN: refused, and the exact record the pending revoke posts survives
+    assert_eq!(outcome, GuardedCommit::Fenced);
+    assert!(retained[0].exists(), "the pending revoke lost its record");
 }
