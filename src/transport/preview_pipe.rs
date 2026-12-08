@@ -118,7 +118,7 @@ impl PreviewPipe {
 
     /// How many of the server's own requests got the fixed refusal. Read
     /// only by the pipe's rows.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn client_requests_refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
     }

@@ -147,7 +147,7 @@ pub(super) async fn admit(target: &Target) -> Result<(), Refusal> {
 }
 
 async fn host() -> Result<(), Refusal> {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if let Some(answer) = seam::host() {
         return answer;
     }
@@ -344,7 +344,7 @@ async fn start(
     protected: &[PathBuf],
     deadline: tokio::time::Instant,
 ) -> Result<Started, Box<StartFailed>> {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if let Some(scripted) = seam::start(target, protected) {
         return scripted.await;
     }
@@ -354,9 +354,9 @@ async fn start(
 /// Waits for a killed child; the tokio `Child` holds its pid until then, so
 /// the kill cannot reach a reused pid. Whether the wait confirmed the reap.
 async fn reap(child: Child) -> bool {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     return seam::reap(child).await;
-    #[cfg(not(test))]
+    #[cfg(not(all(test, unix)))]
     {
         let mut child = child;
         child.wait().await.is_ok()
@@ -412,7 +412,8 @@ fn spawn_drain(mut stderr: tokio::process::ChildStderr) {
     });
 }
 
-#[cfg(test)]
+// The seam serves the rows, which run on Unix only (their fixture is `sh`).
+#[cfg(all(test, unix))]
 #[path = "preview_command_seam.rs"]
 pub(super) mod seam;
 

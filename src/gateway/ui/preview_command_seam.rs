@@ -17,7 +17,7 @@ use crate::preview_sandbox::{Refusal, StartFailed, Started, Target};
 enum Start {
     Started(Duration, Box<Started>),
     Refused(Duration, Refusal),
-    Unreaped(tokio::process::Child, Refusal),
+    Unreaped(Box<tokio::process::Child>, Refusal),
 }
 
 /// One thing a row scripts.
@@ -48,7 +48,7 @@ impl Scripted {
 
     /// A start refused after `unshare` existed, its process not reaped.
     pub(crate) fn unreaped(child: tokio::process::Child, refusal: Refusal) -> Self {
-        Self(Script::Start(Start::Unreaped(child, refusal)))
+        Self(Script::Start(Start::Unreaped(Box::new(child), refusal)))
     }
 }
 
@@ -187,7 +187,7 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
                 let _ = child.start_kill();
                 Err(Box::new(StartFailed {
                     refusal,
-                    unreaped: Some(child),
+                    unreaped: Some(*child),
                 }))
             }
         };

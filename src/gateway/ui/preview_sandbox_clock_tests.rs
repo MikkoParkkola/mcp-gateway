@@ -1,0 +1,182 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The command preview route's clock and teardown rows: one 30 s deadline,
+//! teardown before the answer, and Busy kept until a confirmed reap. Moved
+//! out of `preview_sandbox_tests.rs` unchanged, to keep each file under the
+//! line ceiling; the fixtures (F1, the seam helpers) are the parent's.
+
+use super::*;
+use crate::gateway::ui::preview::command::spawn_reaper;
+
+// ── One clock, teardown before the answer, Busy until the reap (D1, D4) ─────
+
+/// A start refused before the deadline answers 422 with that refusal.
+#[tokio::test(flavor = "current_thread")]
+async fn a_start_refusal_answers_422_with_its_text() {
+    let refusal = Refusal::Step("binding".to_owned());
+    seam::script(Scripted::refused_after(Duration::ZERO, refusal.clone()));
+    let response = confirmed(fresh_key(), None).await;
+    answered(response, 422, &refusal.to_string()).await;
+}
+
+/// R8a: a refusal 1 ms before the deadline is that refusal; one at the
+/// deadline is the deadline's answer.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn r8a_a_refusal_at_the_deadline_is_the_deadlines() {
+    let early = Refusal::Step("z".to_owned());
+    seam::script(Scripted::refused_after(
+        Duration::from_millis(29_999),
+        early.clone(),
+    ));
+    answered(confirmed(fresh_key(), None).await, 422, &early.to_string()).await;
+    seam::script(Scripted::refused_after(
+        Duration::from_secs(30),
+        Refusal::Step("w".to_owned()),
+    ));
+    failed_with(confirmed(fresh_key(), None).await, PreviewFailure::Deadline).await;
+}
+
+/// R8b, R30: a start that overruns is answered at 30 s while it still runs,
+/// and Busy stays taken until it returns and its process is reaped.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn r8b_an_overrunning_start_is_answered_at_the_deadline() {
+    let (_server, started) = f1(&[]);
+    seam::script(Scripted::started_after(Duration::from_secs(40), started));
+    let key = fresh_key();
+    let began = tokio::time::Instant::now();
+    let response = confirmed(key, None).await;
+    assert_eq!(
+        began.elapsed(),
+        Duration::from_secs(30),
+        "answered at the deadline"
+    );
+    assert_eq!(seam::starts_finished(), 0, "the start still runs");
+    failed_with(response, PreviewFailure::Deadline).await;
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy kept while the start runs"
+    );
+    assert!(
+        freed_within(key, Duration::from_secs(20)).await,
+        "freed after the reap"
+    );
+    assert_eq!(seam::starts_finished(), 1);
+}
+
+/// R9: while the first run reaps, a second finds Busy taken; the first
+/// answers only once reaped.
+#[tokio::test(flavor = "current_thread")]
+async fn r9_busy_until_the_reap_then_the_answer() {
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    seam::gate_reap();
+    let key = fresh_key();
+    let first = tokio::spawn(confirmed(key, None));
+    // Synchronised on the seam, not on a clock: the first run is now inside
+    // its reap, held at the gate.
+    while !seam::reap_waiting() {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        Busy::for_key(key).is_none(),
+        "a second run finds Busy taken"
+    );
+    seam::open_gate();
+    let (status, _) = opened(first.await.expect("run task")).await;
+    assert_eq!(status, 200);
+    assert_eq!(seam::reaps(), 1, "reaped before the answer");
+    assert!(Busy::for_key(key).is_some(), "free once answered");
+}
+
+/// R9b: a reap past 5 s answers 500 at the cap and keeps Busy until the
+/// wait returns; a 4.9 s reap answers the usual 200. The listing runs on
+/// the wall clock; the reap seam pauses tokio's clock once the real wait
+/// returned, so the cap and the delay are exact.
+#[tokio::test(flavor = "current_thread")]
+async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
+    let (_server, started) = f1(&[]);
+    seam::script(Scripted::started(started));
+    seam::delay_reap_paused(Duration::from_secs(6));
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    assert_eq!(seam::reaps(), 0, "the wait is still held");
+    assert!(Busy::for_key(key).is_none(), "Busy kept until the reap");
+    assert!(freed_within(key, Duration::from_secs(20)).await);
+    assert_eq!(seam::reaps(), 1);
+
+    tokio::time::resume();
+    let (_server, started) = f1(&[]);
+    seam::script(Scripted::started(started));
+    seam::delay_reap_paused(Duration::from_millis(4_900));
+    let (status, body) = opened(confirmed(fresh_key(), None).await).await;
+    assert_eq!(status, 200, "body {body}");
+}
+
+/// R34: a start that hands back its unreaped process answers 500, and Busy
+/// is kept until that process is reaped.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn r34_an_unreaped_start_answers_500_and_keeps_busy() {
+    let (_server, started) = f1(&[]);
+    seam::script(Scripted::unreaped(
+        started.child,
+        Refusal::Step("binding".to_owned()),
+    ));
+    seam::delay_reap(Duration::from_secs(6));
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    assert!(Busy::for_key(key).is_none(), "Busy kept until the reap");
+    assert!(freed_within(key, Duration::from_secs(20)).await);
+    assert_eq!(seam::reaps(), 1);
+}
+
+/// D4: a wait that fails confirms no reap, so the preview answers that its
+/// teardown did not finish and Busy stays taken: the next preview is refused
+/// as busy rather than started beside a process that may still exist.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_reap_keeps_busy_taken() {
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    seam::fail_reap();
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    // The answer came after the reaper ended, so its guard has already kept
+    // or let go of Busy: no window to wait out.
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy stays taken after a failed reap"
+    );
+}
+
+/// D4: a reaper that panics before the reap is confirmed must not release
+/// Busy as it unwinds: the next preview is refused as busy.
+#[tokio::test(flavor = "current_thread")]
+async fn a_panicking_reaper_keeps_busy_taken() {
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    seam::panic_reap();
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    // The handler saw the reaper's panic at its join, after the unwind.
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy stays taken after a reaper panic"
+    );
+}
+
+/// D4: a reaper cancelled before its first poll has not confirmed a reap,
+/// so Busy stays taken. On a current-thread runtime the spawned task cannot
+/// run before this row yields, so the abort lands before it starts.
+#[tokio::test(flavor = "current_thread")]
+async fn a_reaper_aborted_before_it_runs_keeps_busy_taken() {
+    let (_server, started) = f1(&[]);
+    let key = fresh_key();
+    let busy = Busy::for_key(key).expect("the row's key is free");
+    let reaper = spawn_reaper(started.child, busy);
+    reaper.abort();
+    let ended = reaper.await.expect_err("the reaper was aborted");
+    assert!(ended.is_cancelled(), "cancelled, not panicked: {ended}");
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy stays taken after a reaper aborted before it ran"
+    );
+}
