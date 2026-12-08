@@ -226,7 +226,7 @@ mod tests {
         // give the settings a non-object value and the parser drops the key;
         // tighten the parser past an empty object and the gateway stops being
         // able to read its own advertisement.
-        let declared = ExtensionSet::gateway_declares();
+        let declared = ExtensionSet::gateway_declares(EventsOffer::Offered);
         let map = declared.to_extensions();
         assert!(
             !map.is_empty(),
@@ -240,5 +240,44 @@ mod tests {
             "a peer that echoes this gateway's own advertisement back at it \
              must negotiate the set the gateway declared: {advertised}"
         );
+    }
+
+    #[test]
+    fn events_is_known_by_its_identifier() {
+        assert_eq!(Extension::Events.id(), "io.modelcontextprotocol/events");
+        assert_eq!(
+            Extension::from_id("io.modelcontextprotocol/events"),
+            Some(Extension::Events)
+        );
+    }
+
+    #[test]
+    fn an_events_declaration_needs_a_settings_object() {
+        let declared = ExtensionSet::from_capabilities(&json!({
+            "extensions": { "io.modelcontextprotocol/events": {} }
+        }));
+        assert!(declared.contains(Extension::Events));
+        for malformed in [json!(true), json!(null), json!("yes"), json!([]), json!(1)] {
+            let declared = ExtensionSet::from_capabilities(&json!({
+                "extensions": { "io.modelcontextprotocol/events": malformed }
+            }));
+            assert!(
+                !declared.contains(Extension::Events),
+                "a non-object settings value declared Events: {malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_events_offer_decides_whether_events_is_declared() {
+        // The settings value is `{}`: the specification reads an empty object
+        // as support with `listChanged` false, which is what this gateway does.
+        let offered = ExtensionSet::gateway_declares(EventsOffer::Offered).to_extensions();
+        assert_eq!(offered.get(Extension::Events.id()), Some(&json!({})));
+        assert_eq!(offered.get(Extension::Tasks.id()), Some(&json!({})));
+
+        let not_offered = ExtensionSet::gateway_declares(EventsOffer::NotOffered).to_extensions();
+        assert!(!not_offered.contains_key(Extension::Events.id()));
+        assert_eq!(not_offered.get(Extension::Tasks.id()), Some(&json!({})));
     }
 }

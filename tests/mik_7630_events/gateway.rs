@@ -327,13 +327,25 @@ impl Gateway {
 
     /// A modern `/mcp` request as `api_key` (none = no credential).
     pub async fn rpc(&self, api_key: Option<&str>, method: &str, params: Value) -> Value {
+        self.rpc_declaring(api_key, method, params, json!({})).await
+    }
+
+    /// [`Self::rpc`] with `capabilities` as the request's per-request client
+    /// capabilities.
+    pub async fn rpc_declaring(
+        &self,
+        api_key: Option<&str>,
+        method: &str,
+        params: Value,
+        capabilities: Value,
+    ) -> Value {
         let mut params = params;
         let name = (method == "tools/call")
             .then(|| params["name"].as_str().map(str::to_owned))
             .flatten();
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
             "io.modelcontextprotocol/clientInfo": {"name": "events-test", "version": "1"}
         });
         let body = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params});
@@ -375,6 +387,55 @@ impl Gateway {
             status,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+
+    /// A 2025-revision `initialize` as `api_key`: its result and the session
+    /// id later legacy requests carry.
+    pub async fn legacy_initialize(&self, api_key: &str) -> (Value, String) {
+        let response = self
+            .client
+            .post(format!("{}/mcp", self.url))
+            .bearer_auth(api_key)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "events-test", "version": "1"}}}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("initialize: {e}; logs={}", self.logs()));
+        let session = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_else(|| panic!("legacy session header; logs={}", self.logs()))
+            .to_owned();
+        let text = response.text().await.expect("body");
+        let body: Value =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("non-JSON answer {e}: {text}"));
+        (body["result"].clone(), session)
+    }
+
+    /// A 2025-revision `/mcp` request as `api_key` on `session`.
+    pub async fn legacy_rpc(
+        &self,
+        api_key: &str,
+        session: &str,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let body = json!({"jsonrpc": "2.0", "id": 8, "method": method, "params": params});
+        let text = self
+            .client
+            .post(format!("{}/mcp", self.url))
+            .bearer_auth(api_key)
+            .header("mcp-session-id", session)
+            .json(&body)
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("POST /mcp: {e}; logs={}", self.logs()))
+            .text()
+            .await
+            .expect("body");
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("non-JSON answer {e}: {text}"))
     }
 
     /// `tools/call` of meta-tool `tool` as `api_key`: the document the tool

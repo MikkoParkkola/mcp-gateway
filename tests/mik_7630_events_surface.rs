@@ -28,10 +28,15 @@ fn subscribe_params(url: &str, secret: &str) -> Value {
     })
 }
 
-/// T1 (EVENTS.1): the capability appears only with events on and a source.
+const EVENTS_EXT: &str = "io.modelcontextprotocol/events";
+const TASKS_EXT: &str = "io.modelcontextprotocol/tasks";
+
+/// T1 (EVENTS.1, SEP-3415): Events is advertised as an extension entry, only
+/// with events on, a source, and the 2026 revision enabled; never as the
+/// top-level `events` key the pre-SEP sketch used.
 #[tokio::test]
 async fn discover_advertises_events_only_when_enabled() {
-    let advertised = |enabled: bool, with_route: bool| async move {
+    let advertised = |enabled: bool, with_route: bool, modern: bool| async move {
         let root = tempfile::tempdir().expect("root");
         let mut cfg = config(
             root.path(),
@@ -41,24 +46,156 @@ async fn discover_advertises_events_only_when_enabled() {
         if !with_route {
             cfg["capabilities"]["directories"] = json!([]);
         }
+        cfg["server"]["modern_protocol"] = json!(modern);
         let gw = Gateway::start(root.path(), cfg).await;
-        if with_route {
+        if with_route && modern {
             gw.event_names(Some(ALICE), Some(EVENT)).await;
+        } else if with_route {
+            // Nothing can list events with the 2026 revision off; give the
+            // capability scan the time `event_names` would have waited.
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
-        let answer = gw.rpc(Some(ALICE), "server/discover", json!({})).await;
-        answer["result"]["capabilities"].get("events").cloned()
+        let answer = if modern {
+            gw.rpc(Some(ALICE), "server/discover", json!({})).await
+        } else {
+            // The 2026 envelope is refused with the revision off; ask over a
+            // 2025 session, which discovery also answers.
+            let (_, session) = gw.legacy_initialize(ALICE).await;
+            gw.legacy_rpc(ALICE, &session, "server/discover", json!({}))
+                .await
+        };
+        answer["result"]["capabilities"].clone()
     };
-    assert_eq!(
-        advertised(true, true).await,
-        Some(json!({"listChanged": false})),
-        "events on with a webhook event route advertise events; nothing pushes \
-         catalogue changes, so listChanged is false"
+    for (enabled, with_route, modern, offered, case) in [
+        (true, true, true, true, "events on with a webhook event route"),
+        (false, true, true, false, "events off"),
+        (true, false, true, false, "events on but no source configured"),
+        (true, true, false, false, "a populated catalogue with the 2026 revision off"),
+    ] {
+        let caps = advertised(enabled, with_route, modern).await;
+        assert_eq!(
+            caps["extensions"].get(EVENTS_EXT).cloned(),
+            offered.then(|| json!({})),
+            "{case}: the Events entry is `{{}}` exactly when offered: {caps}"
+        );
+        assert!(
+            caps.get("events").is_none(),
+            "{case}: the top-level `events` key is not part of SEP-3415: {caps}"
+        );
+        assert_eq!(
+            caps["extensions"].get(TASKS_EXT),
+            Some(&json!({})),
+            "{case}: Tasks stays advertised: {caps}"
+        );
+    }
+}
+
+/// WIRE.1: the SEP-3415 conformance discovery checks (conformance PR 521)
+/// against this gateway's discover document, and `events/list` answers a 2026
+/// request with `resultType` "complete". Subscribe and unsubscribe pin the
+/// same in the shared delivery helpers, on every successful answer.
+#[tokio::test]
+async fn discover_and_events_methods_pass_the_conformance_discovery_checks() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+
+    let discover = gw.rpc(Some(ALICE), "server/discover", json!({})).await;
+    let settings = &discover["result"]["capabilities"]["extensions"][EVENTS_EXT];
+    assert!(settings.is_object(), "the entry is an object: {discover}");
+    assert!(
+        settings.get("listChanged").is_none_or(Value::is_boolean),
+        "listChanged, when present, is a boolean: {discover}"
     );
-    assert_eq!(advertised(false, true).await, None, "events off: no key");
-    assert_eq!(
-        advertised(true, false).await,
-        None,
-        "events on but no source configured: no key"
+
+    let listed = gw.rpc(Some(ALICE), "events/list", json!({})).await;
+    assert_eq!(listed["result"]["resultType"], "complete", "{listed}");
+}
+
+/// WIRE.2: declaring the identifier negotiates Events and not declaring it
+/// does not, but `events/*` is served either way (SEP-3415: the client MAY
+/// declare; gateway policy).
+#[tokio::test]
+async fn events_is_served_whether_or_not_the_client_declares_it() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+    for capabilities in [json!({"extensions": {EVENTS_EXT: {}}}), json!({})] {
+        let answer = gw
+            .rpc_declaring(Some(ALICE), "events/list", json!({}), capabilities.clone())
+            .await;
+        assert!(
+            answer["result"]["events"].is_array(),
+            "events/list with client capabilities {capabilities}: {answer}"
+        );
+    }
+}
+
+/// WIRE.4 (operator decision 12-08): a 2025-revision peer is offered no
+/// Events at all. `initialize` selects a 2025 revision and lists neither the
+/// top-level key nor the extension entry, and `events/*` answers -32601.
+#[tokio::test]
+async fn a_2025_revision_peer_gets_no_events() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+    let (result, session) = gw.legacy_initialize(ALICE).await;
+    assert_eq!(result["protocolVersion"], "2025-11-25", "{result}");
+    let caps = &result["capabilities"];
+    assert!(caps.get("events").is_none(), "{result}");
+    assert!(caps["extensions"].get(EVENTS_EXT).is_none(), "{result}");
+    for (method, params) in [
+        ("events/list", json!({})),
+        ("events/subscribe", subscribe_params(NOWHERE, &whsec(32))),
+        ("events/unsubscribe", json!({"id": "sub-none"})),
+    ] {
+        let answer = gw.legacy_rpc(ALICE, &session, method, params).await;
+        assert_eq!(error(&answer)["code"], -32601, "{method}: {answer}");
+    }
+}
+
+/// S4: a 2025-revision search returns its tool rows unchanged: no event row
+/// and no event counted, since that peer cannot reach `events/*`. A 2026
+/// search on the same gateway still finds the event.
+#[tokio::test]
+async fn a_2025_revision_search_returns_no_event_rows() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    gw.event_names(Some(ALICE), Some(EVENT)).await;
+    let modern = gw
+        .tool_call(ALICE, "gateway_search_tools", json!({"query": "push"}))
+        .await;
+    assert!(
+        modern["matches"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|e| e["kind"] == "event")),
+        "premise: a 2026 search finds the event: {modern}"
+    );
+
+    let (_, session) = gw.legacy_initialize(ALICE).await;
+    let answer = gw
+        .legacy_rpc(
+            ALICE,
+            &session,
+            "tools/call",
+            json!({"name": "gateway_search_tools", "arguments": {"query": "push"}}),
+        )
+        .await;
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("search answers content text: {answer}"));
+    let found: Value = serde_json::from_str(text).expect("search document");
+    let rows = found["matches"].as_array().expect("matches");
+    assert!(
+        rows.iter().all(|e| e["kind"] != "event"),
+        "a 2025 search returned an event row: {found}"
+    );
+    let tool_rows = rows.len() as u64;
+    assert_eq!(found["total"].as_u64(), Some(tool_rows), "{found}");
+    assert!(
+        found["total_available"].as_u64().unwrap_or(0)
+            < modern["total_available"].as_u64().unwrap_or(0),
+        "a 2025 search counted the event in total_available: {found} vs {modern}"
     );
 }
 
