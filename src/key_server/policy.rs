@@ -401,6 +401,27 @@ mod tests {
     }
 
     #[test]
+    fn resolve_scopes_allow_all_policy_still_issues_a_concrete_request() {
+        // A "*" policy and an empty policy both mean "all": a specific request
+        // under either must be issued as asked, not refused as disjoint.
+        let mut open = company_rule();
+        open.scopes.backends = vec![];
+        for rule in [company_rule(), open] {
+            let engine = make_engine(vec![rule]);
+            let identity = make_identity("alice@company.com", "https://accounts.google.com", &[]);
+            let requested = RequestedScopes {
+                backends: vec!["tavily".to_string()],
+                tools: vec!["brave_web".to_string()],
+            };
+            let scopes = engine
+                .resolve_scopes(&identity, &requested)
+                .expect("allow-all policy issues the request");
+            assert_eq!(scopes.backends, vec!["tavily"]);
+            assert_eq!(scopes.tools, vec!["brave_web"]);
+        }
+    }
+
+    #[test]
     fn resolve_scopes_matches_exact_email() {
         // GIVEN: a rule that matches a specific email
         let rule = KeyServerPolicyConfig {
