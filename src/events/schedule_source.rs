@@ -273,7 +273,9 @@ impl ScheduleSource {
                 if let Err(error) =
                     super::records::remove_record(&self.dir, &fired_file(&fired.key))
                 {
-                    later.push(self.deferred("events: stopped timer's tick state not removed", error));
+                    later.push(
+                        self.deferred("events: stopped timer's tick state not removed", error),
+                    );
                 }
                 continue;
             }

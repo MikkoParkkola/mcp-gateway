@@ -680,7 +680,9 @@ pub(crate) fn load_records_strict<T: for<'de> Deserialize<'de>>(
             crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord);
         let record = match read {
             Ok(bytes) => parse_record::<T>(&bytes),
-            Err(e) if e.kind() == ErrorKind::NotFound || e.kind() == ErrorKind::PermissionDenied => {
+            Err(e)
+                if e.kind() == ErrorKind::NotFound || e.kind() == ErrorKind::PermissionDenied =>
+            {
                 None
             }
             Err(e) => return Err(e),
