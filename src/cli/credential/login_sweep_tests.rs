@@ -35,8 +35,12 @@ fn timed_out(root: &Path, vault: &TestVault) -> String {
     records[0].strip_suffix(".json").unwrap().to_owned()
 }
 
+fn now() -> SystemTime {
+    crate::clock::system_time_or_before_epoch()
+}
+
 fn sweep_at(root: &Path, vault: &TestVault, after: Duration) -> Vec<(String, Swept)> {
-    sweep(root, chain(vault), NAME, SystemTime::now() + after, soon()).unwrap()
+    sweep(root, chain(vault), NAME, now() + after, soon()).unwrap()
 }
 
 fn probed(vault: &TestVault, entry: &str) -> bool {
@@ -149,7 +153,7 @@ fn t5_t9_an_absent_item_is_probed_and_kept_by_age() {
     let vault = TestVault::working();
     let entry = timed_out(root.path(), &vault);
     assert_eq!(vault.delete(&entry), Ok(()));
-    let past = SystemTime::now() - HOUR;
+    let past = now() - HOUR;
     let got = sweep(root.path(), chain(&vault), NAME, past, soon()).unwrap();
     assert_eq!(
         got,
@@ -289,7 +293,7 @@ fn t14_a_failed_delete_or_a_crash_after_it_keeps_the_record() {
     vault.allow_deletes();
     {
         let _kill = kill_at(Step::SweepDeleted);
-        let got = sweep(root.path(), chain(&vault), NAME, SystemTime::now(), soon());
+        let got = sweep(root.path(), chain(&vault), NAME, now(), soon());
         assert_eq!(got, stopped(Step::SweepDeleted));
     }
     assert!(vault.names().is_empty(), "deleted");

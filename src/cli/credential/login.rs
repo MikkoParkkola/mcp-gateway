@@ -336,9 +336,10 @@ fn finish(
 }
 
 fn write_sweep_record(root: &Path, entry: &str) -> Result<(), CredentialError> {
-    let started_at = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
+    // A clock before 1970 fails the write, which keeps the intent: a record
+    // must never look older than it is.
+    let started_at = crate::clock::unix_secs()
+        .map_err(|_| CredentialError::Failed("the wall clock reads before 1970".to_owned()))?;
     let record = SweepRecord {
         entry: entry.to_owned(),
         started_at,
