@@ -753,8 +753,6 @@ def test_public_api_mismatch_names_the_full_regeneration_command() -> None:
 
 
 def test_public_api_walks_converging_globs_once() -> None:
-    import time
-
     levels = 17
     files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
     for i in range(levels):
@@ -762,11 +760,19 @@ def test_public_api_walks_converging_globs_once() -> None:
         for side in ("p", "q"):
             files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
     files[f"l{levels}.rs"] = "pub fn leaf() {}\n"
-    started = time.perf_counter()
     found = _api_of(files)
-    took = time.perf_counter() - started
     assert "mcp_gateway::leaf fn" in found, found
-    assert took < 2, f"converging globs took {took:.1f}s"
+    leaf_walks = [w for w in inv.walk_log if w[0] == f"l{levels}.rs"]
+    assert leaf_walks == [(f"l{levels}.rs", "mcp_gateway")], leaf_walks
+
+
+def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
+    # `s` globs `a`, and `a` aliases `s`: reached through `a`, the walk of `s` under `alias` is cut by the
+    # ancestor `a`, so it must not hide `alias::a_own` from the direct `pub use s as alias` route.
+    files = {"a.rs": "pub fn a_own() {}\npub use crate::s as alias;\n", "s.rs": "pub use crate::a::*;\n"}
+    for order in ("pub use a::*;\npub use s as alias;\n", "pub use s as alias;\npub use a::*;\n"):
+        found = _api_of({"lib.rs": "mod a;\nmod s;\n" + order, **files})
+        assert "mcp_gateway::alias::a_own fn" in found, (order, found)
 
 
 def test_public_api_leading_colons_name_an_external_path() -> None:
