@@ -19,7 +19,7 @@ capability registry/engine, identity, security, governance, cost, deployment,
 and the generic building blocks that were MIT in the 3.x line — is
 Noncommercial.
 
-Examples that require a commercial license unless the use is permitted under the free permissions below or `LICENSE-NONCOMMERCIAL`:
+Examples that require a commercial license unless the use is permitted under the [free permissions below](#free-use-and-optional-support) or [`LICENSE-NONCOMMERCIAL`](LICENSE-NONCOMMERCIAL):
 
 - A company runs the gateway (in any configuration) internally or in a product.
 - A company uses the ranking, capability, identity, security, cost, governance,
