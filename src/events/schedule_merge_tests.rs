@@ -28,6 +28,57 @@ async fn start(source: &ScheduleSource, arguments: &serde_json::Value) -> String
     key
 }
 
+/// Notes, at every log event, whether `locked` says a lock is held.
+struct LockProbe<F> {
+    locked: F,
+    notes: Arc<parking_lot::Mutex<Vec<bool>>>,
+}
+
+impl<S, F> tracing_subscriber::Layer<S> for LockProbe<F>
+where
+    S: tracing::Subscriber,
+    F: Fn() -> bool + Send + Sync + 'static,
+{
+    fn on_event(&self, _: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        self.notes.lock().push((self.locked)());
+    }
+}
+
+/// A warning about the state directory is written after the tick-state
+/// lock is released, never while it is held.
+#[tokio::test]
+async fn a_warning_is_written_with_the_lock_released() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    // Root searches a 0000 directory anyway, so the outage cannot be staged.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let hub: Arc<EventsHub> =
+        EventsHub::open(&crate::config::EventsConfig::default(), root.path()).expect("hub");
+    let parent = root.path().join("p");
+    std::fs::create_dir(&parent).expect("parent");
+    let source = Arc::new(ScheduleSource::new(&hub, parent.join("schedule")));
+    start(&source, &json!({"cron": "*/5 * * * *", "label": "standup"})).await;
+    let watched = Arc::clone(&source);
+    let notes = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let probe = LockProbe {
+        locked: move || watched.state.is_locked(),
+        notes: Arc::clone(&notes),
+    };
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(probe), || {
+        source.tick_at(at(10, 0));
+    });
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("unlock");
+    let notes = notes.lock();
+    assert!(!notes.is_empty(), "the unusable directory was warned about");
+    assert!(
+        notes.iter().all(|held| !held),
+        "no warning was written under the lock"
+    );
+}
+
 /// The stored floor of a timer stopped while the directory was unavailable
 /// is not merged back: restarted, it ticks as a fresh timer does.
 #[tokio::test]

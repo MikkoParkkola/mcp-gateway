@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::records::{load_records_strict, write_record};
+use super::records::{Deferred, load_records_strict, write_record};
 
 /// How long an id is remembered.
 const WINDOW: chrono::Duration = crate::duration_bound::delta!(hours, 24);
@@ -52,10 +52,11 @@ impl Seen {
     }
 
     /// Whether this call may write `dir`: checked anew, and with `dir`'s
-    /// records merged into memory first if they are not yet.
-    fn ready(&self, state: &mut SeenState) -> bool {
+    /// records merged into memory first if they are not yet. Warnings go
+    /// into `later`, logged once the caller has released the lock.
+    fn ready(&self, state: &mut SeenState, later: &mut Vec<Deferred>) -> bool {
         let lost = "inbound ids are kept in memory only";
-        if !super::records::usable_dir(&self.dir, &mut state.failing, "seen", lost) {
+        if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
             return false;
         }
         if state.loaded {
@@ -68,7 +69,12 @@ impl Seen {
                 true
             }
             Err(error) => {
-                tracing::warn!(%error, "events: seen records not loaded; tried again on the next id");
+                later.push(Deferred {
+                    what: "events: seen records not loaded; tried again on the next id",
+                    lost,
+                    error,
+                    path: self.dir.clone(),
+                });
                 false
             }
         }
@@ -81,8 +87,18 @@ impl Seen {
     /// `seen_max_per_route` ids); an append log with periodic compaction is
     /// the upgrade if a busy route makes this measurable.
     pub(crate) fn first_sighting(&self, route: &str, key: &str, now: DateTime<Utc>) -> bool {
+        let mut later = Vec::new();
+        let first = self.sight(route, key, now, &mut later);
+        for warning in later {
+            warning.log("seen");
+        }
+        first
+    }
+
+    /// [`Self::first_sighting`] under the lock, its warnings left in `later`.
+    fn sight(&self, route: &str, key: &str, now: DateTime<Utc>, later: &mut Vec<Deferred>) -> bool {
         let mut guard = self.state.lock();
-        let persist = self.ready(&mut guard);
+        let persist = self.ready(&mut guard, later);
         let file = guard
             .routes
             .entry(route.to_owned())

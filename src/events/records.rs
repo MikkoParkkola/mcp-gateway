@@ -490,13 +490,14 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Whether a store may read and write `dir` for this one call, asked anew
 /// every time: any refusal or failure means memory only for the call.
-/// `failing` (kept under the store's own lock) limits the warn to the first
-/// of a run of them; `store` names the store, `lost` what memory-only costs.
+/// `failing` (kept under the store's own lock) limits the warning to the
+/// first of a run of them; it goes into `later`, for the store to log once
+/// its lock is released. `lost` says what memory-only costs.
 pub(crate) fn usable_dir(
     dir: &Path,
     failing: &mut bool,
-    store: &'static str,
     lost: &'static str,
+    later: &mut Vec<Deferred>,
 ) -> bool {
     match create_private_dir(dir) {
         Ok(()) => {
@@ -505,13 +506,19 @@ pub(crate) fn usable_dir(
         }
         Err(error) => {
             if !std::mem::replace(failing, true) {
-                let path = dir.display();
-                tracing::warn!(%error, %path, store, lost, "events: private directory not usable");
+                later.push(Deferred {
+                    what: "events: private directory not usable",
+                    lost,
+                    error,
+                    path: dir.to_path_buf(),
+                });
             }
             false
         }
     }
 }
+
+pub(crate) use super::deferred_warn::Deferred;
 
 /// Where a write left its record.
 #[derive(Debug)]

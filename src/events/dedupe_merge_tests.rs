@@ -4,10 +4,59 @@
 //! from a load that fully succeeded; capacity holds after the merge.
 
 use std::os::unix::fs::PermissionsExt as _;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use tracing_subscriber::layer::SubscriberExt as _;
 
 use super::Seen;
+
+/// Notes, at every log event, whether `locked` says a lock is held.
+struct LockProbe<F> {
+    locked: F,
+    notes: Arc<parking_lot::Mutex<Vec<bool>>>,
+}
+
+impl<S, F> tracing_subscriber::Layer<S> for LockProbe<F>
+where
+    S: tracing::Subscriber,
+    F: Fn() -> bool + Send + Sync + 'static,
+{
+    fn on_event(&self, _: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        self.notes.lock().push((self.locked)());
+    }
+}
+
+/// A warning about the directory is written after the seen-set lock is
+/// released, never while it is held.
+#[test]
+fn a_warning_is_written_with_the_lock_released() {
+    // Root searches a 0000 directory anyway, so the outage cannot be staged.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let parent = root.path().join("p");
+    std::fs::create_dir(&parent).expect("parent");
+    let seen = Arc::new(Seen::new(parent.join("seen"), 2));
+    let watched = Arc::clone(&seen);
+    let notes = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let probe = LockProbe {
+        locked: move || watched.state.is_locked(),
+        notes: Arc::clone(&notes),
+    };
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(probe), || {
+        assert!(seen.first_sighting("r", "a", at(0)));
+    });
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("unlock");
+    let notes = notes.lock();
+    assert!(!notes.is_empty(), "the unusable directory was warned about");
+    assert!(
+        notes.iter().all(|held| !held),
+        "no warning was written under the lock"
+    );
+}
 
 fn at(minute: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(1_800_000_000 + minute * 60, 0).expect("time")
