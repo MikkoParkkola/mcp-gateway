@@ -398,6 +398,22 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("upgrading.d/3700.md", err)
 
+    def test_check_refuses_a_reference_above_the_frozen_max(self):
+        """A pending entry has no number yet, so `UPGRADING 4` (ceiling 3) names nothing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, {})
+            (root / "docs/design").mkdir()
+            (root / "docs/design/note.md").write_text("fine, see UPGRADING 3 or upgrading.d/3700.md\nbad, see UPGRADING 4\n")
+            (root / "README.md").write_text("also bad: UPGRADING 5476\n")
+            code, _, err = run_main(root, "check")
+            self.assertEqual(code, 1, err)
+            self.assertIn("docs/design/note.md:2", err)
+            self.assertIn("README.md:1", err)
+            self.assertNotIn("note.md:1", err)
+            (root / "docs/design/note.md").write_text("see UPGRADING 3\n")
+            (root / "README.md").write_text("see upgrading.d/3700.md\n")
+            self.assertEqual(run_main(root, "check")[0], 0)
+
 
 FOLDED = DOC.replace("| 3 | Three | Do three |\n", "| 3 | Three | Do three |\n| 4 | alpha change | do alpha |\n").replace(
     uf.WALKTHROUGH, "## 4. Alpha\n\n**Startup:** prints a notice\n<!-- notice: alpha phrase -->\n\nBody.\n\n" + uf.WALKTHROUGH
