@@ -263,9 +263,9 @@ Disconnects touching one Google `sub` run one at a time.
    starts.
 3. The caller's refresh token is POSTed, form-encoded `token=`, to the
    revocation endpoint, with redirects off.
-4. On `200`, the fence's pending flag clears. The affected grants stay
-   `Revoked`; their holders see a reconnect offer next time, and no record
-   is deleted that the revocation did not cover.
+4. On `200`, the fence's pending flag clears and the affected grants turn
+   from `Revoked` into `ReconnectRequired`, so their holders see a reconnect
+   offer next time. No record is deleted that the revocation did not cover.
 5. On anything else the fence stays pending, the grants stay unusable, the
    error is reported, and DELETE can be retried. A `400` is handled this way
    until live check L2 shows the exact code Google returns for an
@@ -319,7 +319,7 @@ Each pass cell must hold completely.
 | T11 | Disconnect during an open offer, then the offer finishes | publication refused by generation |
 | T12 | A first-time connect, then a fence while the key had no grant | publication refused by the tombstone |
 | T13 | Disconnect paused before Google answers | `prepare` refuses during and after; sessions aborted |
-| T14 | Revoke answers 200, 400, transport failure; a restart mid-revoke | 200 clears pending with grants still `Revoked`; the others stay fenced and retryable; the fence survives a restart |
+| T14 | Revoke answers 200, 400, transport failure; a restart mid-revoke | 200 clears pending and turns the grants `ReconnectRequired`; the others stay fenced and retryable; the fence survives a restart |
 | T15 | A and B bound to the same Google `sub`; A disconnects | both revoked; a callback for that `sub` during the fence revokes its new token and publishes nothing |
 | T16 | Startup with a login or descriptor client id in `audiences`, the two equal, a second `provider: google` descriptor, discovery over http, a discovery redirect, or an issuer mismatch | refused |
 | T17 | A login ID token, and a Google ID token, used as gateway bearers (by `aud`, and by `azp`) | all refused |
