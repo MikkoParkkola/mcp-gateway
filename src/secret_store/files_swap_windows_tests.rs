@@ -30,11 +30,15 @@ struct Rig {
 }
 
 /// The store lives in `<home>\cfg\secrets`, so the parent can be swapped too.
+/// `secrets` is made as the store makes it (owner this user): an elevated run
+/// gives a `create_dir_all` directory the Administrators owner, which the
+/// per-call owner rule refuses.
 fn rig() -> Rig {
     let home = tempfile::tempdir().expect("home");
     let cfg = home.path().join("cfg");
     let store = FilesStore::new(&cfg);
-    std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
+    std::fs::create_dir_all(&cfg).expect("the config folder");
+    crate::private_fs::create_dir_private(store.entries_dir()).expect("the secrets folder");
     Rig {
         home,
         store,
@@ -199,7 +203,7 @@ fn w_a_later_call_refuses_a_directory_moved_in_since_the_first() {
     rig.store.create(&name, b"v").expect("created, which pins");
     let real = rig.store.entries_dir().with_extension("real");
     std::fs::rename(rig.store.entries_dir(), &real).expect("moved aside");
-    std::fs::create_dir(rig.store.entries_dir()).expect("a stand-in");
+    crate::private_fs::create_dir_private(rig.store.entries_dir()).expect("a stand-in");
     plant(rig.store.entries_dir(), &name);
     for (call, got) in [
         ("exists", rig.store.exists(&name).map(|_| ())),

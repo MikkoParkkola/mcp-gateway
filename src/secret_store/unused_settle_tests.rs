@@ -112,6 +112,11 @@ fn files_delete_of_a_file_already_gone_is_removed() {
     const ROW: &str = "files_delete_of_a_file_already_gone_is_removed";
     let (dir, _vault) = bare_dir();
     let store = crate::secret_store::FilesStore::new(dir.path());
+    // Windows: made as the store makes it (owner this user); an elevated run
+    // gives a `create_dir_all` directory the Administrators owner.
+    #[cfg(windows)]
+    crate::private_fs::create_dir_private(store.entries_dir()).expect("the secrets folder");
+    #[cfg(not(windows))]
     std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
     let got = store.delete(&fresh_name("gone", 18, 0xf));
     assert_eq!(got, Ok(()), "{ROW}: {got:?}");

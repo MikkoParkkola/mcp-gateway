@@ -120,7 +120,8 @@ enum Unlinked {
     /// Windows: the post-delete check could not establish absence (another
     /// holder keeps the delete pending, or the look failed), so the outcome
     /// is open.
-    #[cfg_attr(unix, expect(dead_code, reason = "unix unlinks the name at once"))]
+    // Only the non-unix side (`files_other.rs`) can leave a name behind.
+    #[cfg(not(unix))]
     Unconfirmed,
 }
 
@@ -226,6 +227,7 @@ impl SecretStore for FilesStore {
             // Not confirmed gone: another holder may keep the delete pending,
             // and a crash before it closes would leave the file. An open
             // outcome, so the mark stays for the listing's probe to settle.
+            #[cfg(not(unix))]
             Ok(Unlinked::Unconfirmed) => return Err(StoreError::TimedOut),
             Err(e) => return Err(failed("cannot remove a secret file", &e)),
         }
