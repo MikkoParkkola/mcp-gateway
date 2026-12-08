@@ -171,4 +171,7 @@ Personal account custody does not roll back the same way. Back up the custody st
 authority and record directories before upgrading. The authority manifest gains an
 `authorization_generations` field once an account is connected, disconnected, marked for
 reconnection or fenced, and older versions refuse a manifest that carries it rather than read
-it. A manifest in which no generation has moved is written exactly as before.
+it. The same holds for `revocation_sequence` and `subject_fences`, written once a provider
+account is disconnected, and for the `provider_subject` an entry gains when its grant names the
+provider account. A manifest in which none of these has been written is written exactly as
+before.

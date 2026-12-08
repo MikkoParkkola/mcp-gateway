@@ -6,8 +6,13 @@
 //! A child of `commit` for the manifest writers. Upstream revocation, pooled
 //! session aborts and late-token revocation are not here.
 
+use super::{
+    ManifestRefusal, advance_generation, refusal_as_fault, remove_unreferenced, seal_authority,
+    subject_digest, successor, write_manifest,
+};
 use crate::personal_accounts::{
-    AccountError, AccountKey, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
+    AccountError, AccountKey, Authority, GrantRecord, GrantState, PersonalAccountStore,
+    StoreConfig, SubjectFence,
 };
 
 #[cfg(test)]
@@ -39,9 +44,63 @@ impl Authority {
         record: &GrantRecord,
         captured: u64,
     ) -> Result<bool, AccountError> {
-        let _ = (record, captured);
-        Ok(false)
+        let Some(subject) = record.provider_account_id.as_deref() else {
+            return Ok(false);
+        };
+        let digest = subject_digest(subject)?;
+        Ok(self
+            .subject_fences
+            .get(&digest)
+            .is_some_and(|fence| fence.pending || fence.moved_at > captured))
     }
+}
+
+/// Move every grant holding `subject` to `target`, advancing each one's
+/// generation. Revoking takes any holder and drops its record pointer;
+/// settling takes only the revoked ones. Returns the records now unreferenced.
+fn transition(
+    next: &mut Authority,
+    subject: &str,
+    target: &GrantState,
+) -> Result<Vec<(String, String)>, ManifestRefusal> {
+    let holders: Vec<String> = next
+        .entries
+        .iter()
+        .filter(|(_, entry)| entry.provider_subject.as_deref() == Some(subject))
+        .filter(|(_, entry)| {
+            matches!(target, GrantState::Revoked) || matches!(entry.state, GrantState::Revoked)
+        })
+        .map(|(digest, _)| digest.clone())
+        .collect();
+    let mut retired = Vec::new();
+    for digest in holders {
+        advance_generation(next, &digest)?;
+        let entry = next
+            .entries
+            .get_mut(&digest)
+            .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+        if let Some(basename) = entry.record_basename.take() {
+            retired.push((digest.clone(), basename));
+        }
+        entry.record_sha256 = None;
+        entry.state = target.clone();
+    }
+    Ok(retired)
+}
+
+/// Seal and publish `next`, then remove the records it no longer names.
+fn publish_retiring(
+    config: &StoreConfig,
+    slot: &mut Option<Authority>,
+    next: Authority,
+    retired: &[(String, String)],
+) -> Result<(), ManifestRefusal> {
+    let encoded = seal_authority(config, &next)?;
+    write_manifest(config, slot, &encoded, next)?;
+    for (digest, basename) in retired {
+        remove_unreferenced(config, digest, basename);
+    }
+    Ok(())
 }
 
 fn begin(
@@ -49,8 +108,37 @@ fn begin(
     slot: &mut Option<Authority>,
     account: &AccountKey,
 ) -> Result<Option<DisconnectTicket>, AccountError> {
-    let _ = (config, slot, account);
-    Ok(None)
+    let digest = account.digest()?;
+    let authority = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
+    let Some(subject) = authority
+        .entries
+        .get(&digest)
+        .and_then(|entry| entry.provider_subject.clone())
+    else {
+        // No grant, or one that never recorded a subject: nothing to fence.
+        return Ok(None);
+    };
+    let started = (|| {
+        let authority = slot
+            .as_ref()
+            .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+        let mut next = successor(authority)?;
+        let sequence = next
+            .revocation_sequence
+            .checked_add(1)
+            .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+        next.revocation_sequence = sequence;
+        let fence = SubjectFence {
+            moved_at: sequence,
+            pending: true,
+        };
+        next.subject_fences.insert(subject.clone(), fence);
+        let retired = transition(&mut next, &subject, &GrantState::Revoked)?;
+        publish_retiring(config, slot, next, &retired)?;
+        Ok(sequence)
+    })();
+    let sequence = started.map_err(|e| refusal_as_fault(&e))?;
+    Ok(Some(DisconnectTicket { subject, sequence }))
 }
 
 fn settle(
@@ -58,8 +146,27 @@ fn settle(
     slot: &mut Option<Authority>,
     ticket: &DisconnectTicket,
 ) -> Result<SettleOutcome, AccountError> {
-    let _ = (config, slot, ticket);
-    Ok(SettleOutcome::Superseded)
+    let authority = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
+    match authority.subject_fences.get(&ticket.subject) {
+        Some(fence) if fence.moved_at != ticket.sequence => return Ok(SettleOutcome::Superseded),
+        // Already settled under this ticket: nothing left to do, and no IO.
+        Some(fence) if !fence.pending => return Ok(SettleOutcome::Settled),
+        Some(_) => {}
+        None => return Ok(SettleOutcome::Superseded),
+    }
+    let settled = (|| {
+        let authority = slot
+            .as_ref()
+            .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+        let mut next = successor(authority)?;
+        if let Some(fence) = next.subject_fences.get_mut(&ticket.subject) {
+            fence.pending = false;
+        }
+        let retired = transition(&mut next, &ticket.subject, &GrantState::ReconnectRequired)?;
+        publish_retiring(config, slot, next, &retired)
+    })();
+    settled.map_err(|e| refusal_as_fault(&e))?;
+    Ok(SettleOutcome::Settled)
 }
 
 impl PersonalAccountStore {
