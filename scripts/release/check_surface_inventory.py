@@ -814,9 +814,14 @@ def _use_leaves(body: str) -> list[tuple[str, str]]:
     return out
 
 
+NO_PRUNE = 1 << 30  # walk_scope result: no ancestor was pruned
+walk_log: list[tuple[str, str]] = []  # (file name, path) of each completed scope walk in the last public_api(); tests count it
+
+
 def public_api(root: Path | None = None) -> list[str]:
     """Sorted `path kind` lines for every public item reachable from `root`."""
     root = root or SRC / "lib.rs"
+    walk_log.clear()
     found: set[str] = set()
 
     def child_file(f: Path, name: str, attrs: str) -> Path | None:
@@ -862,11 +867,15 @@ def public_api(root: Path | None = None) -> list[str]:
             scope = find_mod(scope, s) if scope else None
         return scope
 
-    def walk_scope(scope: tuple, path: str, seen: tuple) -> None:
+    def walk_scope(scope: tuple, path: str, seen: tuple) -> int:
+        """Record the public items of `scope` under `path`; return the shallowest `seen` index of an ancestor pruned on the way (NO_PRUNE if none)."""
         f, code, mask, start, end = scope
-        if (f, start) in seen or (f, start, path) in walked:
-            return
-        walked.add((f, start, path))  # the walk of a scope under a path is the same every time
+        if (f, start) in seen:
+            return seen.index((f, start))
+        if (f, start, path) in walked:
+            return NO_PRUNE
+        level = len(seen)
+        low = NO_PRUNE
         seen += ((f, start),)
         depth = _depths(mask[start:end])
         base = depth[0] if depth else 0
@@ -889,11 +898,11 @@ def public_api(root: Path | None = None) -> list[str]:
                     if name != "*":
                         found.add(f"{path}::{name} use")
                         if target is not None:  # a re-exported module: its public items are reachable under the new name
-                            walk_scope(target, f"{path}::{name}", seen)
+                            low = min(low, walk_scope(target, f"{path}::{name}", seen))
                     elif target is None:
                         found.add(f"{path}::* glob {'::'.join(segs)}")  # not resolved: the glob itself is the item
                     else:
-                        walk_scope(target, path, seen)
+                        low = min(low, walk_scope(target, path, seen))
                 continue
             name = " ".join(m.group(3).split()).split(" as ")[-1].split(":")[0].removeprefix("mut ").split()[0]
             if kind == "crate":
@@ -904,12 +913,18 @@ def public_api(root: Path | None = None) -> list[str]:
             opener = re.match(r"\s*([;{])", mask[m.end(3) :])
             if opener and opener.group(1) == "{":
                 open_at = m.end(3) + opener.start(1)
-                walk_scope((f, code, mask, open_at + 1, matching_brace(mask, open_at)), f"{path}::{name}", seen)
+                low = min(low, walk_scope((f, code, mask, open_at + 1, matching_brace(mask, open_at)), f"{path}::{name}", seen))
             else:
                 child = child_file(f, name, m.group(1))
                 inner = file_scope(child) if child is not None else None
                 if inner is not None:
-                    walk_scope(inner, f"{path}::{name}", seen)
+                    low = min(low, walk_scope(inner, f"{path}::{name}", seen))
+        # A walk cut short by an ancestor ABOVE it (cycle) misses members, so only a walk whose pruned
+        # ancestors all lie inside itself is final and cacheable.
+        if low >= level:
+            walked.add((f, start, path))
+            walk_log.append((f.name, path))
+        return low
 
     root_scope = file_scope(root)
     walk_scope(root_scope, "mcp_gateway", ())

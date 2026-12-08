@@ -23,7 +23,7 @@ the operator writes one spec.
 | `env`             | `map<string,string>`  | No       | Environment variables                            |
 | `mounts`          | [`MountSpec[]`](#mountspec) | No   | Filesystem mounts (read-only + writable overlay) |
 | `attestation`     | [`AttestationConfig?`](#attestationconfig) | No | Image attestation requirements (B1-IDENT) |
-| `hebb_bridge`     | [`MemoryBridgeConfig?`](#memorybridgeconfig) | No | Memory bridge configuration (B2-MEM) |
+| `hebb_bridge`     | [`MemoryBridgeConfig?`](#memorybridgeconfig-b2-mem) | No | Memory bridge configuration (B2-MEM) |
 | `checkpoint_policy` | [`CheckpointPolicy?`](#checkpointpolicy) | No | Snapshot/persistence policy (B3-DURABLE) |
 | `substrate_override` | [`Substrate?`](#substrate) | No | Pin to specific substrate (AC.5) |
 
