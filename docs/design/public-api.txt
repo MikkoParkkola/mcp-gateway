@@ -420,15 +420,11 @@ mcp_gateway::config_persistence mod
 mcp_gateway::config_persistence::Applied use
 mcp_gateway::config_persistence::CommentLoss enum
 mcp_gateway::config_persistence::ConfigPlan use
-mcp_gateway::config_persistence::FileMode use
 mcp_gateway::config_persistence::PlanView use
-mcp_gateway::config_persistence::Symlink use
-mcp_gateway::config_persistence::copy_keeping_access use
 mcp_gateway::config_persistence::edit_config_text fn
 mcp_gateway::config_persistence::gateway_data_dir use
 mcp_gateway::config_persistence::load_existing_or_default fn
 mcp_gateway::config_persistence::plan_config use
-mcp_gateway::config_persistence::write_atomic use
 mcp_gateway::config_reload mod
 mcp_gateway::config_reload::ConfigMutation use
 mcp_gateway::config_reload::ConfigPatch use
