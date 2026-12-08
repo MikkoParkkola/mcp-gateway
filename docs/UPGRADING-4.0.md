@@ -2416,7 +2416,7 @@ In 4.0 the stdio gateway saves the file as the HTTP gateway does:
 - every 5 minutes while it runs.
 
 A gateway stopped any other way (killed, or its task cancelled when embedded) loses at most the
-last 5 minutes of spend. The file is per process: two gateways sharing one data directory
+last 5 minutes of spend. The file is per state directory, not per process: two gateways sharing one data directory
 (`MCP_GATEWAY_CONFIG_DIR`, default `~/.mcp-gateway`) each enforce their own budget, and the file
 holds whichever saved last.
 
@@ -4785,6 +4785,11 @@ These need no action and have no startup notice.
 - **Capability hot-reload heals a silent file watcher.** Every 60 s (the gateway's own interval, not a setting; MIK-8782) the gateway re-checks the watched trees and reloads on drift; a slow reload and a lost event source now warn instead of hanging silently.
 
 ## Rolling back
+
+If cost governance is on and 3.x will read the directory where 4.0 wrote a `costs.json`, swap
+the snapshots: stop 4.0, move 4.0's `costs.json` aside, and put back the 3.x one you kept in
+step 2 of the walkthrough, if you kept one. 3.x reads that file as all-time totals, and 4.0's
+holds only the day's spend. With separate directories or no cost file there is nothing to swap.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
