@@ -86,7 +86,7 @@ async fn request_is_exactly_the_six_fields() {
     assert_eq!(body["install_date"], "2026-11-19");
     assert_eq!(body["project"], "mcp-gateway");
     assert_eq!(body["event"], "heartbeat");
-    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["version"], reported_version(Origin::current()));
     assert_eq!(body["runtime"], expected_runtime());
     let id = body["install_id"].as_str().expect("a string id");
     assert!(is_install_id(id), "{id}");
@@ -238,6 +238,24 @@ fn a_test_build_reader_is_dev() {
         Snapshot::from_process(SecurityPosture::Standard).build,
         Build::Dev
     );
+}
+
+/// D9b. The compile flags of a release build (no debug assertions, not a
+/// test) classify as a release, and that build sends; either flag alone
+/// makes a development build, which skips.
+#[test]
+fn release_flags_classify_as_a_sending_release() {
+    let build = Build::classify(false, false);
+    assert_eq!(build, Build::Release);
+    let mut s = release();
+    s.build = build;
+    assert_eq!(decide(&s), Ok(()));
+    for (debug_assertions, test) in [(true, false), (false, true), (true, true)] {
+        let build = Build::classify(debug_assertions, test);
+        assert_eq!(build, Build::Dev, "{debug_assertions} {test}");
+        s.build = build;
+        assert_eq!(decide(&s), Err(Skip::DevBuild));
+    }
 }
 
 /// A skipped check opens no connection and creates nothing; the same

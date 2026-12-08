@@ -13,7 +13,7 @@ use mcp_gateway::discovery::{
     shadow::{ShadowRemediationAction, ShadowScanReport},
 };
 
-use super::super::config_write::CommentLoss;
+use super::super::config_write::{CommentLoss, RewriteMode};
 use super::super::{CliExit, fail, write_remedy};
 use super::render::{render_server_entry, render_shadow_report};
 
@@ -24,6 +24,7 @@ pub(super) async fn cap_discover(
     shadow: bool,
     gateway_config: Option<std::path::PathBuf>,
     mode: CommentLoss,
+    write: RewriteMode,
 ) -> ExitCode {
     let discovery = AutoDiscovery::new();
     let structured_output = matches!(format.as_str(), "json" | "yaml");
@@ -40,6 +41,7 @@ pub(super) async fn cap_discover(
                     write_config,
                     config_path,
                     mode,
+                    write,
                 )
                 .await;
             }
@@ -58,10 +60,31 @@ pub(super) async fn cap_discover(
                     print_discovered_servers(&servers, &format);
                 }
                 let _ = writeln!(say, "{DISCOVER_EMPTY}");
+                if write_config && write == RewriteMode::DryRun {
+                    // No early success without the preview: nothing found is nothing to change.
+                    let path = crate::cli::entry::discovered_config_path(config_path.as_deref());
+                    super::super::dry_run::unchanged(
+                        &mut say,
+                        &mcp_gateway::cli_support::shown(&path.display().to_string()).to_string(),
+                    );
+                }
                 return ExitCode::SUCCESS;
             }
             print_discovered_servers(&servers, &format);
-            if write_config {
+            if write_config && write == RewriteMode::DryRun {
+                if let Err(e) = crate::cli::entry::preview_discovered_config(
+                    &servers,
+                    config_path.as_deref(),
+                    mode,
+                    &mut say,
+                ) {
+                    return fail(
+                        CliExit::LocalFailure,
+                        &failure_line("Failed to write config", &e).to_string(),
+                        &write_remedy(config_path.as_deref()),
+                    );
+                }
+            } else if write_config {
                 let _ = writeln!(say, "\n📝 Writing discovered servers to config...");
                 match crate::cli::entry::write_discovered_to_config(
                     &servers,
@@ -114,6 +137,7 @@ async fn cap_discover_shadow(
     write_config: bool,
     output_config_path: Option<std::path::PathBuf>,
     mode: CommentLoss,
+    write: RewriteMode,
 ) -> ExitCode {
     // Resolve which gateway config to load. Try the provided path first, then
     // fall back to `gateway.yaml` in the current directory.
@@ -163,56 +187,97 @@ async fn cap_discover_shadow(
         _ => print_shadow_report(&report),
     }
 
-    if write_config && !shadow_servers.is_empty() {
-        let adoptable_servers: Vec<_> = shadow_servers
-            .iter()
-            .filter(|server| adoptable_names.contains(server.name.as_str()))
-            .cloned()
-            .collect();
-        if adoptable_servers.is_empty() {
-            // Nothing written is a failure a script can see.
-            return fail(
-                CliExit::LocalFailure,
-                "No adoptable local shadow servers found; leaving gateway config unchanged.",
-                "Review the report actions before changing network or sensitive findings.",
+    if !write_config {
+        return ExitCode::SUCCESS;
+    }
+    let apply_path = output_config_path.unwrap_or_else(|| compare_config_path.clone());
+    if shadow_servers.is_empty() {
+        if write == RewriteMode::DryRun {
+            // No early success without the preview: no unregistered server is nothing to change.
+            super::super::dry_run::unchanged(
+                &mut std::io::stderr(),
+                &mcp_gateway::cli_support::shown(&apply_path.display().to_string()).to_string(),
             );
         }
-
-        let apply_path = output_config_path.unwrap_or_else(|| compare_config_path.clone());
-        match crate::cli::entry::write_discovered_to_config(
-            &adoptable_servers,
-            Some(&apply_path),
-            mode,
-        ) {
-            // The counts are what the writer wrote and skipped: it applies
-            // the shared adopt rule and skips `capabilities.name`.
-            Ok((path, adopted, refused)) => {
-                eprintln!(
-                    "Adopted {adopted} local shadow server(s) into {}; skipped {refused}",
-                    path.display()
-                );
-                let skipped = shadow_servers.len().saturating_sub(adoptable_servers.len());
-                if skipped > 0 {
-                    eprintln!(
-                        "Skipped {skipped} shadow finding(s) that require owner review or quarantine."
-                    );
-                }
-                eprintln!(
-                    "Verify with: mcp-gateway cap discover --shadow --gateway-config {}",
-                    path.display()
-                );
-            }
-            Err(e) => {
-                return fail(
-                    CliExit::LocalFailure,
-                    &failure_line("Failed to adopt shadow servers", &e).to_string(),
-                    &write_remedy(Some(&apply_path)),
-                );
-            }
+        return ExitCode::SUCCESS;
+    }
+    let adoptable_servers: Vec<_> = shadow_servers
+        .iter()
+        .filter(|server| adoptable_names.contains(server.name.as_str()))
+        .cloned()
+        .collect();
+    if adoptable_servers.is_empty() {
+        // Nothing written is a failure a script can see.
+        return fail(
+            CliExit::LocalFailure,
+            "No adoptable local shadow servers found; leaving gateway config unchanged.",
+            "Review the report actions before changing network or sensitive findings.",
+        );
+    }
+    match write {
+        RewriteMode::DryRun => preview_shadow_adoption(&adoptable_servers, &apply_path, mode),
+        RewriteMode::Apply => {
+            adopt_shadow_servers(&adoptable_servers, shadow_servers.len(), &apply_path, mode)
         }
     }
+}
 
-    ExitCode::SUCCESS
+/// `cap discover --shadow --write-config --dry-run`: the adoption of `adoptable` into `apply_path` planned and
+/// printed on stderr, where this command's status lines go; nothing is written.
+fn preview_shadow_adoption(
+    adoptable: &[mcp_gateway::discovery::DiscoveredServer],
+    apply_path: &std::path::Path,
+    mode: CommentLoss,
+) -> ExitCode {
+    match crate::cli::entry::preview_discovered_config(
+        adoptable,
+        Some(apply_path),
+        mode,
+        &mut std::io::stderr(),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &failure_line("Failed to adopt shadow servers", &e).to_string(),
+            &write_remedy(Some(apply_path)),
+        ),
+    }
+}
+
+/// `cap discover --shadow --write-config`: adopt `adoptable` into `apply_path` and report the counts; `found` is
+/// every unregistered server, so the ones left for review are counted too.
+fn adopt_shadow_servers(
+    adoptable: &[mcp_gateway::discovery::DiscoveredServer],
+    found: usize,
+    apply_path: &std::path::Path,
+    mode: CommentLoss,
+) -> ExitCode {
+    match crate::cli::entry::write_discovered_to_config(adoptable, Some(apply_path), mode) {
+        // The counts are what the writer wrote and skipped: it applies
+        // the shared adopt rule and skips `capabilities.name`.
+        Ok((path, adopted, refused)) => {
+            eprintln!(
+                "Adopted {adopted} local shadow server(s) into {}; skipped {refused}",
+                path.display()
+            );
+            let skipped = found.saturating_sub(adoptable.len());
+            if skipped > 0 {
+                eprintln!(
+                    "Skipped {skipped} shadow finding(s) that require owner review or quarantine."
+                );
+            }
+            eprintln!(
+                "Verify with: mcp-gateway cap discover --shadow --gateway-config {}",
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &failure_line("Failed to adopt shadow servers", &e).to_string(),
+            &write_remedy(Some(apply_path)),
+        ),
+    }
 }
 
 fn print_shadow_report(report: &ShadowScanReport) {

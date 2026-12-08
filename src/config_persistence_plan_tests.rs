@@ -102,6 +102,8 @@ fn d5_the_view_names_what_the_write_would_do() {
             dropped_comments: vec!["line 5".to_owned()],
             stored_fields: Vec::new(),
             decided_at_apply: false,
+            removed: vec!["b".to_owned()],
+            ..super::PlanView::default()
         },
         "the removal's view"
     );
@@ -307,9 +309,9 @@ fn d17_plan_text_needs_no_file() {
     // nothing at all.
     std::fs::write(home.path().join("keep.txt"), "sentinel").expect("a sentinel");
     let untouched = everything_in(home.path());
-    let view = plan_text(&config, Some(AB), CommentLoss::Refuse, add_c).expect("a view");
+    let (_, view) = plan_text(&config, Some(AB), CommentLoss::Refuse, add_c).expect("a view");
     assert!(view.changes && !view.creates, "{view:?}");
-    let view = plan_text(&config, None, CommentLoss::Refuse, |_| {
+    let (_, view) = plan_text(&config, None, CommentLoss::Refuse, |_| {
         Ok(SecretPlan::none())
     })
     .expect("a view");
