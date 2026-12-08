@@ -121,12 +121,12 @@ fn es256_token_validates_and_warns_once_per_issuer() {
 #[test]
 fn a_forged_es256_token_does_not_use_up_the_warning() {
     let (key, jwks) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
-    let (forger, _) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
+    let (wrong_key, _) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
     let iss = "https://idp-d.example";
     let verifier = seeded_verifier(&[iss], &jwks);
 
     // Captured separately, so the test can tell which attempt warned.
-    let (forged, forged_log) = verify_all(&verifier, &[token(Algorithm::ES256, &forger, iss)]);
+    let (forged, forged_log) = verify_all(&verifier, &[token(Algorithm::ES256, &wrong_key, iss)]);
     let (genuine, genuine_log) = verify_all(&verifier, &[token(Algorithm::ES256, &key, iss)]);
 
     assert!(
