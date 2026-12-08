@@ -23,13 +23,15 @@ const BOUND: Duration = Duration::from_secs(5);
 
 /// Counts what it was asked to send and whether it was closed. Every request
 /// fails retryably; `close` takes `linger` before it finishes, and `on_send`
-/// runs inside the first send, as a retirement racing it would.
+/// runs inside the first send, as a retirement racing it would. After the
+/// hook, each send records what a session recovery would be told.
 #[derive(Default)]
 struct Upstream {
     sent: AtomicUsize,
     closed: AtomicBool,
     linger: Duration,
     on_send: parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    recovery: parking_lot::Mutex<Option<bool>>,
 }
 
 #[async_trait]
@@ -39,6 +41,7 @@ impl Transport for Upstream {
         if let Some(hook) = self.on_send.lock().take() {
             hook();
         }
+        *self.recovery.lock() = Some(crate::transport::recovery_admitted());
         Err(Error::Transport("upstream dropped the call".into()))
     }
 
@@ -170,6 +173,22 @@ async fn retry_after_retirement_is_not_sent() {
     // THEN: refused after one send; the retry never reached the upstream
     assert!(answer.is_err());
     assert_eq!(upstream.sent.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dispatch_closes_the_recovery_gate_once_retired() {
+    // GIVEN: a call whose generation is retired while it is on the wire
+    let fence = Arc::new(GrantRetirements::default());
+    let upstream = Arc::new(Upstream::default());
+    let retiring = Arc::clone(&fence);
+    *upstream.on_send.lock() = Some(Box::new(move || retiring.retire(DIGEST, 2)));
+    let backend = fenced_backend(&fence, &upstream);
+    // WHEN: the transport asks whether it may recover the session
+    let _ = backend
+        .request_with_headers("tools/call", None, &[], Some(&binding(1)))
+        .await;
+    // THEN: the dispatch's gate answers no
+    assert_eq!(*upstream.recovery.lock(), Some(false));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -9,12 +9,34 @@ use crate::personal_accounts::{AccountError, AccountKey, PersonalAccountStore};
 
 /// A store whose sealed manifest may not exceed `bytes`.
 fn small_store(bytes: usize) -> (tempfile::TempDir, PersonalAccountStore) {
+    capped_store(bytes, 10_000)
+}
+
+/// A store bounded at `bytes` and at `entries` grants or tombstones.
+fn capped_store(bytes: usize, entries: usize) -> (tempfile::TempDir, PersonalAccountStore) {
     let root = tempfile::tempdir().expect("temp root");
     let mut config = settings(root.path());
     config.max_authority_bytes = bytes;
-    config.max_entries = 10_000;
+    config.max_entries = entries;
     let store = PersonalAccountStore::initialize(config).expect("initialize");
     (root, store)
+}
+
+#[test]
+fn absent_fences_stop_at_the_entry_cap() {
+    // GIVEN: room for any number of bytes but only two tombstones
+    let (_root, store) = capped_store(16_777_216, 2);
+    // WHEN: fences of keys with no grant pile up
+    let refused = fence_strangers(&store);
+    // THEN: the third is a capacity answer, and a repeat of the first is not
+    assert_eq!(refused, AccountError::CapacityExhausted);
+    let first = AccountKey {
+        principal_subject: "stranger-0".into(),
+        ..alice()
+    };
+    store
+        .fence_authorization(&first)
+        .expect("re-fencing adds nothing");
 }
 
 /// Fence never-connected keys until the store refuses one.
