@@ -336,6 +336,53 @@ mod tests {
         assert!(scopes.is_none());
     }
 
+    fn github_identity() -> VerifiedIdentity {
+        make_identity(
+            "runner@github.invalid",
+            "https://token.actions.githubusercontent.com",
+            &[],
+        )
+    }
+
+    #[test]
+    fn resolve_scopes_refuses_tools_request_entirely_outside_policy() {
+        // An empty tools list means "every tool" downstream, so a request
+        // the policy grants none of must be refused, never narrowed to [].
+        let engine = make_engine(vec![github_actions_rule()]);
+        let requested = RequestedScopes {
+            backends: vec![],
+            tools: vec!["admin_x".to_string()],
+        };
+        let scopes = engine.resolve_scopes(&github_identity(), &requested);
+        assert!(scopes.is_none(), "disjoint tools request was issued: {scopes:?}");
+    }
+
+    #[test]
+    fn resolve_scopes_refuses_backends_request_entirely_outside_policy() {
+        // Same for backends: an empty list means "every backend".
+        let engine = make_engine(vec![github_actions_rule()]);
+        let requested = RequestedScopes {
+            backends: vec!["secrets".to_string()],
+            tools: vec![],
+        };
+        let scopes = engine.resolve_scopes(&github_identity(), &requested);
+        assert!(scopes.is_none(), "disjoint backends request was issued: {scopes:?}");
+    }
+
+    #[test]
+    fn resolve_scopes_partial_overlap_keeps_only_the_overlap() {
+        let engine = make_engine(vec![github_actions_rule()]);
+        let requested = RequestedScopes {
+            backends: vec!["tavily".to_string(), "secrets".to_string()],
+            tools: vec!["brave_web".to_string(), "admin_x".to_string()],
+        };
+        let scopes = engine
+            .resolve_scopes(&github_identity(), &requested)
+            .expect("overlapping request is issued");
+        assert_eq!(scopes.backends, vec!["tavily"]);
+        assert_eq!(scopes.tools, vec!["brave_web"]);
+    }
+
     #[test]
     fn resolve_scopes_matches_exact_email() {
         // GIVEN: a rule that matches a specific email
