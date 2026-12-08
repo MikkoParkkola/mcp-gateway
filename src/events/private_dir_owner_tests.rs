@@ -130,6 +130,8 @@ fn another_accounts_unreadable_directory_keeps_its_mode() {
         "another account's 0300 directory is refused"
     );
     assert_eq!(mode(&dir), 0o300, "refused before any chmod");
+    // Readable again, so the temp dir's cleanup can remove it.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// A refused seen directory is neither read nor written: the id is held in
