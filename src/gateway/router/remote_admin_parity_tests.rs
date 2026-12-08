@@ -397,6 +397,25 @@ fn unreferenced(text: &str, references: &[String]) -> String {
     })
 }
 
+/// Two gateway.yaml texts agree: the same parsed document (a backend's `env`
+/// is written in the gateway's map order, which differs between processes)
+/// and the same lines in any order, so a lost comment or a layout change
+/// still shows.
+fn assert_same_yaml(cli: &str, ui: &str, argv: &[&str]) {
+    let parsed = |text: &str| crate::yaml::from_str::<Value>(text).expect("gateway.yaml parses");
+    assert_eq!(parsed(cli), parsed(ui), "{argv:?}: the same gateway.yaml");
+    let lines = |text: &str| {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    assert_eq!(
+        lines(cli),
+        lines(ui),
+        "{argv:?}: the same gateway.yaml lines"
+    );
+}
+
 /// One step under the admin key: see [`same_as`].
 async fn same(
     pair: (&Gw, &Gw),
@@ -482,10 +501,10 @@ fn agree(
             ran.stderr
         );
     }
-    assert_eq!(
-        unreferenced(&cli_gw.yaml(), &cli_refs),
-        unreferenced(&ui_gw.yaml(), &ui_refs),
-        "{argv:?}: the same gateway.yaml"
+    assert_same_yaml(
+        &unreferenced(&cli_gw.yaml(), &cli_refs),
+        &unreferenced(&ui_gw.yaml(), &ui_refs),
+        argv,
     );
     let events = |gw: &Gw, refs: &[String]| unreferenced(&format!("{:?}", gw.events()), refs);
     assert_eq!(
@@ -718,7 +737,7 @@ async fn a_remote_add_with_env_values_matches_the_ui() {
         "premise: the env key landed: {yaml}"
     );
     assert!(
-        yaml.contains("debug"),
+        yaml.contains("LOG_LEVEL: debug"),
         "an ordinary value stays as typed: {yaml}"
     );
 }

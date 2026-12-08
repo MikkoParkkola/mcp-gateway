@@ -15,7 +15,8 @@ use mcp_gateway::cli::remote_admin::{
 };
 use serde_json::{Value, json};
 
-use super::api::{ApiRequest, run_api_with};
+use super::add_remove::{EnvRefusal, env_values, read_env_file};
+use super::api::{ApiRequest, run_api_redacting};
 use super::cli_exit::{CliError, CliExit, CliOutcome};
 use super::dashboard_link::{
     AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, dashboard_link_base,
@@ -50,24 +51,16 @@ pub(crate) struct Call {
 }
 
 /// `add`'s `-e NAME`s and `--env-file` path, as given: their values are read
-/// only when the command runs, never while routing.
+/// only when the command runs ([`super::add_remove::env_values`]), never
+/// while routing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EnvInputs {
     pub(crate) names: Vec<String>,
     pub(crate) file: Option<std::path::PathBuf>,
 }
 
-/// The values `inputs` name: each `-e NAME` from `lookup`, then the
-/// `--env-file` bytes `read` gives (`-` is stdin), under the local add's own
-/// rules ([`super::add_remove::env_inputs`]); a refusal never holds a value.
-pub(crate) fn env_values(
-    inputs: &EnvInputs,
-    lookup: impl Fn(&str) -> Option<String>,
-    read: impl Fn(&std::path::Path) -> Result<Vec<u8>, String>,
-) -> Result<std::collections::BTreeMap<String, String>, String> {
-    let file = inputs.file.as_deref().map(read).transpose()?;
-    super::add_remove::env_inputs(&inputs.names, file.as_deref(), lookup)
-}
+/// The values `inputs` name, as the local add resolves them.
+type EnvValues = Result<std::collections::BTreeMap<String, String>, EnvRefusal>;
 
 /// Where a parsed command runs.
 #[derive(Debug)]
@@ -381,13 +374,14 @@ pub(crate) const SNAPSHOT_NOTE: &str =
     "config show: a sanitized snapshot of the running gateway's config, not gateway.yaml text.\n";
 
 /// Send `call` through api's validation and `send`, once, and apply its check.
-/// `values` resolves the call's env inputs, if any, before anything is sent.
+/// `values` resolves the call's env inputs, if any, before anything is sent;
+/// each resolved value is then redacted from what api prints of the answer.
 pub(crate) async fn run_with<F, Fut>(
     call: &Call,
     base: &str,
     tls: &LinkTls,
     lookup: impl Fn(&str) -> Option<String>,
-    values: impl FnOnce(&EnvInputs) -> Result<std::collections::BTreeMap<String, String>, String>,
+    values: impl FnOnce(&EnvInputs) -> EnvValues,
     send: F,
 ) -> CliOutcome
 where
@@ -395,25 +389,30 @@ where
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
     let mut body = call.body.clone();
+    let mut submitted = Vec::new();
     if let Some(inputs) = &call.env {
         // Before api runs: a refused input sends nothing, and its message
         // names the problem, never a value.
         match values(inputs) {
-            Ok(env) => put(
-                body.get_or_insert_with(|| json!({})),
-                "env",
-                Some(json!(env)),
-            ),
-            Err(message) => {
+            Ok(env) => {
+                submitted = env.values().cloned().collect();
+                put(
+                    body.get_or_insert_with(|| json!({})),
+                    "env",
+                    Some(json!(env)),
+                );
+            }
+            Err(refusal) => {
                 return CliError::new(
                     CliExit::Usage,
-                    message,
+                    refusal.message(),
                     "Run 'mcp-gateway add --help' for how env values are given.",
                 )
                 .outcome(call.json, &[]);
             }
         }
     }
+    let also: Vec<&str> = submitted.iter().map(String::as_str).collect();
     let args = ApiArgs {
         method: call.method.clone(),
         path: call.path.clone(),
@@ -428,12 +427,13 @@ where
     let seen_ref = &seen;
     // Only the revive check reads the body; api renders it either way.
     let keep_body = call.after == After::Revive;
-    let outcome = run_api_with(
+    let outcome = run_api_redacting(
         &args,
         base,
         tls,
         lookup,
         || Err("no stdin".to_owned()),
+        &also,
         |request| {
             let reply = send(request);
             async move {
@@ -508,7 +508,14 @@ pub(crate) async fn run_for_tests(
         &tls,
         |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
         // A row's env values come from its --env-file only.
-        |inputs| env_values(inputs, |_| None, super::add_remove::read_env_file),
+        |inputs| {
+            env_values(
+                &inputs.names,
+                inputs.file.as_deref(),
+                |_| None,
+                read_env_file,
+            )
+        },
         |request| async move {
             let reply = admin_call_url(
                 request.method,
@@ -561,9 +568,10 @@ pub(crate) async fn run(
                 |name| (name == TOKEN_ENV).then(|| token.clone()).flatten(),
                 |inputs| {
                     env_values(
-                        inputs,
+                        &inputs.names,
+                        inputs.file.as_deref(),
                         |name| std::env::var(name).ok(),
-                        super::add_remove::read_env_file,
+                        read_env_file,
                     )
                 },
                 |request| async move {

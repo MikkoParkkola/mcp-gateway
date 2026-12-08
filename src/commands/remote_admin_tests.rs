@@ -13,9 +13,10 @@ use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
+use super::add_remove::{EnvRefusal, env_values};
 use super::cli_exit::{CliExit, CliOutcome};
 use super::dashboard_link::{AdminBody, AdminCallError, AdminFailureKind, AdminResponse, LinkTls};
-use super::remote_admin::{EnvInputs, Route, env_values, run_with};
+use super::remote_admin::{EnvInputs, Route, run_with};
 use crate::cli::Cli;
 
 const GW: &str = "http://127.0.0.1:9";
@@ -36,8 +37,11 @@ async fn drive(
     drive_with(argv, GW, no_env, reply).await
 }
 
+/// What a resolver gives: the values, or why not.
+type Values = Result<BTreeMap<String, String>, EnvRefusal>;
+
 /// The env values of a command given none: a row that reaches this fails.
-fn no_env(inputs: &EnvInputs) -> Result<BTreeMap<String, String>, String> {
+fn no_env(inputs: &EnvInputs) -> Values {
     panic!("no env inputs were given, yet {inputs:?} was resolved")
 }
 
@@ -45,7 +49,7 @@ fn no_env(inputs: &EnvInputs) -> Result<BTreeMap<String, String>, String> {
 async fn drive_with(
     argv: &[&str],
     base: &str,
-    values: impl FnOnce(&EnvInputs) -> Result<BTreeMap<String, String>, String>,
+    values: impl FnOnce(&EnvInputs) -> Values,
     reply: impl Fn() -> Result<AdminResponse, AdminCallError>,
 ) -> (Sent, CliOutcome) {
     let cli = parse(argv);
@@ -620,10 +624,11 @@ type Read = Box<dyn Fn(&Path) -> Result<Vec<u8>, String>>;
 
 /// `inputs` resolved as production resolves them, over a fake environment
 /// holding `API_TOKEN` and the fake file system `read`.
-fn values_from(read: Read) -> impl FnOnce(&EnvInputs) -> Result<BTreeMap<String, String>, String> {
+fn values_from(read: Read) -> impl FnOnce(&EnvInputs) -> Values {
     move |inputs| {
         env_values(
-            inputs,
+            &inputs.names,
+            inputs.file.as_deref(),
             |name| (name == "API_TOKEN").then(|| VALUE.to_owned()),
             read,
         )
@@ -726,6 +731,52 @@ async fn a_bad_env_input_is_refused_before_any_send() {
         );
         assert_unshown(&outcome, &argv);
     }
+}
+
+/// A value on the command line is refused before `--env-file -` is read: a
+/// refused command never waits on stdin.
+#[tokio::test]
+async fn a_value_on_the_command_line_is_refused_before_stdin_is_read() {
+    let on_argv = format!("API_TOKEN={VALUE}");
+    let argv = [
+        "add",
+        "a",
+        "-e",
+        on_argv.as_str(),
+        "--env-file",
+        "-",
+        "--gateway",
+        GW,
+    ];
+    let (sent, outcome) = drive_with(&argv, GW, values_from(no_file()), || {
+        panic!("a refused env input sends nothing")
+    })
+    .await;
+    assert!(sent.is_empty(), "sent {sent:?}");
+    assert_eq!(outcome.exit(), CliExit::Usage, "{}", outcome.stderr());
+    assert_unshown(&outcome, &argv);
+}
+
+/// A gateway refusal that echoes a submitted env value prints its reason
+/// with the value redacted.
+#[tokio::test]
+async fn a_refusal_echoing_an_env_value_does_not_show_it() {
+    let argv = ["add", "a", "-e", "API_TOKEN", "--gateway", GW];
+    let echo = || {
+        Ok(answer(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({ "error": format!("env.API_TOKEN: {VALUE} is refused") }),
+        ))
+    };
+    let (sent, outcome) = drive_with(&argv, GW, values_from(no_file()), echo).await;
+    assert_eq!(sent.len(), 1, "premise: the request went out once");
+    assert_ne!(outcome.exit(), CliExit::Ok, "{}", outcome.stderr());
+    assert!(
+        outcome.stderr().contains("is refused"),
+        "the gateway's reason is kept: {}",
+        outcome.stderr()
+    );
+    assert_unshown(&outcome, &argv);
 }
 
 /// Env values never go to a gateway over plain http on another host: the
