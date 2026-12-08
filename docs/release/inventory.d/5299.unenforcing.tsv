@@ -1,0 +1,1 @@
+1	src/gateway/router/meta_refusal_audit.rs	stdio	1	Builds the stdio refusal record from its arguments; the refuse/record decision is made by its callers (answer_stdio_signing_refusal, answer_stdio_malformed, settle_stdio_admission).
