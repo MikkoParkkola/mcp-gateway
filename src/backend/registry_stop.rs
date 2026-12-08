@@ -75,24 +75,39 @@ impl BackendRegistry {
         // one hold: a reload registering after this is refused, never stopped
         // without being retired.
         let backends = self.latch_and_snapshot();
-        let _sweep = RetireOnDrop(backends.clone());
+        let sweep = RetireOnDrop(backends.clone());
         #[cfg(test)]
         seam::after_sweep();
+        // The stage's last moments are the return's: the kill at the return,
+        // the wait for handovers in flight and the final pass.
+        let return_at = crate::transport::StopDeadline::return_at(deadline);
         let stop = crate::transport::within_stop_deadline(deadline, Self::stop_each(backends));
-        // Bounded by the deadline as a whole: a backend waiting on a restart's
+        // Bounded by the return as a whole: a backend waiting on a restart's
         // lifecycle lock cannot outrun the stage. What it leaves running is
-        // retired by `_sweep` when this returns.
-        if tokio::time::timeout_at(deadline, stop).await.is_err() {
-            warn!("backend stop did not finish by its deadline; retiring what is left");
+        // retired below.
+        if tokio::time::timeout_at(return_at, stop).await.is_err() {
+            warn!(
+                "backend stop did not finish by its return point, one reserve before its deadline; the kill at the return follows"
+            );
         }
         // Trees handed over gracefully before this stop (an idle close, a
         // restart) are cut to `deadline` by the reaper; wait for their kills.
-        self.stop_deadline.wait_handed(deadline).await;
-        // The stop is over: from now on a handover (an idle release racing
-        // this return) is killed on its first step, which runs on the
-        // handing-over thread, so nothing is left in its waits behind the
-        // parent. Then once more for any that slipped in before this moment.
-        self.stop_deadline.move_earlier(std::time::Instant::now());
+        self.stop_deadline.wait_handed(return_at).await;
+        // The return begins: every wait is cut to now, and one snapshot
+        // budget is fixed, ending one minimum phase after the return point (K
+        // and the final pass keep one each after it). Each
+        // tree retired below (or handed over by a release racing it) publishes
+        // its ending, then records its members while that budget lasts and does
+        // nothing more; a tree reached after it is only published, flagged as
+        // having no members on record.
+        self.stop_deadline.begin_return(deadline);
+        sweep.retire();
+        // K: each published tree not yet signalled or reaped gets the gated
+        // group kill, and every recorded member goes through the identity
+        // gate. The reaper's later steps freeze and sweep what is left, and
+        // reap.
+        #[cfg(unix)]
+        self.stop_deadline.end_at_return(deadline).await;
         self.stop_deadline.wait_handed(deadline).await;
     }
 }
@@ -101,11 +116,19 @@ impl BackendRegistry {
 /// it ended (see [`BackendRegistry::stop_all_by`]).
 struct RetireOnDrop(Vec<Arc<Backend>>);
 
-impl Drop for RetireOnDrop {
-    fn drop(&mut self) {
+impl RetireOnDrop {
+    /// Retire every backend now; the drop retires them again, which finds
+    /// nothing left.
+    fn retire(&self) {
         for backend in &self.0 {
             backend.retire_now();
         }
+    }
+}
+
+impl Drop for RetireOnDrop {
+    fn drop(&mut self) {
+        self.retire();
     }
 }
 
