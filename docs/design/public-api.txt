@@ -429,7 +429,6 @@ mcp_gateway::config_persistence::gateway_data_dir use
 mcp_gateway::config_persistence::load_existing_or_default fn
 mcp_gateway::config_persistence::plan_config use
 mcp_gateway::config_persistence::write_atomic use
-mcp_gateway::config_persistence::write_text_atomic use
 mcp_gateway::config_reload mod
 mcp_gateway::config_reload::ConfigMutation use
 mcp_gateway::config_reload::ConfigPatch use
