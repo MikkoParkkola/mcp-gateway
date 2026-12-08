@@ -15,9 +15,9 @@
     expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(all(test, unix))]
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use serde_json::Value;
