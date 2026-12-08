@@ -331,6 +331,19 @@ fn assert_teardown(root: &Path, log_before: usize, marked_while_running: bool) {
     ] {
         assert!(after.contains(line), "the stop skipped {line:?}\n{after}");
     }
+    // The held request ends before the saves: the in-flight drain must see
+    // every request finish (not time out on the held one), and the saves come
+    // after it, so no handler can still change what they write.
+    let drained = after
+        .find("All in-flight requests completed")
+        .unwrap_or_else(|| panic!("the in-flight drain never saw every request end\n{after}"));
+    let saved = after
+        .find("Saved search ranking usage data")
+        .unwrap_or_else(|| panic!("the stop skipped the usage save\n{after}"));
+    assert!(
+        drained < saved,
+        "the saves ran before the in-flight drain ended\n{after}"
+    );
     let state = root.join("gateway-state");
     for file in SAVE_FILES {
         let text = std::fs::read_to_string(state.join(file))
