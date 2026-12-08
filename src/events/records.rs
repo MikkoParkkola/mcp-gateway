@@ -429,7 +429,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::DirBuilderExt as _;
 
         use crate::held_dir::{HeldDir, Refused, repair_unreadable};
-        let as_error = |why: Refused, shown: &dyn std::fmt::Display| match why {
+        let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
             Refused::ForeignOwner => Error::new(
                 ErrorKind::PermissionDenied,
                 std::format!(
@@ -458,7 +458,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
             // Its owner cannot read it: repaired through a handle that needs
             // no read permission, where the platform has one.
             Err(Refused::Io(e)) if e.kind() == ErrorKind::PermissionDenied => {
-                if !repair_unreadable(dir, owner, 0o700).map_err(|why| as_error(why, &shown))? {
+                if !repair_unreadable(dir, owner, 0o700).map_err(|why| refusal(why, &shown))? {
                     return Err(Error::new(
                         ErrorKind::PermissionDenied,
                         std::format!("{shown} is not readable by its owner; chmod u+rwx it"),
@@ -468,7 +468,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
             }
             other => other,
         };
-        let held = opened.map_err(|why| as_error(why, &shown))?.ok_or_else(|| {
+        let held = opened.map_err(|why| refusal(why, &shown))?.ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
                 std::format!("{shown} vanished as it was made"),
