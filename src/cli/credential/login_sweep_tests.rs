@@ -353,10 +353,15 @@ fn a_corrupt_record_is_skipped_and_the_rest_are_swept() {
         crate::config_persistence::Symlink::Replace,
     );
     crate::config_persistence::write_atomic(&target, b"{\"started_at\":", private, link).unwrap();
-    let (got, warned) = crate::test_log_capture::capture_warnings(|| {
-        sweep_at(root.path(), &vault, Duration::ZERO)
-    });
+    let (got, warned) =
+        crate::test_log_capture::capture_warnings(|| sweep_at(root.path(), &vault, Duration::ZERO));
     assert_eq!(got, vec![(entry, Swept::Deleted)], "the valid record swept");
-    assert!(warned.contains(&corrupt), "the corrupt one named: {warned:?}");
-    assert_eq!(listed(root.path(), "sweeps"), vec![format!("{corrupt}.json")]);
+    assert!(
+        warned.contains(&corrupt),
+        "the corrupt one named: {warned:?}"
+    );
+    assert_eq!(
+        listed(root.path(), "sweeps"),
+        vec![format!("{corrupt}.json")]
+    );
 }

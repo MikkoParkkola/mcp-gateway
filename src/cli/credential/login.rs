@@ -377,7 +377,9 @@ fn started_at(root: &Path, entry: &str) -> Result<SystemTime, CredentialError> {
     }
     SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_secs(record.started_at))
-        .ok_or(CredentialError::Refused("a sweep record's time is out of range"))
+        .ok_or(CredentialError::Refused(
+            "a sweep record's time is out of range",
+        ))
 }
 
 /// Sweeps profile `name`'s records of keychain creates that may still land.
@@ -442,7 +444,11 @@ pub(crate) fn sweep(
                     Swept::Deleted
                 }
                 Err(error) => {
-                    tracing::warn!(entry = entry.as_str(), ?error, "a sweep delete failed; kept");
+                    tracing::warn!(
+                        entry = entry.as_str(),
+                        ?error,
+                        "a sweep delete failed; kept"
+                    );
                     Swept::Undecided
                 }
             },
@@ -462,7 +468,11 @@ pub(crate) fn sweep(
             }
             Ok(false) => Swept::Kept,
             Err(error) => {
-                tracing::warn!(entry = entry.as_str(), ?error, "a sweep probe did not answer; kept");
+                tracing::warn!(
+                    entry = entry.as_str(),
+                    ?error,
+                    "a sweep probe did not answer; kept"
+                );
                 Swept::Undecided
             }
         };
