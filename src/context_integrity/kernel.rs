@@ -362,13 +362,6 @@ impl ContextIntegrityKernel {
         if classification
             .findings
             .iter()
-            .any(|f| f.classifier == ContextIntegrityClassifier::ToolPoisoning)
-        {
-            return self.policy.tool_poisoning_decision;
-        }
-        if classification
-            .findings
-            .iter()
             .any(|f| f.classifier == ContextIntegrityClassifier::ToolAccessEscalation)
         {
             return ContextIntegrityDecisionKind::Deny;

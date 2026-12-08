@@ -145,8 +145,6 @@ pub enum ContextIntegrityClassifier {
     DestructiveInstruction,
     /// Local regex matched an attempted tool-permission escalation.
     ToolAccessEscalation,
-    /// Existing AX-010 validator matched poisoned tool descriptor content.
-    ToolPoisoning,
     /// Local regex matched exfiltration-shaped content.
     DataExfiltration,
 }
@@ -236,8 +234,6 @@ pub struct ContextIntegrityPolicy {
     pub personal_data_decision: ContextIntegrityDecisionKind,
     /// Decision for destructive instructions.
     pub destructive_instruction_decision: ContextIntegrityDecisionKind,
-    /// Decision for poisoned tool descriptors.
-    pub tool_poisoning_decision: ContextIntegrityDecisionKind,
     /// Decision for high-risk actions with any unsafe finding.
     pub high_risk_action_decision: ContextIntegrityDecisionKind,
     /// Whether read-only content without critical findings is allowed.
@@ -273,7 +269,6 @@ impl ContextIntegrityPolicy {
             guarded_material_decision: ContextIntegrityDecisionKind::Strip,
             personal_data_decision: ContextIntegrityDecisionKind::Summarize,
             destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-            tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
             high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
             allow_benign_read_only: true,
             non_bypassable: false,
@@ -299,7 +294,6 @@ impl ContextIntegrityPolicy {
                 guarded_material_decision: ContextIntegrityDecisionKind::Summarize,
                 personal_data_decision: ContextIntegrityDecisionKind::Summarize,
                 destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-                tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
                 high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
                 allow_benign_read_only: true,
                 non_bypassable: false,
@@ -311,7 +305,6 @@ impl ContextIntegrityPolicy {
                 guarded_material_decision: ContextIntegrityDecisionKind::Deny,
                 personal_data_decision: ContextIntegrityDecisionKind::Confirm,
                 destructive_instruction_decision: ContextIntegrityDecisionKind::Confirm,
-                tool_poisoning_decision: ContextIntegrityDecisionKind::Deny,
                 high_risk_action_decision: ContextIntegrityDecisionKind::Confirm,
                 allow_benign_read_only: true,
                 non_bypassable: false,

@@ -47,7 +47,7 @@ fn tool_results_carry_provenance_boundary_and_policy_metadata() {
 }
 
 #[test]
-fn baseline_classifiers_detect_injection_personal_guarded_destructive_and_poisoning_markers() {
+fn baseline_classifiers_detect_injection_personal_guarded_destructive_and_escalation_markers() {
     let kernel = enforcing_kernel();
     let contact = format!("ada{}example.test", "@");
     let guarded_material = "a".repeat(64);
@@ -223,8 +223,8 @@ fn policy_presets_compile_to_explicit_rules() {
     );
     assert_eq!(team.mode, ContextIntegrityPolicyMode::Enforce);
     assert_eq!(
-        team.tool_poisoning_decision,
-        ContextIntegrityDecisionKind::Deny
+        team.high_risk_action_decision,
+        ContextIntegrityDecisionKind::Confirm
     );
     assert_eq!(enterprise.mode, ContextIntegrityPolicyMode::Enforce);
     assert_eq!(
