@@ -4711,10 +4711,12 @@ precautions it does not exercise.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
-2. If cost governance is on, move `costs.json` out of the data directory and keep it; never
-   delete it. 3.x saved all-time totals there. 4.0 reads a `costs.json` saved earlier the
-   same UTC day as today's spend, which can block budgets at once. Without the file, 4.0
-   starts its budgets at zero.
+2. If cost governance is on and 4.0 will use the data directory 3.x used (the default), move
+   its `costs.json` aside and keep it; never delete it. 3.x has stopped, so it cannot write
+   the file again. 3.x saved all-time totals there, and 4.0 reads a `costs.json` saved
+   earlier the same UTC day as today's spend, which can block budgets at once. If 4.0 will use
+   a different data directory, there is nothing to move. A directory with a valid snapshot
+   from today restores today's spend; one with no snapshot starts today's recorded spend at zero.
 3. Install 4.0 and run the upgrade step against the same data directory. It prints the
    breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
    OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
@@ -4745,8 +4747,9 @@ precautions it does not exercise.
 8. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
    `initialize` for it is then refused [PHASE3.MODERN_OFF_INITIALIZE_REFUSED].
 
-To go back, follow [Rolling back](#rolling-back): stop 4.0, move 4.0's `costs.json` aside, put
-back the config copy from step 1 and the `costs.json` you kept in step 2, and start
+To go back, follow [Rolling back](#rolling-back): stop 4.0, move 4.0's `costs.json` aside if
+3.x will read the directory it wrote it in, put back the config copy from step 1 and, only if
+you kept one in step 2, the 3.x `costs.json`, and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
 
@@ -4786,10 +4789,10 @@ These need no action and have no startup notice.
 
 ## Rolling back
 
-If cost governance is on and 3.x will read the directory where 4.0 wrote a `costs.json`, swap
-the snapshots: stop 4.0, move 4.0's `costs.json` aside, and put back the 3.x one you kept in
-step 2 of the walkthrough, if you kept one. 3.x reads that file as all-time totals, and 4.0's
-holds only the day's spend. With separate directories or no cost file there is nothing to swap.
+With cost governance on: if 3.x will read a directory where 4.0 wrote a `costs.json`, stop 4.0
+and move 4.0's `costs.json` aside, whether or not you kept a 3.x file. 3.x reads that file as
+all-time totals, and 4.0's holds only the day's spend. Then, only if you kept a 3.x
+`costs.json`, put it back before starting 3.x.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
