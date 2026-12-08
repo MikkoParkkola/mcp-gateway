@@ -1,9 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Warnings the seen and schedule stores collect while they hold their state
-//! lock, written to the log only after that lock is dropped.
+//! lock, written to the log only after that lock is dropped, and the
+//! per-call directory check that raises the first of them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Checks `dir` for one call of a store, never remembering the answer: it
+/// must pass `create_private_dir` now, else the call keeps to memory. Only
+/// the first failure of a run (tracked in `failing`, under the store's lock)
+/// adds a warning to `later`; `lost` names what the store gives up.
+pub(crate) fn usable_dir(
+    dir: &Path,
+    failing: &mut bool,
+    lost: &'static str,
+    later: &mut Vec<Deferred>,
+) -> bool {
+    let Err(error) = super::records::create_private_dir(dir) else {
+        *failing = false;
+        return true;
+    };
+    let first_of_run = !*failing;
+    *failing = true;
+    if first_of_run {
+        later.push(Deferred {
+            what: "events: private directory not usable",
+            lost,
+            error,
+            path: dir.to_owned(),
+        });
+    }
+    false
+}
 
 /// One held-back warning about a store's private directory.
 pub(crate) struct Deferred {

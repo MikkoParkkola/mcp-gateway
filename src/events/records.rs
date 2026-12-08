@@ -488,37 +488,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether a store may read and write `dir` for this one call, asked anew
-/// every time: any refusal or failure means memory only for the call.
-/// `failing` (kept under the store's own lock) limits the warning to the
-/// first of a run of them; it goes into `later`, for the store to log once
-/// its lock is released. `lost` says what memory-only costs.
-pub(crate) fn usable_dir(
-    dir: &Path,
-    failing: &mut bool,
-    lost: &'static str,
-    later: &mut Vec<Deferred>,
-) -> bool {
-    match create_private_dir(dir) {
-        Ok(()) => {
-            *failing = false;
-            true
-        }
-        Err(error) => {
-            if !std::mem::replace(failing, true) {
-                later.push(Deferred {
-                    what: "events: private directory not usable",
-                    lost,
-                    error,
-                    path: dir.to_path_buf(),
-                });
-            }
-            false
-        }
-    }
-}
-
-pub(crate) use super::deferred_warn::Deferred;
+pub(crate) use super::deferred_warn::{Deferred, usable_dir};
 
 /// Where a write left its record.
 #[derive(Debug)]
@@ -661,6 +631,30 @@ fn parse_record<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
     serde_json::from_value(value).ok()
 }
 
+/// Whether a read `error` is the record guard refusing `path` for good (a
+/// link, a file group or others can open, another account's), which no
+/// retry changes. This account's owner-only file that still cannot be read
+/// is a passing failure: the load fails and nothing replaces the file.
+fn refused_for_policy(path: &Path, error: &std::io::Error) -> bool {
+    if error.kind() != std::io::ErrorKind::PermissionDenied {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        let me = rustix::process::geteuid().as_raw();
+        !meta.is_file() || meta.mode() & 0o077 != 0 || (meta.uid() != me && meta.uid() != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 /// [`load_records`] for a store that merges what it stored before it writes
 /// again: a listing or read that fails for a passing reason is an error, so
 /// a partial load is never taken for a whole one. A record refused for its
@@ -680,11 +674,7 @@ pub(crate) fn load_records_strict<T: for<'de> Deserialize<'de>>(
             crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord);
         let record = match read {
             Ok(bytes) => parse_record::<T>(&bytes),
-            Err(e)
-                if e.kind() == ErrorKind::NotFound || e.kind() == ErrorKind::PermissionDenied =>
-            {
-                None
-            }
+            Err(e) if e.kind() == ErrorKind::NotFound || refused_for_policy(&path, &e) => None,
             Err(e) => return Err(e),
         };
         if let Some(record) = record {

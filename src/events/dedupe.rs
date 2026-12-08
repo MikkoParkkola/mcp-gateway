@@ -153,17 +153,17 @@ fn merge_stored(
     }
 }
 
-/// Drops the oldest ids (ties by id) until at most `max` remain.
+/// Drops the oldest ids (ties by id) until at most `max` remain, sorting the
+/// route once per call.
 fn hold_to(seen: &mut HashMap<String, DateTime<Utc>>, max: usize) {
-    while seen.len() > max {
-        let Some(oldest) = seen
-            .iter()
-            .min_by_key(|&(id, at)| (*at, id.clone()))
-            .map(|(id, _)| id.clone())
-        else {
-            break;
-        };
-        seen.remove(&oldest);
+    let Some(excess) = seen.len().checked_sub(max).filter(|n| *n > 0) else {
+        return;
+    };
+    let mut oldest_first: Vec<(DateTime<Utc>, String)> =
+        seen.iter().map(|(id, at)| (*at, id.clone())).collect();
+    oldest_first.sort_unstable();
+    for (_, id) in oldest_first.into_iter().take(excess) {
+        seen.remove(&id);
     }
 }
 

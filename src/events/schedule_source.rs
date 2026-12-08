@@ -258,32 +258,30 @@ impl ScheduleSource {
         if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
             return false;
         }
-        if state.loaded {
-            return true;
-        }
-        let stored = match super::records::load_records_strict::<Fired>(&self.dir) {
-            Ok(stored) => stored,
-            Err(error) => {
-                later.push(self.deferred("events: schedule ticks not loaded; tried again", error));
-                return false;
-            }
-        };
-        for (_, fired) in stored {
-            if state.stopped.contains(&fired.key) {
-                if let Err(error) =
-                    super::records::remove_record(&self.dir, &fired_file(&fired.key))
-                {
-                    later.push(
-                        self.deferred("events: stopped timer's tick state not removed", error),
-                    );
+        if !state.loaded {
+            let stored = match super::records::load_records_strict::<Fired>(&self.dir) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    later.push(self.deferred("events: schedule ticks not loaded; tried again", error));
+                    return false;
                 }
-                continue;
+            };
+            for (_, fired) in stored.into_iter().filter(|(_, f)| !state.stopped.contains(&f.key)) {
+                let held = state.last.entry(fired.key).or_insert(fired.last);
+                *held = (*held).max(fired.last);
             }
-            let held = state.last.entry(fired.key).or_insert(fired.last);
-            *held = (*held).max(fired.last);
+            state.loaded = true;
         }
-        state.stopped.clear();
-        state.loaded = true;
+        // A stop that could not reach `dir` is finished on the first call
+        // that can, loaded or not; one whose removal fails again stays.
+        for key in std::mem::take(&mut state.stopped) {
+            if let Err(error) =
+                super::records::remove_record_durable(&self.dir, &fired_file(&key))
+            {
+                later.push(self.deferred("events: stopped timer's tick state not removed", error));
+                state.stopped.insert(key);
+            }
+        }
         true
     }
 
@@ -619,7 +617,7 @@ impl EventSource for ScheduleSource {
         let persist = self.ready(&mut state, &mut later);
         state.last.remove(key);
         if persist {
-            if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
+            if let Err(error) = super::records::remove_record_durable(&self.dir, &fired_file(key)) {
                 later.push(self.deferred("events: schedule tick state not removed", error));
             }
         } else {

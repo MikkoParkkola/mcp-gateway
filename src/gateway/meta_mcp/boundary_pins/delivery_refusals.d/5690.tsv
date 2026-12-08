@@ -1,2 +1,2 @@
 # file	fn	callee	count	class	note (classes: see delivery_framing.rs)
-src/events/records.rs	create_private_dir	refusal	2	no-record	a private state directory of another account, or not a directory, refused before any chmod: fails events store or task store opening at start-up, a CLI credential command, or keeps a seen or schedule write in memory; never a call delivery
+src/events/records.rs	create_private_dir	refusal	2	no-record	a private state directory of another account, or not a directory, refused before any chmod: fails events store or task store opening at start-up, a CLI credential command, or keeps seen ids in memory only and holds back scheduled ticks; never a call delivery
