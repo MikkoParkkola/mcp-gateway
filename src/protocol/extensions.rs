@@ -15,7 +15,10 @@
 use serde_json::Value;
 
 /// An extension this gateway knows about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Declaration order is the canonical order an [`ExtensionSet`] keeps, so two
+/// sets with the same members compare equal however they were built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Extension {
     /// `io.modelcontextprotocol/tasks` — long-running calls, polled rather than
     /// held open.
@@ -101,7 +104,7 @@ impl ExtensionSet {
         // null, a number or a string let a malformed declaration switch on
         // behaviour the peer never validly negotiated — presence is not
         // agreement.
-        let supported = capabilities
+        let mut supported: Vec<Extension> = capabilities
             .get("extensions")
             .and_then(Value::as_object)
             .map(|map| {
@@ -111,6 +114,8 @@ impl ExtensionSet {
                     .collect()
             })
             .unwrap_or_default();
+        // The JSON map yields keys by identifier, not in `Extension` order.
+        supported.sort_unstable();
         Self { supported }
     }
 
