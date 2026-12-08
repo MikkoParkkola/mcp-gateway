@@ -31,8 +31,8 @@ pub use failsafe::{
 };
 pub use idempotency::{IdempotencyConfig, IdempotencyReadOnlyTool};
 pub use key_server::{
-    KeyServerConfig, KeyServerOidcConfig, KeyServerPolicyConfig, KeyServerProviderConfig,
-    PolicyMatchConfig, PolicyScopesConfig,
+    KeyServerConfig, KeyServerLoginConfig, KeyServerOidcConfig, KeyServerPolicyConfig,
+    KeyServerProviderConfig, PolicyMatchConfig, PolicyScopesConfig,
 };
 pub use oauth::OAuthConfig;
 pub use playbooks::PlaybooksConfig;

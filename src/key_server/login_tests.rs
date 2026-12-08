@@ -35,6 +35,7 @@ fn harness(domains: &[&str]) -> Harness {
             auto_discover: false,
             audiences: vec!["gw".to_string()],
             allowed_domains: domains.iter().map(|d| (*d).to_string()).collect(),
+            login: None,
         })
         .collect();
     let verifier = OidcVerifier::new(providers);
@@ -321,3 +322,6 @@ fn entra_shape_requires_exact_host_and_tenant_v2_path() {
         assert_eq!(super::entra_tenant(iss), None, "{iss}");
     }
 }
+
+#[path = "login_reserved_tests.rs"]
+mod reserved;

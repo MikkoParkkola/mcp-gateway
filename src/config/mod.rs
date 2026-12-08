@@ -37,12 +37,12 @@ pub use features::{
     CacheConfig, CapabilityConfig, CapabilityErrorBudgetSection, CircuitBreakerConfig,
     CodeModeConfig, ContextIntegrityConfig, ContextIntegrityPresetConfig, DEFAULT_MAX_WORKERS,
     ErrorBudgetSection, FailsafeConfig, HealthCheckConfig, IdempotencyConfig,
-    IdempotencyReadOnlyTool, IdentityGrantsConfig, KeyServerConfig, KeyServerOidcConfig,
-    KeyServerPolicyConfig, KeyServerProviderConfig, OAuthConfig, PlaybooksConfig,
-    PolicyMatchConfig, PolicyScopesConfig, RateLimitConfig, RemoteServerSigningConfig,
-    ResponseContractConfig, RetryConfig, RuntimeAvailabilityConfig, RuntimeConfig,
-    RuntimeProfileConfig, SecurityConfig, StreamingConfig, TasksConfig, ToolContractConfig,
-    WebhookConfig,
+    IdempotencyReadOnlyTool, IdentityGrantsConfig, KeyServerConfig, KeyServerLoginConfig,
+    KeyServerOidcConfig, KeyServerPolicyConfig, KeyServerProviderConfig, OAuthConfig,
+    PlaybooksConfig, PolicyMatchConfig, PolicyScopesConfig, RateLimitConfig,
+    RemoteServerSigningConfig, ResponseContractConfig, RetryConfig, RuntimeAvailabilityConfig,
+    RuntimeConfig, RuntimeProfileConfig, SecurityConfig, StreamingConfig, TasksConfig,
+    ToolContractConfig, WebhookConfig,
 };
 
 // Personal-account custody DTO only — not the rest of `personal_accounts`.
@@ -2009,6 +2009,10 @@ mod backend_oauth_env_refs {
         assert!(e.to_string().contains("client_secret"), "{e}");
     }
 }
+
+#[cfg(test)]
+#[path = "key_server_login_tests.rs"]
+mod key_server_login_tests;
 
 #[cfg(test)]
 mod cleartext_credential_guard {

@@ -209,6 +209,29 @@ pub struct KeyServerProviderConfig {
     /// Restrict to these email domains. Empty = any domain accepted.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Browser-login client for this provider. Its id may appear in no
+    /// provider's `audiences` and must differ from every other login id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<KeyServerLoginConfig>,
+}
+
+/// The OAuth client the browser-login leg uses at one provider.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct KeyServerLoginConfig {
+    /// Login client id. Never a bearer audience (client separation).
+    pub client_id: String,
+    /// Login client secret (`env:VAR_NAME` supported).
+    pub client_secret: String,
+}
+
+// Redacts the client secret (CWE-532); the id stays visible.
+impl std::fmt::Debug for KeyServerLoginConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyServerLoginConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"<redacted>")
+            .finish()
+    }
 }
 
 /// An access policy rule: match criteria + granted scopes.
@@ -271,6 +294,7 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
+            login: None,
         }
     }
 

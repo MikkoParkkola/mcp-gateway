@@ -103,6 +103,10 @@ pub enum OidcError {
     /// The OIDC discovery document returned a non-HTTPS `jwks_uri`.
     #[error("OIDC discovery returned insecure (non-HTTPS) jwks_uri: {0}")]
     InsecureJwksUri(String),
+
+    /// A bearer's `aud` member or `azp` is a reserved login client id.
+    #[error("token audience or authorized party is a reserved login client")]
+    ReservedClient,
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
@@ -774,6 +778,9 @@ mod tests {
 mod login;
 use login::LoginClaims;
 pub use login::{EntraIds, LoginError, LoginExpectation, SubjectMismatch, match_subject};
+#[path = "login_discovery.rs"]
+mod login_discovery;
+pub use login_discovery::{LoginDiscovery, LoginDiscoveryError, LoginEndpoints};
 
 #[cfg(test)]
 #[path = "oidc_es256_tests.rs"]

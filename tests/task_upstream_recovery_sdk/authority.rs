@@ -92,6 +92,7 @@ pub fn write_authenticated_config(
         auto_discover: true,
         audiences: vec![AUDIENCE.to_string()],
         allowed_domains: Vec::new(),
+        login: None,
     }];
     config.key_server.policies = grants
         .iter()
