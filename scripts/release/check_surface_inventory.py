@@ -12,12 +12,16 @@ routes (HTTP listener paths), lib (crate-root public items in src/lib.rs).
 Every public item below the crate root is held in docs/design/public-api.txt,
 and any difference from the code fails. To accept an intended API change, run
 `--write-public-api` and commit the file in the same PR. The snapshot is a
-lexical change detector, not a compiler: names only, and these limits stand:
-an out-of-line module inside an inline module is looked up without the inline
-module's directory; `extern` blocks and macro input are not told apart from
-module scope; a multiline `cfg(test)` can be misread; an explicit re-export
-plus an overlapping glob list one binding twice; the `use` parser here and
-`extract_lib` read renamed re-exports separately.
+lexical change detector for this repository, not a Rust parser; on 2026-12-08
+it differed from the previous matcher's list by one line (r#override). Limits
+that stand: names only, no signatures; an out-of-line module inside an inline
+module is looked up without the inline module's directory; `extern` blocks
+and macro input are not told apart from module scope; a multiline
+`cfg(test)` can be misread; an explicit re-export plus an overlapping glob
+list one binding twice; one module declared with several `#[path]` variants
+is read once; `pub use{..}` with no space, spaces around `::`, an alias of a
+module alias, and `super::` globs are not followed; `extract_lib` and the
+snapshot read use-trees separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
@@ -803,7 +807,10 @@ def _use_leaves(body: str) -> list[tuple[str, str]]:
     for _, part in split_top(inner, inner):
         part = part.strip()
         if part:
-            out += [(head + s if s != "self" else head.rstrip(":"), n) for s, n in _use_leaves(part)]
+            out += [
+                (head + s if s != "self" else head.rstrip(":"), n if n != "self" else head.rstrip(":").rsplit("::", 1)[-1])
+                for s, n in _use_leaves(part)
+            ]
     return out
 
 
@@ -821,6 +828,7 @@ def public_api(root: Path | None = None) -> list[str]:
         return next((c for c in (base / f"{name}.rs", base / name / "mod.rs") if c.exists()), None)
 
     scopes: dict[Path, tuple | None] = {}
+    walked: set[tuple] = set()
 
     def file_scope(f: Path) -> tuple | None:
         if f not in scopes:
@@ -856,8 +864,9 @@ def public_api(root: Path | None = None) -> list[str]:
 
     def walk_scope(scope: tuple, path: str, seen: tuple) -> None:
         f, code, mask, start, end = scope
-        if (f, start) in seen:
+        if (f, start) in seen or (f, start, path) in walked:
             return
+        walked.add((f, start, path))  # the walk of a scope under a path is the same every time
         seen += ((f, start),)
         depth = _depths(mask[start:end])
         base = depth[0] if depth else 0
@@ -874,7 +883,9 @@ def public_api(root: Path | None = None) -> list[str]:
                         origin, segs = root_scope, segs[1:]
                     elif segs and segs[0] == "self":
                         segs = segs[1:]
-                    target = resolve(origin, segs) if segs and "super" not in segs else None
+                    target = resolve(origin, segs) if segs and "super" not in segs and not src.startswith("::") else None
+                    if name == "_":
+                        continue  # `as _` binds no name
                     if name != "*":
                         found.add(f"{path}::{name} use")
                         if target is not None:  # a re-exported module: its public items are reachable under the new name
@@ -916,7 +927,7 @@ def public_api_errors(snapshot: Path = PUBLIC_API, root: Path | None = None) -> 
     try:
         text = snapshot.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return [f"{rel(snapshot)} is missing; create it with --write-public-api"]
+        return [f"{rel(snapshot)} is missing; create it with `python3 scripts/release/check_surface_inventory.py --write-public-api`"]
     want = {line for line in text.splitlines() if line.strip() and not line.startswith("#")}
     hint = f"if intended, run `python3 scripts/release/check_surface_inventory.py --write-public-api` and commit {rel(snapshot)} in this PR"
     return [f"new public item not in the snapshot: {x}; {hint}" for x in sorted(have - want)] + [

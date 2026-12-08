@@ -65,9 +65,9 @@ impl<'ast> Visit<'ast> for Public {
 /// the compiler's export resolution. The public-API snapshot
 /// (docs/design/public-api.txt, checked by
 /// `scripts/release/check_surface_inventory.py`) is a lexical change detector:
-/// it shows a module-level public item or re-export of either name as a diff
-/// to review, so a reviewer sees it, but it is not a compiler-backed
-/// proof; it lists no methods, so this walk stays.
+/// it lists the public items it can find, so a reviewer may see either name
+/// as a diff, but it can miss a re-export and is no proof; it lists no
+/// methods, so this walk stays.
 #[test]
 fn the_snapshot_writers_stay_removed_from_the_public_api() {
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];

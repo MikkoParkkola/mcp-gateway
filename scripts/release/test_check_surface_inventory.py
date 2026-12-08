@@ -709,6 +709,7 @@ def _api_of(files: dict[str, str]) -> list[str]:
 
     with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
         for name, text in files.items():
+            (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
             (Path(tmp) / name).write_text(text, encoding="utf-8")
         return inv.public_api(Path(tmp) / "lib.rs")
 
@@ -739,13 +740,48 @@ def test_public_api_ignores_formatting() -> None:
 def test_public_api_mismatch_names_the_full_regeneration_command() -> None:
     import tempfile
 
+    cmd = "python3 scripts/release/check_surface_inventory.py --write-public-api"
     with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
         lib = Path(tmp) / "lib.rs"
         lib.write_text("pub fn f() {}\n", encoding="utf-8")
         snap = Path(tmp) / "api.txt"
         snap.write_text("", encoding="utf-8")
         errors = inv.public_api_errors(snap, lib)
-    assert errors and all("python3 scripts/release/check_surface_inventory.py --write-public-api" in e for e in errors), errors
+        missing = inv.public_api_errors(Path(tmp) / "absent.txt", lib)
+    assert errors and all(cmd in e for e in errors), errors
+    assert missing and cmd in missing[0], missing
+
+
+def test_public_api_walks_converging_globs_once() -> None:
+    import time
+
+    levels = 17
+    files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
+    for i in range(levels):
+        files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
+        for side in ("p", "q"):
+            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
+    files[f"l{levels}.rs"] = "pub fn leaf() {}\n"
+    started = time.perf_counter()
+    found = _api_of(files)
+    took = time.perf_counter() - started
+    assert "mcp_gateway::leaf fn" in found, found
+    assert took < 2, f"converging globs took {took:.1f}s"
+
+
+def test_public_api_leading_colons_name_an_external_path() -> None:
+    found = _api_of({"lib.rs": "mod core {\n    pub mod fmt {\n        pub fn local() {}\n    }\n}\npub use ::core::fmt as external;\n"})
+    assert "mcp_gateway::external use" in found, found
+    assert not any(x.startswith("mcp_gateway::external::") for x in found), found
+
+
+def test_public_api_group_self_and_anonymous_imports() -> None:
+    mods = "mod hidden {\n    pub mod inner {\n        pub fn x() {}\n    }\n}\n"
+    found = _api_of({"lib.rs": mods + "pub use hidden::inner::{self};\n"})
+    assert "mcp_gateway::inner use" in found and "mcp_gateway::inner::x fn" in found, found
+    assert "mcp_gateway::self use" not in found, found
+    found = _api_of({"lib.rs": mods + "pub use hidden::inner as _;\n"})
+    assert not any("::_" in x for x in found), found
 
 
 if __name__ == "__main__":
