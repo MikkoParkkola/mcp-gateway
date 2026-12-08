@@ -438,13 +438,6 @@ mcp_gateway::config_reload::apply_patch use
 mcp_gateway::config_reload::compute_diff use
 mcp_gateway::config_reload::mutate_config_and_reload use
 mcp_gateway::config_reload::recover_before_start fn
-mcp_gateway::context_compression mod
-mcp_gateway::context_compression::CompressionConfig struct
-mcp_gateway::context_compression::CompressionStats struct
-mcp_gateway::context_compression::SessionCompressor struct
-mcp_gateway::context_compression::ToolGroup struct
-mcp_gateway::context_compression::jaccard_similarity fn
-mcp_gateway::context_compression::semantic_hash fn
 mcp_gateway::context_integrity mod
 mcp_gateway::context_integrity::CONTEXT_INTEGRITY_SCHEMA_VERSION const
 mcp_gateway::context_integrity::ContextActionRisk enum
