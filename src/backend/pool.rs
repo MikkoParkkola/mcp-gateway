@@ -271,6 +271,12 @@ impl Backend {
         }
     }
 
+    /// The fence this backend answers to, so a reload's replacement instance
+    /// can be attached to the same one before it serves.
+    pub(crate) fn retirements(&self) -> Option<Arc<GrantRetirements>> {
+        self.retirements.get().cloned()
+    }
+
     /// Fetch (or lazily create) the entry for `key` AND claim one in-flight slot
     /// on it, without releasing the shard guard in between.
     ///

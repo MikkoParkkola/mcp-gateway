@@ -279,7 +279,8 @@ impl Backend {
     /// underlying connection until OS teardown. In that case this method
     /// takes the transport back out and closes it itself before returning
     /// `None`, so the side that loses the race is the side that owns the
-    /// close.
+    /// close. An account retirement lands here the same way: the fence removes
+    /// the slot, this `ptr_eq` sees it, and the retry's fenced checkout refuses.
     pub(super) async fn reconcile_after_start(
         &self,
         key: &PoolKey,

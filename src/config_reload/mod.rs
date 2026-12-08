@@ -363,6 +363,8 @@ mod account_reload_tests;
 #[path = "account_reload_guard_tests.rs"]
 mod account_reload_guard_tests;
 
+mod replace;
+
 #[cfg(test)]
 mod restart_required_tests {
     use super::LiveConfig;
@@ -953,21 +955,17 @@ pub async fn apply_patch(
     }
 
     for (name, cfg) in &patch.backends_modified {
+        let old = registry.get(name);
         // Stop old instance (waits for transport close).
-        if let Some(old) = registry.get(name)
+        if let Some(old) = &old
             && let Err(e) = old.stop().await
         {
             warn!(backend = %name, error = %e, "Config reload: error stopping modified backend");
         }
         // Register replacement.
-        let runtime_plan = runtime_plan_for_backend(name, cfg, runtime_config);
-        let backend = Arc::new(Backend::new_with_runtime_plan(
-            name,
-            cfg.clone(),
-            failsafe_config,
-            cache_ttl,
-            runtime_plan,
-        ));
+        let plan = runtime_plan_for_backend(name, cfg, runtime_config);
+        let backend =
+            replace::replacement(name, cfg, old.as_deref(), failsafe_config, cache_ttl, plan);
         if registry.register(Arc::clone(&backend)) {
             info!(backend = %name, transport = %cfg.transport.transport_type(), "Config reload: backend updated");
         } else {
