@@ -363,6 +363,59 @@ fn an_unremovable_live_record_is_skipped_and_the_rest_are_swept() {
     );
 }
 
+/// A live entry's record that reads as a valid one but cannot be removed (its
+/// folder is read-only) is never acted on, on this sweep or the next: the
+/// live item is not deleted. A directory at the record path cannot show this,
+/// since a fallthrough would only find it unreadable.
+#[cfg(unix)]
+#[test]
+fn a_readable_unremovable_live_record_is_never_acted_on() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Root ignores folder permissions, so the removal cannot be made to fail.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    let live = login_as(root.path(), chain(&vault), NAME, b"live")
+        .unwrap()
+        .entry;
+    let sweeps = root.path().join("sweeps");
+    std::fs::create_dir_all(&sweeps).unwrap();
+    std::fs::set_permissions(&sweeps, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Old enough that a fallthrough would probe the item and delete it.
+    let record = serde_json::json!({ "entry": live, "started_at": 0 }).to_string();
+    crate::config_persistence::write_atomic(
+        &sweeps.join(format!("{live}.json")),
+        record.as_bytes(),
+        crate::config_persistence::FileMode::Private,
+        crate::config_persistence::Symlink::Replace,
+    )
+    .unwrap();
+    std::fs::set_permissions(&sweeps, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let runs: Vec<_> = (0..2)
+        .map(|_| {
+            crate::test_log_capture::capture_warnings(|| {
+                sweep(root.path(), chain(&vault), NAME, now(), soon())
+            })
+        })
+        .collect();
+    std::fs::set_permissions(&sweeps, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for (got, warned) in runs {
+        assert_eq!(got, Ok(Vec::new()), "nothing acted on");
+        assert!(warned.contains(&live), "the live one named: {warned:?}");
+    }
+    assert!(
+        vault.names().contains(&live),
+        "the live entry is never deleted"
+    );
+    assert_eq!(
+        listed(root.path(), "sweeps"),
+        vec![format!("{live}.json")],
+        "the record stays in place"
+    );
+}
+
 /// A record that cannot be read as one is skipped with a warning, and the
 /// profile's other records are still swept.
 #[test]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Sweep records: one per entry under `<root>/sweeps`, written as durably as
-//! an intent and removed once the entry is gone.
+//! Sweep records: one per entry under `<root>/sweeps`, written and removed as
+//! durably as an intent; a removal that fails leaves the record in place.
 
 use std::path::Path;
 
