@@ -69,10 +69,7 @@ fn entry(name: &str) -> Result<&str, StoreError> {
         (parts.next(), parts.next()),
         (Some(std::path::Component::Normal(part)), None) if part == name
     );
-    if !plain
-        || name.contains([':', '\\', '\0'])
-        || name.ends_with(['.', ' '])
-        || device_name(name)
+    if !plain || name.contains([':', '\\', '\0']) || name.ends_with(['.', ' ']) || device_name(name)
     {
         return Err(StoreError::Failed(
             "a secret entry name is not a file name".into(),
@@ -95,7 +92,9 @@ fn device_name(name: &str) -> bool {
     ) {
         return true;
     }
-    let numbered = upper.strip_prefix("COM").or_else(|| upper.strip_prefix("LPT"));
+    let numbered = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"));
     matches!(
         numbered,
         Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}")

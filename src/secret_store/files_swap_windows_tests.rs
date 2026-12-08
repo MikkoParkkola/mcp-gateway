@@ -156,7 +156,10 @@ fn w_delete_removes_from_the_judged_directory_and_leaves_the_linked_entry() {
         "the linked entry was removed"
     );
     assert_eq!(got, Ok(()));
-    assert!(!judged(&rig, swap).join(&name).exists(), "the judged entry stayed");
+    assert!(
+        !judged(&rig, swap).join(&name).exists(),
+        "the judged entry stayed"
+    );
 }
 
 #[test]
@@ -240,7 +243,11 @@ fn w_a_delete_that_leaves_the_name_pending_is_not_reported_done() {
     crate::win_acl::classic_delete_only(true);
     let got = rig.store.delete(&name);
     crate::win_acl::classic_delete_only(false);
-    assert_eq!(got, Err(StoreError::TimedOut), "a pending delete read as done");
+    assert_eq!(
+        got,
+        Err(StoreError::TimedOut),
+        "a pending delete read as done"
+    );
     drop(other);
     assert_eq!(
         rig.store.exists(&name),

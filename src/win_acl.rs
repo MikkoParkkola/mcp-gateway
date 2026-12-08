@@ -764,10 +764,10 @@ use shapes::{aligned, wide};
 
 // Opens and deletes relative to a held directory handle.
 mod relative;
-use relative::mark_deleted;
-pub(crate) use relative::{Relative, delete_now, open_in};
 #[cfg(test)]
 pub(crate) use relative::classic_delete_only;
+use relative::mark_deleted;
+pub(crate) use relative::{Relative, delete_now, open_in};
 
 #[cfg(tp3)]
 #[cfg(test)]

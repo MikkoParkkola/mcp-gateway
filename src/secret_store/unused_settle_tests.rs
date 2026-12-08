@@ -326,9 +326,30 @@ fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
     let store = crate::secret_store::FilesStore::new(dir.path());
     std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
     for name in [
-        "C:x", "c:", "a:b", "..", ".", "", "a/b", "a/", "a\\b", "a\0b", "a.", "a ", "a. ", "CON",
-        "con", "Nul.txt", "aux.a.b", "PRN", "COM1", "lpt9.log", "com\u{b9}", "CONIN$",
-        "conout$.x", "con .txt",
+        "C:x",
+        "c:",
+        "a:b",
+        "..",
+        ".",
+        "",
+        "a/b",
+        "a/",
+        "a\\b",
+        "a\0b",
+        "a.",
+        "a ",
+        "a. ",
+        "CON",
+        "con",
+        "Nul.txt",
+        "aux.a.b",
+        "PRN",
+        "COM1",
+        "lpt9.log",
+        "com\u{b9}",
+        "CONIN$",
+        "conout$.x",
+        "con .txt",
     ] {
         let refused = |got: &Result<(), StoreError>| matches!(got, Err(StoreError::Failed(why)) if why.contains("not a file name"));
         let exists = store.exists(name).map(|_| ());

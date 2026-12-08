@@ -34,7 +34,10 @@ fn refused(dir: &Path, why: &PrivacyRefusal) -> StoreError {
         PrivacyRefusal::ReparsePoint | PrivacyRefusal::NotRegular => {
             "the secrets directory is not a directory".to_owned()
         }
-        other => format!("the secrets directory {} is refused: {other:?}", dir.display()),
+        other => format!(
+            "the secrets directory {} is refused: {other:?}",
+            dir.display()
+        ),
     })
 }
 
@@ -109,9 +112,7 @@ impl Dir {
         delete_now(&file)?;
         drop(file);
         if self.exists(name)? {
-            return Err(io::Error::other(
-                "the name is still there after its delete",
-            ));
+            return Err(io::Error::other("the name is still there after its delete"));
         }
         Ok(true)
     }
