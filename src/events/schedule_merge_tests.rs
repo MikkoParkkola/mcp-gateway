@@ -90,4 +90,3 @@ async fn a_warning_is_written_with_the_lock_released() {
         "no warning was written under the lock"
     );
 }
-
