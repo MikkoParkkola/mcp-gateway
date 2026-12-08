@@ -10,6 +10,7 @@ use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use super::{Unlinked, changed};
 use crate::private_fs::PrivacyRefusal;
 use crate::secret_store::{StoreError, failed};
 use crate::win_acl::{Relative, delete_now, open_in};
@@ -23,10 +24,6 @@ pub(super) type Pin = OnceLock<Pinned>;
 pub(super) struct Pinned {
     _held: File,
     id: (u64, u128),
-}
-
-fn changed() -> StoreError {
-    StoreError::Failed("the secrets directory changed since this store first opened it".into())
 }
 
 fn refused(dir: &Path, why: &PrivacyRefusal) -> StoreError {
@@ -90,12 +87,22 @@ impl Dir {
         crate::private_fs::create_in(&self.0, name)
     }
 
-    pub(super) fn unlink(&self, name: &str) -> io::Result<()> {
-        delete_now(&open_in(&self.0, name, Relative::Delete)?)
+    /// Deletes through a handle-relative open. The delete handle is closed
+    /// before the name is looked for again: if it is still there, another
+    /// holder keeps the delete pending (a volume without POSIX deletes), so
+    /// the outcome is open. Any answer but "not found" counts as pending.
+    pub(super) fn unlink(&self, name: &str) -> io::Result<Unlinked> {
+        delete_now(&open_in(&self.0, name, Relative::Delete)?)?;
+        match open_in(&self.0, name, Relative::Inspect) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Unlinked::Gone),
+            _ => Ok(Unlinked::Pending),
+        }
     }
 
     /// Takes back the entry this create made through its own (unshared)
-    /// handle: nothing is looked up by name, so no other entry can go.
+    /// handle: nothing is looked up by name, so no other entry can go. The
+    /// caller closes that handle before the directory sync, since a classic
+    /// delete lands only at the last close.
     #[expect(
         clippy::unused_self,
         reason = "one API with the unix side, which unlinks through the held directory"

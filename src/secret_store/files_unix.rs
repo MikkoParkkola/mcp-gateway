@@ -11,6 +11,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use super::{Unlinked, changed};
 use crate::held_dir::{HeldDir, Refused};
 use crate::secret_store::inflight::{expected_owner, judge_owner_only};
 use crate::secret_store::{StoreError, failed};
@@ -23,10 +24,6 @@ pub(super) type Pin = OnceLock<Pinned>;
 pub(super) struct Pinned {
     _held: HeldDir,
     id: (u64, u64),
-}
-
-fn changed() -> StoreError {
-    StoreError::Failed("the secrets directory changed since this store first opened it".into())
 }
 
 /// The secrets directory, held for one call.
@@ -79,8 +76,8 @@ impl Dir {
         self.0.create_private(name)
     }
 
-    pub(super) fn unlink(&self, name: &str) -> io::Result<()> {
-        self.0.unlink(name)
+    pub(super) fn unlink(&self, name: &str) -> io::Result<Unlinked> {
+        self.0.unlink(name).map(|()| Unlinked::Gone)
     }
 
     /// Takes back `name` only while it is still `file`; `Ok(false)`: another
