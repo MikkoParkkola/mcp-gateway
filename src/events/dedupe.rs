@@ -29,9 +29,12 @@ pub(crate) struct Seen {
     dir: PathBuf,
     max_per_route: usize,
     routes: Mutex<Option<HashMap<String, SeenFile>>>,
-    /// Whether `dir` passed `create_private_dir`, asked once: a refused
-    /// directory is neither read nor written, and ids stay in memory.
-    dir_ok: std::sync::OnceLock<bool>,
+    /// Asked before `dir` is read or written: a refused directory is neither,
+    /// and ids stay in memory.
+    gate: super::records::DirGate,
+    /// Whether `dir`'s records have been merged into `routes` yet: on the
+    /// first call the directory is usable, not necessarily the first call.
+    merged: std::sync::atomic::AtomicBool,
 }
 
 impl Seen {
@@ -40,19 +43,14 @@ impl Seen {
             dir,
             max_per_route,
             routes: Mutex::new(None),
-            dir_ok: std::sync::OnceLock::new(),
+            gate: super::records::DirGate::new(),
+            merged: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     fn dir_ok(&self) -> bool {
-        *self.dir_ok.get_or_init(|| {
-            let Err(error) = super::records::create_private_dir(&self.dir) else {
-                return true;
-            };
-            let path = self.dir.display();
-            tracing::warn!(%error, %path, "events: seen directory refused; inbound ids are kept in memory only");
-            false
-        })
+        self.gate
+            .usable(&self.dir, "seen", "inbound ids are kept in memory only")
     }
 
     /// Record `key` for `route` at `now`; `false` when it was already seen
@@ -63,7 +61,10 @@ impl Seen {
     /// the upgrade if a busy route makes this measurable.
     pub(crate) fn first_sighting(&self, route: &str, key: &str, now: DateTime<Utc>) -> bool {
         let mut guard = self.routes.lock();
-        let routes = guard.get_or_insert_with(|| self.load());
+        let routes = guard.get_or_insert_with(HashMap::new);
+        if self.dir_ok() && !self.merged.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.merge_stored(routes);
+        }
         let file = routes.entry(route.to_owned()).or_insert_with(|| SeenFile {
             v: 1,
             route: route.to_owned(),
@@ -97,14 +98,22 @@ impl Seen {
         true
     }
 
-    fn load(&self) -> HashMap<String, SeenFile> {
-        if !self.dir_ok() {
-            return HashMap::new();
+    /// Adds `dir`'s records under what `routes` already holds: an id seen
+    /// in memory keeps its time.
+    fn merge_stored(&self, routes: &mut HashMap<String, SeenFile>) {
+        use std::collections::hash_map::Entry;
+        for (_, file) in load_records::<SeenFile>(&self.dir) {
+            match routes.entry(file.route.clone()) {
+                Entry::Vacant(slot) => {
+                    slot.insert(file);
+                }
+                Entry::Occupied(mut held) => {
+                    for (id, at) in file.seen {
+                        held.get_mut().seen.entry(id).or_insert(at);
+                    }
+                }
+            }
         }
-        load_records::<SeenFile>(&self.dir)
-            .into_iter()
-            .map(|(_, file)| (file.route.clone(), file))
-            .collect()
     }
 }
 

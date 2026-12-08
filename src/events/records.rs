@@ -432,13 +432,15 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
             Refused::ForeignOwner => Error::new(
                 ErrorKind::PermissionDenied,
-                std::format!(
+                Final(std::format!(
                     "{shown} belongs to another account; refusing to use it as a private directory"
-                ),
+                )),
             ),
             Refused::NotDir => Error::new(
                 ErrorKind::PermissionDenied,
-                std::format!("{shown} is not a directory (a link is not followed)"),
+                Final(std::format!(
+                    "{shown} is not a directory (a link is not followed)"
+                )),
             ),
             Refused::Io(e) => e,
         };
@@ -478,6 +480,66 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         match crate::private_fs::create_dir_private(dir) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
             other => other,
+        }
+    }
+}
+
+/// The payload of a [`create_private_dir`] refusal that stays true until
+/// someone changes the directory: another account's, or not a directory.
+#[derive(Debug)]
+#[cfg_attr(
+    not(unix),
+    expect(dead_code, reason = "only the unix helper refuses for good")
+)]
+struct Final(String);
+
+impl std::fmt::Display for Final {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Final {}
+
+/// A store's private directory, asked about until the answer is final. Made
+/// and owned, or refused for good, is remembered; a passing I/O error is
+/// asked again on the next use, warned once per run of failures.
+pub(crate) struct DirGate {
+    verdict: std::sync::OnceLock<bool>,
+    failing: std::sync::atomic::AtomicBool,
+}
+
+impl DirGate {
+    pub(crate) const fn new() -> Self {
+        Self {
+            verdict: std::sync::OnceLock::new(),
+            failing: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Whether `dir` may be read and written now. `store` names it in the
+    /// warn, `lost` says what a refusal costs.
+    pub(crate) fn usable(&self, dir: &Path, store: &'static str, lost: &'static str) -> bool {
+        use std::sync::atomic::Ordering;
+        if let Some(&usable) = self.verdict.get() {
+            return usable;
+        }
+        let path = dir.display();
+        match create_private_dir(dir) {
+            Ok(()) => {
+                self.failing.store(false, Ordering::Relaxed);
+                *self.verdict.get_or_init(|| true)
+            }
+            Err(error) if error.get_ref().is_some_and(|inner| inner.is::<Final>()) => {
+                tracing::warn!(%error, %path, store, lost, "events: private directory refused");
+                *self.verdict.get_or_init(|| false)
+            }
+            Err(error) => {
+                if !self.failing.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(%error, %path, store, lost, "events: private directory unavailable; asked again on next use");
+                }
+                false
+            }
         }
     }
 }

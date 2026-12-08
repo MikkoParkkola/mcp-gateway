@@ -65,7 +65,7 @@ pub(super) fn judge_store_dir(dir: &Path) -> Result<(DirPin, Option<DirId>), Sto
     let Ok(stat) = held.stat() else {
         return Err(StoreError::Uninspectable);
     };
-    if stat.mode & 0o7777 != STORE_MODE {
+    if !mode_is(stat.mode, STORE_MODE) {
         tracing::warn!(path = %shown_path, mode = stat.mode & 0o7777, "task store directory mode is not 0700 on the judged handle");
         return Err(StoreError::UnsafeStore);
     }
@@ -75,7 +75,14 @@ pub(super) fn judge_store_dir(dir: &Path) -> Result<(DirPin, Option<DirId>), Sto
 #[cfg(unix)]
 pub(super) fn has_mode(meta: &fs::Metadata, expected: u32) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    meta.mode() & 0o7777 == expected
+    mode_is(meta.mode(), expected)
+}
+
+/// Whether permission bits `mode` are exactly `expected` (file type bits
+/// ignored): the one mode predicate for paths and handles alike.
+#[cfg(unix)]
+fn mode_is(mode: u32, expected: u32) -> bool {
+    mode & 0o7777 == expected
 }
 
 /// The shared private-directory helper: owner judged before any chmod.

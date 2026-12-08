@@ -219,8 +219,11 @@ pub(crate) struct ScheduleSource {
     timers: parking_lot::Mutex<HashMap<String, Timer>>,
     /// Last emitted tick per timer key, read from `dir` once.
     last: parking_lot::Mutex<Option<HashMap<String, DateTime<Utc>>>>,
-    /// See [`Self::dir_ok`].
-    dir_ok: std::sync::OnceLock<bool>,
+    /// Asked before `dir` is read or written; see [`Self::dir_ok`].
+    gate: super::records::DirGate,
+    /// Whether `dir`'s ticks have been merged into `last` yet: on the first
+    /// tick the directory is usable.
+    merged: std::sync::atomic::AtomicBool,
 }
 
 impl ScheduleSource {
@@ -232,32 +235,23 @@ impl ScheduleSource {
             max_per_principal: hub.config.schedule.max_timers_per_principal,
             timers: parking_lot::Mutex::new(HashMap::new()),
             last: parking_lot::Mutex::new(None),
-            dir_ok: std::sync::OnceLock::new(),
+            gate: super::records::DirGate::new(),
+            merged: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    fn load(&self) -> HashMap<String, DateTime<Utc>> {
-        if !self.dir_ok() {
-            return HashMap::new();
+    /// Adds `dir`'s recorded ticks under what `last` already holds.
+    fn merge_stored(&self, last: &mut HashMap<String, DateTime<Utc>>) {
+        for (_, fired) in super::records::load_records::<Fired>(&self.dir) {
+            last.entry(fired.key).or_insert(fired.last);
         }
-        super::records::load_records::<Fired>(&self.dir)
-            .into_iter()
-            .map(|(_, fired)| (fired.key, fired.last))
-            .collect()
     }
 
-    /// Whether `dir` passed `create_private_dir`, asked once. A refused
-    /// directory is neither read nor written, so no tick is recorded and,
-    /// by the floor's rule, none is sent.
+    /// Whether `dir` may be used now. A refused directory is neither read nor
+    /// written, so no tick is recorded and, by the floor's rule, none is sent.
     fn dir_ok(&self) -> bool {
-        *self.dir_ok.get_or_init(|| {
-            let Err(error) = super::records::create_private_dir(&self.dir) else {
-                return true;
-            };
-            let path = self.dir.display();
-            tracing::warn!(%error, %path, "events: schedule state directory refused; scheduled ticks are not sent");
-            false
-        })
+        self.gate
+            .usable(&self.dir, "schedule", "scheduled ticks are not sent")
     }
 
     /// Fire every timer whose expression matches the minute of `now` and
@@ -278,7 +272,10 @@ impl ScheduleSource {
             .map(|(key, timer)| (key.clone(), timer.label.clone()))
             .collect();
         let mut guard = self.last.lock();
-        let last = guard.get_or_insert_with(|| self.load());
+        let last = guard.get_or_insert_with(HashMap::new);
+        if self.dir_ok() && !self.merged.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.merge_stored(last);
+        }
         self.prune(last, minute);
         // Logged once `guard` is released.
         let mut unpersisted = Vec::new();
