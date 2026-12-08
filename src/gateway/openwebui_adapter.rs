@@ -424,9 +424,9 @@ fn verify(
         // taken from it would flow into role mapping as if an IdP had verified
         // it.
         email: String::new(),
-        name: None,
         groups: Vec::new(),
         issuer: namespaced_issuer(&runtime.installation_id),
+        ..Default::default()
     })
 }
 

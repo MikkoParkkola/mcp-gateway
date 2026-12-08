@@ -268,9 +268,9 @@ fn identity(subject: &str, email: &str) -> VerifiedIdentity {
     VerifiedIdentity {
         subject: subject.to_string(),
         email: email.to_string(),
-        name: None,
         groups: Vec::new(),
         issuer: "https://issuer.example".to_string(),
+        ..Default::default()
     }
 }
 

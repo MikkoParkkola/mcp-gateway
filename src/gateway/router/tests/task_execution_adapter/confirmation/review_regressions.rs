@@ -41,9 +41,9 @@ fn alice() -> String {
     VerifiedIdentity {
         subject: "alice".to_string(),
         email: "alice@adapter.test".to_string(),
-        name: None,
         groups: Vec::new(),
         issuer: "https://idp.adapter.test".to_string(),
+        ..Default::default()
     }
     .stable_actor_id()
 }

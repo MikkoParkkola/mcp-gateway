@@ -1277,9 +1277,9 @@ fn verified(subject: &str) -> crate::key_server::oidc::VerifiedIdentity {
     crate::key_server::oidc::VerifiedIdentity {
         subject: subject.to_string(),
         email: format!("{subject}@example.test"),
-        name: None,
         groups: Vec::new(),
         issuer: "https://issuer.example.test".to_string(),
+        ..Default::default()
     }
 }
 

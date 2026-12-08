@@ -191,9 +191,9 @@ mod tests {
         VerifiedIdentity {
             subject: subject.to_string(),
             email: email.to_string(),
-            name: None,
             groups: vec![],
             issuer: issuer.to_string(),
+            ..Default::default()
         }
     }
 

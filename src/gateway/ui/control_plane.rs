@@ -1412,9 +1412,9 @@ mod role_wiring_tests {
         VerifiedIdentity {
             subject: "s".to_string(),
             email: "a@corp".to_string(),
-            name: None,
             groups: groups.iter().map(|g| (*g).to_string()).collect(),
             issuer: issuer.to_string(),
+            ..Default::default()
         }
     }
 

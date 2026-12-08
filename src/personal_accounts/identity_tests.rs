@@ -32,6 +32,7 @@ fn identity() -> VerifiedIdentity {
         name: Some("Alice Example".into()),
         groups: vec!["engineering".into()],
         issuer: ISSUER.into(),
+        ..Default::default()
     }
 }
 

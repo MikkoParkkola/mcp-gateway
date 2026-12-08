@@ -274,9 +274,9 @@ mod tests {
         VerifiedIdentity {
             subject: subject.to_string(),
             email: email.to_string(),
-            name: None,
             groups: Vec::new(),
             issuer: "https://accounts.google.com".to_string(),
+            ..Default::default()
         }
     }
 

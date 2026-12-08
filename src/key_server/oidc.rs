@@ -106,7 +106,7 @@ pub enum OidcError {
 }
 
 /// Verified identity extracted from a valid OIDC ID token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VerifiedIdentity {
     /// OIDC `sub` claim (opaque user ID).
     pub subject: String,
@@ -120,6 +120,9 @@ pub struct VerifiedIdentity {
     pub groups: Vec<String>,
     /// Issuer URL.
     pub issuer: String,
+    /// Entra `oid`/`tid`, flattened so the wire keeps top-level keys.
+    #[serde(flatten)]
+    pub entra: EntraIds,
 }
 
 impl VerifiedIdentity {
@@ -168,6 +171,8 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    #[serde(flatten)]
+    login: LoginClaims,
 }
 
 /// Cached JWKS entry.
@@ -358,17 +363,14 @@ impl OidcVerifier {
         }
     }
 
-    /// Verify an OIDC ID token and return the extracted identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OidcError`] if the token is invalid, expired, from an unknown
-    /// issuer, signed with an unknown key, or violates domain restrictions.
-    pub async fn verify(
+    /// Signature, issuer, expiry and age: the checks every ID token passes.
+    /// Audience and domain are judged by the caller (`login.rs`), because the
+    /// bearer and browser-login flows judge them differently.
+    async fn verify_signed(
         &self,
         token: &str,
         config: &KeyServerOidcConfig,
-    ) -> Result<VerifiedIdentity, OidcError> {
+    ) -> Result<(&KeyServerProviderConfig, IdTokenClaims), OidcError> {
         // Decode header without verification to extract issuer claim for provider lookup
         let header = jsonwebtoken::decode_header(token)?;
 
@@ -446,30 +448,7 @@ impl OidcVerifier {
             );
         }
 
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
-
-        // Domain allowlist check
-        if !provider.allowed_domains.is_empty() {
-            let email = claims.email.as_deref().unwrap_or("");
-            let domain = email.split('@').next_back().unwrap_or("");
-            if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(OidcError::DomainNotAllowed(domain.to_string()));
-            }
-        }
-
-        Ok(VerifiedIdentity {
-            subject: claims.sub,
-            email: claims.email.unwrap_or_default(),
-            name: claims.name,
-            groups: claims.groups.unwrap_or_default(),
-            issuer: claims.iss,
-        })
+        Ok((provider, claims))
     }
 
     /// Find a decoding key by `kid`, refreshing the JWKS cache if not found.
@@ -751,6 +730,7 @@ mod tests {
             name: Some("Alice".to_string()),
             groups: vec!["ml-engineers".to_string()],
             issuer: "https://accounts.google.com".to_string(),
+            ..Default::default()
         };
 
         // WHEN: serialized to JSON
@@ -768,16 +748,16 @@ mod tests {
         let a = VerifiedIdentity {
             subject: "b:c".to_string(),
             email: "x@y".to_string(),
-            name: None,
             groups: vec![],
             issuer: "https://idp/a".to_string(),
+            ..Default::default()
         };
         let b = VerifiedIdentity {
             subject: "c".to_string(),
             email: "x@y".to_string(),
-            name: None,
             groups: vec![],
             issuer: "https://idp/a:b".to_string(),
+            ..Default::default()
         };
         // Naive format collides: "oidc:https://idp/a:b:c" for both.
         assert_eq!(
@@ -789,6 +769,11 @@ mod tests {
         assert_ne!(a.stable_actor_id(), b.stable_actor_id());
     }
 }
+
+#[path = "login.rs"]
+mod login;
+use login::LoginClaims;
+pub use login::{EntraIds, LoginError, LoginExpectation, SubjectMismatch, match_subject};
 
 #[cfg(test)]
 #[path = "oidc_es256_tests.rs"]

@@ -524,9 +524,9 @@ mod tests {
             identity: VerifiedIdentity {
                 subject: "sub".to_string(),
                 email: "alice@example.com".to_string(),
-                name: None,
                 groups: Vec::new(),
                 issuer: "https://accounts.google.com".to_string(),
+                ..Default::default()
             },
             scopes: TokenScopes::default(),
             iat: now,
@@ -558,9 +558,9 @@ mod tests {
             identity: VerifiedIdentity {
                 subject: "sub".to_string(),
                 email: "alice@example.com".to_string(),
-                name: None,
                 groups: Vec::new(),
                 issuer: "https://accounts.google.com".to_string(),
+                ..Default::default()
             },
             scopes: TokenScopes {
                 backends: vec!["tavily".to_string()],

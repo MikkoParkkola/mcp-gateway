@@ -2172,6 +2172,7 @@ mod caller_identity_tests {
             name: Some("Owner".to_string()),
             groups: Vec::new(),
             issuer: "https://issuer.example".to_string(),
+            ..Default::default()
         };
 
         let subject = caller_grant_subject(Some(&verified), &headers, true, None, None).unwrap();

@@ -154,9 +154,9 @@ accounts:
                 .insert(crate::key_server::oidc::VerifiedIdentity {
                     subject: "another-user".into(),
                     email: String::new(),
-                    name: None,
                     groups: Vec::new(),
                     issuer: "https://identity.invalid".into(),
+                    ..Default::default()
                 });
         }
         let response = router.clone().oneshot(request).await.unwrap();

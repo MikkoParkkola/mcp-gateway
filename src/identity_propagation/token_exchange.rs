@@ -436,9 +436,9 @@ mod tests {
         VerifiedIdentity {
             subject: subject.to_string(),
             email: format!("{subject}@corp"),
-            name: None,
             groups: vec!["eng".to_string()],
             issuer: "https://idp".to_string(),
+            ..Default::default()
         }
     }
 

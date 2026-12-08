@@ -939,9 +939,9 @@ mod http {
             request.extensions_mut().insert(VerifiedIdentity {
                 subject: subject.to_string(),
                 email: format!("{subject}@task-1.test"),
-                name: None,
                 groups: Vec::new(),
                 issuer: "https://idp.task-1.test".to_string(),
+                ..Default::default()
             });
         }
         create_router(state)

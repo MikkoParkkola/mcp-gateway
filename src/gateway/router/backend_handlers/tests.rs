@@ -194,9 +194,9 @@ mod identity_propagation_audit {
         VerifiedIdentity {
             subject: subject.to_string(),
             email: "user@test.invalid".to_string(),
-            name: None,
             groups: vec![],
             issuer: "https://idp.test.invalid".to_string(),
+            ..Default::default()
         }
     }
 

@@ -9,10 +9,10 @@ use super::*;
 use crate::security::firewall::response_tests::audit::capture_warnings;
 use jsonwebtoken::EncodingKey;
 
-const KID: &str = "k1";
+pub(super) const KID: &str = "k1";
 
 /// An EC signing key and the JWKS that publishes its public half.
-fn ec_issuer_key(alg: &'static rcgen::SignatureAlgorithm) -> (EncodingKey, JwkSet) {
+pub(super) fn ec_issuer_key(alg: &'static rcgen::SignatureAlgorithm) -> (EncodingKey, JwkSet) {
     use base64::Engine as _;
     let pair = rcgen::KeyPair::generate_for(alg).expect("EC key pair");
     let point = pair.public_key_raw();

@@ -174,6 +174,7 @@ mod tests {
             name: Some("Alice".to_string()),
             groups: Vec::new(),
             issuer: "https://accounts.google.com".to_string(),
+            ..Default::default()
         }
     }
 

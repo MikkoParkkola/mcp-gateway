@@ -142,6 +142,7 @@ pub(super) fn identity(subject: &str) -> VerifiedIdentity {
         name: Some(DISPLAY_NAME.to_string()),
         groups: vec!["everyone".to_string()],
         issuer: INBOUND_ISSUER.to_string(),
+        ..Default::default()
     }
 }
 

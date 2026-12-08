@@ -138,9 +138,9 @@ fn identity() -> VerifiedIdentity {
     VerifiedIdentity {
         subject: "user-1".to_string(),
         email: "user@example.test".to_string(),
-        name: None,
         groups: Vec::new(),
         issuer: "https://issuer.example.test".to_string(),
+        ..Default::default()
     }
 }
 

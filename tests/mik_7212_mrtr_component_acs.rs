@@ -168,9 +168,9 @@ fn caller(subject: &str) -> VerifiedIdentity {
     VerifiedIdentity {
         subject: subject.to_string(),
         email: format!("{subject}@corp"),
-        name: None,
         groups: Vec::new(),
         issuer: "https://idp".to_string(),
+        ..Default::default()
     }
 }
 

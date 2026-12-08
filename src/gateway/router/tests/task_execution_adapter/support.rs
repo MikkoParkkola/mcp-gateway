@@ -290,9 +290,9 @@ fn http_request(principal: Option<&str>, body: &Value) -> axum::http::Request<ax
             .insert(crate::key_server::oidc::VerifiedIdentity {
                 subject: subject.to_string(),
                 email: format!("{subject}@adapter.test"),
-                name: None,
                 groups: Vec::new(),
                 issuer: "https://idp.adapter.test".to_string(),
+                ..Default::default()
             });
     }
     request

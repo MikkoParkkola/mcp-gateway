@@ -138,9 +138,9 @@ fn listen_request(principal: &str, body: &Value) -> axum::http::Request<axum::bo
         .insert(crate::key_server::oidc::VerifiedIdentity {
             subject: subject.to_string(),
             email: format!("{subject}@adapter.test"),
-            name: None,
             groups: Vec::new(),
             issuer: "https://idp.adapter.test".to_string(),
+            ..Default::default()
         });
     request
 }

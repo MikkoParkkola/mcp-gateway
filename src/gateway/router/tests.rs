@@ -1460,9 +1460,9 @@ async fn backend_handler_required_mint_without_route_audit_fails_closed_generica
     request.extensions_mut().insert(VerifiedIdentity {
         subject: "alice".to_string(),
         email: "alice@corp".to_string(),
-        name: None,
         groups: vec![],
         issuer: "https://idp".to_string(),
+        ..Default::default()
     });
 
     let response = router.oneshot(request).await.unwrap();

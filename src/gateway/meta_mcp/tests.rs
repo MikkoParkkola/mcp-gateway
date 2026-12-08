@@ -3431,9 +3431,9 @@ static NAMED_CALLER: std::sync::LazyLock<crate::key_server::oidc::VerifiedIdenti
     std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
         subject: "traveller-1".to_string(),
         email: "traveller@example.test".to_string(),
-        name: None,
         groups: vec![],
         issuer: "https://idp.example.test".to_string(),
+        ..Default::default()
     });
 
 /// What a client declared, read through the production parser.
@@ -5843,18 +5843,18 @@ static CACHE_PRINCIPAL_ALICE: std::sync::LazyLock<crate::key_server::oidc::Verif
     std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
         subject: "alice".to_string(),
         email: "alice@example.test".to_string(),
-        name: None,
         groups: vec![],
         issuer: "https://idp.example.test".to_string(),
+        ..Default::default()
     });
 
 static CACHE_PRINCIPAL_BOB: std::sync::LazyLock<crate::key_server::oidc::VerifiedIdentity> =
     std::sync::LazyLock::new(|| crate::key_server::oidc::VerifiedIdentity {
         subject: "bob".to_string(),
         email: "bob@example.test".to_string(),
-        name: None,
         groups: vec![],
         issuer: "https://idp.example.test".to_string(),
+        ..Default::default()
     });
 
 /// CACHE.4.c — the two principals of 4.b, through the live cache.

@@ -4910,9 +4910,9 @@ mod identity_propagation_enforcement_tests {
         VerifiedIdentity {
             subject: "alice".to_string(),
             email: "alice@corp".to_string(),
-            name: None,
             groups: vec![],
             issuer: "https://idp".to_string(),
+            ..Default::default()
         }
     }
 
@@ -5726,9 +5726,9 @@ mod identity_propagation_enforcement_tests {
         let bob_identity = VerifiedIdentity {
             subject: "bob".to_string(),
             email: "bob@corp".to_string(),
-            name: None,
             groups: vec![],
             issuer: "https://idp".to_string(),
+            ..Default::default()
         };
         let bob = m
             .resolve_caller_credential("memory", &idp_cfg(true), Some(&bob_identity))
