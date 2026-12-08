@@ -343,3 +343,6 @@ impl PersonalAccountStore {
             .map_or(0, |authority| authority.authorization_generation(&digest))
     }
 }
+
+#[path = "bounds_fence_tests.rs"]
+mod bounds_fence_tests;

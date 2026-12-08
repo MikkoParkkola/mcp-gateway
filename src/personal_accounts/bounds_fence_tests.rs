@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Fences of keys that hold no grant are tombstones outside the entry cap.
+//! They must stop short of the byte limit, so a fence or disconnect of a grant
+//! that exists can still be written.
+
+use super::{alice, grant, settings};
+use crate::personal_accounts::{AccountError, AccountKey, PersonalAccountStore};
+
+/// A store whose sealed manifest may not exceed `bytes`.
+fn small_store(bytes: usize) -> (tempfile::TempDir, PersonalAccountStore) {
+    let root = tempfile::tempdir().expect("temp root");
+    let mut config = settings(root.path());
+    config.max_authority_bytes = bytes;
+    config.max_entries = 10_000;
+    let store = PersonalAccountStore::initialize(config).expect("initialize");
+    (root, store)
+}
+
+/// Fence never-connected keys until the store refuses one.
+fn fence_strangers(store: &PersonalAccountStore) -> AccountError {
+    (0..10_000)
+        .find_map(|n| {
+            let stranger = AccountKey {
+                principal_subject: format!("stranger-{n}"),
+                ..alice()
+            };
+            store.fence_authorization(&stranger).err()
+        })
+        .expect("the byte limit is reached")
+}
+
+#[test]
+fn absent_fences_leave_room_to_fence_an_existing_grant() {
+    // GIVEN: a connected grant in a store with a small byte budget
+    let (_root, store) = small_store(16_384);
+    let mut record = grant("synthetic-small-store-access");
+    record.provider_account_id = Some("sub-small".into());
+    store.commit_grant(&alice(), &record).expect("seed");
+    // WHEN: fences of keys with no grant fill the manifest
+    let refused = fence_strangers(&store);
+    // THEN: they stop as a capacity answer, and the grant can still be
+    // disconnected and fenced
+    assert_eq!(refused, AccountError::CapacityExhausted);
+    let ticket = store.begin_disconnect(&alice()).expect("disconnect fits");
+    assert!(ticket.is_some());
+    store
+        .fence_authorization(&alice())
+        .expect("fencing the existing grant fits");
+}
