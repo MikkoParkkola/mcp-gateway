@@ -109,6 +109,14 @@ impl GrantRetirements {
         !self.state.lock().retired(key)
     }
 
+    /// [`Self::admits`] for the per-user slot `binding` names, for a cached
+    /// answer that never reaches a pool.
+    pub(crate) fn admits_binding(&self, binding: &str) -> bool {
+        self.admits(&PoolKey::PerUser {
+            binding: binding.to_owned(),
+        })
+    }
+
     /// Retire every slot of `digest` below `generation` in every attached pool.
     ///
     /// Slots are removed even with requests in flight: a generation move means

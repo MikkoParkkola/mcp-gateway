@@ -5,7 +5,6 @@
 //! binding the request prepared is checked against the same fence here.
 
 use super::MetaMcp;
-use crate::backend::PoolKey;
 use crate::identity_propagation::PreparedAccountCredential;
 use crate::{Error, Result};
 
@@ -29,10 +28,7 @@ impl MetaMcp {
             .get(server)
             .and_then(|backend| backend.retirements())
             .or_else(|| prepared.and_then(PreparedAccountCredential::retirements));
-        let key = PoolKey::PerUser {
-            binding: binding.to_owned(),
-        };
-        if fence.is_some_and(|fence| !fence.admits(&key)) {
+        if fence.is_some_and(|fence| !fence.admits_binding(binding)) {
             return Err(Error::BackendUnavailable(format!(
                 "{server}: the account authorization this result was prepared under was retired"
             )));
