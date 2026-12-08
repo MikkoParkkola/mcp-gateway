@@ -212,16 +212,16 @@ async fn exchange_token(
 
     // Resolve policy (let..else is cleaner than match + early return)
     let Some(scopes) = ks.policy.resolve_scopes(&identity, &requested) else {
-        warn!(email = %identity.email, "No policy matched");
+        warn!(email = %identity.email, "No policy grants the requested scopes");
         let ev = AuditEvent::denied(
-            format!("no policy matched for {}", identity.email),
+            format!("no policy grants requested scopes for {}", identity.email),
             client_ip,
         );
         audit::emit(&ev);
         return error_response(
             StatusCode::FORBIDDEN,
             "access_denied",
-            "No access policy matched for this identity",
+            "No access policy grants the requested scopes for this identity",
         );
     };
 
