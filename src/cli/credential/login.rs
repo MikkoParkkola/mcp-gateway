@@ -193,6 +193,19 @@ pub(crate) fn login(
         reached(Step::ScratchWritten)?;
     }
     if let Err(error) = publish(backend, &intent.entry, secret) {
+        if let (Backend::Keychain { .. }, CredentialError::Store(StoreError::Exists)) =
+            (backend, &error)
+        {
+            // An item already at a fresh 128-bit name was not placed by this
+            // create: not ours, so it is never queued for a sweep. Only the
+            // intent goes, and nothing is deleted.
+            tracing::warn!(
+                entry = intent.entry.as_str(),
+                "an item already holds the chosen keychain name; it is kept"
+            );
+            files::clear_intent(root, name)?;
+            return Err(error);
+        }
         // Undone under the same rules as a crash; an undo that cannot decide
         // keeps the intent and reports that instead.
         undo(root, backend, name, &intent)?;
@@ -299,6 +312,10 @@ fn undo(
         if files::read_sweep(root, entry)?.is_none() {
             write_sweep_record(root, entry)?;
         }
+        // A visible record may come from a write that stopped after its
+        // rename and before its folder sync; the sync runs here either way,
+        // so the intent is cleared only once the record is durable.
+        files::sync_sweeps(root, entry)?;
         reached(Step::SweepRecorded)?;
         return finish(root, backend, name, intent);
     }
@@ -349,8 +366,8 @@ fn write_sweep_record(root: &Path, entry: &str) -> Result<(), CredentialError> {
     files::write_sweep(root, entry, &bytes)
 }
 
-/// When the record for `entry` was made; a record that cannot be read as one
-/// is refused, and the sweep keeps it.
+/// When the record for `entry` was made; a record that cannot be read as one,
+/// or whose time does not fit the clock, is refused (never a panic).
 fn started_at(root: &Path, entry: &str) -> Result<SystemTime, CredentialError> {
     let bytes = files::read_sweep(root, entry)?.ok_or(CredentialError::Missing)?;
     let record: SweepRecord = serde_json::from_slice(&bytes)
@@ -358,7 +375,9 @@ fn started_at(root: &Path, entry: &str) -> Result<SystemTime, CredentialError> {
     if record.entry != entry {
         return Err(CredentialError::Refused("not a sweep record"));
     }
-    Ok(SystemTime::UNIX_EPOCH + Duration::from_secs(record.started_at))
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(record.started_at))
+        .ok_or(CredentialError::Refused("a sweep record's time is out of range"))
 }
 
 /// Sweeps profile `name`'s records of keychain creates that may still land.
@@ -387,17 +406,28 @@ pub(crate) fn sweep(
             return Ok(Vec::new());
         };
         let live = read_profile(root, name)?.map(|profile| profile.entry);
+        let prefix = format!("{id}.{name}.");
         let mut due = Vec::new();
-        for entry in files::list_sweeps(root, &format!("{id}.{name}."))? {
-            if !ours_on_keychain(root, name, &entry)? {
+        for entry in files::list_sweeps(root, &prefix)? {
+            // Exactly `<id>.<name>.<32 hex>`, so profile `a` never takes a
+            // record of profile `a.b`.
+            if !entry.strip_prefix(&prefix).is_some_and(is_hex32) {
                 continue;
             }
             if live.as_deref() == Some(entry.as_str()) {
                 files::remove_sweep(root, &entry)?;
                 continue;
             }
-            let started = started_at(root, &entry)?;
-            due.push((entry, started));
+            // One unreadable record is skipped, named, and kept; the rest
+            // are still swept.
+            match started_at(root, &entry) {
+                Ok(started) => due.push((entry, started)),
+                Err(error) => tracing::warn!(
+                    entry = entry.as_str(),
+                    ?error,
+                    "a sweep record cannot be read; it is skipped and kept"
+                ),
+            }
         }
         due
     };
@@ -411,7 +441,10 @@ pub(crate) fn sweep(
                     reached(Step::SweepDeleted)?;
                     Swept::Deleted
                 }
-                Err(_) => Swept::Undecided,
+                Err(error) => {
+                    tracing::warn!(entry = entry.as_str(), ?error, "a sweep delete failed; kept");
+                    Swept::Undecided
+                }
             },
             Ok(false) if age >= DROP_AFTER => {
                 tracing::warn!(
@@ -428,7 +461,10 @@ pub(crate) fn sweep(
                 Swept::Aging
             }
             Ok(false) => Swept::Kept,
-            Err(_) => Swept::Undecided,
+            Err(error) => {
+                tracing::warn!(entry = entry.as_str(), ?error, "a sweep probe did not answer; kept");
+                Swept::Undecided
+            }
         };
         if matches!(outcome, Swept::Deleted | Swept::Expired) {
             finished.push(entry.clone());

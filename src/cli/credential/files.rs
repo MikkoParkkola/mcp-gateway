@@ -65,6 +65,15 @@ pub(super) fn list_sweeps(root: &Path, prefix: &str) -> Result<Vec<String>, Cred
     Ok(entries)
 }
 
+/// Syncs the sweep records' folder, so a record a stopped write left visible
+/// but unsynced is durable before an intent that relies on it is cleared.
+pub(super) fn sync_sweeps(root: &Path, entry: &str) -> Result<(), CredentialError> {
+    one_name(entry)?;
+    let (dir, _pin) = readable_dir(root, SWEEPS)?;
+    sync_dir_of(&dir.join(format!("{entry}.json")))
+        .map_err(|e| failed("sync the sweep directory", &e))
+}
+
 /// Removes the sweep record for `entry`, durably; one already absent is done.
 pub(super) fn remove_sweep(root: &Path, entry: &str) -> Result<(), CredentialError> {
     one_name(entry)?;
