@@ -177,8 +177,13 @@ async fn a_valid_parent_reaches_the_backend_with_a_new_span_in_both_carriers() {
         assert_eq!(call.meta("baggage"), None, "{era:?}");
         assert_eq!(call.meta("progressToken"), Some(json!("tok-1")), "{era:?}");
         if era == Some(PeerEra::Modern) {
-            assert!(call.meta("protocolVersion").is_some(), "sibling lost");
-            assert!(call.meta("clientCapabilities").is_some(), "sibling lost");
+            let meta = &call.body["params"]["_meta"];
+            for key in [
+                crate::protocol::meta::KEY_PROTOCOL_VERSION,
+                crate::protocol::meta::KEY_CLIENT_CAPABILITIES,
+            ] {
+                assert!(meta.get(key).is_some(), "sibling {key} lost: {meta}");
+            }
         }
     }
 }
@@ -246,8 +251,15 @@ async fn each_resend_attempt_gets_its_own_span_from_the_original_parent() {
     let (url, seen) = capturing_server(true);
     let transport = transport_at(&url, &[]);
     set_default_session(&transport, "stale-session");
+    // Permitted: a call the backend annotated as safe to re-issue.
     transport
-        .request("tools/call", Some(call_params(traced_meta())))
+        .request_with_headers(
+            "tools/call",
+            Some(call_params(traced_meta())),
+            &[],
+            None,
+            crate::transport::ResendPermission::Permitted,
+        )
         .await
         .expect("the resend answered");
     let calls = calls(&seen);
