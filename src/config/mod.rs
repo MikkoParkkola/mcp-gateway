@@ -719,6 +719,11 @@ impl Config {
         if let Some(token) = self.key_server.admin_token.as_mut() {
             subst(token);
         }
+        for oauth in self.backends.values_mut().filter_map(|b| b.oauth.as_mut()) {
+            for slot in [oauth.client_id.as_mut(), oauth.client_secret.as_mut()] {
+                slot.map(&mut subst);
+            }
+        }
         // Record names only. Leave `env:` spellings in place so a rewrite cannot
         // persist decoded account key material.
         if let Some(accounts) = &self.accounts {
@@ -1217,6 +1222,18 @@ impl Config {
             && let Some(token) = self.key_server.admin_token.as_deref()
         {
             Self::validate_env_reference("key_server.admin_token", token, overlay)?;
+        }
+
+        for backend in self.backends.values().filter(|b| b.enabled) {
+            let Some(oauth) = backend.oauth.as_ref().filter(|o| o.enabled) else {
+                continue;
+            };
+            if let Some(id) = oauth.client_id.as_deref() {
+                Self::validate_env_reference("backends.*.oauth.client_id", id, overlay)?;
+            }
+            if let Some(secret) = oauth.client_secret.as_deref() {
+                Self::validate_env_reference("backends.*.oauth.client_secret", secret, overlay)?;
+            }
         }
 
         Ok(())
@@ -1941,6 +1958,51 @@ mod cwe532_debug_redaction {
             dbg.contains("client-123"),
             "client_id should stay visible: {dbg}"
         );
+    }
+}
+
+#[cfg(test)]
+mod backend_oauth_env_refs {
+    use super::*;
+
+    fn config_with(client_id: &str, client_secret: &str) -> Config {
+        let mut backend = BackendConfig::default();
+        backend.oauth = Some(OAuthConfig {
+            client_id: Some(client_id.to_string()),
+            client_secret: Some(client_secret.to_string()),
+            ..Default::default()
+        });
+        let mut config = Config::default();
+        config.backends.insert("google_drive".to_string(), backend);
+        config
+    }
+
+    fn overlay(contents: &str) -> (tempfile::TempDir, EnvOverlay) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("oauth.env");
+        std::fs::write(&path, contents).unwrap();
+        let overlay = EnvOverlay::from_paths(std::slice::from_ref(&path));
+        (dir, overlay)
+    }
+
+    #[test]
+    fn env_references_in_backend_oauth_credentials_are_resolved() {
+        let (_dir, env) = overlay("G_ID=cid-1\nG_SECRET=s3cr3t\n");
+        let mut config = config_with("env:G_ID", "env:G_SECRET");
+        config.resolve_secret_refs(&env);
+        let oauth = config.backends["google_drive"].oauth.as_ref().unwrap();
+        assert_eq!(oauth.client_id.as_deref(), Some("cid-1"));
+        assert_eq!(oauth.client_secret.as_deref(), Some("s3cr3t"));
+        config.validate_required_env_references(&env).unwrap();
+    }
+
+    #[test]
+    fn an_unresolvable_backend_oauth_reference_is_refused() {
+        let (_dir, env) = overlay("OTHER=x\n");
+        let mut config = config_with("plain-client-id", "env:MISSING_SECRET");
+        config.resolve_secret_refs(&env);
+        let e = config.validate_required_env_references(&env).unwrap_err();
+        assert!(e.to_string().contains("client_secret"), "{e}");
     }
 }
 

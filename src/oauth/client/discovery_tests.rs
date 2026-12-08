@@ -102,7 +102,7 @@ async fn a_path_aware_document_naming_another_resource_is_refused_without_fallba
     })
     .await;
     let e = err_text(init(&format!("{base}/mcp/v1"), None).await);
-    assert!(e.contains("resource"), "unexpected error: {e}");
+    assert!(e.contains("different resource"), "unexpected error: {e}");
 }
 
 #[tokio::test]
@@ -146,7 +146,7 @@ async fn an_origin_document_naming_some_other_resource_is_refused() {
     })
     .await;
     let e = err_text(init(&format!("{base}/mcp"), None).await);
-    assert!(e.contains("resource"), "unexpected error: {e}");
+    assert!(e.contains("different resource"), "unexpected error: {e}");
 }
 
 // ── Issuer pin (Google: advertised `https://accounts.google.com/`, metadata
@@ -200,5 +200,43 @@ async fn a_pin_cannot_point_at_a_different_authorization_server() {
 async fn a_cleartext_pin_off_this_machine_is_refused() {
     let (resource, _) = google_shaped().await;
     let e = err_text(init(&resource, Some("http://accounts.example.com")).await);
-    assert!(e.contains("pin"), "unexpected error: {e}");
+    assert!(e.contains("must be https"), "unexpected error: {e}");
+}
+
+#[tokio::test]
+async fn a_path_aware_document_naming_only_the_origin_is_refused() {
+    let auth = auth_server("").await;
+    let base = serve(|b| {
+        vec![
+            (
+                format!("{PRM}/mcp/v1"),
+                json!({ "resource": b, "authorization_servers": [auth] }),
+            ),
+            (
+                PRM.to_string(),
+                json!({ "resource": b, "authorization_servers": [auth] }),
+            ),
+        ]
+    })
+    .await;
+    let e = err_text(init(&format!("{base}/mcp/v1"), None).await);
+    assert!(e.contains("different resource"), "unexpected error: {e}");
+}
+
+#[tokio::test]
+async fn with_no_resource_metadata_the_origin_fallback_still_works() {
+    let base = serve(|b| {
+        vec![(
+            ASM.to_string(),
+            json!({
+                "issuer": b,
+                "authorization_endpoint": format!("{b}/authorize"),
+                "token_endpoint": format!("{b}/token"),
+            }),
+        )]
+    })
+    .await;
+    init(&format!("{base}/mcp"), None)
+        .await
+        .expect("servers without protected-resource metadata keep working");
 }
