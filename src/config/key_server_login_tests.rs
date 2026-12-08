@@ -158,20 +158,17 @@ fn blank_login_client_secret_refused_after_resolution() {
 }
 
 #[test]
-fn entra_allowed_domains_without_tenants_refused() {
+fn entra_allowed_domains_refused_at_startup() {
     let mut config = enabled(vec![provider(ENTRA, &["gw"], None)]);
     config.key_server.oidc[0].allowed_domains = vec!["example.com".to_string()];
-    let e = config.key_server.validate().unwrap_err();
-    assert!(e.to_string().contains("allowed_tenants"), "{e}");
-    // Falsifier: naming the tenants makes the same provider valid.
-    config.key_server.oidc[0].allowed_tenants = vec!["t-1".to_string()];
+    let msg = config.key_server.validate().unwrap_err().to_string();
+    assert!(msg.contains("tenant is the membership boundary"), "{msg}");
+    assert!(msg.contains("`email` is never trusted"), "{msg}");
+    // Falsifier: the same Entra provider without `allowed_domains` is valid,
+    // and a non-Entra provider keeps its `allowed_domains`.
+    config.key_server.oidc[0].allowed_domains.clear();
     config.key_server.validate().unwrap();
-}
-
-#[test]
-fn allowed_tenants_on_non_entra_provider_refused() {
-    let mut config = enabled(vec![provider("https://a.example", &["gw"], None)]);
-    config.key_server.oidc[0].allowed_tenants = vec!["t-1".to_string()];
-    let e = config.key_server.validate().unwrap_err();
-    assert!(e.to_string().contains("allowed_tenants"), "{e}");
+    let mut plain = enabled(vec![provider("https://a.example", &["gw"], None)]);
+    plain.key_server.oidc[0].allowed_domains = vec!["example.com".to_string()];
+    plain.key_server.validate().unwrap();
 }

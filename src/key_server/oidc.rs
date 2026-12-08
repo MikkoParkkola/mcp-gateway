@@ -73,6 +73,13 @@ pub enum OidcError {
     #[error("Unknown key ID: {0}")]
     UnknownKeyId(String),
 
+    /// The token's `email` domain is not in the configured allow-list. Still
+    /// what a bearer domain refusal returns; other membership refusals are
+    /// [`OidcError::Membership`], which replaces this in the next major.
+    #[deprecated(note = "match `Membership` too; this is removed in the next major")]
+    #[error("Email domain not allowed: {0}")]
+    DomainNotAllowed(String),
+
     /// The identity is outside the provider's tenant or domain allowlist.
     #[error(transparent)]
     Membership(#[from] MembershipError),

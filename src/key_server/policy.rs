@@ -472,4 +472,25 @@ mod tests {
         // THEN: only brave_search granted
         assert_eq!(result, vec!["brave_search"]);
     }
+
+    #[test]
+    fn entra_email_never_selects_an_email_or_domain_rule() {
+        // GIVEN: one domain rule and one exact-email rule
+        const ENTRA: &str =
+            "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+        let mut admin = company_rule();
+        admin.match_criteria.domain = None;
+        admin.match_criteria.email = Some("admin@company.com".to_string());
+        let req = RequestedScopes::default();
+
+        // WHEN / THEN: an Entra identity whose (unverified) email is set to
+        // the rule's value selects neither
+        for engine in [make_engine(vec![company_rule()]), make_engine(vec![admin])] {
+            let forged = make_identity("admin@company.com", ENTRA, &[]);
+            assert!(engine.resolve_scopes(&forged, &req).is_none());
+            // Falsifier: the same email from a non-Entra issuer still matches.
+            let plain = make_identity("admin@company.com", "https://accounts.google.com", &[]);
+            assert!(engine.resolve_scopes(&plain, &req).is_some());
+        }
+    }
 }

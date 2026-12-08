@@ -143,6 +143,21 @@ async fn assert_refused(server: &Server, want: &LoginDiscoveryError) {
 }
 
 #[tokio::test]
+async fn login_discovery_refuses_discovery_url_with_userinfo() {
+    let server = serve(valid).await;
+    let d = discovery(&server);
+    let mut p = provider(&server.origin);
+    let authority = server.origin.trim_start_matches("https://");
+    p.discovery_url = Some(format!("https://u:p@{authority}{WELL_KNOWN}"));
+    let err = d.endpoints(&p).await.unwrap_err();
+    assert_eq!(err, LoginDiscoveryError::InsecureDiscoveryUrl);
+    assert_eq!(server.hits.load(Ordering::SeqCst), 0, "nothing fetched");
+    // Falsifier: the same URL without userinfo is fetched and accepted.
+    p.discovery_url = Some(format!("{}{WELL_KNOWN}", server.origin));
+    d.endpoints(&p).await.expect("no userinfo accepted");
+}
+
+#[tokio::test]
 async fn login_discovery_refuses_http() {
     let d = LoginDiscovery::new().unwrap();
     let err = d.endpoints(&provider("http://idp.test")).await.unwrap_err();

@@ -120,6 +120,9 @@ pub enum MembershipError {
     /// The email domain is not exactly one of the allowed domains.
     #[error("token email domain is not allowed")]
     DomainNotAllowed,
+    /// Google: `hd` is missing or is not the domain the email matched.
+    #[error("token hosted domain does not match the email domain")]
+    HostedDomain,
 }
 
 /// Why a browser login does not bind to the requester.

@@ -17,17 +17,18 @@ const TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
 const ENTRA: &str = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
 const CLIENT: &str = "browser-login";
 const NONCE: &str = "n-0123456789abcdef";
+const GOOGLE: &str = "https://accounts.google.com";
 
 struct Harness {
     key: EncodingKey,
     verifier: OidcVerifier,
 }
 
-/// One verifier trusting `PLAIN` and `ENTRA`, both with `domains` and the
+/// One verifier trusting `PLAIN`, `ENTRA` and `GOOGLE`, all with `domains` and the
 /// login client `CLIENT`, JWKS seeded.
 fn harness(domains: &[&str]) -> Harness {
     let (key, jwks) = ec_issuer_key(&rcgen::PKCS_ECDSA_P384_SHA384);
-    let providers = [PLAIN, ENTRA]
+    let providers = [PLAIN, ENTRA, GOOGLE]
         .iter()
         .map(|iss| KeyServerProviderConfig {
             issuer: (*iss).to_string(),
@@ -44,7 +45,7 @@ fn harness(domains: &[&str]) -> Harness {
         })
         .collect();
     let verifier = OidcVerifier::new(providers);
-    for iss in [PLAIN, ENTRA] {
+    for iss in [PLAIN, ENTRA, GOOGLE] {
         let cached = CachedJwks {
             keys: jwks.clone(),
             fetched_at: Instant::now(),
@@ -192,100 +193,6 @@ fn restricted_login_requires_exact_email_domain() {
             "{email}: {r:?}"
         );
     }
-}
-
-/// The harness with `allowed_domains: ["example.com"]` everywhere and
-/// `tenants` as the Entra provider's `allowed_tenants`.
-fn entra_restricted(tenants: &[&str]) -> Harness {
-    let mut h = harness(&["example.com"]);
-    h.verifier.providers[1].allowed_tenants = tenants.iter().map(|t| (*t).to_string()).collect();
-    h
-}
-
-const TENANT_REFUSED: Result<(), MembershipError> = Err(MembershipError::Tenant);
-
-fn login_membership(r: &Result<VerifiedIdentity, LoginError>) -> Result<(), MembershipError> {
-    match r {
-        Err(LoginError::Membership(m)) => Err(*m),
-        _ => Ok(()),
-    }
-}
-
-fn bearer_membership(r: &Result<VerifiedIdentity, OidcError>) -> Result<(), MembershipError> {
-    match r {
-        Err(OidcError::Membership(m)) => Err(*m),
-        _ => Ok(()),
-    }
-}
-
-/// nOAuth: an attacker-set Entra `email` in an allowed domain never admits a
-/// tenant outside `allowed_tenants`, even its own issuer-path tenant.
-#[test]
-fn entra_login_email_in_allowed_domain_does_not_admit_unlisted_tenant() {
-    let h = entra_restricted(&["another-tenant"]);
-    let forged = json!({ "tid": TENANT, "oid": "o-1", "email": "ceo@example.com" });
-    let r = login(&h, ENTRA, forged.clone());
-    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
-    // Falsifier: listing the tenant admits the same token.
-    let h = entra_restricted(&[TENANT]);
-    login(&h, ENTRA, forged).expect("listed tenant accepted");
-}
-
-/// On Entra `tid` decides; the email domain and `email_verified` are unread.
-#[test]
-fn entra_login_listed_tenant_ignores_email() {
-    let h = entra_restricted(&[TENANT]);
-    let other = json!({ "tid": TENANT, "email": "ann@other.test", "email_verified": Value::Null });
-    login(&h, ENTRA, other).expect("listed tenant, any email");
-    // A listed tenant that is not the issuer-path tenant is still refused.
-    let h = entra_restricted(&[TENANT, "other"]);
-    let r = login(&h, ENTRA, json!({ "tid": "other" }));
-    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
-}
-
-/// Fail closed: Entra with `allowed_domains` but no tenant list (refused at
-/// startup) admits nobody rather than trusting `email`.
-#[test]
-fn entra_login_domains_without_tenants_admits_nobody() {
-    let h = entra_restricted(&[]);
-    let r = login(&h, ENTRA, json!({ "tid": TENANT }));
-    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
-}
-
-/// Pre-existing on the bearer path: an Entra bearer with an allowed-domain
-/// `email` from a foreign tenant was accepted on `email` alone.
-#[test]
-fn entra_bearer_email_in_allowed_domain_does_not_admit_foreign_tenant() {
-    let h = entra_restricted(&[TENANT]);
-    let forged = json!({ "aud": "gw", "tid": "attacker-tenant", "email": "ceo@example.com" });
-    let r = bearer(&h, ENTRA, forged);
-    assert_eq!(bearer_membership(&r), TENANT_REFUSED, "{r:?}");
-    // Falsifier: the listed tenant is accepted.
-    bearer(&h, ENTRA, json!({ "aud": "gw", "tid": TENANT })).expect("listed tenant");
-}
-
-/// The bearer path now asks for a verified email, as the login path does.
-#[test]
-fn restricted_bearer_requires_verified_email() {
-    let h = harness(&["example.com"]);
-    let r = bearer(
-        &h,
-        PLAIN,
-        json!({ "aud": "gw", "email_verified": Value::Null }),
-    );
-    assert_eq!(
-        bearer_membership(&r),
-        Err(MembershipError::EmailUnverified),
-        "{r:?}"
-    );
-    // Falsifier: the verified-email path (Google and others) still works.
-    bearer(&h, PLAIN, json!({ "aud": "gw" })).expect("verified email in allowed domain");
-    let r = bearer(&h, PLAIN, json!({ "aud": "gw", "email": "ann@other.test" }));
-    assert_eq!(
-        bearer_membership(&r),
-        Err(MembershipError::DomainNotAllowed),
-        "{r:?}"
-    );
 }
 
 #[test]
@@ -441,3 +348,7 @@ fn entra_shape_requires_exact_host_and_tenant_v2_path() {
 
 #[path = "login_reserved_tests.rs"]
 mod reserved;
+
+// Tenant, domain and hosted-domain membership on both paths.
+#[path = "login_membership_tests.rs"]
+mod membership;
