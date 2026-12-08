@@ -16,7 +16,7 @@ use tracing::{debug, info, warn};
 
 use super::cached_metadata::CachedMetadata;
 use super::pool::{PoolKey, PooledEntry};
-use super::{Backend, RestartOutcome};
+use super::{Backend, RestartOutcome, retirements::Closing};
 use crate::config::{BackendConfig, RuntimeConfig, TransportConfig};
 use crate::oauth::{OAuthClient, OAuthClientConfig, TokenStorage};
 use crate::runtime::{RuntimeLaunchCommand, RuntimeLaunchMode, RuntimePlan, RuntimeProviderKind};
@@ -164,7 +164,7 @@ impl Backend {
             last_used: std::sync::atomic::AtomicU64::new(0),
             semaphore: Semaphore::new(100), // Max concurrent requests
             request_count: std::sync::atomic::AtomicU64::new(0),
-            replaced_transport_cleanups: parking_lot::Mutex::new(super::CleanupState::default()),
+            replaced_transport_cleanups: Arc::default(),
             lifecycle: tokio::sync::RwLock::new(()),
             stop_once: tokio::sync::Mutex::new(()),
             stopped: std::sync::atomic::AtomicBool::new(false),
@@ -234,6 +234,11 @@ impl Backend {
             }
 
             let _start_guard = entry.start_lock.lock().await;
+            // Waiting may have spanned a retirement: refuse a retired
+            // generation, and re-derive when the slot was swapped out.
+            if !Arc::ptr_eq(&self.pooled_entry(key)?, &entry) {
+                continue;
+            }
 
             {
                 let transport = entry.transport.read();
@@ -707,8 +712,7 @@ impl Backend {
                 .collect()
         };
 
-        self.close_pooled_transports(transports, self.budgets.close_stage)
-            .await;
+        Self::close_pooled_transports(&self.name, transports, self.budgets.close_stage).await;
 
         self.await_starts_in_flight(self.budgets.drain).await;
 
@@ -795,24 +799,24 @@ impl Backend {
     /// after another. Without a bound here one wedged backend hangs gateway
     /// shutdown forever - and stopping backends concurrently does not help,
     /// because joining them waits for the slowest.
-    async fn close_pooled_transports(&self, transports: Vec<Arc<dyn Transport>>, budget: Duration) {
+    pub(super) async fn close_pooled_transports(name: &str, transports: Closing, budget: Duration) {
         let until = tokio::time::Instant::now() + budget;
         for transport in transports {
             let remaining = until.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 warn!(
-                    backend = %self.name,
+                    backend = %name,
                     "Ran out of time closing pooled transports; abandoning the rest"
                 );
                 return;
             }
             match tokio::time::timeout(remaining, transport.close()).await {
                 Ok(Err(error)) => {
-                    warn!(backend = %self.name, %error, "Failed to close pooled transport");
+                    warn!(backend = %name, %error, "Failed to close pooled transport");
                 }
                 Err(_) => {
                     warn!(
-                        backend = %self.name,
+                        backend = %name,
                         "Timed out closing a pooled transport; abandoning it"
                     );
                 }

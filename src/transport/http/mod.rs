@@ -1727,7 +1727,7 @@ impl Transport for HttpTransport {
             Err(err) => is_session_expired_error(err),
             Ok(resp) => is_session_expired_response(resp),
         };
-        if had_session && session_expired {
+        if had_session && session_expired && super::recovery_admitted() {
             // Heal the session on BOTH branches: it really is dead, and leaving
             // the stale bucket in place poisons every later call through this
             // identity — including the ones that ARE allowed to be resent.

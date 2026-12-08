@@ -255,19 +255,41 @@ impl Backend {
         };
         fence
             .admit(key, || self.pooled_entry_with(key, under_guard))
-            .ok_or_else(|| {
-                Error::BackendUnavailable(format!(
-                    "{}: the account authorization this session was opened under was retired",
-                    self.name
-                ))
-            })
+            .ok_or_else(|| self.retired_error())
+    }
+
+    /// The refusal for a request whose account generation was retired.
+    fn retired_error(&self) -> Error {
+        Error::BackendUnavailable(format!(
+            "{}: the account authorization this session was opened under was retired",
+            self.name
+        ))
+    }
+
+    /// The gate a dispatch under `key` consults before each resend, retry or
+    /// session recovery: open while `key`'s generation is live, and always
+    /// open for a backend without an account fence.
+    pub(super) fn resend_gate(&self, key: &PoolKey) -> crate::transport::ResendGate {
+        let fence = self.retirements.get().cloned();
+        let key = key.clone();
+        Arc::new(move || fence.as_ref().is_none_or(|fence| fence.admits(&key)))
+    }
+
+    /// [`Self::resend_gate`]'s refusal, or `None` while it is open.
+    pub(super) fn resend_refusal(&self, gate: &crate::transport::ResendGate) -> Option<Error> {
+        (!gate()).then(|| self.retired_error())
     }
 
     /// Let custody's fence retire this backend's per-user slots. Only the first
     /// attach counts; a backend answers to one custody for its lifetime.
     pub(crate) fn attach_retirements(&self, fence: &Arc<GrantRetirements>) {
         if self.retirements.set(Arc::clone(fence)).is_ok() {
-            fence.attach(&self.pool);
+            fence.attach(super::retirements::PoolPeer {
+                pool: Arc::downgrade(&self.pool),
+                closes: Arc::downgrade(&self.replaced_transport_cleanups),
+                name: self.name.clone(),
+                budget: self.budgets.close_stage,
+            });
         }
     }
 

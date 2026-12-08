@@ -125,7 +125,7 @@ pub struct Backend {
     /// `force_restart` racing shutdown can register a cleanup after the final
     /// drain — or worse, start a whole new child process after `stop()` has
     /// torn the backend down, leaving an orphan nothing will ever close.
-    replaced_transport_cleanups: parking_lot::Mutex<CleanupState>,
+    replaced_transport_cleanups: Arc<parking_lot::Mutex<CleanupState>>,
     /// Serialises whole lifecycle transitions against each other.
     ///
     /// The `stopping` latch alone is not enough: `force_restart` reads it, then

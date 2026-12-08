@@ -270,6 +270,11 @@ fn cache_binding(
 /// where v1 carried the token revision.
 const BINDING_PREFIX: &str = "acct:v2:";
 
+/// Whether `binding` claims to be a [`cache_binding`], decodable or not.
+pub(crate) fn is_account_binding(binding: &str) -> bool {
+    binding.starts_with(BINDING_PREFIX)
+}
+
 /// The account digest and authorization generation a [`cache_binding`] names,
 /// or `None` for any other binding. It sits beside the encoder so the format
 /// has one owner: the pool fence reads it, and nothing else parses a binding.

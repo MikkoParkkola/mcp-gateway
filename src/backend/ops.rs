@@ -335,13 +335,20 @@ impl Backend {
         // closure to the caller's borrow lifetime (MIK-6784).
         let identity_key = identity_key.map(str::to_string);
         let (perm, policy) = self.resend_decision(&entry.failsafe, method, params.as_ref());
+        // Every attempt, and every session recovery inside one, first asks
+        // whether the generation this slot was checked out under still lives.
+        let gate = self.resend_gate(&key);
         let attempt = || {
+            let refusal = self.resend_refusal(&gate);
             let transport = std::sync::Arc::clone(&transport);
             let method = method.to_string();
             let params = params.clone();
             let extra_headers = extra_headers.clone();
             let identity_key = identity_key.clone();
             async move {
+                if let Some(refusal) = refusal {
+                    return Err(refusal);
+                }
                 match attempts {
                     Attempts::WithRetry => {
                         transport
@@ -367,10 +374,13 @@ impl Backend {
                 }
             }
         };
-        let result = match attempts {
-            Attempts::WithRetry => with_retry(&policy, &name, attempt).await,
-            Attempts::TaskCapabilityOnce => attempt().await,
+        let dispatch = async {
+            match attempts {
+                Attempts::WithRetry => with_retry(&policy, &name, attempt).await,
+                Attempts::TaskCapabilityOnce => attempt().await,
+            }
         };
+        let result = crate::transport::gated(std::sync::Arc::clone(&gate), dispatch).await;
 
         // Calculate latency
         let latency = start_time.elapsed();

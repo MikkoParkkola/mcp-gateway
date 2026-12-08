@@ -259,11 +259,14 @@ enum GrantState {
 /// remembers the authorization generations it was acquired over, and on drop,
 /// still holding the mutex, retires pooled sessions of every key whose
 /// generation moved. That makes the authority lock the one place a generation
-/// advance reaches the pools, whichever writer advanced it.
+/// advance reaches the pools, whichever writer advanced it. An acquisition
+/// that leaves the authority poisoned closes the fence instead: custody can
+/// no longer say which generations live.
 struct AuthorityGuard<'store> {
     guard: parking_lot::MutexGuard<'store, Option<Authority>>,
+    /// `None` when acquired already poisoned.
     /// ponytail: cloned per acquisition; it holds only keys ever advanced.
-    before: BTreeMap<String, u64>,
+    before: Option<BTreeMap<String, u64>>,
     retirements: &'store crate::backend::GrantRetirements,
     #[cfg(test)]
     ticket: consent::witness::Ticket,
@@ -285,12 +288,16 @@ impl std::ops::DerefMut for AuthorityGuard<'_> {
 
 impl Drop for AuthorityGuard<'_> {
     fn drop(&mut self) {
-        if let Some(held) = self.guard.as_ref() {
-            for (digest, generation) in &held.authorization_generations {
-                if self.before.get(digest) != Some(generation) {
-                    self.retirements.retire(digest, *generation);
+        match (self.guard.as_ref(), self.before.as_ref()) {
+            (Some(held), Some(before)) => {
+                for (digest, generation) in &held.authorization_generations {
+                    if before.get(digest) != Some(generation) {
+                        self.retirements.retire(digest, *generation);
+                    }
                 }
             }
+            (None, Some(_)) => self.retirements.close_admission(),
+            _ => {}
         }
         // Logged before the mutex itself is released, which is what makes
         // "released, then the competitor acquired" a causal order rather than
@@ -361,8 +368,7 @@ impl PersonalAccountStore {
         AuthorityGuard {
             before: guard
                 .as_ref()
-                .map(|held| held.authorization_generations.clone())
-                .unwrap_or_default(),
+                .map(|held| held.authorization_generations.clone()),
             guard,
             retirements: &self.retirements,
             #[cfg(test)]
@@ -520,7 +526,7 @@ pub(crate) use worker::{CustodyError, CustodyStartError};
 pub use vault::ConnectKind;
 /// The managed-account dispatch strategy and its object-safe custody: one
 /// `VaultStrategy` per bound backend, reached through the one resolver.
-pub(crate) use vault::{AccountCustody, VaultStrategy, grant_of_binding};
+pub(crate) use vault::{AccountCustody, VaultStrategy, grant_of_binding, is_account_binding};
 
 /// The one refresh provider a gateway runs: the real policy over the real
 /// transport, the system clock, and the gateway's own environment overlay.
