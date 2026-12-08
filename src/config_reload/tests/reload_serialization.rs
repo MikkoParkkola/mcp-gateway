@@ -153,8 +153,13 @@ async fn a_config_write_waits_for_the_reload_lock() {
     // WHEN: a write starts while the reload lock is held, and is polled into the
     // lock's queue
     let guard = ctx.registry.lock_reload().await;
-    let empty = Config::default();
-    let mut writer = std::pin::pin!(ctx.write_and_reload_outcome(&config_path, &empty));
+    let mut writer = std::pin::pin!(ctx.mutate_and_reload_outcome(
+        &config_path,
+        |config: &mut Config| {
+            config.backends.insert("first".to_string(), test_backend());
+            Ok::<(), ()>(())
+        }
+    ));
     poll_into_the_queue(writer.as_mut(), "the write").await;
 
     // THEN: nothing has been written - the writer is queued behind the lock
@@ -314,35 +319,6 @@ async fn a_config_write_reports_busy_instead_of_waiting_forever() {
     assert!(
         !config_path.exists(),
         "a write that reported busy still touched the config file"
-    );
-}
-
-/// The same bound applies to the whole-config write path, not just the
-/// read-modify-write one.
-#[tokio::test]
-async fn a_whole_config_write_reports_busy_instead_of_waiting_forever() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("gateway.yaml");
-    let ctx = test_reload_context(&config_path);
-
-    let guard = ctx.registry.lock_reload().await;
-
-    let result = tokio::time::timeout(
-        HANG_GUARD,
-        ctx.write_and_reload_outcome_within(
-            &config_path,
-            std::time::Duration::from_millis(50),
-            &Config::default(),
-        ),
-    )
-    .await
-    .expect("the write hung on the reload lock instead of reporting busy");
-
-    drop(guard);
-
-    assert!(
-        matches!(result, Err(ConfigWriteError::Busy)),
-        "a whole-config write blocked behind a held reload lock did not report busy"
     );
 }
 

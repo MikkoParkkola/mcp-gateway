@@ -57,9 +57,7 @@ const WRITERS: [&str; 11] = [
 
 /// The gateway's config-mutation methods (`ReloadContext`): a method call of
 /// one is a `persist:<name>` site.
-const WRITER_METHODS: [&str; 5] = [
-    "write_and_reload_outcome",
-    "write_and_reload_outcome_within",
+const WRITER_METHODS: [&str; 3] = [
     "mutate_and_reload_outcome",
     "mutate_and_reload_outcome_within",
     "mutate_locked",

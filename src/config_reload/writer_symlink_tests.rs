@@ -155,31 +155,6 @@ async fn a_no_gateway_mutation_refuses_when_the_link_moves() {
     .await;
 }
 
-/// The live gateway's whole-config writer refuses the same race.
-#[tokio::test]
-async fn a_live_whole_config_write_refuses_when_the_link_moves() {
-    async_race(|at| {
-        let running = Config::load(Some(&at)).expect("config loads");
-        let mut config = running.clone();
-        add_b(&mut config);
-        let ctx = ReloadContext::new(
-            at.clone(),
-            std::sync::Arc::new(LiveConfig::new(running)),
-            std::sync::Arc::new(crate::backend::BackendRegistry::new()),
-            crate::config::FailsafeConfig::default(),
-            Duration::from_secs(60),
-        )
-        .expect("context");
-        async move {
-            ctx.write_and_reload_outcome_within(&at, BOUND, &config)
-                .await
-                .err()
-                .map(|e| e.to_string())
-        }
-    })
-    .await;
-}
-
 /// The one exception to GH462: the check before the lock passed, then
 /// another writer broke the config before this one held the lock. The load
 /// under the lock decides and refuses, and the lock file already exists.

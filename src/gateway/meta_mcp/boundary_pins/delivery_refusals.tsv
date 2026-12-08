@@ -71,8 +71,6 @@ src/config_reload/reload_context.rs	with_pending_restart	next_start_refusal	1	no
 src/config_reload/reload_context_evaluate.rs	load_config_patch	refuse_while_running	1	feeds	a reload refusal gateway_reload_config answers (a refused firewall rule while the firewall runs); not a posture refusal
 src/config_reload/reload_context_write.rs	mutate_locked	refuse_when_audited	1	no-record	config write: the older mutate path on an audited gateway, refused before any lock
 src/config_reload/reload_context_write.rs	mutate_locked	refuse_while_running	1	no-record	a config write refused before writing while the firewall runs
-src/config_reload/reload_context_write.rs	write_and_reload_outcome_within	refuse_when_audited	1	no-record	config write: the older whole-file write on an audited gateway, refused before any lock
-src/config_reload/reload_context_write.rs	write_and_reload_outcome_within	refuse_while_running	1	no-record	a config write refused before writing while the firewall runs
 src/config_reload/replace_validate.rs	refuse_shared_credentials	refuse_shared_digests	1	no-record	config write: a new bearer that is an API key's credential, before any secret entry
 src/config_reload/replace_validate.rs	validate_template	refuse_authored	1	no-record	a config replace, refused before any entry
 src/config_reload/replace_validate.rs	validate_template	refuse_shared_credentials	1	no-record	config write: a new bearer that is an API key's credential, before any secret entry
