@@ -116,23 +116,6 @@ pub(crate) use features::{api_key_expired, api_key_expired_now, parse_api_key_di
 // Personal-account custody DTO only — not the rest of `personal_accounts`.
 pub use crate::personal_accounts::config::{AccountsConfig, AccountsLimits};
 
-// The modules below are crate-private, but public config fields and signatures
-// name these types. Each is re-exported here so it has one public path; the
-// `config_reexports` integration test pins them, so a type that becomes
-// unnameable again fails CI. Re-export nothing else from those modules.
-pub use crate::context_integrity::{
-    ContextActionRisk, ContextDataClass, ContextIntegrityAuditEvent,
-    ContextIntegrityClassification, ContextIntegrityClassifier,
-    ContextIntegrityDecisionExplanation, ContextIntegrityDecisionKind, ContextIntegrityEvaluation,
-    ContextIntegrityFinding, ContextIntegrityInput, ContextIntegrityKernel, ContextIntegrityPolicy,
-    ContextIntegrityPolicyMode, ContextIntegrityPolicyPreset, ContextIntegrityPolicyVerdict,
-    ContextIntegrityTransformedContent, ContextProvenance, ContextTrustBoundary,
-};
-pub use crate::kill_switch::{CapabilityErrorBudgetConfig, ErrorBudgetConfig, KillSwitch};
-pub use crate::projection::schema::{ActorSpec, BodySpec, EnvTimeSpec, SubjectSpec, UrlSpec};
-pub use crate::projection::{ProjectionMode, ProjectionSpec, Role};
-pub use crate::secrets::SecretResolver;
-
 /// A YAML null (an empty section) as the type's default.
 fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
 where
