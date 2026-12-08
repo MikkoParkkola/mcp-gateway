@@ -36,7 +36,8 @@ impl MetaMcp {
     /// # Errors
     ///
     /// Propagates the guard's refusals: a duplicate still in flight, a key
-    /// already in use for a different request, or a cache at capacity.
+    /// already in use for a different request, or a cache at capacity. Refuses
+    /// an account binding whose authorization generation the fence retired.
     pub(crate) fn direct_route_idempotency(
         &self,
         client_key: Option<&str>,
@@ -74,6 +75,8 @@ impl MetaMcp {
         let base = crate::idempotency::derive_key(&format!("{server}:{tool}"), &arguments);
         let discriminator =
             crate::protocol::mrtr::RetryFields::from_params(params).key_discriminator();
+        // A replay never reaches the pool, so the fence is checked before it.
+        self.refuse_retired_binding(server, cache_binding, None)?;
         crate::idempotency::enforce(cache, &key, &format!("{base}{discriminator}")).map(Some)
     }
 }
