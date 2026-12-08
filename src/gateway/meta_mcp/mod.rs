@@ -2410,6 +2410,8 @@ mod account_resolver_fixture;
 #[cfg(test)]
 mod account_resolver_gate;
 #[cfg(test)]
+mod account_resolver_retired_cache_tests;
+#[cfg(test)]
 mod account_resolver_tests;
 #[cfg(test)]
 mod account_rest_fixture;
