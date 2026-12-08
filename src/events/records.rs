@@ -530,7 +530,11 @@ impl DirGate {
                 self.failing.store(false, Ordering::Relaxed);
                 *self.verdict.get_or_init(|| true)
             }
-            Err(error) if error.get_ref().is_some_and(|inner| inner.is::<Final>()) => {
+            Err(error)
+                if error
+                    .get_ref()
+                    .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Final>) =>
+            {
                 tracing::warn!(%error, %path, store, lost, "events: private directory refused");
                 *self.verdict.get_or_init(|| false)
             }
