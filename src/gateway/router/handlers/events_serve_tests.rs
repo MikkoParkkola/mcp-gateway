@@ -33,9 +33,10 @@ fn unbound_api_key_client() -> AuthenticatedClient {
     }
 }
 
-/// A credential events cannot keep is refused with -32603 naming why, before
-/// any backend is listed. The intake is a ping's: `serve` refuses before it
-/// reads the method. Mutant: the refusal arm answers anything else.
+/// A credential events cannot keep is refused with -32603 naming why, under
+/// the request's own id, before any backend is listed. The ping intake is a
+/// fixture for calling `serve` directly: the refusal comes before `answer`
+/// dispatches on the method. Mutant: the refusal arm answers anything else.
 #[tokio::test]
 async fn serve_refuses_a_credential_events_cannot_keep() {
     let (state, store) = test_router_app_state().await;
@@ -62,6 +63,11 @@ async fn serve_refuses_a_credential_events_cannot_keep() {
     let scope = InvokeScope::allow_all(CallerStanding::Standard);
     let answer = serve(&state, &hub, &admitted, admitted.id.clone(), scope, None).await;
     assert!(answer.result.is_none(), "nothing was listed");
+    assert_eq!(
+        answer.id.as_ref(),
+        Some(&admitted.id),
+        "the refusal keeps the request id"
+    );
     let error = answer.error.expect("the credential is refused");
     assert_eq!(
         error.code,
