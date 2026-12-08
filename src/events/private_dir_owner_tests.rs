@@ -109,7 +109,10 @@ fn another_accounts_unreadable_directory_keeps_its_mode() {
     let root = tempfile::tempdir().unwrap();
     let dir = dir_with_mode(root.path(), 0o300);
     let refused = as_other(|| create_private_dir(&dir));
-    assert!(refused.is_err(), "another account's 0300 directory is refused");
+    assert!(
+        refused.is_err(),
+        "another account's 0300 directory is refused"
+    );
     assert_eq!(mode(&dir), 0o300, "refused before any chmod");
 }
 

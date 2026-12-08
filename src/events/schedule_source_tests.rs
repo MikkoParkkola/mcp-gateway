@@ -780,7 +780,12 @@ async fn a_refused_state_directory_is_neither_loaded_nor_written() {
     source.tick_at(at(10, 5, 0));
     crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
     assert!(
-        !source.last.lock().as_ref().expect("read once").contains_key(&elsewhere),
+        !source
+            .last
+            .lock()
+            .as_ref()
+            .expect("read once")
+            .contains_key(&elsewhere),
         "nothing was loaded from the refused directory"
     );
     assert!(
