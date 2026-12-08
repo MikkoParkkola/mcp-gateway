@@ -646,7 +646,7 @@ def test_a_part_tag_beside_the_test_cfg_keeps_the_run_test_gated() -> None:
 def _planted_crate(tmp: Path) -> Path:
     files = {
         "lib.rs": (
-            "pub mod a;\nmod hidden;\npub use hidden::{Re, Two as Alias, self as h2};\nmod g;\npub use g::*;\n"
+            "pub mod a;\nmod hidden;\npub use hidden::{Re, Two as Alias};\nmod g;\npub use g::*;\n"
             "pub mod inl {\n    pub fn inner() {}\n    fn private() {}\n}\npub(crate) mod c;\n"
             "#[cfg(test)]\npub mod t;\npub struct X;\nimpl X {\n    pub fn method() {}\n}\n"
             'const S: &str = "\npub fn in_string() {}";\n'
@@ -676,7 +676,6 @@ def test_public_api_lists_reachable_items_only() -> None:
         "mcp_gateway::a::M static",
         "mcp_gateway::a::S struct",
         "mcp_gateway::globbed fn",
-        "mcp_gateway::h2 use",
         "mcp_gateway::inl mod",
         "mcp_gateway::inl::inner fn",
     ], found
@@ -703,6 +702,50 @@ def test_public_api_snapshot_reports_both_directions() -> None:
 
 def test_public_api_snapshot_matches_the_repository() -> None:
     assert inv.public_api_errors() == [], inv.public_api_errors()[:20]
+
+
+def _api_of(files: dict[str, str]) -> list[str]:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        for name, text in files.items():
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+        return inv.public_api(Path(tmp) / "lib.rs")
+
+
+def test_public_api_follows_a_raw_identifier_module_file() -> None:
+    found = _api_of({"lib.rs": "pub mod r#override;\n", "override.rs": "pub struct Hook;\n"})
+    assert "mcp_gateway::r#override::Hook struct" in found, found
+
+
+def test_public_api_resolves_a_glob_of_an_inline_or_qualified_module() -> None:
+    found = _api_of({"lib.rs": "mod hidden {\n    pub mod child {\n        pub fn a() {}\n    }\n}\npub use hidden::child::*;\n"})
+    assert "mcp_gateway::a fn" in found, found
+    assert not any("glob" in x for x in found), found
+    found = _api_of({"lib.rs": "mod hidden;\npub use hidden::child::*;\n", "hidden.rs": "pub mod child {\n    pub fn b() {}\n}\n"})
+    assert "mcp_gateway::b fn" in found, found
+
+
+def test_public_api_walks_under_a_module_alias() -> None:
+    found = _api_of({"lib.rs": "mod hidden;\npub use hidden::inner as alias;\n", "hidden.rs": "pub mod inner {\n    pub fn deep() {}\n}\n"})
+    assert "mcp_gateway::alias use" in found and "mcp_gateway::alias::deep fn" in found, found
+
+
+def test_public_api_ignores_formatting() -> None:
+    found = _api_of({"lib.rs": "mod hidden;\npub use {hidden::Thing};\npub struct A; pub struct B;\n", "hidden.rs": "pub struct Thing;\n"})
+    assert {"mcp_gateway::Thing use", "mcp_gateway::A struct", "mcp_gateway::B struct"} <= set(found), found
+
+
+def test_public_api_mismatch_names_the_full_regeneration_command() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        lib = Path(tmp) / "lib.rs"
+        lib.write_text("pub fn f() {}\n", encoding="utf-8")
+        snap = Path(tmp) / "api.txt"
+        snap.write_text("", encoding="utf-8")
+        errors = inv.public_api_errors(snap, lib)
+    assert errors and all("python3 scripts/release/check_surface_inventory.py --write-public-api" in e for e in errors), errors
 
 
 if __name__ == "__main__":

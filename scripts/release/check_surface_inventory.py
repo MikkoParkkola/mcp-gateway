@@ -11,7 +11,13 @@ Surfaces: config (gateway.yaml keys), env (MCP_GATEWAY_* variables),
 routes (HTTP listener paths), lib (crate-root public items in src/lib.rs).
 Every public item below the crate root is held in docs/design/public-api.txt,
 and any difference from the code fails. To accept an intended API change, run
-`--write-public-api` and commit the file in the same PR.
+`--write-public-api` and commit the file in the same PR. The snapshot is a
+lexical change detector, not a compiler: names only, and these limits stand:
+an out-of-line module inside an inline module is looked up without the inline
+module's directory; `extern` blocks and macro input are not told apart from
+module scope; a multiline `cfg(test)` can be misread; an explicit re-export
+plus an overlapping glob list one binding twice; the `use` parser here and
+`extract_lib` read renamed re-exports separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
@@ -763,8 +769,12 @@ PUBLIC_API_HEADER = (
 )
 
 
-# LIB_ITEM_RE, also matching an indented item (the body of an inline module).
-PUB_ITEM_RE = re.compile(r"^[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^"), re.M)
+# LIB_ITEM_RE, also matching an indented item (the body of an inline module), an
+# item after `;`, `{` or `}` on the same line, and `pub use {..};`.
+PUB_ITEM_RE = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^").replace(r"([^;{(=<]+)", r"([^;{(=<]+|(?=\{))"),
+    re.M,
+)
 
 
 def _depths(mask: str) -> list[int]:
@@ -803,19 +813,52 @@ def public_api(root: Path | None = None) -> list[str]:
     found: set[str] = set()
 
     def child_file(f: Path, name: str, attrs: str) -> Path | None:
+        name = name.removeprefix("r#")
         via = re.search(r'path\s*=\s*"([^"]+)"', attrs)
         if via:
             return f.parent / via.group(1)
         base = f.parent if f.name in ("lib.rs", "main.rs", "mod.rs") or f == root else f.parent / f.stem
         return next((c for c in (base / f"{name}.rs", base / name / "mod.rs") if c.exists()), None)
 
-    def walk_file(f: Path, path: str, seen: tuple[Path, ...]) -> None:
-        if f in seen or (f != root and _orphan.file_is_test(f)):
-            return
-        code, mask = prod_scan(f)
-        walk_scope(f, code, mask, 0, len(code), path, seen + (f,))
+    scopes: dict[Path, tuple | None] = {}
 
-    def walk_scope(f: Path, code: str, mask: str, start: int, end: int, path: str, seen) -> None:
+    def file_scope(f: Path) -> tuple | None:
+        if f not in scopes:
+            if f != root and _orphan.file_is_test(f):
+                scopes[f] = None
+            else:
+                code, mask = prod_scan(f)
+                scopes[f] = (f, code, mask, 0, len(code))
+        return scopes[f]
+
+    def find_mod(scope: tuple, name: str) -> tuple | None:
+        """The module `name` declared directly in `scope`, as a scope of its own."""
+        f, code, mask, start, end = scope
+        depth = _depths(mask[start:end])
+        base = depth[0] if depth else 0
+        decl = re.compile(
+            rf"(?:^|(?<=[;{{}}]))[ \t]*({ATTR_RUN})(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?{re.escape(name)}\s*([;{{])", re.M
+        )
+        for m in decl.finditer(code, start, end):
+            at = m.start(2)
+            if mask[at] == " " or depth[at - start] != base or test_gated(m.group(1)):
+                continue
+            if m.group(2) == "{":
+                return (f, code, mask, at + 1, matching_brace(mask, at))
+            child = child_file(f, name, m.group(1))
+            return file_scope(child) if child is not None else None
+        return None
+
+    def resolve(scope: tuple, segs: list[str]) -> tuple | None:
+        for s in segs:
+            scope = find_mod(scope, s) if scope else None
+        return scope
+
+    def walk_scope(scope: tuple, path: str, seen: tuple) -> None:
+        f, code, mask, start, end = scope
+        if (f, start) in seen:
+            return
+        seen += ((f, start),)
         depth = _depths(mask[start:end])
         base = depth[0] if depth else 0
         for m in PUB_ITEM_RE.finditer(code, start, end):
@@ -825,15 +868,21 @@ def public_api(root: Path | None = None) -> list[str]:
             if kind == "use":
                 stop = code.index(";", m.end(2))
                 for src, name in _use_leaves(code[m.end(2) : stop]):
+                    segs = [s.removeprefix("r#") for s in src.split("::") if s and s != "*"]
+                    origin = scope
+                    if segs and segs[0] == "crate":
+                        origin, segs = root_scope, segs[1:]
+                    elif segs and segs[0] == "self":
+                        segs = segs[1:]
+                    target = resolve(origin, segs) if segs and "super" not in segs else None
                     if name != "*":
                         found.add(f"{path}::{name} use")
-                        continue
-                    target = src.removesuffix("::*").removeprefix("self::")
-                    child = child_file(f, target, "") if re.fullmatch(r"\w+", target) else None
-                    if child is None:
-                        found.add(f"{path}::* glob {target}")  # not resolved: the glob itself is the item
+                        if target is not None:  # a re-exported module: its public items are reachable under the new name
+                            walk_scope(target, f"{path}::{name}", seen)
+                    elif target is None:
+                        found.add(f"{path}::* glob {'::'.join(segs)}")  # not resolved: the glob itself is the item
                     else:
-                        walk_file(child, path, seen)
+                        walk_scope(target, path, seen)
                 continue
             name = " ".join(m.group(3).split()).split(" as ")[-1].split(":")[0].removeprefix("mut ").split()[0]
             if kind == "crate":
@@ -844,13 +893,15 @@ def public_api(root: Path | None = None) -> list[str]:
             opener = re.match(r"\s*([;{])", mask[m.end(3) :])
             if opener and opener.group(1) == "{":
                 open_at = m.end(3) + opener.start(1)
-                walk_scope(f, code, mask, open_at + 1, matching_brace(mask, open_at), f"{path}::{name}", seen)
+                walk_scope((f, code, mask, open_at + 1, matching_brace(mask, open_at)), f"{path}::{name}", seen)
             else:
                 child = child_file(f, name, m.group(1))
-                if child is not None:
-                    walk_file(child, f"{path}::{name}", seen)
+                inner = file_scope(child) if child is not None else None
+                if inner is not None:
+                    walk_scope(inner, f"{path}::{name}", seen)
 
-    walk_file(root, "mcp_gateway", ())
+    root_scope = file_scope(root)
+    walk_scope(root_scope, "mcp_gateway", ())
     return sorted(found)
 
 
@@ -867,7 +918,7 @@ def public_api_errors(snapshot: Path = PUBLIC_API, root: Path | None = None) -> 
     except FileNotFoundError:
         return [f"{rel(snapshot)} is missing; create it with --write-public-api"]
     want = {line for line in text.splitlines() if line.strip() and not line.startswith("#")}
-    hint = f"if intended, run --write-public-api and commit {rel(snapshot)} in this PR"
+    hint = f"if intended, run `python3 scripts/release/check_surface_inventory.py --write-public-api` and commit {rel(snapshot)} in this PR"
     return [f"new public item not in the snapshot: {x}; {hint}" for x in sorted(have - want)] + [
         f"snapshot lists a public item the code no longer has: {x}; {hint}" for x in sorted(want - have)
     ]
