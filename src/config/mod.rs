@@ -1224,15 +1224,17 @@ impl Config {
             Self::validate_env_reference("key_server.admin_token", token, overlay)?;
         }
 
-        for backend in self.backends.values().filter(|b| b.enabled) {
+        for (name, backend) in self.backends.iter().filter(|(_, b)| b.enabled) {
             let Some(oauth) = backend.oauth.as_ref().filter(|o| o.enabled) else {
                 continue;
             };
             if let Some(id) = oauth.client_id.as_deref() {
-                Self::validate_env_reference("backends.*.oauth.client_id", id, overlay)?;
+                let field = format!("backends.{name}.oauth.client_id");
+                Self::validate_env_reference(&field, id, overlay)?;
             }
             if let Some(secret) = oauth.client_secret.as_deref() {
-                Self::validate_env_reference("backends.*.oauth.client_secret", secret, overlay)?;
+                let field = format!("backends.{name}.oauth.client_secret");
+                Self::validate_env_reference(&field, secret, overlay)?;
             }
         }
 

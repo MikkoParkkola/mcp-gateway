@@ -343,7 +343,10 @@ impl OAuthClient {
         // terminal, since a server answering with another resource's metadata
         // gets no second chance (§3.3).
         let mut found = None;
-        if url::Url::parse(&self.resource_url).is_ok_and(|u| u.path() != "/") {
+        let prm = "oauth-protected-resource";
+        if metadata::well_known_url(&self.resource_url, prm).ok()
+            != metadata::well_known_url(&base_url, prm).ok()
+        {
             match ProtectedResourceMetadata::discover(&self.http_client, &self.resource_url).await {
                 Ok(meta) => {
                     require_resource(&meta.resource, &[&self.resource_url])?;
@@ -366,7 +369,7 @@ impl OAuthClient {
             .and_then(ProtectedResourceMetadata::authorization_server)
             .map(str::to_string);
         if let Some(meta) = found {
-            debug!(resource = %meta.resource, "Found protected resource metadata");
+            debug!(resource = %crate::security::sanitize::redact_url_for_diagnostics(&meta.resource), "Found protected resource metadata");
             // Use scopes from metadata if not specified
             if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
                 self.scopes.clone_from(&meta.scopes_supported);

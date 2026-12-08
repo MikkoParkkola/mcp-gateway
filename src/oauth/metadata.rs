@@ -129,7 +129,7 @@ impl AuthorizationServerMetadata {
     /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
     pub async fn discover(client: &Client, base_url: &str, source: IssuerSource) -> Result<Self> {
         let url = well_known_url(base_url, "oauth-authorization-server")?;
-        info!(url = %url, "Discovering OAuth authorization server metadata");
+        info!(url = %crate::security::sanitize::redact_url_for_diagnostics(&url), "Discovering OAuth authorization server metadata");
 
         let response = client
             .get(&url)
@@ -199,7 +199,7 @@ impl ProtectedResourceMetadata {
     /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
     pub async fn discover(client: &Client, base_url: &str) -> Result<Self> {
         let url = well_known_url(base_url, "oauth-protected-resource")?;
-        info!(url = %url, "Discovering OAuth protected resource metadata");
+        info!(url = %crate::security::sanitize::redact_url_for_diagnostics(&url), "Discovering OAuth protected resource metadata");
 
         let response = client.get(&url).send().await.map_err(|e| {
             Error::OAuth(format!("Failed to fetch protected resource metadata: {e}"))
@@ -216,7 +216,7 @@ impl ProtectedResourceMetadata {
             Error::OAuth(format!("Failed to parse protected resource metadata: {e}"))
         })?;
 
-        info!(resource = %metadata.resource, "Discovered protected resource");
+        info!(resource = %crate::security::sanitize::redact_url_for_diagnostics(&metadata.resource), "Discovered protected resource");
         Ok(metadata)
     }
 

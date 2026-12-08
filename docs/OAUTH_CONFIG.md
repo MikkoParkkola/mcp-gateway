@@ -24,13 +24,15 @@ All fields live under `backends.<name>.oauth`:
 | `issuer` | string | unset | Pin the authorization server's issuer. Leave unset: the gateway discovers it from the resource's metadata and compares it exactly. Set it only for a provider whose two metadata documents spell the issuer differently, today Google (`"https://accounts.google.com"`). The pin must be `https` (`http` only for a loopback host), the resource must advertise an authorization server, the pin must match that advertisement exactly or differ by one trailing `/` on an origin-only identifier, and the discovered metadata must equal the pin exactly. |
 
 `client_id` and `client_secret` accept `env:NAME`, resolved from the
-gateway's environment and env files at load. An unresolvable name refuses the
-config.
+gateway's environment and env files at load. On an enabled backend with OAuth
+enabled, an unresolvable name refuses the config.
 
 Discovery reads the resource's protected-resource metadata at the path-aware
 URL first (`https://host/.well-known/oauth-protected-resource/<path>`), then at
 the origin. A document whose `resource` names neither this backend's URL nor,
-for the origin form, its origin is refused.
+for the origin form, its origin is refused. The comparison is on the exact
+string, apart from one trailing `/` on an identifier with no query or
+fragment.
 
 ### Redirect URI construction
 
@@ -108,7 +110,7 @@ backends:
       http_url: https://slack.com/api
     oauth:
       client_id: "1234567890.9876543210"        # from api.slack.com/apps
-      client_secret: "${SLACK_CLIENT_SECRET}"   # loaded from env / .env file
+      client_secret: "env:SLACK_CLIENT_SECRET"   # resolved from the environment or an env file
       scopes:
         - channels:read
         - chat:write
@@ -142,8 +144,8 @@ backends:
     transport:
       http_url: https://api.figma.com
     oauth:
-      client_id: "${FIGMA_CLIENT_ID}"
-      client_secret: "${FIGMA_CLIENT_SECRET}"
+      client_id: "env:FIGMA_CLIENT_ID"
+      client_secret: "env:FIGMA_CLIENT_SECRET"
       scopes:
         - files:read
       callback_port: 8086          # fixed port matching the registered URI
@@ -168,7 +170,7 @@ env_files:
 backends:
   slack:
     oauth:
-      client_secret: "${SLACK_CLIENT_SECRET}"
+      client_secret: "env:SLACK_CLIENT_SECRET"
 ```
 
 See the [Deployment Guide](DEPLOYMENT.md) for mTLS and secret injection options.
