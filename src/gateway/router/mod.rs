@@ -29,6 +29,7 @@ use crate::mtls::MtlsPolicy;
 use crate::security::firewall::Firewall;
 
 mod accounts;
+pub(crate) use accounts::SessionConfirmed;
 mod app_state_announce;
 use crate::personal_accounts::AccountHandles;
 pub(crate) use accounts::{ConnectOffers, account_handles_of};
@@ -231,6 +232,9 @@ mod mrtr_component_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod signin_form_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod signin_rotate_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod task_lifecycle_tests;
@@ -531,6 +535,9 @@ mod relay_key_settlement_tests; // MIK-8488 PR-A: site 18's key release
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod reload_status_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod remote_admin_parity_tests;
 #[cfg(all(test, feature = "firewall"))]
 pub(super) mod route_matrix_driver_tests;
 #[cfg(all(test, feature = "firewall"))]

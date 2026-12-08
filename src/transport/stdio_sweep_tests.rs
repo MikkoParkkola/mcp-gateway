@@ -31,6 +31,13 @@ fn cfg() -> SweepConfig {
     }
 }
 
+/// Whether the fake's complete readings settle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settling {
+    Always,
+    Never,
+}
+
 struct Proc {
     id: Identity,
     ppid: u32,
@@ -47,6 +54,23 @@ struct Proc {
     stop_in: Option<u32>,
     /// Forks one child at the start of this table operation, if still running.
     fork_at: Option<u32>,
+}
+
+impl Proc {
+    /// A plain running process leading its own group, with no staged behaviour.
+    fn running(pid: u32, parent: u32) -> Self {
+        Self {
+            id: id(pid),
+            ppid: parent,
+            pgid: pid,
+            state: ProcState::Running,
+            churns: false,
+            ignores_stop: false,
+            stop_lag: 0,
+            stop_in: None,
+            fork_at: None,
+        }
+    }
 }
 
 struct Fake {
@@ -76,6 +100,16 @@ struct Fake {
     /// A by-pid Stop to this pid lands on a process that took the pid just
     /// before it arrived (the member exited): (pid, start of the reuser).
     reuse_after_stop: Option<(u32, u64)>,
+    /// With `reuse_after_stop`: the stop reaches the reuser only after this many
+    /// more operations, so it reads Running with the stop still pending. 0: at once.
+    reuser_stop_lag: u32,
+    /// Every pid the table's rescue was asked about, in order.
+    rescues: Vec<u32>,
+    /// Every pid the rescue delivered a Cont to (kept apart from `log`).
+    rescue_conts: Vec<u32>,
+    /// This pid exits (a zombie) just as a signal to it arrives: after the
+    /// caller's last read, before the table's own re-read.
+    dies_at_signal: Option<u32>,
     /// A by-pid Kill to this pid finds a running stranger there instead (the
     /// member exited and its pid was reused): (pid, start of the stranger).
     swap_before_kill: Option<(u32, u64)>,
@@ -88,23 +122,26 @@ struct Fake {
     /// A by-pid target that is running when its identity is checked exits and its
     /// pid is reused before the signal lands: (pid, start of the reusing process).
     reuse_while_running: Option<(u32, u64)>,
+    /// Whether a complete reading settles (a tree that never settles: Never).
+    settling: Settling,
+    /// Readings so far.
+    reads: u32,
+    /// At this reading a new running child of pid 1 appears (pid 900).
+    appear_at_read: Option<u32>,
+    /// Every pause the sweep asked for, in order.
+    idles: Vec<Duration>,
+    /// This many readings come back cut: no rows, incomplete, and the clock
+    /// moved to their `until` (a host stall past the slice).
+    cut_reads: u32,
+    /// What a cut reading returns: what it found before the stall.
+    cut_rows: Vec<(Identity, u32)>,
 }
 
 impl Fake {
     fn new(tree: &[(u32, u32)]) -> Self {
         let procs = tree
             .iter()
-            .map(|&(pid, ppid)| Proc {
-                id: id(pid),
-                ppid,
-                pgid: pid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            })
+            .map(|&(pid, ppid)| Proc::running(pid, ppid))
             .collect();
         Self {
             procs,
@@ -121,11 +158,21 @@ impl Fake {
             foreign: None,
             released: Vec::new(),
             reuse_after_stop: None,
+            reuser_stop_lag: 0,
+            rescues: Vec::new(),
+            rescue_conts: Vec::new(),
+            dies_at_signal: None,
             swap_before_kill: None,
             blind: false,
             unreadable: None,
             fail: None,
             reuse_while_running: None,
+            settling: Settling::Always,
+            reads: 0,
+            appear_at_read: None,
+            idles: Vec::new(),
+            cut_reads: 0,
+            cut_rows: Vec::new(),
         }
     }
 
@@ -181,18 +228,7 @@ impl Fake {
             .collect();
         for parent in forking {
             self.next_pid += 1;
-            let pgid = self.next_pid;
-            self.procs.push(Proc {
-                id: id(self.next_pid),
-                ppid: parent,
-                pgid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            });
+            self.procs.push(Proc::running(self.next_pid, parent));
         }
         for p in &mut self.procs {
             if let Some(left) = p.stop_in {
@@ -214,33 +250,39 @@ impl Fake {
             .collect();
         for parent in spawning {
             self.next_pid += 1;
-            let pgid = self.next_pid;
-            self.procs.push(Proc {
-                id: id(self.next_pid),
-                ppid: parent,
-                pgid,
-                state: ProcState::Running,
-                churns: false,
-                ignores_stop: false,
-                stop_lag: 0,
-                stop_in: None,
-                fork_at: None,
-            });
+            self.procs.push(Proc::running(self.next_pid, parent));
         }
     }
 }
 
 impl ProcessTable for Fake {
-    fn read(&mut self) -> Listing {
+    fn read(&mut self, walk: &[Identity], stat_only: &[Identity], until: Duration) -> Listing {
         self.operate();
+        self.reads += 1;
+        if self.cut_reads > 0 {
+            self.cut_reads -= 1;
+            self.clock = self.clock.max(until);
+            return Listing {
+                rows: self.cut_rows.clone(),
+                complete: false,
+                unreadable: Vec::new(),
+                gone: Vec::new(),
+                settled: false,
+            };
+        }
+        if self.appear_at_read == Some(self.reads) {
+            self.procs.push(Proc::running(900, 1));
+        }
         if self.blind {
             return Listing {
                 rows: Vec::new(),
                 complete: false,
                 unreadable: Vec::new(),
+                gone: Vec::new(),
+                settled: true,
             };
         }
-        Listing {
+        let mut listing = Listing {
             rows: self
                 .procs
                 .iter()
@@ -249,7 +291,12 @@ impl ProcessTable for Fake {
                 .collect(),
             complete: true,
             unreadable: self.foreign.into_iter().collect(),
-        }
+            gone: Vec::new(),
+            settled: self.settling == Settling::Always,
+        };
+        let seeds: Vec<Identity> = walk.iter().chain(stat_only).copied().collect();
+        listing.gone = super::full_scan_gone(&seeds, &listing);
+        listing
     }
 
     fn state(&mut self, who: Identity) -> ProcState {
@@ -286,8 +333,14 @@ impl ProcessTable for Fake {
         if self.procs[index].id != who || self.procs[index].state == ProcState::Gone {
             return Err(SignalError::Mismatch);
         }
-        if handle == Handle::ByPid && self.strict_by_pid {
-            by_pid_gate(sig, self.procs[index].state)?;
+        if self.dies_at_signal == Some(who.pid) {
+            self.procs[index].state = ProcState::Zombie;
+        }
+        if handle == Handle::ByPid
+            && self.strict_by_pid
+            && by_pid_gate(sig, self.procs[index].state)? == Gate::Done
+        {
+            return Ok(handle);
         }
         if handle == Handle::ByPid
             && sig == Sig::Stop
@@ -298,7 +351,12 @@ impl ProcessTable for Fake {
             // stop arrived: the stop lands on the stranger.
             self.procs[index].id = Identity { pid, start };
             self.procs[index].ppid = 1;
-            self.procs[index].state = ProcState::Stopped;
+            if self.reuser_stop_lag == 0 {
+                self.procs[index].state = ProcState::Stopped;
+            } else {
+                self.procs[index].state = ProcState::Running;
+                self.procs[index].stop_in = Some(self.reuser_stop_lag);
+            }
             self.wrong.push((pid, sig));
             return Ok(handle);
         }
@@ -351,11 +409,17 @@ impl ProcessTable for Fake {
         self.clock
     }
 
+    fn idle(&mut self, pause: Duration) {
+        self.idles.push(pause);
+        self.clock += pause;
+    }
+
     fn release(&mut self, id: Identity) {
         self.released.push(id.pid);
     }
 
     fn rescue(&mut self, member: Identity) -> Rescue {
+        self.rescues.push(member.pid);
         let cont_fails = self.cont_fails == Some(member.pid);
         let Some(found) = self.procs.iter_mut().find(|p| p.id.pid == member.pid) else {
             return Rescue::NothingToDo;
@@ -366,7 +430,10 @@ impl ProcessTable for Fake {
         if cont_fails {
             return Rescue::Failed;
         }
+        // A SIGCONT also discards a stop still pending on the process.
         found.state = ProcState::Running;
+        found.stop_in = None;
+        self.rescue_conts.push(member.pid);
         Rescue::Resumed
     }
 }
@@ -714,3 +781,5 @@ fn the_pidfd_limit_is_floored_capped_and_leaves_a_reserve() {
 
 #[path = "stdio_sweep_error_tests.rs"]
 mod errors;
+#[path = "stdio_sweep_member_kill_tests.rs"]
+mod member_kill;

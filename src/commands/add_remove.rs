@@ -13,12 +13,13 @@ use crate::cli::stdout::println;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::config_write::CommentLoss;
+use super::config_write::{CommentLoss, ConfigWrite, RewriteMode};
+use super::confirm::{Consent, confirm};
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
 
 use mcp_gateway::{
-    cli_support::store_backend_literals,
+    cli_support::{SecretPlan, plan_backend_literals},
     config::TransportConfig,
     config_persistence::load_existing_or_default,
     gateway::ui::backend_ops::{
@@ -61,16 +62,20 @@ fn keep_field(given: &str) -> String {
 /// * `url` – explicit HTTP URL (overrides registry)
 /// * `desc` – description (overrides registry)
 /// * `values` – `KEY=VALUE` env strings, and the fields to keep as text
-/// * `config` – path to the gateway config file
+/// * `target` – the config file, what a write that cannot be made in place does, and whether to write at all
 pub async fn run_add_command(
     name: &str,
     cmd: Option<&str>,
     url: Option<&str>,
     desc: Option<&str>,
     values: AddValues<'_>,
-    config: &Path,
-    mode: CommentLoss,
+    target: ConfigWrite<'_>,
 ) -> ExitCode {
+    let ConfigWrite {
+        path: config,
+        loss: mode,
+        mode: write,
+    } = target;
     // ── Build env map ──────────────────────────────────────────────────────
     let env_file = match values.env_file.map(read_env_file).transpose() {
         Ok(bytes) => bytes,
@@ -125,33 +130,28 @@ pub async fn run_add_command(
     // of adding a backend is a surprise. Saying so is not.
     let creating_config = !config.exists();
 
-    // ── Insert backend and write, under one config lock hold ───────────────
-    // A literal the shared rule stores goes to the secret store inside the
-    // same hold; the entries are settled by the write's result.
+    // ── Insert backend, plan and apply, under one config lock hold ─────────
+    // A literal the shared rule stores is planned inside the edit and moved
+    // to the secret store by `apply`, under the same hold.
     let keep: Vec<String> = values.keep_as_text.iter().map(|k| keep_field(k)).collect();
     let mut notes = Vec::new();
-    let mut store_step = None;
-    let written = super::config_write::write(config, mode, |gateway_config| {
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
         notes = add_backend(gateway_config, name, resolved)
             .map_err(|msg| format!("{msg} (in {})", config.display()))?;
-        store_step = Some(store_backend_literals(
-            config,
-            gateway_config,
-            &[name],
-            &keep,
-        )?);
-        Ok(())
-    });
-    let stored = match store_step {
-        Some((adoption, stored)) => {
-            adoption.settle(&written);
-            stored
-        }
-        None => Vec::new(),
+        plan_backend_literals(gateway_config, &[name], &keep)
     };
-    if let Err(e) = written {
-        return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
+    if write == RewriteMode::DryRun {
+        // The plan is printed and dropped: nothing is written, and no result line is printed.
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
     }
+    let written = super::config_write::write(config, mode, edit);
+    let stored = match written {
+        Ok(applied) => applied.stored,
+        Err(e) => return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+    };
 
     // ── Report ─────────────────────────────────────────────────────────────
     let transport_label = match &transport {
@@ -185,12 +185,66 @@ pub async fn run_add_command(
 
 // ── remove ────────────────────────────────────────────────────────────────────
 
-/// Run `mcp-gateway remove`.
-pub fn run_remove_command(name: &str, config: &Path, mode: CommentLoss) -> ExitCode {
-    let written = super::config_write::write(config, mode, |gateway_config| {
-        remove_backend(gateway_config, name)
-            .map_err(|msg| format!("{msg} (in {})", config.display()))
-    });
+/// Whether `remove` of `name` would succeed on the config as it stands, judged read-only: the question is asked only
+/// then, so a backend that is not there, or a config that cannot be read, fails exactly as before and asks nothing.
+fn remove_would_succeed(name: &str, config: &Path) -> bool {
+    load_existing_or_default(config)
+        .is_ok_and(|mut loaded| remove_backend(&mut loaded, name).is_ok())
+}
+
+/// The edit `remove` makes inside the locked write: drop `name`, and refuse when nobody consented (the read-only
+/// check found it absent, so nobody was asked, yet another writer has added it since). The one place the rule lives:
+/// `run_remove_command` and the plan row D19 both call it.
+pub(crate) fn remove_edit(
+    gateway_config: &mut mcp_gateway::config::Config,
+    name: &str,
+    config: &Path,
+    consent: Consent,
+) -> Result<(), String> {
+    remove_backend(gateway_config, name)
+        .map_err(|msg| format!("{msg} (in {})", config.display()))?;
+    if consent == Consent::Given {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{name}' appeared in {} after it was checked (another writer), so it was not removed unasked",
+            config.display()
+        ))
+    }
+}
+
+/// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
+/// check (another writer) is refused under the lock rather than removed unasked. A dry run settles consent the same
+/// way but asks nothing, since it writes nothing: a removal the check finds is previewed as consented.
+pub fn run_remove_command(
+    name: &str,
+    config: &Path,
+    mode: CommentLoss,
+    consent: Consent,
+    write: RewriteMode,
+) -> ExitCode {
+    let settled = match consent {
+        Consent::Given => Consent::Given,
+        Consent::Ask if remove_would_succeed(name, config) => {
+            if write == RewriteMode::Apply
+                && let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent)
+            {
+                return stop;
+            }
+            Consent::Given
+        }
+        Consent::Ask => Consent::Ask,
+    };
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
+        remove_edit(gateway_config, name, config, settled).map(|()| SecretPlan::none())
+    };
+    if write == RewriteMode::DryRun {
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
+    }
+    let written = super::config_write::write(config, mode, edit);
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
     }
@@ -516,6 +570,11 @@ pub(crate) fn env_inputs(
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "remove_plan_tests.rs"]
+mod remove_plan_tests;
 
 #[cfg(tp2)]
 #[cfg(test)]

@@ -218,9 +218,10 @@ async fn an_admission_refusal_the_log_cannot_take_breaks_as_unavailable() {
         subject: None,
     };
     let arguments = json!({"profile": "p"});
+    let pin = crate::config_reload::LiveConfig::new(crate::config::Config::default()).generation();
     let flow = super::settle_stdio_admission(
         &meta,
-        who,
+        (who, &pin),
         (&arguments, "gateway_set_profile", "stdio-session"),
         crate::protocol::RequestId::Number(1),
         crate::Error::Protocol("no session".to_string()),

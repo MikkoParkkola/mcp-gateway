@@ -156,12 +156,16 @@ fn table_read(probe: &mut dyn Probe) -> Listing {
             rows: Vec::new(),
             complete: false,
             unreadable: Vec::new(),
+            gone: Vec::new(),
+            settled: true,
         };
     };
     let mut listing = Listing {
         rows: Vec::new(),
         complete: true,
         unreadable: Vec::new(),
+        gone: Vec::new(),
+        settled: true,
     };
     for pid in pids {
         match probe.info(pid) {
@@ -291,12 +295,13 @@ impl MacTable {
         }
     }
 
-    /// Whether process group `pgid` still holds a member that is not a zombie,
-    /// for the stop rows' record only; `None` when the pid listing fails. A
+    /// Whether process group `pgid` still holds a member that is not a zombie:
+    /// read after a group kill answers EPERM, which macOS's killpg gives for a
+    /// group of zombies, so the kill is told apart from one that failed.
+    /// `None` when the pid listing fails. A
     /// group lives in one session, so another session's process (getpgid
     /// refused) is never a member; a member we may not read (another user's)
     /// counts as live.
-    #[cfg(test)]
     pub(in crate::transport::stdio) fn group_has_live_member(pgid: u32) -> Option<bool> {
         let group = i32::try_from(pgid)
             .ok()
@@ -323,10 +328,24 @@ impl MacTable {
     }
 }
 
+/// One reading for the sweep: the whole table, with the seeds a complete scan
+/// does not list named in `gone` (the full-scan tables' shared rule).
+fn scan_for(probe: &mut dyn Probe, walk: &[Identity], stat_only: &[Identity]) -> Listing {
+    let mut listing = table_read(probe);
+    let seeds: Vec<Identity> = walk.iter().chain(stat_only).copied().collect();
+    listing.gone = super::full_scan_gone(&seeds, &listing);
+    listing
+}
+
 #[cfg(target_os = "macos")]
 impl ProcessTable for MacTable {
-    fn read(&mut self) -> Listing {
-        table_read(&mut Libproc)
+    fn read(
+        &mut self,
+        walk: &[Identity],
+        stat_only: &[Identity],
+        _until: std::time::Duration,
+    ) -> Listing {
+        scan_for(&mut Libproc, walk, stat_only)
     }
 
     fn state(&mut self, id: Identity) -> ProcState {
@@ -341,11 +360,15 @@ impl ProcessTable for MacTable {
             .ok()
             .and_then(Pid::from_raw)
             .ok_or(SignalError::Failed)?;
-        match Libproc.info(id.pid) {
+        let gate = match Libproc.info(id.pid) {
             Lookup::Found(info) if info.start == id.start => by_pid_gate(sig, info.state)?,
             Lookup::Found(_) | Lookup::Missing(Miss::Gone) => return Err(SignalError::Mismatch),
             Lookup::Missing(Miss::Foreign) => return Err(SignalError::Denied),
             Lookup::Missing(Miss::Failed) => return Err(SignalError::Failed),
+        };
+        // A zombie is sent nothing (`by_pid_gate`).
+        if gate == super::Gate::Done {
+            return Ok(Handle::ByPid);
         }
         let signal = match sig {
             Sig::Stop => Signal::STOP,
@@ -365,8 +388,8 @@ impl ProcessTable for MacTable {
         self.origin.elapsed()
     }
 
-    fn idle(&mut self) {
-        std::thread::sleep(std::time::Duration::from_millis(1));
+    fn idle(&mut self, pause: std::time::Duration) {
+        std::thread::sleep(pause);
     }
 
     fn rescue(&mut self, member: Identity) -> Rescue {

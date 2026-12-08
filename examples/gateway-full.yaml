@@ -164,9 +164,14 @@ capabilities:
     - ./capabilities
 
 # --- Cost Governance (RFC-0075) ---
+# Uncommenting this block turns cost governance on: budgets or tool_costs present is the switch.
+# When the gateway writes the whole config file out again (a CLI write given --force, or a first
+# write that creates the file), budgets or tool_costs set only through the environment are not
+# written into the file: cost governance stays on while the variable is set and is off once it is
+# gone. Budgets or tool_costs the file holds are written as they are, and so are ones the write
+# itself sets to another value.
 
 # cost_governance:
-#   enabled: false                  # Enable cost tracking and budget enforcement
 #   default_cost: 0.0              # Default cost per tool invocation
 #   budgets:
 #     daily: 10.0                  # Daily budget limit (null = unlimited)
@@ -301,7 +306,6 @@ backends:
   #   url: "https://mcp.googleapis.com/mcp"
   #   description: "Google services"
   #   oauth:
-  #     enabled: true
   #     scopes:
   #       - "https://www.googleapis.com/auth/gmail.readonly"
   #     client_id: "env:GOOGLE_CLIENT_ID"

@@ -192,7 +192,7 @@ fn signing_refusal<'t>(
 /// could not be written.
 pub(crate) async fn answer_stdio_signing_refusal(
     meta: &crate::gateway::meta_mcp::MetaMcp,
-    who: AuditWho,
+    (who, pin): (AuditWho, &crate::config_reload::Generation),
     (arguments, called, session_id): (&Value, &str, &str),
     (id, site): (AnswerId, SigningSite),
     error: crate::Error,
@@ -201,35 +201,23 @@ pub(crate) async fn answer_stdio_signing_refusal(
     let message = crate::gateway::meta_mcp::signing::wire_error_message(&error);
     let refusal = signing_refusal(error, request_target(arguments, called), (id, site));
     crate::security::security_metrics::meta_refused(code);
-    let refused = Refused {
-        arguments,
-        who,
-        session_id,
-        firewall: false,
-        trace: None,
-    }
-    .traced_for_grant();
+    let refused = Refused::stdio(arguments, (who, pin), session_id).traced_for_grant();
     answer_stdio_refusal(meta, refused, refusal, (code, message)).await
 }
 
 /// A stdio call refused for malformed retry fields, recorded the way `/mcp`
 /// records it ([`malformed_refusal`]) and answered -32602 with `message`.
-/// No grant decision exists for it, so it carries no grant trace.
+/// No grant decision exists for it, so it carries no grant trace. `pin` is
+/// the generation the stdio line was pinned to, as `/mcp` names its intake's.
 pub(crate) async fn answer_stdio_malformed(
     meta: &crate::gateway::meta_mcp::MetaMcp,
-    who: AuditWho,
+    (who, pin): (AuditWho, &crate::config_reload::Generation),
     (arguments, session_id): (&Value, &str),
     id: RequestId,
     message: String,
 ) -> crate::protocol::JsonRpcResponse {
     crate::security::security_metrics::meta_refused(INVALID_PARAMS);
-    let refused = Refused {
-        arguments,
-        who,
-        session_id,
-        firewall: false,
-        trace: None,
-    };
+    let refused = Refused::stdio(arguments, (who, pin), session_id);
     let refusal = malformed_refusal(AnswerId::Present(id));
     answer_stdio_refusal(meta, refused, refusal, (INVALID_PARAMS, message)).await
 }
@@ -315,22 +303,17 @@ fn admission_refusal<'t>(
 
 /// An admission refusal on stdio, written as `/mcp` writes it
 /// ([`Refused::admission`]). `Continue` hands the error back for the route's
-/// own answer; `Break` is the log's unavailability.
+/// own answer; `Break` is the log's unavailability. `pin` is the generation
+/// the stdio line was pinned to.
 pub(crate) async fn settle_stdio_admission(
     meta: &crate::gateway::meta_mcp::MetaMcp,
-    who: AuditWho,
+    (who, pin): (AuditWho, &crate::config_reload::Generation),
     (arguments, called, session_id): (&Value, &str, &str),
     id: RequestId,
     error: crate::Error,
 ) -> std::ops::ControlFlow<crate::protocol::JsonRpcResponse, crate::Error> {
     crate::security::security_metrics::meta_refused(error.to_rpc_code());
-    let refused = Refused {
-        arguments,
-        who,
-        session_id,
-        firewall: false,
-        trace: None,
-    };
+    let refused = Refused::stdio(arguments, (who, pin), session_id);
     let (refusal, error) = admission_refusal(arguments, called, id.clone(), error);
     let refusal = Refusal {
         tenants: meta.request_tenants(arguments),
@@ -365,6 +348,9 @@ pub(super) struct Refused<'a> {
     firewall: bool,
     /// The trace the route stage authorized the refused target under.
     trace: Option<String>,
+    /// The generation the request was pinned to, which its record names;
+    /// `None` before a pin is taken, which names the one published at write.
+    pin: Option<&'a crate::config_reload::Generation>,
 }
 
 /// What a refusal records: its outcome and the target resolved before it.
@@ -383,6 +369,7 @@ impl<'a> Refused<'a> {
         grant_subject: Option<&GrantSubject>,
         session_id: &'a str,
         record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+        pin: Option<&'a crate::config_reload::Generation>,
     ) -> Self {
         Self {
             arguments,
@@ -390,6 +377,24 @@ impl<'a> Refused<'a> {
             session_id,
             firewall: false,
             trace: None,
+            pin,
+        }
+    }
+
+    /// A stdio refusal: the stdio `who`, and the generation its line was
+    /// pinned to. Stdio has no request firewall and no route trace yet.
+    fn stdio(
+        arguments: &'a Value,
+        (who, pin): (AuditWho, &'a crate::config_reload::Generation),
+        session_id: &'a str,
+    ) -> Self {
+        Self {
+            arguments,
+            who,
+            session_id,
+            firewall: false,
+            trace: None,
+            pin: Some(pin),
         }
     }
 
@@ -749,7 +754,10 @@ impl<'a> Refused<'a> {
             noted.decision(
                 crate::security::decision_record::Decided::Fresh,
                 crate::security::decision_record::Refused::of(outcome),
-                meta.live_config().as_deref(),
+                (
+                    self.pin.map(crate::config_reload::Generation::stamp),
+                    meta.live_config().as_deref(),
+                ),
                 self.who
                     .credential_kind
                     .unwrap_or(crate::security::audit::CredentialKind::None),
@@ -793,3 +801,8 @@ impl<'a> Refused<'a> {
 #[cfg(test)]
 #[path = "meta_refusal_audit_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "revision_pin_tests.rs"]
+mod revision_pin_tests;

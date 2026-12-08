@@ -9,6 +9,7 @@ use crate::gateway::test_helpers::write_owner_only;
 
 mod capability_name;
 mod env_files;
+mod env_scanner;
 mod error_budget;
 mod idle_and_agents;
 mod load_error;

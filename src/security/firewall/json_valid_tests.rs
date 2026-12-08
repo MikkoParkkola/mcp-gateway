@@ -68,7 +68,7 @@ fn v1_agrees_with_value() {
 #[test]
 fn v2_the_raw_value_token_agrees_with_value() {
     let token = "$serde_json::private::RawValue";
-    for text in [
+    let disagree = [
         format!(r#"{{"{token}":"[1]"}}"#),
         format!(r#"{{"{token}":"3"}}"#),
         format!(r#"{{"{token}":"\"s\""}}"#),
@@ -82,7 +82,43 @@ fn v2_the_raw_value_token_agrees_with_value() {
             esc("0056")
         ),
         format!(r#"{{"a":1,"{token}":"[1]"}}"#),
-    ] {
+        // The nested document may not be padded with whitespace.
+        format!(r#"{{"{token}":" [1]"}}"#),
+        format!(r#"{{"{token}":"[1] "}}"#),
+        format!(r#"{{"{token}":"\n[1]"}}"#),
+        format!(r#"{{"{token}":"[1]\t"}}"#),
+        format!(r#"{{"{token}":"\r3"}}"#),
+        // The nested document may not lead any object with the token, at any
+        // depth and in any spelling; as a later key it is a plain key.
+        format!(r#"{{"{token}":"[{{\"{token}\":\"1\"}}]"}}"#),
+        format!(r#"{{"{token}":"{{\"\\u0024serde_json::private::RawValue\":\"1\"}}"}}"#),
+        format!(r#"{{"{token}":"{{\"a\":1,\"{token}\":\"2\"}}"}}"#),
+    ]
+    .into_iter()
+    .filter(|text| std::panic::catch_unwind(|| agrees(text)).is_err())
+    .collect::<Vec<_>>();
+    assert!(disagree.is_empty(), "rows that disagree: {disagree:#?}");
+}
+
+/// RUSTSEC-2026-0650's payload: each raw-value layer restarted the depth
+/// count, so enough layers overflowed the stack. Both reads now refuse the
+/// second layer, so 400 layers end in an error, not a crash.
+#[test]
+fn v3_stacked_raw_value_layers_are_refused_without_overflow() {
+    let payload = |layers: usize| {
+        let mut nested = "1".to_owned();
+        for _ in 0..layers {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', &esc("005c"))
+                .replace('"', &esc("0022"));
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        nested
+    };
+    agrees(&payload(1));
+    for layers in [2, 400] {
+        let text = payload(layers);
         agrees(&text);
+        assert_eq!(walkable(&text), None, "{layers} layers");
     }
 }

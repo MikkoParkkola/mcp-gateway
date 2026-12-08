@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A client certificate's identity. A leaf module, so its private fields are
 //! private to this file alone: an identity comes only from a parsed
-//! certificate ([`CertIdentity::from_der`]).
+//! certificate ([`CertIdentity::from_verified_peer`]).
 
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer;
 
+use crate::gateway::PeerChainVerified;
 use crate::gateway::auth::QuotaPrincipal;
 use crate::{Error, Result};
 
@@ -15,18 +16,15 @@ use crate::{Error, Result};
 /// All fields are optional because not every certificate uses every field.
 /// The `display_name` is computed once for use in audit logs.
 ///
-/// Built only by parsing a certificate, and read through its accessors:
+/// Built only from a TLS peer chain rustls verified, and read through its
+/// accessors:
 ///
 /// ```
 /// use mcp_gateway::mtls::CertIdentity;
 ///
-/// let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
-/// params.distinguished_name = rcgen::DistinguishedName::new();
-/// params.distinguished_name.push(rcgen::DnType::CommonName, "agent-1");
-/// let key = rcgen::KeyPair::generate().expect("key");
-/// let der = params.self_signed(&key).expect("self-signed").der().to_vec();
-/// let identity = CertIdentity::from_der(&der).expect("parses").expect("names someone");
-/// assert_eq!(identity.common_name(), Some("agent-1"));
+/// fn name(identity: &CertIdentity) -> Option<&str> {
+///     identity.common_name()
+/// }
 /// ```
 ///
 /// Code outside this module cannot build one by a struct literal:
@@ -88,7 +86,7 @@ pub struct CertIdentity {
     /// Nonce-quota bucket, derived from the whole certificate DER.
     ///
     /// `None` on any identity built by hand — a fixture cannot mint quota.
-    /// Set only by [`CertIdentity::from_der`], so two certificates sharing a
+    /// Set only by parsing a verified certificate, so two certificates sharing a
     /// CN or display name stay separate and one certificate presented on many
     /// connections shares one bucket.
     quota_principal: Option<QuotaPrincipal>,
@@ -143,16 +141,11 @@ impl CertIdentity {
             .find(|value| !value.trim().is_empty())
     }
 
-    /// Parse a DER-encoded certificate and extract its identity fields.
-    ///
-    /// # Trust boundary
-    ///
-    /// The returned identity carries a [`QuotaPrincipal`], which is an
-    /// *authenticated* credential's bucket. Production reaches this only from
-    /// the peer chain of a handshake Rustls has already verified
-    /// (`client_identity_from_peer_chain`, behind the TLS acceptor). Parsing
-    /// is public and proves nothing on its own: calling this on unverified
-    /// bytes would let the sender choose its own bucket.
+    /// The identity of a client certificate chain rustls verified: its leaf,
+    /// parsed. Production's only way to a `CertIdentity`, and it needs the
+    /// token only the TLS acceptor can make (`gateway::server::support`), so
+    /// no other code can turn bytes into an identity and choose its own
+    /// [`QuotaPrincipal`] bucket.
     ///
     /// `Ok(None)` for a certificate that parses but names no one: no SAN URI
     /// and no CN, or only empty or whitespace-only ones (see
@@ -161,9 +154,24 @@ impl CertIdentity {
     ///
     /// # Errors
     ///
-    /// Returns `Error::Config` if the certificate cannot be parsed or has
-    /// a malformed subject DN.
-    pub fn from_der(der: &[u8]) -> Result<Option<Self>> {
+    /// Returns `Error::Config` if the chain holds no certificate, or its leaf
+    /// cannot be parsed or has a malformed subject DN.
+    pub(crate) fn from_verified_peer(peer: &PeerChainVerified<'_>) -> Result<Option<Self>> {
+        let leaf = peer
+            .chain()
+            .first()
+            .ok_or_else(|| Error::Config("verified peer chain holds no certificate".into()))?;
+        let identity = Self::parse(leaf.as_ref())?;
+        Ok(identity.subject_id().is_some().then_some(identity))
+    }
+
+    /// [`Self::from_verified_peer`]'s parse, for tests holding raw bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_verified_peer`].
+    #[cfg(test)]
+    pub(crate) fn from_der(der: &[u8]) -> Result<Option<Self>> {
         let identity = Self::parse(der)?;
         Ok(identity.subject_id().is_some().then_some(identity))
     }
@@ -197,9 +205,15 @@ impl CertIdentity {
     }
 }
 
+// Every build, the production library included, checks that the one
+// production constructor takes the verified-chain token and nothing else: a
+// signature taking raw bytes or a bare chain, under any cfg, fails here.
+const _: fn(&PeerChainVerified<'_>) -> Result<Option<CertIdentity>> =
+    CertIdentity::from_verified_peer;
+
 /// The fields of a hand-built test identity, all defaulting to empty. Test
 /// code only: production builds a [`CertIdentity`] through
-/// [`CertIdentity::from_der`] alone.
+/// [`CertIdentity::from_verified_peer`] alone.
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct CertFields {

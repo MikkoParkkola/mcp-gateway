@@ -49,6 +49,7 @@ pub(super) fn is_ui_stream(request: &Request<Body>) -> bool {
 /// The identity a validated dashboard session carries.
 pub(super) fn dashboard_client() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: Some(QuotaPrincipal::dashboard_session()),
         name: "dashboard".to_string(),
         principal: InternalPrincipal::new("dashboard-session".to_string()),
@@ -107,6 +108,7 @@ pub fn session_cookie_value(headers: &axum::http::HeaderMap) -> Option<String> {
 #[must_use]
 pub fn anonymous_client() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: "anonymous".to_string(),
         principal: InternalPrincipal::new(String::new()),
@@ -125,6 +127,7 @@ pub fn anonymous_client() -> AuthenticatedClient {
 /// token the same one and compares principals against what ingress stored.
 pub(super) fn public_client() -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         quota_principal: None,
         name: "public".to_string(),
         principal: InternalPrincipal::new(String::new()),

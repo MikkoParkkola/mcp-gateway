@@ -73,7 +73,8 @@ jobs:
   # scripts/ci/changed-scope.sh). A docs-only PR skips the build, lint, feature,
   # Helm/kind and smoke jobs, and still runs every test that reads documentation
   # (the full `Tests` job), plus hygiene, secret scans, public claims, the
-  # release ledger and file-size checks. Pushes and tags never skip anything.
+  # release ledger and file-size checks. Pushes and tags never skip anything,
+  # with one exception: line_push_docs_only, below, read only by the macOS jobs.
   #
   # Fail-open: a skippable job runs unless this job SUCCEEDED and said
   # docs_only=true. A failed or cancelled decision therefore runs everything;
@@ -86,6 +87,9 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
+      # A release-line push whose commits change docs only (same classifier, --range over the push).
+      # Only the macOS jobs read it: they are the one heavy set that runs on a line push.
+      line_push_docs_only: ${{ steps.decide.outputs.line_push_docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,11 +102,20 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          LINE_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           bash scripts/ci/changed-scope.sh --self-test
           if [ "$EVENT" != pull_request ]; then
             echo "docs_only=false" | tee -a "$GITHUB_OUTPUT"
+            if [ "${LINE_PUSH:-}" = true ]; then
+              # The tip this push replaced. Unfetchable (a new branch, a force-push): --range fails
+              # and prints false, so macOS runs.
+              git fetch -q --depth=1 origin "$BEFORE" || true
+              bash scripts/ci/changed-scope.sh --range "$BEFORE" "$MERGE_SHA" > "$RUNNER_TEMP/line-scope.out"
+              sed -n 's/^docs_only=/line_push_docs_only=/p' "$RUNNER_TEMP/line-scope.out" | tee -a "$GITHUB_OUTPUT"
+            fi
           else
             # One canonical command per line (pre-push's drift check reads no .sh in a pipeline).
             bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
@@ -236,6 +249,8 @@ jobs:
         run: |
           python3 scripts/ci/check_swap_jobs.py --self-test
           python3 scripts/ci/check_swap_jobs.py
+          # The helper's own rows: each part's lint carries its part, the rest none (the census reads only the call).
+          python3 scripts/ci/test_lib_parts_run.py Run Clippy
       # The shared lib test binary: a failed or hung build turns every consumer red, and no consumer builds its own.
       - name: The shared lib test binary fails closed
         run: |
@@ -375,6 +390,9 @@ jobs:
       # Every check the script records, in order. Pinned as ids rather than a
       # count so a dropped check cannot be masked by a duplicate or a new one.
       # Update together with the script when a check is added or removed.
+      # A check must PASS unless pinned here as id=STATUS: this runner has
+      # passwordless sudo and no SELinux, so every refusal phase runs, and
+      # only a refusal that has not landed may read PENDING.
       EXPECTED_CHECKS: >-
         PHASE1.BASELINE_INITIALIZE PHASE1.ACTIVE_CALLER_BASELINE
         PHASE1.STAMP_WRITTEN PHASE2.STAMP_ADVANCED PHASE2.CONFIG_PRESERVED
@@ -386,6 +404,9 @@ jobs:
         PHASE4.DOWNGRADE_WARNING_LOGGED PHASE4.GATEWAY_STARTS_NORMALLY
         PHASE4.ACTIVE_CALLER_POST_ROLLBACK
         PHASE4.CONFIG_AND_CREDENTIALS_STILL_INTACT
+        PHASE5.FOREIGN_OWNER_SAVE_REFUSED PHASE6.MACOS_ACL_NOT_KEPT=PENDING
+        PHASE6.LINUX_LABEL_NOT_KEPT PHASE7.READ_ONLY_STARTS_UNLOCKED
+        PHASE7.READ_ONLY_ARTIFACT_REFUSED
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -434,19 +455,23 @@ jobs:
           set -euo pipefail
           python3 - "$RUN_DIR/results.json" "$EXPECTED_CHECKS" <<'PY'
           import json, os, sys
-          path, expected = sys.argv[1], sys.argv[2].split()
+          path, pinned = sys.argv[1], sys.argv[2].split()
+          expected = [p.partition("=")[0] for p in pinned]
+          want = {i: s or "PASS" for i, _, s in (p.partition("=") for p in pinned)}
           rows = json.load(open(path))
           ids = [r["id"] for r in rows]
           lines = ["| check | status |", "|---|---|"]
           lines += [f"| {r['id']} | {r['status']} |" for r in rows]
-          passed = sum(r["status"] == "PASS" for r in rows)
-          lines.append(f"\n{passed}/{len(rows)} PASS ({len(expected)} expected)")
+          wrong = [f"{r['id']}={r['status']}" for r in rows if r["status"] != want.get(r["id"], "PASS")]
+          lines.append(f"\n{len(rows) - len(wrong)}/{len(rows)} as pinned ({len(expected)} expected)")
           if ids != expected:
               lines.append(f"\nCheck ids differ from the pinned list: got {ids}")
+          if wrong:
+              lines.append(f"\nNot as pinned: {wrong}")
           print("\n".join(lines))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write("## NFR.UPGRADE.1 rehearsal\n\n" + "\n".join(lines) + "\n")
-          sys.exit(0 if ids == expected and passed == len(rows) else 1)
+          sys.exit(0 if ids == expected and not wrong else 1)
           PY
       - name: Upload rehearsal logs
         if: failure()
@@ -616,7 +641,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      # The lib test target one part at a time (one rustc of it whole peaked at 14.04 GiB on a 16 GB runner), then
+      # every other target, then the production code with the part unset (scripts/ci/lib-parts.sh clippy).
+      - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
       # ignores a disallowed path it cannot resolve, so each clippy.toml clock
       # entry is proven to still bite by planting a read in a scratch copy.
@@ -780,7 +807,9 @@ jobs:
         with:
           # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves.
           save-if: false
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      # One part at a time, as the Linux job (scripts/ci/lib-parts.sh clippy). Git Bash: a lint touches no ACL.
+      - shell: bash
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       # MIK-8449: the registry-ban pass (MIK-8387) over the Windows build, so
       # `cfg(windows)` production code is linted like the Linux job's; only
       # the dedicated config carries the ban, and no other job compiles that
@@ -872,14 +901,22 @@ jobs:
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
           python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS
   # The macOS suite as shards (MIK-8482); `macos-check` is the aggregate.
-  # On a pull request it runs only for a merge train (a `train/` branch in
-  # this repository): the account's few macOS runners go to trains, and every
-  # other pull request keeps its Linux and Windows jobs instead of being
-  # cancelled whole to free them. A train still runs it, so a macOS break is
-  # caught before it merges.
+  # Where it runs:
+  # - Pull requests: only a merge train (a `train/` branch in this repository),
+  #   or a lane into the release line labelled os-sensitive (lib-b alone; the
+  #   os-int label runs the int shard, in macos-int-lane). The account's few
+  #   macOS runners go to trains, and every other pull request keeps its Linux
+  #   and Windows jobs instead of being cancelled whole to free them.
+  # - Every release-line push, so the line tip always has a macOS result, and
+  #   a red one blocks the release tag (the tag gate in
+  #   docs/release/v4.0.0-gate-day-procedure.md). A push that changes docs only
+  #   (scope's line_push_docs_only, the PR classifier over the push) skips it;
+  #   a failed decision runs it. A newer push cancels the older tip's run.
+  # - Every other non-PR event: tags, main, dispatches.
   macos-shards:
     name: macOS shard ${{ matrix.shard }}
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    needs: scope
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: macos-latest
     # Each leg builds lib test parts, never the whole lib test binary (it
     # swapped this 3-core, 7 GB runner: 19 to 86 min of build): lib-b builds
@@ -915,10 +952,8 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Skips the release-line push (POST_MERGE_SKIPPED), so it never saves; the
-          # train's macOS legs build cold. A warm cache would save only the
-          # dependency build, about 2.5 of 78-95 min (measured 2026-11-25): not worth a macOS
-          # runner on every landing.
+          # Never saves, so the train's macOS legs build cold. A warm cache would save only the
+          # dependency build, about 2.5 of 78-95 min (measured 2026-11-25): not worth the cache space.
           save-if: false
       # macOS is a shipped target (Homebrew, release binaries), so its tests
       # run here, not only compile (MIK-8174): signals, process groups, file
@@ -1046,8 +1081,8 @@ jobs:
   # train, never skipped.
   macos-lib-union:
     name: macOS lib union
-    needs: [macos-shards]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    needs: [macos-shards, scope]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1090,8 +1125,8 @@ jobs:
   # creates no aggregate (see windows-check).
   macos-check:
     name: macOS check
-    needs: [macos-shards, macos-lib-union]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    needs: [macos-shards, macos-lib-union, scope]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     # Read this run's job timings for the limit watch below.
     permissions:
@@ -1446,6 +1481,17 @@ jobs:
       # refused sandbox into a failure instead of a skip.
       - name: Allow unprivileged user namespaces (preview sandbox tests)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Shell completion rows: tests/completion_shells.rs (in int-a) runs the generated scripts under fish and pwsh.
+      # Ubuntu packages fish; the runner image already carries pwsh. Shards run in required mode
+      # (TESTS_REQUIRE_ALL=1), so a missing shell fails those rows; it sits before the four affected-tests steps,
+      # which must stay directly in front of the shard step.
+      - name: Install fish (completion rows)
+        if: matrix.shard == 'int-a'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish
+          fish --version
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       # Affected tests, shadow only (scripts/ci/affected_select.py): on a lane PR this leg records which of its
       # tests the change can reach, then runs all of them anyway. The four steps may fail without failing the
       # leg, and no other step reads what they produce.
@@ -2017,9 +2063,10 @@ jobs:
         run: python3 scripts/release/test_publish_pinned_chart.py
 
   # The release.yml signing path, rehearsed without a tag: one binary built
-  # with cargo auditable, signed keylessly as this workflow, uploaded to a
-  # draft release (a draft creates no git tag and is visible to maintainers
-  # only), verified as served, checked to refuse a tampered copy, and deleted.
+  # with cargo auditable and its man page, signed keylessly as this workflow,
+  # uploaded to a draft release (a draft creates no git tag and is visible to
+  # maintainers only), verified as served, checked to refuse a tampered copy,
+  # and deleted.
   binary-signing-rehearsal:
     name: Binary signing rehearsal (draft release)
     if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_binary_signing == true || inputs.rehearse_binary_signing == 'true')
@@ -2057,9 +2104,11 @@ jobs:
           cargo auditable build --release
           mkdir -p release
           cp target/release/mcp-gateway "release/$NAME"
+          cargo run --release --example man_page > release/mcp-gateway.1
+          python3 scripts/release/check_man_page.py release/mcp-gateway.1 "release/$NAME"
           version="$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[] | select(.name == "mcp-gateway") | .version')"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          scripts/release/sign-release-assets.sh release "$version" "$NAME"
+          scripts/release/sign-release-assets.sh release "$version" --doc mcp-gateway.1 "$NAME"
       - name: Upload to a draft release and verify what it serves
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2068,13 +2117,13 @@ jobs:
           gh release create "$DRAFT" release/* --draft --target "$GITHUB_SHA" \
             --title "$DRAFT" --notes "Rehearsal of release signing; deleted by the same run."
           gh release download "$DRAFT" --dir published
-          scripts/release/verify-release-assets.sh published "$VERSION" "$NAME"
+          scripts/release/verify-release-assets.sh published "$VERSION" --doc mcp-gateway.1 "$NAME"
       - name: A tampered copy is refused
         run: |
           set -euo pipefail
           cp -r published tampered
           printf 'x' >> "tampered/$NAME"
-          if scripts/release/verify-release-assets.sh tampered "$VERSION" "$NAME"; then
+          if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then
             echo "::error::a tampered binary verified"
             exit 1
           fi
@@ -2896,9 +2945,13 @@ jobs:
           # Same reason as docker.yml: without a per-build value the runtime
           # stage's `apt-get upgrade` is restored from the shared gha cache, and
           # a release image ships whatever packages were current when that layer
-          # was first built.
+          # was first built. MCP_GATEWAY_OFFICIAL_RELEASE is "1" only on a tag
+          # push: only that image is an official release build, whose daily
+          # heartbeat reports the version as published; any other build reports
+          # it with +source (scripts/dev/official-build.rs).
           build-args: |
             APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
+            MCP_GATEWAY_OFFICIAL_RELEASE=${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
           # Scoped per arch: an unscoped scope has both legs writing one cache
           # entry, so each run thrashes the other's layers.
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
@@ -2935,6 +2988,8 @@ jobs:
         env:
           # Empty off the release line and main: the expansion below then adds no --cache-to.
           CACHE_TO: ${{ (github.ref == 'refs/heads/docs/ranking-1-release-line' || github.ref == 'refs/heads/main') && format('type=gha,mode=max,scope=docker-full-{0}', matrix.arch) || '' }}
+          # The official-release marker, as for the default image above.
+          OFFICIAL: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
         run: |
           set -euo pipefail
           META="${RUNNER_TEMP}/full-build-meta.json"
@@ -2944,6 +2999,7 @@ jobs:
             --provenance=false --sbom=false \
             --metadata-file "${META}" \
             --build-arg "APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}" \
+            --build-arg "MCP_GATEWAY_OFFICIAL_RELEASE=${OFFICIAL}" \
             --cache-from "type=gha,scope=docker-${{ matrix.arch }}" \
             --cache-from "type=gha,scope=docker-full-${{ matrix.arch }}" \
             ${CACHE_TO:+--cache-to "$CACHE_TO"} \

@@ -318,7 +318,7 @@ fn file_sink_writes_ndjson_and_forwards() {
 // never spawned unless an operator configures it.
 #[test]
 fn export_config_is_opt_in() {
-    assert!(!ExportConfig::default().enabled);
+    assert!(!ExportConfig::default().is_enabled());
 }
 
 // MIK-6703 review #1 — fail-closed latch: once the sink is unhealthy (a

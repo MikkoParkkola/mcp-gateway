@@ -47,46 +47,72 @@ jobs:
         # a feature-gated item without the gate fails here, not on the first
         # narrower build after release (MIK-8219).
         #
-        # Four shards, not one job per combination: each job holds one of the
+        # Shards, not one job per combination: each job holds one of the
         # account's concurrent-job slots. Combinations that share most of their
         # cfg sit in the same shard, so the warm target dir is reused. Every
         # combination still runs; scripts/ci/test_feature_shards.py fails if
-        # the union of the shards drifts from the documented matrix.
+        # the union of the shards drifts from the documented matrix, or if a
+        # shard holds more than two combinations. Each combination lints the
+        # lib test target one part at a time. The rule: every defaults-on
+        # combination and each windows-gnu end runs alone (14-20 min each, and
+        # the most variable); no-defaults combinations run at most two to a
+        # shard (10-15 min each). A shard that runs past 30 of its 45 minutes
+        # is split further, not given a longer limit.
         include:
-          - shard: defaults on
+          - shard: defaults on 1/4
             combos: |
               --features default
+          - shard: defaults on 2/4
+            combos: |
               --features spec-preview
+          - shard: defaults on 3/4
+            combos: |
               --features task-sdk-recovery
+          - shard: defaults on 4/4
+            combos: |
               --features runtime-substrate
-          - shard: no defaults 1/3
+          - shard: no defaults 1/8
             combos: |
               --no-default-features
               --no-default-features --features a2a
+          - shard: no defaults 2/8
+            combos: |
               --no-default-features --features config-export
               --no-default-features --features cost-governance
+          - shard: no defaults 3/8
+            combos: |
               --no-default-features --features discovery
-          - shard: no defaults 2/3
-            combos: |
               --no-default-features --features firewall
-              --no-default-features --features metrics
-              --no-default-features --features semantic-search
-              --no-default-features --features spec-preview
-          - shard: no defaults 3/3
+          - shard: no defaults 4/8
             combos: |
+              --no-default-features --features metrics
+          - shard: no defaults 5/8
+            combos: |
+              --no-default-features --features semantic-search
+          - shard: no defaults 6/8
+            combos: |
+              --no-default-features --features spec-preview
               --no-default-features --features task-sdk-recovery
+          - shard: no defaults 7/8
+            combos: |
               --no-default-features --features tool-profiles
               --no-default-features --features runtime-substrate
+          - shard: no defaults 8/8
+            combos: |
               --no-default-features --features webui
           # Windows target, cross-linted on ubuntu (MIK-8223): code under
           # cfg(windows) / cfg(not(unix)) is linted here as well as by the
           # per-PR windows-check. Both ends of the feature range, not the
           # full product: a Windows-only break that depends on a feature
-          # combination adds rows here when one is found.
-          - shard: windows target
+          # combination adds rows here when one is found. One end per shard:
+          # the pair ran past 30 min.
+          - shard: windows target 1/2
             target: x86_64-pc-windows-gnu
             combos: |
               --all-features --target x86_64-pc-windows-gnu
+          - shard: windows target 2/2
+            target: x86_64-pc-windows-gnu
+            combos: |
               --no-default-features --target x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,24 +202,36 @@ jobs:
           # Only the release line saves: a PR's own cache helps no other PR and evicts the line's.
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       # Every target, tests included: a test names a gated item only under
-      # its gate. Every combination runs even after one fails; the step fails
-      # at the end, naming them all.
+      # its gate. The lib test target goes one part at a time
+      # (scripts/ci/lib-parts.sh clippy); the title names no cargo command, so
+      # the lint census does not read it as a whole lint. Every combination
+      # runs even after one fails; the step fails at the end, naming them all,
+      # and each one's time is logged so the shard split can be judged.
       - name: Clippy each combination in the shard
         env:
           COMBOS: ${{ matrix.combos }}
         run: |
+          # The runner's default shell is `bash -e`: errexit goes off, or the
+          # first failing combination would end the step before its status is
+          # recorded and the later ones are linted.
+          set +e
           set -uo pipefail
           failed=()
           while IFS= read -r combo; do
             [ -n "$combo" ] || continue
-            echo "::group::cargo clippy --all-targets $combo"
-            # Word splitting of $combo is intended: it holds cargo flags.
+            echo "::group::clippy $combo"
+            start=$SECONDS
+            # Word splitting of $combo is intended: it holds cargo flags. Its
+            # own line, so the workflow script scan can read it.
             # shellcheck disable=SC2086
-            if ! cargo clippy --all-targets $combo -- -D warnings; then
+            scripts/ci/lib-parts.sh clippy $combo -- -D warnings
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
               failed+=("$combo")
               echo "::error::clippy failed: $combo"
             fi
             echo "::endgroup::"
+            echo "combo time: $((SECONDS - start)) s: $combo"
           done <<< "$COMBOS"
           if [ ${#failed[@]} -gt 0 ]; then
             printf '::error::failed combinations:%s\n' "$(printf ' [%s]' "${failed[@]}")"
@@ -204,7 +242,7 @@ jobs:
       # strict_keys.rs covers the table in the default build; this runs the
       # real binary. One shard only: it is a link, not a clippy pass.
       - name: A firewall key names the missing feature
-        if: matrix.shard == 'no defaults 1/3'
+        if: matrix.shard == 'no defaults 1/8'
         run: |
           set -uo pipefail
           cargo build --no-default-features --bin mcp-gateway

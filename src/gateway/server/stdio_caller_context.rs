@@ -44,6 +44,7 @@ impl Gateway {
             record_principal: super::stdio_record_principal(record_key),
             authentication: crate::gateway::meta_mcp::Authentication::Authenticated,
             credential_kind: crate::security::audit::CredentialKind::LocalTransport,
+            previous_secret: false,
             authorizer: stdio_authorizer,
             // Stdio has no network surface: the client SPAWNED
             // this process and holds what the operator holds.

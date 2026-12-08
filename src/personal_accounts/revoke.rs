@@ -60,7 +60,7 @@ impl RevocationMaterial {
             .map(|(token, hint)| {
                 (
                     // Decoded as the send path decodes it.
-                    std::str::from_utf8(token.as_bytes())
+                    std::str::from_utf8(token.expose_bytes())
                         .unwrap_or_default()
                         .to_owned(),
                     *hint,
@@ -188,7 +188,7 @@ where
         // Every token is attempted even after a failure: a dead refresh token
         // says nothing about whether the access token is still live (R3-3).
         for (token, hint) in &material.tokens {
-            let token = std::str::from_utf8(token.as_bytes()).unwrap_or_default();
+            let token = std::str::from_utf8(token.expose_bytes()).unwrap_or_default();
             match provider.revoke_token(account_id, token, *hint).await {
                 ProviderRevocation::Confirmed => {}
                 ProviderRevocation::Unsupported => return ProviderOutcome::Unsupported,

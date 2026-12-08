@@ -20,12 +20,14 @@ src/config_reload/history_save.rs	save_bounded	spawn-blocking	1	no-refusal-insid
 src/config_reload/history_task.rs	spawn	spawn	1	no-refusal-inside	the record task writing one reload's config-history entry after its swap; the next reload waits for it, and nothing it runs refuses a call
 src/config_reload/override_audit.rs	start	spawn	1	no-refusal-inside	override-audit worker that drains a queue into the audit log
 src/config_reload/replace.rs	create_entries	spawn-blocking	1	outside-calls	creates vault secret entries for a web UI settings save; errors return to the UI handler, not a tool call
+src/config_reload/replace.rs	replace_locked	spawn-blocking	1	outside-calls	a config write's pending-delete check (index read, then vault lock and probe only when a mark is named) under the write deadline; the refusal returns to the UI handler at join, not a tool call
 src/config_reload/replace.rs	spawn_locked	spawn	1	outside-calls	web UI settings save or history restore of gateway.yaml plus reload; refusals return to the UI handler at join, not a tool call
 src/config_reload/replace_audit.rs	recover_held	spawn-blocking	1	outside-calls	recovers a config write's journal for the web UI settings save; no tool call's answer waits on it
 src/config_reload/replace_entries.rs	settle	spawn-blocking	1	no-refusal-inside	discards or keeps a refused save's pending secret entries
 src/config_reload/replace_validate.rs	validate_template	spawn-blocking	1	outside-calls	loads a config template for the web UI settings save; the refusal returns to the UI handler at join, not a tool call
 src/config_reload/watch_chain.rs	spawn_rewatch_task	spawn	1	outside-calls	config include-chain rewatch loop on file events and a retry timer
 src/config_reload/watcher.rs	spawn_reload_task	spawn	1	outside-calls	config file watcher loop that debounces and triggers reloads
+src/discovery/listing.rs	start_attempt	spawn	1	no-refusal-inside	the discovery cache's process-scan attempt, shared by its readers under the scan timeout; a failed or timed-out scan is only logged and answers no process finds
 src/events/fanout.rs	reconcile_until_done	spawn-blocking	1	no-refusal-inside	reconciles event subscriptions against the capability catalogue, retrying on failure
 src/events/lease.rs	install	spawn	1	no-refusal-inside	timer that zeroizes a held events callback authorization when it expires
 src/events/rpc.rs	blocking	spawn-blocking	1	no-refusal-inside	events store read/commit on the blocking pool; io error returned as RpcError::internal
@@ -78,6 +80,7 @@ src/gateway/ui/backends/signin_flow.rs	start	spawn	1	outside-calls	runs a web UI
 src/gateway/ui/backends/slotting.rs	read_expecting	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before a backend write stores a secret; a read failure returns as the config refusal
 src/gateway/ui/config_history.rs	history	spawn-blocking	1	no-refusal-inside	reads the config history file off the async workers for the history answer; a read error returns as the fixed 503
 src/gateway/ui/config_history.rs	restore	spawn-blocking	1	no-refusal-inside	reads the config history file off the async workers before a restore; a read error returns as the fixed 503 and nothing is written
+src/gateway/ui/costs_settings.rs	costs_settings	spawn-blocking	1	raised-at-join	reads gateway.yaml off the async workers for the Costs Settings read; a missing or unreadable file is the read's own Err, returned through the join and answered as the settings diff answers it; a panicked read is a JoinError, resumed on the handler's task for the router's CatchPanicLayer
 src/gateway/ui/decisions.rs	replay_ui_decisions_until_ready	spawn-blocking	1	outside-calls	reads the governance audit's UI decision records into the decision set at start-up, retrying until the store answers
 src/gateway/ui/decisions.rs	replay_until_ready	spawn-blocking	1	outside-calls	replays the decision log into the web UI's decision source at start-up
 src/gateway/ui/decisions.rs	start_discovery	spawn	1	outside-calls	keeps the web UI's client-file discovery cache current in the background
@@ -91,8 +94,9 @@ src/gateway/ui/keys_revoke.rs	revoke_key	spawn-blocking	1	no-refusal-inside	read
 src/gateway/ui/mod.rs	config	spawn-blocking	1	no-refusal-inside	web UI config page reads the literal config file for secret references
 src/gateway/ui/preview.rs	preview_backend	spawn	1	outside-calls	web UI backend preview: starts and describes a backend in its own task; not a tool call
 src/gateway/ui/secret_slots.rs	open_store	spawn-blocking	1	no-refusal-inside	opens the secret store choice and the vault off the async workers for adopt and the backend routes; a keychain that does not answer in time is a 503
-src/gateway/ui/settings_unused.rs	delete_unused_entry	spawn-blocking	1	no-refusal-inside	the unused-secret delete: loads gateway.yaml for its naming sources and calls the store off the async workers while the handler holds the reload lock and config sidecar; its refusals return as the route's answer
+src/gateway/ui/settings_unused.rs	delete_unused_entry	spawn	1	no-refusal-inside	the unused-secret delete from the reload lock on; detached on purpose, so the reload lock and config sidecar it takes outlive a dropped request until the store worker ends; its refusals return as the route's answer
 src/gateway/ui/settings_unused.rs	list_unused	spawn-blocking	1	no-refusal-inside	lists unused secret entries: reads gateway.yaml, env and capability files and the index off the async workers; a read failure returns as the route's 503
+src/gateway/ui/settings_unused.rs	locked_delete	spawn-blocking	1	no-refusal-inside	the unused-secret delete: loads gateway.yaml for its naming sources and calls the store off the async workers while it owns the config sidecar and its task holds the reload lock; its refusals return as the route's answer
 src/gateway/ui/stream/mod.rs	stream	spawn	1	outside-calls	feeds the web UI's server-sent event stream
 src/gateway/ui/stream/watcher.rs	spawn	spawn	1	outside-calls	watches for changes to publish on the web UI stream
 src/gateway/ui/tool_call.rs	spawn_call	spawn	1	own-cell	runs a web UI tool call detached through the /mcp handler, which opens the call's own delivery cell and records its refusal
@@ -111,6 +115,8 @@ src/personal_accounts/worker.rs	offload	spawn-blocking	1	raised-at-join	personal
 src/personal_accounts/worker.rs	refresh_after_rejection	spawn-blocking	1	raised-at-join	refreshes a personal-account credential lease; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	refresh_if_expired	spawn-blocking	1	raised-at-join	refreshes a credential lease if expired; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	release_by	spawn-blocking	1	no-refusal-inside	standalone custody shutdown whose release thread could not start: drops the account store on the blocking pool, and the call waits for its done signal
+src/preview_sandbox/linux/mod.rs	start_with	spawn-blocking	1	outside-calls	a command preview's prepare (plan, version probes, socket binds) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
+src/preview_sandbox/mod.rs	check_with	spawn	1	outside-calls	the preview availability probe, which holds the one-probe lock until its sandbox is cleaned up; its answer goes to the web UI preview route, not to a tool call
 src/preview_sandbox/proxy.rs	begin_fetch	spawn	1	outside-calls	the preview fetch's deadline timer: revokes that fetch's proxy credential at the deadline; no call's answer waits on it
 src/preview_sandbox/proxy.rs	bind	spawn	1	outside-calls	the preview proxy's accept loop over its Unix socket, aborted when the proxy drops; it hands each connection to serve_connection, and no call's answer waits on it
 src/preview_sandbox/proxy.rs	serve_connection	spawn	1	outside-calls	serves one connection to the preview sandbox's allowlist proxy (the fetch's npm/uv traffic); its 407/403 answers go to the sandbox, not to a tool call

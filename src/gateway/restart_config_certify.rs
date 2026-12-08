@@ -99,7 +99,8 @@ fn still_named(input: &CheckInput) -> Result<(), FloorFault> {
 /// The trusted read of the target; a missing, refused or failed read is a refusal.
 fn read_target(input: &CheckInput) -> Result<String, FloorFault> {
     match crate::config::read_config_text(&input.locked_target) {
-        Ok(Some(text)) => Ok(text),
+        // Transitional plain copy, removed in PR 3 (the writer's owner).
+        Ok(Some(text)) => Ok(text.expose_str().to_owned()),
         Ok(None) => Err(refuse(input, "the config file is missing")),
         Err(_) => Err(refuse(input, "the config file cannot be read")),
     }

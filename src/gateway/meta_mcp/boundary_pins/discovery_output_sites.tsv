@@ -1,14 +1,14 @@
 # file	function	site	argument	count	class	reason
 src/cli_support.rs	describe_skipped	write!	{code}	1	gateway-owned	a refusal code the gateway names (AdoptRefusal), never client text
+src/commands/cap/server_scan.rs	adopt_shadow_servers	eprintln!	path.display()	2	gateway-owned	the gateway config path the operator chose, not a client file
+src/commands/cap/server_scan.rs	adopt_shadow_servers	eprintln!	{adopted}	1	gateway-owned	a count
+src/commands/cap/server_scan.rs	adopt_shadow_servers	eprintln!	{refused}	1	gateway-owned	a count
+src/commands/cap/server_scan.rs	adopt_shadow_servers	eprintln!	{skipped}	1	gateway-owned	a count
 src/commands/cap/server_scan.rs	cap_discover	writeln!	path.display()	2	gateway-owned	the gateway config path the operator chose (--config or the default), not a client file
 src/commands/cap/server_scan.rs	cap_discover	writeln!	{DISCOVER_EMPTY}	1	gateway-owned	the gateway's own fixed message (const DISCOVER_EMPTY)
 src/commands/cap/server_scan.rs	cap_discover	writeln!	{skipped}	1	gateway-owned	a count
 src/commands/cap/server_scan.rs	cap_discover	writeln!	{written}	1	gateway-owned	a count
 src/commands/cap/server_scan.rs	cap_discover_shadow	eprintln!	compare_config_path.display()	1	gateway-owned	the gateway config path the operator chose, not a client file
-src/commands/cap/server_scan.rs	cap_discover_shadow	eprintln!	path.display()	2	gateway-owned	the gateway config path the operator chose, not a client file
-src/commands/cap/server_scan.rs	cap_discover_shadow	eprintln!	{adopted}	1	gateway-owned	a count
-src/commands/cap/server_scan.rs	cap_discover_shadow	eprintln!	{refused}	1	gateway-owned	a count
-src/commands/cap/server_scan.rs	cap_discover_shadow	eprintln!	{skipped}	1	gateway-owned	a count
 src/commands/cap/server_scan.rs	cap_discover_shadow	println!	crate::yaml::to_string(..).unwrap_or_default()	1	structured	--format yaml: the document for a parser, client names unchanged by design (#4510 row json_and_yaml_carry_a_hostile_name_unchanged)
 src/commands/cap/server_scan.rs	cap_discover_shadow	println!	serde_json::to_string_pretty(..).unwrap_or_default()	1	structured	--format json: serde_json escapes control characters; client names unchanged by design (#4510 row json_and_yaml_carry_a_hostile_name_unchanged)
 src/commands/cap/server_scan.rs	failure_line	format!	{error}	1	internal	inside the shown call that escapes the whole line
@@ -90,9 +90,10 @@ src/discovery/process_scanner.rs	scan_windows	format!	{e}	1	error-display	an OS 
 src/discovery/shadow.rs	from_asset	format!	asset.id	1	internal	a doctor finding's id; the doctor prints details only through shown (doctor/human.rs)
 src/discovery/shadow.rs	from_asset	format!	asset.name	1	internal	a doctor finding's detail; printed only through shown (doctor/human.rs)
 src/discovery/shadow.rs	from_asset	format!	asset.transport.kind	1	internal	a doctor finding's detail; printed only through shown (doctor/human.rs)
-src/discovery/shadow/build.rs	from_cached_and_found	insert()	asset.name.clone()	1	internal	assets and names into the report's lists and sets
+src/discovery/shadow/build.rs	from_cached_and_found	insert()	asset.name.clone()	2	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_cached_and_found	insert()	server.name.clone()	1	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_cached_and_found	push()	ShadowAsset::from_server(..)	1	internal	assets and names into the report's lists and sets
+src/discovery/shadow/build.rs	from_cached_and_found	push()	asset.clone().with_gateway_config()	1	internal	cached process assets into the report's list, as the client assets above
 src/discovery/shadow/build.rs	from_cached_and_found	push()	asset.with_gateway_config()	1	internal	assets and names into the report's lists and sets
 src/discovery/shadow/build.rs	from_discovered	format!	{why}	1	gateway-owned	a fixed reason the match above picks
 src/discovery/shadow/build.rs	from_discovered	warn!	e	1	error-display	reading the gateway's own record key file: the path is the gateway's data dir, not client text

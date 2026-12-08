@@ -13,6 +13,15 @@ fn temp_config() -> (TempDir, std::path::PathBuf) {
     (dir, path)
 }
 
+/// A real write of `path` that refuses a write it cannot make in place: the target every row here uses.
+fn applied(path: &std::path::Path) -> ConfigWrite<'_> {
+    ConfigWrite {
+        path,
+        loss: CommentLoss::Refuse,
+        mode: RewriteMode::Apply,
+    }
+}
+
 /// Runs `cli` on its own thread while a gateway mutation holds the config
 /// lock and adds backend `x` to `a`: the overlap checked for each CLI
 /// writer. Returns what `cli` returned and the backends left after.
@@ -66,8 +75,7 @@ async fn add_racing_a_gateway_mutation_keeps_both_backends() {
                 None,
                 None,
                 AddValues::default(),
-                &path,
-                CommentLoss::Refuse,
+                applied(&path),
             ))
     })
     .await;
@@ -116,7 +124,15 @@ async fn remove_racing_a_gateway_mutation_keeps_its_add() {
     let mutated = mcp_gateway::config_reload::mutate_config_and_reload(&path, None, |config| {
         let queued = mcp_gateway::gateway::test_helpers::when_waiting_for_config_lock(&at);
         let remove = at.clone();
-        let cli = std::thread::spawn(move || run_remove_command("b", &remove, CommentLoss::Refuse));
+        let cli = std::thread::spawn(move || {
+            run_remove_command(
+                "b",
+                &remove,
+                CommentLoss::Refuse,
+                Consent::Given,
+                RewriteMode::Apply,
+            )
+        });
         assert!(
             queued
                 .recv_timeout(std::time::Duration::from_secs(10))
@@ -152,8 +168,7 @@ async fn add_then_remove_round_trip() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "add should succeed");
@@ -166,7 +181,13 @@ async fn add_then_remove_round_trip() {
     );
 
     // WHEN: removing it
-    let code = run_remove_command("tavily", &path, CommentLoss::Refuse);
+    let code = run_remove_command(
+        "tavily",
+        &path,
+        CommentLoss::Refuse,
+        Consent::Given,
+        RewriteMode::Apply,
+    );
     assert_eq!(code, ExitCode::SUCCESS, "remove should succeed");
 
     // THEN: it is gone
@@ -200,8 +221,7 @@ async fn add_custom_command_backend() {
             env_file: Some(&env_file),
             keep_as_text: &[],
         },
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -243,8 +263,7 @@ async fn keep_as_text_writes_the_value_as_typed() {
                 env_file: Some(&env_file),
                 keep_as_text: &[keep.to_string()],
             },
-            &path,
-            CommentLoss::Refuse,
+            applied(&path),
         )
         .await;
         assert_eq!(got, code, "{keep}");
@@ -267,8 +286,7 @@ async fn add_duplicate_returns_failure() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -280,8 +298,7 @@ async fn add_duplicate_returns_failure() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
 
@@ -292,7 +309,13 @@ async fn add_duplicate_returns_failure() {
 #[test]
 fn remove_nonexistent_backend_returns_failure() {
     let (_dir, path) = temp_config();
-    let code = run_remove_command("does-not-exist", &path, CommentLoss::Refuse);
+    let code = run_remove_command(
+        "does-not-exist",
+        &path,
+        CommentLoss::Refuse,
+        Consent::Given,
+        RewriteMode::Apply,
+    );
     assert_eq!(code, ExitCode::FAILURE);
 }
 
@@ -308,8 +331,7 @@ async fn add_http_url_backend() {
         Some("https://mcp.context7.com/mcp"),
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS);
@@ -336,8 +358,7 @@ async fn get_existing_backend_returns_success() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -370,8 +391,7 @@ async fn list_json_returns_success_with_backends() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -387,7 +407,9 @@ async fn list_json_returns_success_with_backends() {
 fn run_update_backend(name: &str, update: BackendUpdate, config: &Path) -> Result<(), String> {
     super::super::config_write::write(config, CommentLoss::Refuse, |gateway_config| {
         update_backend(gateway_config, name, update)
+            .map(|()| mcp_gateway::cli_support::SecretPlan::none())
     })
+    .map(drop)
 }
 
 #[tokio::test]
@@ -399,8 +421,7 @@ async fn update_existing_backend_succeeds() {
         None,
         None,
         AddValues::default(),
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(setup, ExitCode::SUCCESS, "the setup add succeeds");
@@ -461,7 +482,13 @@ fn assert_guarded_writers_preserve_invalid_config(original: &str) {
     };
 
     assert_eq!(
-        run_remove_command("original", &path, CommentLoss::Refuse),
+        run_remove_command(
+            "original",
+            &path,
+            CommentLoss::Refuse,
+            Consent::Given,
+            RewriteMode::Apply
+        ),
         ExitCode::FAILURE
     );
     assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
@@ -540,7 +567,13 @@ fn remove_refuses_a_crashed_byte_write_and_leaves_it_pending() {
     )
     .unwrap();
 
-    let code = run_remove_command("b", &config, CommentLoss::Refuse);
+    let code = run_remove_command(
+        "b",
+        &config,
+        CommentLoss::Refuse,
+        Consent::Given,
+        RewriteMode::Apply,
+    );
 
     assert_eq!(code, ExitCode::FAILURE, "the refusal fails the command");
 
@@ -635,8 +668,7 @@ async fn e1_a_value_on_the_command_line_is_refused_before_any_write() {
             env_file: None,
             keep_as_text: &[],
         },
-        &path,
-        CommentLoss::Refuse,
+        applied(&path),
     )
     .await;
     assert_eq!(code, ExitCode::from(2));
@@ -675,16 +707,8 @@ async fn c1_a_credential_in_the_url_or_command_exits_2() {
         (Some("npx tool --token zz-canary-0123"), None),
     ] {
         let (dir, path) = temp_config();
-        let code = run_add_command(
-            "srv",
-            cmd,
-            url,
-            None,
-            AddValues::default(),
-            &path,
-            CommentLoss::Refuse,
-        )
-        .await;
+        let code =
+            run_add_command("srv", cmd, url, None, AddValues::default(), applied(&path)).await;
         assert_eq!(code, ExitCode::from(2), "{cmd:?} {url:?}");
         assert!(!path.exists(), "a config was created");
         assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);

@@ -10,9 +10,16 @@ use crate::fs_lock::ExclusiveFileLock;
 
 #[path = "config_persistence_data_dir.rs"]
 mod data_dir;
+#[path = "config_persistence_plan.rs"]
+mod plan;
 pub use data_dir::gateway_data_dir;
+#[cfg(test)]
+pub(crate) use plan::plan_skipping_substitution;
+pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
+pub(crate) use plan::{STORED_PLACEHOLDER, plan_text};
 
-/// Load config from `path`, returning `Config::default()` when the file is absent.
+/// Load config from `path`, returning the default config, each switch decided
+/// by the environment alone, when the file is absent.
 ///
 /// Literal, per [`Config::load_literal`].
 ///
@@ -22,41 +29,15 @@ pub use data_dir::gateway_data_dir;
 /// cannot be inspected. A dangling symlink is an existing entry, not absence.
 pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Config::load_literal(Some(path)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Ok(_) => Config::load_literal_checked(Some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::config::presence::unwritten()
+        }
         Err(error) => Err(crate::Error::Config(format!(
             "Cannot inspect config file {}: {error}",
             path.display()
         ))),
     }
-}
-
-/// Serialize `config` as YAML and write it to `path`.
-///
-/// # Errors
-///
-/// Returns `Err` on validation, serialisation, or I/O failure, or when the
-/// existing file no longer loads.
-///
-/// Takes the cross-process config lock first ([`lock`]), waiting up to
-/// [`CLI_LOCK_WAIT`] while another writer holds it; this blocks the calling
-/// thread, so an async caller uses the reload module's write API instead.
-///
-/// Deprecated: it replaces the file from the caller's snapshot with no
-/// concurrency check, so a change another writer made after the snapshot
-/// was taken is lost. Use [`edit_config`]. Removal is planned for 5.0.
-#[deprecated(
-    since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use edit_config"
-)]
-pub fn write_config(path: &Path, config: &Config) -> Result<(), String> {
-    let locked = lock_for_cli(path)?;
-    locked.may_write(path)?;
-    write_config_with(&locked.target, config, CommentLoss::Rewrite, &locked.held).map_err(|e| {
-        match e {
-            Unwritten::Failed(message) | Unwritten::CommentLoss(message) => message,
-        }
-    })
 }
 
 #[path = "config_persistence_keyedit.rs"]
@@ -171,7 +152,7 @@ mod commit_tests;
 pub use scratch::write_text_atomic;
 use scratch::{
     SCRATCH_ATTEMPTS, ScratchClaimError, claim_scratch, next_scratch_seed, rename_with_retry,
-    write_yaml, write_yaml_at,
+    write_yaml_at,
 };
 pub(crate) use scratch::{create_new_private, create_private_replacing};
 #[cfg(test)]
@@ -293,31 +274,51 @@ fn cli_lock(path: &Path) -> Result<lock::Locked, String> {
         })
         .map_err(|e| not_locked(path, e))?;
     if locked.journal_pending {
-        return Err(format!(
-            "Not saved: {} has a write the gateway left pending ({}); start or reload the \
-             gateway, which recovers it (a reload on a gateway with an audit log records the \
-             recovery there), then run this command again.",
-            path.display(),
-            journal::journal_path(&locked.target).display()
-        ));
+        return Err(pending_refusal(path, &locked.target));
     }
     Ok(locked)
+}
+
+/// The refusal of a CLI write beside a pending replace journal: the CLI holds no audit sink, so its recovery would go
+/// unrecorded. `target` is `path` resolved.
+fn pending_refusal(path: &Path, target: &Path) -> String {
+    format!(
+        "Not saved: {} has a write the gateway left pending ({}); start or reload the \
+         gateway, which recovers it (a reload on a gateway with an audit log records the \
+         recovery there), then run this command again.",
+        path.display(),
+        journal::journal_path(target).display()
+    )
+}
+
+/// [`cli_lock`] for a preview of a write that creates the config, held until the preview is printed: the busy-lock
+/// and pending-journal refusals the real write meets, word for word. It may create the empty lock file, the one file
+/// a dry run may make.
+///
+/// # Errors
+///
+/// As [`cli_lock`].
+pub(crate) fn lock_for_preview(path: &Path) -> Result<lock::Locked, String> {
+    cli_lock(path)
+}
+
+/// [`cli_lock`]'s pending-journal refusal, checked read-only and without the lock: for a preview of a write that
+/// creates the config, so it makes neither the folder nor the lock sidecar.
+///
+/// # Errors
+///
+/// The refusal `cli_lock` gives for the same `path`, word for word.
+pub(crate) fn refuse_pending_journal(path: &Path) -> Result<(), String> {
+    if lock::journal_pending(path) {
+        let target = crate::identity_grants::journal::resolved(path);
+        return Err(pending_refusal(path, &target));
+    }
+    Ok(())
 }
 
 /// How long a synchronous writer (the CLI) waits for another writer's
 /// config lock: long enough to outlast a gateway's write and reload.
 pub(crate) const CLI_LOCK_WAIT: Duration = Duration::from_secs(30);
-
-/// Take the config lock for a CLI write, then load the file again under it.
-///
-/// The command loaded the file before it waited for the lock, so a file that
-/// no longer loads was changed meanwhile: it is refused, not replaced by the
-/// command's older copy. A missing file is still created.
-fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
-    let locked = cli_lock(path)?;
-    load_locked(path, &locked).map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
-    Ok(locked)
-}
 
 /// [`load_existing_or_default`] for a lock holder: loads the target `path`'s
 /// lock resolved, or the default when it is absent ([`lock::Locked::absent`]),
@@ -328,13 +329,13 @@ fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
 /// As [`load_existing_or_default`].
 pub(crate) fn load_locked(path: &Path, locked: &lock::Locked) -> crate::Result<Config> {
     if locked.absent(path).map_err(crate::Error::Config)? {
-        return Ok(Config::default());
+        return crate::config::presence::unwritten();
     }
-    Config::load_literal(Some(&locked.target))
+    Config::load_literal_checked(Some(&locked.target))
 }
 
 /// Tell a CLI user, once, why their command is not finishing yet.
-fn say_waiting(config: &Path, lock: &Path) {
+pub(crate) fn say_waiting(config: &Path, lock: &Path) {
     eprintln!(
         "Waiting for {} (another writer holds {})...",
         config.display(),
@@ -371,7 +372,7 @@ pub(crate) fn when_waiting_for_lock(config: &Path) -> std::sync::mpsc::Receiver<
 }
 
 /// A lock that was not taken, as a message ready to print.
-fn not_locked(path: &Path, e: lock::NotLocked) -> String {
+pub(crate) fn not_locked(path: &Path, e: lock::NotLocked) -> String {
     match e {
         lock::NotLocked::Busy => format!(
             "Not saved: {} is locked by another writer; retry.",
@@ -412,7 +413,7 @@ impl From<String> for Unwritten {
     }
 }
 
-/// [`write_config`] with an explicit answer to a write that would drop the
+/// The write under the held config lock, with an explicit answer to a write that would drop the
 /// file's comments. Under [`CommentLoss::Refuse`], a `config` that is what
 /// the file already loads as writes nothing.
 ///
@@ -452,80 +453,9 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
     let Ok((before, text)) = Config::load_literal_with_text(path) else {
         return Vec::new();
     };
-    splice::with_backends_edited(&text, &before, config, Splice::One)
-        .map(|after| comments::dropped_comment_lines(&text, &after))
+    splice::with_backends_edited(text.expose_str(), &before, config, Splice::One)
+        .map(|after| comments::dropped_comment_lines(text.expose_str(), &after))
         .unwrap_or_default()
-}
-
-/// Load `path`, apply `edit`, and write the result, keeping the file's
-/// comments (MIK-8042).
-///
-/// The load, the edit and the write run under one hold of the config lock
-/// ([`lock`]), so a change another writer made before it is never
-/// overwritten: `edit` sees the file as it is. The file's text is edited in
-/// place when the result differs from it in `backends` alone (several
-/// backends added or edited, or one removed). Otherwise the file is
-/// rewritten in full under [`CommentLoss::Rewrite`], or, under
-/// [`CommentLoss::Refuse`], left as it is, comments or not; the refusal names
-/// any comment lines. A result that is what the file already
-/// loads as writes nothing under [`CommentLoss::Refuse`]. A missing file is
-/// created.
-///
-/// Returns the comment lines (as `line N`, never their text) the write
-/// dropped: those inside a removed entry, or under
-/// [`CommentLoss::Rewrite`] every comment a full rewrite lost.
-///
-/// `edit` must change the `Config` it is given. Replacing it with a copy
-/// loaded earlier writes that old copy back and loses what other writers
-/// saved since, which is exactly what this function exists to prevent.
-///
-/// Takes the lock blocking, waiting up to [`CLI_LOCK_WAIT`]; an async caller
-/// uses the reload module's write API instead.
-///
-/// # Errors
-///
-/// `edit`'s own error; the refusal, which starts with `Not saved:`; a lock
-/// that cannot be taken; an existing file that does not load; or a
-/// validation, serialisation or I/O failure. Each is a message ready to print.
-pub fn edit_config<F>(path: &Path, mode: CommentLoss, edit: F) -> Result<Vec<String>, String>
-where
-    F: FnOnce(&mut Config) -> Result<(), String>,
-{
-    // Advisory only: a file that does not load is refused before the lock
-    // file is made, so the refusal leaves the directory as it was. The load
-    // under the lock is the authoritative one. Skipped while a replace journal
-    // is pending: the file may be a refused candidate, and `cli_lock` refuses
-    // the write without loading it.
-    if !journal::exists(path) {
-        load_existing_or_default(path)
-            .map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
-    }
-    let mut dropped = Vec::new();
-    edit_locked(
-        path,
-        Target::Config,
-        |locked| read_config(path, locked),
-        |current| {
-            let mut config = current
-                .as_ref()
-                .map_or_else(Config::default, |(c, _)| c.clone());
-            edit(&mut config)?;
-            let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
-            let rendered = render(path, before, text, &config, mode, Splice::NoRemoval).map_err(
-                |e| match e {
-                    Unwritten::CommentLoss(message) => message,
-                    Unwritten::Failed(message) => {
-                        format!("Failed to write {}: {message}", path.display())
-                    }
-                },
-            )?;
-            Ok(rendered.map(|(yaml, lines)| {
-                dropped = lines;
-                yaml
-            }))
-        },
-    )?;
-    Ok(dropped)
 }
 
 /// Read `path`'s text (`None` when it does not exist) and write what `edit`
@@ -548,43 +478,11 @@ where
 {
     // The text path follows the link, as it always has: `init` through a
     // dangling link creates the target and keeps the link.
-    edit_locked(
-        path,
-        Target::FollowLink,
-        |locked| read_text(&locked.target),
-        |current| edit(current.as_deref()),
-    )
-}
-
-/// What a missing target means to a locked edit.
-#[derive(Clone, Copy)]
-enum Target {
-    /// A config: a dangling link at the path is damage, never created
-    /// (GH462), even when its target was deleted while the edit ran.
-    Config,
-    /// Text through the link, as `init` has always written it: a dangling
-    /// link's target is created and the link kept.
-    FollowLink,
-}
-
-/// The one locked write path: take the config lock, `read` its target, let
-/// `edit` give its new text (`None` writes nothing), prove that text parses
-/// as a config, and write it atomically, all in one hold. Returns whether
-/// the file was written.
-fn edit_locked<T>(
-    path: &Path,
-    target: Target,
-    read: impl FnOnce(&lock::Locked) -> Result<T, String>,
-    edit: impl FnOnce(T) -> Result<Option<String>, String>,
-) -> Result<bool, String> {
     let locked = cli_lock(path)?;
-    let text = edit(read(&locked)?)?;
+    let text = edit(read_text(&locked.target)?.as_deref())?;
     // Checked even when nothing is written, so no edit reports on a config
     // the path no longer names.
-    match target {
-        Target::Config => locked.may_write(path)?,
-        Target::FollowLink => locked.still_named_by(path)?,
-    }
+    locked.still_named_by(path)?;
     let Some(text) = text else {
         return Ok(false);
     };
@@ -607,11 +505,14 @@ fn edit_locked<T>(
 
 /// The config at the target `path`'s lock resolved, and the text it loaded
 /// from, or `None` when there is no file ([`lock::Locked::absent`]).
-fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, String)>, String> {
+fn read_config(
+    path: &Path,
+    locked: &lock::Locked,
+) -> Result<Option<(Config, crate::wiped_bytes::WipedText)>, String> {
     if locked.absent(path)? {
         return Ok(None);
     }
-    Config::load_literal_with_text(&locked.target)
+    Config::load_literal_with_text_checked(&locked.target)
         .map(Some)
         .map_err(|e| format!("Failed to load {}: {e}", path.display()))
 }
@@ -620,13 +521,16 @@ fn read_config(path: &Path, locked: &lock::Locked) -> Result<Option<(Config, Str
 /// every loader uses: a file another account can change or read, or one that
 /// is not a regular file, is refused before anything is written.
 fn read_text(path: &Path) -> Result<Option<String>, String> {
-    crate::config::read_config_text(path).map_err(|e| match e {
-        crate::config::UnreadConfig::Refused(why)
-        | crate::config::UnreadConfig::Failed(why)
-        | crate::config::UnreadConfig::NotTheConfig(why) => {
-            format!("Not saved: {why}")
-        }
-    })
+    crate::config::read_config_text(path)
+        // Transitional plain copy, removed in PR 3 (the writer's owner).
+        .map(|text| text.map(|text| text.expose_str().to_owned()))
+        .map_err(|e| match e {
+            crate::config::UnreadConfig::Refused(why)
+            | crate::config::UnreadConfig::Failed(why)
+            | crate::config::UnreadConfig::NotTheConfig(why) => {
+                format!("Not saved: {why}")
+            }
+        })
 }
 
 /// How many backends one splice may change.
@@ -648,7 +552,7 @@ fn write_spliced(
     scope: Splice,
 ) -> Result<(), Unwritten> {
     let current = Config::load_literal_with_text(path).ok();
-    let (before, text) = current.as_ref().map(|(c, t)| (c, t.as_str())).unzip();
+    let (before, text) = current.as_ref().map(|(c, t)| (c, t.expose_str())).unzip();
     // A file that does not load is still read, so its comments are refused,
     // through the same guard: one the guard refuses is never written over.
     let unloaded = match text {
@@ -709,36 +613,6 @@ fn render(
     Ok(Some((yaml, dropped)))
 }
 
-/// Write `yaml` to a scratch file next to `path`, then rename it over `path`.
-///
-/// The rename is what makes the write atomic: a reader sees either the old
-/// file or the new one, never a half-written one. Writing in place instead
-/// would leave the config truncated if the process died mid-write, which is
-/// exactly the config a restart needs to be intact.
-///
-/// This path is deliberately not platform-gated. An earlier version wrote in
-/// place on Windows, so the one platform without a crash-safe write was also
-/// the one no test covered.
-/// Write pre-rendered config text through the same secure path as [`write_config`].
-///
-/// It must not be replaced by `std::fs::write`: a starter config carries a
-/// generated admin credential.
-///
-/// Deprecated: it takes no config lock and checks nothing, so it replaces
-/// whatever another writer put there. Use [`edit_config_text`]. Removal is
-/// planned for 5.0.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be created or replaced.
-#[deprecated(
-    since = "4.0.0",
-    note = "writes gateway.yaml with no config lock and no check; use edit_config_text"
-)]
-pub fn write_config_text(path: &Path, yaml: &str) -> Result<(), String> {
-    write_yaml(path, yaml)
-}
-
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "config_persistence_cli_recovery_tests.rs"]
@@ -752,6 +626,16 @@ mod tests;
 #[cfg(test)]
 #[path = "config_persistence_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_api_guard_tests.rs"]
+mod api_guard_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_plan_tests.rs"]
+mod plan_tests;
 
 #[cfg(tp3)]
 #[cfg(all(test, feature = "firewall"))]

@@ -55,7 +55,7 @@ fn decided(allows: &[Allow]) -> Decision {
     noted.decision(
         Decided::Fresh,
         Refused::No,
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     )
 }
@@ -128,7 +128,7 @@ fn not_redecided_loses_to_any_check() {
     let got = noted.decision(
         Decided::Fresh,
         Refused::No,
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(named(&got), expected(&mtls));
@@ -144,7 +144,7 @@ fn a_refusal_wins_over_any_allow() {
     let got = noted.decision(
         Decided::Fresh,
         Refused::of(crate::security::audit::AuditOutcome::Denied(-32600)),
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(
@@ -167,7 +167,7 @@ fn a_cache_hit_names_no_check_and_no_grant() {
     let got = noted.as_not_redecided().decision(
         Decided::CacheHitNotRedecided,
         Refused::No,
-        None,
+        (None, None),
         crate::security::audit::CredentialKind::None,
     );
     assert_eq!(named(&got), (DecisionKind::NotRedecided, None, None));

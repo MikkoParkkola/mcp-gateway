@@ -12,13 +12,16 @@ use super::{ConnectionMode, ExportTarget};
 /// Setup subcommands: interactive import wizard or config export.
 #[derive(Subcommand, Debug)]
 pub enum SetupCommand {
-    /// Interactive setup wizard — scan AI clients and import MCP servers
+    /// Interactive setup wizard — import existing MCP servers
     ///
     /// Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex and
     /// running processes for existing MCP servers, lets you pick which ones to
     /// import into the gateway config, and optionally writes the gateway entry
     /// back into each AI client so they point at the gateway instead.
-    #[command(about = "Interactive setup wizard — import existing MCP servers")]
+    #[command(
+        about = "Interactive setup wizard — import existing MCP servers",
+        after_help = "Examples:\n  mcp-gateway setup wizard\n"
+    )]
     Wizard {
         /// Skip all interactive prompts and import every discovered server
         #[arg(long)]
@@ -32,13 +35,22 @@ pub enum SetupCommand {
         #[arg(long)]
         configure_client: bool,
 
-        /// Rewrite the whole file when the change cannot be made in place
-        /// (comments and layout are lost); without it such a write is refused
+        /// Overwrite what is already there; a full rewrite loses comments and layout
+        ///
+        /// Rewrites the whole file when the change cannot be made in place
+        /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
+
+        /// Show what would change without writing anything
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change and write nothing")
+        )]
+        dry_run: bool,
     },
 
-    /// Export gateway.yaml as client-native MCP config files
+    /// Generate client-specific MCP config files from gateway.yaml
     ///
     /// Generates JSON config entries for AI clients (Claude Code, Cursor, VS Code
     /// Copilot, Windsurf, Cline, Zed, Claude Desktop) from the single gateway.yaml.
@@ -57,7 +69,10 @@ pub enum SetupCommand {
     /// mcp-gateway setup export --target all --dry-run
     /// ```
     #[cfg(feature = "config-export")]
-    #[command(about = "Generate client-specific MCP config files from gateway.yaml")]
+    #[command(
+        about = "Generate client-specific MCP config files from gateway.yaml",
+        after_help = "Examples:\n  mcp-gateway setup export --target all --dry-run\n"
+    )]
     Export {
         /// Target client(s) to export for
         #[arg(short, long, default_value = "all", value_enum)]
@@ -75,15 +90,17 @@ pub enum SetupCommand {
         #[arg(hide = true, short, long)]
         watch: bool,
 
-        /// Show what would be written without actually writing anything
-        #[arg(long)]
+        /// Show what would change without writing anything
+        #[arg(long, conflicts_with_all = ["rollback", "watch"])]
         dry_run: bool,
 
         /// Restore a client config from a backup created by this command
         #[arg(long, value_name = "BACKUP")]
         rollback: Option<PathBuf>,
 
-        /// Gateway config file to read
+        /// Path to the gateway configuration file (YAML)
+        ///
+        /// The file to read.
         #[arg(short, long, default_value = "gateway.yaml")]
         config: PathBuf,
     },

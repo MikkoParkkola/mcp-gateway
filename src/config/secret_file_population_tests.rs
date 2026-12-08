@@ -53,6 +53,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     ("src/cli/invoke.rs", "reads stdin, not a file"),
     (
+        "src/cli/credential/files.rs",
+        "folder opened for fsync only; reads no file content (keys and profiles go through private_read::read_bounded)",
+    ),
+    (
         "src/cli_support/init.rs",
         "init creates its own config and sample files with create_new and removes them on rollback; the admin token goes through the secret store, never a raw file here; it reads no existing secret file",
     ),
@@ -71,6 +75,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/commands/config_export/mod.rs",
         "third-party MCP client config JSON edited to add the gateway entry; no gateway secret",
+    ),
+    (
+        "src/commands/config_export/backup.rs",
+        "third-party MCP client config JSON: its backup, the read-back check of the written entry and the rollback; no gateway secret",
     ),
     (
         "src/commands/api.rs",
@@ -238,12 +246,20 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) heartbeat scans reading the crate's own sources, the privacy page, and the launch scripts, workflows and root Makefile they check; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/heartbeat_wiring_scans.rs",
+        "cfg(test) heartbeat wiring scans reading the crate's own sources, Cargo.toml, the build script, the workflows and the Dockerfile they check; no secret",
+    ),
+    (
         "src/transport/stdio_cache.rs",
         "writability probe for a backend's package cache: creates, writes and removes its own marker; reads nothing",
     ),
     (
         "src/transport/stdio_sweep_linux.rs",
         "the descendant sweep's Linux process table: reads /proc/<pid>/stat (pid, parent, state, start time); no file of the operator's, nothing secret",
+    ),
+    (
+        "src/transport/stdio_sweep_linux_pinned.rs",
+        "the descendant sweep's walk: opens /proc/<pid> as a directory and reads its task list, task stat and children files through it; no file of the operator's, nothing secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/packaged.rs",
@@ -282,12 +298,20 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) source scanner reading the crate's own source for the MIK-8387 boundary pins; no secret",
     ),
     (
+        "src/gateway/meta_mcp/boundary_pins/session_client.rs",
+        "cfg(test) session pin re-reading each production source file the shared walk reaches, to list the lines naming the session kind; no secret",
+    ),
+    (
         "src/gateway/meta_mcp/boundary_pins/caller_view.rs",
         "cfg(test) source scanner reading the crate's own sources to count unfiltered capability-provider reads; no secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/identity_sources.rs",
         "cfg(test) identity-source pin: hashes the bytes of the three identity-type source files; no secret",
+    ),
+    (
+        "src/gateway/meta_mcp/boundary_pins/own_store_mints.rs",
+        "cfg(test) own-store token pin: reads each production source file the shared walk reaches, to count where the token is built; no secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/invoke_stages.rs",
@@ -351,6 +375,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "own stricter check: O_NOFOLLOW, fstat, no group or world bits (R4)",
     ),
     (
+        "src/private_read.rs",
+        "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
+    ),
+    (
         "src/preview_sandbox/linux/ca_bundle.rs",
         "the preview fetch's CA bundle: public CA certificates read from one descriptor, and their snapshot written 0444; no secret",
     ),
@@ -359,7 +387,7 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the control peer's /proc/<pid>/stat and status (start time, parent pid, uids) through one directory fd; the kernel's process table, no secret",
     ),
     (
-        "src/preview_sandbox/linux/mod.rs",
+        "src/preview_sandbox/linux/host_facts.rs",
         "kernel settings under /proc/sys, read to name why a host refuses user namespaces; no secret",
     ),
     (
@@ -380,7 +408,11 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     (
         "src/preview_sandbox/linux/fetch_rows.rs",
-        "test-only (cfg(test)): writes the fetch rows' CA bundle and a copy of the host's npm with hostile npmrc files into scratch dirs, and canary files under /usr/local (two new files, and a planted token line in npm's builtin npmrc) that it removes or restores; no secret",
+        "test-only (cfg(test)): writes the registry's CA bundle into scratch dirs, makes and chmods an empty-certs dir in a temp dir for the CA script's own row, lists a dropped start's runtime dir, and reads /proc's pid list, stat and cmdline to find a preview's processes; no secret",
+    ),
+    (
+        "src/preview_sandbox/linux/fetch_rows/npm_tree_rows.rs",
+        "test-only (cfg(test)): copies the host's node and npm package (leaving npm's builtin npmrc behind) into a scratch tree under the crate dir, writes a hostile CA, hostile npmrc files, a token npmrc and a planted global package's config into that copy only, and lists /usr/local's node and npm directories without writing there; no secret",
     ),
     (
         "src/preview_sandbox/linux/fetch_shim_rows.rs",

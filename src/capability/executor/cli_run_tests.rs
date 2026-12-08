@@ -12,6 +12,7 @@ use super::resolve_command;
 use crate::capability::definition::{CliConfig, ProcessConfig};
 use crate::capability::executor::CapabilityExecutor;
 use crate::capability::{CapabilityDefinition, CapabilityExecutionContext, parse_capability};
+use crate::test_process_alive::{alive, gone_within_five_seconds};
 
 fn python() -> PathBuf {
     let name = if cfg!(windows) { "python" } else { "python3" };
@@ -183,43 +184,6 @@ async fn output_past_the_cap_fails_the_call() {
     let cap = capability("flood", "x", "      max_output_bytes: 65536\n", 30);
     let err = call(&cap, json!({})).await.unwrap_err().to_string();
     assert!(err.contains("byte limit"), "{err}");
-}
-
-/// Whether `pid` names a running process.
-#[cfg(unix)]
-fn alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
-
-/// Whether `pid` names a running process.
-#[cfg(windows)]
-fn alive(pid: u32) -> bool {
-    let out = std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .unwrap();
-    // A failed query is not evidence that the process is gone.
-    assert!(out.status.success(), "tasklist failed: {out:?}");
-    let pid = pid.to_string();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .any(|row| row.split(',').nth(1).map(|f| f.trim_matches('"')) == Some(pid.as_str()))
-}
-
-/// Whether `pid` is gone within five seconds.
-async fn gone_within_five_seconds(pid: u32) -> bool {
-    for _ in 0..50 {
-        if !alive(pid) {
-            return true;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    false
 }
 
 /// The grandchild's pid, once `argv_echo.py grandchild` has written it.

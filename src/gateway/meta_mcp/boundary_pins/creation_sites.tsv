@@ -53,7 +53,6 @@ src/private_fs.rs	create_dir_private	helper:create_dir_private	1	helper	calls th
 src/private_fs.rs	create_file_private	helper:create_file_private	1	helper	calls the crate's create_file_private
 src/protocol_revision_telemetry/durable.rs	write_json_atomic	helper:create_private_replacing	1	helper	calls the crate's create_private_replacing
 src/registry/mod.rs	install_from_github	fs-write	1	no-secret	installs public capability YAML
-src/secret_store/files.rs	create	helper:create_new_private	1	helper	calls the crate's create_new_private
 src/secret_store/index.rs	append	helper:create_new_private	1	helper	calls the crate's create_new_private
 src/security/firewall/audit.rs	new	open-create	1	no-secret	append-only firewall audit log
 src/security/transparency_log_rotation.rs	open_after_seal	open-create	1	no-secret	audit log segment
@@ -64,7 +63,6 @@ src/skills/registry.rs	save	helper:write_atomic	1	helper	calls the crate's write
 src/trust/claim_capture.rs	open	open-create	1	no-secret	append-only claim log
 src/validator/cli_handler.rs	run_validate_command	fs-write	1	no-secret	validation report output
 src/commands/upgrade.rs	backup_config	helper:copy_keeping_access	1	helper	config backup keeps the config's access
-src/commands/config_export/mod.rs	create_backup	helper:copy_keeping_access	1	helper	config backup keeps the config's access
 src/config_persistence_journal.rs	begin	helper:create_new_private	1	helper	calls the crate's create_new_private
 src/config_persistence_journal.rs	mark_all_renamed	helper:write_atomic	1	helper	calls the crate's write_atomic
 src/config_persistence_journal.rs	recover	helper:write_atomic	1	helper	calls the crate's write_atomic

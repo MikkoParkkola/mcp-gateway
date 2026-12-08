@@ -14,14 +14,12 @@
 #[path = "common/flags_off.rs"]
 mod flags_off;
 use flags_off::flags_off;
-#[path = "common/cert_identity.rs"]
-mod cert_identity;
 #[path = "common/record_key.rs"]
 mod record_key;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -44,9 +42,6 @@ use mcp_gateway::mtls::{CertIdentity, MtlsConfig, MtlsPolicy};
 use mcp_gateway::protocol::mrtr::IDEMPOTENCY_KEY_META;
 use mcp_gateway::security::caller_identity::{CallerIdentityConfig, CallerIdentityMode};
 use serde_json::{Value, json};
-use telemetry_metrics::{
-    Counter, CounterFn, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit,
-};
 use tower::ServiceExt;
 
 const BACKEND: &str = "backend";
@@ -300,13 +295,6 @@ fn with_key(key: &'static str) -> Caller {
     }
 }
 
-fn mtls(san: &str) -> Caller {
-    Caller {
-        cert: Some(cert_identity::cert_identity(None, Some(san))),
-        ..Caller::default()
-    }
-}
-
 fn agent(client_id: &str) -> Caller {
     Caller {
         agent: Some(OAuthAgentIdentity {
@@ -454,68 +442,9 @@ fn delivery(body: &Value) -> Option<String> {
     (!digits.is_empty()).then(|| format!("call-{digits}"))
 }
 
-// ── Fail-closed counters ────────────────────────────────────────────────────
-
-/// The two counters A0 emits when a caller resolves to no principal. Every
-/// caller in this file IS resolvable, so both must stay at zero: without this,
-/// an implementation that marked every caller `Unresolved` (and so skipped the
-/// guard for everyone) would pass the separation cells for the wrong reason.
-const FAIL_CLOSED: [&str; 2] = [
-    "mcp_cache_bypass_total",
-    "mcp_idempotency_guard_skipped_total",
-];
-
-#[derive(Clone, Default)]
-struct Tally(Arc<AtomicU64>);
-
-impl CounterFn for Tally {
-    fn increment(&self, value: u64) {
-        self.0.fetch_add(value, Ordering::SeqCst);
-    }
-    fn absolute(&self, value: u64) {
-        self.0.fetch_max(value, Ordering::SeqCst);
-    }
-}
-
-/// A thread-local recorder that tallies only the fail-closed counters.
-/// `#[tokio::test]` runs on one thread, so the router and the backend it
-/// reaches report here.
-struct FailClosed(Tally);
-
-impl Recorder for FailClosed {
-    fn describe_counter(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
-    fn describe_gauge(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
-    fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
-    fn register_counter(&self, key: &Key, _: &Metadata<'_>) -> Counter {
-        if FAIL_CLOSED.contains(&key.name()) {
-            Counter::from_arc(Arc::new(self.0.clone()))
-        } else {
-            Counter::noop()
-        }
-    }
-    fn register_gauge(&self, _: &Key, _: &Metadata<'_>) -> Gauge {
-        Gauge::noop()
-    }
-    fn register_histogram(&self, _: &Key, _: &Metadata<'_>) -> Histogram {
-        Histogram::noop()
-    }
-}
-
-/// Run one case under the recorder and assert no caller was left unresolved.
-async fn resolved<T>(case: impl std::future::Future<Output = T>) -> T {
-    let tally = Tally::default();
-    let recorder = FailClosed(tally.clone());
-    let out = {
-        let _guard = telemetry_metrics::set_default_local_recorder(&recorder);
-        case.await
-    };
-    assert_eq!(
-        tally.0.load(Ordering::SeqCst),
-        0,
-        "a resolvable caller was treated as unresolved (cache bypassed or guard skipped)"
-    );
-    out
-}
+#[path = "../src/test_support/fail_closed.rs"]
+mod fail_closed;
+use fail_closed::resolved;
 
 fn ok(label: &str, (status, body): &(StatusCode, Value)) {
     assert_eq!(*status, StatusCode::OK, "{label}: {body}");

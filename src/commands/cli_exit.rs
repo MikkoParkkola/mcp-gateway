@@ -46,7 +46,6 @@ pub(crate) enum CliExit {
         allow(dead_code, reason = "raised by the remote commands only")
     )]
     Gateway,
-    #[allow(dead_code, reason = "reserved by the shared exit table")]
     Declined,
     #[cfg_attr(
         not(feature = "webui"),
@@ -126,6 +125,16 @@ impl CliOutcome {
             stderr: gated(redact::text(note, &secrets), &secrets),
             exit: CliExit::Ok,
         }
+    }
+
+    /// A success with the fixed `note` added to stderr and `exit` in place of 0; any other outcome as it was.
+    #[cfg(feature = "webui")]
+    pub(crate) fn amend_success(mut self, note: &'static str, exit: CliExit) -> Self {
+        if self.exit == CliExit::Ok {
+            self.stderr.push_str(note);
+            self.exit = exit;
+        }
+        self
     }
 
     /// An outcome as given, for the emitter's rows: they stage what a write failure meets.

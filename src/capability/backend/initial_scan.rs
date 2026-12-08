@@ -166,7 +166,7 @@ impl CapabilityBackend {
     ) -> (Vec<super::CapabilityDefinition>, bool, u64, Vec<String>) {
         let caps = self.capabilities.read();
         (
-            caps.entries.clone(),
+            caps.winners().map(|(c, _)| c.clone()).collect(),
             self.initial_scan_loaded_every_directory(),
             self.catalogue_generation(),
             caps.refused.iter().chain(&caps.unloaded).cloned().collect(),

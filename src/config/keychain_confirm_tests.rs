@@ -168,15 +168,11 @@ fn deleted(
 }
 
 #[test]
-fn a_delete_whose_entry_stays_readable_fails() {
+fn a_delete_whose_entry_stays_readable_is_a_timeout() {
     // Every ask finds the entry (the default answer once the list runs out).
+    // The removal ran, so whether it lands is open: a timeout, not a failure.
     let (outcome, asks) = deleted(Ok(()), Vec::new());
-    match outcome {
-        Err(KeychainError::Unavailable(why)) => {
-            assert!(why.contains("could not confirm removal"), "{why}");
-        }
-        other => panic!("a delete that leaves the entry readable must fail, got {other:?}"),
-    }
+    assert_eq!(outcome, Err(KeychainError::Timeout));
     assert_eq!(
         asks,
         usize::try_from(CONFIRM_ATTEMPTS).expect("a small count")
@@ -184,9 +180,10 @@ fn a_delete_whose_entry_stays_readable_fails() {
 }
 
 #[test]
-fn a_delete_whose_ask_errors_fails() {
+fn a_delete_whose_ask_errors_is_a_timeout() {
+    // The removal ran before the ask failed: the outcome is open.
     let (outcome, asks) = deleted(Ok(()), vec![Ok(true), Err(KeychainError::Locked)]);
-    assert_eq!(outcome, Err(KeychainError::Locked));
+    assert_eq!(outcome, Err(KeychainError::Timeout));
     assert_eq!(asks, 2);
 }
 

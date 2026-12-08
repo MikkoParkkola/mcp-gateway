@@ -3,7 +3,7 @@
 //! Independent byte fixtures; no fixture calls a behavior stub.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -52,9 +52,10 @@ pub(super) fn config() -> (tempfile::TempDir, PathBuf, Locked) {
     let dir = tempfile::tempdir().expect("fixture directory");
     let path = dir.path().join("gateway.yaml");
     write_atomic(&path, OLD, FileMode::Private, Symlink::Replace).expect("fixture config");
+    // The file was written a line above in a fresh directory, so nothing else can hold its
+    // lock: one attempt, now, is the whole check.
     let held =
-        lock::lock_config_blocking_deferred(&path, Instant::now() + Duration::from_secs(2), |_| {})
-            .expect("fixture lock");
+        lock::lock_config_blocking_deferred(&path, Instant::now(), |_| {}).expect("fixture lock");
     let path = held.target.clone();
     (dir, path, held)
 }

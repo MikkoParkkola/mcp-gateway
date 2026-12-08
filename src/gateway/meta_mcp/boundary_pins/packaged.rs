@@ -83,6 +83,10 @@ pub(super) enum PinnedFile {
     HelmKindLifecycle,
     /// `scripts/dev/helm-kind-real-image.sh`, a D12 launch file.
     HelmKindRealImage,
+    /// `.github/workflows/release.yml`, read by the official-build wiring row W1.
+    ReleaseWorkflow,
+    /// The root `Dockerfile`, read by the official-build wiring row W4.
+    Dockerfile,
 }
 
 impl PinnedFile {
@@ -101,6 +105,8 @@ impl PinnedFile {
             PinnedFile::DockerSmoke => "scripts/dev/docker-smoke.sh",
             PinnedFile::HelmKindLifecycle => "scripts/dev/helm-kind-lifecycle.sh",
             PinnedFile::HelmKindRealImage => "scripts/dev/helm-kind-real-image.sh",
+            PinnedFile::ReleaseWorkflow => ".github/workflows/release.yml",
+            PinnedFile::Dockerfile => "Dockerfile",
         }
     }
 }
@@ -230,6 +236,8 @@ fn pinned_repo_files_are_read_in_a_checkout() {
         PinnedFile::DockerSmoke,
         PinnedFile::HelmKindLifecycle,
         PinnedFile::HelmKindRealImage,
+        PinnedFile::ReleaseWorkflow,
+        PinnedFile::Dockerfile,
     ] {
         let rel = match file {
             PinnedFile::RegistryBanClippy => "scripts/lint/registry-ban/clippy.toml",
@@ -244,6 +252,8 @@ fn pinned_repo_files_are_read_in_a_checkout() {
             PinnedFile::DockerSmoke => "scripts/dev/docker-smoke.sh",
             PinnedFile::HelmKindLifecycle => "scripts/dev/helm-kind-lifecycle.sh",
             PinnedFile::HelmKindRealImage => "scripts/dev/helm-kind-real-image.sh",
+            PinnedFile::ReleaseWorkflow => ".github/workflows/release.yml",
+            PinnedFile::Dockerfile => "Dockerfile",
         };
         assert_eq!(rel, file.path(), "path() names the pinned file");
         assert!(

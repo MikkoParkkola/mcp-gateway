@@ -34,6 +34,7 @@ EXEMPT = {
     "tests/common/preview_sandbox.rs": "the preview-sandbox suite's own required switch (PREVIEW_SANDBOX_REQUIRED)",
     "tests/preview_sandbox_linux_fetch.rs": "the preview-sandbox suite's own required switch (PREVIEW_SANDBOX_REQUIRED)",
     "src/preview_sandbox/linux/fetch_rows.rs": "the preview-sandbox suite's own required switch (PREVIEW_SANDBOX_REQUIRED)",
+    "src/preview_sandbox/availability_rows.rs": "the preview-sandbox suite's own required switch (PREVIEW_SANDBOX_REQUIRED)",
     "tests/heygen_connector_tests.rs": "#[ignore] plus a secret: a manual check by design",
 }
 

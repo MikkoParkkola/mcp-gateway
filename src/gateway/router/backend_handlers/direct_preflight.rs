@@ -641,6 +641,7 @@ mod mik_8659_preflight_tests {
 
     fn client(authenticated: bool, principal: &str) -> crate::gateway::auth::AuthenticatedClient {
         crate::gateway::auth::AuthenticatedClient {
+            previous_secret: false,
             name: "k".to_owned(),
             rate_limit: 0,
             backends: vec!["*".to_owned()],

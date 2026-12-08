@@ -10,6 +10,7 @@ use crate::gateway::auth::AuthenticatedClient;
 /// A client that authenticated with `kind`.
 fn client(kind: CredentialKind) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "alice".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Deleting one unused entry: re-checked under the vault lock, one store at a time, no line before the delete.
+//! Deleting one unused entry: re-checked under the vault lock, one store at a time, the deleting mark written before the store is asked to remove it.
 
-#[cfg(unix)]
 use super::Deleted;
 use super::tests::{index_bytes, list, quiet, rig, saved, secret_path, soon, sources};
 #[cfg(unix)]
@@ -16,12 +15,9 @@ use crate::secret_store::{
     FilesStore, NewSecret, SaveError, SecretStore, StoreError, StoreKind, Vault, save_secrets,
 };
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::Mutex;
-#[cfg(unix)]
 use std::sync::mpsc;
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 /// In-memory keychain store. `exists` and `delete` can be faulted after a save.
@@ -30,6 +26,13 @@ pub(super) struct Fault {
     calls: Mutex<Vec<String>>,
     exists_error: Mutex<Option<StoreError>>,
     delete_error: Mutex<Option<StoreError>>,
+    /// Answers `exists` gives in turn before the override above is read.
+    exists_replies: Mutex<std::collections::VecDeque<Result<bool, StoreError>>>,
+    /// Runs inside the next `delete`, before it answers.
+    on_delete: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs inside the next `settle_absent`, before it answers.
+    on_settle: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    settle_error: Mutex<Option<StoreError>>,
 }
 
 impl Fault {
@@ -39,11 +42,36 @@ impl Fault {
             calls: Mutex::default(),
             exists_error: Mutex::default(),
             delete_error: Mutex::default(),
+            exists_replies: Mutex::default(),
+            on_delete: Mutex::default(),
+            on_settle: Mutex::default(),
+            settle_error: Mutex::default(),
         }
     }
 
-    #[cfg(unix)]
-    fn land(&self, name: &str) {
+    /// Runs `hook` inside the next `delete` call.
+    pub(super) fn on_delete(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.on_delete.lock().expect("delete hook") = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` inside the next `settle_absent` call.
+    pub(super) fn on_settle(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.on_settle.lock().expect("settle hook") = Some(Box::new(hook));
+    }
+
+    pub(super) fn set_settle(&self, error: StoreError) {
+        *self.settle_error.lock().expect("settle fault") = Some(error);
+    }
+
+    /// Queues answers for the next `exists` calls, one per call.
+    pub(super) fn script_exists(&self, replies: Vec<Result<bool, StoreError>>) {
+        self.exists_replies
+            .lock()
+            .expect("exists script")
+            .extend(replies);
+    }
+
+    pub(super) fn land(&self, name: &str) {
         self.entries
             .lock()
             .expect("entries")
@@ -54,7 +82,7 @@ impl Fault {
         *self.exists_error.lock().expect("exists fault") = Some(error);
     }
 
-    fn clear_exists(&self) {
+    pub(super) fn clear_exists(&self) {
         *self.exists_error.lock().expect("exists fault") = None;
     }
 
@@ -62,15 +90,15 @@ impl Fault {
         *self.delete_error.lock().expect("delete fault") = Some(error);
     }
 
-    fn clear(&self) {
+    pub(super) fn clear(&self) {
         self.calls.lock().expect("calls").clear();
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().expect("calls").clone()
     }
 
-    fn saw(&self, prefix: &str) -> bool {
+    pub(super) fn saw(&self, prefix: &str) -> bool {
         self.calls().iter().any(|call| call.starts_with(prefix))
     }
 
@@ -83,6 +111,7 @@ impl Fault {
 }
 
 impl SecretStore for Fault {
+    crate::secret_store::sync_delete_holding!();
     fn kind(&self) -> StoreKind {
         StoreKind::Keychain
     }
@@ -97,6 +126,14 @@ impl SecretStore for Fault {
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
         self.note("exists", name);
+        if let Some(reply) = self
+            .exists_replies
+            .lock()
+            .expect("exists script")
+            .pop_front()
+        {
+            return reply;
+        }
         if let Some(error) = self.exists_error.lock().expect("exists fault").clone() {
             return Err(error);
         }
@@ -115,11 +152,28 @@ impl SecretStore for Fault {
 
     fn delete(&self, name: &str) -> Result<(), StoreError> {
         self.note("delete", name);
+        let hook = self.on_delete.lock().expect("delete hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
         if let Some(error) = self.delete_error.lock().expect("delete fault").clone() {
             return Err(error);
         }
         self.entries.lock().expect("entries").remove(name);
         Ok(())
+    }
+
+    fn settle_absent(&self, name: &str) -> Result<(), StoreError> {
+        self.note("settle", name);
+        let hook = self.on_settle.lock().expect("settle hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.settle_error
+            .lock()
+            .expect("settle fault")
+            .clone()
+            .map_or(Ok(()), Err)
     }
 }
 
@@ -132,9 +186,6 @@ pub(super) fn fault_entry() -> (
     NamingSources,
 ) {
     let (dir, vault) = rig();
-    // The fault store reports the keychain kind; these rows test the delete's own checks,
-    // which the macOS and Windows keychain guard would refuse before reaching.
-    super::seam::GUARD_KEYCHAIN.with(|cell| cell.set(Some(false)));
     let store = Fault::new();
     save_secrets(
         &vault,
@@ -159,15 +210,80 @@ pub(super) fn fault_entry() -> (
     (dir, vault, store, name, index, sources)
 }
 
+/// The delete every row here makes: `name` from `store`, deadline [`soon`].
+pub(super) fn delete_now(
+    vault: &Vault,
+    store: &dyn SecretStore,
+    name: &str,
+    sources: &NamingSources,
+) -> Result<Deleted, DeleteRefused> {
+    delete_unused(vault, store, name, sources, soon())
+}
+
+/// Whether a delete was refused as a plain failure, on either side of the store call.
+pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
+    matches!(
+        got,
+        Err(DeleteRefused::NotAttempted(_) | DeleteRefused::Unconfirmed(_))
+    )
+}
+
+/// The ops of the lines a delete appended after `before` ("other" for a
+/// created or removal line), each checked to be about `name` in `store`: a
+/// line for another entry or store fails the row.
+fn ops_written(dir: &std::path::Path, before: &[u8], name: &str, store: &str) -> Vec<String> {
+    let all = index_bytes(dir);
+    assert!(
+        all.starts_with(before),
+        "the lines before the delete changed:\n{}",
+        String::from_utf8_lossy(&all)
+    );
+    String::from_utf8_lossy(&all[before.len()..])
+        .lines()
+        .map(|line| {
+            let parsed: serde_json::Value = serde_json::from_str(line).expect("an index line");
+            assert_eq!(parsed["name"], name, "a line for another entry: {line}");
+            assert_eq!(parsed["store"], store, "a line for another store: {line}");
+            parsed["op"].as_str().unwrap_or("other").to_owned()
+        })
+        .collect()
+}
+
+/// [`fault_entry`]'s parts by name, for rows that only delete it.
+pub(super) struct Rig {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) vault: Vault,
+    pub(super) store: Fault,
+    pub(super) name: String,
+    pub(super) index: Vec<u8>,
+    pub(super) sources: NamingSources,
+}
+
+pub(super) fn fault_rig() -> Rig {
+    let (dir, vault, store, name, index, sources) = fault_entry();
+    Rig {
+        dir,
+        vault,
+        store,
+        name,
+        index,
+        sources,
+    }
+}
+
+impl Rig {
+    pub(super) fn delete(&self) -> Result<Deleted, DeleteRefused> {
+        delete_now(&self.vault, &self.store, &self.name, &self.sources)
+    }
+}
+
 /// The vault lock, held on another thread. A same-thread flock does not
 /// exclude the caller that is about to delete.
-#[cfg(unix)]
 pub(super) struct LockHold {
     release: Option<mpsc::Sender<()>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(unix)]
 pub(super) fn hold_vault(lock: PathBuf) -> LockHold {
     let (held_tx, held_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -191,7 +307,6 @@ pub(super) fn hold_vault(lock: PathBuf) -> LockHold {
     }
 }
 
-#[cfg(unix)]
 impl LockHold {
     pub(super) fn release(mut self) {
         self.join();
@@ -207,7 +322,6 @@ impl LockHold {
     }
 }
 
-#[cfg(unix)]
 impl Drop for LockHold {
     fn drop(&mut self) {
         if let Some(tx) = self.release.take() {
@@ -257,9 +371,6 @@ fn delete_removes_one_entry() {
 fn delete_keeps_same_name_in_other_store() {
     const ROW: &str = "delete_keeps_same_name_in_other_store";
     let (dir, vault) = rig();
-    // The fault store reports the keychain kind; this row tests the delete's own
-    // store scoping, which the macOS and Windows keychain guard would refuse first.
-    super::seam::GUARD_KEYCHAIN.with(|cell| cell.set(Some(false)));
     let files = FilesStore::new(dir.path());
     let name = save_field(&vault, dir.path(), "f", b"v");
     let fault = Fault::new();
@@ -379,21 +490,20 @@ fn delete_refuses_named() {
 
 #[cfg(tp4)]
 #[test]
-fn delete_failure_writes_no_line() {
-    const ROW: &str = "delete_failure_writes_no_line";
+fn delete_failure_ends_its_mark_and_writes_no_removal() {
+    const ROW: &str = "delete_failure_ends_its_mark_and_writes_no_removal";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_delete(StoreError::Failed("injected delete failure".to_owned()));
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert!(
         store.saw("delete "),
         "{ROW}: delete was not asked: {:?}",
         store.calls()
     );
-    assert!(
-        matches!(got, Err(DeleteRefused::Failed(_))),
-        "{ROW}: {got:?}"
-    );
-    assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
+    assert!(refused_as_failed(&got), "{ROW}: {got:?}");
+    // The delete's mark, then the end the refusal wrote; never a removal.
+    let ops = ops_written(dir.path(), &index, &name, store.kind().as_str());
+    assert_eq!(ops, ["deleting", "delete_ended"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
     assert_eq!(listed[0].name, name, "{ROW}: dropped");
@@ -405,14 +515,14 @@ fn exists_error_writes_no_line() {
     const ROW: &str = "exists_error_writes_no_line";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_exists(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert!(
         store.saw("exists "),
         "{ROW}: exists was not asked: {:?}",
         store.calls()
     );
     assert!(
-        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
@@ -431,9 +541,11 @@ fn delete_timed_out_keeps_listing() {
     const ROW: &str = "delete_timed_out_keeps_listing";
     let (dir, vault, store, name, index, sources) = fault_entry();
     store.set_delete(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
-    assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
+    // Only the mark: the call may still land, so nothing ends it here.
+    let ops = ops_written(dir.path(), &index, &name, store.kind().as_str());
+    assert_eq!(ops, ["deleting"], "{ROW}: {ops:?}");
     let listed = list(&vault, &[&store]);
     assert_eq!(listed.len(), 1, "{ROW}: {listed:?}");
     assert_eq!(listed[0].name, name, "{ROW}: dropped");
@@ -448,14 +560,14 @@ fn already_gone_writes_the_line() {
     std::fs::remove_file(secret_path(dir.path(), &name)).expect("remove by hand");
     let sources = quiet(dir.path());
     let store = FilesStore::new(dir.path());
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Ok(Deleted::AlreadyGone), "{ROW}: {got:?}");
     let text = std::fs::read_to_string(dir.path().join("secrets-index.jsonl")).expect("index");
     assert!(
         scoped_removal(&text, &name),
         "{ROW}: no store-scoped removal line:\n{text}"
     );
-    let again = delete_unused(&vault, &store, &name, &sources, soon());
+    let again = delete_now(&vault, &store, &name, &sources);
     assert_eq!(
         again,
         Ok(Deleted::AlreadyGone),
@@ -513,7 +625,7 @@ fn files_delete_refused_off_unix() {
         soon(),
     );
     let text = match &got {
-        Err(DeleteRefused::Failed(text)) => text.as_str(),
+        Err(DeleteRefused::NotAttempted(text)) => text.as_str(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(text.contains("links"), "{ROW}: {text}");
@@ -574,7 +686,7 @@ fn retired_name_still_held_is_not_already_gone() {
     Index::at(dir.path())
         .append_removed_in(&name, StoreKind::Keychain)
         .unwrap_or_else(|error| panic!("{ROW}: retire: {error:?}"));
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
+    let got = delete_now(&vault, &store, &name, &sources);
     assert_eq!(got, Err(DeleteRefused::NotListed), "{ROW}: {got:?}");
     assert_eq!(store.exists(&name), Ok(true), "{ROW}: entry is gone");
 }
@@ -591,7 +703,11 @@ fn retired_name_with_a_failing_store_is_not_already_gone() {
         .unwrap_or_else(|error| panic!("{ROW}: retire: {error:?}"));
     let before = index_bytes(dir.path());
     store.set_exists(StoreError::TimedOut);
-    let got = delete_unused(&vault, &store, &name, &sources, soon());
-    assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
+    let got = delete_now(&vault, &store, &name, &sources);
+    // Before the store's delete call: nothing was attempted, so it is safe to retry.
+    assert!(
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
+        "{ROW}: {got:?}"
+    );
     assert_eq!(index_bytes(dir.path()), before, "{ROW}: index changed");
 }

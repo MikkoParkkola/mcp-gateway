@@ -429,6 +429,7 @@ fn a_stored_identity_naming_nobody_observes_as_no_one_after_a_reopen() {
     );
     // Both sides unwrapped: the control cannot pass on `None == None`.
     let expected = crate::key_server::oidc::VerifiedIdentity::checked(
+        crate::key_server::oidc::Provenance::for_test(),
         "https://idp".into(),
         "q".into(),
         "q@h".into(),

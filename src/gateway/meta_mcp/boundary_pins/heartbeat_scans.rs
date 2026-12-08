@@ -3,7 +3,8 @@
 //! Heartbeat source scans (test plan D10-D12, DOC1): where `start` is
 //! called and with what, that every gateway test helper and every launch of
 //! the gateway image in our scripts and workflows opts out, and that the
-//! privacy page states the facts the code fixes.
+//! privacy page states the facts the code fixes. The official-build marker's
+//! wiring rows (W1-W6) live beside these in `heartbeat_wiring_scans`.
 //!
 //! They sit among the boundary pins, not in `src/heartbeat.rs`'s test
 //! modules, for one reason: D12 reads repository files the published crate
@@ -540,9 +541,10 @@ fn every_image_launch_sets_dnt() {
 }
 
 /// DOC1. docs/PRIVACY.md states the facts the code fixes, written out here as
-/// literals: the five field names, the receiver URL, the stored place and
+/// literals: the field names (`install_date` among them), which builds send
+/// and which version each reports, the receiver URL, the stored place and
 /// time, the three-month retention, the 3.5 line's Windows exception, every
-/// opt-out and proxy name; and the old "sends nothing" promise is gone.
+/// opt-out and proxy name; and the old "sends nothing" promises are gone.
 #[test]
 fn privacy_text_states_the_facts() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -564,8 +566,29 @@ fn privacy_text_states_the_facts() {
         "HTTP_PROXY",
         "ALL_PROXY",
         "security.posture: hardened",
+        "`install_date`",
+        "at most six fields",
+        "official release build",
+        "`cargo install mcp-gateway`",
+        "a build from any packaged .crate counts",
+        "`+source`",
     ] {
         assert!(text.contains(fact), "PRIVACY.md does not state {fact:?}");
+    }
+    // A whole sentence, read with line breaks and runs of spaces as one space,
+    // so it still matches when it wraps and a changed word does not.
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sentence = "Whether a build sends follows its compile flags: a build with debug assertions off sends, from the release profile or a custom one; a build with debug assertions on, the default for `cargo run` and the dev profile, sends nothing.";
+    assert!(
+        flat.contains(sentence),
+        "PRIVACY.md does not say {sentence:?}"
+    );
+    for gone in [
+        "The JSON has five fields",
+        "or `cargo build --release`;",
+        "A build from a git checkout, `cargo build --release` included, sends nothing",
+    ] {
+        assert!(!text.contains(gone), "PRIVACY.md still says {gone:?}");
     }
     // The Windows exception sits in the paragraph that promises 3.5.3, so
     // that promise is never read without it.

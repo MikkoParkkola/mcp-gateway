@@ -470,8 +470,8 @@ CASES = [
     (
         "needs-verify-replaced-by-a-comment",
         "release.yml",
-        "    needs: [build, verify, packaged-suite]",
-        "    needs: [build, packaged-suite] # verify",
+        "build, verify, packaged-suite]",
+        "build, packaged-suite] # verify",
         CAUGHT,
     ),
     (
@@ -533,8 +533,8 @@ CASES = [
         "release.yml",
         *_mutate(
             _HOMEBREW_HEAD,
-            ("    if: needs.verify.outputs.is_prerelease != 'true'\n",
-             ''),
+            (" && needs.verify.outputs.is_prerelease != 'true'\n",
+             "\n"),
             ('      - name: Download checksums for the verified tag\n',
              "      - name: Download checksums for the verified tag\n        if: needs.verify.outputs.is_prerelease != 'true'\n"),
         ),
@@ -543,8 +543,8 @@ CASES = [
     (
         "prerelease-skip-made-optional",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: needs.verify.outputs.is_prerelease != 'true' || true",
+        "is_prerelease != 'true'",
+        "is_prerelease != 'true' || true",
         CAUGHT,
     ),
     (
@@ -620,15 +620,15 @@ CASES = [
     (
         "prerelease-guard-negated",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: ${{ !(needs.verify.outputs.is_prerelease != 'true') }}",
+        "needs.verify.outputs.is_prerelease != 'true'",
+        "!(needs.verify.outputs.is_prerelease != 'true')",
         CAUGHT,
     ),
     (
         "prerelease-skip-moved-into-env",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n",
-        "    env:\n      if: needs.verify.outputs.is_prerelease != 'true'\n",
+        " && needs.verify.outputs.is_prerelease != 'true'\n",
+        "\n    env:\n      if: needs.verify.outputs.is_prerelease != 'true'\n",
         CAUGHT,
     ),
     (
@@ -733,8 +733,8 @@ CASES = [
     (
         "prerelease-condition-folded",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: >-\n      needs.verify.outputs.is_prerelease\n      != 'true'",
+        "    if: needs.resolve.outputs.publish == '1' &&",
+        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n     ",
         TOLERATED,
     ),
     (
@@ -747,8 +747,8 @@ CASES = [
     (
         "needs-in-block-form",
         "release.yml",
-        "    needs: [build, verify, packaged-suite]",
-        "    needs:\n      - build\n      - verify\n      - packaged-suite",
+        "    needs: [resolve, build, verify, packaged-suite]",
+        "    needs:\n      - resolve\n      - build\n      - verify\n      - packaged-suite",
         TOLERATED,
     ),
     (
@@ -805,8 +805,8 @@ CASES = [
     (
         "unrelated-job-env-expression-with-a-disjunction",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n",
-        "    if: needs.verify.outputs.is_prerelease != 'true'\n"
+        "is_prerelease != 'true'\n",
+        "is_prerelease != 'true'\n"
         "    env:\n      DISPLAY: ${{ env.DISPLAY || ':0' }}\n",
         TOLERATED,
     ),
@@ -903,8 +903,8 @@ CASES = [
         # Parentheses around the same comparison guard the same thing.
         "prerelease-guard-parenthesised",
         "release.yml",
-        "    if: needs.verify.outputs.is_prerelease != 'true'",
-        "    if: ${{ (needs.verify.outputs.is_prerelease != 'true') }}",
+        "needs.verify.outputs.is_prerelease != 'true'",
+        "(needs.verify.outputs.is_prerelease != 'true')",
         TOLERATED,
     ),
     (
@@ -1619,12 +1619,12 @@ CASES += [
      "        run: cargo auditable build --release --target ${{ matrix.target }}\n",
      "        run: cargo build --release --target ${{ matrix.target }}\n", CAUGHT),
     ("release-signing-step-dropped", "release.yml",
-     "          scripts/release/sign-release-assets.sh release \"$VERSION\" $BINARIES\n",
+     "          scripts/release/sign-release-assets.sh release \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          true\n", CAUGHT),
     ("release-published-at-once", "release.yml",
      "          draft: true\n", "          draft: false\n", CAUGHT),
     ("draft-check-dropped", "release.yml",
-     "          scripts/release/verify-release-assets.sh published \"$VERSION\" $BINARIES\n",
+     "          scripts/release/verify-release-assets.sh published \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          ls published\n", CAUGHT),
     ("publish-despite-a-failed-check", "release.yml",
      "      - name: Publish the release\n",
@@ -1640,8 +1640,8 @@ CASES += [
      "      IDENTITY: https://github.com/${{ github.workflow_ref }}\n",
      "      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/${{ inputs.tag }}\n", CAUGHT),
     ("oidc-granted-to-publish", "release.yml",
-     "  publish:\n    needs: [release, verify]\n    runs-on: ubuntu-latest\n",
-     "  publish:\n    needs: [release, verify]\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n", CAUGHT),
+     "  publish:\n",
+     "  publish:\n    permissions:\n      id-token: write\n", CAUGHT),
     ("signing-rehearsal-on-every-pr", "ci.yml",
      "    if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_binary_signing",
      "    if: github.event_name == 'pull_request' || (inputs.rehearse_binary_signing", CAUGHT),
@@ -1663,11 +1663,11 @@ CASES += [
      '          python3 scripts/release/check_release_assets.py sbom --version "$version" --sbom-only "$name"\n',
      '          ls sbom\n', CAUGHT),
     ("published-release-recheck-dropped", "release.yml",
-     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n",
+     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
      "          ls published-final\n", CAUGHT),
     ("published-release-recheck-only-mentioned", "release.yml",
-     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n",
-     "          echo scripts/release/verify-release-assets.sh published-final \"$VERSION\" $BINARIES\n", CAUGHT),
+     "          scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n",
+     "          echo scripts/release/verify-release-assets.sh published-final \"$VERSION\" --doc mcp-gateway.1 $BINARIES\n", CAUGHT),
     ("published-release-recheck-swallowed", "release.yml",
      "      - name: Verify the published release's assets\n",
      "      - name: Verify the published release's assets\n        continue-on-error: true\n", CAUGHT),
@@ -1711,12 +1711,12 @@ CASES += [
      "    if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_packaged_suite",
      "    if: github.event_name == 'pull_request' || (inputs.rehearse_packaged_suite", CAUGHT),
     ("release-stops-waiting-for-the-packaged-suite", "release.yml",
-     "    needs: [build, verify, packaged-suite]\n", "    needs: [build, verify]\n", CAUGHT),
+     "verify, packaged-suite]", "verify]", CAUGHT),
     ("packaged-suite-dropped-from-the-release", "release.yml",
      "  packaged-suite:\n    needs: resolve\n    uses: ./.github/workflows/packaged-suite.yml\n",
      "  packaged-suite:\n    needs: resolve\n    uses: ./.github/workflows/task-sdk-recovery.yml\n", CAUGHT),
     ("crates-publish-stops-waiting-for-release", "release.yml",
-     "  publish:\n    needs: [release, verify]\n", "  publish:\n    needs: [verify]\n", CAUGHT),
+     "  publish:\n    needs: [resolve, release,", "  publish:\n    needs: [resolve,", CAUGHT),
     # MIK-8482: the Linux suite's skips live in scripts/ci/shard_tests.py; a
     # `--skip` written into the shard job instead escapes the packaged-run
     # parity rule, so it is caught.

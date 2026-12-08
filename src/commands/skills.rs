@@ -18,11 +18,21 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_write.rs"]
+mod write;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "skills_write_tests.rs"]
+mod write_tests;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::confirm::{Consent, confirm};
 use super::{CliExit, fail};
+
+use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
     ImportedSkill, SkillRegistry, default_agent_paths, install_bundles, parse_skill_dir,
@@ -72,6 +82,19 @@ pub async fn run_skills_generate(
 
     let bundles = render_bundles(&caps);
     let total_commands: usize = bundles.iter().map(|b| b.command_docs.len()).sum();
+    // Worked out once, for the preview and the install alike.
+    let agent_paths = if install {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        default_agent_paths(&cwd)
+    } else {
+        vec![]
+    };
+
+    // The preview opens with the shared header; the announcement belongs to the run that writes.
+    if dry_run {
+        print_dry_run_summary(&bundles, total_commands, &out_dir, &agent_paths);
+        return ExitCode::SUCCESS;
+    }
 
     println!(
         "Generating {} skill bundle(s) ({} commands) into {}",
@@ -79,18 +102,6 @@ pub async fn run_skills_generate(
         total_commands,
         out_dir.display()
     );
-
-    if dry_run {
-        print_dry_run_summary(&bundles);
-        return ExitCode::SUCCESS;
-    }
-
-    let agent_paths = if install {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        default_agent_paths(&cwd)
-    } else {
-        vec![]
-    };
 
     match install_bundles(&bundles, &out_dir, &agent_paths).await {
         Ok(results) => {
@@ -133,17 +144,10 @@ pub async fn run_skills_import(source: String, registry_path: Option<PathBuf>) -
         }
     };
 
-    let mut registry = match SkillRegistry::load(&path) {
-        Ok(r) => r,
-        Err(e) => {
-            return registry_unreadable(&path, &e);
-        }
+    let replaced = match write::import_into(&path, skill.clone(), CLI_LOCK_WAIT) {
+        Ok(replaced) => replaced,
+        Err(e) => return write::not_edited(&path, e),
     };
-
-    let replaced = registry.insert(skill.clone());
-    if let Err(e) = registry.save(&path) {
-        return registry_unsaved(&path, &e);
-    }
 
     if replaced {
         println!("Updated skill '{}' in {}", skill.name, path.display());
@@ -292,22 +296,22 @@ pub fn run_skills_show(
     ExitCode::SUCCESS
 }
 
-/// Run `mcp-gateway skills remove <name>`.
-pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>) -> ExitCode {
+/// Run `mcp-gateway skills remove <name>`, asking first unless consent was given (after the not-found check, so a
+/// missing skill fails as before and asks nothing).
+pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>, consent: Consent) -> ExitCode {
     let path = resolve_registry_path(registry_path);
-    let mut registry = match SkillRegistry::load(&path) {
-        Ok(r) => r,
-        Err(e) => {
-            return registry_unreadable(&path, &e);
-        }
-    };
-
-    if registry.remove(name).is_none() {
-        return skill_not_found(name);
+    if let Err(code) = write::look(&path, name) {
+        return code;
     }
-
-    if let Err(e) = registry.save(&path) {
-        return registry_unsaved(&path, &e);
+    if let Some(stop) = confirm(&format!("Remove skill '{name}'?"), consent) {
+        return stop;
+    }
+    // The answer can take a person's time, so the lock is taken only now, and the removal is by name on the
+    // registry as loaded under it: a skill another writer added meanwhile is kept.
+    match write::apply_remove(&path, name, CLI_LOCK_WAIT) {
+        Ok(true) => {}
+        Ok(false) => return skill_not_found(name),
+        Err(e) => return write::not_edited(&path, e),
     }
     println!("Removed '{name}' from {}", path.display());
     ExitCode::SUCCESS
@@ -430,8 +434,20 @@ fn truncate(s: &str, max: usize) -> String {
     )
 }
 
-fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
-    println!("\n[dry-run] Would generate:");
+fn print_dry_run_summary(
+    bundles: &[mcp_gateway::skills::SkillBundle],
+    total_commands: usize,
+    out_dir: &Path,
+    agent_paths: &[PathBuf],
+) {
+    super::dry_run::header(
+        &mut std::io::stdout(),
+        &format!(
+            "generate {} skill bundle(s) ({total_commands} commands) into {}",
+            bundles.len(),
+            out_dir.display()
+        ),
+    );
     for bundle in bundles {
         println!("  mcp-gateway-{}/", bundle.category);
         println!("    SKILL.md");
@@ -439,7 +455,17 @@ fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
         for (name, _) in &bundle.command_docs {
             println!("    commands/{name}.md");
         }
+        // `--install`: where the install links (or copies) the bundle, as it names each one.
+        for agent_root in agent_paths {
+            println!(
+                "    linked: {}",
+                agent_root
+                    .join(format!("mcp-gateway-{}", bundle.category))
+                    .display()
+            );
+        }
     }
+    super::dry_run::footer(&mut std::io::stdout(), "write them");
 }
 
 #[cfg(tp2)]

@@ -7,7 +7,7 @@
 // shell's own boot read of /ui/api/status is answered apart and not counted.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { test, expect, blockingViolations, WIDTHS } from './base.mjs';
+import { test, expect, axeEachLook } from './base.mjs';
 import { countListeners, shellReady, tooltipCoversNothing } from './shell.mjs';
 import { readCopy, readScreens, scanScreens } from './copy-check.mjs';
 
@@ -612,12 +612,14 @@ test('every category in the built-in registry has a label in the screen', async 
 
 const DRAWN_TIPS = ['servers.status.answering-24-grouped-by-the', 'servers.status.tools', 'servers.status.p95-last-1-000-calls'];
 
-test('the status tab draws its three tips; no servers.status copy waits as unbuilt', () => {
+test('the status tab draws its three tips; every servers.settings tip waits as pending-later', () => {
   const scan = scanScreens(readScreens());
-  expect(scan.tabs.servers).toEqual({ status: true, actions: true, settings: false });
+  expect(scan.tabs.servers).toEqual({ status: true, actions: true, settings: true });
   for (const id of DRAWN_TIPS) expect(scan.drawn.has(id), id).toBe(true);
   const copy = readCopy();
-  expect((copy._pending.servers ?? []).filter((id) => id.startsWith('servers.status.'))).toEqual([]);
+  expect(copy._pending.servers ?? []).toEqual([]);
+  const later = Object.keys(copy).filter((id) => id.startsWith('servers.settings.'));
+  expect(later.filter((id) => !Object.hasOwn(copy._pending_later, id))).toEqual([]);
 });
 
 test('each tip opens from the keyboard and hides no control', async ({ page }) => {
@@ -629,15 +631,8 @@ test('each tip opens from the keyboard and hides no control', async ({ page }) =
   }
 });
 
-for (const width of WIDTHS) {
-  for (const scheme of ['light', 'dark']) {
-    test(`no blocking axe findings at ${width} px, ${scheme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await fakeGateway(page, { status: [MIXED], discovery: finds(['stray', false]) });
-      await openScreen(page, '?open=developer-tools');
-      await expect(block(page, 'Not behind the gateway')).toBeVisible();
-      expect(await blockingViolations(page, '#content')).toEqual([]);
-    });
-  }
-}
+axeEachLook('no blocking axe findings at', async (page) => {
+  await fakeGateway(page, { status: [MIXED], discovery: finds(['stray', false]) });
+  await openScreen(page, '?open=developer-tools');
+  await expect(block(page, 'Not behind the gateway')).toBeVisible();
+});

@@ -137,7 +137,8 @@ def union_problems(jobs: dict) -> list[str]:
     needs = union.get("needs") or []
     if SHARD_JOB not in ([needs] if isinstance(needs, str) else needs):
         out.append(f"T3: {UNION_JOB} does not need {SHARD_JOB}")
-    want_if = "${{ !cancelled() && " + bare_guard(shard) + " }}"
+    # The shards carry !cancelled() themselves (they need scope, and a failed decision must not skip them).
+    want_if = "${{ !cancelled() && " + bare_guard(shard).removeprefix("!cancelled() && ") + " }}"
     # Exact equality: an added train skip (or any other clause) breaks it. The shards' own guard names train/
     # branches as an inclusion, so the phrase alone proves nothing.
     if str(union.get("if", "")).replace(" ", "") != want_if.replace(" ", ""):

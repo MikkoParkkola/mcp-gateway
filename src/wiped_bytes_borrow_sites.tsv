@@ -1,0 +1,66 @@
+# Row W6's reviewed list (D5b, erratum E5): every place in production code, outside src/wiped_bytes.rs, that
+# borrows an owner's bytes by a written call of expose_bytes or expose_str. One row per file and function:
+# file <TAB> function <TAB> classes (CLASS:n, comma-separated; the n sum to the function's site count) <TAB> reason, with the lines allowed.
+# BORROW: used in place and let go. TRANSITIONAL: one counted plain copy, removed in PR 3 (erratum E1 rows 9-13).
+# PERMANENT: a hand-out by design (the delta's listed set, :185), E3's family-ticket copy, D5's ruled history copy, or a
+# copy handed to an OS service or a reply carrying no secret; each row's reason names which, and who ruled it.
+# A new borrow fails the row until a row here allows it, reviewed in the same PR.
+# Limits, stated: W6 counts borrow SITES, not what a site does with the bytes; a row's class is its
+# reviewer's judgement. A borrow lent on (an accessor returning &str, a helper taking the slice) is
+# seen at the lending site only: what a caller or helper then makes of it is outside this row.
+src/cli/credential/mod.rs	read_secret	BORROW:1	a length check against the read bound (:163)
+src/commands/doctor.rs	run_doctor_command	BORROW:1	the guarded config text parsed in place for the custody line (:209)
+src/config/config_file.rs	ConfigFile::of_text	BORROW:1	the reserved-name scan reads the text in place (:71)
+src/config/config_file.rs	ConfigFile::text	BORROW:1	ConfigFile::text lends &str to the loader's readers, which keep nothing (delta :78) (:87)
+src/config/config_file.rs	ConfigFile as Provider::data	BORROW:1	the figment provider parses the text in place (:217)
+src/config/env_overlay.rs	EnvSource::text	BORROW:1	EnvSource's accessor for the three in-load readers; panics in debug once the text is dropped (:145)
+src/config/env_overlay.rs	EnvOverlay::resolve	PERMANENT:1	a value handed out for use, the overlay's first listed hand-out (delta :185) (:434)
+src/config/env_overlay.rs	value_text	PERMANENT:1	each value lent out for the name scan through assigned_values, the overlay's second listed hand-out (delta :185); a named fn so the borrow is a written call (:444)
+src/config/env_overlay.rs	EnvOverlay::differs_on_disk	BORROW:1	a fresh read digested under the process key and dropped (:548)
+src/config/env_overlay.rs	EnvOverlay::effective_vars	PERMANENT:1	the values copied into a map, the overlay's third listed hand-out (delta :185) (:577)
+src/config/env_overlay/load.rs	EnvOverlay::apply_file	BORROW:2	one borrow lent to the parser's line feed and the malformed line's number, then the keyed digest (:73, :94)
+src/config/keychain_linux.rs	LinuxKeychain::search	PERMANENT:1	SearchItems reply copied by from_utf8_lossy; object paths, no secret (specs-opus ruling 11-30) (:86)
+src/config/keychain_linux.rs	LinuxKeychain::default_unlocked	PERMANENT:1	the Locked property reply copied; no secret (specs-opus ruling 11-30) (:124)
+src/config/keychain_linux.rs	run	BORROW:1	the value written to the helper's stdin pipe (:295)
+src/config/keychain_macos.rs	MacKeychain as SecretStore::create	PERMANENT:1	copied into a CFData buffer by CFData::from_buffer and handed to the OS keychain, which owns and frees it; no wiping is possible there (:188)
+src/config/keychain_windows.rs	WindowsKeychain as SecretStore::create	BORROW:1	lent to the credential store's create call (:119)
+src/config/secret_file.rs	read_checked_bytes	PERMANENT:1	E3's family-ticket copy, serving read_checked_file too (:594)
+src/config/secret_ref.rs	read_keychain_ref	BORROW:1,PERMANENT:1	the emptiness check (:131); the keychain value copied for use (:136)
+src/config/secret_ref.rs	read_file_ref	PERMANENT:1	the file: secret; its trimmed value is copied out for use (E1 row 15) (:169)
+src/config_persistence.rs	comments_a_write_drops	BORROW:2	the splice and the comment diff read the text in place; their results (plain Strings holding config text) are the writer's buffers, B7, owed to PR 3 (:458, :459)
+src/config_persistence.rs	read_text	TRANSITIONAL:1	returns the config text (E1 row 9) (:635)
+src/config_persistence.rs	write_spliced	BORROW:1	the text lent to render; render's output (a plain String) is the writer's buffer, B7, owed to PR 3 (:664)
+src/config_persistence_journal.rs	surviving_text	TRANSITIONAL:1	returns the text (E1 row 10) (:359)
+src/config_persistence_plan.rs	plan_config	BORROW:1	the text read under the plan's lock, lent to the plan's render; the render's output is the writer's buffer, B7
+src/config_persistence_plan.rs	ConfigPlan::store_and_write	BORROW:1	the same text lent to apply's final render; that render's output is the writer's buffer, B7
+src/config_persistence_journal.rs	refuse_v2_recovery	BORROW:1	the journal parsed in place (:421)
+src/config_persistence_journal.rs	verified_original	BORROW:1,TRANSITIONAL:1	the digest check (:461); the returned text (E1 row 11) (:470)
+src/config_persistence_journal.rs	read	BORROW:1	the journal parsed in place (:506)
+src/config_persistence_journal_v2.rs	open	BORROW:2	the version probe and the v2 decode (:150, :159)
+src/config_persistence_journal_v2_drain.rs	restore	BORROW:2	the revision digest and the commit write (:402, :431)
+src/config_reload/grant_reload.rs	ReloadContext::reload_identity_grants	BORROW:2	the grants bytes lent to set_grants, which only keyed-digests them (live_config.rs:564-567); after B5 they are the reader's own owner moved out (:321) or the journal read's (:316), wiped at drop(bytes) (:215) (:200, :214)
+src/config_reload/history.rs	HistoryHook::version_files	PERMANENT:2	the history's stored version files, D5's ruled copy (:436, :440)
+src/config_reload/history.rs	load_state	BORROW:1	the stored state parsed in place (:492)
+src/config_reload/history_save.rs	save_record	BORROW:1	the record lent to the atomic write (:159)
+src/config_reload/history_save.rs	ConfigHistory::open_now	BORROW:1	the stored state parsed in place (:346)
+src/config_reload/reload_context_lock.rs	line_of_refused_file	BORROW:1	the text parsed for a line number only (:307)
+src/config_reload/replace.rs	ReloadContext::read_trusted	TRANSITIONAL:1	returns the bytes (E1 row 12) (:646)
+src/config_reload/replace_audit.rs	recovery_intent	BORROW:1	digested in place (:376)
+src/config_reload/replace_validate.rs	refuse_shared_credentials	BORROW:1	the bearer decoded in place for the comparison (:82)
+src/config_reload/revision.rs	AppliedInputs::digest	BORROW:5	each raw input keyed-digested as it drops (:171, :176, :177, :181, :198)
+src/config_reload/revision.rs	RawInputs as Debug::fmt	BORROW:2	lengths for Debug (:218, :221)
+src/config_reload/ui_diff.rs	read	PERMANENT:1	the web UI's diff, a hand-out by design (E1 row 14) (:422)
+src/gateway/restart_config_certify.rs	read_target	TRANSITIONAL:1	returns the text (E1 row 13) (:103)
+src/gateway/ui/backends/slotting.rs	prepare	BORROW:1	a length check (:176)
+src/gateway/ui/config_file.rs	load_gateway	BORROW:1	the file revision's digest (:49)
+src/gateway/ui/discovery_adopt.rs	over_limit	BORROW:1	a length check (:271)
+src/identity_grants.rs	read_identity_grants_file_with_bytes	BORROW:1	the typed parses and the refusal read the text in place; the owner then moves out by into_bytes (:249)
+src/key_server/email_hash.rs	EmailHashKey::hash_subject	BORROW:1	the key into an HMAC (:266)
+src/key_server/email_hash.rs	EmailHashKey::key_id	BORROW:1	the key digested for its id (:272)
+src/key_server/email_hash.rs	EmailHashKey::hash	BORROW:1	the key into an HMAC (:283)
+src/personal_accounts/revoke.rs	CustodyHandle as AccountRevocation::revoke_at_provider	BORROW:1	each token lent to the provider's revoke call (:191)
+src/secret_store/pending.rs	create_secrets	BORROW:1	the value lent to the store write (:68)
+src/secret_store/unused.rs	Corpus::naming	BORROW:1	a suffix searched in each lowered text (:123)
+src/secret_store/unused.rs	corpus	BORROW:4	digest of the config and its text handed to config_texts (lowered owner, parse); digest and lowered owner of each env file (:149, :150, :154, :155)
+src/secret_store/unused.rs	read_caps	BORROW:3	digest, lowered owner and parse of each capability file (:263, :264, :265)
+src/secret_store/unused.rs	scalar_texts	BORROW:1	a scalar lowered into an owner and checked for file: (:200)

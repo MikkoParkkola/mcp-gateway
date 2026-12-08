@@ -380,7 +380,7 @@ fn bench_budget_enforcer(c: &mut Criterion) {
 
     let make_enforcer = |daily: Option<f64>, tool_cost: f64| -> BudgetEnforcer {
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             budgets: BudgetLimits {
                 daily,
                 per_tool: std::collections::HashMap::new(),
@@ -398,7 +398,7 @@ fn bench_budget_enforcer(c: &mut Criterion) {
     // Fast path: governance disabled — returns immediately, zero atomics.
     {
         let cfg = CostGovernanceConfig {
-            enabled: false,
+            enabled: Some(false),
             ..CostGovernanceConfig::default()
         };
         let registry = Arc::new(CostRegistry::new(&cfg));

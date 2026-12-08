@@ -75,10 +75,21 @@ pub(crate) use admin::{ReplayRefusal, is_dead_reason};
 pub(crate) use fanout::CatalogueScan;
 #[cfg(feature = "webui")]
 pub(crate) use governance::Actor;
+pub(crate) use records::ReadFromOwnStore;
 pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).
-pub(crate) use records::{create_private_dir, sync_dir};
+pub(crate) use records::sync_dir;
+// Path-based private directory creation: the non-unix secret files store
+// and the CLI credential store. The unix secret files store holds its
+// directory instead.
+pub(crate) use records::create_private_dir;
+// The files store's handle sync, unix only.
+#[cfg(unix)]
+pub(crate) use records::sync_with;
+// Test seam only: the secret store's unix settle rows count its folder syncs.
+#[cfg(all(test, unix))]
+pub(crate) use records::sync_fault;
 pub(crate) use rpc::Caller;
 pub(crate) use services::{LiveCredentials, Services};
 pub(crate) use types::CallbackFailure;

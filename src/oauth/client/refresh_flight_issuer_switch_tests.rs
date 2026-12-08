@@ -390,7 +390,7 @@ async fn a_refresh_after_a_switch_spends_nothing() {
     cell.record_install(OTHER_ISSUER_KEY);
 
     let refused = owned
-        .refresh_token()
+        .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
         .await
         .expect_err("no refresh of the old issuer");
 

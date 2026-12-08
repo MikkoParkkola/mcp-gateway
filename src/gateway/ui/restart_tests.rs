@@ -326,3 +326,39 @@ fn b6_restart_body_carries_recent_writes_only_in_the_full_view() {
     let base = availability_body(StatusView::CountsOnly, None, OFF);
     assert_eq!(rest, base, "the sample adds one member and nothing else");
 }
+
+/// The status builder's two views, from the router fixture with auth off: the full view and the counts-only view.
+async fn status_views() -> (Value, Value) {
+    use super::status::{StatusView, status_body};
+    use crate::gateway::authz::BackendGrant;
+    let auth: AuthConfig = serde_json::from_value(json!({"enabled": false})).unwrap();
+    let (state, _store) = audience_state(&auth, (None, None), |meta| meta).await;
+    let full = status_body(&state, StatusView::Full, BackendGrant::Unscoped, None);
+    let counts = status_body(&state, StatusView::CountsOnly, BackendGrant::Unscoped, None);
+    (full, counts)
+}
+
+/// V3 (MIK-9681.CLIUX.20): `status_body` puts `"ui_api_version": 1` in both views, the builder the route and the live
+/// stream's two payloads share.
+#[tokio::test]
+async fn v3_both_status_views_carry_the_ui_api_version() {
+    let (full, counts) = status_views().await;
+    assert_eq!(full["ui_api_version"], 1, "{full}");
+    assert_eq!(counts["ui_api_version"], 1, "{counts}");
+}
+
+/// V4 (MIK-9681.CLIUX.20): the number `--version` prints after `UI API ` is the number a counts-only status body
+/// carries, so the CLI and the server cannot drift apart.
+#[tokio::test]
+async fn v4_the_version_line_and_the_status_builder_agree() {
+    use clap::CommandFactory;
+    let line = crate::cli::Cli::command().render_version();
+    let printed: u64 = line
+        .split("(UI API ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no UI API version in {line:?}"));
+    let (_, counts) = status_views().await;
+    assert_eq!(counts["ui_api_version"].as_u64(), Some(printed), "{counts}");
+}
