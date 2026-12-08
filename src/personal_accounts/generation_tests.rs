@@ -196,7 +196,7 @@ fn reconnect_required_advances_the_generation_on_both_paths() {
     let before = generation(&store);
     // WHEN: the provider rejects exactly that grant
     let outcome = store
-        .fence_expected_version(&alice(), &version(&seeded))
+        .fence_expected_version(&alice(), &version(&seeded), store.live_generation(&alice()))
         .expect("expected-version fence");
     // THEN: it is fenced, and the generation moved with it
     assert_eq!(outcome, FenceOutcome::Fenced);
@@ -215,7 +215,12 @@ fn refresh_keeps_the_generation() {
     rotated.token_revision += 1;
     rotated.access_token = "rotated".into();
     let outcome = store
-        .refresh_tokens(&alice(), &version(&seeded), &rotated)
+        .refresh_tokens(
+            &alice(),
+            &version(&seeded),
+            store.live_generation(&alice()),
+            &rotated,
+        )
         .expect("refresh");
     // THEN: committed, and the authorization generation did not move
     assert_eq!(outcome, RefreshOutcome::Committed);
@@ -326,4 +331,15 @@ fn strip_generations(config: &StoreConfig) {
     .expect("reseal");
     let encoded = serde_json::to_string(&resealed).expect("encode envelope");
     std::fs::write(&path, encoded).expect("write the older manifest");
+}
+
+impl PersonalAccountStore {
+    /// The live authorization generation of `account`, for refresh tests
+    /// that must hand the compare-and-swap the generation a lease read.
+    pub(in crate::personal_accounts) fn live_generation(&self, account: &AccountKey) -> u64 {
+        let digest = account.digest().expect("digest");
+        let held = self.lock_authority();
+        held.as_ref()
+            .map_or(0, |authority| authority.authorization_generation(&digest))
+    }
 }

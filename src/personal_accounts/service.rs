@@ -342,7 +342,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             // and the next attempt costs the user nothing.
             Err(ProviderRefreshError::Unavailable) => Err(AccountServiceError::ProviderUnavailable),
             Err(ProviderRefreshError::InvalidGrant) => {
-                self.fence_into_reconnect(account, &expected)
+                self.fence_into_reconnect(account, &expected, generation)
             }
         }
     }
@@ -464,7 +464,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         if let Some(reply) = &rotated.scopes
             && api_scopes(reply) != api_scopes(&current.scopes)
         {
-            return self.fence_into_reconnect(account, expected);
+            return self.fence_into_reconnect(account, expected, generation);
         }
         let next = GrantRecord {
             token_revision: current
@@ -480,7 +480,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             expires_at: rotated.expires_at,
             ..current.clone()
         };
-        match self.store.refresh_tokens(account, expected, &next)? {
+        match self
+            .store
+            .refresh_tokens(account, expected, generation, &next)?
+        {
             RefreshOutcome::Committed => Ok(lease_of(account, &next, generation)),
             // The grant moved while the provider was answering. Theirs is the
             // live one; this rotation has nothing left to apply to, and must
@@ -500,8 +503,12 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         &self,
         account: &AccountKey,
         expected: &GrantVersion,
+        generation: u64,
     ) -> Result<CredentialLease, AccountServiceError> {
-        match self.store.fence_expected_version(account, expected)? {
+        match self
+            .store
+            .fence_expected_version(account, expected, generation)?
+        {
             FenceOutcome::Fenced => Err(AccountServiceError::ReconnectRequired),
             // The rejected generation is no longer the live one, so the
             // rejection has nothing to apply to and nothing was written.

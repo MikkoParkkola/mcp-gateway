@@ -289,11 +289,15 @@ fn advance_generation(next: &mut Authority, digest: &str) -> Result<(), Manifest
     Ok(())
 }
 
-/// The manifest's name for a provider subject: a domain-separated digest, so
-/// the authority never carries the raw subject.
+/// The manifest's name for a provider subject: a domain-separated digest of
+/// the provider issuer and the subject, so the authority never carries the raw
+/// subject and two providers minting the same string never share a fence.
 #[cfg(unix)]
-pub(in crate::personal_accounts) fn subject_digest(subject: &str) -> Result<String, AccountError> {
-    let encoded = super::encode_fields(b"mcp-gateway/provider-subject/v1", &[subject])?;
+pub(in crate::personal_accounts) fn subject_digest(
+    issuer: &str,
+    subject: &str,
+) -> Result<String, AccountError> {
+    let encoded = super::encode_fields(b"mcp-gateway/provider-subject/v1", &[issuer, subject])?;
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
@@ -354,7 +358,7 @@ fn stage_publication(
             provider_subject: record
                 .provider_account_id
                 .as_deref()
-                .map(subject_digest)
+                .map(|subject| subject_digest(&account.oauth_issuer, subject))
                 .transpose()
                 .map_err(ManifestRefusal::Staged)?,
         },
@@ -480,12 +484,33 @@ pub(in crate::personal_accounts) fn commit_grant(
     })
 }
 
+/// Whether the grant a refresh started from is still the live one: connected,
+/// the whole version unchanged, and the authorization generation the caller
+/// read with it. A replacement can repeat every version field, but never the
+/// generation, so without it a late provider reply lands on the replacement.
+#[cfg(unix)]
+fn still_holds(
+    authority: &Authority,
+    digest: &str,
+    entry: &AuthorityEntry,
+    expected: &GrantVersion,
+    authorization_generation: u64,
+) -> bool {
+    matches!(entry.state, GrantState::Connected)
+        && authority.authorization_generation(digest) == authorization_generation
+        && entry.generation == expected.generation
+        && entry.token_revision == expected.token_revision
+        && entry.authorization_epoch == expected.authorization_epoch
+        && entry.descriptor_revision == expected.descriptor_revision
+}
+
 #[cfg(unix)]
 pub(in crate::personal_accounts) fn refresh_tokens(
     config: &StoreConfig,
     slot: &mut Option<Authority>,
     account: &AccountKey,
     expected: &GrantVersion,
+    authorization_generation: u64,
     record: &GrantRecord,
 ) -> Result<RefreshOutcome, AccountError> {
     let digest = account.digest()?;
@@ -510,12 +535,13 @@ pub(in crate::personal_accounts) fn refresh_tokens(
     // The whole version, not just the generation: two callers that snapshot the
     // same grant are separated only by the token revision, and the loser of
     // that race must not roll an already-rotated token back.
-    let holds = matches!(entry.state, GrantState::Connected)
-        && entry.generation == expected.generation
-        && entry.token_revision == expected.token_revision
-        && entry.authorization_epoch == expected.authorization_epoch
-        && entry.descriptor_revision == expected.descriptor_revision;
-    if !holds {
+    if !still_holds(
+        authority,
+        &digest,
+        entry,
+        expected,
+        authorization_generation,
+    ) {
         // Nothing is written, so a lost race costs no IO at all.
         return Ok(RefreshOutcome::Rejected);
     }
@@ -653,18 +679,20 @@ pub(in crate::personal_accounts) fn fence_expected_version(
     slot: &mut Option<Authority>,
     account: &AccountKey,
     expected: &GrantVersion,
+    authorization_generation: u64,
 ) -> Result<FenceOutcome, AccountError> {
     let digest = account.digest()?;
     let authority = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
     let Some(entry) = authority.entries.get(&digest) else {
         return Ok(FenceOutcome::Superseded);
     };
-    let holds = matches!(entry.state, GrantState::Connected)
-        && entry.generation == expected.generation
-        && entry.token_revision == expected.token_revision
-        && entry.authorization_epoch == expected.authorization_epoch
-        && entry.descriptor_revision == expected.descriptor_revision;
-    if !holds {
+    if !still_holds(
+        authority,
+        &digest,
+        entry,
+        expected,
+        authorization_generation,
+    ) {
         // Nothing is written, so losing this race costs no IO at all.
         return Ok(FenceOutcome::Superseded);
     }
@@ -687,6 +715,7 @@ pub(in crate::personal_accounts) fn fence_expected_version(
     _slot: &mut Option<Authority>,
     _account: &AccountKey,
     _expected: &GrantVersion,
+    _authorization_generation: u64,
 ) -> Result<FenceOutcome, AccountError> {
     Err(AccountError::InvalidConfiguration)
 }
@@ -718,6 +747,7 @@ pub(in crate::personal_accounts) fn refresh_tokens(
     _slot: &mut Option<Authority>,
     _account: &AccountKey,
     _expected: &GrantVersion,
+    _authorization_generation: u64,
     _record: &GrantRecord,
 ) -> Result<RefreshOutcome, AccountError> {
     Err(AccountError::InvalidConfiguration)

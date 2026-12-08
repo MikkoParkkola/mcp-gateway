@@ -94,7 +94,11 @@ impl PersonalAccountStore {
                 let current = self.expectation_under(held, &digest, account)?;
                 (
                     current,
-                    held.subject_fenced(record, expected.revocation_sequence)?,
+                    held.subject_fenced(
+                        &account.oauth_issuer,
+                        record,
+                        expected.revocation_sequence,
+                    )?,
                 )
             };
             // The generation is part of the comparison, and the commit below

@@ -209,10 +209,14 @@ struct Authority {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SubjectFence {
-    /// The `revocation_sequence` value this subject's last disconnect took.
+    /// The `revocation_sequence` value this subject's last disconnect took,
+    /// at begin and again at settle: offers captured before it are refused.
     moved_at: u64,
     /// Upstream revocation has not answered `200` yet.
     pending: bool,
+    /// The sequence the open disconnect began at, naming its ticket, so a
+    /// settle stays idempotent after `moved_at` moves past it.
+    ticket: u64,
 }
 
 #[expect(
@@ -413,17 +417,20 @@ impl PersonalAccountStore {
         storage::commit::commit_grant(&self.config, &mut authority, account, record)
     }
 
-    /// Replace tokens only if the expected version still holds.
+    /// Replace tokens only if the expected version, and the authorization
+    /// generation read with it, still hold.
     pub(crate) fn refresh_tokens(
         &self,
         account: &AccountKey,
         expected: &GrantVersion,
+        generation: u64,
         record: &GrantRecord,
     ) -> Result<RefreshOutcome, AccountError> {
         let mut authority = self.lock_authority();
         #[cfg(test)]
         store_probe::entered(store_probe::StoreOp::RefreshTokens, &self.config.store_dir);
-        storage::commit::refresh_tokens(&self.config, &mut authority, account, expected, record)
+        let held = &mut authority;
+        storage::commit::refresh_tokens(&self.config, held, account, expected, generation, record)
     }
 
     /// Durably tombstone the current generation before reporting success.
@@ -448,9 +455,11 @@ impl PersonalAccountStore {
         &self,
         account: &AccountKey,
         expected: &GrantVersion,
+        generation: u64,
     ) -> Result<FenceOutcome, AccountError> {
         let mut authority = self.lock_authority();
-        storage::commit::fence_expected_version(&self.config, &mut authority, account, expected)
+        let held = &mut authority;
+        storage::commit::fence_expected_version(&self.config, held, account, expected, generation)
     }
 
     /// Fence a grant whose descriptor revision moved.

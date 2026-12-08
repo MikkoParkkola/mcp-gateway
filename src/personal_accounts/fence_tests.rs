@@ -44,7 +44,7 @@ fn s08_a_refresh_holding_the_current_version_commits_durably() {
     assert_eq!(store.commit_grant(&key, &first), Ok(()));
     let next = refreshed(&first, first.token_revision + 1);
     assert_eq!(
-        store.refresh_tokens(&key, &version(&first), &next),
+        store.refresh_tokens(&key, &version(&first), store.live_generation(&key), &next),
         Ok(RefreshOutcome::Committed),
         "the expected version still held, so the swap applies"
     );
@@ -81,11 +81,11 @@ fn s08_a_second_refresh_from_the_same_snapshot_cannot_roll_the_token_back() {
     assert_ne!(loser.access_token, winner.access_token);
     assert_ne!(loser.refresh_token, winner.refresh_token);
     assert_eq!(
-        store.refresh_tokens(&key, &staged, &winner),
+        store.refresh_tokens(&key, &staged, store.live_generation(&key), &winner),
         Ok(RefreshOutcome::Committed)
     );
     assert_eq!(
-        store.refresh_tokens(&key, &staged, &loser),
+        store.refresh_tokens(&key, &staged, store.live_generation(&key), &loser),
         Ok(RefreshOutcome::Rejected),
         "the second response held a token revision that had already been rotated"
     );
@@ -111,7 +111,12 @@ fn s08_a_stale_snapshot_cannot_land_after_a_durable_revoke() {
     let staged = version(&first);
     assert_eq!(store.revoke(&key), Ok(()));
     assert_eq!(
-        store.refresh_tokens(&key, &staged, &refreshed(&first, first.token_revision + 1)),
+        store.refresh_tokens(
+            &key,
+            &staged,
+            store.live_generation(&key),
+            &refreshed(&first, first.token_revision + 1)
+        ),
         Ok(RefreshOutcome::Rejected),
         "a response that raced a durable revoke must not land"
     );
@@ -143,7 +148,12 @@ fn s09_a_late_refresh_cannot_overwrite_a_newer_generation() {
     fresh.access_token = "synthetic-reconnected-access-9a41".into();
     assert_eq!(store.commit_grant(&key, &fresh), Ok(()));
     assert_eq!(
-        store.refresh_tokens(&key, &staged, &refreshed(&old, old.token_revision + 1)),
+        store.refresh_tokens(
+            &key,
+            &staged,
+            store.live_generation(&key),
+            &refreshed(&old, old.token_revision + 1)
+        ),
         Ok(RefreshOutcome::Rejected),
         "a refresh snapshotted against a retired generation must not apply"
     );

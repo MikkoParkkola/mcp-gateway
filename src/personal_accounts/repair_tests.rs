@@ -474,7 +474,12 @@ fn refusing_changes_nothing(why: &str, propose: impl Fn(&GrantRecord) -> GrantRe
     assert_eq!(store.commit_grant(&key(), &first), Ok(()));
     let held = record_files(&config);
 
-    let outcome = store.refresh_tokens(&key(), &version(&first), &propose(&first));
+    let outcome = store.refresh_tokens(
+        &key(),
+        &version(&first),
+        store.live_generation(&key()),
+        &propose(&first),
+    );
     assert!(
         matches!(outcome, Ok(RefreshOutcome::Rejected) | Err(_)),
         "{why}: a proposal that contradicts the caller's own expectation must not \
@@ -559,7 +564,12 @@ fn f2_an_ordinary_rotation_still_commits() {
     assert_eq!(store.commit_grant(&key(), &first), Ok(()));
     let next = rotated(&first);
     assert_eq!(
-        store.refresh_tokens(&key(), &version(&first), &next),
+        store.refresh_tokens(
+            &key(),
+            &version(&first),
+            store.live_generation(&key()),
+            &next
+        ),
         Ok(RefreshOutcome::Committed)
     );
     assert_eq!(
@@ -577,7 +587,12 @@ fn f2_an_ordinary_rotation_still_commits() {
     let mut widened = rotated(&next);
     widened.authorization_epoch = next.authorization_epoch + 1;
     assert_eq!(
-        store.refresh_tokens(&key(), &version(&next), &widened),
+        store.refresh_tokens(
+            &key(),
+            &version(&next),
+            store.live_generation(&key()),
+            &widened
+        ),
         Ok(RefreshOutcome::Committed),
         "an epoch that advances is allowed; only one that moves backwards is not"
     );

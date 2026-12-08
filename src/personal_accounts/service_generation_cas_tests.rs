@@ -27,7 +27,10 @@ async fn replaced_mid_refresh(
     reached(entered, "provider entered").await.expect("entered");
     // The replacement: same generation string, revision, epoch, descriptor.
     service.store().revoke(&alice()).expect("revoke");
-    service.store().commit_grant(&alice(), &record).expect("re-commit");
+    service
+        .store()
+        .commit_grant(&alice(), &record)
+        .expect("re-commit");
     release.send(()).expect("provider still held");
     let outcome = reached(async { held.await.expect("join") }, "refresh join").await;
     let now = service.store().lookup(&alice()).expect("lookup");
