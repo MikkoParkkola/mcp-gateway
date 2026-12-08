@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::*;
 use crate::config::Config;
 use crate::config_persistence::CommentLoss;
 use crate::fs_lock::ExclusiveFileLock;

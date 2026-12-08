@@ -175,7 +175,11 @@ async fn a_config_write_waits_for_the_reload_lock() {
     let outcome = tokio::time::timeout(HANG_GUARD, writer)
         .await
         .expect("hang guard: the write never finished after the lock was released");
-    assert!(outcome.is_ok(), "write failed: {outcome:?}");
+    assert!(
+        outcome.is_ok(),
+        "write failed: {:?}",
+        outcome.as_ref().err()
+    );
     assert!(config_path.exists(), "config was never written");
 }
 
