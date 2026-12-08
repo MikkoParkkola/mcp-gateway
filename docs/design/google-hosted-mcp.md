@@ -58,9 +58,14 @@ Order of lookups in `initialize`:
 3. Then the existing fallback to the resource origin.
 
 Whichever document is used must name, in its `resource` field, exactly the
-resource URL being discovered (RFC 9728 §3.3). A document naming another
-resource is refused, not used, so an origin-level document cannot bind a
-path-scoped backend to a different authorization server. No setting.
+identifier its well-known URL was built from (RFC 9728 §3.3): the full
+resource URL for the path-aware form, the origin for the origin form. So
+today's origin documents keep working, and a document naming anything else is
+refused. A mismatch is terminal for that document. It is not a reason to try
+the next lookup, because a server that answers with someone else's metadata
+must not get a second chance. The origin-as-authorization-server fallback
+runs only when both fetches fail or the document names no authorization
+server. No setting.
 
 ### D2. Issuer comparison stays exact; Google gets an explicit issuer pin
 
@@ -73,7 +78,10 @@ keeps RFC 8414's exact match, and both pinned tests stay as they are
 
 New optional `oauth.issuer`: when set, it replaces the advertised value as the
 base for authorization-server discovery, and the discovered metadata must equal
-it exactly. The pin must be `https` and is stored as typed. The named special
+it exactly. The pin must also match what the protected-resource document
+advertises, except for one trailing `/` on an empty path, so a pin can fix
+Google's spelling but cannot redirect a backend to a different authorization
+server. The pin must be `https` and is compared and stored exactly as typed. The named special
 case is a provider whose two documents disagree, today only Google. It stays
 unset otherwise, and discovery is automatic as now. The documented Google
 config carries it.
@@ -89,7 +97,9 @@ Prerequisite, tracked as its own fix: today a refresh response without a
 `refresh_token` overwrites the stored one with nothing
 (`src/oauth/client/mod.rs:987-997`). Google never returns one on refresh, so
 every Google backend would need a new browser consent after its second expiry.
-The fix keeps the previous refresh token when the response omits it.
+The fix keeps the previous refresh token when the response omits it, with
+regression tests for both an omitted and a rotated refresh token. It lands
+before any Google backend is documented.
 
 The `resource` parameter and refresh-token issuance get live checks (S3), not
 knobs. The documented config asks for `offline_access`, which Google's guide
@@ -146,8 +156,10 @@ Simplicity classes:
 form elicitation. The gateway proxies `elicitation/create` from backends to
 clients (README, "server-to-client requests"), but no Google request has been
 traced through it. Gmail send is therefore conditional on S5. Use `/mcp/v1`;
-if S5 fails, the docs switch to `/mcp/v1self`, and the D6 rows for
-`gmail_send_email` and the Calendar delete path become "lost".
+if S5 fails, the docs switch to `/mcp/v1self`. Gmail's cutover then passes on
+S3 and S4 alone, `gmail_send_email` becomes "lost", and Calendar loses
+`delete_event` (no REST capability deletes events today, so no file changes).
+That loss needs the operator's explicit acceptance before Gmail REST goes.
 
 ### D6. The 23 REST capability files
 
@@ -155,8 +167,11 @@ The addendum binds where a Google MCP exists for the service, not per
 function. So a function the hosted server lacks is lost, not kept on REST.
 No mechanism exists to hide a capability file (no field in the capability
 schema; the loader reads every file under `capabilities/`). Recommendation:
-delete the 18 and keep 5, gated per service. A service's files go only after
-its live check (S3, S4, S5) passes, and all must be gone before 2027-02-01.
+delete the 18 and keep 5, gated per service. A file goes only after every
+replacement named in its row has been called once through the gateway with a
+result (S3, S4, S5), and all must be gone before 2027-02-01. A row whose
+replacement lives on another server (People for `gmail_profile`) waits for
+that server's check too.
 How Google enforces technically is not documented beyond the date, so the gate
 is the tested replacement, not an assumed cutoff.
 
@@ -216,10 +231,17 @@ gateway leaves the file on disk and the note says the operator may delete it.
 Each backend `oauth:` stanza holds its own gateway-held credential, so Gmail
 and Calendar could be consented as different Google accounts. The UPGRADING
 note tells operators to check the account shown on each consent screen, and S3
-confirms the account through People `get_user_profile`.
+confirms the account per backend with that backend's own credential
+(Calendar: the primary calendar id from `list_calendars`; Gmail: the
+recipient on a `get_thread` of a message sent to self; Drive: the owner in
+`get_file_metadata`; People: `get_user_profile`; Tasks: consent screen only).
 `src/backend/lifecycle.rs:510` refuses to combine the stanza with
-`identity_propagation`, so a shared gateway cannot give each person their own
-Google account this way.
+`identity_propagation`. On a gateway that serves more than one person, the
+existing per-user OAuth isolation guard (ADR-008 INV-2, switched on in
+`src/gateway/server/mod.rs:1745-1754`) already refuses a gateway-held token
+that is not marked `shared_account`. The docs say not to set `shared_account`
+on a Google backend. So a shared gateway gets refusals, not one person's mail
+served to another.
 Per-user Google access on a shared gateway needs either `passthrough` (the
 client brings its own Google token) or per-user OAuth custody. Neither is
 needed for the 2027-01-15 date; a follow-up ticket holds it.
@@ -234,22 +256,39 @@ Out of scope, split to their own tickets: refusing a capability with an empty
 base URL at load (a loader defect, different cause), and the private
 capability repo's Google files.
 
+## Open decisions (operator)
+
+1. Removal cadence: per-service releases as each live check passes
+   (recommended), or one major-version release.
+2. A live check still red on 2027-02-01: remove the REST files anyway and
+   accept the loss (recommended, since the terms forbid agent REST access
+   after that), or keep them past enforcement.
+3. Accept the listed capability losses (batch label changes, attachment
+   downloads, contacts listing, event attachments, plus send and delete if S5
+   fails). Recommended: accept; none has a compliant route.
+4. Per-user Google accounts on shared gateways: a follow-up after
+   2027-01-15 (recommended), or inside this work.
+
 ## Test plan
 
 | # | Check | Pass | Fail |
 |---|---|---|---|
 | S1 | Unit: a local server publishes only the path-aware metadata | `initialize` succeeds | it fails (it fails today, which is the red test) |
-| S1b | Unit: the path-aware document names a different `resource` | refused | used |
-| S1c | Unit: path-aware fetch 404, origin document names the backend's resource | used | refused |
+| S1b | Unit: the path-aware document names a different `resource` | refused, and the origin form is not tried | used, or the origin form tried |
+| S1c | Unit: path-aware fetch 404, origin document names the origin (today's servers) | used | refused |
+| S1d | Unit: path-aware fetch 404, origin document names some other URL | refused | used |
 | S2 | Unit: advertised `https://h/`, metadata issuer `https://h`, no pin | refused (both existing tests unchanged) | accepted |
 | S2b | Unit: same documents, `oauth.issuer: https://h` | accepted | refused |
 | S2c | Unit: pin `https://h`, metadata issuer `https://h/` or another host | refused | accepted |
-| S3 | Live, operator consent, per service (Calendar `list_events`, Drive `search_files`, People `get_user_profile`, Tasks `list_tasks`) via `gateway_invoke` | each returns a result; the first grant carries a refresh token; two headless refreshes succeed without a browser; `get_user_profile` shows the intended account | any error: record it; `resource` refused or no refresh token reopens the design |
+| S2d | Unit: pin `https://other`, document advertises `https://h/` | refused | accepted |
+| S3 | Live, operator consent, per backend (Calendar, Gmail, Drive, People, Tasks) via `gateway_invoke`: call every replacement named in D6 once | each call returns a result; each backend's first grant carries a refresh token; two headless refreshes per backend succeed without a browser; the per-backend account check in D8 shows the intended account | any error: record it; `resource` refused or no refresh token reopens the design |
 | S4 | Live: Gmail `search_threads`, then `get_thread` on one hit | both return results | any error |
 | S5 | Live: Gmail `send_message` to self through an eliciting client | zero mails before acceptance; exactly one after accepting; zero after decline, cancel or timeout | any other count: switch to `/mcp/v1self` per D5 |
-| S6 | Effective capability catalog after the change | no capability whose provider calls a Workspace API path (`gmail/`, `calendar/`, `drive/`, `tasks/`, People); the 5 kept ones still load | any Workspace path present, or a kept one missing |
+| S5b | Live: Calendar `delete_event` on a test event, same client | event gone only after accepting; still there after decline, cancel or timeout | same as S5 |
+| S6 | Effective capability catalog after the change | no capability whose provider calls a Workspace API path (`gmail.googleapis.com`, `tasks.googleapis.com`, `people.googleapis.com`, and `www.googleapis.com` paths under `/calendar/` and `/drive/`); the contacts files are the case that must fail it until retired; the 5 kept ones still load | any Workspace path present, or a kept one missing |
 
-Audience: Google access tokens are scope-bound, so a token minted for one
-backend may work on another server with the same scopes. Each backend holds its
-own token, so this widens nothing the operator did not consent to; S3 records
-whether Google honours `resource` rather than relying on it.
+Audience: this design does not claim that a token minted for one Google
+backend is unusable on another. Google access tokens are bound to scopes, and
+whether Google enforces the RFC 8707 `resource` value is unknown. S3 records
+what happens (accepted, refused, or ignored) without gating on it; the design
+relies on each backend holding only the scopes it was consented for.
