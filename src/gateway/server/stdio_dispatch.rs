@@ -464,9 +464,13 @@ impl Gateway {
             // authorizer below, not here. The inline check this replaces ran
             // for `gateway_invoke` alone, so a stdio playbook or code-mode
             // step reached a backend with no policy check at all.
+            // The line's generation, read once for the whole call: the
+            // authorizer, the caller context and both refusal records below
+            // reuse it, so a refusal path never re-reads the pin.
+            let line_generation = generation.generation();
             let stdio_authorizer = crate::gateway::authz::ToolPolicyAuthorizer {
                 tool_policy: generation.tool_policy(),
-                generation: Some(generation.generation()),
+                generation: Some(line_generation),
             };
 
             let retry = crate::protocol::mrtr::RetryFields::from_params(params);
@@ -500,7 +504,7 @@ impl Gateway {
                     meta_mcp,
                     (
                         super::stdio_audit_who(meta_mcp.record_key()),
-                        generation.generation(),
+                        line_generation,
                     ),
                     (arguments.unwrap_or(&empty_arguments), session_id),
                     id,
@@ -540,7 +544,7 @@ impl Gateway {
             let granted;
             // The message's own generation, the policy's config: its budgets
             // judge the call from admission to settlement across a reload.
-            let pinned = Some(generation.generation());
+            let pinned = Some(line_generation);
             let mut caller = Self::build_stdio_caller_context(
                 is_modern,
                 protocol_revision_owned.as_deref(),
@@ -685,7 +689,7 @@ impl Gateway {
                         meta_mcp,
                         (
                             super::stdio_audit_who(meta_mcp.record_key()),
-                            generation.generation(),
+                            line_generation,
                         ),
                         (arguments.as_ref(), &tool_name, session_id),
                         id.clone(),

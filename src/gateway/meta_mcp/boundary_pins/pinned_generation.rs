@@ -100,10 +100,11 @@ const STDIO_FILES: [&str; 3] = [
 const STDIO_DISPATCH: &str = STDIO_FILES[0];
 
 /// Reads of the line's pinned generation (`generation.generation()`) in the
-/// dispatch: the authorizers of `dispatch_relay_scoped` and
-/// `dispatch_tools_call`, the delivery record of `dispatch_relay_scoped`,
-/// and the two caller contexts'.
-const LINE_READS: usize = 5;
+/// dispatch: the authorizer, the tasks caller context and the delivery record
+/// of the relay path, and the one read at the top of the `dispatch_tools_call`
+/// tool-call block, which its authorizer, caller context and refusal records
+/// reuse.
+const LINE_READS: usize = 4;
 
 /// In the stdio dispatch and entry files: every live-config read, in method
 /// or fully-qualified form; which files the walk reached; the dispatch's
