@@ -126,7 +126,7 @@ impl ExtensionSet {
     /// [`Self::from_capabilities`] requires on the way back in, so a value this
     /// produces survives a round trip through a peer.
     ///
-    /// Keys come out sorted by identifier, as serde_json orders every object
+    /// Keys come out sorted by identifier, as `serde_json` orders every object
     /// it writes (no `preserve_order`); JSON gives object key order no meaning,
     /// so the canonical [`Extension`] order stays internal to the set.
     #[must_use]
