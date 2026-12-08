@@ -46,7 +46,9 @@ fn login_client_secret_env_ref_resolves() {
     let (_dir, env) = overlay(&format!("LOGIN_SECRET={SECRET}\n"));
     let mut config = enabled(vec![provider("https://a.example", &["gw"], Some("web"))]);
     let seen = config.resolve_secret_refs(&env);
-    assert_eq!(login_secret(&config), SECRET);
+    // The reference stays in the config; its value is never inlined, so it
+    // cannot be read back as a second reference or echoed by an error.
+    assert_eq!(login_secret(&config), "env:LOGIN_SECRET");
     assert!(seen.contains("LOGIN_SECRET"), "name recorded: {seen:?}");
     config.validate_required_env_references(&env).unwrap();
 }
@@ -170,4 +172,50 @@ fn entra_allowed_domains_refused_at_startup() {
     let mut plain = enabled(vec![provider("https://a.example", &["gw"], None)]);
     plain.key_server.oidc[0].allowed_domains = vec!["example.com".to_string()];
     plain.key_server.validate().unwrap();
+}
+
+/// A secret whose VALUE begins `env:` stays opaque: never parsed as another
+/// reference, and no fragment of it appears in a validation error.
+#[test]
+fn login_secret_value_starting_with_env_is_opaque() {
+    let (_dir, vars) = overlay("LOGIN_SECRET=env:LEAKSUFFIX42\n");
+    let mut cfg = enabled(vec![provider("https://a.example", &["gw"], Some("web"))]);
+    cfg.resolve_secret_refs(&vars);
+    let outcome = cfg.validate_required_env_references(&vars);
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// A rule scoped to `iss` (if any) that matches on `domain` or `group`.
+fn scoped(iss: Option<&str>, domain: Option<&str>, group: Option<&str>) -> KeyServerPolicyConfig {
+    let mut m = PolicyMatchConfig::default();
+    m.issuer = iss.map(str::to_string);
+    m.domain = domain.map(str::to_string);
+    m.group = group.map(str::to_string);
+    let scopes = PolicyScopesConfig::default();
+    KeyServerPolicyConfig {
+        match_criteria: m,
+        scopes,
+    }
+}
+
+/// A policy scoped to an Entra issuer that matches on email or domain could
+/// never match; it is refused by index instead of silently skipped.
+#[test]
+fn entra_scoped_email_policy_refused_at_startup() {
+    let v1 = "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/";
+    for iss in [ENTRA, v1] {
+        let mut ks = enabled(vec![provider("https://a.example", &["gw"], None)]).key_server;
+        ks.policies = vec![scoped(Some(iss), Some("corp.com"), None)];
+        let msg = ks.validate().unwrap_err().to_string();
+        assert!(msg.contains("policies[0]"), "{iss}: {msg}");
+        let mut by_email = scoped(Some(iss), None, None);
+        by_email.match_criteria.email = Some("a@corp.com".to_string());
+        ks.policies = vec![scoped(None, None, Some("g")), by_email];
+        let msg = ks.validate().unwrap_err().to_string();
+        assert!(msg.contains("policies[1]"), "{iss}: {msg}");
+        // Falsifiers: a group rule on Entra, and a domain rule elsewhere.
+        let elsewhere = scoped(Some("https://a.example"), Some("corp.com"), None);
+        ks.policies = vec![scoped(Some(iss), None, Some("g")), elsewhere];
+        ks.validate().unwrap();
+    }
 }

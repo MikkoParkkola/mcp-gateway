@@ -109,3 +109,43 @@ fn google_requires_hosted_domain_matching_the_email() {
     // And a non-Google issuer never asks for `hd`.
     login(&h, PLAIN, json!({})).expect("plain issuer, no hd");
 }
+
+/// The scheme-less Google issuer gets the same `hd` rule.
+#[test]
+fn bare_google_issuer_requires_hosted_domain() {
+    let h = harness(&["example.com"]);
+    let r = login(&h, GOOGLE_BARE, json!({}));
+    assert_eq!(login_membership(&r), HD_REFUSED, "{r:?}");
+    let r = bearer(&h, GOOGLE_BARE, json!({ "aud": "gw" }));
+    assert_eq!(bearer_membership(&r), HD_REFUSED, "{r:?}");
+    // Falsifier: a matching `hd` is accepted.
+    login(&h, GOOGLE_BARE, json!({ "hd": "example.com" })).expect("matching hd");
+}
+
+/// A verified identity carries the evidence the email-trust rule reads.
+#[test]
+fn verified_identity_carries_email_evidence() {
+    let h = harness(&[]);
+    let id = bearer(&h, GOOGLE, json!({ "aud": "gw", "hd": "example.com" })).unwrap();
+    assert!(id.email_verified);
+    assert_eq!(id.hosted_domain.as_deref(), Some("example.com"));
+    // Falsifier: anything but the JSON boolean `true` is not evidence.
+    let id = bearer(&h, GOOGLE, json!({ "aud": "gw", "email_verified": "true" })).unwrap();
+    assert!(!id.email_verified);
+    assert_eq!(id.hosted_domain, None);
+}
+
+#[test]
+fn entra_v1_issuer_is_recognised_exactly() {
+    let v1 = format!("https://sts.windows.net/{TENANT}/");
+    assert_eq!(super::super::entra_tenant(&v1), Some(TENANT));
+    for iss in [
+        format!("https://sts.windows.net/{TENANT}"),
+        format!("https://sts.windows.net/{TENANT}/v2.0"),
+        format!("https://sts.windows.net.evil.test/{TENANT}/"),
+        format!("http://sts.windows.net/{TENANT}/"),
+        "https://sts.windows.net//".to_string(),
+    ] {
+        assert_eq!(super::super::entra_tenant(&iss), None, "{iss}");
+    }
+}

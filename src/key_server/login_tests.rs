@@ -18,6 +18,8 @@ const ENTRA: &str = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-3
 const CLIENT: &str = "browser-login";
 const NONCE: &str = "n-0123456789abcdef";
 const GOOGLE: &str = "https://accounts.google.com";
+/// Google's ID-token docs allow the issuer without a scheme, too.
+const GOOGLE_BARE: &str = "accounts.google.com";
 
 struct Harness {
     key: EncodingKey,
@@ -28,7 +30,7 @@ struct Harness {
 /// login client `CLIENT`, JWKS seeded.
 fn harness(domains: &[&str]) -> Harness {
     let (key, jwks) = ec_issuer_key(&rcgen::PKCS_ECDSA_P384_SHA384);
-    let providers = [PLAIN, ENTRA, GOOGLE]
+    let providers = [PLAIN, ENTRA, GOOGLE, GOOGLE_BARE]
         .iter()
         .map(|iss| KeyServerProviderConfig {
             issuer: (*iss).to_string(),
@@ -44,7 +46,7 @@ fn harness(domains: &[&str]) -> Harness {
         })
         .collect();
     let verifier = OidcVerifier::new(providers);
-    for iss in [PLAIN, ENTRA, GOOGLE] {
+    for iss in [PLAIN, ENTRA, GOOGLE, GOOGLE_BARE] {
         let cached = CachedJwks {
             keys: jwks.clone(),
             fetched_at: Instant::now(),
@@ -339,7 +341,6 @@ fn entra_shape_requires_exact_host_and_tenant_v2_path() {
         "https://login.microsoftonline.com/t/oauth2/v2.0",
         "https://login.microsoftonline.com//v2.0",
         "https://login.microsoftonline.com/t",
-        "https://sts.windows.net/t/",
     ] {
         assert_eq!(super::entra_tenant(iss), None, "{iss}");
     }

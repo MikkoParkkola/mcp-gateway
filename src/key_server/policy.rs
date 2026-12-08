@@ -235,6 +235,10 @@ mod tests {
                 .map(std::string::ToString::to_string)
                 .collect(),
             issuer: issuer.to_string(),
+            // Full email evidence unless a test removes it: a verified
+            // address, and a Google `hd` equal to its domain.
+            email_verified: true,
+            hosted_domain: email.rsplit_once('@').map(|(_, d)| d.to_string()),
             ..Default::default()
         }
     }
@@ -497,6 +501,54 @@ mod tests {
             // Falsifier: the same email from a non-Entra issuer still matches.
             let plain = make_identity("admin@company.com", "https://accounts.google.com", &[]);
             assert!(engine.resolve_scopes(&plain, &req).is_some());
+        }
+    }
+
+    fn email_rule() -> KeyServerPolicyConfig {
+        let mut admin = company_rule();
+        admin.match_criteria.domain = None;
+        admin.match_criteria.email = Some("admin@company.com".to_string());
+        admin
+    }
+
+    /// One email-trust rule: an unverified email selects no email or domain
+    /// rule, and neither does an Entra v1 (`sts.windows.net`) identity.
+    #[test]
+    fn unverified_or_entra_v1_email_selects_no_rule() {
+        let req = RequestedScopes::default();
+        for engine in [
+            make_engine(vec![company_rule()]),
+            make_engine(vec![email_rule()]),
+        ] {
+            let mut unverified = make_identity("admin@company.com", "https://idp.example", &[]);
+            unverified.email_verified = false;
+            assert!(engine.resolve_scopes(&unverified, &req).is_none());
+            let v1 = "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/";
+            let entra_v1 = make_identity("admin@company.com", v1, &[]);
+            assert!(engine.resolve_scopes(&entra_v1, &req).is_none(), "v1");
+            // Falsifier: the verified non-Entra identity matches.
+            let ok = make_identity("admin@company.com", "https://idp.example", &[]);
+            assert!(engine.resolve_scopes(&ok, &req).is_some());
+        }
+    }
+
+    /// A Google domain rule needs `hd` naming that domain, in either spelling
+    /// of Google's issuer; an exact-email rule does not.
+    #[test]
+    fn google_domain_rule_needs_hosted_domain() {
+        let req = RequestedScopes::default();
+        for iss in ["https://accounts.google.com", "accounts.google.com"] {
+            let mut consumer = make_identity("admin@company.com", iss, &[]);
+            consumer.hosted_domain = None;
+            let by_domain = make_engine(vec![company_rule()]);
+            assert!(by_domain.resolve_scopes(&consumer, &req).is_none(), "{iss}");
+            consumer.hosted_domain = Some("other.com".to_string());
+            assert!(by_domain.resolve_scopes(&consumer, &req).is_none(), "{iss}");
+            // Falsifiers: an email rule needs no `hd`; a matching `hd` passes.
+            let by_email = make_engine(vec![email_rule()]);
+            assert!(by_email.resolve_scopes(&consumer, &req).is_some(), "{iss}");
+            consumer.hosted_domain = Some("company.com".to_string());
+            assert!(by_domain.resolve_scopes(&consumer, &req).is_some(), "{iss}");
         }
     }
 }

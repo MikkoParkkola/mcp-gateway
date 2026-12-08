@@ -168,6 +168,8 @@ mod tests {
             email: email.to_string(),
             groups: groups.iter().map(|g| (*g).to_string()).collect(),
             issuer: issuer.to_string(),
+            // Verified unless a test says otherwise: these rules read email.
+            email_verified: true,
             ..Default::default()
         }
     }
@@ -408,5 +410,89 @@ mod tests {
             m.resolve_role(&identity("https://other.idp", "staff@corp.com", &[])),
             None
         );
+    }
+
+    const ENTRA_V2: &str =
+        "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+    const ENTRA_V1: &str = "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/";
+
+    fn email_rules(issuer: &str) -> ControlPlaneRoleMappingConfig {
+        let by_email = rule(
+            issuer,
+            None,
+            Some("boss@corp.com"),
+            None,
+            ControlPlaneRole::Admin,
+        );
+        let by_domain = rule(
+            issuer,
+            None,
+            None,
+            Some("corp.com"),
+            ControlPlaneRole::Developer,
+        );
+        ControlPlaneRoleMappingConfig {
+            rules: vec![by_email, by_domain],
+        }
+    }
+
+    /// Pre-existing finding: an Entra user who sets `email` to a rule's
+    /// address or domain gets no role, in either issuer spelling.
+    #[test]
+    fn entra_email_or_domain_never_grants_a_role() {
+        for iss in [ENTRA_V2, ENTRA_V1] {
+            let m = email_rules(iss);
+            for email in ["boss@corp.com", "staff@corp.com"] {
+                assert_eq!(
+                    m.resolve_role(&identity(iss, email, &[])),
+                    None,
+                    "{iss} {email}"
+                );
+            }
+        }
+        // Falsifier: a verified non-Entra identity still matches both rules.
+        let m = email_rules("https://idp.corp");
+        let boss = identity("https://idp.corp", "boss@corp.com", &[]);
+        assert_eq!(m.resolve_role(&boss), Some(ControlPlaneRole::Admin));
+    }
+
+    #[test]
+    fn entra_email_or_domain_rule_refused_at_startup() {
+        for (email, domain) in [(Some("boss@corp.com"), None), (None, Some("corp.com"))] {
+            let bad = ControlPlaneRoleMappingConfig {
+                rules: vec![rule(ENTRA_V2, None, email, domain, ControlPlaneRole::Admin)],
+            };
+            let msg = bad.validate().unwrap_err().to_string();
+            assert!(msg.contains("rule 0") && msg.contains("`group`"), "{msg}");
+        }
+        // Falsifier: a group rule on the same Entra issuer is valid.
+        let ok = ControlPlaneRoleMappingConfig {
+            rules: vec![rule(
+                ENTRA_V2,
+                Some("g"),
+                None,
+                None,
+                ControlPlaneRole::Admin,
+            )],
+        };
+        ok.validate().unwrap();
+    }
+
+    /// One email-trust rule: an unverified email selects no role, and a
+    /// Google domain rule also needs `hd` naming that domain.
+    #[test]
+    fn unverified_email_or_missing_hd_grants_no_role() {
+        let m = email_rules("https://idp.corp");
+        let mut boss = identity("https://idp.corp", "boss@corp.com", &[]);
+        boss.email_verified = false;
+        assert_eq!(m.resolve_role(&boss), None);
+        let google = "https://accounts.google.com";
+        let m = email_rules(google);
+        let staff = identity(google, "staff@corp.com", &[]);
+        assert_eq!(m.resolve_role(&staff), None, "no hd");
+        // Falsifier: the matching `hd` grants the domain rule.
+        let mut staff = staff;
+        staff.hosted_domain = Some("corp.com".to_string());
+        assert_eq!(m.resolve_role(&staff), Some(ControlPlaneRole::Developer));
     }
 }

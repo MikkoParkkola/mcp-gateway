@@ -238,6 +238,8 @@ impl IdTokenClaims {
             name: self.name,
             groups: self.groups.unwrap_or_default(),
             issuer: self.iss,
+            email_verified: false,
+            hosted_domain: None,
         }
     }
 
