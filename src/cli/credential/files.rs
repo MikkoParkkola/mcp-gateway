@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The owner-only file side of the store: one file per key under
-//! `<root>/credentials` and one profile per name under `<root>/profiles`.
+//! `<root>/credentials`, one profile per name under `<root>/profiles`, a
+//! login's intent per profile name under `<root>/intents`, a login's lock
+//! file per profile name under `<root>/locks`, and the store id under
+//! `<root>/store`.
 //!
 //! A store directory is judged before anything is created in it or changed
 //! about it: a link, a non-directory or another user's directory is refused
@@ -23,6 +26,18 @@ use crate::fs_lock::DirPin;
 
 const KEYS: &str = "credentials";
 const PROFILES: &str = "profiles";
+const INTENTS: &str = "intents";
+const LOCKS: &str = "locks";
+const STORE: &str = "store";
+
+mod scratch;
+mod sweeps;
+
+pub(super) use scratch::{TakeBack, link_scratch, remove_scratch, take_back, write_scratch};
+pub(super) use sweeps::{list_sweeps, read_sweep, remove_sweep, sync_sweeps, write_sweep};
+
+/// The longest entry or profile name, in bytes.
+const MAX_NAME: usize = 200;
 
 /// Saves `value` as `entry`, durably.
 pub(super) fn write_entry(root: &Path, entry: &str, value: &[u8]) -> Result<(), CredentialError> {
@@ -41,32 +56,147 @@ pub(super) fn read_entry(root: &Path, entry: &str) -> Result<Vec<u8>, Credential
 /// Removes `entry`; one already absent, or a store never created, is done.
 pub(super) fn delete_entry(root: &Path, entry: &str) -> Result<(), CredentialError> {
     one_name(entry)?;
-    let (dir, _pin) = match readable_dir(root, KEYS) {
-        Err(CredentialError::Missing) => return Ok(()),
-        judged => judged?,
-    };
-    let path = dir.join(entry);
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(failed("remove the key file", &e))
-        }
-        // An absent entry is synced too: an earlier call may have removed it
-        // and then failed its sync, and the removal must survive a power cut.
-        _ => sync_dir_of(&path).map_err(|e| failed("sync the key directory", &e)),
-    }
+    remove_synced(
+        root,
+        KEYS,
+        entry,
+        ("remove the key file", "sync the key directory"),
+    )
 }
 
 /// Replaces the profile `name` with `bytes`, durably.
 pub(super) fn write_profile(root: &Path, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
-    one_name(name)?;
-    let (dir, _pin) = writable_dir(root, PROFILES)?;
-    replace(&dir.join(format!("{name}.json")), bytes)
+    write_named(root, PROFILES, name, bytes)
 }
 
 /// The profile file `name`'s bytes; `None` when there is none.
 pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, PROFILES, name)
+}
+
+/// Replaces the login intent for profile `name` with `bytes`, durably.
+pub(super) fn write_intent(root: &Path, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
+    write_named(root, INTENTS, name, bytes)
+}
+
+/// The login intent for profile `name`; `None` when there is none.
+pub(super) fn read_intent(root: &Path, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, INTENTS, name)
+}
+
+/// Removes the login intent for profile `name`, durably; one already absent
+/// is done, and its folder is synced all the same, as a key's delete is.
+pub(super) fn clear_intent(root: &Path, name: &str) -> Result<(), CredentialError> {
     one_name(name)?;
-    let (dir, _pin) = match readable_dir(root, PROFILES) {
+    remove_synced(
+        root,
+        INTENTS,
+        &format!("{name}.json"),
+        ("remove the login intent", "sync the intent directory"),
+    )
+}
+
+/// Syncs the profiles folder, so a profile replaced there (even by a call that
+/// died before its own sync) survives a power cut.
+pub(super) fn sync_profiles(root: &Path, name: &str) -> Result<(), CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = readable_dir(root, PROFILES)?;
+    sync_dir_of(&dir.join(format!("{name}.json")))
+        .map_err(|e| failed("sync the profile directory", &e))
+}
+
+/// The name rule every entry and profile name meets, for a caller to check a
+/// name before it records it.
+pub(super) fn check_name(name: &str) -> Result<(), CredentialError> {
+    one_name(name)
+}
+
+/// Removes `root/sub/file`; one already absent, or a folder never created, is
+/// done. An absent file is synced too: an earlier call may have removed it and
+/// then failed its sync, and the removal must survive a power cut. `steps`
+/// names the remove and the sync in an error.
+fn remove_synced(
+    root: &Path,
+    sub: &str,
+    file: &str,
+    steps: (&str, &str),
+) -> Result<(), CredentialError> {
+    let (dir, _pin) = match readable_dir(root, sub) {
+        Err(CredentialError::Missing) => return Ok(()),
+        judged => judged?,
+    };
+    let path = dir.join(file);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(steps.0, &e)),
+        _ => sync_dir_of(&path).map_err(|e| failed(steps.1, &e)),
+    }
+}
+
+/// The lock file for profile `name`, in an owner-only `locks` folder made
+/// when absent, with that folder's pin, held for as long as the lock is.
+pub(super) fn lock_path(root: &Path, name: &str) -> Result<(PathBuf, DirPin), CredentialError> {
+    one_name(name)?;
+    let (dir, pin) = writable_dir(root, LOCKS)?;
+    Ok((dir.join(format!("{name}.lock")), pin))
+}
+
+/// The root-wide lock, held only around the store id's first write. The
+/// leading `.` is outside the name rule, so no profile's lock can share it.
+pub(super) fn root_lock_path(root: &Path) -> Result<(PathBuf, DirPin), CredentialError> {
+    let (dir, pin) = writable_dir(root, LOCKS)?;
+    Ok((dir.join(".store.lock"), pin))
+}
+
+/// The store id record's bytes; `None` before the first keychain login.
+pub(super) fn read_store_id(root: &Path) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, STORE, "id")
+}
+
+/// Syncs the store id's folder, so an id another process linked and has not
+/// synced yet is durable before this one uses it.
+pub(super) fn sync_store_id(root: &Path) -> Result<(), CredentialError> {
+    let (dir, _pin) = readable_dir(root, STORE)?;
+    sync_dir_of(&dir.join("id.json")).map_err(|e| failed("sync the store id folder", &e))
+}
+
+/// Publishes `bytes` as the store id unless one is there: written to an
+/// owner-only scratch, synced, then hard-linked to `id`, which never replaces
+/// an existing id. The caller holds the root lock, so the scratch is its own.
+pub(super) fn publish_store_id(root: &Path, bytes: &[u8]) -> Result<(), CredentialError> {
+    use std::io::Write as _;
+    let (dir, _pin) = writable_dir(root, STORE)?;
+    let scratch = dir.join("id.json~new");
+    match std::fs::remove_file(&scratch) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(failed("remove a stale store id scratch", &e));
+        }
+        _ => {}
+    }
+    let mut file = crate::config_persistence::create_new_private(&scratch)
+        .map_err(|e| failed("create the store id scratch", &e))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| failed("write the store id scratch", &e))?;
+    drop(file);
+    match std::fs::hard_link(&scratch, dir.join("id.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(failed("publish the store id", &e));
+        }
+        _ => {}
+    }
+    std::fs::remove_file(&scratch).map_err(|e| failed("remove the store id scratch", &e))?;
+    sync_dir_of(&scratch).map_err(|e| failed("sync the store id folder", &e))
+}
+
+fn write_named(root: &Path, sub: &str, name: &str, bytes: &[u8]) -> Result<(), CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = writable_dir(root, sub)?;
+    replace(&dir.join(format!("{name}.json")), bytes)
+}
+
+fn read_named(root: &Path, sub: &str, name: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    one_name(name)?;
+    let (dir, _pin) = match readable_dir(root, sub) {
         Err(CredentialError::Missing) => return Ok(None),
         judged => judged?,
     };
@@ -76,10 +206,15 @@ pub(super) fn read_profile(root: &Path, name: &str) -> Result<Option<Vec<u8>>, C
 /// Takes a name only if it is one file name that is safe on every platform
 /// and has a single spelling: lower case only (on a disk that ignores case,
 /// `Work` and `work` would be the same file), digits, `.`, `_` and `-`, with
-/// no `.` first or last, and no Windows device name before the first `.`.
+/// no `.` first or last, no Windows device name before the first `.`, and at
+/// most [`MAX_NAME`] bytes, so the name with a `.json` or `.lock` ending still
+/// fits every file system's 255-byte limit.
 fn one_name(name: &str) -> Result<(), CredentialError> {
     if name.is_empty() {
         return Err(CredentialError::Refused("a name cannot be empty"));
+    }
+    if name.len() > MAX_NAME {
+        return Err(CredentialError::Refused("a name is longer than 200 bytes"));
     }
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
     if !name.bytes().all(allowed) {
