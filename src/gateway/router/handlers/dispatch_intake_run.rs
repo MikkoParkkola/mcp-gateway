@@ -6,9 +6,9 @@ use super::{
     OAuthAgentIdentity, SessionId, SigningInvocationContext, StatusCode, SurfaceRequest,
     TASKS_EXTENSION, Value, VerifiedIdentity, build_accepted_response, build_error_response,
     build_error_response_with_data, build_http_error_response, build_response, debug, events,
-    extract_agent_identity, json, listened_task_ids, log_agent_identity, mcp_cancel_key,
-    parse_request_ref, reaches_tasks_extension, request_checks, request_session_owner,
-    session_id_header, tasks, validate_agent_identity, view_facts, warn,
+    extract_agent_identity, json, listened_task_ids, log_agent_identity, parse_request_ref,
+    reaches_tasks_extension, request_checks, request_session_owner, session_id_header, tasks,
+    validate_agent_identity, view_facts, warn,
 };
 use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
 
@@ -541,25 +541,12 @@ pub(in crate::gateway::router::handlers) async fn intake(
     // era, version, mirrored-header and removed-method checks ran accepted a
     // malformed or disabled modern notification as though it had been honoured.
     if method.starts_with("notifications/") {
-        // MIK-7642 PR.C: a cancel aborts this caller's own in-flight call
-        // under that id, if one is running; never forwarded (MIK-8072).
-        if method == "notifications/cancelled" {
-            let aborted = request
-                .get("params")
-                .and_then(|params| params.get("requestId"))
-                .and_then(|id| {
-                    let caller = (
-                        grant_subject.as_ref(),
-                        cert_identity.as_ref(),
-                        client.as_ref(),
-                    );
-                    mcp_cancel_key(caller, &session_id, id)
-                })
-                .is_some_and(|key| state.meta_mcp.inflight_calls().cancel(&key));
-            debug!(target: super::DISPATCH_INTAKE_TARGET, aborted, "Client cancel never forwarded");
-        }
-        debug!(target: super::DISPATCH_INTAKE_TARGET, notification = %method, "Handling notification");
-        return Err(build_accepted_response(&session_id));
+        let caller = (
+            grant_subject.as_ref(),
+            cert_identity.as_ref(),
+            client.as_ref(),
+        );
+        return Err(super::notification_answer(state, &method, &request, caller, &session_id));
     }
 
     // For requests, id is guaranteed to exist (checked in parse_request)

@@ -156,6 +156,32 @@ pub(super) fn mcp_cancel_key(
     crate::gateway::router::inflight_calls::CallKey::new("/mcp", Some(&owner), session, id)
 }
 
+/// The answer to a notification the intake has validated: 202 and no body.
+fn notification_answer(
+    state: &AppState,
+    method: &str,
+    request: &Value,
+    caller: (
+        Option<&crate::identity_grants::GrantSubject>,
+        Option<&CertIdentity>,
+        Option<&AuthenticatedClient>,
+    ),
+    session_id: &str,
+) -> axum::response::Response {
+    // A cancel aborts this caller's own in-flight call under that id, if
+    // one is running; never forwarded.
+    if method == "notifications/cancelled" {
+        let aborted = request
+            .get("params")
+            .and_then(|params| params.get("requestId"))
+            .and_then(|id| mcp_cancel_key(caller, session_id, id))
+            .is_some_and(|key| state.meta_mcp.inflight_calls().cancel(&key));
+        debug!(target: DISPATCH_INTAKE_TARGET, aborted, "Client cancel never forwarded");
+    }
+    debug!(target: DISPATCH_INTAKE_TARGET, notification = %method, "Handling notification");
+    build_accepted_response(session_id)
+}
+
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "dispatch_intake_cancel_key_tests.rs"]
