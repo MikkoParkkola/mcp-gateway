@@ -64,7 +64,7 @@ impl<'ast> Visit<'ast> for Public {
 /// re-exported from a private inline module. A source-text guard cannot match
 /// the compiler's export resolution. The public-API snapshot
 /// (docs/design/public-api.txt, checked by
-/// scripts/release/check_surface_inventory.py) also fails if either name comes
+/// `scripts/release/check_surface_inventory.py`) also fails if either name comes
 /// back as a module-level public item or re-export, a glob from a child module
 /// included; it lists no methods, so this walk stays.
 #[test]
