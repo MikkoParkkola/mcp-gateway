@@ -57,6 +57,7 @@ fn a_warning_is_written_with_the_lock_released() {
     };
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
     let reopen = Reopen(parent.clone());
+    crate::test_log_capture::keep_interest_open();
     tracing::subscriber::with_default(tracing_subscriber::registry().with(probe), || {
         assert!(seen.first_sighting("r", "a", at(0)));
     });
