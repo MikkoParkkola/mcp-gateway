@@ -72,7 +72,8 @@ fn a_foreign_file_at_the_chosen_name_survives() {
 
 /// Row 8: an item at the chosen keychain name before the create (the state an
 /// `Exists` and a crash before the intent clear leave): recovery has no
-/// `created` mark, so it keeps the item byte-identical.
+/// `created` mark, so it deletes nothing and converts the intent into a sweep
+/// record. The item stays byte-identical until a sweep, which may delete it.
 #[test]
 fn an_unmarked_keychain_item_is_kept_byte_identical() {
     let root = private_tempdir().unwrap();

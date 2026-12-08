@@ -37,7 +37,12 @@ pub(super) struct TestVault {
     log: Mutex<Vec<String>>,
     fail_deletes: std::sync::atomic::AtomicBool,
     creates_time_out: std::sync::atomic::AtomicBool,
+    exists_fails: Mutex<Option<StoreError>>,
+    on_exists: Mutex<Option<ExistsHook>>,
 }
+
+/// Run at every `exists` call, before it answers.
+pub(super) type ExistsHook = Box<dyn Fn() + Send>;
 
 impl TestVault {
     /// A vault that keeps up to `limit` bytes and answers the probe with `probe`.
@@ -49,7 +54,19 @@ impl TestVault {
             log: Mutex::new(Vec::new()),
             fail_deletes: std::sync::atomic::AtomicBool::new(false),
             creates_time_out: std::sync::atomic::AtomicBool::new(false),
+            exists_fails: Mutex::new(None),
+            on_exists: Mutex::new(None),
         }
+    }
+
+    /// From now on every `exists` answers `failure` (or works again on `None`).
+    pub(super) fn fail_exists(&self, failure: Option<StoreError>) {
+        *self.exists_fails.lock().unwrap() = failure;
+    }
+
+    /// Runs `hook` at every `exists` call.
+    pub(super) fn on_exists(&self, hook: ExistsHook) {
+        *self.on_exists.lock().unwrap() = Some(hook);
     }
 
     /// From now on every create writes its entry and then answers
@@ -95,7 +112,8 @@ impl TestVault {
             .insert(name.to_owned(), value.to_vec());
     }
 
-    /// The calls that changed the vault, in order: `create <name>`, `delete <name>`.
+    /// The calls that probed or changed the vault, in order: `exists <name>`,
+    /// `create <name>`, `delete <name>`.
     pub(super) fn log(&self) -> Vec<String> {
         self.log.lock().unwrap().clone()
     }
@@ -115,6 +133,13 @@ impl SecretStore for TestVault {
     }
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        if let Some(hook) = self.on_exists.lock().unwrap().as_ref() {
+            hook();
+        }
+        self.log.lock().unwrap().push(format!("exists {name}"));
+        if let Some(failure) = self.exists_fails.lock().unwrap().clone() {
+            return Err(failure);
+        }
         Ok(self.entries.lock().unwrap().contains_key(name))
     }
 
