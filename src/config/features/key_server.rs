@@ -306,6 +306,7 @@ impl KeyServerConfig {
 
 /// Configuration for a single OIDC identity provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KeyServerProviderConfig {
     /// The OIDC issuer URL (must match the `iss` claim in tokens).
     pub issuer: String,

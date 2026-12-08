@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking (library users only)
+
+These types are now `#[non_exhaustive]`, so code outside this crate can no
+longer build them with a struct literal or match them exhaustively. Gateway
+configuration files and the running server are unaffected.
+
+- `key_server::oidc::OidcError`: add a wildcard arm when matching it. It
+  gained `ReservedClient` and `Membership`; `DomainNotAllowed` stays, marked
+  deprecated.
+- `key_server::oidc::VerifiedIdentity`: start from `VerifiedIdentity::default()`
+  and set fields. It gained `entra`, `email_verified` and `hosted_domain`.
+- `config::KeyServerProviderConfig`: deserialize it, as a config file does.
+  It gained `login`.
+
 ### Added
 
 - **A `-full` image variant carrying the runtimes stdio backends spawn.**

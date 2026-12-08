@@ -56,6 +56,7 @@ const DISCOVERY_TTL: Duration = Duration::from_secs(3600);
 
 /// Error variants for OIDC verification failures.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum OidcError {
     /// JWT decode / signature verification failed.
     #[error("JWT verification failed: {0}")]
@@ -121,6 +122,7 @@ pub enum OidcError {
 
 /// Verified identity extracted from a valid OIDC ID token.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VerifiedIdentity {
     /// OIDC `sub` claim (opaque user ID).
     pub subject: String,

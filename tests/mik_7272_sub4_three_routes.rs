@@ -265,13 +265,12 @@ async fn post_direct(
 }
 
 fn identity(subject: &str, email: &str) -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: subject.to_string(),
-        email: email.to_string(),
-        groups: Vec::new(),
-        issuer: "https://issuer.example".to_string(),
-        ..Default::default()
-    }
+    // `VerifiedIdentity` is `#[non_exhaustive]`: built from its default.
+    let mut who = VerifiedIdentity::default();
+    who.subject = subject.to_string();
+    who.email = email.to_string();
+    who.issuer = "https://issuer.example".to_string();
+    who
 }
 
 fn key(value: &str) -> Value {

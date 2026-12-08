@@ -84,16 +84,15 @@ pub fn write_authenticated_config(
     // The vertical spans several restarts; the tokens stay the ones minted for
     // it rather than being reissued to dodge the replay window.
     config.key_server.max_oidc_token_age_secs = 3_600;
-    config.key_server.oidc = vec![KeyServerProviderConfig {
-        issuer: issuer.url.clone(),
-        jwks_uri: None,
-        // Discovery, then JWKS, both over the issuer's real TLS.
-        discovery_url: None,
-        auto_discover: true,
-        audiences: vec![AUDIENCE.to_string()],
-        allowed_domains: Vec::new(),
-        login: None,
-    }];
+    // `KeyServerProviderConfig` is `#[non_exhaustive]`, so it is built the way
+    // a config file builds it. Discovery, then JWKS, both over real TLS.
+    let provider: KeyServerProviderConfig = serde_json::from_value(serde_json::json!({
+        "issuer": issuer.url,
+        "auto_discover": true,
+        "audiences": [AUDIENCE],
+    }))
+    .expect("the provider config deserializes");
+    config.key_server.oidc = vec![provider];
     config.key_server.policies = grants
         .iter()
         .map(|grant| KeyServerPolicyConfig {

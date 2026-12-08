@@ -165,13 +165,12 @@ fn now_secs() -> u64 {
 /// from; auth is disabled in this `AppState`, so no middleware overwrites it
 /// (the same seam `src/gateway/router/tests.rs:1179` uses).
 fn caller(subject: &str) -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: subject.to_string(),
-        email: format!("{subject}@corp"),
-        groups: Vec::new(),
-        issuer: "https://idp".to_string(),
-        ..Default::default()
-    }
+    // `VerifiedIdentity` is `#[non_exhaustive]`: built from its default.
+    let mut who = VerifiedIdentity::default();
+    who.subject = subject.to_string();
+    who.email = format!("{subject}@corp");
+    who.issuer = "https://idp".to_string();
+    who
 }
 
 /// The fingerprint production derives for `subject`.
