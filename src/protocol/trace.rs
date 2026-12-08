@@ -137,13 +137,18 @@ impl TraceContext {
 
         let parent = field("traceparent").and_then(Parent::parse);
         // Dropped with the parent it annotates: vendor state relayed without
-        // one reaches a backend with nothing to correlate it to.
+        // one reaches a backend with nothing to correlate it to. A list the
+        // HTTP hop's W3C validator accepts (its OWS may be a tab) is kept, so
+        // the meta route never drops state that hop would relay.
         let tracestate = parent
             .as_ref()
             .and_then(|_| field("tracestate"))
-            .filter(|value| is_printable_ascii(value))
-            .filter(|value| value.len() <= MAX_TRACESTATE_LEN)
-            .filter(|value| value.split(',').count() <= MAX_TRACESTATE_MEMBERS)
+            .filter(|value| {
+                onward::valid_tracestate(value)
+                    || (is_printable_ascii(value)
+                        && value.len() <= MAX_TRACESTATE_LEN
+                        && value.split(',').count() <= MAX_TRACESTATE_MEMBERS)
+            })
             .map(str::to_string);
         // Independent of the parent, by its own specification.
         let baggage = field("baggage")
@@ -177,6 +182,10 @@ impl TraceContext {
     /// later version appended: the parse reads the first four, the emit is
     /// byte-for-byte, and truncating to four would silently delete valid
     /// future context.
+    ///
+    /// This contract holds for stdio backends and the audit record. An HTTP
+    /// send rewrites the pair per attempt; its rules are on
+    /// [`onward_for_attempt`].
     #[must_use]
     pub fn to_meta(&self) -> Value {
         let mut meta = serde_json::Map::new();
