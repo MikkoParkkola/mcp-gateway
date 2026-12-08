@@ -91,7 +91,6 @@ src/protocol	4
 src/protocol/continuation	1
 src/protocol_imports	1
 src/protocol_revision_telemetry	3
-src/provider	5
 src/provider/transforms	3
 src/ranking	2
 src/registry	2

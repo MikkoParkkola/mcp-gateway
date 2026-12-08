@@ -156,8 +156,7 @@ pub mod protocol;
 pub(crate) mod protocol_imports;
 #[doc(hidden)]
 pub mod protocol_revision_telemetry;
-#[doc(hidden)]
-pub mod provider;
+pub(crate) mod provider;
 #[doc(hidden)]
 pub mod ranking;
 #[doc(hidden)]

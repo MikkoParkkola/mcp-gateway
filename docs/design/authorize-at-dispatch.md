@@ -303,6 +303,9 @@ today, which is why this change does not gate it. It is recorded here because
 the moment a route adopts the provider layer it becomes a third unguarded path,
 and the person wiring that route is the one who needs to know.
 
+Since this was written, the provider adapters, `McpProvider` included, are
+deleted in 4.0.0, so this third path no longer exists.
+
 ## Deferred, with reasons
 
 - **Doubled agent-scope ALLOW audits.** `authorize_tool_target` now runs twice
