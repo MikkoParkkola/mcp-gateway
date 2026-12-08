@@ -4195,7 +4195,7 @@ Saturday, as cron defines it. `*/8` to `*/13` each lose one day. `*/1`, `*/7`
 and `*/14` or more match the same days as before.
 3.x had the same behaviour.
 
-Check every scheduled job and `schedule.tick` subscription whose weekday field
+Check every `schedule.tick` subscription whose weekday field
 uses `/`. If it was meant to run every day, use `*` instead.
 
 ## 153. Two credentials may not share one principal
