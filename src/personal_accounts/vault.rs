@@ -259,7 +259,7 @@ fn cache_binding(
         lease.generation.len(),
         lease.generation,
         lease.authorization_epoch,
-        lease.token_revision,
+        lease.authorization_generation,
         lease.descriptor_revision.len(),
         lease.descriptor_revision,
     ))

@@ -63,8 +63,9 @@ impl GrantRetirements {
     /// Run `act` under the fence if `key`'s generation is still live, so a
     /// checkout or a registration cannot interleave with a retirement.
     /// `None` means the generation was retired.
-    pub(crate) fn admit<R>(&self, _key: &PoolKey, act: impl FnOnce() -> R) -> Option<R> {
-        Some(act())
+    pub(crate) fn admit<R>(&self, key: &PoolKey, act: impl FnOnce() -> R) -> Option<R> {
+        let state = self.state.lock();
+        (!state.retired(key)).then(act)
     }
 
     /// Retire every slot of `digest` below `generation` in every attached pool.
@@ -74,9 +75,6 @@ impl GrantRetirements {
     /// opened under it may keep serving. Their transports are closed after the
     /// fence is released.
     pub(crate) fn retire(&self, digest: &str, generation: u64) {
-        if digest.is_empty() || generation < u64::MAX {
-            return;
-        }
         let retired = {
             let mut state = self.state.lock();
             let floor = state.floors.entry(digest.to_owned()).or_insert(0);
