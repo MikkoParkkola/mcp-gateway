@@ -103,7 +103,9 @@ async fn retired_generation_is_not_served_a_cached_capability_result() {
     backend.register_capability(capability).expect("registers");
     meta.set_capabilities(Arc::new(backend));
     for call in ["first", "cached repeat"] {
-        Box::pin(meta_execute(&meta, Some("alice"))).await.expect(call);
+        Box::pin(meta_execute(&meta, Some("alice")))
+            .await
+            .expect(call);
     }
     assert_eq!(captured.count(), 1, "the repeat must come from a cache");
     assert_eq!(answers.stats().hits, 1, "the gateway's cache answered it");

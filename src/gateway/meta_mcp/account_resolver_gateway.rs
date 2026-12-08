@@ -277,7 +277,13 @@ pub(in super::super) async fn execute(
     server: &str,
     caller_identity: Option<&VerifiedIdentity>,
 ) -> crate::Result<Value> {
-    execute_retrying(meta, server, caller_identity, &crate::protocol::mrtr::NO_RETRY).await
+    execute_retrying(
+        meta,
+        server,
+        caller_identity,
+        &crate::protocol::mrtr::NO_RETRY,
+    )
+    .await
 }
 
 /// As [`execute`], carrying the client's retry fields, so an idempotency key
