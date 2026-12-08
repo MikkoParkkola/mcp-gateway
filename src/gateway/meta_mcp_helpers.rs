@@ -158,7 +158,9 @@ pub(crate) fn extract_bool_or(args: &Value, key: &str, default: bool) -> bool {
 /// and takes the populated arm.
 ///
 /// Source is [`discovery_extensions`], so the handshake and `server/discover`
-/// advertise the same list by construction rather than by agreement.
+/// build their lists from one declaration. They differ only in the Events
+/// offer: `initialize` always passes `EventsOffer::NotOffered`, and discovery
+/// passes the live offer.
 ///
 /// Events is never offered here, whatever the request's era. Its offer follows
 /// the revision `initialize` SELECTS, not the one a request names, and
