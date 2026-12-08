@@ -127,8 +127,9 @@ impl CapabilityExecutor {
             AccountCredential::Prepared(prepared) => {
                 // The strategy's own opaque binding — the five-field account
                 // digest widened with the grant generation, authorization
-                // epoch, token revision and descriptor revision. Copied, never
-                // re-hashed: a re-authorized, rotated or revoked account
+                // epoch, authorization generation and descriptor revision.
+                // Copied, never re-hashed: a routine refresh keeps the binding,
+                // and only a generation move (re-authorized, fenced, revoked)
                 // publishes a different binding and therefore a different key.
                 context.cache_binding = Some(prepared.cache_binding().to_owned());
                 context.account_credential = Some(prepared);
