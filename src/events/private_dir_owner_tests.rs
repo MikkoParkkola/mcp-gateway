@@ -160,7 +160,9 @@ fn a_passing_io_error_is_retried_not_remembered() {
     assert!(!dir.exists(), "the failing call made nothing");
     assert!(seen.first_sighting("r", "b", now));
     assert_eq!(
-        std::fs::read_dir(&dir).unwrap().count(),
+        std::fs::read_dir(&dir)
+            .expect("the directory is made once the error clears")
+            .count(),
         1,
         "the id after the error cleared persists"
     );
