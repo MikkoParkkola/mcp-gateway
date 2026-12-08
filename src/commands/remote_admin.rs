@@ -100,6 +100,7 @@ fn add_route(cmd: &Command) -> Route<'_> {
         env_file,
         keep_as_text,
         force,
+        dry_run,
         trailing_command,
         remote,
         local,
@@ -109,6 +110,14 @@ fn add_route(cmd: &Command) -> Route<'_> {
     };
     if !remote_of(remote, *local) {
         return Route::Local;
+    }
+    // A preview the gateway cannot make: sending would make the change. Refused before anything is sent.
+    if *dry_run {
+        return Route::Refused(
+            "add",
+            "with a gateway destination, add takes no --dry-run; pass --local to preview the local config"
+                .to_owned(),
+        );
     }
     if !env_vars.is_empty() || env_file.is_some() || !keep_as_text.is_empty() || *force {
         return Route::Refused(
@@ -158,11 +167,20 @@ fn local_route(cmd: &Command) -> Route<'_> {
             name,
             force,
             yes,
+            dry_run,
             remote,
             local,
         } => {
             if !remote_of(remote, *local) {
                 return Route::Local;
+            }
+            // As for add: a preview the gateway cannot make, refused before anything is sent.
+            if *dry_run {
+                return Route::Refused(
+                    "remove",
+                    "with a gateway destination, remove takes no --dry-run; pass --local to preview the local config"
+                        .to_owned(),
+                );
             }
             if *force {
                 return Route::Refused(

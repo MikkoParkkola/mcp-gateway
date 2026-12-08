@@ -50,13 +50,65 @@ where
     Ok(applied)
 }
 
-/// Whether a rewrite saves the file or only reports what it would change.
+/// Plan `edit` on `path` as `write` does and print, on `out`, what it would change; nothing is written. The plan is
+/// returned still holding the config lock, for a caller that reads the planned config before dropping it. A refusal
+/// is `write`'s own, message for message, and prints no preview.
+pub(crate) fn preview<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+    out: &mut dyn std::io::Write,
+) -> Result<mcp_gateway::config_persistence::ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    let plan = plan_for_preview(path, mode, edit)?;
+    super::dry_run::print_plan(out, path, plan.view());
+    Ok(plan)
+}
+
+/// `preview` without the print, for a caller that adds to the view first (the setup wizard's merge skips): the plan
+/// and the target check `apply` would make, writing nothing.
+pub(crate) fn plan_for_preview<F>(
+    path: &Path,
+    mode: CommentLoss,
+    edit: F,
+) -> Result<mcp_gateway::config_persistence::ConfigPlan, String>
+where
+    F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
+{
+    let plan = plan_config(path, mode, edit)?;
+    plan.check_target()?;
+    Ok(plan)
+}
+
+/// Whether a config write saves the file or only reports what it would change (`--dry-run`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RewriteMode {
-    /// Save the rewritten file when a line changed.
+    /// Save the change.
     Apply,
-    /// Report only (`upgrade --dry-run`).
+    /// Report only, writing nothing (`--dry-run`).
     DryRun,
+}
+
+impl RewriteMode {
+    /// The mode a `--dry-run` flag selects.
+    pub(crate) fn from_dry_run(dry_run: bool) -> Self {
+        if dry_run { Self::DryRun } else { Self::Apply }
+    }
+}
+
+/// Where and how a CLI command writes the config: the file, what a write that cannot be made in place does
+/// (`--force`), and whether it writes at all (`--dry-run`). Built only by `add`, which needs the `webui` feature.
+#[cfg(feature = "webui")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConfigWrite<'a> {
+    /// The config file.
+    pub(crate) path: &'a Path,
+    /// Refuse a write that cannot be made in place, or rewrite the file.
+    pub(crate) loss: CommentLoss,
+    /// Save the change, or only print it.
+    pub(crate) mode: RewriteMode,
 }
 
 /// Rewrite every backend's `http_url` or `ws_url` in the config at `path` as

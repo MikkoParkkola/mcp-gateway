@@ -368,7 +368,7 @@ fn table() -> Vec<(&'static str, Expect)> {
                 text(&p.join("caps")),
             ],
             exit: 1,
-            stdout: "Discovering API spec from not-a-url ...\n".to_owned(),
+            stdout: "Discovering API spec from <invalid-url> ...\n".to_owned(),
             first: Pin::Starts("error: "),
             second: Pin::NonEmpty,
         }),

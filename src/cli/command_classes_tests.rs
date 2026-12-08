@@ -612,16 +612,55 @@ fn cli_reference_lists_every_json_form() {
 
 // ── the safety family: which leaves confirm, preview, both or neither ───────
 
-/// The reviewed copies for the first PR: remove, setup wizard and skills remove confirm; the four leaves with a
-/// dry-run flag today preview; nothing does both until the dry-run PR; every other leaf is in NEITHER.
-const WANT_CONFIRMS: &[&str] = &["remove", "setup wizard", "skills remove"];
+/// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
+/// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
+/// NEITHER.
+const WANT_CONFIRMS: &[&str] = &["skills remove"];
 const WANT_PREVIEWS: &[&str] = &[
+    "add",
+    "cap discover",
     "cap import-url",
     "setup export",
     "skills generate",
     "upgrade",
 ];
-const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &[];
+const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &["remove", "setup wizard"];
+
+/// The dry-run leaves number eight: the six previews and the two that also confirm.
+#[test]
+fn eight_leaves_take_dry_run() {
+    assert_eq!(WANT_PREVIEWS.len() + WANT_CONFIRMS_AND_PREVIEWS.len(), 8);
+    let leaves = leaf_paths(&crate::cli::Cli::command());
+    let with_dry_run: Vec<&str> = leaves
+        .iter()
+        .filter(|(_, leaf)| leaf.get_arguments().any(|a| a.get_id() == "dry_run"))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut want: Vec<&str> = WANT_PREVIEWS
+        .iter()
+        .chain(WANT_CONFIRMS_AND_PREVIEWS)
+        .copied()
+        .collect();
+    want.sort_unstable();
+    assert_eq!(with_dry_run, want);
+}
+
+/// The mutant: the real tree with `dry_run` dropped from `add` fails the safety check, naming `add`.
+#[test]
+fn dropping_dry_run_from_add_fails_the_safety_check() {
+    let root = crate::cli::Cli::command().mut_subcommand("add", |add| {
+        let mut bare = clap::Command::new("add");
+        for arg in add.get_arguments().filter(|a| a.get_id() != "dry_run") {
+            bare = bare.arg(arg.clone());
+        }
+        bare
+    });
+    let defects = check(&root, &families(), FORMAT_RUN_PROVEN).expect_err("the mutant is caught");
+    assert!(
+        defects.contains(&"PREVIEWS: add has no dry_run argument".to_owned()),
+        "{defects:?}"
+    );
+}
 
 /// T4a: two families now; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, and the
 /// checker accepts the real tree.
