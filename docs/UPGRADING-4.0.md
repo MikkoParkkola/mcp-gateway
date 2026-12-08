@@ -4712,8 +4712,9 @@ precautions it does not exercise.
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
 2. If cost governance is on, move `costs.json` out of the data directory and keep it; never
-   delete it. 3.x saved all-time totals there, and 4.0 would read them as today's spend, which
-   can block budgets at once. Without the file, 4.0 starts its budgets at zero.
+   delete it. 3.x saved all-time totals there. 4.0 reads a `costs.json` saved earlier the
+   same UTC day as today's spend, which can block budgets at once. Without the file, 4.0
+   starts its budgets at zero.
 3. Install 4.0 and run the upgrade step against the same data directory. It prints the
    breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
    OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
