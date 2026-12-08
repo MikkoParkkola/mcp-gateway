@@ -744,3 +744,35 @@ fn a_bounded_timezone_answers_like_a_name_that_is_no_zone() {
     });
     assert_eq!(parses, 1, "a valid zone bypassed the check");
 }
+
+/// A refused state directory is neither read nor written, and an unrecorded
+/// tick is not sent: another account's directory never holds tick state.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_state_directory_is_neither_loaded_nor_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub(dir.path(), &crate::config::EventsConfig::default());
+    let mut events = drain(&hub);
+    let state = dir.path().join("schedule");
+    let args = json!({"cron": "*/5 * * * *", "label": "standup"});
+    let first = ScheduleSource::new(&hub, state.clone());
+    start(&first, &args).await;
+    first.tick_at(at(10, 0, 0));
+    let record = std::fs::read_dir(&state)
+        .expect("state")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    let before = std::fs::read(&record).expect("record");
+    received(&mut events);
+    let source = ScheduleSource::new(&hub, state.clone());
+    start(&source, &args).await;
+    let other = rustix::process::geteuid().as_raw().wrapping_add(1);
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(Some(other)));
+    source.tick_at(at(10, 5, 0));
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
+    assert!(received(&mut events).is_empty(), "an unrecorded tick is not sent");
+    assert_eq!(std::fs::read(&record).expect("record"), before, "nothing written");
+    assert_eq!(std::fs::read_dir(&state).expect("state").count(), 1);
+}

@@ -57,3 +57,48 @@ fn this_accounts_directory_is_made_owner_only() {
     create_private_dir(&fresh).unwrap();
     assert_eq!(mode(&fresh), 0o700);
 }
+
+#[test]
+fn a_trailing_slash_or_dot_does_not_follow_a_link() {
+    let root = tempfile::tempdir().unwrap();
+    let real = dir_with_mode(root.path(), 0o755);
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    for suffix in ["/", "/.", "/./"] {
+        let shown = std::format!("{}{suffix}", link.display());
+        assert!(create_private_dir(Path::new(&shown)).is_err(), "{shown}");
+        assert_eq!(mode(&real), 0o755, "{shown}: the link's target is untouched");
+    }
+}
+
+/// Linux: an owned directory its owner cannot read (0300) is repaired
+/// through an `O_PATH` handle, not refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_owned_unreadable_directory_is_repaired() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = dir_with_mode(root.path(), 0o300);
+    create_private_dir(&dir).unwrap();
+    assert_eq!(mode(&dir), 0o700);
+}
+
+/// A refused seen directory is neither read nor written: the id is held in
+/// memory only.
+#[test]
+fn a_refused_seen_directory_is_neither_loaded_nor_written() {
+    use crate::events::dedupe::Seen;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("seen");
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    assert!(Seen::new(dir.clone(), 8).first_sighting("r", "k", now));
+    let record = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let before = std::fs::read(&record).unwrap();
+    let later = now + crate::duration_bound::delta!(minutes, 1);
+    let seen = Seen::new(dir.clone(), 8);
+    assert!(
+        as_other(|| seen.first_sighting("r", "k", later)),
+        "the refused directory's record was not loaded"
+    );
+    assert_eq!(std::fs::read(&record).unwrap(), before, "nothing written");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
