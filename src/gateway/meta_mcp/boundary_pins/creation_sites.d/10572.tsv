@@ -1,4 +1,4 @@
 # file	function	kind	count	class	reason
 src/secret_store/files_other.rs	create_private	helper:create_in	1	helper	calls the crate's create_in
 src/held_dir.rs	create_private	oflags-create	1	helper	creates an owner-only (0600) entry, O_EXCL and O_NOFOLLOW, through a held directory handle
-src/win_acl.rs	open_in	nt-create	1	helper	creates an owner-only entry (private descriptor, FILE_CREATE, reparse point not followed) relative to a held directory handle
+src/win_acl/relative.rs	open_in	nt-create	1	helper	creates an owner-only entry (private descriptor, FILE_CREATE, reparse point not followed) relative to a held directory handle
