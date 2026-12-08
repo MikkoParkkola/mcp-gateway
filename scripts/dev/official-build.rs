@@ -21,7 +21,7 @@ pub fn is_official(marker: Option<&str>, manifest_dir: &Path) -> bool {
 }
 
 /// `.git` is absent only when the probe says not found; any other error counts as present, so a probe
-/// that cannot answer leaves the build unofficial (it sends nothing).
+/// that cannot answer leaves the build unofficial (its heartbeat reports the version with `+source`).
 pub fn git_absent(probe: &std::io::Result<std::fs::Metadata>) -> bool {
     matches!(probe, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
