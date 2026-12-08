@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OAuth backends no longer lose their session after the second token
+  expiry.** A refresh response without a new refresh token overwrote the
+  stored one with nothing, so the following expiry forced interactive
+  authorization. The gateway now keeps the refresh token it just used unless
+  the provider issues a replacement.
+
 - **`x-mcp-header` mirroring covers nested properties and encoded values.**
   `mirror_headers` walked only `inputSchema.properties`, so an annotation on a
   property inside a nested object (`filter.repo`) was silently left out of the
