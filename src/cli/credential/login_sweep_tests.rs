@@ -346,7 +346,9 @@ fn an_unremovable_live_record_is_skipped_and_the_rest_are_swept() {
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
     let entry = timed_out(root.path(), &vault);
-    let live = login_as(root.path(), chain(&vault), NAME, b"live").unwrap().entry;
+    let live = login_as(root.path(), chain(&vault), NAME, b"live")
+        .unwrap()
+        .entry;
     let blocked = root.path().join("sweeps").join(format!("{live}.json"));
     std::fs::create_dir(&blocked).unwrap();
     let (got, warned) = crate::test_log_capture::capture_warnings(|| {
@@ -355,7 +357,10 @@ fn an_unremovable_live_record_is_skipped_and_the_rest_are_swept() {
     let got = got.expect("the sweep finishes");
     assert_eq!(got, vec![(entry, Swept::Deleted)], "the other record swept");
     assert!(warned.contains(&live), "the live one named: {warned:?}");
-    assert!(vault.names().contains(&live), "the live entry is never deleted");
+    assert!(
+        vault.names().contains(&live),
+        "the live entry is never deleted"
+    );
 }
 
 /// A record that cannot be read as one is skipped with a warning, and the
