@@ -96,6 +96,10 @@ impl Dir {
 
     /// Takes back the entry this create made through its own (unshared)
     /// handle: nothing is looked up by name, so no other entry can go.
+    #[expect(
+        clippy::unused_self,
+        reason = "one API with the unix side, which unlinks through the held directory"
+    )]
     pub(super) fn take_back(&self, _name: &str, file: &File) -> io::Result<bool> {
         delete_now(file).map(|()| true)
     }
