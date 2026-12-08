@@ -598,9 +598,9 @@ pub(crate) use service::{
 pub(crate) use worker::CustodyHandle;
 pub(crate) use worker::{CustodyError, CustodyStartError};
 
-/// The managed-account dispatch strategy and the object-safe custody it runs
-/// against. The gateway installs one `VaultStrategy` per bound backend; both
-/// consumers reach it through the existing identity-propagation resolver.
+pub use vault::ConnectKind;
+/// The managed-account dispatch strategy and its object-safe custody: one
+/// `VaultStrategy` per bound backend, reached through the one resolver.
 pub(crate) use vault::{AccountCustody, VaultStrategy};
 
 /// The one refresh provider a gateway runs: the real policy over the real

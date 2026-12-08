@@ -48,6 +48,7 @@ use crate::key_server::oidc::VerifiedIdentity;
 mod account_strategies;
 mod token_exchange;
 
+pub use crate::personal_accounts::ConnectKind;
 pub(crate) use account_strategies::{
     AccountCredential, AccountStrategyRegistry, InstalledAccount, PreparedAccountCredential,
 };
@@ -118,33 +119,32 @@ impl std::fmt::Debug for PropagatedCredential {
     }
 }
 
-/// Why a propagation attempt did not yield a credential.
-///
-/// The taxonomy separates a **refuse** (the caller MUST fail the request
-/// closed, IDP.2) from a **misconfiguration** (an operator setup error). Both
-/// are fail-closed for a propagation-required backend; the distinction is for
-/// diagnostics, not for any silent-downgrade path.
+/// Why a propagation attempt did not yield a credential. A **refuse** (the
+/// caller MUST fail the request closed, IDP.2) and a **misconfiguration** (an
+/// operator setup error) are both fail-closed for a propagation-required
+/// backend; the distinction is for diagnostics, never a silent-downgrade path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PropagationError {
     /// A per-user credential could not be obtained for this identity/backend.
     /// The call MUST be refused — never downgraded to a shared credential.
     Refuse(String),
+    /// A [`Self::Refuse`] that a connect (or reconnect) of the account answers.
+    ConnectRequired { kind: ConnectKind, reason: String },
     /// The propagation configuration is invalid (operator error).
     Misconfigured(String),
-    /// The tamper-evident transparency-log audit write failed.
-    ///
-    /// Fail-closed hardening (operator decision, regulated-buyer posture): a
-    /// minted credential MUST NOT be used when its `idp_mint` audit record
-    /// could not be durably written, so callers on the mint path treat this
-    /// as fatal and abort the request. See
-    /// [`audit_identity_propagation`] for the full contract.
+    /// The tamper-evident transparency-log audit write failed. Fail-closed
+    /// (operator decision, regulated-buyer posture): a minted credential whose
+    /// `idp_mint` record was not durably written MUST NOT be used; the mint
+    /// path aborts the request. See [`audit_identity_propagation`].
     AuditFailed(String),
 }
 
 impl std::fmt::Display for PropagationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Refuse(m) => write!(f, "identity propagation refused (fail-closed): {m}"),
+            Self::Refuse(m) | Self::ConnectRequired { reason: m, .. } => {
+                write!(f, "identity propagation refused (fail-closed): {m}")
+            }
             Self::Misconfigured(m) => write!(f, "identity propagation misconfigured: {m}"),
             Self::AuditFailed(m) => write!(
                 f,

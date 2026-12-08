@@ -35,6 +35,16 @@ use super::service::{
 };
 use super::worker::{CustodyError, CustodyHandle};
 
+/// Which connect flow a custody refusal calls for. Only these two outcomes may
+/// ever be answered with a connect offer; every other refusal stays plain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectKind {
+    /// No grant exists for this account key yet.
+    FirstConnect,
+    /// A grant exists but custody requires the account to reconnect.
+    Reconnect,
+}
+
 /// The two custody operations a dispatch needs, object-safe.
 ///
 /// Type erasure only. The blanket implementation below delegates to the real
@@ -255,3 +265,7 @@ fn authorization_value(credentials: &ReleasedCredentials) -> String {
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
+
+#[cfg(test)]
+#[path = "vault_tests.rs"]
+mod vault_tests;
