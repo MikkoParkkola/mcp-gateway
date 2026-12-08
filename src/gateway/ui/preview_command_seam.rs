@@ -196,9 +196,11 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
     }))
 }
 
-/// The real wait, then the row's hold, then the count. Whether the wait
-/// confirmed the reap: a failing hold says no and counts nothing. A hold
-/// serves one reap only, so none is left for a later row on this thread.
+/// The row's hold and the real wait, then the count. A gated hold comes
+/// first and the wait follows it; the other holds run around the wait.
+/// Whether the wait confirmed the reap: a failing hold says no and counts
+/// nothing. A hold serves one reap only, so none is left for a later row on
+/// this thread.
 pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
     let hold = STATE.with_borrow_mut(|state| state.hold.take());
     let waited = match hold {

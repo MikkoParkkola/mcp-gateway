@@ -73,14 +73,24 @@ async fn r9_busy_until_the_reap_then_the_answer() {
     let key = fresh_key();
     let first = tokio::spawn(confirmed(key, None));
     // Synchronised on the seam, not on a clock: the first run is now inside
-    // its reap, held at the gate.
-    while !seam::reap_waiting() {
+    // its reap, held at the gate. The wait is bounded, so a run that never
+    // reaches the gate fails here instead of hanging.
+    let began = std::time::Instant::now();
+    while !seam::reap_waiting() && began.elapsed() < crate::test_wait::HANG_BOUND {
         tokio::task::yield_now().await;
     }
+    assert!(seam::reap_waiting(), "the first run entered its reap");
     assert!(
         Busy::for_key(key).is_none(),
         "a second run finds Busy taken"
     );
+    // The handler owns the reaper: with the gate closed it cannot answer, so
+    // a handler that detached the reaper would have finished by now.
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!first.is_finished(), "no answer before the reap");
+    assert!(Busy::for_key(key).is_none(), "Busy held at the gate");
     seam::open_gate();
     let (status, _) = opened(first.await.expect("run task")).await;
     assert_eq!(status, 200);

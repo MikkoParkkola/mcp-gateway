@@ -15,7 +15,9 @@
     expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(all(test, unix))]
+use std::sync::atomic::AtomicU64;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -80,6 +82,7 @@ pub(crate) struct PreviewPipe {
     #[cfg(feature = "webui")]
     error_answer: parking_lot::Mutex<Option<(String, i32)>>,
     closed: AtomicBool,
+    #[cfg(all(test, unix))]
     refused: AtomicU64,
 }
 
@@ -98,6 +101,7 @@ impl PreviewPipe {
             #[cfg(feature = "webui")]
             error_answer: parking_lot::Mutex::new(None),
             closed: AtomicBool::new(false),
+            #[cfg(all(test, unix))]
             refused: AtomicU64::new(0),
         }
     }
@@ -217,6 +221,7 @@ impl PreviewPipe {
                 if let Some(their_id) = value.get("id") {
                     let line = refusal_line(their_id);
                     self.write_line(&mut wire, line).await?;
+                    #[cfg(all(test, unix))]
                     self.refused.fetch_add(1, Ordering::Relaxed);
                 }
                 continue;
