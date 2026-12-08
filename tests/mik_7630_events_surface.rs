@@ -75,11 +75,20 @@ async fn discover_advertises_events_only_when_enabled() {
         let answer = if modern {
             gw.rpc(Some(ALICE), "server/discover", json!({})).await
         } else {
-            // The 2026 envelope is refused with the revision off; ask over a
-            // 2025 session, which discovery also answers.
-            let (_, session) = gw.legacy_initialize(ALICE).await;
-            gw.legacy_rpc(ALICE, &session, "server/discover", json!({}))
+            // The 2026 envelope is refused with the revision off. Ask without
+            // a session or revision header: a 2025 session would be refused
+            // Events for its revision alone, hiding the revision switch.
+            let probe = json!({"jsonrpc": "2.0", "id": 9, "method": "server/discover"});
+            gw.client
+                .post(format!("{}/mcp", gw.url))
+                .bearer_auth(ALICE)
+                .json(&probe)
+                .send()
                 .await
+                .expect("POST /mcp")
+                .json::<Value>()
+                .await
+                .expect("JSON answer")
         };
         answer["result"]["capabilities"].clone()
     };
