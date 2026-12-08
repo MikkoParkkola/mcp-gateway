@@ -205,7 +205,7 @@ async fn ask(state: &Arc<AppState>, id: i64, server: &str, bearer: &str) -> Stri
 }
 
 fn killed(state: &Arc<AppState>) -> Vec<String> {
-    state.meta_mcp.kill_switch().killed_servers()
+    state.meta_mcp.killed_servers()
 }
 
 fn assert_refused(body: &Value) {

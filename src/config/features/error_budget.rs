@@ -108,7 +108,7 @@ impl ErrorBudgetSection {
     /// The backend budget this section asks for, field-by-field over today's
     /// defaults.
     #[must_use]
-    pub fn backend_config(&self) -> ErrorBudgetConfig {
+    pub(crate) fn backend_config(&self) -> ErrorBudgetConfig {
         let base = ErrorBudgetConfig::default();
         ErrorBudgetConfig {
             threshold: self.threshold.unwrap_or(base.threshold),
@@ -120,7 +120,7 @@ impl ErrorBudgetSection {
 
     /// The per-capability budget this section asks for.
     #[must_use]
-    pub fn capability_config(&self) -> CapabilityErrorBudgetConfig {
+    pub(crate) fn capability_config(&self) -> CapabilityErrorBudgetConfig {
         let base = CapabilityErrorBudgetConfig::default();
         let c = &self.capability;
         CapabilityErrorBudgetConfig {

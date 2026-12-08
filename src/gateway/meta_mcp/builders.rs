@@ -85,7 +85,7 @@ impl MetaMcp {
     /// project whenever a capability declares a spec, or `experimental` to run
     /// the A/B split, sticky per caller key.
     #[must_use]
-    pub fn with_projection_mode(mut self, mode: crate::projection::ProjectionMode) -> Self {
+    pub(crate) fn with_projection_mode(mut self, mode: crate::projection::ProjectionMode) -> Self {
         self.projection_mode = mode;
         self
     }
@@ -147,8 +147,9 @@ impl MetaMcp {
     }
 
     /// Attach a context integrity kernel for live tool-result wrapping.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_context_integrity_kernel(mut self, kernel: ContextIntegrityKernel) -> Self {
+    pub(crate) fn with_context_integrity_kernel(mut self, kernel: ContextIntegrityKernel) -> Self {
         self.context_integrity_kernel = RwLock::new(kernel);
         self
     }
@@ -577,7 +578,7 @@ impl MetaMcp {
     }
 
     /// Replace the context integrity kernel.
-    pub fn set_context_integrity_kernel(&self, kernel: ContextIntegrityKernel) {
+    pub(crate) fn set_context_integrity_kernel(&self, kernel: ContextIntegrityKernel) {
         *self.context_integrity_kernel.write() = kernel;
     }
 
@@ -626,10 +627,17 @@ impl MetaMcp {
         self.with_cost_governance(gate, ledger)
     }
 
-    /// Expose the kill switch for external introspection or testing.
+    /// Expose the kill switch inside the crate.
     #[allow(dead_code)]
-    pub fn kill_switch(&self) -> Arc<KillSwitch> {
+    pub(crate) fn kill_switch(&self) -> Arc<KillSwitch> {
         Arc::clone(&self.kill_switch)
+    }
+
+    /// The backends the kill switch currently has killed.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn killed_servers(&self) -> Vec<String> {
+        self.kill_switch.killed_servers()
     }
 
     /// Expose the session profile store for testing and server teardown.
@@ -659,12 +667,12 @@ impl MetaMcp {
     }
 
     /// Override the error-budget configuration.
-    pub fn set_error_budget_config(&self, config: ErrorBudgetConfig) {
+    pub(crate) fn set_error_budget_config(&self, config: ErrorBudgetConfig) {
         *self.error_budget_config.write() = config;
     }
 
     /// Override the per-capability error-budget configuration.
-    pub fn set_capability_budget_config(&self, config: CapabilityErrorBudgetConfig) {
+    pub(crate) fn set_capability_budget_config(&self, config: CapabilityErrorBudgetConfig) {
         *self.capability_budget_config.write() = config;
     }
 }

@@ -3,13 +3,11 @@
 use std::sync::LazyLock;
 
 use regex::RegexSet;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     hashing::canonical_json_sha256,
-    protocol::Tool,
     security::{ResponseScanner, Severity, response_inspect::inspect_response},
-    validator::{Rule, Severity as ValidationSeverity, ToolPoisoningRule},
 };
 
 use super::{
@@ -17,7 +15,7 @@ use super::{
     ContextIntegrityAuditEvent, ContextIntegrityClassification, ContextIntegrityClassifier,
     ContextIntegrityDecisionKind, ContextIntegrityEvaluation, ContextIntegrityFinding,
     ContextIntegrityInput, ContextIntegrityPolicy, ContextIntegrityPolicyMode,
-    ContextIntegrityPolicyVerdict, ContextIntegrityTransformedContent, ContextProvenance,
+    ContextIntegrityPolicyVerdict, ContextIntegrityTransformedContent,
 };
 
 const GUARDED_INSPECT_CATEGORY: &str = concat!("sec", "ret");
@@ -136,85 +134,6 @@ impl ContextIntegrityKernel {
             transformed,
             audit,
         }
-    }
-
-    /// Evaluate a tool descriptor with AX-010 descriptor poisoning checks.
-    #[must_use]
-    pub fn evaluate_tool_descriptor(
-        &self,
-        tool: &Tool,
-        mut provenance: ContextProvenance,
-    ) -> ContextIntegrityEvaluation {
-        provenance.tool.clone_from(&tool.name);
-        let descriptor_content = json!({
-            "name": tool.name,
-            "description": tool.description,
-            "input_schema": tool.input_schema,
-            "annotations": tool.annotations,
-        });
-        let original_content = descriptor_content.clone();
-        let mut input =
-            ContextIntegrityInput::read_only_tool_result(provenance, descriptor_content);
-        input.action_risk = if tool
-            .annotations
-            .as_ref()
-            .and_then(|a| a.destructive_hint)
-            .unwrap_or(false)
-        {
-            ContextActionRisk::High
-        } else {
-            ContextActionRisk::Low
-        };
-        input.destructive = input.action_risk.requires_confirmation();
-
-        let mut evaluation = self.evaluate(input.clone());
-        if let Ok(validation) = ToolPoisoningRule.check(tool)
-            && validation.severity != ValidationSeverity::Pass
-        {
-            let severity = if validation.severity == ValidationSeverity::Fail {
-                Severity::Critical
-            } else {
-                Severity::High
-            };
-            evaluation
-                .classification
-                .findings
-                .push(ContextIntegrityFinding {
-                    classifier: ContextIntegrityClassifier::ToolPoisoning,
-                    severity,
-                    data_class: ContextDataClass::InstructionLike,
-                    description: validation.rule_name,
-                    evidence: validation.issues.join("; "),
-                });
-            finalize_classification(&mut evaluation.classification);
-            let would_decision =
-                self.resolve_decision_from_findings(&evaluation.classification, input.action_risk);
-            let decision =
-                if self.policy.effective_mode() == ContextIntegrityPolicyMode::MonitorOnly {
-                    ContextIntegrityDecisionKind::Allow
-                } else {
-                    would_decision
-                };
-            evaluation.policy = policy_verdict(
-                &self.policy,
-                decision,
-                would_decision,
-                &evaluation.classification,
-                &input,
-            );
-            evaluation.audit.decision = decision;
-            evaluation.audit.would_decision = would_decision;
-            evaluation.audit.findings_count = evaluation.classification.findings.len();
-            let (text, whole) = classification_sample(&original_content);
-            evaluation.transformed = self.transform(
-                decision,
-                &original_content,
-                (&text, whole),
-                &evaluation.classification.findings,
-            );
-        }
-
-        evaluation
     }
 
     /// Every finding that depends on the text alone: the injection scanner,

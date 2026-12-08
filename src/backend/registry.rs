@@ -278,7 +278,7 @@ impl BackendRegistry {
     /// A registry whose backends resolve their `secrets:` values with
     /// `resolver`: the gateway's own, built over its live env files.
     #[must_use]
-    pub fn with_secret_resolver(resolver: Arc<crate::secrets::SecretResolver>) -> Self {
+    pub(crate) fn with_secret_resolver(resolver: Arc<crate::secrets::SecretResolver>) -> Self {
         Self {
             secret_resolver: Some(resolver),
             ..Self::new()
