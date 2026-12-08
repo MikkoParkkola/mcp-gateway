@@ -28,7 +28,11 @@ impl Seen {
         let prefix = format!("{name}:");
         self.headers
             .lines()
-            .find_map(|line| line.to_ascii_lowercase().strip_prefix(&prefix).map(|_| line))
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix(&prefix)
+                    .map(|_| line)
+            })
             .map(|line| line[prefix.len()..].trim().to_owned())
     }
 
@@ -124,7 +128,9 @@ async fn send_call(
 }
 
 fn calls(seen: &std::sync::mpsc::Receiver<Seen>) -> Vec<Seen> {
-    seen.try_iter().filter(|s| s.method() == "tools/call").collect()
+    seen.try_iter()
+        .filter(|s| s.method() == "tools/call")
+        .collect()
 }
 
 /// The onward parent: same trace id, a fresh nonzero span id, sampled kept.
@@ -132,7 +138,11 @@ fn assert_onward(seen: &Seen) -> String {
     let header = seen.header("traceparent").expect("a traceparent header");
     let parts: Vec<&str> = header.split('-').collect();
     assert_eq!(parts.len(), 4, "{header}");
-    assert_eq!((parts[0], parts[1], parts[3]), ("00", TRACE, "01"), "{header}");
+    assert_eq!(
+        (parts[0], parts[1], parts[3]),
+        ("00", TRACE, "01"),
+        "{header}"
+    );
     assert_ne!(parts[2], PARENT, "the parent span id was relayed: {header}");
     assert_ne!(parts[2], "0000000000000000", "{header}");
     assert_eq!(
@@ -156,7 +166,10 @@ async fn a_valid_parent_reaches_the_backend_with_a_new_span_in_both_carriers() {
         let calls = calls(&seen);
         let call = calls.first().expect("the call reached the backend");
         assert_onward(call);
-        assert_eq!(call.header("tracestate").as_deref(), Some("congo=t61rcWkgMzE"));
+        assert_eq!(
+            call.header("tracestate").as_deref(),
+            Some("congo=t61rcWkgMzE")
+        );
         assert_eq!(call.meta("tracestate"), Some(json!("congo=t61rcWkgMzE")));
         assert_eq!(call.header("baggage"), None, "{era:?}");
         assert_eq!(call.meta("baggage"), None, "{era:?}");
@@ -175,7 +188,9 @@ async fn no_inbound_context_sends_no_trace() {
         let (url, seen) = capturing_server(false);
         let transport = transport_at(&url, &[]);
         let params = json!({ "name": "t", "arguments": {} });
-        send_call(&transport, params, &[], era).await.expect("answered");
+        send_call(&transport, params, &[], era)
+            .await
+            .expect("answered");
         let call = calls(&seen).pop().expect("sent");
         for key in ["traceparent", "tracestate", "baggage"] {
             assert_eq!(call.header(key), None, "{key} {era:?}");
@@ -253,7 +268,9 @@ async fn a_configured_trace_header_is_never_sent() {
     let (url, seen) = capturing_server(false);
     let transport = transport_at(&url, &configured);
     let untraced = json!({ "name": "t", "arguments": {} });
-    send_call(&transport, untraced, &[], None).await.expect("answered");
+    send_call(&transport, untraced, &[], None)
+        .await
+        .expect("answered");
     send_call(&transport, call_params(traced_meta()), &[], None)
         .await
         .expect("answered");
@@ -262,7 +279,10 @@ async fn a_configured_trace_header_is_never_sent() {
         assert_eq!(calls[0].header(key), None, "untraced call sent {key}");
     }
     assert_onward(&calls[1]);
-    assert_eq!(calls[1].header("tracestate").as_deref(), Some("congo=t61rcWkgMzE"));
+    assert_eq!(
+        calls[1].header("tracestate").as_deref(),
+        Some("congo=t61rcWkgMzE")
+    );
     assert_eq!(calls[1].header("baggage"), None);
 }
 
@@ -272,11 +292,16 @@ async fn a_per_call_trace_header_never_overrides_the_derived_one() {
     let (url, seen) = capturing_server(false);
     let transport = transport_at(&url, &[]);
     let extra = vec![
-        ("traceparent".to_owned(), format!("00-{}-{PARENT}-01", "b".repeat(32))),
+        (
+            "traceparent".to_owned(),
+            format!("00-{}-{PARENT}-01", "b".repeat(32)),
+        ),
         ("baggage".to_owned(), "forged=1".to_owned()),
     ];
     let untraced = json!({ "name": "t", "arguments": {} });
-    send_call(&transport, untraced, &extra, None).await.expect("answered");
+    send_call(&transport, untraced, &extra, None)
+        .await
+        .expect("answered");
     send_call(&transport, call_params(traced_meta()), &extra, None)
         .await
         .expect("answered");
@@ -293,7 +318,10 @@ async fn a_per_call_trace_header_never_overrides_the_derived_one() {
 async fn a_listener_post_with_a_configured_traceparent_sends_none() {
     let transport = transport_at(
         "http://localhost/mcp",
-        &[("traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-00f067aa0ba902b7-01")],
+        &[(
+            "traceparent",
+            "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-00f067aa0ba902b7-01",
+        )],
     );
     for mode in [
         HeaderMode::Request { method: "listen" },
@@ -367,5 +395,8 @@ fn every_http_post_is_classified() {
         .map(|(n, c)| ((*n).to_owned(), *c))
         .collect();
     expected.sort();
-    assert_eq!(found, expected, "classify the new POST, then update this list");
+    assert_eq!(
+        found, expected,
+        "classify the new POST, then update this list"
+    );
 }

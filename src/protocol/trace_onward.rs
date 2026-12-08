@@ -56,27 +56,32 @@ pub(crate) fn onward_with(
     params: Option<&Value>,
     mut span: impl FnMut() -> [u8; 8],
 ) -> (Option<Value>, Option<Onward>) {
-    let Some(meta) = params.and_then(|p| p.get("_meta")).and_then(Value::as_object) else {
+    let Some(meta) = params
+        .and_then(|p| p.get("_meta"))
+        .and_then(Value::as_object)
+    else {
         return (None, None);
     };
     if !OWNED.iter().any(|key| meta.contains_key(*key)) {
         return (None, None);
     }
     let field = |key: &str| meta.get(key).and_then(Value::as_str);
-    let onward = field("traceparent").and_then(parse_strict).map(|(trace_id, flags)| {
-        let span_id = loop {
-            let bytes = span();
-            if bytes != [0; 8] {
-                break hex(&bytes);
+    let onward = field("traceparent")
+        .and_then(parse_strict)
+        .map(|(trace_id, flags)| {
+            let span_id = loop {
+                let bytes = span();
+                if bytes != [0; 8] {
+                    break hex(&bytes);
+                }
+            };
+            Onward {
+                traceparent: format!("00-{trace_id}-{span_id}-{:02x}", flags & 0x01),
+                tracestate: field("tracestate")
+                    .filter(|state| valid_tracestate(state))
+                    .map(str::to_owned),
             }
-        };
-        Onward {
-            traceparent: format!("00-{trace_id}-{span_id}-{:02x}", flags & 0x01),
-            tracestate: field("tracestate")
-                .filter(|state| valid_tracestate(state))
-                .map(str::to_owned),
-        }
-    });
+        });
 
     let mut sent = params.cloned().unwrap_or(Value::Null);
     if let Some(map) = sent.get_mut("_meta").and_then(Value::as_object_mut) {
@@ -84,14 +89,20 @@ pub(crate) fn onward_with(
             map.remove(key);
         }
         if let Some(pair) = &onward {
-            map.insert("traceparent".into(), Value::String(pair.traceparent.clone()));
+            map.insert(
+                "traceparent".into(),
+                Value::String(pair.traceparent.clone()),
+            );
             if let Some(state) = &pair.tracestate {
                 map.insert("tracestate".into(), Value::String(state.clone()));
             }
         }
     }
     if let Some(params) = sent.as_object_mut()
-        && params.get("_meta").and_then(Value::as_object).is_some_and(serde_json::Map::is_empty)
+        && params
+            .get("_meta")
+            .and_then(Value::as_object)
+            .is_some_and(serde_json::Map::is_empty)
     {
         params.remove("_meta");
     }
@@ -134,10 +145,12 @@ fn is_lower_hex(b: u8) -> bool {
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// Whether `value` is a `tracestate` this gateway relays: the W3C list grammar
@@ -152,8 +165,16 @@ pub(crate) fn valid_tracestate(value: &str) -> bool {
     for (at, member) in value.split(',').enumerate() {
         // OWS only beside a comma: the list itself starts and ends on a member.
         let ows = [' ', '\t'];
-        let member = if at > 0 { member.trim_start_matches(ows) } else { member };
-        let member = if at < last { member.trim_end_matches(ows) } else { member };
+        let member = if at > 0 {
+            member.trim_start_matches(ows)
+        } else {
+            member
+        };
+        let member = if at < last {
+            member.trim_end_matches(ows)
+        } else {
+            member
+        };
         if member.is_empty() {
             continue;
         }
@@ -178,9 +199,15 @@ fn valid_key(key: &str) -> bool {
     match key.split_once('@') {
         None => key.as_bytes().first().is_some_and(u8::is_ascii_lowercase) && rest_ok(key, 256),
         Some((tenant, system)) => {
-            tenant.as_bytes().first().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            tenant
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
                 && rest_ok(tenant, 241)
-                && system.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && system
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_lowercase)
                 && rest_ok(system, 14)
         }
     }

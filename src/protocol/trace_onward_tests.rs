@@ -136,7 +136,10 @@ fn a_valid_tracestate_travels_with_its_parent() {
     let pair = pair.expect("carried");
     let state = "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7";
     assert_eq!(pair.tracestate.as_deref(), Some(state));
-    assert_eq!(sent.expect("rewritten")["_meta"]["tracestate"], json!(state));
+    assert_eq!(
+        sent.expect("rewritten")["_meta"]["tracestate"],
+        json!(state)
+    );
 }
 
 #[test]
@@ -146,7 +149,9 @@ fn an_invalid_tracestate_is_dropped_and_the_parent_kept() {
         let pair = pair.expect("the parent survives");
         assert_eq!(pair.tracestate, None, "{state:?} was relayed");
         assert!(
-            sent.expect("rewritten")["_meta"].get("tracestate").is_none(),
+            sent.expect("rewritten")["_meta"]
+                .get("tracestate")
+                .is_none(),
             "{state:?} in _meta"
         );
     }
