@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Unit tests of the OIDC verifier helpers, kept apart so that `oidc.rs`
 //! stays below the line ceiling.
 
