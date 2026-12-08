@@ -35,6 +35,16 @@ fn dir_with_mode(root: &Path, mode: u32) -> std::path::PathBuf {
     dir
 }
 
+/// Makes its directory 0700 again when dropped, panic included, so a row
+/// that locked one leaves nothing the temp dir's cleanup cannot remove.
+struct Reopen(std::path::PathBuf);
+
+impl Drop for Reopen {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 #[test]
 fn another_accounts_directory_is_refused_with_its_mode_unchanged() {
     let root = tempfile::tempdir().unwrap();
@@ -113,6 +123,7 @@ fn a_trailing_slash_or_dot_does_not_follow_a_link() {
 fn an_owned_unreadable_directory_is_repaired() {
     let root = tempfile::tempdir().unwrap();
     let dir = dir_with_mode(root.path(), 0o300);
+    let _reopen = Reopen(dir.clone());
     create_private_dir(&dir).expect("an owned 0300 directory is repaired, not refused");
     assert_eq!(mode(&dir), 0o700);
 }
@@ -124,14 +135,13 @@ fn an_owned_unreadable_directory_is_repaired() {
 fn another_accounts_unreadable_directory_keeps_its_mode() {
     let root = tempfile::tempdir().unwrap();
     let dir = dir_with_mode(root.path(), 0o300);
+    let _reopen = Reopen(dir.clone());
     let refused = as_other(|| create_private_dir(&dir));
     assert!(
         refused.is_err(),
         "another account's 0300 directory is refused"
     );
     assert_eq!(mode(&dir), 0o300, "refused before any chmod");
-    // Readable again, so the temp dir's cleanup can remove it.
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// A refused seen directory is neither read nor written: the id is held in
@@ -176,8 +186,9 @@ fn a_passing_io_error_is_retried_not_remembered() {
     let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     let seen = crate::events::dedupe::Seen::new(dir.clone(), 8);
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let reopen = Reopen(parent.clone());
     assert!(seen.first_sighting("r", "a", now), "kept in memory");
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(reopen);
     assert!(!dir.exists(), "the failing call made nothing");
     assert!(seen.first_sighting("r", "b", now));
     assert_eq!(

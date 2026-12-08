@@ -44,6 +44,16 @@ where
     }
 }
 
+/// Makes its directory 0700 again when dropped, panic included, so a row
+/// that locked one leaves nothing the temp dir's cleanup cannot remove.
+struct Reopen(std::path::PathBuf);
+
+impl Drop for Reopen {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// A warning about the state directory is written after the tick-state
 /// lock is released, never while it is held.
 #[tokio::test]
@@ -67,10 +77,11 @@ async fn a_warning_is_written_with_the_lock_released() {
         notes: Arc::clone(&notes),
     };
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let reopen = Reopen(parent.clone());
     tracing::subscriber::with_default(tracing_subscriber::registry().with(probe), || {
         source.tick_at(at(10, 0));
     });
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("unlock");
+    drop(reopen);
     let notes = notes.lock();
     assert!(!notes.is_empty(), "the unusable directory was warned about");
     assert!(
@@ -102,8 +113,9 @@ async fn a_timer_stopped_while_unavailable_stays_stopped_through_the_merge() {
     let source = ScheduleSource::new(&hub, state);
     let key = start(&source, &args).await;
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let reopen = Reopen(parent.clone());
     source.on_last_subscriber(&key).await;
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).expect("unlock");
+    drop(reopen);
     start(&source, &args).await;
     source.tick_at(at(10, 0));
     assert!(
