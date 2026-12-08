@@ -28,17 +28,18 @@ use crate::transport::PipeFailure;
 /// F1. `reply RESULT` answers the line just read; `act KNOB RESULT` applies
 /// a knob: `exit:N`, `kill`, `close-out`, `close-in` (stdin shut, then
 /// `$CLOSED_LINE` or the normal reply), `error:JSON`, `raw:TEXT`, or none.
+/// The two closing knobs `exec` their wait, so killing F1 leaves no orphan.
 const F1: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$1"; }
 act() {
     case "$1" in
         exit:*) exit "${1#exit:}" ;;
         kill) kill -9 $$ ;;
-        close-out) exec 1>&-; sleep 300; exit 0 ;;
+        close-out) exec 1>&-; exec sleep 300 ;;
         close-in)
             exec 0<&-
             if [ -n "$CLOSED_LINE" ]; then printf '%s\n' "$CLOSED_LINE"; else reply "$2"; fi
-            sleep 300; exit 0 ;;
+            exec sleep 300 ;;
         error:*) printf '{"jsonrpc":"2.0","id":%s,"error":%s}\n' "$id" "${1#error:}" ;;
         raw:*) printf '%s\n' "${1#raw:}" ;;
         pad:*)
@@ -319,7 +320,10 @@ fn admin() -> crate::gateway::auth::AuthenticatedClient {
 }
 
 /// One `POST /ui/api/previews` with `body`, straight into the handler.
-async fn posted(state: &std::sync::Arc<crate::gateway::router::AppState>, body: &Value) -> (u16, Value) {
+async fn posted(
+    state: &std::sync::Arc<crate::gateway::router::AppState>,
+    body: &Value,
+) -> (u16, Value) {
     use axum::extract::{Extension, Json, State};
     let request = serde_json::from_value(body.clone()).expect("preview body");
     let guard = crate::gateway::ui::guard::Guard::for_route(

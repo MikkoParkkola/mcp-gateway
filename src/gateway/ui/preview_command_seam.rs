@@ -52,7 +52,7 @@ impl Scripted {
     }
 }
 
-/// How the reap is held back: a wall-clock delay, one that pauses tokio's
+/// How one reap is held back: a wall-clock delay, one that pauses tokio's
 /// clock after the real wait returned, or a wait that fails.
 #[derive(Clone, Copy)]
 enum Hold {
@@ -166,9 +166,10 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
 }
 
 /// The real wait, then the row's hold, then the count. Whether the wait
-/// confirmed the reap: a failing hold says no and counts nothing.
+/// confirmed the reap: a failing hold says no and counts nothing. A hold
+/// serves one reap only, so none is left for a later row on this thread.
 pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
-    let hold = STATE.with_borrow(|state| state.hold);
+    let hold = STATE.with_borrow_mut(|state| state.hold.take());
     match hold {
         Some(Hold::Wall(delay)) => {
             tokio::time::sleep(delay).await;

@@ -67,8 +67,10 @@ pub struct Target {
 }
 
 /// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout, and reads a refusal from stderr. Dropping `child` ends
-/// the sandbox and everything in it.
+/// stdin and stdout. Its stderr belongs to the previewed package as much as
+/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. Dropping `child` ends the
+/// sandbox and everything in it.
 #[derive(Debug)]
 pub struct Started {
     pub child: tokio::process::Child,
@@ -508,6 +510,10 @@ fn every_refusal_reads_its_pinned_text() {
         (
             Refusal::Step("binding".to_owned()),
             "the command preview sandbox failed at binding",
+        ),
+        (
+            Refusal::Command("its quoting does not parse".to_owned()),
+            "this command cannot be previewed: its quoting does not parse",
         ),
     ];
     for (refusal, text) in table {

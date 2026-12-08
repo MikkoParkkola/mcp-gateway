@@ -408,10 +408,27 @@ async fn a_command_preview_is_refused_on_a_host_without_the_sandbox() {
     );
     #[cfg(target_os = "linux")]
     {
-        let suffix = mcp_gateway::preview_sandbox::Refusal::Unsupported.to_string();
-        let tail = suffix.rsplit_once(';').map_or("", |(_, tail)| tail);
+        use mcp_gateway::preview_sandbox::Refusal;
+        // A host refusal with its own reason, or a sandbox step that names
+        // the step: never the closing words alone.
+        let host = [
+            Refusal::AppArmorRestricted,
+            Refusal::UserNamespacesDisabled,
+            Refusal::Container,
+            Refusal::MissingTool("util-linux unshare"),
+        ]
+        .map(|refusal| refusal.to_string());
+        // "the command preview sandbox failed at <step>; <addable>", split
+        // around the empty step.
+        let unnamed = Refusal::Step(String::new()).to_string();
+        let (head, tail) = unnamed.split_once(" ;").expect("a step refusal's shape");
+        let closing = format!(";{tail}");
+        let named_step = said
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_suffix(closing.as_str()))
+            .is_some_and(|step| !step.trim().is_empty());
         assert!(
-            said.ends_with(tail),
+            host.iter().any(|text| text == said) || named_step,
             "the refusal carries its reason: {body}"
         );
     }

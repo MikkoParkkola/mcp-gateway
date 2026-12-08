@@ -49,7 +49,9 @@ impl PreviewFailure {
         }
     }
 
-    fn answer(self) -> Response {
+    /// The failure as the route answers it; the URL preview's deadline uses
+    /// it too, so the 504 has one status and one text.
+    pub(super) fn answer(self) -> Response {
         super::flat_error(self.status(), self.to_string()).into_response()
     }
 }
@@ -222,10 +224,13 @@ impl Job {
         let _ = child.start_kill();
         let closing = tokio::time::Instant::now();
         let reaper = spawn_reaper(child, busy);
-        if tokio::time::timeout(super::TEARDOWN_CAP, reaper)
-            .await
-            .is_err()
-        {
+        // Only a reap the reaper confirmed counts: a failed wait, a panicked
+        // reaper or the cap passing is a teardown not known to be done.
+        let confirmed = matches!(
+            tokio::time::timeout(super::TEARDOWN_CAP, reaper).await,
+            Ok(Ok(true))
+        );
+        if !confirmed {
             return PreviewFailure::TeardownOverdue.answer();
         }
         let teardown = closing.elapsed();
@@ -359,11 +364,22 @@ async fn reap(child: Child) -> bool {
 }
 
 /// Starts a task that reaps the killed `child` and then lets `busy` go, so
-/// no next preview starts while this one's process exists (D4).
-fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<()> {
+/// no next preview starts while this one's process exists (D4). A wait that
+/// fails confirms nothing: Busy is then kept for the process's life, the same
+/// as a reap that never returns, and the task answers false.
+fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<bool> {
     tokio::spawn(async move {
-        let _ = reap(child).await;
-        drop(busy);
+        let reaped = reap(child).await;
+        if reaped {
+            drop(busy);
+        } else {
+            tracing::error!(
+                "a command preview's sandbox process could not be confirmed reaped; \
+                 previews stay refused as busy until the gateway restarts"
+            );
+            std::mem::forget(busy);
+        }
+        reaped
     })
 }
 

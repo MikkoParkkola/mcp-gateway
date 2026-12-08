@@ -74,7 +74,8 @@ struct Wire {
 pub(crate) struct PreviewPipe {
     wire: tokio::sync::Mutex<Wire>,
     failure: parking_lot::Mutex<Option<PipeFailure>>,
-    /// The method and code of the last answer that was a JSON-RPC error:
+    /// The method and code of the last answer to this pipe's own request,
+    /// when that answer was a JSON-RPC error:
     /// this pipe's own method name and a number, never the server's text.
     #[cfg(feature = "webui")]
     error_answer: parking_lot::Mutex<Option<(String, i32)>>,
@@ -222,9 +223,14 @@ impl PreviewPipe {
                 serde_json::from_value(value).map_err(|_| self.fail(PipeFailure::NotJsonRpc))?;
             // An answer to an id this pipe never sent is dropped.
             if answer.id == Some(RequestId::Number(id)) {
+                // Each own answer replaces the note: an error retried away
+                // (a refused revision, then a good initialize) leaves none.
                 #[cfg(feature = "webui")]
-                if let Some(error) = &answer.error {
-                    *self.error_answer.lock() = Some((method.to_owned(), error.code));
+                {
+                    *self.error_answer.lock() = answer
+                        .error
+                        .as_ref()
+                        .map(|error| (method.to_owned(), error.code));
                 }
                 return Ok(answer);
             }

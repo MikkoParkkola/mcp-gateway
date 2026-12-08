@@ -401,11 +401,7 @@ async fn run_confirmed(
     .await;
     let teardown = closing.elapsed();
     match outcome {
-        Err(_) => flat_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "the server did not answer within 30 s",
-        )
-        .into_response(),
+        Err(_) => command::PreviewFailure::Deadline.answer(),
         Ok(Err(error)) => failed(&error),
         Ok(Ok((reported, listing))) => {
             let mut body = listed_body(&listing, described, started.elapsed());
