@@ -4757,7 +4757,8 @@ These need no action and have no startup notice.
 
 - **Cost budgets survive a restart.** Today's cost-governance spend is reloaded from
   `costs.json` at startup, so a restart no longer resets the daily budgets. A budget that
-  has blocked stays blocked until UTC midnight. Each process keeps its own `costs.json`.
+  has blocked stays blocked until the host's local midnight (daily budgets count local
+  days; see "Daily budgets count the host's local days"). Each process keeps its own `costs.json`.
   Item 74 covers stdio.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
