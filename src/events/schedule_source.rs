@@ -596,7 +596,9 @@ impl EventSource for ScheduleSource {
             state.stopped.insert(key.to_owned());
             return;
         }
-        if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
+        let removed = super::records::remove_record(&self.dir, &fired_file(key));
+        drop(state);
+        if let Err(error) = removed {
             tracing::warn!(%error, "events: schedule tick state not removed");
         }
     }
