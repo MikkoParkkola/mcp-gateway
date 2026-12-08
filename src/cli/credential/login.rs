@@ -411,13 +411,20 @@ pub(crate) fn sweep(
         let prefix = format!("{id}.{name}.");
         let mut due = Vec::new();
         for entry in files::list_sweeps(root, &prefix)? {
-            // Exactly `<id>.<name>.<32 hex>`, so profile `a` never takes a
-            // record of profile `a.b`.
-            if !entry.strip_prefix(&prefix).is_some_and(is_hex32) {
+            if !in_namespace(&prefix, &entry) {
                 continue;
             }
             if live.as_deref() == Some(entry.as_str()) {
-                files::remove_sweep(root, &entry)?;
+                // A record for the live entry is dropped, never acted on; one
+                // that cannot be removed is named and skipped, and the rest
+                // are still swept.
+                if let Err(error) = files::remove_sweep(root, &entry) {
+                    tracing::warn!(
+                        entry = entry.as_str(),
+                        ?error,
+                        "a sweep record for the live entry cannot be removed; it is skipped"
+                    );
+                }
                 continue;
             }
             // One unreadable record is skipped, named, and kept; the rest
@@ -498,9 +505,13 @@ fn ours_on_keychain(root: &Path, name: &str, entry: &str) -> Result<bool, Creden
     let Some(id) = read_store_id(root)? else {
         return Ok(false);
     };
-    Ok(entry
-        .strip_prefix(&format!("{id}.{name}."))
-        .is_some_and(is_hex32))
+    Ok(in_namespace(&format!("{id}.{name}."), entry))
+}
+
+/// `entry` is `prefix` (`<id>.<name>.`) then exactly 32 lowercase hex
+/// characters: the one namespace rule rollback and the sweep both use.
+fn in_namespace(prefix: &str, entry: &str) -> bool {
+    entry.strip_prefix(prefix).is_some_and(is_hex32)
 }
 
 /// This root's store id, made on first use: under the root lock a fresh id is
