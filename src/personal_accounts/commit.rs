@@ -53,6 +53,12 @@ pub(in crate::personal_accounts) mod generation_tests;
 #[path = "disconnect.rs"]
 mod disconnect;
 
+#[cfg(unix)]
+#[path = "tombstone.rs"]
+mod tombstone;
+#[cfg(unix)]
+use tombstone::{GROWTH_RESERVE, adds_tombstone};
+
 /// One named persistence boundary. The fault control is `cfg(test)`-only, so
 /// the call sites are too; in a release build this expands to nothing and the
 /// nine names cost nothing. A macro rather than a function because the enum it
@@ -575,8 +581,11 @@ impl Authority {
 /// Advance the account key's authorization generation and nothing else.
 ///
 /// Works with or without a grant: on a key that was never committed this is
-/// the tombstone that fences a first-time connect. A fence adds no grant
-/// entry, so a manifest that no longer fits is a storage fault, not capacity.
+/// the tombstone that fences a first-time connect. That tombstone is growth
+/// the entry cap does not count, so it is capped at `max_entries` and has to
+/// leave [`GROWTH_RESERVE`] bytes free, and refusing it is a capacity answer.
+/// Fencing a key the manifest already names grows nothing and may spend the
+/// reserve.
 #[cfg(unix)]
 pub(in crate::personal_accounts) fn fence_authorization(
     config: &StoreConfig,
@@ -584,6 +593,7 @@ pub(in crate::personal_accounts) fn fence_authorization(
     account: &AccountKey,
 ) -> Result<(), AccountError> {
     let digest = account.digest()?;
+    let grows = adds_tombstone(config, slot.as_ref(), &digest)?;
     let fenced = (|| {
         let authority = slot
             .as_ref()
@@ -591,9 +601,15 @@ pub(in crate::personal_accounts) fn fence_authorization(
         let mut next = successor(authority)?;
         advance_generation(&mut next, &digest)?;
         let encoded = seal_authority(config, &next)?;
+        if grows && encoded.len() > config.max_authority_bytes.saturating_sub(GROWTH_RESERVE) {
+            return Err(ManifestRefusal::TooLarge);
+        }
         write_manifest(config, slot, &encoded, next)
     })();
-    fenced.map_err(|e| refusal_as_fault(&e))
+    fenced.map_err(|refusal| match refusal {
+        ManifestRefusal::TooLarge if grows => AccountError::CapacityExhausted,
+        other => refusal_as_fault(&other),
+    })
 }
 
 #[cfg(unix)]
