@@ -4711,7 +4711,10 @@ precautions it does not exercise.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
-2. Install 4.0 and run the upgrade step against the same data directory. It prints the
+2. If cost governance is on, move `costs.json` out of the data directory and keep it; never
+   delete it. 3.x saved all-time totals there, and 4.0 would read them as today's spend, which
+   can block budgets at once. Without the file, 4.0 starts its budgets at zero.
+3. Install 4.0 and run the upgrade step against the same data directory. It prints the
    breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
    OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
    PHASE2.CREDENTIALS_PRESERVED]. `--dry-run` shows what it would do without writing.
@@ -4721,7 +4724,7 @@ precautions it does not exercise.
    mcp-gateway upgrade --data-dir ~/.mcp-gateway
    ```
 
-3. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
+4. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
    reached every backend and now reaches none (item 32). Then replace every plaintext
    `auth.api_keys[].key` with its digest (item 41). The same key keeps working
    [PHASE2.API_KEY_MIGRATED_TO_DIGEST]:
@@ -4731,17 +4734,18 @@ precautions it does not exercise.
    printf %s "$KEY" | mcp-gateway hash-key --verify sha256:<hex>
    ```
 
-4. With auth on, enable the audit log on a writable path (item 43):
+5. With auth on, enable the audit log on a writable path (item 43):
    `security.transparency_log.enabled: true` and `path`.
-5. Start the gateway. If it refuses, the error names the setting or file; the bold list at the
+6. Start the gateway. If it refuses, the error names the setting or file; the bold list at the
    top of this guide says which items refuse the start, and each item says what to change.
-6. Check a real caller: the same API key reaches the same backend tool
+7. Check a real caller: the same API key reaches the same backend tool
    [PHASE2.ACTIVE_CALLER_POST_UPGRADE], and the call left an audit record
    [PHASE2.AUDIT_LOG_WRITTEN].
-7. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
+8. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
    `initialize` for it is then refused [PHASE3.MODERN_OFF_INITIALIZE_REFUSED].
 
-To go back, follow [Rolling back](#rolling-back): restore the config copy from step 1 and start
+To go back, follow [Rolling back](#rolling-back): stop 4.0, move 4.0's `costs.json` aside, put
+back the config copy from step 1 and the `costs.json` you kept in step 2, and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
 
@@ -4760,15 +4764,12 @@ These need no action and have no startup notice.
   `costs.json` at startup, so a restart no longer resets the daily budgets. Spend that was
   saved still counts after the restart, so a budget it had exhausted stays exhausted; spend
   recorded after the last save is lost if the gateway stops before saving again. A snapshot
-  saved by 4.0 resets at the host's local midnight (upgrading.d/8901.md, "Daily budgets
-  count the host's local days"); a `costs.json` from 3.x has no day basis and counts the
+  saved by 4.0 resets at the host's local midnight (see the item "Daily budgets count the
+  host's local days"), except one saved while a legacy UTC day is still open,
+  which counts that UTC day; a `costs.json` from 3.x has no day basis and counts the
   UTC day it was saved on. Processes that share one state directory share one
-  `costs.json`, and the last save wins. Item 74 covers stdio.
-- **Move the old `costs.json` aside before the first 4.0 start.** 4.0 does not carry 3.x
-  spend forward. 3.x stored all-time per-tool and per-key totals in this file, with no day
-  marker, and 4.0 reads the same file as today's spend: if both saves fall on the same UTC
-  day, the totals count against today's budgets and can block them at once. With cost
-  governance on, move or delete the file first.
+  `costs.json`, and the last save wins. Item 74 covers stdio. A `costs.json` from 3.x is
+  the exception to "no action": see step 2 of the walkthrough above.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
   add the directory to `capabilities.directories`.

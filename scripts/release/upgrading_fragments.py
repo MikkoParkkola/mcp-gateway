@@ -229,7 +229,7 @@ def reference_errors(texts: dict[str, str], frozen_max: int) -> list[str]:
     `assemble` rewrites to the number."""
     return [
         f"{path}:{i}: `UPGRADING {m[1]}` is above {FRAGMENT_DIR}/{FROZEN_MAX} ({frozen_max}); "
-        f"name the entry by its title, or cite its fragment as `{FRAGMENT_DIR}/<pr>.md`"
+        f"name the entry by its title in prose (`{FRAGMENT_DIR}/<pr>.md` is rewritten only in the surface inventory)"
         for path, text in texts.items()
         for i, line in enumerate(text.splitlines(), 1)
         for m in CITE_ITEM.finditer(line)

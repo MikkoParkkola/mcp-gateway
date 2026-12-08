@@ -414,6 +414,15 @@ class Lifecycle(unittest.TestCase):
             (root / "README.md").write_text("see upgrading.d/3700.md\n")
             self.assertEqual(run_main(root, "check")[0], 0)
 
+    def test_check_refuses_a_numbered_reference_inside_a_pending_fragment(self):
+        """A pending fragment is read by operators too: `UPGRADING 9` there names no entry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, {"3700.md": frag("T", body="See UPGRADING 9 for more.")})
+            code, _, err = run_main(root, "check")
+            self.assertEqual(code, 1, err)
+            self.assertIn("upgrading.d/3700.md", err)
+            self.assertIn("upgrading.d/<pr>.md", err)
+
 
 FOLDED = DOC.replace("| 3 | Three | Do three |\n", "| 3 | Three | Do three |\n| 4 | alpha change | do alpha |\n").replace(
     uf.WALKTHROUGH, "## 4. Alpha\n\n**Startup:** prints a notice\n<!-- notice: alpha phrase -->\n\nBody.\n\n" + uf.WALKTHROUGH
