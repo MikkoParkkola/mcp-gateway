@@ -15,10 +15,7 @@ use crate::security::response_policy::{KeyOf, RuleTarget, ServerOf};
 /// The rule rows read a real filesystem, so each opts into the loaded-machine
 /// budget; the stepping rows in the seam tests stay on the 2 s default.
 fn roomy(fx: Fx) -> Fx {
-    Fx {
-        fw: fx.fw.with_root_budget(LOADED_ROOT_BUDGET),
-        ..fx
-    }
+    seamed(fx, |fw| fw.with_root_budget(LOADED_ROOT_BUDGET))
 }
 
 fn fx_new(args: &[&str], action: FirewallAction) -> Fx {

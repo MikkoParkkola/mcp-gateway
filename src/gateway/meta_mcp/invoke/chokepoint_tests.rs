@@ -283,7 +283,7 @@ fn the_chokepoint_judges_dispatched_arguments_not_answers() {
     use crate::gateway::meta_mcp::InvokeScope;
     use crate::gateway::router::CallerStanding;
     use crate::security::firewall::{
-        Firewall, FirewallAction, FirewallConfig, FirewallRule, plain_rule,
+        Firewall, FirewallAction, FirewallConfig, FirewallRule, LOADED_ROOT_BUDGET, plain_rule,
     };
 
     let dir = crate::test_tempdir::tempdir();
@@ -318,7 +318,7 @@ fn the_chokepoint_judges_dispatched_arguments_not_answers() {
         ..FirewallConfig::default()
     };
     let firewall = Firewall::from_config(config, None)
-        .with_root_budget(std::time::Duration::from_secs(60))
+        .with_root_budget(LOADED_ROOT_BUDGET)
         .with_continuations(meta.continuation())
         .with_registries(Arc::clone(&registry), meta.capability_slot());
     meta.set_firewall(Some(Arc::new(firewall)));
