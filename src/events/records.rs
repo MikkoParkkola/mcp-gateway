@@ -678,9 +678,10 @@ pub(crate) fn load_records_strict<T: for<'de> Deserialize<'de>>(
             }
             Err(e) => return Err(e),
         };
-        match record {
-            Some(record) => records.push((path, record)),
-            None => tracing::warn!(dir = %dir.display(), "events store record skipped"),
+        if let Some(record) = record {
+            records.push((path, record));
+        } else {
+            tracing::warn!(dir = %dir.display(), "events store record skipped");
         }
     }
     Ok(records)
