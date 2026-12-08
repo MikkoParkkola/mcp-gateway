@@ -103,7 +103,7 @@ const ADVANCES: [(&str, Advance); 3] = [
             .expect("reconnect");
     }),
     ("fence", |store| {
-        store.fence_authorization(&alice()).expect("fence")
+        store.fence_authorization(&alice()).expect("fence");
     }),
     ("disconnect", |store| {
         store.begin_disconnect(&alice()).expect("disconnect");
