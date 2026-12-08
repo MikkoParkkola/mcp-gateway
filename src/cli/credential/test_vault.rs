@@ -35,7 +35,14 @@ pub(super) struct TestVault {
     probe: Result<(), StoreError>,
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
     log: Mutex<Vec<String>>,
+    fail_deletes: std::sync::atomic::AtomicBool,
+    creates_time_out: std::sync::atomic::AtomicBool,
+    exists_fails: Mutex<Option<StoreError>>,
+    on_exists: Mutex<Option<ExistsHook>>,
 }
+
+/// Run at every `exists` and `delete` call, before it answers.
+pub(super) type ExistsHook = Box<dyn Fn() + Send>;
 
 impl TestVault {
     /// A vault that keeps up to `limit` bytes and answers the probe with `probe`.
@@ -45,7 +52,51 @@ impl TestVault {
             probe,
             entries: Mutex::new(BTreeMap::new()),
             log: Mutex::new(Vec::new()),
+            fail_deletes: std::sync::atomic::AtomicBool::new(false),
+            creates_time_out: std::sync::atomic::AtomicBool::new(false),
+            exists_fails: Mutex::new(None),
+            on_exists: Mutex::new(None),
         }
+    }
+
+    /// From now on every `exists` answers `failure` (or works again on `None`).
+    pub(super) fn fail_exists(&self, failure: Option<StoreError>) {
+        *self.exists_fails.lock().unwrap() = failure;
+    }
+
+    /// Runs `hook` at every `exists` and `delete` call, before it answers.
+    pub(super) fn on_call(&self, hook: ExistsHook) {
+        *self.on_exists.lock().unwrap() = Some(hook);
+    }
+
+    /// From now on every create writes its entry and then answers
+    /// `TimedOut`, as a keychain call that finished after its bound would.
+    pub(super) fn fail_creates_timed_out(&self) {
+        self.creates_time_out
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Creates answer Ok again.
+    pub(super) fn allow_creates(&self) {
+        self.creates_time_out
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on every delete fails and removes nothing.
+    pub(super) fn fail_deletes(&self) {
+        self.fail_deletes
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Deletes work again.
+    pub(super) fn allow_deletes(&self) {
+        self.fail_deletes
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The names the vault holds now, in order.
+    pub(super) fn names(&self) -> Vec<String> {
+        self.entries.lock().unwrap().keys().cloned().collect()
     }
 
     /// A vault with a working probe and the macOS keychain's limit.
@@ -61,7 +112,8 @@ impl TestVault {
             .insert(name.to_owned(), value.to_vec());
     }
 
-    /// The calls that changed the vault, in order: `create <name>`, `delete <name>`.
+    /// The calls that probed or changed the vault, in order: `exists <name>`,
+    /// `create <name>`, `delete <name>`.
     pub(super) fn log(&self) -> Vec<String> {
         self.log.lock().unwrap().clone()
     }
@@ -81,6 +133,13 @@ impl SecretStore for TestVault {
     }
 
     fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        if let Some(hook) = self.on_exists.lock().unwrap().as_ref() {
+            hook();
+        }
+        self.log.lock().unwrap().push(format!("exists {name}"));
+        if let Some(failure) = self.exists_fails.lock().unwrap().clone() {
+            return Err(failure);
+        }
         Ok(self.entries.lock().unwrap().contains_key(name))
     }
 
@@ -91,11 +150,25 @@ impl SecretStore for TestVault {
         }
         entries.insert(name.to_owned(), value.to_vec());
         self.log.lock().unwrap().push(format!("create {name}"));
+        if self
+            .creates_time_out
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::TimedOut);
+        }
         Ok(format!("keychain:{name}"))
     }
 
     /// An absent entry is removed already, as the real keychains answer.
     fn delete(&self, name: &str) -> Result<(), StoreError> {
+        if let Some(hook) = self.on_exists.lock().unwrap().as_ref() {
+            hook();
+        }
+        if self.fail_deletes.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Failed(
+                "the test vault refuses deletes".to_owned(),
+            ));
+        }
         self.entries.lock().unwrap().remove(name);
         self.log.lock().unwrap().push(format!("delete {name}"));
         Ok(())
