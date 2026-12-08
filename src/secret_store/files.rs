@@ -59,7 +59,9 @@ impl FilesStore {
 /// which a path join would follow; `:` is refused everywhere so the rule is
 /// one rule. A trailing `.` or space is refused too (everywhere, the same
 /// way): Windows path opens strip it and the handle-relative create keeps it,
-/// so the entry and its `file:` reference would name different files.
+/// so the entry and its `file:` reference would name different files. So is
+/// a Windows device name, which a `file:` reference by path would open as
+/// the device ([`device_name`]).
 /// (`settle_absent` names no entry; it uses the directory alone.)
 fn entry(name: &str) -> Result<&str, StoreError> {
     let mut parts = Path::new(name).components();
@@ -67,12 +69,37 @@ fn entry(name: &str) -> Result<&str, StoreError> {
         (parts.next(), parts.next()),
         (Some(std::path::Component::Normal(part)), None) if part == name
     );
-    if !plain || name.contains([':', '\\', '\0']) || name.ends_with(['.', ' ']) {
+    if !plain
+        || name.contains([':', '\\', '\0'])
+        || name.ends_with(['.', ' '])
+        || device_name(name)
+    {
         return Err(StoreError::Failed(
             "a secret entry name is not a file name".into(),
         ));
     }
     Ok(name)
+}
+
+/// A Windows reserved device name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
+/// `CONOUT$`, `COM1`-`COM9` or `LPT1`-`LPT9` (also with a superscript 1-3),
+/// in any case, alone or before any extension, trailing spaces ignored as
+/// Win32 ignores them. Refused on every platform, like `:`, so the rule is one
+/// rule; store-made names never match.
+fn device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = base.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let numbered = upper.strip_prefix("COM").or_else(|| upper.strip_prefix("LPT"));
+    matches!(
+        numbered,
+        Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}")
+    )
 }
 
 /// No directory where one must be: the same error an operation on its path
