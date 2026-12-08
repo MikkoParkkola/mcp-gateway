@@ -48,7 +48,9 @@ impl Resolve for SlowFirstRead {
 fn a_slow_read_times_out_by_default_and_completes_with_the_opt_in() {
     let run = |loaded: bool| {
         let fx = seamed(Fx::new(&["path"], FirewallAction::Block), |fw| {
-            let fw = fw.with_resolver(Arc::new(SlowFirstRead(Default::default())));
+            let fw = fw.with_resolver(Arc::new(SlowFirstRead(std::sync::atomic::AtomicBool::new(
+                false,
+            ))));
             if loaded {
                 fw.with_root_budget(LOADED_ROOT_BUDGET)
             } else {
