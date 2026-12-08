@@ -10,12 +10,18 @@ use super::create_private_dir;
 use crate::secret_store::TEST_OWNER;
 
 /// Runs `f` with the expected owner set to an account that is not this one.
+/// Reset on drop, so a panicking row cannot leak the stand-in.
 fn as_other<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_OWNER.with(|owner| owner.set(None));
+        }
+    }
     let other = rustix::process::geteuid().as_raw().wrapping_add(1);
     TEST_OWNER.with(|owner| owner.set(Some(other)));
-    let out = f();
-    TEST_OWNER.with(|owner| owner.set(None));
-    out
+    let _reset = Reset;
+    f()
 }
 
 fn mode(dir: &Path) -> u32 {
@@ -41,10 +47,12 @@ fn another_accounts_directory_is_refused_with_its_mode_unchanged() {
 #[test]
 fn a_symlink_at_the_last_component_is_refused() {
     let root = tempfile::tempdir().unwrap();
-    let real = dir_with_mode(root.path(), 0o700);
+    let real = dir_with_mode(root.path(), 0o755);
     let link = root.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert!(create_private_dir(&link).is_err(), "a link is not followed");
+    assert_eq!(mode(&real), 0o755, "the link's target is untouched");
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing made through it");
 }
 
 #[test]

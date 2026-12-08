@@ -11,12 +11,18 @@ use super::platform::{create_private_dir, judge_store_dir};
 use crate::secret_store::TEST_OWNER;
 
 /// Runs `f` with the expected owner set to an account that is not this one.
+/// Reset on drop, so a panicking row cannot leak the stand-in.
 fn as_other<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_OWNER.with(|owner| owner.set(None));
+        }
+    }
     let other = rustix::process::geteuid().as_raw().wrapping_add(1);
     TEST_OWNER.with(|owner| owner.set(Some(other)));
-    let out = f();
-    TEST_OWNER.with(|owner| owner.set(None));
-    out
+    let _reset = Reset;
+    f()
 }
 
 fn mode(dir: &Path) -> u32 {
@@ -55,4 +61,23 @@ fn this_accounts_directory_is_created_and_accepted() {
     create_private_dir(&dir).unwrap();
     assert_eq!(mode(&dir), 0o700);
     assert!(judge_store_dir(&dir).is_ok());
+}
+
+/// The rows are read from the directory the judge held: one swapped in
+/// after the judge is refused, not loaded.
+#[test]
+fn a_directory_swapped_after_the_judge_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("tasks");
+    create_private_dir(&dir).unwrap();
+    let away = root.path().join("away");
+    let (swapped, moved) = (dir.clone(), away.clone());
+    crate::held_dir::seam::arm(move |_| {
+        std::fs::rename(&swapped, &moved).unwrap();
+        create_private_dir(&swapped).unwrap();
+    });
+    assert_eq!(
+        super::disk::open_blocking(&dir, super::StoreLimits::default()).err(),
+        Some(StoreError::Storage)
+    );
 }
