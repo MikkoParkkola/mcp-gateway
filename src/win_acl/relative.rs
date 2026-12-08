@@ -106,7 +106,7 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
             "only the held directory itself is opened by the empty name",
         ));
     }
-    let units: Vec<u16> = name.encode_utf16().collect();
+    let mut units: Vec<u16> = name.encode_utf16().collect();
     if units.contains(&0) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -118,10 +118,15 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
         .len()
         .checked_mul(2)
         .and_then(|b| u16::try_from(b).ok())
+        .filter(|b| *b <= u16::MAX - 2)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "name too long"))?;
+    // NT needs no terminator, but user-mode hooks (antivirus, EDR) that scan
+    // for one are real: the buffer always ends in a NUL past `Length`, and
+    // an empty name points at that one NUL rather than at no buffer.
+    units.push(0);
     let object = UNICODE_STRING {
         Length: bytes,
-        MaximumLength: bytes,
+        MaximumLength: bytes + 2,
         Buffer: units.as_ptr().cast_mut(),
     };
     let attrs = OBJECT_ATTRIBUTES {
@@ -139,11 +144,12 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
     // SAFETY: contract 1/5/6.
     // - Handle validity: `dir` is a live directory handle borrowed for the
     //   call, so `RootDirectory` cannot be closed or reused underneath it.
-    // - Name buffer lifetime: `units` (the name, no NUL needed) and `object`
-    //   pointing at it live on this frame until the call returns, and NT reads
-    //   exactly `Length` bytes from `Buffer`.
-    // - `Length`/`MaximumLength` are the name's size in BYTES (units * 2),
-    //   checked to fit u16 above; an empty name has length 0 (the directory).
+    // - Name buffer lifetime: `units` (the name plus one NUL past `Length`)
+    //   and `object` pointing at it live on this frame until the call
+    //   returns, and NT reads exactly `Length` bytes from `Buffer`.
+    // - `Length` is the name's size in BYTES (units * 2) and `MaximumLength`
+    //   two more for the NUL, checked to fit u16 above; an empty name has
+    //   length 0 over a one-NUL buffer (the directory itself).
     // - `attrs`, `sd` (when present) and the out-pointers live on this frame;
     //   the NTSTATUS is checked before `raw` is used.
     let status = unsafe {
@@ -174,9 +180,10 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
 
 /// Delete the file `file` names, through that handle (opened with `DELETE`):
 /// nothing is looked up by name, so only this very file can go. POSIX
-/// semantics take the name away at once, as `std::fs::remove_file` does;
-/// where the volume refuses them, the classic disposition removes it when
-/// the last handle closes.
+/// semantics unlink the name at once (open handles keep the file itself);
+/// where the volume refuses them, the classic disposition leaves the name
+/// delete-pending until the last handle closes. `std::fs::remove_file` makes
+/// the same two attempts, so neither always frees the name at once.
 pub(crate) fn delete_now(file: &File) -> io::Result<()> {
     #[cfg(test)]
     if CLASSIC_ONLY.with(std::cell::Cell::get) {

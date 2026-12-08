@@ -308,14 +308,18 @@ fn the_files_store_refuses_a_secrets_directory_of_another_account() {
 /// store call that names an entry (exists, create, delete) is refused for such
 /// a name, on every platform; `settle_absent` names none. A trailing dot or
 /// space is refused too: Windows path APIs strip it and the handle-relative
-/// open keeps it, so the entry and its `file:` reference would differ.
+/// open keeps it, so the entry and its `file:` reference would differ. So is
+/// a Windows device name (`CON`, `nul.txt`, `COM1`, any case, any extension),
+/// which a `file:` reference by path would open as the device.
 #[test]
 fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
     let (dir, _vault) = bare_dir();
     let store = crate::secret_store::FilesStore::new(dir.path());
     std::fs::create_dir_all(store.entries_dir()).expect("the secrets folder");
     for name in [
-        "C:x", "c:", "a:b", "..", ".", "", "a/b", "a/", "a\\b", "a\0b", "a.", "a ", "a. ",
+        "C:x", "c:", "a:b", "..", ".", "", "a/b", "a/", "a\\b", "a\0b", "a.", "a ", "a. ", "CON",
+        "con", "Nul.txt", "aux.a.b", "PRN", "COM1", "lpt9.log", "com\u{b9}", "CONIN$",
+        "conout$.x", "con .txt",
     ] {
         let refused = |got: &Result<(), StoreError>| matches!(got, Err(StoreError::Failed(why)) if why.contains("not a file name"));
         let exists = store.exists(name).map(|_| ());
@@ -324,6 +328,14 @@ fn the_files_store_refuses_any_name_that_is_not_one_plain_file_name() {
         assert!(refused(&exists), "exists {name:?}: {exists:?}");
         assert!(refused(&created), "create {name:?}: {created:?}");
         assert!(refused(&deleted), "delete {name:?}: {deleted:?}");
+    }
+    // Only the device name itself is refused, not a name that starts with one.
+    for name in ["console", "com10", "nul-x", "lpt", "conx.txt", "x.con"] {
+        let exists = store.exists(name);
+        assert!(
+            !matches!(&exists, Err(StoreError::Failed(why)) if why.contains("not a file name")),
+            "{name:?} refused: {exists:?}"
+        );
     }
 }
 
