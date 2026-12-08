@@ -318,6 +318,7 @@ fn the_chokepoint_judges_dispatched_arguments_not_answers() {
         ..FirewallConfig::default()
     };
     let firewall = Firewall::from_config(config, None)
+        .with_root_budget(std::time::Duration::from_secs(60))
         .with_continuations(meta.continuation())
         .with_registries(Arc::clone(&registry), meta.capability_slot());
     meta.set_firewall(Some(Arc::new(firewall)));

@@ -377,6 +377,7 @@ fn r33m_a_folded_name_beside_its_one_equivalent_is_refused() {
     };
     let fx = seamed(Fx::with_rules(rule), |fw| {
         fw.with_resolver(Arc::new(CaseFold))
+            .with_root_budget(LOADED_ROOT_BUDGET)
     });
     let args = json!({"path": fx.path("safe/A b/new")});
     assert_eq!(forced(&fx, &args), None, "R33m control");
