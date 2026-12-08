@@ -633,13 +633,6 @@ impl MetaMcp {
         Arc::clone(&self.kill_switch)
     }
 
-    /// The backends the kill switch currently has killed.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn killed_servers(&self) -> Vec<String> {
-        self.kill_switch.killed_servers()
-    }
-
     /// Expose the session profile store for testing and server teardown.
     #[must_use]
     #[allow(dead_code)]

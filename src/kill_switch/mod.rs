@@ -177,6 +177,7 @@ impl KillSwitch {
     }
 
     /// Returns the set of currently-killed server names (snapshot).
+    #[cfg(test)]
     #[must_use]
     pub fn killed_servers(&self) -> Vec<String> {
         self.killed.iter().map(|s| s.clone()).collect()
