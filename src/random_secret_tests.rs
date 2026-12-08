@@ -314,13 +314,12 @@ const ENTROPY_LOCK: &[(&str, &str, &[&str])] = &[
             "jsonschema-value",
             "rand_core",
             "referencing",
-            "tempfile",
         ],
     ),
     (
         "getrandom",
         "0.4.3",
-        &["jobserver", "quinn-proto", "rand", "uuid"],
+        &["jobserver", "quinn-proto", "rand", "tempfile", "uuid"],
     ),
     (
         "rand",
@@ -352,7 +351,7 @@ const ENTROPY_LOCK: &[(&str, &str, &[&str])] = &[
             "x509-parser",
         ],
     ),
-    ("uuid", "1.28.0", &["mcp-gateway", "tower-http"]),
+    ("uuid", "1.29.3", &["mcp-gateway", "tower-http"]),
 ];
 
 /// The gateway's own declarations of the entropy crates it calls, as written
