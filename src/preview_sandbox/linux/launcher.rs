@@ -73,16 +73,17 @@ impl Prepared {
     /// the binds and, when the plan fetches a package, from the proxy's own
     /// allowlist: the one place a started preview's record is built.
     pub(super) fn isolation(&self) -> Isolation {
-        let mut isolation = Isolation::linux(&self.plan);
         let fetches = self
             .plan
             .fetch
             .as_ref()
             .is_some_and(|f| f.npm.is_some() || f.uv.is_some());
-        if let (true, Some(proxy)) = (fetches, &self.proxy) {
-            isolation.network.fetch = Some(proxy.allowlist());
-        }
-        isolation
+        let fetch = self
+            .proxy
+            .as_ref()
+            .filter(|_| fetches)
+            .map(AllowlistProxy::allowlist);
+        Isolation::linux(&self.plan, fetch)
     }
 }
 

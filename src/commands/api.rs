@@ -635,13 +635,17 @@ fn render_response(
                 .outcome(json_output, &[token]);
             }
         };
-        (
-            stdout,
+        // An empty 204 is a plain success: there is no body to explain.
+        let note = if response.body.is_empty() && response.status == reqwest::StatusCode::NO_CONTENT
+        {
+            String::new()
+        } else {
             format!(
                 "api: the gateway answered {} with a non-JSON body\n",
                 response.status
-            ),
-        )
+            )
+        };
+        (stdout, note)
     };
     // api's body already passed its entry-loss check above; the note is redacted and gated by `success`.
     // The CLI prints no headers, so the revision a conditional write needs is

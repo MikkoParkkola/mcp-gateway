@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for listing unused secret entries and deleting one at a time.
 
-use super::super::settings_unused::{StoreQuery, delete_unused_entry, list_unused, refusal_status};
+use super::super::settings_unused::{
+    StoreQuery, delete_unused_entry, list_unused, lost_task, refusal_status,
+};
 #[cfg(unix)]
 use super::test_support::set;
 use super::test_support::{BASE, Route, client, decode, secret};
@@ -397,15 +399,33 @@ fn refusal_statuses() {
         (DeleteRefused::Named, StatusCode::CONFLICT),
         (DeleteRefused::Pending, StatusCode::CONFLICT),
         (DeleteRefused::Busy, StatusCode::CONFLICT),
-        (DeleteRefused::KeychainUnavailable, StatusCode::CONFLICT),
         (DeleteRefused::TimedOut, StatusCode::SERVICE_UNAVAILABLE),
         (
-            DeleteRefused::Failed("store-canary".into()),
+            DeleteRefused::NotAttempted("nothing sent".into()),
+            StatusCode::CONFLICT,
+        ),
+        (
+            DeleteRefused::Unconfirmed("store-canary".into()),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
     ] {
         assert_eq!(refusal_status(&refused), status, "{ROW}: {refused:?}");
     }
+}
+
+#[test]
+fn a_lost_delete_task_is_unconfirmed() {
+    const ROW: &str = "a_lost_delete_task_is_unconfirmed";
+    let refused = lost_task();
+    assert!(
+        matches!(refused, DeleteRefused::Unconfirmed(_)),
+        "{ROW}: {refused:?}"
+    );
+    assert_eq!(
+        refusal_status(&refused),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{ROW}"
+    );
 }
 
 /// Only a capability file under a directory the on-disk config lists names the
@@ -461,7 +481,8 @@ async fn delete_refuses_env_named() {
     assert!(secret_file(&route, &name).is_file(), "{ROW} file remains");
 }
 
-/// Off Unix a files delete is refused before the store is touched: 503, and the file stays.
+/// Off Unix a files delete is refused before the store is touched: 409 `not_attempted`,
+/// and the file stays.
 #[cfg(not(unix))]
 #[tokio::test]
 async fn delete_route_files_refused_off_unix() {
@@ -469,11 +490,7 @@ async fn delete_route_files_refused_off_unix() {
     const VALUE: &str = "unused-off-unix-canary";
     let (route, name) = unnamed_entry(ROW, VALUE).await;
     let response = delete(&route, &name, "files", true).await;
-    assert_eq!(
-        response.status(),
-        StatusCode::SERVICE_UNAVAILABLE,
-        "{ROW}: delete"
-    );
+    assert_eq!(response.status(), StatusCode::CONFLICT, "{ROW}: delete");
     assert!(secret_file(&route, &name).is_file(), "{ROW}: file remains");
 }
 
@@ -501,20 +518,6 @@ async fn delete_refuses_hard_linked_entry_behind_symlinked_config() {
     assert_eq!(status, StatusCode::CONFLICT, "{ROW}: hard link {body}");
     assert_eq!(body["error"], "named", "{ROW}: refused as named");
     assert!(entry.is_file(), "{ROW}: file remains");
-}
-
-/// Where the system keychain can finish a timed-out delete after the route has
-/// released its locks, a keychain delete is refused before anything is touched.
-#[cfg(any(target_os = "macos", windows))]
-#[tokio::test]
-async fn delete_route_keychain_refused_here() {
-    const ROW: &str = "delete_route_keychain_refused_here";
-    let route = Route::new(BASE).await;
-    let before = route.text();
-    let (status, body) = decode(delete(&route, SHAPED, "keychain", true).await).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-    assert_eq!(body["error"], "keychain_delete_unavailable", "{ROW}");
-    assert_eq!(route.text(), before, "{ROW}: gateway.yaml unchanged");
 }
 
 /// A delete that finds the config being written answers 409 busy with a Retry-After,
@@ -563,3 +566,7 @@ async fn delete_without_reload_answers_409() {
     );
     assert_eq!(route.text(), before, "{ROW}: gateway.yaml unchanged");
 }
+
+// An entry whose delete may still be running: the writer refuses it, the listing shows it.
+#[path = "settings_unused_pending_tests.rs"]
+mod pending_tests;

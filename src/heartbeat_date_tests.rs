@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the heartbeat's `install_date` (D1-D11), the body with and
-//! without it (B1-B3), the official-build gate (G1-G3) and its rule (O1-O7,
+//! without it (B1-B3), the version an official or self-built build reports
+//! (G1-G3) and the official rule (O1-O7,
 //! F1). Every "left out" row carries its own positive control.
 
 use std::collections::BTreeSet;
@@ -416,39 +417,53 @@ async fn every_sent_key_is_one_the_receiver_accepts() {
     assert!(sent.contains("install_date"), "{sent:?}");
 }
 
-/// G1. A release profile without the official mark is a development build.
+/// G1. A release build without the official mark sends, and reports its
+/// version with `+source`.
 #[test]
-fn an_unmarked_release_is_a_dev_build() {
-    let build = Build::gate(Build::Release, Origin::Unmarked);
-    assert_eq!(build, Build::Dev);
+fn an_unmarked_release_sends_a_source_version() {
+    assert_eq!(
+        reported_version(Origin::Unmarked),
+        format!("{}+source", env!("CARGO_PKG_VERSION"))
+    );
     let mut s = release();
-    s.build = build;
-    assert_eq!(decide(&s), Err(Skip::DevBuild));
-}
-
-/// G2. An official release build sends with nothing set.
-#[test]
-fn an_official_release_sends() {
-    let build = Build::gate(Build::Release, Origin::Official);
-    assert_eq!(build, Build::Release);
-    let mut s = release();
-    s.build = build;
-    assert!(s.env.is_empty());
+    s.build = Build::classify(false, false);
     assert_eq!(decide(&s), Ok(()));
 }
 
-/// G3. A development profile is a development build whatever its origin;
-/// an unmarked release is too (control).
+/// G2. An official build reports the crate version as published; an
+/// unmarked one does not (control).
 #[test]
-fn a_dev_profile_is_always_dev() {
-    for origin in [Origin::Official, Origin::Unmarked] {
-        assert_eq!(Build::gate(Build::Dev, origin), Build::Dev, "{origin:?}");
-    }
+fn an_official_build_sends_the_plain_version() {
     assert_eq!(
-        Build::gate(Build::Release, Origin::Unmarked),
-        Build::Dev,
+        reported_version(Origin::Official),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_ne!(
+        reported_version(Origin::Unmarked),
+        env!("CARGO_PKG_VERSION"),
         "control"
     );
+}
+
+/// G3. The sent body carries this compile's own version: `+source` exactly
+/// when the build script did not mark it official.
+#[tokio::test]
+async fn the_sent_version_follows_the_mark() {
+    let rx = Listener::start(Answer::NoContent).await;
+    let dir = tempfile::tempdir().expect("dir");
+    assert_eq!(
+        heartbeat_once(&release(), dir.path(), &test_client(), &rx.url(), nov19).await,
+        Outcome::Sent
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(&rx.requests()[0].body).expect("a JSON object");
+    let plain = env!("CARGO_PKG_VERSION");
+    let want = if cfg!(mcp_gateway_official) {
+        plain.to_owned()
+    } else {
+        format!("{plain}+source")
+    };
+    assert_eq!(body["version"], want);
 }
 
 /// O1. The marker `1` alone is official.

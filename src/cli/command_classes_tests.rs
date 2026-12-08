@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 60 with the `runtime-substrate` feature, 59 without (A3: an empty
+/// The leaf commands at the base, as typed: 67 with the `runtime-substrate` feature, 66 without (A3: an empty
 /// tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
@@ -16,6 +16,8 @@ const LEAVES: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "backends revive",
+    "backends update",
     "cap discover",
     "cap import",
     "cap import-url",
@@ -26,7 +28,11 @@ const LEAVES: &[&str] = &[
     "cap search",
     "cap test",
     "cap validate",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "doctor",
     "events dead-letters",
     "get",
@@ -44,6 +50,7 @@ const LEAVES: &[&str] = &[
     "provenance public-key",
     "provenance verify",
     "ranking eval",
+    "registry search",
     "remove",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
@@ -111,12 +118,20 @@ const WANT_JSON_CAPABLE: &[&str] = &[
     "validate",
 ];
 
-/// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3).
+/// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3; the seven
+/// gateway administration leaves print the gateway's JSON body unchanged).
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
     "provenance public-key",
+    "registry search",
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
@@ -150,12 +165,19 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The four commands on the shared error shape.
+/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
+    "registry search",
 ];
 
 fn real_leaves() -> Vec<String> {
@@ -590,16 +612,55 @@ fn cli_reference_lists_every_json_form() {
 
 // ── the safety family: which leaves confirm, preview, both or neither ───────
 
-/// The reviewed copies for the first PR: remove, setup wizard and skills remove confirm; the four leaves with a
-/// dry-run flag today preview; nothing does both until the dry-run PR; every other leaf is in NEITHER.
-const WANT_CONFIRMS: &[&str] = &["remove", "setup wizard", "skills remove"];
+/// The reviewed copies: `skills remove` confirms; the config writers that also ask (`remove`, `setup wizard`) confirm
+/// and preview; every other leaf with a dry-run flag previews (eight dry-run leaves in all); every other leaf is in
+/// NEITHER.
+const WANT_CONFIRMS: &[&str] = &["skills remove"];
 const WANT_PREVIEWS: &[&str] = &[
+    "add",
+    "cap discover",
     "cap import-url",
     "setup export",
     "skills generate",
     "upgrade",
 ];
-const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &[];
+const WANT_CONFIRMS_AND_PREVIEWS: &[&str] = &["remove", "setup wizard"];
+
+/// The dry-run leaves number eight: the six previews and the two that also confirm.
+#[test]
+fn eight_leaves_take_dry_run() {
+    assert_eq!(WANT_PREVIEWS.len() + WANT_CONFIRMS_AND_PREVIEWS.len(), 8);
+    let leaves = leaf_paths(&crate::cli::Cli::command());
+    let with_dry_run: Vec<&str> = leaves
+        .iter()
+        .filter(|(_, leaf)| leaf.get_arguments().any(|a| a.get_id() == "dry_run"))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let mut want: Vec<&str> = WANT_PREVIEWS
+        .iter()
+        .chain(WANT_CONFIRMS_AND_PREVIEWS)
+        .copied()
+        .collect();
+    want.sort_unstable();
+    assert_eq!(with_dry_run, want);
+}
+
+/// The mutant: the real tree with `dry_run` dropped from `add` fails the safety check, naming `add`.
+#[test]
+fn dropping_dry_run_from_add_fails_the_safety_check() {
+    let root = crate::cli::Cli::command().mut_subcommand("add", |add| {
+        let mut bare = clap::Command::new("add");
+        for arg in add.get_arguments().filter(|a| a.get_id() != "dry_run") {
+            bare = bare.arg(arg.clone());
+        }
+        bare
+    });
+    let defects = check(&root, &families(), FORMAT_RUN_PROVEN).expect_err("the mutant is caught");
+    assert!(
+        defects.contains(&"PREVIEWS: add has no dry_run argument".to_owned()),
+        "{defects:?}"
+    );
+}
 
 /// T4a: two families now; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, and the
 /// checker accepts the real tree.

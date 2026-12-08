@@ -262,6 +262,9 @@ impl Gateway {
         // Graceful drain: wait for in-flight requests to complete.
         // The semaphore has 10,000 permits; each in-flight request holds one.
         // We try to acquire all 10,000 (meaning all requests finished) with a timeout.
+        // A row's hand-off inside this drain, with the window it was given.
+        #[cfg(test)]
+        super::test_seams::run_inflight_drain_hook(inflight, drain_timeout);
         info!(target: RUN_TARGET, timeout = ?drain_timeout, "Draining in-flight requests...");
 
         let drain_result = tokio::time::timeout(drain_timeout, inflight.acquire_many(10_000)).await;

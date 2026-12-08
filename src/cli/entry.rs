@@ -67,7 +67,48 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
     let port_override = cli.port;
     let host_override = cli.host.clone();
 
+    // A gateway destination sends the web UI's own request instead of the
+    // local code below; decided before any local config read.
+    #[cfg(feature = "webui")]
+    match commands::remote_admin::route(cli.command.as_ref()) {
+        commands::remote_admin::Route::Local => {}
+        commands::remote_admin::Route::Refused(leaf, message) => {
+            return commands::usage(leaf, &message);
+        }
+        commands::remote_admin::Route::Remote(call, remote) => {
+            let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
+            return commands::remote_admin::run(
+                call,
+                remote,
+                load,
+                port_override,
+                host_override.as_deref(),
+            )
+            .await;
+        }
+    }
+
     match cli.command {
+        // Routed to the gateway above; without the web UI there is no route.
+        Some(
+            Command::Backends(_)
+            | Command::Registry(_)
+            | Command::Discovery(_)
+            | Command::Config(_),
+        ) => {
+            #[cfg(feature = "webui")]
+            {
+                fail(
+                    CliExit::LocalFailure,
+                    "this command was not routed to the gateway",
+                    "Report this as a bug; nothing was sent.",
+                )
+            }
+            #[cfg(not(feature = "webui"))]
+            {
+                without_webui("this command")
+            }
+        }
         Some(Command::Init {
             output,
             profile,
@@ -206,6 +247,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             output,
             configure_client,
             force,
+            dry_run,
         })) => {
             // On a terminal the wizard's own server selection is the question; off one only --yes may go on.
             if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -214,7 +256,14 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 );
             }
             let mode = commands::config_write::comment_loss(force);
-            commands::run_setup_command(yes, &output, configure_client, mode).await
+            commands::run_setup_command(
+                yes,
+                &output,
+                configure_client,
+                mode,
+                commands::config_write::RewriteMode::from_dry_run(dry_run),
+            )
+            .await
         }
         #[cfg(feature = "config-export")]
         Some(Command::Setup(SetupCommand::Export {
@@ -238,7 +287,9 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             env_file,
             keep_as_text,
             force,
+            dry_run,
             trailing_command,
+            ..
         }) => {
             let config = cli_config_or_default(config_path.as_deref());
             // Merge --command flag and trailing `-- cmd args...` (claude/codex style)
@@ -259,8 +310,11 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                         env_file: env_file.as_deref(),
                         keep_as_text: &keep_as_text,
                     },
-                    &config,
-                    commands::config_write::comment_loss(force),
+                    commands::config_write::ConfigWrite {
+                        path: &config,
+                        loss: commands::config_write::comment_loss(force),
+                        mode: commands::config_write::RewriteMode::from_dry_run(dry_run),
+                    },
                 )
                 .await
             }
@@ -276,11 +330,18 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     keep_as_text,
                     config,
                     force,
+                    dry_run,
                 );
                 without_webui("add")
             }
         }
-        Some(Command::Remove { name, force, yes }) => {
+        Some(Command::Remove {
+            name,
+            force,
+            yes,
+            dry_run,
+            ..
+        }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -290,15 +351,18 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     &config,
                     commands::config_write::comment_loss(force),
                     commands::confirm::Consent::from_flag(yes || force),
+                    commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
             }
             #[cfg(not(feature = "webui"))]
             {
-                let _ = (name, config, force, yes);
+                let _ = (name, config, force, yes, dry_run);
                 without_webui("remove")
             }
         }
-        Some(Command::List { json, available }) => {
+        Some(Command::List {
+            json, available, ..
+        }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -314,7 +378,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 without_webui("list")
             }
         }
-        Some(Command::Get { name, json }) => {
+        Some(Command::Get { name, json, .. }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
             {
@@ -679,50 +743,19 @@ async fn run_server(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Write discovered servers to a config file, literal env and header values
-/// through the secret store. Returns the file, how many servers were written
-/// and how many were skipped; each skipped one is named on stderr with its
-/// reasons, never a value.
-///
-/// # Errors
-///
-/// Nothing was written: every server was skipped, the secret store refused,
-/// or the file could not be loaded or saved.
-pub(crate) fn write_discovered_to_config(
-    servers: &[crate::discovery::DiscoveredServer],
-    config_path: Option<&Path>,
-    mode: crate::commands::config_write::CommentLoss,
-) -> crate::Result<(std::path::PathBuf, usize, usize)> {
-    use crate::cli_support::{Outcome, describe_skipped, plan_adopt_literals};
-
-    let path = config_path.map_or_else(
-        || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
-        std::path::Path::to_path_buf,
-    );
-
-    // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
-    let outcomes =
-        commands::config_write::write(&path, mode, |config| plan_adopt_literals(config, servers))
-            .map_err(crate::Error::Config)?
-            .outcomes;
-    for skipped in outcomes
-        .iter()
-        .filter(|o| matches!(o, Outcome::Skipped { .. }))
-    {
-        eprintln!(
-            "⚠️  Skipped discovered server {}",
-            describe_skipped(std::slice::from_ref(skipped))
-        );
-    }
-    let written = outcomes
-        .iter()
-        .filter(|o| matches!(o, Outcome::Adopted { .. }))
-        .count();
-    Ok((path, written, outcomes.len() - written))
-}
+// `cap discover --write-config`'s writer and its dry run.
+#[path = "entry_discovered_write.rs"]
+mod discovered_write;
+pub(crate) use discovered_write::{
+    discovered_config_path, preview_discovered_config, write_discovered_to_config,
+};
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "entry_remote_tests.rs"]
+mod remote_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "main_tests.rs"]

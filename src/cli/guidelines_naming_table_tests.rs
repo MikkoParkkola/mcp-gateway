@@ -34,13 +34,18 @@ const RULED: &[Ruled] = &[
     },
     Ruled {
         long: "--client-key",
-        meaning: "PEM private key for `--client-cert`",
+        meaning: "Path to the PEM private key for `--client-cert`",
         signature: sig_client_key,
     },
     Ruled {
         long: "--cn",
         meaning: "Common Name of the certificate",
         signature: sig_cn,
+    },
+    Ruled {
+        long: "--command",
+        meaning: "Shell command as a single string (alternative to trailing `-- cmd args...`)",
+        signature: sig_command,
     },
     Ruled {
         long: "--config",
@@ -51,6 +56,11 @@ const RULED: &[Ruled] = &[
         long: "--context-integrity-profile",
         meaning: "Context-integrity profile attached to generated draft policy defaults",
         signature: sig_context_integrity_profile,
+    },
+    Ruled {
+        long: "--description",
+        meaning: "Human-readable description (defaults to registry description when available)",
+        signature: sig_description,
     },
     Ruled {
         long: "--dry-run",
@@ -118,6 +128,16 @@ const RULED: &[Ruled] = &[
         signature: sig_registry,
     },
     Ruled {
+        long: "--source",
+        meaning: "Where the finds come from",
+        signature: sig_source,
+    },
+    Ruled {
+        long: "--url",
+        meaning: "HTTP URL for the server (streamable HTTP / SSE transport)",
+        signature: sig_url,
+    },
+    Ruled {
         long: "--validity-days",
         meaning: "Validity period in days",
         signature: sig_validity_days,
@@ -129,6 +149,18 @@ const RULED: &[Ruled] = &[
     },
 ];
 const EXCEPTIONS: &[Exception] = &[
+    Exception {
+        long: "--command",
+        leaf: "backends update",
+        meaning: "Replace the backend's stdio command",
+        ticket: "ruled 2026-12-07: update replaces a field; add's text describes how a new backend gets its defaults",
+    },
+    Exception {
+        long: "--description",
+        leaf: "backends update",
+        meaning: "Replace the backend's description",
+        ticket: "ruled 2026-12-07: update replaces a field; add's text describes how a new backend gets its defaults",
+    },
     Exception {
         long: "--force",
         leaf: "import apply",
@@ -231,6 +263,17 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--ca-cert", "events dead-letters", None),
     ("--ca-cert", "api", None),
     ("--ca-cert", "audit lookup-email", None),
+    ("--ca-cert", "add", None),
+    ("--ca-cert", "remove", None),
+    ("--ca-cert", "list", None),
+    ("--ca-cert", "get", None),
+    ("--ca-cert", "backends update", None),
+    ("--ca-cert", "backends revive", None),
+    ("--ca-cert", "registry search", None),
+    ("--ca-cert", "discovery list", None),
+    ("--ca-cert", "discovery adopt", None),
+    ("--ca-cert", "config show", None),
+    ("--ca-cert", "config reload", None),
     (
         "--ca-key",
         "tls issue-server",
@@ -247,10 +290,32 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--client-cert", "events dead-letters", None),
     ("--client-cert", "api", None),
     ("--client-cert", "audit lookup-email", None),
+    ("--client-cert", "add", None),
+    ("--client-cert", "remove", None),
+    ("--client-cert", "list", None),
+    ("--client-cert", "get", None),
+    ("--client-cert", "backends update", None),
+    ("--client-cert", "backends revive", None),
+    ("--client-cert", "registry search", None),
+    ("--client-cert", "discovery list", None),
+    ("--client-cert", "discovery adopt", None),
+    ("--client-cert", "config show", None),
+    ("--client-cert", "config reload", None),
     ("--client-key", "dashboard-link", None),
     ("--client-key", "events dead-letters", None),
     ("--client-key", "api", None),
     ("--client-key", "audit lookup-email", None),
+    ("--client-key", "add", None),
+    ("--client-key", "remove", None),
+    ("--client-key", "list", None),
+    ("--client-key", "get", None),
+    ("--client-key", "backends update", None),
+    ("--client-key", "backends revive", None),
+    ("--client-key", "registry search", None),
+    ("--client-key", "discovery list", None),
+    ("--client-key", "discovery adopt", None),
+    ("--client-key", "config show", None),
+    ("--client-key", "config reload", None),
     ("--cn", "tls issue-server", None),
     ("--cn", "tls issue-client", None),
     ("--config", "", None),
@@ -264,7 +329,11 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
         "import apply",
         Some("imported_tool_baseline"),
     ),
+    ("--dry-run", "add", Some("false")),
+    ("--dry-run", "cap discover", Some("false")),
     ("--dry-run", "cap import-url", Some("false")),
+    ("--dry-run", "remove", Some("false")),
+    ("--dry-run", "setup wizard", Some("false")),
     ("--dry-run", "skills generate", Some("false")),
     ("--dry-run", "setup export", Some("false")),
     ("--dry-run", "upgrade", Some("false")),
@@ -307,6 +376,17 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--gateway", "events dead-letters", None),
     ("--gateway", "api", None),
     ("--gateway", "audit lookup-email", None),
+    ("--gateway", "add", None),
+    ("--gateway", "remove", None),
+    ("--gateway", "list", None),
+    ("--gateway", "get", None),
+    ("--gateway", "backends update", None),
+    ("--gateway", "backends revive", None),
+    ("--gateway", "registry search", None),
+    ("--gateway", "discovery list", None),
+    ("--gateway", "discovery adopt", None),
+    ("--gateway", "config show", None),
+    ("--gateway", "config reload", None),
     ("--grant-id", "identity grants grant", None),
     ("--grant-id", "identity grants revoke", None),
     ("--json", "cap validate", Some("false")),
@@ -344,7 +424,15 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("--output", "tls init-ca", Some("/etc/mcp-gateway/tls")),
     ("--output", "tls issue-server", Some("/etc/mcp-gateway/tls")),
     ("--output", "tls issue-client", Some(".")),
+    ("--command", "add", None),
+    ("--description", "add", None),
+    ("--url", "add", None),
+    ("--url", "backends update", None),
+    ("--source", "discovery list", None),
+    ("--source", "discovery adopt", None),
     // Exception leaves: N1 compares each one's default too (only the help line and signature are excepted).
+    ("--command", "backends update", None),
+    ("--description", "backends update", None),
     ("--output", "init", Some("gateway.yaml")),
     ("--output", "setup wizard", Some("gateway.yaml")),
     (
@@ -556,6 +644,54 @@ fn sig_gateway() -> Signature {
         repeated: false,
         required: false,
         env: Some("MCP_GATEWAY_URL".into()),
+        possible: vec![],
+    }
+}
+
+fn sig_command() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("COMMAND".into()),
+        repeated: false,
+        required: false,
+        env: None,
+        possible: vec![],
+    }
+}
+
+fn sig_description() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("DESCRIPTION".into()),
+        repeated: false,
+        required: false,
+        env: None,
+        possible: vec![],
+    }
+}
+
+fn sig_source() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("SOURCE".into()),
+        repeated: false,
+        required: true,
+        env: None,
+        possible: vec!["gateway".into()],
+    }
+}
+
+fn sig_url() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("URL".into()),
+        repeated: false,
+        required: false,
+        env: None,
         possible: vec![],
     }
 }

@@ -16,6 +16,7 @@ pub use data_dir::gateway_data_dir;
 #[cfg(test)]
 pub(crate) use plan::plan_skipping_substitution;
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
+pub(crate) use plan::{STORED_PLACEHOLDER, plan_text};
 
 /// Load config from `path`, returning the default config, each switch decided
 /// by the environment alone, when the file is absent.
@@ -37,35 +38,6 @@ pub fn load_existing_or_default(path: &Path) -> crate::Result<Config> {
             path.display()
         ))),
     }
-}
-
-/// Serialize `config` as YAML and write it to `path`.
-///
-/// # Errors
-///
-/// Returns `Err` on validation, serialisation, or I/O failure, or when the
-/// existing file no longer loads.
-///
-/// Takes the cross-process config lock first ([`lock`]), waiting up to
-/// [`CLI_LOCK_WAIT`] while another writer holds it; this blocks the calling
-/// thread, so an async caller uses the reload module's write API instead.
-///
-/// Deprecated: it replaces the file from the caller's snapshot with no
-/// concurrency check, so a change another writer made after the snapshot
-/// was taken is lost. Use [`plan_config`], then [`ConfigPlan::apply`].
-/// Removal is planned for 5.0.
-#[deprecated(
-    since = "4.0.0",
-    note = "replaces gateway.yaml from the caller's snapshot with no concurrency check; use plan_config, then ConfigPlan::apply"
-)]
-pub fn write_config(path: &Path, config: &Config) -> Result<(), String> {
-    let locked = lock_for_cli(path)?;
-    locked.may_write(path)?;
-    write_config_with(&locked.target, config, CommentLoss::Rewrite, &locked.held).map_err(|e| {
-        match e {
-            Unwritten::Failed(message) | Unwritten::CommentLoss(message) => message,
-        }
-    })
 }
 
 #[path = "config_persistence_keyedit.rs"]
@@ -180,7 +152,7 @@ mod commit_tests;
 pub use scratch::write_text_atomic;
 use scratch::{
     SCRATCH_ATTEMPTS, ScratchClaimError, claim_scratch, next_scratch_seed, rename_with_retry,
-    write_yaml, write_yaml_at,
+    write_yaml_at,
 };
 pub(crate) use scratch::{create_new_private, create_private_replacing};
 #[cfg(test)]
@@ -302,31 +274,51 @@ fn cli_lock(path: &Path) -> Result<lock::Locked, String> {
         })
         .map_err(|e| not_locked(path, e))?;
     if locked.journal_pending {
-        return Err(format!(
-            "Not saved: {} has a write the gateway left pending ({}); start or reload the \
-             gateway, which recovers it (a reload on a gateway with an audit log records the \
-             recovery there), then run this command again.",
-            path.display(),
-            journal::journal_path(&locked.target).display()
-        ));
+        return Err(pending_refusal(path, &locked.target));
     }
     Ok(locked)
+}
+
+/// The refusal of a CLI write beside a pending replace journal: the CLI holds no audit sink, so its recovery would go
+/// unrecorded. `target` is `path` resolved.
+fn pending_refusal(path: &Path, target: &Path) -> String {
+    format!(
+        "Not saved: {} has a write the gateway left pending ({}); start or reload the \
+         gateway, which recovers it (a reload on a gateway with an audit log records the \
+         recovery there), then run this command again.",
+        path.display(),
+        journal::journal_path(target).display()
+    )
+}
+
+/// [`cli_lock`] for a preview of a write that creates the config, held until the preview is printed: the busy-lock
+/// and pending-journal refusals the real write meets, word for word. It may create the empty lock file, the one file
+/// a dry run may make.
+///
+/// # Errors
+///
+/// As [`cli_lock`].
+pub(crate) fn lock_for_preview(path: &Path) -> Result<lock::Locked, String> {
+    cli_lock(path)
+}
+
+/// [`cli_lock`]'s pending-journal refusal, checked read-only and without the lock: for a preview of a write that
+/// creates the config, so it makes neither the folder nor the lock sidecar.
+///
+/// # Errors
+///
+/// The refusal `cli_lock` gives for the same `path`, word for word.
+pub(crate) fn refuse_pending_journal(path: &Path) -> Result<(), String> {
+    if lock::journal_pending(path) {
+        let target = crate::identity_grants::journal::resolved(path);
+        return Err(pending_refusal(path, &target));
+    }
+    Ok(())
 }
 
 /// How long a synchronous writer (the CLI) waits for another writer's
 /// config lock: long enough to outlast a gateway's write and reload.
 pub(crate) const CLI_LOCK_WAIT: Duration = Duration::from_secs(30);
-
-/// Take the config lock for a CLI write, then load the file again under it.
-///
-/// The command loaded the file before it waited for the lock, so a file that
-/// no longer loads was changed meanwhile: it is refused, not replaced by the
-/// command's older copy. A missing file is still created.
-fn lock_for_cli(path: &Path) -> Result<lock::Locked, String> {
-    let locked = cli_lock(path)?;
-    load_locked(path, &locked).map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
-    Ok(locked)
-}
 
 /// [`load_existing_or_default`] for a lock holder: loads the target `path`'s
 /// lock resolved, or the default when it is absent ([`lock::Locked::absent`]),
@@ -421,7 +413,7 @@ impl From<String> for Unwritten {
     }
 }
 
-/// [`write_config`] with an explicit answer to a write that would drop the
+/// The write under the held config lock, with an explicit answer to a write that would drop the
 /// file's comments. Under [`CommentLoss::Refuse`], a `config` that is what
 /// the file already loads as writes nothing.
 ///
@@ -621,36 +613,6 @@ fn render(
     Ok(Some((yaml, dropped)))
 }
 
-/// Write `yaml` to a scratch file next to `path`, then rename it over `path`.
-///
-/// The rename is what makes the write atomic: a reader sees either the old
-/// file or the new one, never a half-written one. Writing in place instead
-/// would leave the config truncated if the process died mid-write, which is
-/// exactly the config a restart needs to be intact.
-///
-/// This path is deliberately not platform-gated. An earlier version wrote in
-/// place on Windows, so the one platform without a crash-safe write was also
-/// the one no test covered.
-/// Write pre-rendered config text through the same secure path as [`write_config`].
-///
-/// It must not be replaced by `std::fs::write`: a starter config carries a
-/// generated admin credential.
-///
-/// Deprecated: it takes no config lock and checks nothing, so it replaces
-/// whatever another writer put there. Use [`edit_config_text`]. Removal is
-/// planned for 5.0.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be created or replaced.
-#[deprecated(
-    since = "4.0.0",
-    note = "writes gateway.yaml with no config lock and no check; use edit_config_text"
-)]
-pub fn write_config_text(path: &Path, yaml: &str) -> Result<(), String> {
-    write_yaml(path, yaml)
-}
-
 #[cfg(tp3)]
 #[cfg(test)]
 #[path = "config_persistence_cli_recovery_tests.rs"]
@@ -664,6 +626,11 @@ mod tests;
 #[cfg(test)]
 #[path = "config_persistence_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "config_persistence_api_guard_tests.rs"]
+mod api_guard_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

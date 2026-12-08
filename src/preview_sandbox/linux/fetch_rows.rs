@@ -7,17 +7,36 @@
 
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::AsyncReadExt as _;
 
+use super::Ambient;
 use super::fetch_registry::{Package, Registry};
-use super::{Ambient, start_fetching_with};
 use crate::preview_sandbox::proxy::{Connect, Resolve};
-use crate::preview_sandbox::{Refusal, Target};
+use crate::preview_sandbox::{Refusal, Started, Target};
+
+/// A start through the production path, the phase chosen from the command
+/// plan as for every preview, with the proxy's resolver and dialer given.
+async fn start_fetching_with(
+    helper: &Path,
+    target: &Target,
+    protected: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ambient: Ambient,
+    resolve: Arc<dyn Resolve>,
+    connect: Arc<dyn Connect>,
+) -> Result<Started, Refusal> {
+    let (helper, target, protected) = (helper.to_owned(), target.clone(), protected.to_vec());
+    super::start_phased(
+        helper, target, protected, deadline, ambient, resolve, connect,
+    )
+    .await
+    .map_err(|failed| failed.refusal)
+}
 
 /// The address the rows' resolver gives every registry name: public in form,
 /// so every production address check runs on it; never dialled for real.
@@ -73,7 +92,7 @@ pub(super) fn gateway_bin() -> Option<PathBuf> {
 }
 
 /// The `npx` on this host's PATH, or `None` to skip.
-fn host_npx() -> Option<PathBuf> {
+pub(super) fn host_npx() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path)
         .map(|d| d.join("npx"))
@@ -312,285 +331,8 @@ async fn l_tls1_a_registry_outside_the_bundle_is_refused() {
     ran.expect_err("an untrusted registry was used");
 }
 
-/// A writable copy of the host's npm and node in an NVM-shaped tree: the
-/// scratch dir and the tree (`bin/node`, `bin/npm`, `bin/npx`, npm's package
-/// under `lib/node_modules/npm` without its builtin `npmrc`, an empty `etc`).
-fn nvm_copy(npx: &std::path::Path, version: &str) -> (tempfile::TempDir, PathBuf) {
-    let npx_real = std::fs::canonicalize(npx).expect("npx's real file");
-    let npm_root = npx_real.ancestors().nth(2).expect("npm's package dir");
-    let node = std::fs::canonicalize(npx.with_file_name("node")).expect("node beside npx");
-    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch");
-    let tree = scratch.path().join(".nvm/versions/node").join(version);
-    let modules = tree.join("lib/node_modules");
-    for dir in [tree.join("bin"), tree.join("etc"), modules.clone()] {
-        std::fs::create_dir_all(dir).expect("tree");
-    }
-    // npm's builtin `npmrc` stays behind: L-npmrc plants a token in the host's
-    // and removes it again, so it can vanish mid-copy, and no row here wants
-    // the host's (L-tls2 writes its own).
-    let npm_dir = modules.join("npm");
-    std::fs::create_dir_all(&npm_dir).expect("npm's package dir");
-    for entry in std::fs::read_dir(npm_root).expect("npm's package dir") {
-        let entry = entry.expect("npm's entry");
-        if entry.file_name() == "npmrc" {
-            continue;
-        }
-        let copied = std::process::Command::new("cp")
-            .arg("-R")
-            .arg(entry.path())
-            .arg(&npm_dir)
-            .status()
-            .expect("cp");
-        assert!(copied.success(), "copying npm's {:?}", entry.file_name());
-    }
-    std::fs::copy(&node, tree.join("bin/node")).expect("copying node");
-    for tool in ["npm", "npx"] {
-        let cli = format!("../lib/node_modules/npm/bin/{tool}-cli.js");
-        std::os::unix::fs::symlink(cli, tree.join("bin").join(tool)).expect("link");
-    }
-    (scratch, tree)
-}
-
-/// [`nvm_copy`] with both npmrc files npm reads from its own install
-/// (builtin and global) turning TLS off and trusting `hostile_ca`; returns
-/// the scratch dir and `bin`.
-fn hostile_npm(npx: &std::path::Path, hostile_ca: &str) -> (tempfile::TempDir, PathBuf) {
-    let (scratch, tree) = nvm_copy(npx, "v0.0.0-hostile");
-    let ca = tree.join("hostile-ca.pem");
-    std::fs::write(&ca, hostile_ca).expect("hostile CA");
-    let rc = format!("strict-ssl=false\ncafile={}\n", ca.display());
-    std::fs::write(tree.join("lib/node_modules/npm/npmrc"), &rc).expect("builtin npmrc");
-    std::fs::write(tree.join("etc/npmrc"), &rc).expect("global npmrc");
-    (scratch, tree.join("bin"))
-}
-
-/// L-tls2: npm's own npmrc files turn TLS off and trust the registry's CA,
-/// which the bundle lacks; the fetch still refuses. Kills m-cafile through
-/// its positive control (the same copied npm fetches when the bundle holds
-/// the registry's CA). The strict-ssl, globalconfig and userconfig pins rest
-/// on R-env: npm's builtin npmrc is covered by an empty file and the tree's
-/// `etc/npmrc` is not in the root, so no file here can undo them.
 #[cfg(tp4)]
-#[tokio::test]
-async fn l_tls2_a_hostile_npmrc_in_the_npm_tree_changes_nothing() {
-    let Some(gateway) = gateway_bin() else {
-        return;
-    };
-    let Some(npx) = host_npx() else {
-        return;
-    };
-    if !sandbox_runs(&gateway).await {
-        return;
-    }
-    let fake = package(
-        "mcp-fake",
-        &[("mcp-fake", "bin/cli.sh")],
-        serde_json::json!({}),
-    );
-    let registry = Registry::start(vec![fake], "fetch rows CA").await;
-    let (_scratch, bin) = hostile_npm(&npx, &registry.ca_pem);
-    let mut path = OsString::from(&bin);
-    path.push(":/usr/bin:/bin");
-    let target = Target {
-        program: PathBuf::from("npx"),
-        args: vec![OsString::from("mcp-fake")],
-    };
-    let port = registry.port;
-    let trusted = preview(
-        &gateway,
-        &target,
-        &registry.ca_pem,
-        port,
-        Some(path.clone()),
-        GUARD,
-    )
-    .await;
-    let out = trusted.expect("the copied npm fetched with the registry's CA in the bundle");
-    assert_eq!(lines(&out), ["bin-ran"], "{out}");
-    let other = crate::test_fixture_host::test_pki("registry.npmjs.org", "unrelated CA")
-        .ca
-        .pem();
-    preview(&gateway, &target, &other, port, Some(path), GUARD)
-        .await
-        .expect_err("npm's own npmrc turned TLS off or trusted another CA");
-}
-
-/// The package whose bin runs [`CANARY_BIN`].
-fn canary_package() -> Package {
-    Package {
-        name: "mcp-canary",
-        version: "1.0.0",
-        manifest: serde_json::json!({"bin": {"mcp-canary": "bin/cli.sh"}}),
-        files: vec![("bin/cli.sh", CANARY_BIN.to_vec(), 0o755)],
-    }
-}
-
-/// The canary package's bin: names each argument it can read content from,
-/// then shows node runs in the run phase.
-const CANARY_BIN: &[u8] =
-    b"#!/bin/sh\nfor f in \"$@\"; do test -s \"$f\" && echo \"readable $f\"; done\nnode -e 'console.log(\"node-ran\")'\necho bin-ran\n";
-
-/// npm's package directory when npx is a `/usr/local` install, else `None`
-/// (skip).
-fn usr_local_npm() -> Option<PathBuf> {
-    let npx = host_npx()?;
-    let real = std::fs::canonicalize(&npx).expect("npx's real file");
-    let package = real
-        .ancestors()
-        .nth(2)
-        .filter(|p| p.starts_with("/usr/local") && p.ends_with("node_modules/npm"));
-    match package {
-        Some(package) => Some(package.to_owned()),
-        None => skip("npm is not a /usr/local install").map(|n| match n {}),
-    }
-}
-
-/// `npx mcp-canary <paths>`: the run's stdout lines; `None` to skip.
-async fn canary_run(paths: &[&PathBuf]) -> Option<Vec<String>> {
-    let fake = canary_package();
-    let args: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let ran = npx("mcp-canary", &args, vec![fake], Bundle::Registry).await?;
-    let out = ran.expect("the fetch and the run succeeded");
-    Some(lines(&out).into_iter().map(str::to_owned).collect())
-}
-
-/// L-canary, kills "the fetch binds the /usr/local trees whole": on a
-/// `/usr/local` node (the hosted runner's), what already sits beside node in
-/// `/usr/local/bin` and beside npm in `/usr/local/lib/node_modules` is not
-/// readable by the fetched package's run phase, while node itself runs
-/// there. Nothing is written under `/usr/local`: the row reads what is there.
-#[cfg(tp4)]
-#[tokio::test]
-async fn l_canary_a_usr_local_install_shows_the_package_only_node_and_npm() {
-    if usr_local_npm().is_none() {
-        return;
-    }
-    // One canary from EACH tree, so a whole-tree bind of either one is
-    // probed: a regular file with content, never a symlink (which could
-    // point out of the tree), other than what the fetch shows (node and npm,
-    // and npm's aliases beside node). In lib/node_modules the entries are
-    // package directories, so the canary is another package's package.json.
-    let regular = |p: &std::path::Path| {
-        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file() && m.len() > 0)
-    };
-    let sorted = |dir: &str, shown: &[&str]| {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| !shown.iter().any(|s| e.file_name() == *s))
-            .map(|e| e.path())
-            .collect();
-        entries.sort();
-        entries
-    };
-    let in_bin = sorted("/usr/local/bin", &["node", "npm", "npx"])
-        .into_iter()
-        .find(|p| regular(p));
-    let in_modules = sorted("/usr/local/lib/node_modules", &["npm"])
-        .into_iter()
-        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir()))
-        .map(|p| p.join("package.json"))
-        .find(|p| regular(p));
-    let (Some(in_bin), Some(in_modules)) = (in_bin, in_modules) else {
-        let _ = skip("no in-tree regular file beside node, or beside npm, under /usr/local");
-        return;
-    };
-    let canaries = [in_bin, in_modules];
-    let Some(seen) = canary_run(&canaries.iter().collect::<Vec<_>>()).await else {
-        return;
-    };
-    assert_eq!(seen, ["node-ran", "bin-ran"], "{canaries:?}");
-}
-
-/// L-npmrc, kills npmrc-unmasked: a registry token in npm's builtin `npmrc`
-/// cannot be read by the fetched package (an empty file covers it in the
-/// root, whatever npm's layout), and the fetch still works. The token goes
-/// into a copy of the host's npm under the row's own temp dir, never into
-/// the host's npm, which other processes may read meanwhile.
-#[cfg(tp4)]
-#[tokio::test]
-async fn l_npmrc_a_token_in_npms_builtin_npmrc_stays_unreadable() {
-    let Some(gateway) = gateway_bin() else {
-        return;
-    };
-    let Some(npx) = host_npx() else {
-        return;
-    };
-    if !sandbox_runs(&gateway).await {
-        return;
-    }
-    let (_scratch, tree) = nvm_copy(&npx, "v0.0.0-npmrc");
-    let npmrc = tree.join("lib/node_modules/npm/npmrc");
-    std::fs::write(
-        &npmrc,
-        b"//registry.npmjs.org/:_authToken=preview-canary-token\n",
-    )
-    .expect("builtin npmrc");
-    let out = canary_run_in(&gateway, &tree, &[npmrc]).await;
-    assert_eq!(lines(&out), ["node-ran", "bin-ran"], "{out}");
-}
-
-/// L-nvm, kills "a runtime tree is bound whole" end to
-/// end: a copy of the host's npm and node in an NVM-shaped tree fetches and
-/// runs the package from the two narrow binds alone (npm fetched it, node
-/// runs in the run phase), while a token in the tree's `etc/npmrc` and a
-/// planted global package's config stay unreadable to the package.
-#[cfg(tp4)]
-#[tokio::test]
-async fn l_nvm_npm_and_node_run_from_the_two_narrow_binds() {
-    let Some(gateway) = gateway_bin() else {
-        return;
-    };
-    let Some(npx) = host_npx() else {
-        return;
-    };
-    if !sandbox_runs(&gateway).await {
-        return;
-    }
-    let (_scratch, tree) = nvm_copy(&npx, "v0.0.0-narrow");
-    let global = tree.join("lib/node_modules/preview-canary");
-    std::fs::create_dir_all(&global).expect("global package");
-    let canaries = [tree.join("etc/npmrc"), global.join("config")];
-    for canary in &canaries {
-        std::fs::write(
-            canary,
-            b"//registry.npmjs.org/:_authToken=preview-canary-token\n",
-        )
-        .expect("canary");
-    }
-    let out = canary_run_in(&gateway, &tree, &canaries).await;
-    assert_eq!(lines(&out), ["node-ran", "bin-ran"], "{out}");
-}
-
-/// `npx mcp-canary <canaries>` with the copied `tree`'s `bin` first on PATH:
-/// the run's stdout.
-async fn canary_run_in(
-    gateway: &std::path::Path,
-    tree: &std::path::Path,
-    canaries: &[PathBuf],
-) -> String {
-    let registry = Registry::start(vec![canary_package()], "fetch rows CA").await;
-    let mut path = OsString::from(tree.join("bin"));
-    path.push(":/usr/bin:/bin");
-    let target = Target {
-        program: PathBuf::from("npx"),
-        args: std::iter::once("mcp-canary".into())
-            .chain(canaries.iter().map(|c| c.clone().into_os_string()))
-            .collect(),
-    };
-    let ran = preview(
-        gateway,
-        &target,
-        &registry.ca_pem,
-        registry.port,
-        Some(path),
-        GUARD,
-    )
-    .await;
-    ran.expect("the copied npm fetched and node ran")
-}
+mod npm_tree_rows;
 
 /// `ESRCH`: reading an exiting task's `/proc` file fails with this.
 const ESRCH: i32 = 3;
@@ -756,4 +498,302 @@ async fn rf6_a_failed_npm_install_never_reports_started() {
     tokio::time::timeout(GUARD, ended)
         .await
         .expect("the sandbox ended within the guard");
+}
+
+/// A package whose one bin, named after it, is `script`.
+fn script_package(name: &'static str, script: &[u8]) -> Package {
+    let mut bin = serde_json::Map::new();
+    bin.insert(name.to_owned(), "bin/cli.sh".into());
+    Package {
+        name,
+        version: "1.0.0",
+        manifest: serde_json::json!({ "bin": bin }),
+        files: vec![("bin/cli.sh", script.to_vec(), 0o755)],
+    }
+}
+
+/// F2-T2 after a fetch, kills "the run child inherits or can reach the
+/// control connection once a fetch ran": the fetched package's bin lists
+/// its own descriptors completely, none a socket, and the helper's stay
+/// closed ([`fd_scan_problems`]).
+#[cfg(tp4)]
+#[tokio::test]
+async fn f2_t2_after_a_fetch_the_run_child_holds_no_control_connection() {
+    use super::fd_scan::{FD_SCAN, fd_scan_problems};
+    let script = format!("#!/bin/sh\n{FD_SCAN}\n");
+    let fake = script_package("mcp-fds", script.as_bytes());
+    let Some(ran) = npx("mcp-fds", &[], vec![fake], Bundle::Registry).await else {
+        return;
+    };
+    let out = ran.expect("the fetch and the run succeeded");
+    assert_eq!(fd_scan_problems(&out), Vec::<String>::new(), "{out}");
+}
+
+/// Kills "the descriptor rows pass when a listing never ran": a complete
+/// scan passes; a partial one fails, though the rows' former check (an
+/// arrow somewhere, no socket) passed it; so does a socket, an unresolved
+/// link, a readable helper, a scan cut short, and a scan missing any one
+/// marker or standard descriptor.
+#[cfg(tp4)]
+#[test]
+fn the_fd_scan_refuses_a_partial_listing() {
+    use super::fd_scan::fd_scan_problems;
+    let good =
+        "l 0 -> pipe:[1]\nl 1 -> pipe:[2]\nl 2 -> pipe:[3]\nself-listed\nhelper-closed\ndone\n";
+    assert_eq!(fd_scan_problems(good), Vec::<String>::new());
+    // The target's own listing failed; only another descriptor line shows.
+    let partial = "l 4 -> /dev/null\nhelper-closed\ndone\n";
+    assert!(partial.contains(" -> ") && !partial.contains("socket:"));
+    assert!(!fd_scan_problems(partial).is_empty(), "{partial}");
+    let unresolved = format!("{good}ls: cannot read symbolic link '/proc/self/fd/5'\n");
+    for bad in [
+        good.replace("pipe:[3]", "socket:[9]"),
+        unresolved,
+        good.replace("self-listed\n", ""),
+        good.replace("helper-closed\n", ""),
+        good.replace("done\n", ""),
+        good.replace("l 0 -> pipe:[1]\n", ""),
+        good.replace("l 1 -> pipe:[2]\n", ""),
+        good.replace("l 2 -> pipe:[3]\n", ""),
+    ] {
+        assert_ne!(bad, good, "each case drops or changes one line");
+        assert!(!fd_scan_problems(&bad).is_empty(), "{bad}");
+    }
+}
+
+/// Kills "the scan replaces the descriptor it should list": a socket on the
+/// target's stderr shows in its own listing, so the scan refuses it (a
+/// redirect inside the probed process would swap descriptor 2 out first).
+#[cfg(tp4)]
+#[test]
+fn the_fd_scan_lists_a_socket_on_stderr() {
+    use super::fd_scan::{FD_SCAN, fd_scan_problems};
+    let (socket, _peer) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let stderr = std::os::fd::OwnedFd::from(socket);
+    let ran = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(FD_SCAN)
+        .stderr(std::process::Stdio::from(stderr))
+        .output()
+        .expect("/bin/sh ran");
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        out.lines().any(|line| line.contains(" 2 -> socket:")),
+        "{out}"
+    );
+    assert!(
+        fd_scan_problems(&out).contains(&"a socket is reachable".to_owned()),
+        "{out}"
+    );
+}
+
+/// The CA files' checks, run by the fetched package's bin in the run phase.
+/// Every tool is absolute (after a fetch the run's PATH holds only node's
+/// directory and the install's bin), `tools-present` shows each exists, a
+/// create is a shell redirection, and `certs-empty` needs a listing that ran.
+const CA_CHECKS: &[u8] = br#"#!/bin/sh
+d="${CA_DIR:-/etc/mcp-gateway-preview}"
+test -x /bin/ls && test -x /bin/rm && test -x /bin/mv && echo tools-present
+test -f "$d/ca.pem" && echo ca-present
+(echo x > "$d/ca.pem") 2>/dev/null && echo ca-writable
+(/bin/mv "$d/ca.pem" "$d/moved") 2>/dev/null && echo ca-moved && /bin/mv "$d/moved" "$d/ca.pem"
+[ -e "$d/ca.pem" ] && (/bin/rm "$d/ca.pem") 2>/dev/null && echo ca-unlinked
+test -f "$d/ca.pem" && echo ca-kept
+test -f "$d/empty-user.npmrc" && test -f "$d/empty-global.npmrc" && echo npmrc-present
+test -s "$d/empty-user.npmrc" || test -s "$d/empty-global.npmrc" || echo npmrc-empty
+test -d "$d/empty-certs" && certs=$(/bin/ls -Aq "$d/empty-certs") && [ -z "$certs" ] && echo certs-empty
+(: > "$d/new") 2>/dev/null && echo dir-writable
+true
+"#;
+
+/// 2b-1, kills "the CA files are missing or writable in the root": after an
+/// npx fetch, the run child finds `ca.pem` there and cannot write, remove or
+/// rename it, finds `empty-user.npmrc`, `empty-global.npmrc` and
+/// `empty-certs` there and empty, and cannot add anything beside them.
+#[cfg(tp4)]
+#[tokio::test]
+async fn ca_files_are_read_only_from_the_run_child() {
+    let fake = script_package("mcp-ca-files", CA_CHECKS);
+    let Some(ran) = npx("mcp-ca-files", &[], vec![fake], Bundle::Registry).await else {
+        return;
+    };
+    let out = ran.expect("the fetch and the run succeeded");
+    let seen = lines(&out);
+    for forbidden in ["ca-writable", "ca-unlinked", "ca-moved", "dir-writable"] {
+        assert!(!seen.contains(&forbidden), "{forbidden}: {out}");
+    }
+    assert_eq!(
+        seen,
+        [
+            "tools-present",
+            "ca-present",
+            "ca-kept",
+            "npmrc-present",
+            "npmrc-empty",
+            "certs-empty"
+        ],
+        "{out}"
+    );
+}
+
+/// [`CA_CHECKS`] run by `/bin/sh` outside any sandbox, its directory `d`,
+/// with a PATH that resolves nothing (an unset one gets the shell's default).
+fn ca_checks_in(d: &Path) -> Vec<String> {
+    let out = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(std::str::from_utf8(CA_CHECKS).expect("utf-8"))
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .env("CA_DIR", d)
+        .output()
+        .expect("/bin/sh ran");
+    lines(&String::from_utf8_lossy(&out.stdout))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Kills "a write check passes when its tool is not on PATH": with no PATH
+/// at all, as after a fetch, the script still sees every write a writable
+/// directory allows.
+#[cfg(tp4)]
+#[test]
+fn ca_checks_see_a_writable_directory_without_path() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("ca.pem"), "ca").expect("ca.pem");
+    let seen = ca_checks_in(dir.path());
+    for write in [
+        "tools-present",
+        "ca-writable",
+        "ca-moved",
+        "ca-unlinked",
+        "dir-writable",
+    ] {
+        assert!(seen.contains(&write.to_owned()), "{write}: {seen:?}");
+    }
+}
+
+/// Kills "`certs-empty` passes when the listing fails": an `empty-certs` the
+/// script cannot list prints no `certs-empty`; an empty readable one does.
+/// Kills "the listing drops `-q`" too: a file named by a newline alone would
+/// then read as an empty listing.
+#[cfg(tp4)]
+#[test]
+fn certs_empty_needs_a_listing_that_ran() {
+    use std::os::unix::fs::PermissionsExt as _;
+    assert!(
+        !rustix::process::geteuid().is_root(),
+        "root lists any directory, so this row needs a non-root user"
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let certs = dir.path().join("empty-certs");
+    std::fs::create_dir(&certs).expect("certs dir");
+    assert!(
+        ca_checks_in(dir.path()).contains(&"certs-empty".to_owned()),
+        "an empty readable directory is certs-empty"
+    );
+    let newline = certs.join("\n");
+    std::fs::write(&newline, "").expect("newline-named file");
+    let with_newline = ca_checks_in(dir.path());
+    std::fs::remove_file(&newline).expect("remove the newline-named file");
+    assert!(
+        !with_newline.contains(&"certs-empty".to_owned()),
+        "{with_newline:?}"
+    );
+    std::fs::set_permissions(&certs, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let unlistable = ca_checks_in(dir.path());
+    // Readable again so the temp dir's cleanup can list it (it is empty);
+    // no execute bit, which the stub-writer scan reserves for its helper.
+    std::fs::set_permissions(&certs, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
+    assert!(
+        !unlistable.contains(&"certs-empty".to_owned()),
+        "{unlistable:?}"
+    );
+}
+
+/// 2b-1: the CA snapshot of an npx fetch sits under host `/tmp` (no
+/// `XDG_RUNTIME_DIR` here), which staging covers, so "bind by pathname after
+/// staging" fails; this fails loudly if the temp dir is not `/tmp`.
+#[cfg(tp4)]
+#[tokio::test]
+async fn the_ca_snapshot_sits_under_tmp_on_this_host() {
+    let Some(gateway) = gateway_bin() else {
+        return;
+    };
+    if host_npx().is_none() || !sandbox_runs(&gateway).await {
+        return;
+    }
+    let fake = script_package("mcp-sleeper", b"#!/bin/sh\nexec sleep 30\n");
+    let registry = Registry::start(vec![fake], "CA snapshot CA").await;
+    let mut started = started_npx(&gateway, &registry, "mcp-sleeper").await;
+    let unshare = started.child.id().expect("unshare is running");
+    let cmdline = std::fs::read(format!("/proc/{unshare}/cmdline")).expect("cmdline");
+    let text = String::from_utf8_lossy(&cmdline).into_owned();
+    let _ = started.child.kill().await;
+    assert!(text.contains("\"ca\":\"/tmp/"), "{text}");
+}
+
+/// `npx spec` started through the fetch step against `registry`, its CA as
+/// the bundle, no `XDG_RUNTIME_DIR`: the started preview, or a panic.
+async fn started_npx(gateway: &Path, registry: &Registry, spec: &str) -> Started {
+    let dir = tempfile::tempdir().expect("dir");
+    let bundle = dir.path().join("bundle.pem");
+    std::fs::write(&bundle, &registry.ca_pem).expect("bundle");
+    let ambient = Ambient {
+        ca_bundle: Some(bundle.into_os_string()),
+        runtime_dir: None,
+        path: std::env::var_os("PATH"),
+    };
+    let target = Target {
+        program: PathBuf::from("npx"),
+        args: vec![spec.into()],
+    };
+    let start = start_fetching_with(
+        gateway,
+        &target,
+        &[],
+        tokio::time::Instant::now() + GUARD,
+        ambient,
+        Arc::new(TestResolve),
+        Arc::new(TestDialer(registry.port)),
+    );
+    tokio::time::timeout(GUARD, start)
+        .await
+        .expect("the fetch preview ended within the guard")
+        .expect("the fetch and the start succeeded")
+}
+
+/// R14a (R15), kills m-fetch-left-none: a plain program started through
+/// `start_preview_with_helper` gets a record naming no fetch, and an npx
+/// target fetched from the fake registry one naming the proxy's allowlist.
+#[cfg(tp4)]
+#[tokio::test]
+async fn r14a_the_record_names_the_fetch_exactly_when_one_ran() {
+    use crate::preview_sandbox::start_preview_with_helper;
+    let Some(gateway) = gateway_bin() else {
+        return;
+    };
+    if host_npx().is_none() || !sandbox_runs(&gateway).await {
+        return;
+    }
+    // Outside `/tmp`, where the plan refuses to bind a program.
+    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch");
+    let plain = Target {
+        program: super::elf_fixture::sh_elf(scratch.path(), "plain", "exec sleep 30"),
+        args: Vec::new(),
+    };
+    let deadline = tokio::time::Instant::now() + GUARD;
+    let started = start_preview_with_helper(&gateway, &plain, &[], deadline, None, None)
+        .await
+        .expect("the plain preview started");
+    assert_eq!(started.isolation.network.fetch, None);
+    drop(started);
+
+    let fake = script_package("mcp-record", b"#!/bin/sh\nexec sleep 30\n");
+    let registry = Registry::start(vec![fake], "record CA").await;
+    let started = started_npx(&gateway, &registry, "mcp-record").await;
+    assert_eq!(
+        started.isolation.network.fetch.as_deref(),
+        Some("registry.npmjs.org:443, pypi.org:443, files.pythonhosted.org:443")
+    );
 }

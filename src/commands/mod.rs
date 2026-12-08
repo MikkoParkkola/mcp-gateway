@@ -12,6 +12,8 @@ mod accounts;
 mod add_remove;
 #[cfg(feature = "webui")]
 mod api;
+#[cfg(feature = "webui")]
+pub(crate) mod remote_admin;
 // The router's rows drive the real CLI against a served router (test-only).
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use api::run_api_for_tests;
@@ -36,6 +38,7 @@ mod dashboard_link;
 #[cfg(feature = "discovery")]
 pub(crate) mod discover;
 mod doctor;
+pub(crate) mod dry_run;
 mod hash_key;
 mod identity;
 mod init_backends;
@@ -144,29 +147,54 @@ pub fn run_init_command(
     with_examples: bool,
     profile: InitProfile,
 ) -> ExitCode {
+    let (config_content, sample_files) = match init_inputs(output, with_examples, profile) {
+        Ok(inputs) => inputs,
+        Err(code) => return code,
+    };
+    match mcp_gateway::cli_support::write_init_files(output, &config_content, &sample_files) {
+        Ok(reference) => {
+            print_init_success(output, profile, !sample_files.is_empty(), &reference);
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(CliExit::LocalFailure, &e, &init_writable(output)),
+    }
+}
+
+/// The remedy for an `init` write that failed: the folder must exist and be writable.
+fn init_writable(output: &std::path::Path) -> String {
+    format!(
+        "Check that the folder of {} exists and that you can write to it.",
+        output.display()
+    )
+}
+
+/// `init`'s inputs: the template text, and each sample capability file with its content.
+type InitInputs = (String, Vec<(std::path::PathBuf, &'static str)>);
+
+/// `init`'s read-only checks and inputs, before anything is written: the destination must be absent and no sample
+/// path in the way; then the template text and the sample files. A refusal is printed as `init` prints it, and its
+/// exit code returned. The wizard's first-run dry run calls it too, so its refusals are `init`'s own.
+fn init_inputs(
+    output: &std::path::Path,
+    with_examples: bool,
+    profile: InitProfile,
+) -> Result<InitInputs, ExitCode> {
     if output.exists() {
-        return fail(
+        return Err(fail(
             CliExit::LocalFailure,
             &format!("{} already exists.", output.display()),
             "Remove it first or choose a different path with --output.",
-        );
+        ));
     }
-    let writable = || {
-        format!(
-            "Check that the folder of {} exists and that you can write to it.",
-            output.display()
-        )
-    };
-
     let sample_files = init_sample_capability_files(output, with_examples, profile);
     if let Err(e) = preflight_init_targets(output, &sample_files) {
         // A path in the way (a file where the folder goes, a sample already there) is named in the error.
         let remedy = if e.kind() == std::io::ErrorKind::AlreadyExists {
             "Remove the path named above, or choose a different path with --output.".to_owned()
         } else {
-            writable()
+            init_writable(output)
         };
-        return fail(CliExit::LocalFailure, &e.to_string(), &remedy);
+        return Err(fail(CliExit::LocalFailure, &e.to_string(), &remedy));
     }
 
     let (starter, skipped) = if with_examples && profile == InitProfile::Local {
@@ -177,15 +205,10 @@ pub fn run_init_command(
     for line in &skipped {
         eprintln!("{line}");
     }
-    let config_content = build_init_config(with_examples, profile, &starter);
-
-    match mcp_gateway::cli_support::write_init_files(output, &config_content, &sample_files) {
-        Ok(reference) => {
-            print_init_success(output, profile, !sample_files.is_empty(), &reference);
-            ExitCode::SUCCESS
-        }
-        Err(e) => fail(CliExit::LocalFailure, &e, &writable()),
-    }
+    Ok((
+        build_init_config(with_examples, profile, &starter),
+        sample_files,
+    ))
 }
 
 fn build_init_config(with_examples: bool, profile: InitProfile, starter: &str) -> String {
@@ -659,6 +682,10 @@ mod api_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 mod dashboard_link_tls_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_tests.rs"]
+mod remote_admin_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_exit_tests.rs"]

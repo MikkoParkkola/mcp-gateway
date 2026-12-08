@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A local command that fails says so in two stderr lines, `error: <what happened>` and then what to do, exits 1
 //! (2 for a wrong invocation), and keeps stdout to what it printed before failing. The table holds one entry per
-//! leaf of the real command tree except the four remote leaves, so a command added without an entry fails here.
+//! leaf of the real command tree except the remote leaves, so a command added without an entry fails here.
 //! Every leaf is checked through the built binary at `--log-level off`: a forced failure in the two-line shape, or,
 //! for a leaf with no local failure to force, a plain run that exits 0; `serve` keeps its own fatal-line contract.
 
@@ -27,11 +27,18 @@ use std::process::Output;
 use clap::CommandFactory as _;
 
 /// The remote leaves, which report on the remote error shape instead.
-const REMOTE: [&str; 4] = [
+const REMOTE: [&str; 11] = [
     "api",
     "audit lookup-email",
+    "backends revive",
+    "backends update",
+    "config reload",
+    "config show",
     "dashboard-link",
+    "discovery adopt",
+    "discovery list",
     "events dead-letters",
+    "registry search",
 ];
 
 /// What one stderr line must hold.
@@ -361,7 +368,7 @@ fn table() -> Vec<(&'static str, Expect)> {
                 text(&p.join("caps")),
             ],
             exit: 1,
-            stdout: "Discovering API spec from not-a-url ...\n".to_owned(),
+            stdout: "Discovering API spec from <invalid-url> ...\n".to_owned(),
             first: Pin::Starts("error: "),
             second: Pin::NonEmpty,
         }),
