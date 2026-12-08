@@ -328,7 +328,11 @@ fn roots_differing_in_non_utf8_bytes_never_share_a_store_id() {
     let base = private_tempdir().unwrap();
     let one = base.path().join(std::ffi::OsStr::from_bytes(b"r\xff"));
     let two = base.path().join(std::ffi::OsStr::from_bytes(b"r\xfe"));
-    assert_eq!(one.to_string_lossy(), two.to_string_lossy(), "lossy forms collide");
+    assert_eq!(
+        one.to_string_lossy(),
+        two.to_string_lossy(),
+        "lossy forms collide"
+    );
     for root in [&one, &two] {
         crate::events::create_private_dir(root).unwrap();
     }
