@@ -250,13 +250,49 @@ fn write_manifest(
     Ok(())
 }
 
+/// Whether a publication is a new authorization. Consent advances the key's
+/// generation, fencing every offer captured before it; a token rotation does
+/// not, because it authorizes nothing new.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Authorization {
+    Advance,
+    Keep,
+}
+
+/// The next revision of the authority. Every writer starts from here.
+#[cfg(unix)]
+fn successor(authority: &Authority) -> Result<Authority, ManifestRefusal> {
+    let mut next = authority.clone();
+    next.commit_revision = next
+        .commit_revision
+        .checked_add(1)
+        .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+    Ok(next)
+}
+
+/// Move one key's authorization generation forward inside `next`, so it lands
+/// in the same durable manifest as the transition that caused it.
+#[cfg(unix)]
+fn advance_generation(next: &mut Authority, digest: &str) -> Result<(), ManifestRefusal> {
+    let generation = next
+        .authorization_generations
+        .entry(digest.to_owned())
+        .or_insert(0);
+    *generation = generation
+        .checked_add(1)
+        .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+    Ok(())
+}
+
 /// Seal a record, make it the accepted candidate, and publish the manifest that
 /// names it. Shared by first consent, re-consent and refresh — they differ only
-/// in what they check beforehand.
+/// in what they check beforehand, and in whether they advance the generation.
 #[cfg(unix)]
 fn stage_publication(
     config: &StoreConfig,
     slot: &mut Option<Authority>,
+    authorization: Authorization,
     digest: &str,
     account: &AccountKey,
     record: &GrantRecord,
@@ -284,11 +320,10 @@ fn stage_publication(
         .entries
         .get(digest)
         .and_then(|entry| entry.record_basename.clone());
-    let mut next = authority.clone();
-    next.commit_revision = next
-        .commit_revision
-        .checked_add(1)
-        .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+    let mut next = successor(authority)?;
+    if matches!(authorization, Authorization::Advance) {
+        advance_generation(&mut next, digest)?;
+    }
     let legacy_migration = next
         .entries
         .get(digest)
@@ -347,7 +382,8 @@ fn publish(
     account: &AccountKey,
     record: &GrantRecord,
 ) -> Result<(), AccountError> {
-    stage_publication(config, slot, digest, account, record).map_err(|e| refusal_as_fault(&e))
+    stage_publication(config, slot, Authorization::Keep, digest, account, record)
+        .map_err(|e| refusal_as_fault(&e))
 }
 
 /// Replace only the manifest, keeping the four version fields the entry already
@@ -368,11 +404,9 @@ fn restate(
     let authority = slot
         .as_ref()
         .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
-    let mut next = authority.clone();
-    next.commit_revision = next
-        .commit_revision
-        .checked_add(1)
-        .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+    let mut next = successor(authority)?;
+    // Both restatements retire the authorization an open offer captured.
+    advance_generation(&mut next, digest)?;
     let entry = next
         .entries
         .get_mut(digest)
@@ -414,7 +448,15 @@ pub(in crate::personal_accounts) fn commit_grant(
     // slot the account already holds is not: the caller is asking for no room,
     // so freeing some would not help it, and `CapacityExhausted` would send it
     // to evict grants over what is a store fault.
-    stage_publication(config, slot, &digest, account, record).map_err(|refusal| match refusal {
+    let staged = stage_publication(
+        config,
+        slot,
+        Authorization::Advance,
+        &digest,
+        account,
+        record,
+    );
+    staged.map_err(|refusal| match refusal {
         ManifestRefusal::TooLarge if adds_entry => AccountError::CapacityExhausted,
         other => refusal_as_fault(&other),
     })
@@ -476,20 +518,38 @@ fn refusal_as_fault(refusal: &ManifestRefusal) -> AccountError {
 }
 
 impl Authority {
-    /// The account key's authorization generation. A key never fenced is 0.
-    pub(in crate::personal_accounts) fn authorization_generation(&self, _digest: &str) -> u64 {
-        0
+    /// The account key's authorization generation. A key never fenced is 0,
+    /// and so is every key in a manifest written before the counter existed.
+    pub(in crate::personal_accounts) fn authorization_generation(&self, digest: &str) -> u64 {
+        self.authorization_generations
+            .get(digest)
+            .copied()
+            .unwrap_or(0)
     }
 }
 
 /// Advance the account key's authorization generation and nothing else.
+///
+/// Works with or without a grant: on a key that was never committed this is
+/// the tombstone that fences a first-time connect. A fence adds no grant
+/// entry, so a manifest that no longer fits is a storage fault, not capacity.
 #[cfg(unix)]
 pub(in crate::personal_accounts) fn fence_authorization(
-    _config: &StoreConfig,
-    _slot: &mut Option<Authority>,
-    _account: &AccountKey,
+    config: &StoreConfig,
+    slot: &mut Option<Authority>,
+    account: &AccountKey,
 ) -> Result<(), AccountError> {
-    Ok(())
+    let digest = account.digest()?;
+    let fenced = (|| {
+        let authority = slot
+            .as_ref()
+            .ok_or(ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
+        let mut next = successor(authority)?;
+        advance_generation(&mut next, &digest)?;
+        let encoded = seal_authority(config, &next)?;
+        write_manifest(config, slot, &encoded, next)
+    })();
+    fenced.map_err(|e| refusal_as_fault(&e))
 }
 
 #[cfg(unix)]
