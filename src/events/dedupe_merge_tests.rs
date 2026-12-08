@@ -74,6 +74,34 @@ fn at(minute: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(1_800_000_000 + minute * 60, 0).expect("time")
 }
 
+/// A record its owner cannot read for now (mode 0000: private, so no policy
+/// refusal) fails the load rather than being skipped, so the next write
+/// does not replace it and a reopen still sees its ids.
+#[test]
+fn an_own_record_unreadable_for_now_is_retried_not_overwritten() {
+    // Root reads a 0000 file anyway, so the failure cannot be staged.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let dir = root.path().join("seen");
+    assert!(Seen::new(dir.clone(), 8).first_sighting("r", "a", at(0)));
+    let record = std::fs::read_dir(&dir)
+        .expect("seen")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let reopen = Reopen(record);
+    assert!(Seen::new(dir.clone(), 8).first_sighting("r", "b", at(1)));
+    drop(reopen);
+    assert!(
+        !Seen::new(dir, 8).first_sighting("r", "a", at(2)),
+        "the unreadable record was kept, not overwritten"
+    );
+}
+
 /// A load that failed after the directory check passed does not count as
 /// loaded: the next write merges the stored ids first, so a reopen still
 /// sees them.
