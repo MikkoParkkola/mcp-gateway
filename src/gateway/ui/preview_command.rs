@@ -363,21 +363,40 @@ async fn reap(child: Child) -> bool {
     }
 }
 
-/// Starts a task that reaps the killed `child` and then lets `busy` go, so
-/// no next preview starts while this one's process exists (D4). A wait that
-/// fails confirms nothing: Busy is then kept for the process's life, the same
-/// as a reap that never returns, and the task answers false.
-fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<bool> {
-    tokio::spawn(async move {
-        let reaped = reap(child).await;
-        if reaped {
-            drop(busy);
-        } else {
+/// Busy as the reaper holds it: let go only by [`ReapGuard::release`] after a
+/// confirmed reap. Dropped any other way (a failed wait, or a panic or cancel
+/// unwinding the reaper) it keeps the preview slot taken for the process's
+/// life, the same as a reap that never returns (D4).
+struct ReapGuard(Option<Busy>);
+
+impl ReapGuard {
+    fn release(mut self) {
+        drop(self.0.take());
+    }
+}
+
+impl Drop for ReapGuard {
+    fn drop(&mut self) {
+        if let Some(busy) = self.0.take() {
             tracing::error!(
                 "a command preview's sandbox process could not be confirmed reaped; \
                  previews stay refused as busy until the gateway restarts"
             );
             std::mem::forget(busy);
+        }
+    }
+}
+
+/// Starts a task that reaps the killed `child` and then lets `busy` go, so
+/// no next preview starts while this one's process exists (D4). Only a
+/// confirmed reap releases it; the task answers whether the reap was
+/// confirmed.
+fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<bool> {
+    tokio::spawn(async move {
+        let guard = ReapGuard(Some(busy));
+        let reaped = reap(child).await;
+        if reaped {
+            guard.release();
         }
         reaped
     })

@@ -177,21 +177,24 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
 /// serves one reap only, so none is left for a later row on this thread.
 pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
     let hold = STATE.with_borrow_mut(|state| state.hold.take());
-    match hold {
+    let waited = match hold {
         Some(Hold::Wall(delay)) => {
             tokio::time::sleep(delay).await;
-            let _ = child.wait().await;
+            child.wait().await
         }
         Some(Hold::Paused(delay)) => {
-            let _ = child.wait().await;
+            let waited = child.wait().await;
             tokio::time::pause();
             tokio::time::sleep(delay).await;
+            waited
         }
         Some(Hold::Fails) => return false,
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
-        None => {
-            let _ = child.wait().await;
-        }
+        None => child.wait().await,
+    };
+    // A real wait that failed is a failure too, as in production.
+    if waited.is_err() {
+        return false;
     }
     STATE.with_borrow_mut(|state| state.reaps += 1);
     true

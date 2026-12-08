@@ -107,8 +107,10 @@ impl PreviewPipe {
         *self.failure.lock()
     }
 
-    /// The method and code of the last error answer, if one came. Read only
-    /// by the web UI's preview route, so built only with it.
+    /// The method and code of the most recent answer to this pipe's own
+    /// request, when that answer was an error: any later successful answer
+    /// clears it. Read only by the web UI's preview route, so built only
+    /// with it.
     #[cfg(feature = "webui")]
     pub(crate) fn error_answer(&self) -> Option<(String, i32)> {
         self.error_answer.lock().clone()
