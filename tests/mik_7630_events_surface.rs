@@ -132,13 +132,30 @@ async fn discover_and_events_methods_pass_the_conformance_discovery_checks() {
 
 /// WIRE.2: declaring the identifier negotiates Events and not declaring it
 /// does not, but `events/*` is served either way (SEP-3415: the client MAY
-/// declare; gateway policy).
+/// declare; gateway policy). The negotiated value is read back from the
+/// dispatcher's debug record, so a dispatcher that stops recording it, or
+/// records one constant, fails here.
 #[tokio::test]
 async fn events_is_served_whether_or_not_the_client_declares_it() {
     let root = tempfile::tempdir().expect("root");
-    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    let gw = Gateway::start_with_env(
+        root.path(),
+        config(root.path(), &json!({})),
+        &[("RUST_LOG", "info,mcp_gateway::gateway::router=debug")],
+    )
+    .await;
     gw.event_names(Some(ALICE), Some(EVENT)).await;
-    for capabilities in [json!({"extensions": {EVENTS_EXT: {}}}), json!({})] {
+    for (capabilities, negotiated) in [
+        (json!({"extensions": {EVENTS_EXT: {}}}), "events_negotiated=true"),
+        (json!({}), "events_negotiated=false"),
+    ] {
+        let recorded = || {
+            gw.logs()
+                .lines()
+                .filter(|line| line.contains("events request") && line.contains(negotiated))
+                .count()
+        };
+        let before = recorded();
         let answer = gw
             .rpc_declaring(Some(ALICE), "events/list", json!({}), capabilities.clone())
             .await;
@@ -146,7 +163,65 @@ async fn events_is_served_whether_or_not_the_client_declares_it() {
             answer["result"]["events"].is_array(),
             "events/list with client capabilities {capabilities}: {answer}"
         );
+        // The log is written by the child; poll for the line, never sleep.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while recorded() == before && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            recorded(),
+            before + 1,
+            "client capabilities {capabilities} must record `{negotiated}` once: {}",
+            gw.logs()
+        );
     }
+}
+
+/// WIRE.4, discovery half: a 2025 session asking `server/discover` is not
+/// offered Events, even with the 2026 revision on and a populated catalogue,
+/// because `events/*` answers it -32601. An unversioned probe (no session, no
+/// revision header) still sees the offer: it has not said it cannot use it.
+#[tokio::test]
+async fn a_2025_session_discover_omits_events_with_the_revision_on() {
+    let root = tempfile::tempdir().expect("root");
+    let gw = Gateway::start(root.path(), config(root.path(), &json!({}))).await;
+    let names = gw.event_names(Some(ALICE), Some(EVENT)).await;
+    assert!(
+        names.iter().any(|n| n == EVENT),
+        "premise: the catalogue is populated: {names:?}"
+    );
+
+    let (_, session) = gw.legacy_initialize(ALICE).await;
+    let legacy = gw
+        .legacy_rpc(ALICE, &session, "server/discover", json!({}))
+        .await;
+    let caps = &legacy["result"]["capabilities"];
+    assert_eq!(
+        caps["extensions"].get(TASKS_EXT),
+        Some(&json!({})),
+        "premise: a 2025 session's discover answers a document: {legacy}"
+    );
+    assert!(
+        caps["extensions"].get(EVENTS_EXT).is_none(),
+        "a 2025 session was offered Events: {legacy}"
+    );
+
+    let probe: Value = gw
+        .client
+        .post(format!("{}/mcp", gw.url))
+        .bearer_auth(ALICE)
+        .json(&json!({"jsonrpc": "2.0", "id": 9, "method": "server/discover", "params": {}}))
+        .send()
+        .await
+        .expect("POST /mcp")
+        .json()
+        .await
+        .expect("JSON answer");
+    assert_eq!(
+        probe["result"]["capabilities"]["extensions"].get(EVENTS_EXT),
+        Some(&json!({})),
+        "an unversioned discovery probe keeps the Events offer: {probe}"
+    );
 }
 
 /// WIRE.4 (operator decision 12-08): a 2025-revision peer is offered no
@@ -189,7 +264,8 @@ async fn a_2025_revision_peer_gets_no_events() {
 
 /// WIRE.4, the method half: on a 2025 session every `events/*` method the
 /// gateway serves is answered Method not found, as SEP-3415 says a server that
-/// does not offer the extension answers.
+/// does not offer the extension answers. HTTP 200, as every other legacy
+/// Method not found is: a 404 on a session request reads as an expired session.
 #[tokio::test]
 async fn a_2025_revision_events_call_is_method_not_found() {
     let root = tempfile::tempdir().expect("root");
@@ -202,8 +278,19 @@ async fn a_2025_revision_events_call_is_method_not_found() {
         ("events/unsubscribe", subscribe_params(NOWHERE, &whsec(32))),
     ];
     for (name, body) in calls {
-        let reply = gw.legacy_rpc(ALICE, &legacy, name, body).await;
+        let response = gw
+            .client
+            .post(format!("{}/mcp", gw.url))
+            .bearer_auth(ALICE)
+            .header("mcp-session-id", &legacy)
+            .json(&json!({"jsonrpc": "2.0", "id": 8, "method": name, "params": body}))
+            .send()
+            .await
+            .expect("POST /mcp");
+        let status = response.status().as_u16();
+        let reply: Value = response.json().await.expect("JSON answer");
         assert_eq!(error(&reply)["code"], -32601, "2025 {name}: {reply}");
+        assert_eq!(status, 200, "2025 {name} answers HTTP 200: {reply}");
     }
 }
 
