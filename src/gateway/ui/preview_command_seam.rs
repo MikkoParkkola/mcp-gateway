@@ -53,12 +53,13 @@ impl Scripted {
 }
 
 /// How one reap is held back: a wall-clock delay, one that pauses tokio's
-/// clock after the real wait returned, a wait that fails, or a reaper that
-/// panics before any wait.
+/// clock after the real wait returned, a gate the row opens, a wait that
+/// fails, or a reaper that panics before any wait.
 #[derive(Clone, Copy)]
 enum Hold {
     Wall(Duration),
     Paused(Duration),
+    Gated,
     Fails,
     Panics,
 }
@@ -68,6 +69,10 @@ struct State {
     host: Option<VecDeque<Result<(), Refusal>>>,
     start: Option<Start>,
     hold: Option<Hold>,
+    /// A gated reap has started and is waiting for the row.
+    reap_waiting: bool,
+    /// The row has opened the gate.
+    gate_open: bool,
     probes: usize,
     starts: usize,
     starts_finished: usize,
@@ -92,6 +97,25 @@ pub(crate) fn delay_reap(delay: Duration) {
 
 pub(crate) fn delay_reap_paused(delay: Duration) {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Paused(delay)));
+}
+
+/// The next reap waits, once started, until the row calls [`open_gate`].
+pub(crate) fn gate_reap() {
+    STATE.with_borrow_mut(|state| {
+        state.hold = Some(Hold::Gated);
+        state.reap_waiting = false;
+        state.gate_open = false;
+    });
+}
+
+/// Whether a gated reap has started and is waiting.
+pub(crate) fn reap_waiting() -> bool {
+    STATE.with_borrow(|state| state.reap_waiting)
+}
+
+/// Lets a gated reap go on to its real wait.
+pub(crate) fn open_gate() {
+    STATE.with_borrow_mut(|state| state.gate_open = true);
 }
 
 /// The next reap's wait fails, as `wait()` can on an OS error.
@@ -187,6 +211,13 @@ pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
             tokio::time::pause();
             tokio::time::sleep(delay).await;
             waited
+        }
+        Some(Hold::Gated) => {
+            STATE.with_borrow_mut(|state| state.reap_waiting = true);
+            while !STATE.with_borrow(|state| state.gate_open) {
+                tokio::task::yield_now().await;
+            }
+            child.wait().await
         }
         Some(Hold::Fails) => return false,
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),

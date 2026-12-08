@@ -751,14 +751,19 @@ async fn r8b_an_overrunning_start_is_answered_at_the_deadline() {
 async fn r9_busy_until_the_reap_then_the_answer() {
     let (_server, started) = f1(&[("TOOLS", &two_tools())]);
     seam::script(Scripted::started(started));
-    seam::delay_reap(Duration::from_secs(1));
+    seam::gate_reap();
     let key = fresh_key();
     let first = tokio::spawn(confirmed(key, None));
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Synchronised on the seam, not on a clock: the first run is now inside
+    // its reap, held at the gate.
+    while !seam::reap_waiting() {
+        tokio::task::yield_now().await;
+    }
     assert!(
         Busy::for_key(key).is_none(),
         "a second run finds Busy taken"
     );
+    seam::open_gate();
     let (status, _) = opened(first.await.expect("run task")).await;
     assert_eq!(status, 200);
     assert_eq!(seam::reaps(), 1, "reaped before the answer");
@@ -816,8 +821,10 @@ async fn a_failed_reap_keeps_busy_taken() {
     seam::fail_reap();
     let key = fresh_key();
     failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    // The answer came after the reaper ended, so its guard has already kept
+    // or let go of Busy: no window to wait out.
     assert!(
-        !freed_within(key, Duration::from_millis(500)).await,
+        Busy::for_key(key).is_none(),
         "Busy stays taken after a failed reap"
     );
 }
@@ -831,8 +838,9 @@ async fn a_panicking_reaper_keeps_busy_taken() {
     seam::panic_reap();
     let key = fresh_key();
     failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    // The handler saw the reaper's panic at its join, after the unwind.
     assert!(
-        !freed_within(key, Duration::from_millis(500)).await,
+        Busy::for_key(key).is_none(),
         "Busy stays taken after a reaper panic"
     );
 }
