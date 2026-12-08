@@ -438,8 +438,6 @@ mcp_gateway::config_reload::apply_patch use
 mcp_gateway::config_reload::compute_diff use
 mcp_gateway::config_reload::mutate_config_and_reload use
 mcp_gateway::config_reload::recover_before_start fn
-mcp_gateway::config_reload::write_config_and_reload use
-mcp_gateway::config_reload::write_config_and_reload_outcome use
 mcp_gateway::context_compression mod
 mcp_gateway::context_compression::CompressionConfig struct
 mcp_gateway::context_compression::CompressionStats struct

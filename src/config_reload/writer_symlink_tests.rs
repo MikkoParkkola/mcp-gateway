@@ -155,22 +155,6 @@ async fn a_no_gateway_mutation_refuses_when_the_link_moves() {
     .await;
 }
 
-#[tokio::test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-async fn a_no_gateway_whole_config_write_refuses_when_the_link_moves() {
-    async_race(|at| {
-        let mut config = Config::load(Some(&at)).expect("config loads");
-        add_b(&mut config);
-        async move {
-            super::write::write_config_and_reload_outcome(&at, &config, None)
-                .await
-                .err()
-                .map(|e| e.to_string())
-        }
-    })
-    .await;
-}
-
 /// The live gateway's whole-config writer refuses the same race.
 #[tokio::test]
 async fn a_live_whole_config_write_refuses_when_the_link_moves() {
@@ -274,20 +258,20 @@ fn a_link_removed_while_waiting_writes_nothing() {
     assert_eq!(real, START, "the locked config is untouched");
 }
 
-/// The whole-config writer, which does not read the config first, still
-/// refuses a target deleted while it waited: no config is recreated from
-/// its caller's copy (GH462).
+/// A no-gateway mutation refuses a target deleted while it waited: the load
+/// under the lock fails, and no config is recreated (GH462).
 #[tokio::test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-async fn a_whole_config_write_does_not_recreate_a_deleted_target() {
+async fn a_no_gateway_mutation_does_not_recreate_a_deleted_target() {
     let (l, held) = linked();
-    let config = Config::load(Some(&l.link)).expect("config loads");
     let before = crate::fs_lock::lock_attempts(&l.lock);
     let at = l.link.clone();
     let writer = tokio::spawn(async move {
-        super::write::write_config_and_reload_outcome(&at, &config, None)
-            .await
-            .is_err()
+        super::write::mutate_config_and_reload(&at, None, |c| {
+            add_b(c);
+            Ok::<(), String>(())
+        })
+        .await
+        .is_err()
     });
     writer_waits(&l.lock, before).await;
     std::fs::remove_file(&l.real).expect("delete target");

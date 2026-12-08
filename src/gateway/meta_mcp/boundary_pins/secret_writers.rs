@@ -41,10 +41,8 @@ const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.
 /// writes only through its own `apply`.
 /// Found by the scan and cross-checked by a text search of the tree (the
 /// review packet lists both).
-const WRITERS: [&str; 13] = [
+const WRITERS: [&str; 11] = [
     "plan_config",
-    "write_config_and_reload",
-    "write_config_and_reload_outcome",
     "mutate_config_and_reload_with",
     "edit_config_text",
     "write_config_with",
@@ -395,7 +393,7 @@ fn w1r_a_new_writer_is_listed_to_add() {
         backends.insert(name, backend);
         backend.env.insert(key, value);
         backend.headers = headers;
-        crate::config_reload::write_config_and_reload(path, config).await?;
+        crate::config_reload::mutate_config_and_reload(path, None, |c| add(c)).await?;
     });
     let mut sites = Sites::default();
     sites.function("src/new.rs", "plant", &body);
@@ -406,7 +404,7 @@ fn w1r_a_new_writer_is_listed_to_add() {
         ("backends.insert", 2),
         ("env.insert", 1),
         ("headers=", 1),
-        ("persist:write_config_and_reload", 1),
+        ("persist:mutate_config_and_reload", 1),
     ] {
         assert!(
             wrong.contains(&format!("src/new.rs\tplant\t{kind}\t{n}\t<class>")),

@@ -246,36 +246,6 @@ fn test_backend() -> crate::config::BackendConfig {
     }
 }
 
-/// Without a live gateway there is nothing to reload, so the write still has
-/// to land on disk and report no reload outcome rather than failing.
-#[allow(deprecated)] // tests the deprecated snapshot writer itself
-#[tokio::test]
-async fn write_config_and_reload_without_context_persists_yaml() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("gateway.yaml");
-    let config = Config::default();
-
-    write_config_and_reload(&path, &config, None).await.unwrap();
-
-    assert!(path.exists());
-    let loaded = Config::load(Some(&path)).unwrap();
-    assert_eq!(loaded.backends.len(), config.backends.len());
-}
-
-#[allow(deprecated)] // tests the deprecated snapshot writer itself
-#[tokio::test]
-async fn write_config_and_reload_outcome_without_context_returns_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("gateway.yaml");
-    let config = Config::default();
-
-    let outcome = write_config_and_reload_outcome(&path, &config, None)
-        .await
-        .unwrap();
-
-    assert!(outcome.is_none());
-}
-
 /// `config_persistence` must not reach back into `config_reload`.
 ///
 /// The two modules used to import each other: persistence called the reload
