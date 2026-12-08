@@ -313,7 +313,7 @@ src/gateway/task_service/store.rs	reject_duplicate	1	critical	c	reject_duplicate
 src/gateway/task_service/store_reads.rs	upstream_of	1	critical	c	TaskStore::upstream_of	Owner-scoped descriptor read; inconsistent descriptors filtered out
 src/gateway/task_service/store_unix.rs	create_private_dir	1	standard	borderline	create_private_dir	Creates the store directory 0700; wrong mode exposes records
 src/gateway/task_service/store_unix.rs	force_owner_only	1	standard	borderline	force_owner_only	Forces record file permissions to owner-only
-src/gateway/task_service/store_unix.rs	judge_store_dir	1	standard	borderline	judge_store_dir	Unix no-op; privacy rests entirely on the has_mode check
+src/gateway/task_service/store_unix.rs	judge_store_dir	1	standard	borderline	judge_store_dir	Judges mode and owner on one no-follow handle and returns its identity (unix)
 src/gateway/task_service/store_unix.rs	open_new_private	1	standard	borderline	open_new_private	Creates temp records owner-only regardless of umask
 src/gateway/task_service/store_unix.rs	dir_identity	1	standard	borderline	dir_identity	Identity of the store directory a re-read must still match (unix)
 src/gateway/task_service/store_expiry.rs	restored_bindings	1	standard	borderline	TaskStore::restored_bindings	Supplies persisted principal digests to admission at startup
