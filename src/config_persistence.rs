@@ -472,7 +472,7 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
 /// `edit`'s own error; a lock that cannot be taken; a path that is not a
 /// regular file; text that does not parse as a config; or a read or write
 /// failure. Each is a message ready to print.
-pub fn edit_config_text<F>(path: &Path, edit: F) -> Result<bool, String>
+pub(crate) fn edit_config_text<F>(path: &Path, edit: F) -> Result<bool, String>
 where
     F: FnOnce(Option<&str>) -> Result<Option<String>, String>,
 {

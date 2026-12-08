@@ -421,7 +421,6 @@ mcp_gateway::config_persistence::Applied use
 mcp_gateway::config_persistence::CommentLoss enum
 mcp_gateway::config_persistence::ConfigPlan use
 mcp_gateway::config_persistence::PlanView use
-mcp_gateway::config_persistence::edit_config_text fn
 mcp_gateway::config_persistence::gateway_data_dir use
 mcp_gateway::config_persistence::load_existing_or_default fn
 mcp_gateway::config_persistence::plan_config use
