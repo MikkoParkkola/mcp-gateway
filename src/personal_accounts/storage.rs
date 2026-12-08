@@ -657,6 +657,47 @@ pub(super) fn lookup(
     }
 }
 
+/// One locked read of an account's state, the shape of [`lookup`].
+pub(super) type StorageRead =
+    fn(&StoreConfig, &Authority, &str, &AccountKey) -> Result<AccountLookup, AccountError>;
+
+/// [`lookup`] as the credential path reads it. Google grants exist only
+/// through commits that index the subject, so an unindexed one escaped every
+/// disconnect: it is never released and asks for a reconnect instead.
+#[cfg(unix)]
+pub(super) fn releasable_lookup(
+    config: &StoreConfig,
+    authority: &Authority,
+    digest: &str,
+    account: &AccountKey,
+) -> Result<AccountLookup, AccountError> {
+    if let Some(entry) = authority.entries.get(digest)
+        && matches!(entry.state, GrantState::Connected)
+        && entry.provider_subject.is_none()
+        && is_google(account)
+    {
+        return entry_version(entry).map(AccountLookup::ReconnectRequired);
+    }
+    lookup(config, authority, digest, account)
+}
+
+/// The Google issuer as an account key names it; a configured trailing
+/// slash classifies the same.
+#[cfg(unix)]
+fn is_google(account: &AccountKey) -> bool {
+    account.oauth_issuer.trim_end_matches('/') == "https://accounts.google.com"
+}
+
+#[cfg(not(unix))]
+pub(super) fn releasable_lookup(
+    config: &StoreConfig,
+    authority: &Authority,
+    digest: &str,
+    account: &AccountKey,
+) -> Result<AccountLookup, AccountError> {
+    lookup(config, authority, digest, account)
+}
+
 #[cfg(not(unix))]
 pub(super) fn lookup(
     _config: &StoreConfig,

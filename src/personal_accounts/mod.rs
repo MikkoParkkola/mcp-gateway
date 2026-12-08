@@ -380,22 +380,31 @@ impl PersonalAccountStore {
     /// the authority is consulted, so a malformed identity is never reported as
     /// connectable absence.
     pub(crate) fn lookup(&self, account: &AccountKey) -> Result<AccountLookup, AccountError> {
-        Ok(self.lookup_with_generation(account)?.0)
+        Ok(self.read_with_generation(account, storage::lookup)?.0)
     }
 
-    /// [`Self::lookup`] plus the key's authorization generation, both read in
-    /// one authority acquisition so a lease cannot pair a record with a
-    /// generation from a different moment.
+    /// The credential path's read: [`Self::lookup`], refusing a Google grant
+    /// the subject index lacks, plus the key's authorization generation, both
+    /// read in one authority acquisition so a lease cannot pair a record with
+    /// a generation from a different moment.
     pub(crate) fn lookup_with_generation(
         &self,
         account: &AccountKey,
+    ) -> Result<(AccountLookup, u64), AccountError> {
+        self.read_with_generation(account, storage::releasable_lookup)
+    }
+
+    fn read_with_generation(
+        &self,
+        account: &AccountKey,
+        read: storage::StorageRead,
     ) -> Result<(AccountLookup, u64), AccountError> {
         let digest = account.digest()?;
         let authority = self.lock_authority();
         let authority = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
         #[cfg(test)]
         store_probe::entered(store_probe::StoreOp::Lookup, &self.config.store_dir);
-        let lookup = storage::lookup(&self.config, authority, &digest, account)?;
+        let lookup = read(&self.config, authority, &digest, account)?;
         Ok((lookup, authority.authorization_generation(&digest)))
     }
 
