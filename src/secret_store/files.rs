@@ -117,10 +117,11 @@ fn changed() -> StoreError {
 enum Unlinked {
     /// The name is gone.
     Gone,
-    /// Windows: the name is still there, its delete pending until another
-    /// holder closes it, so the outcome is open.
+    /// Windows: the post-delete check could not establish absence (another
+    /// holder keeps the delete pending, or the look failed), so the outcome
+    /// is open.
     #[cfg_attr(unix, expect(dead_code, reason = "unix unlinks the name at once"))]
-    Pending,
+    Unconfirmed,
 }
 
 impl SecretStore for FilesStore {
@@ -194,11 +195,11 @@ impl SecretStore for FilesStore {
                 Err(e) => e.reason(),
                 Ok(_) => "it is gone".to_owned(),
             };
-            let taken = dir.take_back(name, &file);
-            // Closed before the sync: on Windows a classic delete lands only
-            // at the last close, and this is the creating handle.
-            drop(file);
-            let taken = taken.and_then(|taken| dir.sync(&self.dir).map(|()| taken));
+            // The take-back owns the creating handle and closes it before the
+            // sync (on Windows a classic delete lands only at the last close).
+            let taken = dir
+                .take_back(name, file)
+                .and_then(|taken| dir.sync(&self.dir).map(|()| taken));
             let left = match taken {
                 Ok(true) => String::new(),
                 Ok(false) => "; another entry under that name is left in place".to_owned(),
@@ -222,10 +223,10 @@ impl SecretStore for FilesStore {
             // Gone already (a delete that landed first): the same absence.
             Ok(Unlinked::Gone) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            // Still named: another holder keeps the delete pending, and a
-            // crash before it closes would leave the file. An open outcome,
-            // so the mark stays for the listing's probe to settle.
-            Ok(Unlinked::Pending) => return Err(StoreError::TimedOut),
+            // Not confirmed gone: another holder may keep the delete pending,
+            // and a crash before it closes would leave the file. An open
+            // outcome, so the mark stays for the listing's probe to settle.
+            Ok(Unlinked::Unconfirmed) => return Err(StoreError::TimedOut),
             Err(e) => return Err(failed("cannot remove a secret file", &e)),
         }
         // Durable before the index marks it removed, or a crash could bring

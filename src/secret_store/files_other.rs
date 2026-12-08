@@ -87,28 +87,33 @@ impl Dir {
         crate::private_fs::create_in(&self.0, name)
     }
 
-    /// Deletes through a handle-relative open. The delete handle is closed
-    /// before the name is looked for again: if it is still there, another
-    /// holder keeps the delete pending (a volume without POSIX deletes), so
-    /// the outcome is open. Any answer but "not found" counts as pending.
+    /// Deletes through a handle-relative open, then, with the delete handle
+    /// closed, checks the name is gone ([`Self::exists`]); anything but a
+    /// clear absence (another holder keeping the delete pending on a volume
+    /// without POSIX deletes, or a failed look) leaves the outcome open.
     pub(super) fn unlink(&self, name: &str) -> io::Result<Unlinked> {
         delete_now(&open_in(&self.0, name, Relative::Delete)?)?;
-        match open_in(&self.0, name, Relative::Inspect) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Unlinked::Gone),
-            _ => Ok(Unlinked::Pending),
-        }
+        Ok(match self.exists(name) {
+            Ok(false) => Unlinked::Gone,
+            _ => Unlinked::Unconfirmed,
+        })
     }
 
     /// Takes back the entry this create made through its own (unshared)
-    /// handle: nothing is looked up by name, so no other entry can go. The
-    /// caller closes that handle before the directory sync, since a classic
-    /// delete lands only at the last close.
-    #[expect(
-        clippy::unused_self,
-        reason = "one API with the unix side, which unlinks through the held directory"
-    )]
-    pub(super) fn take_back(&self, _name: &str, file: &File) -> io::Result<bool> {
-        delete_now(file).map(|()| true)
+    /// handle, so nothing is looked up by name and no other entry can go;
+    /// then closes that handle and checks the name is gone. An open asking
+    /// only for attributes is not share-checked, so another handle can keep a
+    /// classic delete pending even here: not confirmed gone is an error, which
+    /// the caller reports as an entry that may remain.
+    pub(super) fn take_back(&self, name: &str, file: File) -> io::Result<bool> {
+        delete_now(&file)?;
+        drop(file);
+        if self.exists(name)? {
+            return Err(io::Error::other(
+                "the name is still there after its delete",
+            ));
+        }
+        Ok(true)
     }
 
     /// Flush through a write reopen of the held directory, behind the

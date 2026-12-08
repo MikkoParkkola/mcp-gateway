@@ -179,11 +179,10 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
 }
 
 /// Delete the file `file` names, through that handle (opened with `DELETE`):
-/// nothing is looked up by name, so only this very file can go. POSIX
-/// semantics unlink the name at once (open handles keep the file itself);
-/// where the volume refuses them, the classic disposition leaves the name
-/// delete-pending until the last handle closes. `std::fs::remove_file` makes
-/// the same two attempts, so neither always frees the name at once.
+/// nothing is looked up by name, so only this very file can go. With POSIX
+/// semantics the name goes when this deleting handle closes, even if others
+/// keep the file open; where the volume refuses them, the classic
+/// disposition keeps the name, delete-pending, until the last handle closes.
 pub(crate) fn delete_now(file: &File) -> io::Result<()> {
     #[cfg(test)]
     if CLASSIC_ONLY.with(std::cell::Cell::get) {
