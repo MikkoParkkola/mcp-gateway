@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What moves the session key and what does not: a refresh keeps the pooled
-//! session, a scope narrowing opens a new one, and every path that advances
-//! the authorization generation retires the old one.
+//! session, and every path that advances the authorization generation,
+//! including a scope-mismatch fence, retires the old one.
 
 use std::sync::Arc;
 
 use super::{CALENDAR, DRIVE, Rig, alice, bounded, cache_binding, call, grant, key, rig};
 use crate::personal_accounts::PersonalAccountStore;
+use crate::personal_accounts::service::AccountServiceError;
 
 impl Rig {
     async fn serve(&self, binding: &str) {
@@ -71,26 +72,27 @@ async fn refresh_keeps_the_pooled_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn scope_narrowing_moves_the_session_key() {
-    // GIVEN: alice holds two scopes and is served once
-    let rig = rig(&[CALENDAR, DRIVE], Some(&[DRIVE])).await;
-    let before = rig.binding();
-    rig.serve(&before).await;
+async fn scope_mismatch_fence_retires_pooled_session() {
+    // GIVEN: alice holds one scope and is served once
+    let rig = rig(&[DRIVE], Some(&[CALENDAR, DRIVE])).await;
+    let old = rig.binding();
+    rig.serve(&old).await;
 
-    // WHEN: a refresh narrows her grant to one scope
-    let after = rig.refreshed_binding().await;
-    rig.serve(&after).await;
+    // WHEN: a refresh reply carries a scope she never granted
+    let refused = rig.service.refresh_if_expired(&alice()).await;
 
-    // THEN: a different key, so no cache entry or session of the wider grant
-    assert_ne!(
-        after, before,
-        "a narrowed grant must not share the wider grant's key"
-    );
+    // THEN: reconnect, and the fence retired her slot and closed its session
     assert_eq!(
-        rig.peer.count("initialize"),
-        2,
-        "the narrowed grant opens its own session"
+        refused.expect_err("a foreign scope must fence"),
+        AccountServiceError::ReconnectRequired
     );
+    assert!(
+        !rig.has_slot(&old),
+        "the fenced generation's slot must be retired"
+    );
+    bounded("the retired session's close", rig.peer.session_closed()).await;
+    assert!(call(Arc::clone(&rig.backend), old).await.is_err());
+    assert_eq!(rig.peer.count("initialize"), 1, "no new session for it");
 }
 
 type Advance = fn(&PersonalAccountStore);

@@ -1,102 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Refresh outcomes that change the authorization: scope movement, and what a
-//! refresh in flight may do when the account is re-authorized underneath it.
+//! Refresh outcomes that move the authorization: a rejected grant, and a
+//! refresh racing a re-authorization. Scope checks: `service_scope_tests`.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::*;
-
-#[test]
-fn narrower_scopes_advance_epoch_and_retire_lease_but_broader_scopes_are_refused() {
-    block_on(async {
-        let mut alice_record = grant();
-        alice_record.scopes.push(metadata_scope());
-        alice_record.scopes.sort();
-        let bob_record = bob_grant();
-        let (tmp, store) = seed(&[
-            (&alice(), alice_record.clone()),
-            (&bob(), bob_record.clone()),
-        ]);
-        let provider = ScriptedProvider::new();
-        let narrower = vec![alice_record.scopes[0].clone()];
-        let _alice_calls = provider.ready(
-            &alice(),
-            Ok(rotation(
-                "synthetic-alice-access-narrowed-private-material-d41a",
-                Some(narrower.clone()),
-            )),
-        );
-        let mut broader = bob_record.scopes.clone();
-        broader.push(full_drive_scope());
-        let bob_calls = provider.ready(
-            &bob(),
-            Ok(rotation(
-                "synthetic-bob-access-broadened-private-material-e90f",
-                Some(broader),
-            )),
-        );
-        let (observer, observer_calls) = counting_observer();
-        let service = AccountService::new(store, provider, observer);
-
-        let broader_err = domain_err(
-            service.refresh_if_expired(&bob()).await,
-            "broader-scope refresh",
-        );
-        assert_eq!(broader_err, AccountServiceError::ScopeBroadeningRefused);
-        assert_eq!(bob_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(observer_calls.load(Ordering::SeqCst), 0);
-        let bob_durable = expect_connected(service.store().lookup(&bob()).expect("bob unchanged"));
-        assert_eq!(bob_durable.generation, bob_record.generation);
-        assert_eq!(bob_durable.token_revision, bob_record.token_revision);
-        assert_eq!(
-            bob_durable.authorization_epoch,
-            bob_record.authorization_epoch
-        );
-        assert_eq!(bob_durable.scopes, bob_record.scopes);
-        assert!(
-            bob_durable.access_token == bob_record.access_token,
-            "broader refusal must not persist provider access token"
-        );
-
-        let prior = refuse_scaffold(service.resolve(&alice()), "alice resolve before narrower")
-            .expect("connected expired lease still resolves");
-        let refreshed = refuse_scaffold(
-            service.refresh_if_expired(&alice()).await,
-            "narrower-scope refresh",
-        )
-        .expect("narrower refresh is accepted");
-        assert!(refreshed.authorization_epoch > prior.authorization_epoch);
-        assert_eq!(refreshed.scopes, narrower);
-        assert_eq!(
-            domain_err(service.release(&prior), "prior lease after narrower"),
-            AccountServiceError::LeaseRetired
-        );
-        let credentials = refuse_scaffold(service.release(&refreshed), "new lease after narrower")
-            .expect("narrower lease releases");
-        assert_eq!(
-            credentials,
-            ReleasedCredentials {
-                access_token: "synthetic-alice-access-narrowed-private-material-d41a".into(),
-                token_type: "Bearer".into(),
-            }
-        );
-        assert_eq!(observer_calls.load(Ordering::SeqCst), 1);
-
-        drop(service);
-        let store = PersonalAccountStore::open(config(tmp.path())).expect("reopen");
-        let alice_durable = expect_connected(store.lookup(&alice()).expect("alice reopen"));
-        assert_eq!(alice_durable.scopes, narrower);
-        assert_eq!(
-            alice_durable.authorization_epoch,
-            refreshed.authorization_epoch
-        );
-        let bob_reopened = expect_connected(store.lookup(&bob()).expect("bob reopen"));
-        assert_eq!(bob_reopened.scopes, bob_record.scopes);
-        assert_eq!(bob_reopened.token_revision, bob_record.token_revision);
-    });
-}
 
 #[test]
 fn invalidate_during_held_refresh_discards_stale_provider_success() {
