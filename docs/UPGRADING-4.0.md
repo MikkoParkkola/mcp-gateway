@@ -4764,10 +4764,11 @@ These need no action and have no startup notice.
   count the host's local days"); a `costs.json` from 3.x has no day basis and counts the
   UTC day it was saved on. Processes that share one state directory share one
   `costs.json`, and the last save wins. Item 74 covers stdio.
-- **Move the old `costs.json` aside before the first 4.0 start.** 3.x stored all-time
-  per-tool and per-key totals in it, with no day marker. 4.0 reads the same file as today's
-  spend, so a 3.x file saved on the same UTC day as the 4.0 start counts its all-time totals
-  against today's budgets and can block them at once. Move or delete it first.
+- **Move the old `costs.json` aside before the first 4.0 start.** 4.0 does not carry 3.x
+  spend forward. 3.x stored all-time per-tool and per-key totals in this file, with no day
+  marker, and 4.0 reads the same file as today's spend: if both saves fall on the same UTC
+  day, the totals count against today's budgets and can block them at once. With cost
+  governance on, move or delete the file first.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
   add the directory to `capabilities.directories`.
