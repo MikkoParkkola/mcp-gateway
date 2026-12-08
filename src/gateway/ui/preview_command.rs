@@ -390,10 +390,11 @@ impl Drop for ReapGuard {
 /// Starts a task that reaps the killed `child` and then lets `busy` go, so
 /// no next preview starts while this one's process exists (D4). Only a
 /// confirmed reap releases it; the task answers whether the reap was
-/// confirmed.
+/// confirmed. The guard exists before the task does, so a task aborted
+/// before its first poll drops the guard, never a bare Busy.
 fn spawn_reaper(child: Child, busy: Busy) -> tokio::task::JoinHandle<bool> {
+    let guard = ReapGuard(Some(busy));
     tokio::spawn(async move {
-        let guard = ReapGuard(Some(busy));
         let reaped = reap(child).await;
         if reaped {
             guard.release();
