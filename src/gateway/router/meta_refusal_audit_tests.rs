@@ -216,6 +216,7 @@ async fn an_admission_refusal_the_log_cannot_take_breaks_as_unavailable() {
         account: String::new(),
         authority: None,
         subject: None,
+        previous_secret: false,
     };
     let arguments = json!({"profile": "p"});
     let pin = crate::config_reload::LiveConfig::new(crate::config::Config::default()).generation();
