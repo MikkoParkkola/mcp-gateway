@@ -89,7 +89,7 @@ fn a_dry_run_promises_the_notices_without_delivering_them() {
     let (stdout, stderr) = upgrade_from_2_x(&["--dry-run"]);
 
     assert!(
-        stdout.contains("[dry-run]"),
+        stdout.starts_with("Dry run: would upgrade this install:"),
         "a dry run must say what it would do; stdout was:\n{stdout}"
     );
     assert!(

@@ -61,8 +61,12 @@ pub(super) fn write_yaml(path: &Path, yaml: &str) -> Result<(), String> {
 /// rename replaces whatever entry is there, so a symlink planted at the
 /// target since is replaced, never followed to another file.
 pub(super) fn write_yaml_at(path: &Path, yaml: &str) -> Result<(), String> {
-    // The shared writer, so a config save keeps its owner or refuses as every
-    // other save does; owner-only, and a link at `path` is replaced.
+    // The shared writer, with the same owner rules as every other save: on
+    // Unix the config keeps its owner or the save refuses; on Windows the new
+    // file is owned by the gateway's account, after the owner check in
+    // `write_atomic`. `FileMode::Private`: mode 0600 on Unix (mode bits only;
+    // macOS keeps an ACL inherited from the folder), and a link at `path` is
+    // replaced.
     super::write_atomic(
         path,
         yaml.as_bytes(),

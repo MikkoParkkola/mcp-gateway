@@ -16,6 +16,7 @@ pub use data_dir::gateway_data_dir;
 #[cfg(test)]
 pub(crate) use plan::plan_skipping_substitution;
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};
+pub(crate) use plan::{STORED_PLACEHOLDER, plan_text};
 
 /// Load config from `path`, returning the default config, each switch decided
 /// by the environment alone, when the file is absent.
@@ -273,15 +274,46 @@ fn cli_lock(path: &Path) -> Result<lock::Locked, String> {
         })
         .map_err(|e| not_locked(path, e))?;
     if locked.journal_pending {
-        return Err(format!(
-            "Not saved: {} has a write the gateway left pending ({}); start or reload the \
-             gateway, which recovers it (a reload on a gateway with an audit log records the \
-             recovery there), then run this command again.",
-            path.display(),
-            journal::journal_path(&locked.target).display()
-        ));
+        return Err(pending_refusal(path, &locked.target));
     }
     Ok(locked)
+}
+
+/// The refusal of a CLI write beside a pending replace journal: the CLI holds no audit sink, so its recovery would go
+/// unrecorded. `target` is `path` resolved.
+fn pending_refusal(path: &Path, target: &Path) -> String {
+    format!(
+        "Not saved: {} has a write the gateway left pending ({}); start or reload the \
+         gateway, which recovers it (a reload on a gateway with an audit log records the \
+         recovery there), then run this command again.",
+        path.display(),
+        journal::journal_path(target).display()
+    )
+}
+
+/// [`cli_lock`] for a preview of a write that creates the config, held until the preview is printed: the busy-lock
+/// and pending-journal refusals the real write meets, word for word. It may create the empty lock file, the one file
+/// a dry run may make.
+///
+/// # Errors
+///
+/// As [`cli_lock`].
+pub(crate) fn lock_for_preview(path: &Path) -> Result<lock::Locked, String> {
+    cli_lock(path)
+}
+
+/// [`cli_lock`]'s pending-journal refusal, checked read-only and without the lock: for a preview of a write that
+/// creates the config, so it makes neither the folder nor the lock sidecar.
+///
+/// # Errors
+///
+/// The refusal `cli_lock` gives for the same `path`, word for word.
+pub(crate) fn refuse_pending_journal(path: &Path) -> Result<(), String> {
+    if lock::journal_pending(path) {
+        let target = crate::identity_grants::journal::resolved(path);
+        return Err(pending_refusal(path, &target));
+    }
+    Ok(())
 }
 
 /// How long a synchronous writer (the CLI) waits for another writer's
