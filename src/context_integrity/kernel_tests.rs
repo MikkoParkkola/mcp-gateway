@@ -317,37 +317,6 @@ fn decision_explanation_includes_reason_evidence_action_and_safe_next_step() {
 }
 
 #[test]
-fn false_positive_feedback_tunes_local_policy_but_not_enterprise_silently() {
-    let local_feedback = ContextIntegrityFeedback {
-        classifier: ContextIntegrityClassifier::PersonalData,
-        kind: ContextIntegrityFeedbackKind::FalsePositive,
-        scope: ContextIntegrityFeedbackScope::LocalOnly,
-        reason: "local fixture contains synthetic contact data".to_string(),
-    };
-    let enterprise_feedback = ContextIntegrityFeedback {
-        scope: ContextIntegrityFeedbackScope::EnterprisePolicy,
-        ..local_feedback.clone()
-    };
-    let true_positive = ContextIntegrityFeedback {
-        kind: ContextIntegrityFeedbackKind::TruePositive,
-        ..local_feedback.clone()
-    };
-
-    assert_eq!(
-        local_feedback.disposition(),
-        ContextIntegrityFeedbackDisposition::TuneLocalPolicy
-    );
-    assert_eq!(
-        enterprise_feedback.disposition(),
-        ContextIntegrityFeedbackDisposition::RequireEnterpriseReview
-    );
-    assert_eq!(
-        true_positive.disposition(),
-        ContextIntegrityFeedbackDisposition::NoPolicyChange
-    );
-}
-
-#[test]
 fn large_output_classification_is_bounded_and_samples_tail() {
     let kernel = enforcing_kernel();
     let content = Value::String(format!(

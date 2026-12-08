@@ -55,8 +55,7 @@ pub mod config;
 pub mod config_persistence;
 #[doc(hidden)]
 pub mod config_reload;
-#[doc(hidden)]
-pub mod context_integrity;
+pub(crate) mod context_integrity;
 #[doc(hidden)]
 pub mod control_plane;
 #[doc(hidden)]
