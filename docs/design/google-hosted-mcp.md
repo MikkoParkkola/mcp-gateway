@@ -276,81 +276,123 @@ gateways keep the D4 `oauth:` stanza: their callers carry no verified identity,
 which this route needs. The two routes serve different deployments; neither
 duplicates the other.
 
-**The consent journey (new code).**
+**The consent journey (new code).** A grant is published only after the
+gateway principal who asked for it has approved the Google account it binds.
+A connect link on its own can at most create a pending grant that its owner
+is then shown and can refuse.
 
-1. A call to a `vault` backend with no grant for this caller is refused with
-   an actionable error carrying a connect link the gateway itself built:
-   `https://<gateway>/accounts/connect/<nonce>`.
-2. The nonce is 256 random bits, kept in gateway memory next to the caller's
-   account key, the descriptor, and a PKCE verifier. It works once and lapses
-   after 10 minutes. Nothing is signed: `deployment: single_process` is the
-   only supported mode, so a table in memory suffices and no signing key is
-   involved.
-3. `GET /accounts/connect/<nonce>` redirects to the descriptor's
-   authorization endpoint with `state=<nonce>`, the PKCE challenge, the
-   scopes, and `login_hint` set to the caller's email when the identity has
-   one. For `provider: google` it adds `access_type=offline` and
-   `prompt=consent`, because refresh needs a refresh token
-   (`provider.rs:307-310`) and Google issues one only then. The signal is the
-   existing `provider` field; no new setting.
-4. `GET /accounts/callback` takes the nonce from `state`, consumes it, and
-   exchanges the code with the verifier. It commits through the existing
-   `commit_grant_if` (`consent.rs`, dead code today), expecting no grant or
-   the one present when the nonce was minted, so a concurrent connect cannot
-   overwrite another. The page then shows which Google account was bound.
-5. `DELETE /accounts/<descriptor>`, called with the caller's gateway
-   credential, revokes at the descriptor's `revocation_endpoint` and removes
-   the grant. That wires the existing revoke path, dead today.
+1. **Offer.** `VaultStrategy::prepare` keeps the custody outcome's type
+   instead of flattening it into a generic refusal. Only the connectable
+   states, no grant and reconnect-required, produce an offer. The refusal
+   carries a link the gateway built: `https://<gateway>/accounts/connect/<nonce>`.
+2. **Nonce.** 256 random bits, held in gateway memory next to the caller's
+   account key, the descriptor, a PKCE verifier and the `ConsentExpectation`
+   captured at offer time (the full current state, including revoked and
+   reconnect-required). It works once and expires after 10 minutes. The table
+   is bounded at 8 open offers per account key and 10,000 in total; the oldest
+   offer is dropped first. Nothing is signed: `deployment: single_process` is
+   the only supported mode, so a table in memory is enough.
+3. **Browser leg.** Exactly two routes skip gateway authentication:
+   `GET /accounts/connect/<nonce>` and `GET /accounts/callback`. Neither can
+   publish anything. Connect redirects to the descriptor's authorization
+   endpoint with `state=<nonce>`, the PKCE challenge, the descriptor's scopes
+   plus `openid email`, and `login_hint` when the caller's identity carries an
+   email. For `provider: google` it also adds `access_type=offline` and
+   `prompt=consent`, taking the signal from the existing `provider` field.
+   Both pages send `Referrer-Policy: no-referrer`, and the nonce, code and
+   tokens are kept out of request logs.
+4. **Callback.** It consumes the nonce and exchanges the code over the
+   personal-account provider's pinned HTTPS transport, using its existing
+   token-response decoder. It refuses, commits nothing and revokes the token
+   just issued when any of these holds:
+   - the response has no refresh token;
+   - the granted scopes reach beyond the descriptor's list plus
+     `openid email`;
+   - the ID token does not verify. It is checked with the key server's
+     existing OIDC verifier: issuer is the descriptor's issuer, audience is
+     the client id, signature checks against Google's JWKS.
+   The Google `sub` and verified email come from that ID token, never from the
+   page. The result is a **pending** grant, keyed by the account key.
+5. **Approval.** The pending grant is published through the existing
+   `commit_grant_if` with the expectation captured at offer time:
+   - automatically, when the ID token has `email_verified: true` and its
+     email equals the caller's verified gateway email (compared
+     case-insensitively);
+   - otherwise only when the same authenticated principal approves it. The
+     caller's next call to that backend is refused with "approve binding
+     Google account `<email>`", and they approve through the
+     `gateway_accounts_approve` tool, or decline. Any other principal can
+     neither see nor approve it, because pending grants are keyed by account
+     key.
+   If `commit_grant_if` refuses because the state moved since the offer, the
+   newly issued token is revoked and nothing is published.
+6. **Disconnect.** `DELETE /accounts/<descriptor>` needs the caller's gateway
+   credential. It first fences the grant and every open offer for that account
+   key, then POSTs the grant's refresh token to the pinned revocation endpoint.
+   The grant is removed only after Google accepts. On failure the account stays
+   fenced (unusable), the error is reported and DELETE can be retried. Google
+   revokes per user and client, so revoking one descriptor's token can end the
+   grants of other descriptors that share the client id. Disconnect therefore
+   fences every descriptor of that principal with the same client id; each one
+   then needs a fresh connect. The live check L2 confirms that boundary.
 
-Known risk, stated and not hidden: whoever opens a live connect link chooses
-which Google account gets bound to the caller who minted it. A leaked link
-lets someone bind their own Google account to the victim's gateway identity;
-the victim's agent then works on the attacker's mail, not the reverse.
-Mitigations: one use, 10-minute life, `login_hint`, the bound account shown
-on completion and in a `gateway_accounts_status` view, and disconnect.
-Pinning the bound Google account to the caller's own email, when the principal
-comes from Google itself, is a possible follow-up and not in this round.
+Rejected alternative: making the browser prove the gateway identity itself
+(a gateway-hosted login against each principal's identity provider). It binds
+the link more tightly, but needs the gateway registered as a login client with
+every identity provider, which is new configuration per issuer. Approval
+before publish gives the same guarantee, a leaked link alone binds nothing,
+without that configuration.
 
-**The shared-token guard.** Unchanged. `enforce_oauth_isolation_for`
+**The shared-token guard.** No code change. `enforce_oauth_isolation_for`
 (`src/gateway/meta_mcp/mod.rs:1110-1150`) lets a call through on a multi-user
-gateway only when it carries a per-user credential, and refuses a gateway-held
-`oauth:` login there. A `vault` backend cannot also carry `oauth.enabled` or
-`shared_account` (`account_bindings.rs:237-247`). So a Google backend on a
-shared gateway either uses `account:` or is refused.
+gateway when it carries a per-user credential, or when the backend's gateway
+`oauth:` login is marked `shared_account: true` (an operator-blessed shared
+service account). It refuses other gateway-held logins there. A `vault` backend
+cannot also carry `oauth.enabled` or `shared_account`
+(`account_bindings.rs:237-247`). The docs state the rule: a personal Google
+login on a shared gateway uses `account:`; `shared_account` is only for a
+genuine shared mailbox or calendar.
 
 **Callers without a verified identity.** Static API keys produce no
-`VerifiedIdentity` (`src/gateway/auth.rs:991-1000`), so `vault` refuses them.
-Per-user Google needs the key server's OIDC identity or the Open WebUI
-adapter, and the refusal says so. Mapping API keys to principals is out of
-scope.
+`VerifiedIdentity` (`src/gateway/auth.rs:991-1000`), and the dashboard
+bootstrap cookie does not produce one either, so `vault` refuses both. Per-user
+Google needs the key server's OIDC identity or the Open WebUI adapter, and the
+refusal says so.
 
-**Refresh per user.** Existing code, unchanged: single-flight per account key,
-omitted refresh token kept, `invalid_grant` turns into the connect refusal
-from step 1. Two things to measure rather than assume: Google's refresh reply
-may spell scopes differently from the stored grant and trip
-`ScopeBroadeningRefused` (`service.rs:397-412`); and the per-user session key
-includes the token revision (`vault.rs:220-228`), so each hourly refresh
-probably opens a new upstream MCP session. U7 and U8 measure both before
-release.
+**Refresh and sessions (two small changes to existing code).**
+- Google's refresh reply can list scopes the stored grant lacks: `openid`, or
+  scopes the same client was granted for another server. Today that trips
+  `ScopeBroadeningRefused` (`service.rs:397-412`), which keeps the expired
+  token and does not fence. Change: scopes outside the descriptor's list plus
+  `openid email` are dropped before the comparison. A real widening of the
+  descriptor's own list fences the account into the reconnect offer.
+- The per-user pool slot is keyed with the token revision (`vault.rs:220-228`),
+  so each hourly refresh would open a new upstream MCP session. Change: the
+  pool slot drops the revision, and the result-cache binding keeps it.
 
 **Docs.** `docs/MULTI_USER.md:161-163` calls `vault` not configurable; it
 becomes the documented route for personal Google accounts.
 
-**Tests for D9.**
+**Tests for D9.** Every pass column is required in full; any other outcome
+fails.
 
-| # | Check | Pass | Fail |
-|---|---|---|---|
-| U1 | Fake authorization server; caller A, no grant, calls a Google backend | refusal carries a gateway-built connect link; backend not called | backend called, or no link |
-| U2 | A completes connect and callback | grant stored under A's key; A's next call carries A's token | grant under any other key |
-| U3 | B calls the same backend after U2 | B gets its own connect refusal; A's token never attached | A's token sent for B |
-| U4 | Nonce replayed, expired, or unknown at callback | refused, nothing committed | anything committed |
-| U5 | A second connect for A finishes after the first | `commit_grant_if` refuses the stale expectation | silent overwrite |
-| U6 | Authorize URL for `provider: google` | has `access_type=offline`, `prompt=consent`, PKCE S256, `login_hint` | any missing |
-| U7 | Refresh reply with reordered scopes, or an extra `openid` | stays usable, or fails into the documented reconnect | an undocumented refusal |
-| U8 | Two hourly refreshes for one caller | upstream session opens counted and recorded | (measurement) |
-| U9 | Fake revocation endpoint; A calls DELETE | revoke sent, grant gone, next call gets the connect refusal | grant survives |
-| U10 | Static API-key caller on a `vault` backend | refused, naming the identity requirement | served |
-| U11 | Live: two real Google accounts on one gateway, via OIDC identities | each sees only their own calendar | any cross-account result |
+| # | Check | Pass |
+|---|---|---|
+| U1 | Fake authorization server; caller A with no grant calls a Google backend | refusal carries a gateway-built connect link; backend not called |
+| U2 | A completes connect and callback; ID token email matches A's | grant published under A's key with a refresh token; A's next call carries A's token |
+| U3 | B calls the same backend after U2 | B gets its own offer; A's token is never attached for B |
+| U4 | B opens A's link and completes consent as B's Google account (email differs from A's) | grant only pending; A is asked to approve `B-email`; A declines and nothing is published; B never sees or approves it |
+| U5 | Nonce replayed, expired, unknown, or past the table bound at callback | refused, nothing pending or published |
+| U6 | Token response without a refresh token, with an extra scope, or with an ID token of the wrong audience | refused, nothing committed, the issued token revoked |
+| U7 | A second connect for A finishes after the first, or after a disconnect | `commit_grant_if` refuses the stale expectation; the new token is revoked |
+| U8 | Authorize URL for `provider: google` | `access_type=offline`, `prompt=consent`, PKCE S256, `openid email`, `login_hint` all present |
+| U9 | Refresh reply with reordered scopes, or an extra `openid` | grant stays usable |
+| U10 | Refresh reply adding a scope that is in no descriptor | refused; the account is fenced into the reconnect offer |
+| U11 | Two refreshes for one caller with no idle gap | one upstream session open in total |
+| U12 | Fake revocation endpoint; A calls DELETE | the POSTed body is A's refresh token; grant removed only after a 200; on a 500 the account stays fenced and DELETE can retry |
+| U13 | Static API-key caller, and dashboard cookie, on a `vault` backend | refused, naming the identity requirement |
+| L1 | Live: two real Google accounts on one gateway via OIDC identities | each sees only their own calendar; two hourly refreshes each without a browser |
+| L2 | Live: disconnect one of two descriptors sharing a client id | record whether the other grant survives; disconnect's fencing rule matches what Google does |
 
 ## Also in the implementation round
 
