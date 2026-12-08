@@ -1549,16 +1549,6 @@ mcp_gateway::runtime::provision::compile_descriptor fn
 mcp_gateway::runtime::provision::compile_descriptor_file fn
 mcp_gateway::runtime::provision::preflight fn
 mcp_gateway::runtime::r#override mod
-mcp_gateway::scheduler mod
-mcp_gateway::scheduler::ActionConfig enum
-mcp_gateway::scheduler::CronExpression struct
-mcp_gateway::scheduler::CronScheduler struct
-mcp_gateway::scheduler::EntrySnapshot struct
-mcp_gateway::scheduler::JobConfig struct
-mcp_gateway::scheduler::JobStatus enum
-mcp_gateway::scheduler::ScheduleAction enum
-mcp_gateway::scheduler::ScheduleEntry struct
-mcp_gateway::scheduler::SchedulerConfig struct
 mcp_gateway::secret_injection mod
 mcp_gateway::secret_injection::CredentialRule struct
 mcp_gateway::secret_injection::CredentialType enum

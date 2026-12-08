@@ -166,8 +166,7 @@ mod restart;
 pub mod routing_profile;
 #[doc(hidden)]
 pub mod runtime;
-#[doc(hidden)]
-pub mod scheduler;
+pub(crate) mod scheduler;
 #[doc(hidden)]
 pub mod secret_injection;
 // The UI save core is its first caller (ADR-024); until then only tests use it.
