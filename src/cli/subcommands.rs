@@ -159,6 +159,14 @@ pub enum CapCommand {
         /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
+
+        /// Show what would change without writing anything
+        #[arg(
+            long,
+            requires = "write_config",
+            long_help = super::dry_run_long_help!("Show what --write-config would change and write nothing")
+        )]
+        dry_run: bool,
     },
 
     /// Download a capability from a GitHub repository into the local directory

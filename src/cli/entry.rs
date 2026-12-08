@@ -247,6 +247,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             output,
             configure_client,
             force,
+            dry_run,
         })) => {
             // On a terminal the wizard's own server selection is the question; off one only --yes may go on.
             if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -255,7 +256,14 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                 );
             }
             let mode = commands::config_write::comment_loss(force);
-            commands::run_setup_command(yes, &output, configure_client, mode).await
+            commands::run_setup_command(
+                yes,
+                &output,
+                configure_client,
+                mode,
+                commands::config_write::RewriteMode::from_dry_run(dry_run),
+            )
+            .await
         }
         #[cfg(feature = "config-export")]
         Some(Command::Setup(SetupCommand::Export {
@@ -279,6 +287,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             env_file,
             keep_as_text,
             force,
+            dry_run,
             trailing_command,
             ..
         }) => {
@@ -301,8 +310,11 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                         env_file: env_file.as_deref(),
                         keep_as_text: &keep_as_text,
                     },
-                    &config,
-                    commands::config_write::comment_loss(force),
+                    commands::config_write::ConfigWrite {
+                        path: &config,
+                        loss: commands::config_write::comment_loss(force),
+                        mode: commands::config_write::RewriteMode::from_dry_run(dry_run),
+                    },
                 )
                 .await
             }
@@ -318,12 +330,17 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     keep_as_text,
                     config,
                     force,
+                    dry_run,
                 );
                 without_webui("add")
             }
         }
         Some(Command::Remove {
-            name, force, yes, ..
+            name,
+            force,
+            yes,
+            dry_run,
+            ..
         }) => {
             let config = cli_config_or_default(config_path.as_deref());
             #[cfg(feature = "webui")]
@@ -334,11 +351,12 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     &config,
                     commands::config_write::comment_loss(force),
                     commands::confirm::Consent::from_flag(yes || force),
+                    commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
             }
             #[cfg(not(feature = "webui"))]
             {
-                let _ = (name, config, force, yes);
+                let _ = (name, config, force, yes, dry_run);
                 without_webui("remove")
             }
         }
@@ -725,47 +743,12 @@ async fn run_server(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Write discovered servers to a config file, literal env and header values
-/// through the secret store. Returns the file, how many servers were written
-/// and how many were skipped; each skipped one is named on stderr with its
-/// reasons, never a value.
-///
-/// # Errors
-///
-/// Nothing was written: every server was skipped, the secret store refused,
-/// or the file could not be loaded or saved.
-pub(crate) fn write_discovered_to_config(
-    servers: &[crate::discovery::DiscoveredServer],
-    config_path: Option<&Path>,
-    mode: crate::commands::config_write::CommentLoss,
-) -> crate::Result<(std::path::PathBuf, usize, usize)> {
-    use crate::cli_support::{Outcome, describe_skipped, plan_adopt_literals};
-
-    let path = config_path.map_or_else(
-        || std::path::PathBuf::from("mcp-gateway-discovered.yaml"),
-        std::path::Path::to_path_buf,
-    );
-
-    // The outcomes are `apply`'s: a server the opened store cannot keep is skipped there.
-    let outcomes =
-        commands::config_write::write(&path, mode, |config| plan_adopt_literals(config, servers))
-            .map_err(crate::Error::Config)?
-            .outcomes;
-    for skipped in outcomes
-        .iter()
-        .filter(|o| matches!(o, Outcome::Skipped { .. }))
-    {
-        eprintln!(
-            "⚠️  Skipped discovered server {}",
-            describe_skipped(std::slice::from_ref(skipped))
-        );
-    }
-    let written = outcomes
-        .iter()
-        .filter(|o| matches!(o, Outcome::Adopted { .. }))
-        .count();
-    Ok((path, written, outcomes.len() - written))
-}
+// `cap discover --write-config`'s writer and its dry run.
+#[path = "entry_discovered_write.rs"]
+mod discovered_write;
+pub(crate) use discovered_write::{
+    discovered_config_path, preview_discovered_config, write_discovered_to_config,
+};
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;

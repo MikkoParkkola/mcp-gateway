@@ -398,7 +398,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         LocalOnly("the CLI's own key store on this host: a pasted key or its profile"),
     ),
     site(
-        "src/cli/entry.rs",
+        "src/cli/entry_discovered_write.rs",
         "write_discovered_to_config",
         SPLICE,
         PartB(1, "adds discovered servers to the config"),
@@ -424,19 +424,19 @@ const CONFIG_WRITES: &[WriteSite] = &[
         },
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "create_backup",
         BACKUP,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
         "src/commands/config_export/mod.rs",
-        "merge_into_config",
+        "write_doc",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "rollback_client_config",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),
@@ -467,7 +467,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
     ),
     site(
         "src/commands/upgrade_url_keys.rs",
-        "run_upgrade_with_config",
+        "upgrade_with_config",
         REWRITE,
         PartB(8, UPGRADE),
     ),
