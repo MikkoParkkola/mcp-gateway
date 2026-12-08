@@ -30,114 +30,143 @@ for them) through the gateway, then grants Google consent. A grant is bound
 only when the browser-proven issuer and subject equal the requester's. No step
 can be called by an agent.
 
+## Shape: one Google account per person, one grant
+
+Every Google MCP backend on a gateway points at the same `provider: google`
+descriptor (`account: google_workspace`). Each person consents once and holds
+a single Google grant. That descriptor carries the union of scopes its
+backends need, with one OAuth client in one Cloud project; a second
+`provider: google` descriptor refuses startup.
+
+The reason is revocation reach. Google ends a user's tokens for an entire
+Cloud project at once. With a single descriptor, one disconnect maps to one
+grant per person, and refresh replies are judged against one scope list.
+Several descriptors would tie both answers to project boundaries invisible to
+the gateway.
+
 ## Flow
 
-The agent's call is refused with a link. Everything after that happens in the
-browser, and every step checks one server-side offer row.
+The agent gets a refusal containing a link. From there everything runs in the
+browser, and each step is checked against one server-side offer row.
 
-1. **Offer.** `VaultStrategy::prepare` keeps the custody outcome's type
-   instead of flattening it into `PropagationError::Refuse(String)`. Only
-   `ConnectOffer` (no grant) and `ReconnectRequired` produce an offer.
-   Revoked, scope refusals, lease retirement and store failures stay plain
-   refusals. The link is `https://<public_url>/accounts/connect/<offer_id>`,
-   and only the gateway builds it.
-2. **Offer row**, in memory, keyed by the SHA-256 of `offer_id`. Every random
-   value (the offer id, the IdP `state` and `nonce`, the Google `state`, two
-   PKCE verifiers, the browser binder, the result id) is 256 bits from the OS
-   CSPRNG. The row also holds the caller's `AccountKey`, the descriptor, the
-   `ConsentExpectation` captured now with the account key's generation, and
-   a phase: `offered`, `claimed`, `proven`, `exchanging`, `sealed`. Rows live
-   10 minutes, at most 8 per account key and 10,000 in total, oldest evicted
-   first. Only one row per account key may enter `exchanging` at a time.
-3. **`GET /accounts/connect/<offer_id>`** changes nothing. It shows a page:
-   "Connect your Google account to the gateway. You will sign in to
-   <IdP name> first." It has one button, a same-origin form `POST` to the same
-   URL carrying an anti-forgery token bound to the row.
-4. **`POST /accounts/connect/<offer_id>`** moves an `offered` row to
-   `claimed` and binds it to this browser. It sets the cookie
-   `__Host-mcpgw-<first 16 hex of the binder hash>` (`Secure`, `HttpOnly`,
-   `SameSite=Lax`, `Path=/`, expiring with the row) and stores the binder's
-   hash. Because the cookie name is per offer, two offers in one browser do
-   not overwrite each other. A second browser posting to a claimed row gets
-   "already in use". The response redirects to the IdP authorization
-   endpoint with:
-   - `response_type=code` and `scope=openid email`;
+1. **Offer.** `VaultStrategy::prepare` stops collapsing custody outcomes into
+   `PropagationError::Refuse(String)` and keeps their type. Offers are minted
+   only if three things hold: the connect routes are on, the caller's issuer
+   has a `login` client, and custody reports `ConnectOffer` (no grant) or
+   `ReconnectRequired`. Every other outcome (revoked, scope refusal, lease
+   retirement, store failure) stays a plain refusal. An offer already live
+   for this account key is handed out again rather than minting a second.
+   The gateway alone builds the link,
+   `https://<public_url>/accounts/connect/<offer_id>`.
+2. **Offer row**, kept in memory under SHA-256(`offer_id`). Each random value
+   comes from the OS CSPRNG at 256 bits: offer id, IdP `state` and `nonce`,
+   Google `state`, both PKCE verifiers, browser binder, result id. Beside them:
+   the caller's `AccountKey`, the requester's identity claims used for
+   matching, the `ConsentExpectation` captured at this moment with the
+   account key's generation, and a phase (`offered`, `claimed`, `proven`,
+   `exchanging`, `sealed`). A row expires after 10 minutes; caps are 8 per
+   account key and 10,000 overall, evicting the oldest. A row in `exchanging`
+   is never evicted and ends only as `sealed` or as a terminal refusal; one
+   account key may have only one such row.
+3. **`GET /accounts/connect/<offer_id>`** leaves server state alone. It hands
+   the browser a fresh binder in the per-offer cookie
+   `__Host-mcpgw-<16 hex of the binder hash>` (`Secure`, `HttpOnly`,
+   `SameSite=Lax`, `Path=/`). The page reads "Connect your Google account. You
+   will sign in to <IdP name> first", with a single button. The button submits
+   a same-origin form whose hidden field repeats the binder (double submit).
+4. **`POST /accounts/connect/<offer_id>`** accepts only when cookie and form
+   field agree. It flips an `offered` row to `claimed` and keeps the binder's
+   hash. Another browser, or a repeated post, sees "already in use"; separate
+   offers in one browser never share a cookie. It then sends the browser to
+   the IdP authorization endpoint with:
+   - `response_type=code`;
+   - `scope=openid email`, or `openid profile email` for Entra;
    - the IdP `state` and `nonce`;
    - PKCE S256;
-   - `prompt=login`, so the person at this keyboard signs in now.
+   - `prompt=login`.
 
-   There is no `login_hint` on this leg: the page is unauthenticated, and a
-   hint would expose the requester's email to whoever holds the link.
-5. **`GET /accounts/login/callback`.** It requires the row's cookie, phase
-   `claimed`, and an exact IdP `state` match, and consumes the state. It
-   exchanges the code with the PKCE verifier at the IdP token endpoint, using
-   the login client. It verifies the ID token with the key server's
-   `OidcVerifier` signature, issuer, expiry and age checks, plus checks this
-   flow adds:
-   - `aud` is exactly the login client id. A one-element array is allowed;
-     any other array is refused.
-   - `azp`, when present, equals the login client id.
-   - `nonce` equals the row's.
-   - When the provider has `allowed_domains`, the `email` claim is present and
-     its domain is on the list.
+   No `login_hint` goes out here: this page has no authentication behind it.
+5. **`GET /accounts/login/callback`.** First, without consuming anything:
+   - cookie equals the row's binder;
+   - phase is `claimed`;
+   - IdP `state` is an exact match.
 
-   Then it compares the login identity with the row's requester, using the
-   issuer's subject rule (see Configuration: `(iss, sub)` by default,
-   `(iss, tid, oid)` for Entra):
-   - equal: phase becomes `proven`, and the browser is redirected to Google;
-   - different: the row is deleted and the browser is redirected to a result
-     page that says the signed-in identity did not match.
-6. **Google consent.** It redirects to the descriptor's authorization
-   endpoint with the Google `state`, the second PKCE challenge, the
-   descriptor's scopes plus `openid email`, `access_type=offline`,
-   `prompt=consent select_account`, and `login_hint` set to the identity just
-   proven. The Google-specific parameters are added when the descriptor says
-   `provider: google`.
-7. **`GET /accounts/callback`.** It requires the row's cookie, phase
-   `proven`, and an exact Google `state` match. It moves the row to
-   `exchanging` atomically and re-reads the account's current expectation;
-   if that has moved since the offer, it stops. It exchanges the code through
-   the personal-account provider's pinned transport (a new
-   `authorization_code` exchange beside the existing refresh). It refuses,
-   keeps nothing and revokes nothing when:
-   - the response has no refresh token;
-   - a scope the descriptor requires is missing;
-   - a scope is outside the descriptor's own list plus `openid email`, after
-     normalizing Google's documented aliases (`email` is
-     `https://www.googleapis.com/auth/userinfo.email`, `profile` is
-     `.../userinfo.profile`);
-   - the Google ID token fails the verifier: issuer is the descriptor's,
-     audience is exactly the descriptor's client id, `azp` matches it, the
-     signature checks against the issuer's JWKS;
-   - the Google `sub` is under a disconnect fence (see Disconnect).
+   If any of these fails, the row is untouched and a generic error page
+   appears, with no result record. Once they pass, the state is consumed, and
+   every later failure deletes the row and lands on a result page.
 
-   Otherwise it publishes through `commit_grant_if` with the row's
-   expectation and records the Google `sub` on the grant. The row becomes
-   `sealed`, and any later callback finds nothing to commit.
-8. **Result.** Success and refusal both end in `303 See Other` to
-   `/accounts/result/<result_id>`, so a code or state never stays in the
-   address bar. The result record holds only the outcome and the bound Google
-   email; it is bound to the browser cookie, single use, and lives 2
-   minutes. The offer row is deleted once the result exists.
+   The code goes to the IdP token endpoint with the PKCE verifier and the
+   login client's credentials. The returned ID token must pass the key
+   server's `OidcVerifier` (signature, issuer, expiry, age), and also:
+   - `aud` must be exactly the login client id; a single-element array is
+     fine, any other array fails;
+   - `azp`, if present, must equal that id;
+   - `nonce` must equal the row's;
+   - with `allowed_domains` configured, `email_verified` must be `true` and
+     the email domain must equal one listed domain exactly.
 
-Browser-facing rules:
-- Pages send `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and a
-  CSP of `default-src 'none'; form-action 'self'; frame-ancestors 'none'`.
-- All redirect URLs are built with a URL encoder from configured or
-  discovered endpoints, never from request input. There is no open redirect.
-- Offer ids, codes, state, nonces, cookies and tokens never reach application
-  logs, traces or the access log; URLs go through
-  `redact_url_for_diagnostics`.
+   The login identity is then compared with the requester using the issuer's
+   subject rule (see Configuration). A match sets phase `proven` and moves on
+   to Google; a mismatch ends the flow with a "did not match" result.
+6. **Google consent.** The browser goes to the descriptor's authorization
+   endpoint with:
+   - the Google `state` and the second PKCE challenge;
+   - the descriptor's scopes plus `openid email`;
+   - `access_type=offline` and `prompt=consent select_account`;
+   - `login_hint` set to the identity just proven.
+7. **`GET /accounts/callback`.** Pre-checks, consuming nothing:
+   - the cookie;
+   - phase `proven`;
+   - an exact Google `state`.
 
-Why unsigned state, against ADR-008's "signed state via `GatewayKeyPair`":
-every state value is 256 random bits held server-side next to its row, and
-`deployment: single_process` is the only supported mode. A signature adds a
-key to manage and proves nothing the row lookup does not.
+   A failure leaves the row as it was, behind the generic error page. On
+   success the row enters `exchanging` and the account's expectation is read
+   afresh; any movement since the offer ends the flow. The code exchange uses
+   the personal-account provider's pinned transport with redirects turned
+   off. This is a new `authorization_code` call beside the existing refresh.
+
+   Nothing is kept and nothing revoked when:
+   - the reply carries no refresh token;
+   - a required scope is absent;
+   - a scope falls outside the descriptor's list plus `openid email` (Google's
+     documented aliases `userinfo.email` and `userinfo.profile` normalized
+     first);
+   - the Google ID token fails verification: issuer is the descriptor's,
+     audience is exactly its client id, `azp` agrees, signature checks against
+     that issuer's JWKS.
+
+   When a disconnect fence covers the returned Google `sub`, the fresh token
+   is revoked, because that user's disconnect is already running, and the flow
+   ends. Otherwise `commit_grant_if` publishes. In one step under the
+   authority lock it checks the generation, the fence, the expectation, and
+   that the row is still `exchanging`. The Google `sub` is stored on the
+   grant, and the row turns `sealed`.
+8. **Result.** Success and every terminal refusal answer `303 See Other`
+   pointing at `/accounts/result/<result_id>`, which keeps codes and state out
+   of the address bar. The record holds only the outcome and the bound Google
+   email (HTML-encoded on display), opens once, and expires in 2 minutes. The
+   terminal redirect stretches the binder cookie to that expiry; viewing the
+   result deletes the cookie.
+
+Rules for every browser page:
+- Response headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
+  CSP `default-src 'none'; form-action 'self'; frame-ancestors 'none'`.
+- Redirect targets are assembled by a URL encoder from configured or
+  discovered endpoints only; request input never picks one.
+- Secrets of the flow stay out of application logs, traces and the access
+  log: offer ids, codes, state, nonces, binders, cookies, tokens. Logged URLs
+  pass through `redact_url_for_diagnostics`.
+
+ADR-008 asks for state signed with `GatewayKeyPair`; this design keeps it
+unsigned on purpose. Each state is 256 random bits that only means something
+next to its server-side row, and only `deployment: single_process` is
+supported, so a signature would add a key to look after without proving more
+than the lookup already does.
 
 ## Configuration
 
-One new optional block per trusted identity provider, under the key server's
-existing provider entry:
+Each trusted identity provider may get one optional block inside its existing
+key-server entry:
 
 ```yaml
 key_server:
@@ -149,145 +178,170 @@ key_server:
         client_secret: "env:IDP_LOGIN_CLIENT_SECRET"
 ```
 
-- `login.client_id`, `login.client_secret`: KEEP. Each IdP issues its own
-  client; nothing can discover them. `client_secret` takes `env:NAME`.
-- Separation, refused at start when broken: the login client id must not be
-  in any provider's `audiences`, and must not equal any descriptor's client
-  id. A login ID token therefore can never authenticate an API call, and a
-  Google ID token can never pass as a login token. The bearer path also
-  refuses any token whose audience is a login client id.
-- Redirect URIs: AUTOMATE. The login callback is
-  `<server.public_url>/accounts/login/callback`. A Google descriptor's
-  `redirect_uri` must be exactly `<public_url>/accounts/callback`, or the
-  gateway refuses to start. Signal: `public_url`. The connect routes are
-  disabled when `public_url` is unset, or is neither `https` nor loopback.
-- Endpoints: AUTOMATE, from the provider's OIDC discovery document. The
-  document must be fetched over HTTPS, its `issuer` must equal the configured
-  issuer exactly (as `validate_discovery_document` already requires for
-  JWKS), and `authorization_endpoint` and `token_endpoint` must both be HTTPS.
-  Otherwise that provider's `login` is refused at start, so the client secret
-  is never posted to an unchecked endpoint.
-- A persistent browser session: CUT. The proof lives in one offer row and
-  one per-flow cookie.
+- `login.client_id` and `login.client_secret`: KEEP. Every IdP issues its own
+  client, and no discovery reveals it. The secret accepts `env:NAME`.
+- Client separation, enforced at startup: no login client id and no
+  descriptor client id may appear in any provider's `audiences`, and the two
+  kinds may not equal each other. On the bearer path, a token is refused when
+  its `aud` or `azp` is a login client id or a descriptor client id. So a
+  browser login token, and a Google consent token, can never act as a gateway
+  credential.
+- Redirect URIs: AUTOMATE, from `server.public_url`. The login callback is
+  `<public_url>/accounts/login/callback`. When the connect routes are on, the
+  Google descriptor's `redirect_uri` must be exactly
+  `<public_url>/accounts/callback`, or startup is refused. The routes are off
+  when `public_url` is missing, or is neither `https` nor loopback.
+- Endpoints: AUTOMATE, from each provider's OIDC discovery document. The
+  discovery fetch:
+  - is HTTPS with HTTP redirects disabled;
+  - must return an `issuer` exactly equal to the configured one (the rule
+    `validate_discovery_document` already applies to JWKS);
+  - must give HTTPS `authorization_endpoint` and `token_endpoint` values.
 
-Subject matching per IdP, decided from the issuer, never configured:
+  Otherwise that provider's `login` is refused at startup, so its secret is
+  never sent anywhere unchecked. Token exchanges also run with redirects off.
+- A long-lived browser session: CUT. One offer row and one per-offer cookie
+  carry the proof.
 
-- Default: `sub`. The login token's `(iss, sub)` must equal the requester's.
-- Microsoft Entra: the issuer host is `login.microsoftonline.com`, or a
-  sovereign-cloud equivalent, with a `/{tenant}/v2.0` path. Entra's `sub` is
-  pairwise: "unique to an application ID", so the login client and the bearer
-  app see different values. Microsoft documents `oid` as "the immutable
-  identifier" that is the same for every app signing in that user, and
-  recommends `oid` with `tid` for sharing identity across services (Entra
-  ID-token claims reference, read 2026-12-08). For an Entra issuer the match
-  is therefore `iss` equal, and `tid` equal to both the requester's `tid` and
-  the tenant in the issuer path, and `oid` equal. A different tenant always
-  fails, because `oid` changes across tenants by design.
-- What that needs:
-  - The key server keeps `oid` and `tid` from verified bearer ID tokens on
-    `VerifiedIdentity`. These are new optional fields; nothing else changes,
-    and the account key stays `(iss, sub)` of the requester.
+Subject matching, picked from the issuer and never configured:
+
+- Default rule: the login token's `(iss, sub)` must equal the requester's.
+- Microsoft Entra: an issuer on `login.microsoftonline.com`, or a
+  sovereign-cloud equivalent, with a `/{tenant}/v2.0` path. Entra's `sub`
+  differs per application. Microsoft's ID-token reference, read 2026-12-08,
+  calls `oid` "the immutable identifier", says every app signing in a user
+  sees the same `oid`, and recommends `oid` with `tid` for identity shared
+  across services. So for Entra the match requires:
+  - equal `iss`;
+  - `tid` equal to the requester's and to the tenant in the issuer path;
+  - equal `oid`.
+
+  Another tenant never matches, because `oid` changes per tenant by design.
+- What the Entra rule needs:
+  - The key server keeps `oid` and `tid` from verified bearer ID tokens as
+    new optional fields on `VerifiedIdentity`; the account key is still the
+    requester's `(iss, sub)`.
   - The login leg asks for `openid profile email` on Entra, because `oid`
-    needs the `profile` scope.
-  - A requester whose bearer token lacks `oid` gets a refusal saying the
-    bearer app must request `profile`. It never falls back to `sub`.
-- Any other IdP whose login and bearer flows give one person different
-  subjects fails setup check L3, and the refusal names the issuer.
+    requires `profile`.
+  - A requester whose bearer token lacks `oid` is told the bearer app must
+    request `profile`. There is never a fallback to `sub`.
+- Any other IdP that hands one person different subjects in the two flows
+  fails setup check L3, so it fails closed: no binding is possible until
+  that is fixed.
 
 ## Generation, so stale flows cannot publish
 
-`ConsentExpectation::Absent` carries no version today, and revoking a key that
-was never committed is a no-op, so nothing fences a first-time connect. Each
-account key gets a persistent `authorization_generation` in custody, present
-even when no grant exists (a tombstone). It is captured in every expectation,
-`Absent` included. Disconnect and reconnect-required advance it.
-`commit_grant_if` compares the generation, the disconnect fence and the
-expectation in one operation, under the authority lock it already takes.
+Today `ConsentExpectation::Absent` has no version, and revoking a key that was
+never committed does nothing, so a first-time connect has no fence. Each
+account key gains a durable `authorization_generation` in custody that exists
+even without a grant (a tombstone). Every expectation captures it, `Absent`
+included. Disconnect and reconnect-required both bump it. `commit_grant_if`
+checks generation, disconnect fence and expectation together under the
+authority lock it already holds.
 
 ## Disconnect
 
-`DELETE /accounts/<descriptor>` needs the caller's gateway credential.
-Disconnects for one Google `sub` are serialized.
+`DELETE /accounts/google_workspace` needs the caller's gateway credential.
+Disconnects touching one Google `sub` run one at a time.
 
-1. Under the authority lock:
-   - mark the caller's grant `Revoked` (so `prepare` stops releasing it at
-     once);
-   - advance its generation;
-   - place a disconnect fence on its Google `sub`;
-   - mark `Revoked` every other grant, of any principal and any
-     `provider: google` descriptor, that carries the same Google `sub`.
+1. One durable transition under the authority lock, written before Google is
+   contacted:
+   - the caller's grant becomes `Revoked`, so `prepare` stops releasing it
+     immediately;
+   - its generation is bumped;
+   - a disconnect fence is recorded for its Google `sub`, with
+     revocation-pending;
+   - every other principal's grant holding that same Google `sub` also
+     becomes `Revoked`, with its generation bumped. With one Google
+     descriptor these share the Cloud project, so Google's revoke reaches
+     them too.
 
-   Google revokes a user's grant for the whole Cloud project (verified
-   against Google's OAuth documentation, 2026-12-08), and the gateway cannot
-   see project boundaries.
-2. Abort pooled upstream sessions of every grant just marked.
-3. POST the refresh token, form-encoded `token=`, to the revocation endpoint.
-4. On `200`, delete those records if each is still the revoked record step 1
-   wrote, and lift the fence.
-5. Otherwise the records stay `Revoked`, which is unusable but retryable. A
-   `400` is handled the same until live check L2 confirms the code Google
-   returns for an already-revoked token; only that code will count as done.
-   The fence stays until a retry succeeds, and a callback whose Google `sub`
-   is fenced cannot publish.
+   After a restart, the fence and `Revoked` states are reloaded before any
+   callback is served.
+2. Pooled upstream sessions of those grants are aborted. A request that had
+   already been handed a credential before step 1 may finish; nothing new
+   starts.
+3. The caller's refresh token is POSTed, form-encoded `token=`, to the
+   revocation endpoint, with redirects off.
+4. On `200`, the fence's pending flag clears. The affected grants stay
+   `Revoked`; their holders see a reconnect offer next time, and no record
+   is deleted that the revocation did not cover.
+5. On anything else the fence stays pending, the grants stay unusable, the
+   error is reported, and DELETE can be retried. A `400` is handled this way
+   until live check L2 shows the exact code Google returns for an
+   already-revoked token; only that code will then count as done.
 
-Discarded unpublished tokens are never revoked upstream, because revoking one
-would end that user's published grant too.
+Unpublished tokens that a flow discards are never revoked upstream, because
+Google would end the user's published grant along with them. The one
+exception is step 7's fenced callback: there the user's disconnect is already
+running.
 
 ## Refresh and sessions
 
-- Scope check on refresh, against the grant's own descriptor only. `openid`
-  and `email` and their documented aliases are ignored. A reply missing a
-  required scope, or carrying any scope outside that descriptor's list, is
-  fenced into reconnect, and its access token is never released. Today such
-  replies trip `ScopeBroadeningRefused`, which neither fences nor recovers.
-- Pool slots are keyed by the grant generation instead of the token revision,
-  so hourly refreshes keep the upstream MCP session. Fencing or removing a
-  grant aborts its sessions.
+- Refresh replies are judged against the descriptor's scope list. `openid`,
+  `email` and their documented aliases are ignored. A reply with no `scope`
+  field keeps the last validated set. A reply missing a required scope, or
+  carrying any other scope, fences the grant into reconnect, and its access
+  token is never released. Today such replies trip `ScopeBroadeningRefused`,
+  which neither fences nor recovers.
+- Pool slots key on the grant generation rather than the token revision.
+  Routine refreshes therefore reuse the upstream MCP session, a reconnect
+  starts a fresh one, and fencing or removing a grant aborts its sessions.
 
 ## Audit
 
-Each published grant, disconnect, and refused binding is written to the
-transparency log when it is enabled, with the account key digest and the
-reason. Refused bindings are identity mismatch, scope or token refusal, and
-fence hits. Tokens, codes and URLs are never written.
+With the transparency log enabled, these are recorded with the account-key
+digest and a reason: each published grant, each disconnect, and each refused
+binding (identity mismatch, scope or token refusal, fence hit). Tokens, codes
+and URLs are never recorded.
 
 ## Tests
 
-Every pass column is required in full.
+Each pass cell must hold completely.
 
 | # | Check | Pass |
 |---|---|---|
-| T1 | Caller A, no grant, calls a Google backend | refusal carries a gateway-built link; backend not called |
-| T1b | Custody returns Revoked, a scope refusal, lease retirement, or a store failure | plain refusal, no offer row, no link |
-| T2 | A opens the link, confirms, signs in to the IdP as A, consents at Google | grant published under A's key; A's next call carries A's token |
-| T3 | B opens A's link, confirms, signs in to the IdP as B | row deleted, nothing stored, result says mismatch; the link no longer works |
-| T4 | The reverse: A clicks a link B minted, and signs in as A | row deleted, nothing stored (A is not B) |
-| T5 | GET on the link alone | no state change |
-| T6 | A second browser posts to a claimed row; two offers in one browser | refused "already in use"; both offers in one browser keep their own cookies |
-| T7 | Login callback without the cookie, wrong state, wrong nonce, `aud` with an extra element, mismatched `azp`, missing email on a domain-restricted provider | refused, nothing stored, row unchanged |
-| T8 | Google callback with the wrong state, before `proven`, replayed after success | refused, nothing committed |
-| T9 | Google token reply without a refresh token, with a missing or extra scope, with a wrong-audience ID token, with `email` returned as its `userinfo.email` alias | first four refused, nothing stored, nothing revoked; the alias accepted |
-| T10 | Two offers for A race to `exchanging` | only one exchanges |
-| T11 | Disconnect during an open offer, then the offer completes | publication refused by generation |
-| T12 | A first-time connect started, then the key fenced while absent | publication refused by the tombstone |
-| T13 | Disconnect, with the revoke paused before Google answers | `prepare` refuses the grant during and after; sessions aborted |
-| T14 | Disconnect answers 200, 400, transport failure | records removed and fence lifted only on 200; otherwise unusable, fenced, retryable |
-| T15 | Principals A and B bound to the same Google `sub`; A disconnects | both grants revoked; a pending callback for that `sub` cannot publish |
-| T16 | Startup with the login client id in `audiences`, equal to a descriptor's client id, discovery over http, or an issuer mismatch | refused |
-| T17 | A login ID token, and a Google ID token, presented as gateway bearers | both refused |
-| T17b | Entra-shaped issuer: login `sub` differs from the bearer `sub`, while `tid` and `oid` match | bound |
-| T17c | Entra-shaped issuer: `oid` differs, or `tid` differs from the issuer path or from the requester's, or the bearer token has no `oid` | refused; no fallback to `sub` |
-| T17d | Non-Entra issuer with matching `oid` but different `sub` | refused (the default rule is `sub`) |
-| T18 | Refresh reply with reordered scopes or extra `openid`; with a sibling descriptor's scope | the first usable; the second fenced, token not released |
-| T19 | `public_url` unset, or http on a non-loopback host; Google `redirect_uri` not `<public_url>/accounts/callback` | connect routes disabled; startup refused for the descriptor |
-| T20 | Pages, access log, traces on success and on every refusal | `no-store`, `no-referrer` and CSP present; no state, code, nonce, cookie or token anywhere |
-| L1 | Live: two real users on one gateway, each through the IdP and Google | each sees only their own calendar; two hourly refreshes each without a browser |
-| L2 | Live: revoke, then revoke again | record Google's response codes; set the 400 rule from them |
-| L3 | Live, per IdP before rollout: one person through the bearer flow and the browser login | identical `iss` and `sub`; otherwise that IdP is unsupported |
+| T1 | Caller A without a grant calls a Google backend | refusal carries a gateway-built link; backend untouched |
+| T1b | Custody says Revoked, scope refusal, lease retirement or store failure; or routes off; or the issuer has no `login` | plain refusal, no row, no link |
+| T1c | A calls twice while an offer is live | the same link both times |
+| T2 | A confirms, signs in to the IdP as A, consents | grant published under A's key; A's next call carries A's token |
+| T3 | B opens A's link, confirms, signs in to the IdP as B | row deleted, nothing kept, result says mismatch, link dead |
+| T4 | A clicks B's link and signs in as A | row deleted, nothing kept |
+| T5 | GET on the link | no server state changes |
+| T6 | POST without the cookie, or with a binder that differs from the form; a second browser after a claim; two offers in one browser | refused, refused, "already in use", separate cookies |
+| T7 | Login callback with no cookie, wrong phase, or wrong state | row unchanged, generic page, no result record |
+| T7b | Login callback with a wrong nonce, an `aud` array with an extra member, a mismatched `azp`, unverified email or inexact domain on a restricted provider | row deleted, result says refused, nothing kept |
+| T8 | Google callback with a wrong state, or before `proven` | row unchanged, generic page |
+| T8b | Google callback replayed after success | nothing to commit |
+| T9 | Google reply missing the refresh token; missing or extra scope; wrong-audience ID token; `email` returned as `userinfo.email` | first three refused with nothing kept or revoked; the alias accepted |
+| T10 | Two offers for A both reach `exchanging` | one exchanges, the other is refused |
+| T10b | Eviction pressure while a row is `exchanging` | that row survives until sealed or refused |
+| T11 | Disconnect during an open offer, then the offer finishes | publication refused by generation |
+| T12 | A first-time connect, then a fence while the key had no grant | publication refused by the tombstone |
+| T13 | Disconnect paused before Google answers | `prepare` refuses during and after; sessions aborted |
+| T14 | Revoke answers 200, 400, transport failure; a restart mid-revoke | 200 clears pending with grants still `Revoked`; the others stay fenced and retryable; the fence survives a restart |
+| T15 | A and B bound to the same Google `sub`; A disconnects | both revoked; a callback for that `sub` during the fence revokes its new token and publishes nothing |
+| T16 | Startup with a login or descriptor client id in `audiences`, the two equal, a second `provider: google` descriptor, discovery over http, a discovery redirect, or an issuer mismatch | refused |
+| T17 | A login ID token, and a Google ID token, used as gateway bearers (by `aud`, and by `azp`) | all refused |
+| T17b | Entra-shaped issuer: `sub` differs, `tid` and `oid` match | bound |
+| T17c | Entra-shaped issuer: `oid` differs, `tid` differs from the path or the requester, or the bearer token lacks `oid` | refused, no fallback to `sub` |
+| T17d | Non-Entra issuer: same `oid`, different `sub` | refused |
+| T18 | Refresh replies: reordered scopes, an added `openid`, no `scope` field, a scope outside the list | the first three usable; the last fenced, token withheld |
+| T19 | Routes on with a Google `redirect_uri` other than `<public_url>/accounts/callback`; `public_url` missing or http off-loopback | startup refused; routes off |
+| T20 | Headers, access log and traces across success and every refusal | headers present; no flow secret anywhere |
+| L1 | Live: two real users on one gateway, each through the IdP and Google | each sees only their own calendar; two hourly refreshes without a browser |
+| L2 | Live: revoke, then revoke again | record Google's codes; set the 400 rule from them |
+| L3 | Live, per IdP before rollout: one person through the bearer flow and the browser login | the issuer's subject rule matches; otherwise that IdP cannot bind |
 
 ## Fail-fast
 
-Before code: for each IdP an operator will use, confirm its discovery document
-has `authorization_endpoint` and `token_endpoint`, and that it can register a
-client with redirect URI `<public_url>/accounts/login/callback`. If the main
-IdP cannot, stop and record why.
+Before code:
+- For each IdP an operator will use, confirm its discovery document has
+  HTTPS `authorization_endpoint` and `token_endpoint`, and that it can
+  register a client with redirect URI `<public_url>/accounts/login/callback`.
+- Confirm that several backends can reference one account descriptor; the
+  loader shows no uniqueness rule, but a test must prove it.
+- Run L3 for the primary IdP, and again whenever either client registration
+  changes.
+
+If the main IdP fails, stop and record why.
