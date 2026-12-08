@@ -265,7 +265,10 @@ async fn a_stdio_refusal_names_the_pinned_revision_after_a_publish() {
     let pinned = revision(&live);
     live.set_grants(Some(b"grants: []\n"));
     let published = revision(&live);
-    assert_ne!(published, pinned, "premise: the publish changed the revision");
+    assert_ne!(
+        published, pinned,
+        "premise: the publish changed the revision"
+    );
 
     let dir = crate::test_dir_keep::kept_tempdir();
     let mut meta =
@@ -302,9 +305,10 @@ async fn a_stdio_refusal_names_the_pinned_revision_after_a_publish() {
     )
     .await;
 
-    let written =
-        std::fs::read_to_string(crate::gateway::meta_mcp::grant_audit_fixture::log_path(&dir))
-            .unwrap_or_default();
+    let written = std::fs::read_to_string(crate::gateway::meta_mcp::grant_audit_fixture::log_path(
+        &dir,
+    ))
+    .unwrap_or_default();
     assert_eq!(
         written.matches(&pinned).count(),
         2,
