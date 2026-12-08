@@ -176,6 +176,7 @@ impl KeyServerConfig {
                     provider.issuer
                 )));
             }
+            Self::validate_membership(idx, provider)?;
         }
         self.validate_login_clients()
     }
@@ -183,6 +184,7 @@ impl KeyServerConfig {
     /// Client separation: a login client id is no provider's audience and is
     /// unique across providers, so a login token never acts as a bearer.
     fn validate_login_clients(&self) -> Result<()> {
+        self.validate_login_issuers()?;
         let logins: Vec<&str> = self
             .oidc
             .iter()
@@ -201,6 +203,84 @@ impl KeyServerConfig {
             {
                 return Err(Error::ConfigValidation(format!(
                     "key_server login client id '{id}' appears in a provider's audiences"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Each login client has a non-blank id, and its issuer has no second
+    /// provider: discovery is cached and domain policy applied per issuer,
+    /// so two providers on one issuer would share them across clients.
+    fn validate_login_issuers(&self) -> Result<()> {
+        for (issuer, login) in self
+            .oidc
+            .iter()
+            .filter_map(|p| p.login.as_ref().map(|l| (&p.issuer, l)))
+        {
+            if login.client_id.trim().is_empty() {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server issuer '{issuer}' has a blank login.client_id"
+                )));
+            }
+            if self.oidc.iter().filter(|p| &p.issuer == issuer).count() > 1 {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server issuer '{issuer}' has a login client, so it may be \
+                     configured by one provider only"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Tenant and domain policy the runtime rule could not honour. Entra's
+    /// `email` is unverified and user-editable, so an Entra provider limits
+    /// sign-in by `allowed_tenants`; on any other issuer that list is inert.
+    fn validate_membership(idx: usize, provider: &KeyServerProviderConfig) -> Result<()> {
+        let entra = crate::key_server::oidc::entra_tenant(&provider.issuer).is_some();
+        let (domains, tenants) = (&provider.allowed_domains, &provider.allowed_tenants);
+        let why = if entra && tenants.is_empty() && !domains.is_empty() {
+            "is a Microsoft Entra issuer, whose `email` claim is unverified and \
+             user-editable, so `allowed_domains` cannot restrict it; list the \
+             permitted tenant ids in `allowed_tenants` instead"
+        } else if !entra && !tenants.is_empty() {
+            "sets `allowed_tenants`, which only a Microsoft Entra issuer honours; \
+             use `allowed_domains`"
+        } else {
+            return Ok(());
+        };
+        Err(Error::ConfigValidation(format!(
+            "key_server.oidc[{idx}] (issuer '{}') {why}",
+            provider.issuer
+        )))
+    }
+
+    /// Refuse a blank login client secret, judged on the RESOLVED value as
+    /// the agent key-material check is. `resolve` maps an `env:` name to its
+    /// value; a name that does not resolve counts as blank, never as the
+    /// non-blank text `env:NAME`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ConfigValidation`] for the first blank secret.
+    pub(crate) fn validate_login_secrets(
+        &self,
+        resolve: impl Fn(&str) -> Option<String>,
+    ) -> Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        for (idx, provider) in self.oidc.iter().enumerate() {
+            let Some(secret) = provider.login.as_ref().map(|l| &l.client_secret) else {
+                continue;
+            };
+            let value = match secret.strip_prefix("env:") {
+                Some(name) => resolve(name),
+                None => Some(secret.clone()),
+            };
+            if value.is_none_or(|v| v.trim().is_empty()) {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{idx}].login.client_secret is blank"
                 )));
             }
         }

@@ -1238,6 +1238,8 @@ impl Config {
             let field = format!("key_server.oidc[{idx}].login.client_secret");
             Self::validate_env_reference(&field, &login.client_secret, overlay)?;
         }
+        self.key_server
+            .validate_login_secrets(|name| overlay.resolve(name))?;
 
         for (name, backend) in self.backends.iter().filter(|(_, b)| b.enabled) {
             let Some(oauth) = backend.oauth.as_ref().filter(|o| o.enabled) else {

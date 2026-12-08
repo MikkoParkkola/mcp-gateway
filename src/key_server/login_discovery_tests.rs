@@ -213,7 +213,7 @@ async fn login_discovery_entry_expires_after_ttl() {
     let server = serve(valid).await;
     let (d, p, t0) = (discovery(&server), provider(&server.origin), Instant::now());
     d.endpoints_at(&p, t0).await.unwrap();
-    let just_fresh = t0 + DISCOVERY_TTL - Duration::from_secs(1);
+    let just_fresh = t0 + DISCOVERY_TTL.saturating_sub(Duration::from_secs(1));
     d.endpoints_at(&p, just_fresh).await.unwrap();
     assert_eq!(server.hits.load(Ordering::SeqCst), 1, "fresh entry cached");
     d.endpoints_at(&p, t0 + DISCOVERY_TTL).await.unwrap();
@@ -242,7 +242,7 @@ async fn login_discovery_expired_entry_is_revalidated() {
         authorization_endpoint: format!("{}/a", server.origin),
         token_endpoint: format!("{}/t", server.origin),
     };
-    let cached = Arc::new(validate(&server.origin, good).unwrap());
+    let cached = Arc::new(validate(&server.origin, &good).unwrap());
     d.cache.insert(p.issuer.clone(), (t0, cached));
     d.endpoints_at(&p, t0).await.expect("fresh entry served");
     let err = d.endpoints_at(&p, t0 + DISCOVERY_TTL).await.unwrap_err();
@@ -265,7 +265,7 @@ fn login_discovery_endpoint_needs_https_host_and_no_userinfo() {
         "http://idp.test/t",
         "not a url",
     ] {
-        let err = validate(iss, with(bad)).unwrap_err();
+        let err = validate(iss, &with(bad)).unwrap_err();
         assert_eq!(
             err,
             LoginDiscoveryError::InsecureEndpoint("token_endpoint"),
@@ -273,6 +273,6 @@ fn login_discovery_endpoint_needs_https_host_and_no_userinfo() {
         );
     }
     // Falsifier: a plain HTTPS endpoint with a host is accepted.
-    let ok = validate(iss, with("https://idp.test:8443/t")).unwrap();
+    let ok = validate(iss, &with("https://idp.test:8443/t")).unwrap();
     assert_eq!(ok.token_endpoint(), "https://idp.test:8443/t");
 }

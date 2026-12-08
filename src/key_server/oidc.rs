@@ -780,6 +780,7 @@ mod tests {
 #[path = "login.rs"]
 mod login;
 use login::LoginClaims;
+pub(crate) use login::entra_tenant;
 pub use login::{
     EntraIds, LoginError, LoginExpectation, MembershipError, SubjectMismatch, match_subject,
 };

@@ -8,16 +8,18 @@
 //!
 //! # Interpretations of the design
 //!
-//! - Entra with `allowed_domains`: Entra sends no `email_verified`, so the
-//!   token's `tid` must equal the tenant in the issuer path in its place. The
-//!   exact email-domain match is still required (the stricter reading; the
-//!   alternative, `tid` alone, would make `allowed_domains` a no-op on Entra).
+//! - Tenant and domain policy is one rule for the bearer and login paths
+//!   ([`MembershipError`]). Entra's `email` is unverified and user-editable
+//!   ("nOAuth"), so on an Entra issuer `email` never decides: `tid` must be
+//!   the issuer-path tenant and listed in `allowed_tenants`, and
+//!   `allowed_domains` is not read. Elsewhere `allowed_domains` needs a
+//!   verified email and an exact domain match.
 //! - `email_verified` counts only as the JSON boolean `true`; a string
 //!   `"true"` is refused. Domains compare exactly, case included.
 //! - `oid`/`tid` are kept on [`VerifiedIdentity`] only for Entra-shaped
 //!   issuers, the only ones whose subject rule reads them.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::{IdTokenClaims, OidcError, OidcVerifier, VerifiedIdentity, check_audience};
@@ -47,7 +49,8 @@ pub struct EntraIds {
 /// field would turn a claim the bearer path ignores into a parse failure.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct LoginClaims {
-    #[serde(default)]
+    /// `Some(Value::Null)` for an explicit `null`, so it cannot pass as absent.
+    #[serde(default, deserialize_with = "present")]
     azp: Option<Value>,
     #[serde(default)]
     nonce: Option<Value>,
@@ -57,6 +60,12 @@ pub(super) struct LoginClaims {
     oid: Option<Value>,
     #[serde(default)]
     tid: Option<Value>,
+}
+
+/// A claim that is present, `null` included, is `Some`; only an absent one
+/// falls back to the `default` of `None`.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 /// What the browser-login leg expects of its ID token, fixed when the flow
@@ -130,7 +139,7 @@ impl OidcVerifier {
     /// # Errors
     ///
     /// Returns [`OidcError`] if the token is invalid, expired, from an unknown
-    /// issuer, signed with an unknown key, or violates audience or domain
+    /// issuer, signed with an unknown key, or violates audience, tenant or domain
     /// restrictions, or names a login client id in `aud` or `azp` (O8).
     pub async fn verify(
         &self,
@@ -147,23 +156,19 @@ impl OidcVerifier {
         if !provider.audiences.is_empty() {
             check_audience(&claims.aud, &provider.audiences)?;
         }
-        if !provider.allowed_domains.is_empty() {
-            let email = claims.email.as_deref().unwrap_or("");
-            let domain = email.split('@').next_back().unwrap_or("");
-            if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(MembershipError::DomainNotAllowed.into());
-            }
-        }
+        claims.check_membership(provider)?;
         Ok(claims.into_identity())
     }
 
     /// Verify the ID token the browser-login leg received from the `IdP`.
     ///
     /// On top of [`OidcVerifier::verify`]'s signature, issuer, expiry and age
-    /// checks: the issuer is the flow's, `aud` is exactly the login client id
-    /// (a one-element array is fine), `azp` if present equals it, `nonce`
-    /// equals the expected one, and the provider's `allowed_domains` rule
-    /// holds. The bearer `audiences` are never consulted.
+    /// checks: the issuer is the flow's, `expected.client_id` is the
+    /// provider's configured login client, `aud` is exactly that id (a
+    /// one-element array is fine), `azp` if present is that id as a string
+    /// (`null` refused), `nonce` equals the expected one, and the provider's
+    /// tenant and domain rule holds. The bearer `audiences` are never
+    /// consulted.
     ///
     /// # Errors
     ///
@@ -177,6 +182,9 @@ impl OidcVerifier {
         let (provider, claims) = self.verify_signed(token, config).await?;
         if provider.issuer != expected.issuer {
             return Err(LoginError::Issuer);
+        }
+        if provider.login.as_ref().map(|l| l.client_id.as_str()) != Some(expected.client_id) {
+            return Err(LoginError::Client);
         }
         claims.check_login(provider, expected)?;
         Ok(claims.into_identity())
@@ -247,21 +255,29 @@ impl IdTokenClaims {
         if expected.nonce.is_empty() || nonce != Some(expected.nonce) {
             return Err(LoginError::Nonce);
         }
+        Ok(self.check_membership(provider)?)
+    }
+
+    /// `allowed_tenants` and `allowed_domains`, one rule for both paths.
+    /// Entra's `email` is unverified and user-editable, so on Entra only `tid`
+    /// decides: it must be the issuer-path tenant and listed. Elsewhere a
+    /// verified email in an exactly matching domain decides.
+    fn check_membership(&self, provider: &KeyServerProviderConfig) -> Result<(), MembershipError> {
+        if let Some(tenant) = entra_tenant(&provider.issuer) {
+            if provider.allowed_tenants.is_empty() && provider.allowed_domains.is_empty() {
+                return Ok(());
+            }
+            // Domains without tenants is refused at startup; here it admits nobody.
+            let tid = self.login.tid.as_ref().and_then(Value::as_str);
+            let listed = |t: &str| provider.allowed_tenants.iter().any(|a| a == t);
+            let ok = tid.is_some_and(|t| t == tenant && listed(t));
+            return ok.then_some(()).ok_or(MembershipError::Tenant);
+        }
         if provider.allowed_domains.is_empty() {
             return Ok(());
         }
-        self.check_login_domain(provider)
-    }
-
-    /// `allowed_domains` for the login leg: Entra sends no `email_verified`,
-    /// so there the issuer-path tenant must match `tid` instead.
-    fn check_login_domain(&self, provider: &KeyServerProviderConfig) -> Result<(), LoginError> {
-        if let Some(tenant) = entra_tenant(&provider.issuer) {
-            if self.login.tid.as_ref().and_then(Value::as_str) != Some(tenant) {
-                return Err(MembershipError::Tenant.into());
-            }
-        } else if self.login.email_verified != Some(Value::Bool(true)) {
-            return Err(MembershipError::EmailUnverified.into());
+        if self.login.email_verified != Some(Value::Bool(true)) {
+            return Err(MembershipError::EmailUnverified);
         }
         let domain = self
             .email
@@ -272,13 +288,14 @@ impl IdTokenClaims {
         let allowed = domain.is_some_and(|d| provider.allowed_domains.iter().any(|a| a == d));
         allowed
             .then_some(())
-            .ok_or(MembershipError::DomainNotAllowed.into())
+            .ok_or(MembershipError::DomainNotAllowed)
     }
 }
 
 /// The tenant in an Entra-shaped issuer (`https://<entra host>/<tenant>/v2.0`),
-/// or `None` for any other issuer.
-fn entra_tenant(issuer: &str) -> Option<&str> {
+/// or `None` for any other issuer. Config validation reads it too, so the
+/// startup tenant rules and the runtime ones agree on what Entra is.
+pub(crate) fn entra_tenant(issuer: &str) -> Option<&str> {
     let (host, path) = issuer.strip_prefix("https://")?.split_once('/')?;
     let tenant = path.strip_suffix("/v2.0")?;
     let tenant_ok = !tenant.is_empty()

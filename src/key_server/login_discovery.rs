@@ -13,17 +13,21 @@
 //!
 //! The checks: the discovery URL is HTTPS, the fetch follows no redirect, the
 //! document's `issuer` equals the configured one exactly, and both
-//! `authorization_endpoint` and `token_endpoint` are HTTPS. A failure is a
-//! [`LoginDiscoveryError`] whose text carries no URL and no secret. Failures
-//! are not cached, so a provider that recovers is retried on the next login.
+//! `authorization_endpoint` and `token_endpoint` parse as `https` URLs with a
+//! host and no userinfo. A failure is a [`LoginDiscoveryError`] whose text
+//! carries no URL and no secret. Failures are not cached, so a provider that
+//! recovers is retried on the next login. A success is cached for the JWKS
+//! cache's TTL ([`super::DISCOVERY_TTL`]); after that the document is fetched
+//! and every check runs again before the endpoints are used.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use serde::Deserialize;
+use url::Url;
 
-use super::default_discovery_url;
+use super::{DISCOVERY_TTL, default_discovery_url};
 use crate::config::KeyServerProviderConfig;
 use crate::security::safe_reqwest_message;
 
@@ -31,21 +35,21 @@ use crate::security::safe_reqwest_message;
 /// private: only [`LoginDiscovery::endpoints`] constructs one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginEndpoints {
-    authorization_endpoint: String,
-    token_endpoint: String,
+    authorization_endpoint: Url,
+    token_endpoint: Url,
 }
 
 impl LoginEndpoints {
     /// Where the browser is sent to sign in. HTTPS.
     #[must_use]
     pub fn authorization_endpoint(&self) -> &str {
-        &self.authorization_endpoint
+        self.authorization_endpoint.as_str()
     }
 
     /// Where the code is exchanged with the client secret. HTTPS.
     #[must_use]
     pub fn token_endpoint(&self) -> &str {
-        &self.token_endpoint
+        self.token_endpoint.as_str()
     }
 }
 
@@ -124,7 +128,8 @@ impl LoginDiscovery {
         })
     }
 
-    /// The provider's validated login endpoints, fetched on first use.
+    /// The provider's validated login endpoints, fetched on first use and
+    /// again once the cached entry is [`super::DISCOVERY_TTL`] old.
     ///
     /// # Errors
     ///
@@ -142,18 +147,19 @@ impl LoginDiscovery {
         provider: &KeyServerProviderConfig,
         now: Instant,
     ) -> Result<Arc<LoginEndpoints>, LoginDiscoveryError> {
-        if let Some(hit) = self.cache.get(&provider.issuer) {
+        let fresh = |fetched_at: Instant| now.saturating_duration_since(fetched_at) < DISCOVERY_TTL;
+        if let Some(hit) = self.cache.get(&provider.issuer).filter(|hit| fresh(hit.0)) {
             return Ok(Arc::clone(&hit.1));
         }
         let url = provider
             .discovery_url
             .clone()
             .unwrap_or_else(|| default_discovery_url(&provider.issuer));
-        if !url.starts_with("https://") {
+        if https_url(&url).is_none() {
             return Err(LoginDiscoveryError::InsecureDiscoveryUrl);
         }
         let doc = self.fetch(&url).await?;
-        let endpoints = Arc::new(validate(&provider.issuer, doc)?);
+        let endpoints = Arc::new(validate(&provider.issuer, &doc)?);
         self.cache
             .insert(provider.issuer.clone(), (now, Arc::clone(&endpoints)));
         Ok(endpoints)
@@ -176,26 +182,32 @@ impl LoginDiscovery {
     }
 }
 
-/// The exact-issuer rule and the HTTPS rule for both endpoints.
+/// The exact-issuer rule and the HTTPS URL rule for both endpoints.
 fn validate(
     issuer: &str,
-    doc: LoginDiscoveryDocument,
+    doc: &LoginDiscoveryDocument,
 ) -> Result<LoginEndpoints, LoginDiscoveryError> {
     if doc.issuer != issuer {
         return Err(LoginDiscoveryError::IssuerMismatch);
     }
-    for (field, value) in [
-        ("authorization_endpoint", &doc.authorization_endpoint),
-        ("token_endpoint", &doc.token_endpoint),
-    ] {
-        if !value.starts_with("https://") {
-            return Err(LoginDiscoveryError::InsecureEndpoint(field));
-        }
-    }
+    let endpoint = |field: &'static str, value: &str| {
+        https_url(value).ok_or(LoginDiscoveryError::InsecureEndpoint(field))
+    };
     Ok(LoginEndpoints {
-        authorization_endpoint: doc.authorization_endpoint,
-        token_endpoint: doc.token_endpoint,
+        authorization_endpoint: endpoint("authorization_endpoint", &doc.authorization_endpoint)?,
+        token_endpoint: endpoint("token_endpoint", &doc.token_endpoint)?,
     })
+}
+
+/// `value` parsed, if it is an `https` URL with a non-empty host and no
+/// userinfo (a credential in the URL would travel to wherever it points).
+fn https_url(value: &str) -> Option<Url> {
+    let url = Url::parse(value).ok()?;
+    let ok = url.scheme() == "https"
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none();
+    ok.then_some(url)
 }
 
 #[cfg(test)]
