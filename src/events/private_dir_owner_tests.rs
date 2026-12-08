@@ -74,7 +74,10 @@ fn a_trailing_slash_or_dot_does_not_follow_a_link() {
     std::os::unix::fs::symlink(&real, &link).unwrap();
     for suffix in ["/", "/.", "/./"] {
         let shown = std::format!("{}{suffix}", link.display());
-        assert!(create_private_dir(Path::new(&shown)).is_err(), "{shown}");
+        assert!(
+            create_private_dir(Path::new(&shown)).is_err(),
+            "{shown}: a link reached through a trailing / or /. is refused"
+        );
         assert_eq!(mode(&real), 0o755, "{shown}: the link's target is untouched");
     }
 }
@@ -86,7 +89,7 @@ fn a_trailing_slash_or_dot_does_not_follow_a_link() {
 fn an_owned_unreadable_directory_is_repaired() {
     let root = tempfile::tempdir().unwrap();
     let dir = dir_with_mode(root.path(), 0o300);
-    create_private_dir(&dir).unwrap();
+    create_private_dir(&dir).expect("an owned 0300 directory is repaired, not refused");
     assert_eq!(mode(&dir), 0o700);
 }
 
