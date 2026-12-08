@@ -631,61 +631,6 @@ fn parse_record<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
     serde_json::from_value(value).ok()
 }
 
-/// Whether a read `error` is the record guard refusing `path` for good (a
-/// link, a file group or others can open, another account's), which no
-/// retry changes. This account's owner-only file that still cannot be read
-/// is a passing failure: the load fails and nothing replaces the file.
-fn refused_for_policy(path: &Path, error: &std::io::Error) -> bool {
-    if error.kind() != std::io::ErrorKind::PermissionDenied {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let Ok(meta) = std::fs::symlink_metadata(path) else {
-            return false;
-        };
-        let me = rustix::process::geteuid().as_raw();
-        !meta.is_file() || meta.mode() & 0o077 != 0 || (meta.uid() != me && meta.uid() != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        true
-    }
-}
-
-/// [`load_records`] for a store that merges what it stored before it writes
-/// again: a listing or read that fails for a passing reason is an error, so
-/// a partial load is never taken for a whole one. A record refused for its
-/// mode or owner, gone since the listing, or of a shape this build cannot
-/// read is skipped and logged, as there.
-pub(crate) fn load_records_strict<T: for<'de> Deserialize<'de>>(
-    dir: &Path,
-) -> std::io::Result<Vec<(PathBuf, T)>> {
-    use std::io::ErrorKind;
-    let mut records = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if !is_record_file(&path) {
-            continue;
-        }
-        let read =
-            crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord);
-        let record = match read {
-            Ok(bytes) => parse_record::<T>(&bytes),
-            Err(e) if e.kind() == ErrorKind::NotFound || refused_for_policy(&path, &e) => None,
-            Err(e) => return Err(e),
-        };
-        if let Some(record) = record {
-            records.push((path, record));
-        } else {
-            tracing::warn!(dir = %dir.display(), "events store record skipped");
-        }
-    }
-    Ok(records)
-}
-
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {

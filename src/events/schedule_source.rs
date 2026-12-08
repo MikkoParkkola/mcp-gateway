@@ -223,16 +223,13 @@ pub(crate) struct ScheduleSource {
 }
 
 /// The last emitted tick per timer key, merged from `dir` before the first
-/// write, from a load that fully succeeded.
+/// write.
 #[derive(Default)]
 struct TickState {
     last: HashMap<String, DateTime<Utc>>,
     loaded: bool,
     /// Whether the last check of `dir` failed (the warn is not repeated).
     failing: bool,
-    /// Timers stopped before `dir` was loaded: their stored ticks are
-    /// removed at the merge, not taken back.
-    stopped: std::collections::HashSet<String>,
 }
 
 impl ScheduleSource {
@@ -248,43 +245,21 @@ impl ScheduleSource {
     }
 
     /// Whether this call may write `dir`: checked anew, and with `dir`'s
-    /// ticks merged in first if they are not yet. A stored tick is taken
-    /// back unless memory holds a later one (the floors' maximum), and a
-    /// stopped timer's is removed. Without `dir`, no tick is recorded and,
-    /// by the floor's rule, none is sent. Warnings go into `later`, logged
-    /// once the caller has released the lock.
+    /// ticks merged in first if they are not yet; a stored tick is taken back
+    /// unless memory holds a later one (the floors' maximum). Without `dir`,
+    /// no tick is recorded and, by the floor's rule, none is sent. Warnings
+    /// go into `later`, logged once the caller has released the lock.
     fn ready(&self, state: &mut TickState, later: &mut Vec<Deferred>) -> bool {
         let lost = "scheduled ticks are not sent";
         if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
             return false;
         }
         if !state.loaded {
-            let stored = match super::records::load_records_strict::<Fired>(&self.dir) {
-                Ok(stored) => stored,
-                Err(error) => {
-                    later.push(
-                        self.deferred("events: schedule ticks not loaded; tried again", error),
-                    );
-                    return false;
-                }
-            };
-            for (_, fired) in stored
-                .into_iter()
-                .filter(|(_, f)| !state.stopped.contains(&f.key))
-            {
+            for (_, fired) in super::records::load_records::<Fired>(&self.dir) {
                 let held = state.last.entry(fired.key).or_insert(fired.last);
                 *held = (*held).max(fired.last);
             }
             state.loaded = true;
-        }
-        // A stop that could not reach `dir` is finished on the first call
-        // that can, loaded or not; one whose removal fails again stays.
-        for key in std::mem::take(&mut state.stopped) {
-            if let Err(error) = super::records::remove_record_durable(&self.dir, &fired_file(&key))
-            {
-                later.push(self.deferred("events: stopped timer's tick state not removed", error));
-                state.stopped.insert(key);
-            }
         }
         true
     }
@@ -612,24 +587,24 @@ impl EventSource for ScheduleSource {
     }
 
     /// The timer stops and its last-tick state goes with it, so timer churn
-    /// leaves nothing behind. Without `dir`, the stop is remembered and the
-    /// stored tick removed at the merge.
+    /// leaves nothing behind. Without `dir`, only memory forgets it; the
+    /// stored tick is removed after the lock is released, and a failed
+    /// removal is warned about.
     async fn on_last_subscriber(&self, key: &str) {
         self.timers.lock().remove(key);
         let mut later = Vec::new();
         let mut state = self.state.lock();
         let persist = self.ready(&mut state, &mut later);
         state.last.remove(key);
-        if persist {
-            if let Err(error) = super::records::remove_record_durable(&self.dir, &fired_file(key)) {
-                later.push(self.deferred("events: schedule tick state not removed", error));
-            }
-        } else {
-            state.stopped.insert(key.to_owned());
-        }
         drop(state);
         for warning in later {
             warning.log("schedule");
+        }
+        if !persist {
+            return;
+        }
+        if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
+            tracing::warn!(%error, "events: schedule tick state not removed");
         }
     }
 }
@@ -684,7 +659,7 @@ impl EventsHub {
 #[path = "schedule_source_tests.rs"]
 mod tests;
 
-/// Merge-before-write and the stopped-timer tombstone.
+/// Warnings written after the tick-state lock is released.
 #[cfg(tp5)]
 #[cfg(all(test, unix))]
 #[path = "schedule_merge_tests.rs"]

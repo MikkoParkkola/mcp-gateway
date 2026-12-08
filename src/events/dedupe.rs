@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::records::{Deferred, load_records_strict, write_record};
+use super::records::{Deferred, load_records, write_record};
 
 /// How long an id is remembered.
 const WINDOW: chrono::Duration = crate::duration_bound::delta!(hours, 24);
@@ -35,8 +35,8 @@ pub(crate) struct Seen {
 #[derive(Default)]
 struct SeenState {
     routes: HashMap<String, SeenFile>,
-    /// Whether `dir`'s records have been merged in, from a load that fully
-    /// succeeded. Nothing is written before.
+    /// Whether `dir`'s records have been merged in (unreadable ones are
+    /// skipped, as `load_records` does). Nothing is written before.
     loaded: bool,
     /// Whether the last check of `dir` failed (the warn is not repeated).
     failing: bool,
@@ -59,25 +59,12 @@ impl Seen {
         if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
             return false;
         }
-        if state.loaded {
-            return true;
+        if !state.loaded {
+            let stored = load_records::<SeenFile>(&self.dir);
+            merge_stored(&mut state.routes, stored, self.max_per_route);
+            state.loaded = true;
         }
-        match load_records_strict::<SeenFile>(&self.dir) {
-            Ok(stored) => {
-                merge_stored(&mut state.routes, stored, self.max_per_route);
-                state.loaded = true;
-                true
-            }
-            Err(error) => {
-                later.push(Deferred {
-                    what: "events: seen records not loaded; tried again on the next id",
-                    lost,
-                    error,
-                    path: self.dir.clone(),
-                });
-                false
-            }
-        }
+        true
     }
 
     /// Record `key` for `route` at `now`; `false` when it was already seen
