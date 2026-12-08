@@ -81,9 +81,12 @@ impl Dir {
     }
 
     /// Takes back `name` only while it is still `file`; `Ok(false)`: another
-    /// entry is there now and is left in place. `file` closes on return.
+    /// entry is there now and is left in place. `file` is closed before the
+    /// caller syncs the directory, as on Windows.
     pub(super) fn take_back(&self, name: &str, file: File) -> io::Result<bool> {
-        self.0.unlink_if_same(name, &file)
+        let taken = self.0.unlink_if_same(name, &file);
+        drop(file);
+        taken
     }
 
     /// fsync through the handle, behind the path-keyed test fault seam.
