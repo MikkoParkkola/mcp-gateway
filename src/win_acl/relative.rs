@@ -27,6 +27,19 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use super::{ObjectKind, Sid, last, private_descriptor};
 
+// Test seam: makes `delete_now` take the classic disposition, as a volume
+// refusing POSIX semantics would, on this thread only.
+#[cfg(test)]
+thread_local! {
+    static CLASSIC_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam: `delete_now` on this thread skips POSIX semantics while `on`.
+#[cfg(test)]
+pub(crate) fn classic_delete_only(on: bool) {
+    CLASSIC_ONLY.with(|c| c.set(on));
+}
+
 /// What [`open_in`] opens a name in a held directory for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Relative<'a> {
@@ -165,6 +178,10 @@ pub(crate) fn open_in(dir: &File, name: &str, how: Relative<'_>) -> io::Result<F
 /// where the volume refuses them, the classic disposition removes it when
 /// the last handle closes.
 pub(crate) fn delete_now(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if CLASSIC_ONLY.with(std::cell::Cell::get) {
+        return mark_deleted(file);
+    }
     let mark = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     };

@@ -218,6 +218,33 @@ fn w_a_later_call_refuses_a_directory_moved_in_since_the_first() {
     );
 }
 
+/// A delete whose name outlives it (another handle shares delete, and the
+/// volume takes only the classic disposition) is not reported done: the
+/// outcome stays open, so the index keeps its mark for the listing to settle.
+#[test]
+fn w_a_delete_that_leaves_the_name_pending_is_not_reported_done() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let rig = rig();
+    let name = fresh_name("wpend", 18, 0x7);
+    plant(rig.store.entries_dir(), &name);
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE.
+    let other = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x7)
+        .open(rig.store.entries_dir().join(&name))
+        .expect("another holder");
+    crate::win_acl::classic_delete_only(true);
+    let got = rig.store.delete(&name);
+    crate::win_acl::classic_delete_only(false);
+    assert_eq!(got, Err(StoreError::TimedOut), "a pending delete read as done");
+    drop(other);
+    assert_eq!(
+        rig.store.exists(&name),
+        Ok(false),
+        "the classic delete never landed"
+    );
+}
+
 /// The Windows side reaches no entry by path: every entry operation goes
 /// through the held, judged directory handle.
 #[test]
