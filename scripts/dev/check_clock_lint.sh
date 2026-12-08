@@ -193,7 +193,7 @@ fn plant_beside_test_module() -> std::time::SystemTime {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::disallowed_methods, reason = "test code reads the host clock (MIK-8202 AC.14)")]
+    // falsifier: the test-scope allow is dropped; the self-test must fail
     #[test]
     fn reads_the_clock() {
         let _ = std::time::SystemTime::now(); // ALLOWED test_module
