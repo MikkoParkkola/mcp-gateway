@@ -17,8 +17,9 @@
 //! first. A revoked, superseded or reconnect-required account therefore fails
 //! at the boundary rather than after the token is already on the wire.
 //!
-//! NOTHING FALLS BACK. Every refusal below is `PropagationError::Refuse`, which
-//! the resolver turns into a closed request for a required backend. There is no
+//! NOTHING FALLS BACK. Every refusal below is `PropagationError::Refuse` (or
+//! its typed `ConnectRequired` form), which the resolver turns into a closed
+//! request for a required backend. There is no
 //! path here that answers "no account" with the gateway's own credential.
 
 use std::sync::Arc;
@@ -31,7 +32,8 @@ use crate::key_server::oidc::VerifiedIdentity;
 use super::AccountKey;
 use super::identity::{AccountDescriptor, account_key};
 use super::service::{
-    CredentialLease, CredentialReleaseObserver, RefreshProvider, ReleasedCredentials,
+    AccountServiceError, CredentialLease, CredentialReleaseObserver, RefreshProvider,
+    ReleasedCredentials,
 };
 use super::worker::{CustodyError, CustodyHandle};
 
@@ -117,9 +119,11 @@ impl VaultStrategy {
     /// # Errors
     ///
     /// [`PropagationError::Misconfigured`] when the backend audience and the
-    /// descriptor resource have drifted; [`PropagationError::Refuse`] for an
-    /// unusable account key, an unusable account (revoked, reconnect-required,
-    /// superseded) or a refused release. Nothing here falls back.
+    /// descriptor resource have drifted; [`PropagationError::ConnectRequired`]
+    /// when custody finds no grant or requires a reconnect;
+    /// [`PropagationError::Refuse`] for an unusable account key, any other
+    /// unusable account (revoked, superseded) or a refused release. Nothing
+    /// here falls back.
     pub(crate) async fn prepare(
         &self,
         identity: &VerifiedIdentity,
@@ -148,16 +152,12 @@ impl VaultStrategy {
             .custody
             .refresh_if_expired(&account)
             .await
-            .map_err(|error| {
-                PropagationError::Refuse(format!("managed account is not usable: {error}"))
-            })?;
+            .map_err(|error| custody_refusal("managed account is not usable", &error))?;
         let binding = cache_binding(&account, &lease)?;
         // The lease alone authorizes nothing. This is the recheck against
         // current durable state, and the only point a credential exists.
         let credentials = self.custody.release(&lease).await.map_err(|error| {
-            PropagationError::Refuse(format!(
-                "managed account credential was not released: {error}"
-            ))
+            custody_refusal("managed account credential was not released", &error)
         })?;
 
         let credential = PropagatedCredential {
@@ -210,6 +210,22 @@ impl VaultStrategy {
         })?;
         Ok(())
     }
+}
+
+/// A custody refusal, keeping its type where a connect could answer it.
+///
+/// Only "no grant" and "reconnect required" become
+/// [`PropagationError::ConnectRequired`]; every other outcome (revoked, scope
+/// refusal, lease retirement, store failure, busy) stays a plain refusal. The
+/// message is the same either way.
+fn custody_refusal(context: &str, error: &CustodyError) -> PropagationError {
+    let reason = format!("{context}: {error}");
+    let kind = match error {
+        CustodyError::Account(AccountServiceError::ConnectOffer) => ConnectKind::FirstConnect,
+        CustodyError::Account(AccountServiceError::ReconnectRequired) => ConnectKind::Reconnect,
+        _ => return PropagationError::Refuse(reason),
+    };
+    PropagationError::ConnectRequired(kind, reason)
 }
 
 /// What a cache or an upstream session may be keyed on.

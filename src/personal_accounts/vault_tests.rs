@@ -82,7 +82,7 @@ async fn prepare_error(refresh: Option<CustodyError>, release: CustodyError) -> 
 #[track_caller]
 fn assert_connect(error: &PropagationError, expected: ConnectKind) {
     match error {
-        PropagationError::ConnectRequired { kind, .. } => assert_eq!(*kind, expected),
+        PropagationError::ConnectRequired(kind, _) => assert_eq!(*kind, expected),
         other => panic!("expected ConnectRequired({expected:?}), got {other:?}"),
     }
 }

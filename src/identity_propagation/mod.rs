@@ -128,8 +128,8 @@ pub enum PropagationError {
     /// A per-user credential could not be obtained for this identity/backend.
     /// The call MUST be refused — never downgraded to a shared credential.
     Refuse(String),
-    /// A [`Self::Refuse`] that a connect (or reconnect) of the account answers.
-    ConnectRequired { kind: ConnectKind, reason: String },
+    /// A [`Self::Refuse`] a (re)connect answers: (connect kind, refusal text).
+    ConnectRequired(ConnectKind, String),
     /// The propagation configuration is invalid (operator error).
     Misconfigured(String),
     /// The tamper-evident transparency-log audit write failed. Fail-closed
@@ -142,7 +142,7 @@ pub enum PropagationError {
 impl std::fmt::Display for PropagationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Refuse(m) | Self::ConnectRequired { reason: m, .. } => {
+            Self::Refuse(m) | Self::ConnectRequired(_, m) => {
                 write!(f, "identity propagation refused (fail-closed): {m}")
             }
             Self::Misconfigured(m) => write!(f, "identity propagation misconfigured: {m}"),
