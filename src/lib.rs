@@ -444,3 +444,9 @@ pub(crate) mod test_symlink;
 // Every caller is a firewall-gated test (allowed-root rows).
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) mod test_tempdir;
+
+/// Falsifier: a raw clock read outside `src/clock.rs`; the pedantic lint must fail on it.
+#[doc(hidden)]
+pub fn falsifier_raw_clock_read() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}
