@@ -51,6 +51,9 @@ use tracing::{debug, warn};
 
 use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
 
+/// How long a fetched JWKS, discovery document or login discovery stays fresh.
+const DISCOVERY_TTL: Duration = Duration::from_secs(3600);
+
 /// Error variants for OIDC verification failures.
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
@@ -70,9 +73,9 @@ pub enum OidcError {
     #[error("Unknown key ID: {0}")]
     UnknownKeyId(String),
 
-    /// The token's `email` domain is not in the configured allow-list.
-    #[error("Email domain not allowed: {0}")]
-    DomainNotAllowed(String),
+    /// The identity is outside the provider's tenant or domain allowlist.
+    #[error(transparent)]
+    Membership(#[from] MembershipError),
 
     /// No policy rule matches this identity.
     #[error("No policy matched for identity: {0}")]
@@ -235,7 +238,7 @@ impl JwksCache {
                 .timeout(Duration::from_secs(10))
                 .build()
                 .unwrap_or_default(),
-            ttl: Duration::from_secs(3600),
+            ttl: DISCOVERY_TTL,
         }
     }
 
@@ -253,7 +256,7 @@ impl JwksCache {
             inner: DashMap::new(),
             discovery: DashMap::new(),
             http,
-            ttl: Duration::from_secs(3600),
+            ttl: DISCOVERY_TTL,
         }
     }
 
@@ -777,7 +780,9 @@ mod tests {
 #[path = "login.rs"]
 mod login;
 use login::LoginClaims;
-pub use login::{EntraIds, LoginError, LoginExpectation, SubjectMismatch, match_subject};
+pub use login::{
+    EntraIds, LoginError, LoginExpectation, MembershipError, SubjectMismatch, match_subject,
+};
 #[path = "login_discovery.rs"]
 mod login_discovery;
 pub use login_discovery::{LoginDiscovery, LoginDiscoveryError, LoginEndpoints};

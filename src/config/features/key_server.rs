@@ -233,9 +233,19 @@ pub struct KeyServerProviderConfig {
     /// (audience-confusion).
     #[serde(default)]
     pub audiences: Vec<String>,
-    /// Restrict to these email domains. Empty = any domain accepted.
+    /// Restrict to these email domains. Empty = any domain accepted. Read
+    /// only for issuers that assert a verified email (`email_verified` is
+    /// `true`); never on Microsoft Entra, whose `email` is unverified and
+    /// user-editable. An Entra provider uses `allowed_tenants` instead.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Microsoft Entra only: the tenant ids (`tid`) allowed to sign in. Empty
+    /// = any tenant the issuer accepts. On Entra this replaces
+    /// `allowed_domains`, which is never read there; an Entra provider that
+    /// sets `allowed_domains` without this list is refused at startup, as is
+    /// this list on a non-Entra provider.
+    #[serde(default)]
+    pub allowed_tenants: Vec<String>,
     /// Browser-login client for this provider. Its id may appear in no
     /// provider's `audiences` and must differ from every other login id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -321,6 +331,7 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
+            allowed_tenants: Vec::new(),
             login: None,
         }
     }

@@ -23,7 +23,8 @@ struct Harness {
     verifier: OidcVerifier,
 }
 
-/// One verifier trusting `PLAIN` and `ENTRA`, both with `domains`, JWKS seeded.
+/// One verifier trusting `PLAIN` and `ENTRA`, both with `domains` and the
+/// login client `CLIENT`, JWKS seeded.
 fn harness(domains: &[&str]) -> Harness {
     let (key, jwks) = ec_issuer_key(&rcgen::PKCS_ECDSA_P384_SHA384);
     let providers = [PLAIN, ENTRA]
@@ -35,7 +36,11 @@ fn harness(domains: &[&str]) -> Harness {
             auto_discover: false,
             audiences: vec!["gw".to_string()],
             allowed_domains: domains.iter().map(|d| (*d).to_string()).collect(),
-            login: None,
+            allowed_tenants: Vec::new(),
+            login: Some(crate::config::KeyServerLoginConfig {
+                client_id: CLIENT.to_string(),
+                client_secret: "unused".to_string(),
+            }),
         })
         .collect();
     let verifier = OidcVerifier::new(providers);
@@ -158,7 +163,13 @@ fn restricted_login_requires_boolean_true_email_verified() {
     let h = harness(&["example.com"]);
     for v in [json!(false), json!("true"), Value::Null] {
         let r = login(&h, PLAIN, json!({ "email_verified": v }));
-        assert!(matches!(r, Err(LoginError::EmailUnverified)), "{v}: {r:?}");
+        assert!(
+            matches!(
+                r,
+                Err(LoginError::Membership(MembershipError::EmailUnverified))
+            ),
+            "{v}: {r:?}"
+        );
     }
     login(&h, PLAIN, json!({})).expect("verified email in an allowed domain");
 }
@@ -174,29 +185,134 @@ fn restricted_login_requires_exact_email_domain() {
     ] {
         let r = login(&h, PLAIN, json!({ "email": email }));
         assert!(
-            matches!(r, Err(LoginError::DomainNotAllowed)),
+            matches!(
+                r,
+                Err(LoginError::Membership(MembershipError::DomainNotAllowed))
+            ),
             "{email}: {r:?}"
         );
     }
 }
 
+/// The harness with `allowed_domains: ["example.com"]` everywhere and
+/// `tenants` as the Entra provider's `allowed_tenants`.
+fn entra_restricted(tenants: &[&str]) -> Harness {
+    let mut h = harness(&["example.com"]);
+    h.verifier.providers[1].allowed_tenants = tenants.iter().map(|t| (*t).to_string()).collect();
+    h
+}
+
+const TENANT_REFUSED: Result<(), MembershipError> = Err(MembershipError::Tenant);
+
+fn login_membership(r: &Result<VerifiedIdentity, LoginError>) -> Result<(), MembershipError> {
+    match r {
+        Err(LoginError::Membership(m)) => Err(*m),
+        _ => Ok(()),
+    }
+}
+
+fn bearer_membership(r: &Result<VerifiedIdentity, OidcError>) -> Result<(), MembershipError> {
+    match r {
+        Err(OidcError::Membership(m)) => Err(*m),
+        _ => Ok(()),
+    }
+}
+
+/// nOAuth: an attacker-set Entra `email` in an allowed domain never admits a
+/// tenant outside `allowed_tenants`, even its own issuer-path tenant.
 #[test]
-fn restricted_entra_login_uses_tid_not_email_verified() {
+fn entra_login_email_in_allowed_domain_does_not_admit_unlisted_tenant() {
+    let h = entra_restricted(&["another-tenant"]);
+    let forged = json!({ "tid": TENANT, "oid": "o-1", "email": "ceo@example.com" });
+    let r = login(&h, ENTRA, forged.clone());
+    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
+    // Falsifier: listing the tenant admits the same token.
+    let h = entra_restricted(&[TENANT]);
+    login(&h, ENTRA, forged).expect("listed tenant accepted");
+}
+
+/// On Entra `tid` decides; the email domain and `email_verified` are unread.
+#[test]
+fn entra_login_listed_tenant_ignores_email() {
+    let h = entra_restricted(&[TENANT]);
+    let other = json!({ "tid": TENANT, "email": "ann@other.test", "email_verified": Value::Null });
+    login(&h, ENTRA, other).expect("listed tenant, any email");
+    // A listed tenant that is not the issuer-path tenant is still refused.
+    let h = entra_restricted(&[TENANT, "other"]);
+    let r = login(&h, ENTRA, json!({ "tid": "other" }));
+    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
+}
+
+/// Fail closed: Entra with `allowed_domains` but no tenant list (refused at
+/// startup) admits nobody rather than trusting `email`.
+#[test]
+fn entra_login_domains_without_tenants_admits_nobody() {
+    let h = entra_restricted(&[]);
+    let r = login(&h, ENTRA, json!({ "tid": TENANT }));
+    assert_eq!(login_membership(&r), TENANT_REFUSED, "{r:?}");
+}
+
+/// Pre-existing on the bearer path: an Entra bearer with an allowed-domain
+/// `email` from a foreign tenant was accepted on `email` alone.
+#[test]
+fn entra_bearer_email_in_allowed_domain_does_not_admit_foreign_tenant() {
+    let h = entra_restricted(&[TENANT]);
+    let forged = json!({ "aud": "gw", "tid": "attacker-tenant", "email": "ceo@example.com" });
+    let r = bearer(&h, ENTRA, forged);
+    assert_eq!(bearer_membership(&r), TENANT_REFUSED, "{r:?}");
+    // Falsifier: the listed tenant is accepted.
+    bearer(&h, ENTRA, json!({ "aud": "gw", "tid": TENANT })).expect("listed tenant");
+}
+
+/// The bearer path now asks for a verified email, as the login path does.
+#[test]
+fn restricted_bearer_requires_verified_email() {
     let h = harness(&["example.com"]);
-    let entra = json!({ "email_verified": Value::Null, "tid": TENANT, "oid": "o-1" });
-    login(&h, ENTRA, entra).expect("Entra: tid of the issuer path stands in");
-    let r = login(
+    let r = bearer(
         &h,
-        ENTRA,
-        json!({ "email_verified": Value::Null, "tid": "other" }),
+        PLAIN,
+        json!({ "aud": "gw", "email_verified": Value::Null }),
     );
-    assert!(matches!(r, Err(LoginError::Tenant)), "{r:?}");
-    let r = login(
-        &h,
-        ENTRA,
-        json!({ "tid": TENANT, "email": "ann@other.test" }),
+    assert_eq!(
+        bearer_membership(&r),
+        Err(MembershipError::EmailUnverified),
+        "{r:?}"
     );
-    assert!(matches!(r, Err(LoginError::DomainNotAllowed)), "{r:?}");
+    // Falsifier: the verified-email path (Google and others) still works.
+    bearer(&h, PLAIN, json!({ "aud": "gw" })).expect("verified email in allowed domain");
+    let r = bearer(&h, PLAIN, json!({ "aud": "gw", "email": "ann@other.test" }));
+    assert_eq!(
+        bearer_membership(&r),
+        Err(MembershipError::DomainNotAllowed),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn login_token_null_azp_is_refused() {
+    let h = harness(&[]);
+    let r = login(&h, PLAIN, json!({ "azp": Value::Null }));
+    assert!(matches!(r, Err(LoginError::AuthorizedParty)), "{r:?}");
+    // A bearer carrying `azp: null` still parses and verifies.
+    bearer(&h, PLAIN, json!({ "aud": "gw", "azp": Value::Null })).expect("bearer null azp");
+}
+
+#[test]
+fn login_expected_client_must_be_the_providers_login_client() {
+    let h = harness(&[]);
+    let expected = LoginExpectation {
+        issuer: PLAIN,
+        client_id: "other-client",
+        nonce: NONCE,
+    };
+    let token = mint(&h, PLAIN, json!({ "aud": "other-client" }));
+    let r = block_on(h.verifier.verify_login(&token, &config(), &expected));
+    assert!(matches!(r, Err(LoginError::Client)), "{r:?}");
+    // A provider with no `login` refuses every login token.
+    let mut h = harness(&[]);
+    h.verifier.providers[0].login = None;
+    let r = login(&h, PLAIN, json!({}));
+    assert!(matches!(r, Err(LoginError::Client)), "{r:?}");
 }
 
 #[test]

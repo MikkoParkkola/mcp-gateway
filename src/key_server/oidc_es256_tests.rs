@@ -41,6 +41,7 @@ fn seeded_verifier(issuers: &[&str], jwks: &JwkSet) -> OidcVerifier {
             auto_discover: false,
             audiences: vec!["gw".to_string()],
             allowed_domains: Vec::new(),
+            allowed_tenants: Vec::new(),
             login: None,
         })
         .collect();

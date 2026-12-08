@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::{StatusCode, header};
@@ -12,6 +13,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum_server::tls_rustls::RustlsConfig;
 
+use super::super::DISCOVERY_TTL;
 use super::*;
 
 const HOST: &str = "idp.test";
@@ -125,6 +127,7 @@ fn provider(issuer: &str) -> KeyServerProviderConfig {
         auto_discover: true,
         audiences: vec!["gw".to_string()],
         allowed_domains: Vec::new(),
+        allowed_tenants: Vec::new(),
         login: None,
     }
 }
@@ -188,12 +191,88 @@ async fn login_discovery_accepts_valid_and_caches() {
     let p = provider(&server.origin);
     let first = d.endpoints(&p).await.unwrap();
     let second = d.endpoints(&p).await.unwrap();
-    assert_eq!(first.token_endpoint, format!("{}/t", server.origin));
-    assert_eq!(first.authorization_endpoint, format!("{}/a", server.origin));
+    assert_eq!(first.token_endpoint(), format!("{}/t", server.origin));
+    assert_eq!(
+        first.authorization_endpoint(),
+        format!("{}/a", server.origin)
+    );
     assert_eq!(first, second);
     assert_eq!(
         server.hits.load(Ordering::SeqCst),
         1,
         "second call served from cache"
     );
+}
+
+fn valid(o: &str) -> Answer {
+    Answer::Doc(doc(o, &format!("{o}/a"), &format!("{o}/t")))
+}
+
+#[tokio::test]
+async fn login_discovery_entry_expires_after_ttl() {
+    let server = serve(valid).await;
+    let (d, p, t0) = (discovery(&server), provider(&server.origin), Instant::now());
+    d.endpoints_at(&p, t0).await.unwrap();
+    let just_fresh = t0 + DISCOVERY_TTL - Duration::from_secs(1);
+    d.endpoints_at(&p, just_fresh).await.unwrap();
+    assert_eq!(server.hits.load(Ordering::SeqCst), 1, "fresh entry cached");
+    d.endpoints_at(&p, t0 + DISCOVERY_TTL).await.unwrap();
+    assert_eq!(
+        server.hits.load(Ordering::SeqCst),
+        2,
+        "expired entry refetched"
+    );
+}
+
+/// An expired entry is not reused: the refetched document is validated in
+/// full, and a document that now fails is a refusal, not the stale value.
+#[tokio::test]
+async fn login_discovery_expired_entry_is_revalidated() {
+    let server = serve(|o| {
+        Answer::Doc(doc(
+            "https://other.test",
+            &format!("{o}/a"),
+            &format!("{o}/t"),
+        ))
+    })
+    .await;
+    let (d, p, t0) = (discovery(&server), provider(&server.origin), Instant::now());
+    let good = LoginDiscoveryDocument {
+        issuer: server.origin.clone(),
+        authorization_endpoint: format!("{}/a", server.origin),
+        token_endpoint: format!("{}/t", server.origin),
+    };
+    let cached = Arc::new(validate(&server.origin, good).unwrap());
+    d.cache.insert(p.issuer.clone(), (t0, cached));
+    d.endpoints_at(&p, t0).await.expect("fresh entry served");
+    let err = d.endpoints_at(&p, t0 + DISCOVERY_TTL).await.unwrap_err();
+    assert_eq!(err, LoginDiscoveryError::IssuerMismatch);
+}
+
+#[test]
+fn login_discovery_endpoint_needs_https_host_and_no_userinfo() {
+    let iss = "https://idp.test";
+    let with = |endpoint: &str| LoginDiscoveryDocument {
+        issuer: iss.to_string(),
+        authorization_endpoint: "https://idp.test/a".to_string(),
+        token_endpoint: endpoint.to_string(),
+    };
+    for bad in [
+        "https://",
+        "https://:443/t",
+        "https://user@idp.test/t",
+        "https://user:pw@idp.test/t",
+        "http://idp.test/t",
+        "not a url",
+    ] {
+        let err = validate(iss, with(bad)).unwrap_err();
+        assert_eq!(
+            err,
+            LoginDiscoveryError::InsecureEndpoint("token_endpoint"),
+            "{bad}"
+        );
+    }
+    // Falsifier: a plain HTTPS endpoint with a host is accepted.
+    let ok = validate(iss, with("https://idp.test:8443/t")).unwrap();
+    assert_eq!(ok.token_endpoint(), "https://idp.test:8443/t");
 }

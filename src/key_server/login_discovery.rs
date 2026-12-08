@@ -18,7 +18,7 @@
 //! are not cached, so a provider that recovers is retried on the next login.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use serde::Deserialize;
@@ -83,7 +83,7 @@ struct LoginDiscoveryDocument {
 /// Login discovery with a per-issuer cache of validated endpoints.
 pub struct LoginDiscovery {
     http: reqwest::Client,
-    cache: DashMap<String, Arc<LoginEndpoints>>,
+    cache: DashMap<String, (Instant, Arc<LoginEndpoints>)>,
 }
 
 /// The production client: HTTPS only, no redirects, bounded time.
@@ -133,8 +133,17 @@ impl LoginDiscovery {
         &self,
         provider: &KeyServerProviderConfig,
     ) -> Result<Arc<LoginEndpoints>, LoginDiscoveryError> {
+        self.endpoints_at(provider, Instant::now()).await
+    }
+
+    /// [`Self::endpoints`] as seen at `now`, so a test can step past expiry.
+    async fn endpoints_at(
+        &self,
+        provider: &KeyServerProviderConfig,
+        now: Instant,
+    ) -> Result<Arc<LoginEndpoints>, LoginDiscoveryError> {
         if let Some(hit) = self.cache.get(&provider.issuer) {
-            return Ok(Arc::clone(&hit));
+            return Ok(Arc::clone(&hit.1));
         }
         let url = provider
             .discovery_url
@@ -146,7 +155,7 @@ impl LoginDiscovery {
         let doc = self.fetch(&url).await?;
         let endpoints = Arc::new(validate(&provider.issuer, doc)?);
         self.cache
-            .insert(provider.issuer.clone(), Arc::clone(&endpoints));
+            .insert(provider.issuer.clone(), (now, Arc::clone(&endpoints)));
         Ok(endpoints)
     }
 

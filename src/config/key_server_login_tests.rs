@@ -14,6 +14,7 @@ fn provider(issuer: &str, audiences: &[&str], login_id: Option<&str>) -> KeyServ
         auto_discover: true,
         audiences: audiences.iter().map(|a| (*a).to_string()).collect(),
         allowed_domains: Vec::new(),
+        allowed_tenants: Vec::new(),
         login: login_id.map(|id| KeyServerLoginConfig {
             client_id: id.to_string(),
             client_secret: "env:LOGIN_SECRET".to_string(),
@@ -102,4 +103,75 @@ fn login_secret_absent_from_debug() {
     let dbg = format!("{:?}", config.key_server);
     assert!(!dbg.contains(SECRET), "leaked login secret: {dbg}");
     assert!(dbg.contains("web"), "client id stays visible: {dbg}");
+}
+
+const ENTRA: &str = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+
+fn login_mut(config: &mut Config) -> &mut KeyServerLoginConfig {
+    config.key_server.oidc[0].login.as_mut().unwrap()
+}
+
+#[test]
+fn shared_issuer_with_a_login_provider_refused() {
+    let config = enabled(vec![
+        provider("https://a.example", &["gw"], Some("web")),
+        provider("https://a.example", &["gw-2"], None),
+    ]);
+    let e = config.key_server.validate().unwrap_err();
+    assert!(e.to_string().contains("issuer 'https://a.example'"), "{e}");
+    // Falsifier: the same pair without `login` stays a valid config.
+    let plain = enabled(vec![
+        provider("https://a.example", &["gw"], None),
+        provider("https://a.example", &["gw-2"], None),
+    ]);
+    plain.key_server.validate().unwrap();
+}
+
+#[test]
+fn blank_login_client_id_refused() {
+    for id in ["", "  "] {
+        let config = enabled(vec![provider("https://a.example", &["gw"], Some(id))]);
+        let e = config.key_server.validate().unwrap_err();
+        assert!(e.to_string().contains("login.client_id"), "{id:?}: {e}");
+    }
+}
+
+#[test]
+fn blank_login_client_secret_refused_after_resolution() {
+    // An `env:` reference to a variable that is set but blank.
+    let (_dir, env) = overlay("LOGIN_SECRET=\n");
+    let config = enabled(vec![provider("https://a.example", &["gw"], Some("web"))]);
+    let e = config.validate_required_env_references(&env).unwrap_err();
+    assert!(e.to_string().contains("is blank"), "env ref: {e}");
+    // A literal whitespace secret.
+    let mut config = enabled(vec![provider("https://a.example", &["gw"], Some("web"))]);
+    login_mut(&mut config).client_secret = "   ".to_string();
+    let e = config
+        .validate_required_env_references(&EnvOverlay::none())
+        .unwrap_err();
+    assert!(e.to_string().contains("is blank"), "literal: {e}");
+    // Falsifier: a non-blank literal passes.
+    login_mut(&mut config).client_secret = SECRET.to_string();
+    config
+        .validate_required_env_references(&EnvOverlay::none())
+        .unwrap();
+}
+
+#[test]
+fn entra_allowed_domains_without_tenants_refused() {
+    let mut config = enabled(vec![provider(ENTRA, &["gw"], None)]);
+    config.key_server.oidc[0].allowed_domains = vec!["example.com".to_string()];
+    let e = config.key_server.validate().unwrap_err();
+    assert!(e.to_string().contains("allowed_tenants"), "{e}");
+    // Falsifier: naming the tenants makes the same provider valid.
+    config.key_server.oidc[0].allowed_tenants = vec!["t-1".to_string()];
+    config.key_server.validate().unwrap();
+}
+
+#[test]
+fn allowed_tenants_on_non_entra_provider_refused() {
+    let mut config = enabled(vec![provider("https://a.example", &["gw"], None)]);
+    config.key_server.oidc[0].allowed_tenants = vec!["t-1".to_string()];
+    let e = config.key_server.validate().unwrap_err();
+    assert!(e.to_string().contains("allowed_tenants"), "{e}");
 }

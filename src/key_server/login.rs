@@ -89,14 +89,27 @@ pub enum LoginError {
     /// `nonce` is missing or differs.
     #[error("login token nonce does not match")]
     Nonce,
+    /// The expected client id is not this provider's login client, or the
+    /// provider has none.
+    #[error("login client is not the provider's configured login client")]
+    Client,
+    /// The identity is outside the provider's tenant or domain allowlist.
+    #[error(transparent)]
+    Membership(#[from] MembershipError),
+}
+
+/// Why an identity is outside a provider's `allowed_tenants` or
+/// `allowed_domains`. Shared by the bearer and browser-login paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MembershipError {
     /// `email_verified` is not `true` on a domain-restricted provider.
-    #[error("login token email is not verified")]
+    #[error("token email is not verified")]
     EmailUnverified,
-    /// Entra `tid` is not the tenant in the issuer path.
-    #[error("login token tenant is not the issuer's tenant")]
+    /// Entra `tid` is not an allowed tenant.
+    #[error("token tenant is not allowed")]
     Tenant,
     /// The email domain is not exactly one of the allowed domains.
-    #[error("login token email domain is not allowed")]
+    #[error("token email domain is not allowed")]
     DomainNotAllowed,
 }
 
@@ -138,7 +151,7 @@ impl OidcVerifier {
             let email = claims.email.as_deref().unwrap_or("");
             let domain = email.split('@').next_back().unwrap_or("");
             if !provider.allowed_domains.iter().any(|d| d == domain) {
-                return Err(OidcError::DomainNotAllowed(domain.to_string()));
+                return Err(MembershipError::DomainNotAllowed.into());
             }
         }
         Ok(claims.into_identity())
@@ -245,10 +258,10 @@ impl IdTokenClaims {
     fn check_login_domain(&self, provider: &KeyServerProviderConfig) -> Result<(), LoginError> {
         if let Some(tenant) = entra_tenant(&provider.issuer) {
             if self.login.tid.as_ref().and_then(Value::as_str) != Some(tenant) {
-                return Err(LoginError::Tenant);
+                return Err(MembershipError::Tenant.into());
             }
         } else if self.login.email_verified != Some(Value::Bool(true)) {
-            return Err(LoginError::EmailUnverified);
+            return Err(MembershipError::EmailUnverified.into());
         }
         let domain = self
             .email
@@ -257,7 +270,9 @@ impl IdTokenClaims {
             .filter(|(local, _)| !local.is_empty())
             .map(|(_, domain)| domain);
         let allowed = domain.is_some_and(|d| provider.allowed_domains.iter().any(|a| a == d));
-        allowed.then_some(()).ok_or(LoginError::DomainNotAllowed)
+        allowed
+            .then_some(())
+            .ok_or(MembershipError::DomainNotAllowed.into())
     }
 }
 

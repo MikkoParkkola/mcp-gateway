@@ -4,20 +4,17 @@
 //! refused, even when another `aud` member is a gateway audience.
 
 use super::*;
-use crate::config::{KeyServerLoginConfig, KeyServerOidcConfig};
+use crate::config::KeyServerOidcConfig;
 
 const CONFIG: KeyServerOidcConfig = KeyServerOidcConfig {
     max_token_age_secs: 300,
 };
 
-/// The harness with `CLIENT` as the ENTRA provider's login id, so the
+/// The harness with `CLIENT` as only the ENTRA provider's login id, so the
 /// reservation is proven to span providers (tokens below come from PLAIN).
 fn reserved_harness() -> Harness {
     let mut h = harness(&[]);
-    h.verifier.providers[1].login = Some(KeyServerLoginConfig {
-        client_id: CLIENT.to_string(),
-        client_secret: "unused".to_string(),
-    });
+    h.verifier.providers[0].login = None;
     h
 }
 
