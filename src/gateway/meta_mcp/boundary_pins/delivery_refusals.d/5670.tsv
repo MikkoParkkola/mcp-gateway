@@ -1,0 +1,4 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/commands/setup.rs	preview_import	refuse_pending_journal	1	no-record	the setup wizard's first-run dry run refuses a config with a pending write journal, as init would; an offline command, no tool call to record
+src/config_persistence.rs	cli_lock	pending_refusal	1	no-record	a CLI writer refuses a config with a pending write journal before it reads or writes; offline commands only, no tool call to record
+src/config_persistence.rs	refuse_pending_journal	pending_refusal	1	feeds	builds the pending-journal refusal that the wizard's dry run prints, read-only and without the lock

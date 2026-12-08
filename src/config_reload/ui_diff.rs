@@ -190,6 +190,11 @@ pub(crate) enum UiRefused {
     /// no scratch behind. It keeps the body a failed write has; only its
     /// status is the refusal's 409.
     WriterRefused,
+    /// Save: the new config names a secret entry whose delete may still be
+    /// running; nothing was written (409). `class` is the probe's error word.
+    EntryPending {
+        class: Option<&'static str>,
+    },
     /// Save: the edit cannot be proven in place; the change as steps.
     Unprovable(Patch),
     /// Save: the file changed since the preview; the preview of it now.
@@ -476,6 +481,7 @@ pub(super) fn validate_refusal(e: &ReplaceError) -> UiRefused {
         | ReplaceError::Unconfirmed { .. }
         | ReplaceError::Secrets(_)
         | ReplaceError::NoConfigFile
+        | ReplaceError::EntryPending { .. }
         | ReplaceError::ConfigRefused(_) => {
             UiRefused::Failed("the preview did not complete".to_owned())
         }

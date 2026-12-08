@@ -186,9 +186,6 @@ pub(super) fn fault_entry() -> (
     NamingSources,
 ) {
     let (dir, vault) = rig();
-    // The fault store reports the keychain kind; these rows test the delete's own checks,
-    // which the macOS and Windows keychain guard would refuse before reaching.
-    super::seam::GUARD_KEYCHAIN.with(|cell| cell.set(Some(false)));
     let store = Fault::new();
     save_secrets(
         &vault,
@@ -223,9 +220,12 @@ pub(super) fn delete_now(
     delete_unused(vault, store, name, sources, soon())
 }
 
-/// Whether a delete was refused as a plain failure.
+/// Whether a delete was refused as a plain failure, on either side of the store call.
 pub(super) fn refused_as_failed(got: &Result<Deleted, DeleteRefused>) -> bool {
-    matches!(got, Err(DeleteRefused::Failed(_)))
+    matches!(
+        got,
+        Err(DeleteRefused::NotAttempted(_) | DeleteRefused::Unconfirmed(_))
+    )
 }
 
 /// The ops of the lines a delete appended after `before` ("other" for a
@@ -371,9 +371,6 @@ fn delete_removes_one_entry() {
 fn delete_keeps_same_name_in_other_store() {
     const ROW: &str = "delete_keeps_same_name_in_other_store";
     let (dir, vault) = rig();
-    // The fault store reports the keychain kind; this row tests the delete's own
-    // store scoping, which the macOS and Windows keychain guard would refuse first.
-    super::seam::GUARD_KEYCHAIN.with(|cell| cell.set(Some(false)));
     let files = FilesStore::new(dir.path());
     let name = save_field(&vault, dir.path(), "f", b"v");
     let fault = Fault::new();
@@ -525,7 +522,7 @@ fn exists_error_writes_no_line() {
         store.calls()
     );
     assert!(
-        matches!(got, Err(DeleteRefused::TimedOut | DeleteRefused::Failed(_))),
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
         "{ROW}: {got:?}"
     );
     assert_eq!(index_bytes(dir.path()), index, "{ROW}: index changed");
@@ -628,7 +625,7 @@ fn files_delete_refused_off_unix() {
         soon(),
     );
     let text = match &got {
-        Err(DeleteRefused::Failed(text)) => text.as_str(),
+        Err(DeleteRefused::NotAttempted(text)) => text.as_str(),
         other => panic!("{ROW}: {other:?}"),
     };
     assert!(text.contains("links"), "{ROW}: {text}");
@@ -707,6 +704,10 @@ fn retired_name_with_a_failing_store_is_not_already_gone() {
     let before = index_bytes(dir.path());
     store.set_exists(StoreError::TimedOut);
     let got = delete_now(&vault, &store, &name, &sources);
-    assert_eq!(got, Err(DeleteRefused::TimedOut), "{ROW}: {got:?}");
+    // Before the store's delete call: nothing was attempted, so it is safe to retry.
+    assert!(
+        matches!(got, Err(DeleteRefused::NotAttempted(_))),
+        "{ROW}: {got:?}"
+    );
     assert_eq!(index_bytes(dir.path()), before, "{ROW}: index changed");
 }

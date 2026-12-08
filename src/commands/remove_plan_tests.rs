@@ -76,3 +76,34 @@ fn d19_a_removal_nobody_consented_to_is_refused_by_the_plan() {
     // newline the splice keeps.
     assert_eq!(after, "backends: {}\n", "the consented removal is written");
 }
+
+/// Row 4 of the dry-run design: the dry run's route refuses the unconsented removal with the real route's message,
+/// and the config keeps its bytes.
+#[test]
+fn the_dry_run_refuses_an_unconsented_removal_as_the_real_run_does() {
+    let home = tempfile::tempdir().expect("a folder");
+    let config = home.path().join("gateway.yaml");
+    crate::gateway::test_helpers::write_owner_only(
+        &config,
+        "backends:\n  a:\n    command: echo a\n",
+    )
+    .expect("the config");
+    let before = std::fs::read(&config).expect("its bytes");
+    let mut out = Vec::new();
+    let dry = crate::commands::config_write::preview(
+        &config,
+        CommentLoss::Refuse,
+        |gateway| remove_edit(gateway, "a", &config, Consent::Ask).map(|()| SecretPlan::none()),
+        &mut out,
+    )
+    .map(drop)
+    .expect_err("refused");
+    let real = crate::commands::config_write::write(&config, CommentLoss::Refuse, |gateway| {
+        remove_edit(gateway, "a", &config, Consent::Ask).map(|()| SecretPlan::none())
+    })
+    .map(drop)
+    .expect_err("refused");
+    assert_eq!(dry, real);
+    assert!(out.is_empty(), "a refusal prints no preview");
+    assert_eq!(std::fs::read(&config).expect("its bytes"), before);
+}

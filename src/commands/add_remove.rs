@@ -13,7 +13,7 @@ use crate::cli::stdout::println;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::config_write::CommentLoss;
+use super::config_write::{CommentLoss, ConfigWrite, RewriteMode};
 use super::confirm::{Consent, confirm};
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
@@ -62,16 +62,20 @@ fn keep_field(given: &str) -> String {
 /// * `url` – explicit HTTP URL (overrides registry)
 /// * `desc` – description (overrides registry)
 /// * `values` – `KEY=VALUE` env strings, and the fields to keep as text
-/// * `config` – path to the gateway config file
+/// * `target` – the config file, what a write that cannot be made in place does, and whether to write at all
 pub async fn run_add_command(
     name: &str,
     cmd: Option<&str>,
     url: Option<&str>,
     desc: Option<&str>,
     values: AddValues<'_>,
-    config: &Path,
-    mode: CommentLoss,
+    target: ConfigWrite<'_>,
 ) -> ExitCode {
+    let ConfigWrite {
+        path: config,
+        loss: mode,
+        mode: write,
+    } = target;
     // ── Build env map ──────────────────────────────────────────────────────
     let env = match env_values(
         values.env_vars,
@@ -131,11 +135,19 @@ pub async fn run_add_command(
     // to the secret store by `apply`, under the same hold.
     let keep: Vec<String> = values.keep_as_text.iter().map(|k| keep_field(k)).collect();
     let mut notes = Vec::new();
-    let written = super::config_write::write(config, mode, |gateway_config| {
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
         notes = add_backend(gateway_config, name, resolved)
             .map_err(|msg| format!("{msg} (in {})", config.display()))?;
         plan_backend_literals(gateway_config, &[name], &keep)
-    });
+    };
+    if write == RewriteMode::DryRun {
+        // The plan is printed and dropped: nothing is written, and no result line is printed.
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
+    }
+    let written = super::config_write::write(config, mode, edit);
     let stored = match written {
         Ok(applied) => applied.stored,
         Err(e) => return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
@@ -202,26 +214,37 @@ pub(crate) fn remove_edit(
 }
 
 /// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
-/// check (another writer) is refused under the lock rather than removed unasked.
+/// check (another writer) is refused under the lock rather than removed unasked. A dry run settles consent the same
+/// way but asks nothing, since it writes nothing: a removal the check finds is previewed as consented.
 pub fn run_remove_command(
     name: &str,
     config: &Path,
     mode: CommentLoss,
     consent: Consent,
+    write: RewriteMode,
 ) -> ExitCode {
     let settled = match consent {
         Consent::Given => Consent::Given,
         Consent::Ask if remove_would_succeed(name, config) => {
-            if let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent) {
+            if write == RewriteMode::Apply
+                && let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent)
+            {
                 return stop;
             }
             Consent::Given
         }
         Consent::Ask => Consent::Ask,
     };
-    let written = super::config_write::write(config, mode, |gateway_config| {
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
         remove_edit(gateway_config, name, config, settled).map(|()| SecretPlan::none())
-    });
+    };
+    if write == RewriteMode::DryRun {
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
+    }
+    let written = super::config_write::write(config, mode, edit);
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
     }

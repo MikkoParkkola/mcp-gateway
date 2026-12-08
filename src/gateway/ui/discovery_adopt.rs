@@ -163,6 +163,9 @@ pub(super) fn answer(name: &str, written: Result<ReplaceOutcome, ReplaceError>) 
         Err(ReplaceError::Unconfirmed { .. }) => failed("unconfirmed"),
         Err(ReplaceError::Failed(_)) => failed("failed"),
         Err(ReplaceError::NoConfigFile) => no_config_file().into_response(),
+        Err(ReplaceError::EntryPending { class }) => {
+            super::super::errors::entry_pending(class).into_response()
+        }
         // The guard's text names the file and the fix: the server log gets
         // it, the answer never does.
         Err(ReplaceError::ConfigRefused(why)) => {
