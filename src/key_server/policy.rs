@@ -99,33 +99,29 @@ pub struct RequestedScopes {
 /// Evaluate whether an identity matches the rule's match criteria.
 fn matches_rule(criteria: &MatchCriteria, identity: &VerifiedIdentity) -> bool {
     // All non-None criteria must match.
-    // Entra's `email` is unverified and user-editable, so a rule keyed on it
-    // never selects an Entra identity: a user could pick their own scopes.
-    let on_email = criteria.domain.is_some() || criteria.email.is_some();
-    if on_email && crate::key_server::oidc::entra_tenant(&identity.issuer).is_some() {
-        return false;
-    }
-    if let Some(ref domain) = criteria.domain {
-        let email_domain = identity.email.split('@').next_back().unwrap_or("");
-        if email_domain != domain {
-            return false;
-        }
-    }
-
     if let Some(ref issuer) = criteria.issuer
         && &identity.issuer != issuer
     {
         return false;
     }
 
-    if let Some(ref email) = criteria.email
-        && &identity.email != email
+    if let Some(ref group) = criteria.group
+        && !identity.groups.iter().any(|g| g == group)
     {
         return false;
     }
 
-    if let Some(ref group) = criteria.group
-        && !identity.groups.iter().any(|g| g == group)
+    // Email and domain rules read only an email the shared trust rule
+    // accepts: verified, never Entra's (user-editable), and for a Google
+    // domain, named by `hd`. Otherwise a user could pick their own scopes.
+    let evidence = identity.email_evidence();
+    if let Some(domain) = criteria.domain.as_deref()
+        && evidence.trusted_domain() != Ok(domain)
+    {
+        return false;
+    }
+    if let Some(email) = criteria.email.as_deref()
+        && evidence.trusted_email() != Ok(email)
     {
         return false;
     }

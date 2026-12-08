@@ -38,6 +38,8 @@ struct Claims {
     sub: String,
     aud: String,
     email: String,
+    /// The policies here match on email, which counts only when verified.
+    email_verified: bool,
     iat: u64,
     exp: u64,
 }
@@ -232,6 +234,7 @@ impl Issuer {
                 sub: subject.to_string(),
                 aud: AUDIENCE.to_string(),
                 email: email.to_string(),
+                email_verified: true,
                 iat: now,
                 exp: now + 3_600,
             },

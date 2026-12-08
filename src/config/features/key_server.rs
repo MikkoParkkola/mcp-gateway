@@ -178,6 +178,7 @@ impl KeyServerConfig {
             }
             Self::validate_membership(idx, provider)?;
         }
+        self.validate_entra_scoped_policies()?;
         self.validate_login_clients()
     }
 
@@ -227,6 +228,27 @@ impl KeyServerConfig {
                 return Err(Error::ConfigValidation(format!(
                     "key_server issuer '{issuer}' has a login client, so it may be \
                      configured by one provider only"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// A policy scoped to a Microsoft Entra issuer that matches on `email` or
+    /// `domain` can never match (Entra's `email` is never trusted), so it is
+    /// refused rather than silently skipped.
+    fn validate_entra_scoped_policies(&self) -> Result<()> {
+        for (idx, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            let entra = m
+                .issuer
+                .as_deref()
+                .is_some_and(|iss| crate::key_server::oidc::entra_tenant(iss).is_some());
+            if entra && (m.email.is_some() || m.domain.is_some()) {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.policies[{idx}] is scoped to a Microsoft Entra issuer but \
+                     matches on email or domain, which never match an Entra identity (its \
+                     `email` is unverified and user-editable); match on `group` instead"
                 )));
             }
         }
@@ -326,7 +348,9 @@ pub struct KeyServerProviderConfig {
 pub struct KeyServerLoginConfig {
     /// Login client id. Never a bearer audience (client separation).
     pub client_id: String,
-    /// Login client secret (`env:VAR_NAME` supported).
+    /// Login client secret (`env:VAR_NAME` supported). An `env:` reference is
+    /// kept as written after loading, never replaced by its value; whoever
+    /// sends the secret resolves it through the env overlay at that point.
     pub client_secret: String,
 }
 

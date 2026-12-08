@@ -719,19 +719,18 @@ impl Config {
         if let Some(token) = self.key_server.admin_token.as_mut() {
             subst(token);
         }
-        for login in self
-            .key_server
-            .oidc
-            .iter_mut()
-            .filter_map(|p| p.login.as_mut())
-        {
-            subst(&mut login.client_secret);
-        }
         for oauth in self.backends.values_mut().filter_map(|b| b.oauth.as_mut()) {
             for slot in [oauth.client_id.as_mut(), oauth.client_secret.as_mut()] {
                 slot.map(&mut subst);
             }
         }
+        // Login client secrets: the name is recorded and the reference kept,
+        // so the value never re-enters the config, where a value spelled
+        // `env:...` would read as a second reference and reach an error.
+        let logins = self.key_server.oidc.iter().filter_map(|p| p.login.as_ref());
+        seen.extend(
+            logins.filter_map(|l| l.client_secret.strip_prefix("env:").map(str::to_string)),
+        );
         // Record names only. Leave `env:` spellings in place so a rewrite cannot
         // persist decoded account key material.
         if let Some(accounts) = &self.accounts {

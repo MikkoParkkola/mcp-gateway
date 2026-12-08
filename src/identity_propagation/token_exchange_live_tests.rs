@@ -131,6 +131,8 @@ fn identity(email: &str) -> VerifiedIdentity {
         email: email.to_string(),
         groups: vec!["eng".to_string()],
         issuer: "https://corp-idp.example".to_string(),
+        // The source IdP verified this address; the domain policy needs that.
+        email_verified: true,
         ..Default::default()
     }
 }
@@ -294,4 +296,26 @@ async fn token_exchange_second_call_within_ttl_served_from_cache_no_network() {
         "cached call must return the identical bearer, not mint a fresh one"
     );
     assert_eq!(first.cache_binding, second.cache_binding);
+}
+
+/// The gateway assertion vouches for an email only when the source identity's
+/// email passed the shared trust rule, so an unverified address cannot reach
+/// a domain policy through token exchange.
+#[tokio::test]
+async fn token_exchange_refuses_domain_policy_for_unverified_source_email() {
+    let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
+    let live = LiveServer::start(&key, vec![allow_all_policy()]).await;
+    let strategy =
+        TokenExchangeStrategy::with_http_client(Arc::clone(&key), 300, reqwest::Client::new());
+    let backend = backend(&live.token_exchange_endpoint());
+    let mut unverified = identity("mallory@corp.example");
+    unverified.email_verified = false;
+    let refused = strategy.propagate(&unverified, &backend).await;
+    assert!(refused.is_err(), "unverified source email must not match");
+    // Falsifier: the verified identity is exchanged (shown in full above).
+    let verified = identity("alice@corp.example");
+    strategy
+        .propagate(&verified, &backend)
+        .await
+        .expect("verified email");
 }

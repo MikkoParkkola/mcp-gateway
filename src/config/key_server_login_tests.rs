@@ -187,10 +187,12 @@ fn login_secret_value_starting_with_env_is_opaque() {
 
 /// A rule scoped to `iss` (if any) that matches on `domain` or `group`.
 fn scoped(iss: Option<&str>, domain: Option<&str>, group: Option<&str>) -> KeyServerPolicyConfig {
-    let mut m = PolicyMatchConfig::default();
-    m.issuer = iss.map(str::to_string);
-    m.domain = domain.map(str::to_string);
-    m.group = group.map(str::to_string);
+    let m = PolicyMatchConfig {
+        issuer: iss.map(str::to_string),
+        domain: domain.map(str::to_string),
+        group: group.map(str::to_string),
+        email: None,
+    };
     let scopes = PolicyScopesConfig::default();
     KeyServerPolicyConfig {
         match_criteria: m,

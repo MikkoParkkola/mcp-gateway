@@ -26,10 +26,6 @@ use serde_json::Value;
 use super::{IdTokenClaims, OidcError, OidcVerifier, VerifiedIdentity, check_audience};
 use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
 
-/// Google's issuer, matched exactly. Its `hd` claim names the Workspace
-/// domain; a consumer account with a verified address at any domain has none.
-const GOOGLE_ISSUER: &str = "https://accounts.google.com";
-
 /// Microsoft Entra hosts, matched exactly (sovereign clouds included).
 const ENTRA_HOSTS: [&str; 4] = [
     "login.microsoftonline.com",
@@ -228,6 +224,12 @@ impl IdTokenClaims {
             Some(Value::String(s)) if entra => Some(s),
             _ => None,
         };
+        // Evidence for the email-trust rule ([`EmailEvidence`]).
+        let email_verified = self.login.email_verified == Some(Value::Bool(true));
+        let hosted_domain = match self.login.hd {
+            Some(Value::String(hd)) => Some(hd),
+            _ => None,
+        };
         VerifiedIdentity {
             entra: EntraIds {
                 oid: keep(self.login.oid),
@@ -238,8 +240,8 @@ impl IdTokenClaims {
             name: self.name,
             groups: self.groups.unwrap_or_default(),
             issuer: self.iss,
-            email_verified: false,
-            hosted_domain: None,
+            email_verified,
+            hosted_domain,
         }
     }
 
@@ -286,21 +288,77 @@ impl IdTokenClaims {
             let same = self.login.tid.as_ref().and_then(Value::as_str) == Some(tenant);
             return same.then_some(()).ok_or(MembershipError::Tenant);
         }
-        if self.login.email_verified != Some(Value::Bool(true)) {
-            return Err(MembershipError::EmailUnverified);
-        }
-        let matched = self.email.as_deref().and_then(|e| e.rsplit_once('@'));
-        let Some((_, domain)) =
-            matched.filter(|(l, d)| !l.is_empty() && allow.iter().any(|a| a == d))
-        else {
+        let evidence = EmailEvidence {
+            issuer: &provider.issuer,
+            email: self.email.as_deref().unwrap_or_default(),
+            verified: self.login.email_verified == Some(Value::Bool(true)),
+            hosted_domain: self.login.hd.as_ref().and_then(Value::as_str),
+        };
+        let domain = evidence.trusted_domain()?;
+        let listed = allow.iter().any(|a| a == domain);
+        listed
+            .then_some(())
+            .ok_or(MembershipError::DomainNotAllowed)
+    }
+}
+
+/// What a token says about its email, for the one email-trust rule that
+/// membership, the key-server policy engine and control-plane role mapping
+/// all apply. Entra's `email` is unverified and user-editable, so it never
+/// counts; elsewhere only a verified address does, and a domain decided on
+/// Google also needs the Workspace `hd` to name it.
+pub(crate) struct EmailEvidence<'a> {
+    /// The token's issuer, as the provider configured it.
+    pub(crate) issuer: &'a str,
+    /// The `email` claim (empty when absent).
+    pub(crate) email: &'a str,
+    /// `email_verified` was the JSON boolean `true`.
+    pub(crate) verified: bool,
+    /// Google's `hd` claim, if any.
+    pub(crate) hosted_domain: Option<&'a str>,
+}
+
+impl<'a> EmailEvidence<'a> {
+    /// The address, when it may decide anything.
+    pub(crate) fn trusted_email(&self) -> Result<&'a str, MembershipError> {
+        let usable = self.verified && entra_tenant(self.issuer).is_none();
+        usable
+            .then_some(self.email)
+            .ok_or(MembershipError::EmailUnverified)
+    }
+
+    /// The trusted address's domain (it needs a non-empty local part), when
+    /// it may decide domain membership.
+    pub(crate) fn trusted_domain(&self) -> Result<&'a str, MembershipError> {
+        let parts = self.trusted_email()?.rsplit_once('@');
+        let Some((_, domain)) = parts.filter(|(l, d)| !l.is_empty() && !d.is_empty()) else {
             return Err(MembershipError::DomainNotAllowed);
         };
-        let hosted = self.login.hd.as_ref().and_then(Value::as_str);
-        if provider.issuer == GOOGLE_ISSUER && hosted != Some(domain) {
+        if is_google(self.issuer) && self.hosted_domain != Some(domain) {
             return Err(MembershipError::HostedDomain);
         }
-        Ok(())
+        Ok(domain)
     }
+}
+
+impl VerifiedIdentity {
+    /// This identity's [`EmailEvidence`].
+    pub(crate) fn email_evidence(&self) -> EmailEvidence<'_> {
+        EmailEvidence {
+            issuer: &self.issuer,
+            email: &self.email,
+            verified: self.email_verified,
+            hosted_domain: self.hosted_domain.as_deref(),
+        }
+    }
+}
+
+/// Google's issuer, in both spellings its ID-token documentation allows.
+fn is_google(issuer: &str) -> bool {
+    matches!(
+        issuer,
+        "https://accounts.google.com" | "accounts.google.com"
+    )
 }
 
 /// Map a refusal to the bearer error. A domain refusal keeps the variant
@@ -315,17 +373,22 @@ fn bearer_refusal(refusal: MembershipError, email: Option<&str>) -> OidcError {
     OidcError::DomainNotAllowed(tail.unwrap_or_default().to_string())
 }
 
-/// The tenant in an Entra-shaped issuer (`https://<entra host>/<tenant>/v2.0`),
-/// or `None` for any other issuer. Config validation reads it too, so the
-/// startup tenant rules and the runtime ones agree on what Entra is.
+/// The tenant of a Microsoft Entra issuer, in either spelling Entra signs:
+/// v2.0 `https://<entra host>/<tenant>/v2.0`, or v1
+/// `https://sts.windows.net/<tenant>/`. `None` for any other issuer. Config
+/// validation, membership, policy and role mapping all classify with this,
+/// so they agree on what Entra is.
 pub(crate) fn entra_tenant(issuer: &str) -> Option<&str> {
-    let (host, path) = issuer.strip_prefix("https://")?.split_once('/')?;
-    let tenant = path.strip_suffix("/v2.0")?;
-    let tenant_ok = !tenant.is_empty()
-        && tenant
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
-    (ENTRA_HOSTS.contains(&host) && tenant_ok).then_some(tenant)
+    let rest = issuer.strip_prefix("https://")?;
+    let (authority, after) = rest.split_once('/')?;
+    let candidate = match authority {
+        "sts.windows.net" => after.strip_suffix('/'),
+        a if ENTRA_HOSTS.contains(&a) => after.strip_suffix("/v2.0"),
+        _ => None,
+    }?;
+    let allowed = |c: u8| c == b'-' || c == b'.' || c.is_ascii_alphanumeric();
+    let well_formed = !candidate.is_empty() && candidate.bytes().all(allowed);
+    well_formed.then_some(candidate)
 }
 
 /// Whether the browser-proven `login` identity is the `requester`, under the

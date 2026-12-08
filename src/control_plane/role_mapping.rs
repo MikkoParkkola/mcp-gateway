@@ -79,19 +79,21 @@ impl ControlPlaneRoleRule {
                 return false;
             }
         }
-        if let Some(email) = &self.email {
-            // An empty rule email (or a missing identity email) must never
-            // match: a token with no `email` claim resolves to "" and must not
-            // satisfy an email discriminator.
-            if email.is_empty() || identity.email.is_empty() || &identity.email != email {
-                return false;
-            }
+        // Email and domain read only what the shared email-trust rule
+        // accepts (verified, never Entra's, Google domains backed by `hd`).
+        // Empty values never match: a token without `email` must not satisfy
+        // a discriminator, and validation refuses an empty one.
+        let evidence = identity.email_evidence();
+        let trusted = |want: &str, got: Option<&str>| !want.is_empty() && got == Some(want);
+        if let Some(email) = self.email.as_deref()
+            && !trusted(email, evidence.trusted_email().ok())
+        {
+            return false;
         }
-        if let Some(domain) = &self.domain {
-            let email_domain = identity.email.split('@').next_back().unwrap_or("");
-            if domain.is_empty() || email_domain.is_empty() || email_domain != domain {
-                return false;
-            }
+        if let Some(domain) = self.domain.as_deref()
+            && !trusted(domain, evidence.trusted_domain().ok())
+        {
+            return false;
         }
         true
     }
@@ -133,6 +135,16 @@ impl ControlPlaneRoleMappingConfig {
                         rule.issuer
                     )));
                 }
+            }
+            let on_email = rule.email.is_some() || rule.domain.is_some();
+            if on_email && crate::key_server::oidc::entra_tenant(&rule.issuer).is_some() {
+                return Err(Error::ConfigValidation(format!(
+                    "control_plane.role_mapping rule {i} (issuer '{}') matches on email or \
+                     domain, but a Microsoft Entra `email` is unverified and user-editable, so \
+                     it would never match; use a `group` discriminator (a group the tenant \
+                     assigns, or one per user subject) instead",
+                    rule.issuer
+                )));
             }
             let has_discriminator =
                 rule.group.is_some() || rule.email.is_some() || rule.domain.is_some();

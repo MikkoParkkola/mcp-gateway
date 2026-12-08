@@ -330,8 +330,9 @@ pub struct SignedAssertionStrategy {
 struct AssertionClaims {
     /// Subject — the end user's OIDC subject.
     sub: String,
-    /// Email (informational).
+    /// Email; `email_verified` only if its domain passes the email-trust rule (Google: `hd`).
     email: String,
+    email_verified: bool,
     /// Issuer — the gateway.
     iss: String,
     /// Audience — the backend.
@@ -340,11 +341,9 @@ struct AssertionClaims {
     tenant: String,
     /// Groups (informational).
     groups: Vec<String>,
-    /// Issued-at (unix seconds).
+    /// Issued-at, not-before and expiry (unix seconds).
     iat: i64,
-    /// Not-before (unix seconds).
     nbf: i64,
-    /// Expiry (unix seconds).
     exp: i64,
     /// Unique token id (replay defense).
     jti: String,
@@ -391,6 +390,7 @@ impl SignedAssertionStrategy {
         let claims = AssertionClaims {
             sub: identity.subject.clone(),
             email: identity.email.clone(),
+            email_verified: identity.email_evidence().trusted_domain().is_ok(),
             iss: Self::ISSUER.to_string(),
             aud: audience.to_string(),
             tenant: identity.issuer.clone(),
