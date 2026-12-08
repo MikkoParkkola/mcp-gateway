@@ -60,8 +60,11 @@ fn mint(h: &Harness, iss: &str, extra: Value) -> String {
         "email": "ann@example.com", "email_verified": true,
         "iat": now, "exp": now + 300,
     });
-    for (k, v) in extra.as_object().expect("extra is an object") {
-        claims[k] = v.clone();
+    let Value::Object(extra) = extra else {
+        panic!("extra is an object")
+    };
+    for (k, v) in extra {
+        claims[k] = v;
     }
     let mut header = Header::new(Algorithm::ES384);
     header.kid = Some(KID.to_string());

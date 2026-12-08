@@ -141,7 +141,7 @@ impl OidcVerifier {
         Ok(claims.into_identity())
     }
 
-    /// Verify the ID token the browser-login leg received from the IdP.
+    /// Verify the ID token the browser-login leg received from the `IdP`.
     ///
     /// On top of [`OidcVerifier::verify`]'s signature, issuer, expiry and age
     /// checks: the issuer is the flow's, `aud` is exactly the login client id
