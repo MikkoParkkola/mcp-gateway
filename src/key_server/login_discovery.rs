@@ -7,7 +7,7 @@
 //! The design checks each provider's login discovery at startup. This module
 //! checks it on first use instead, and caches the result per issuer. Nothing
 //! is lost by that: the token endpoint, the only place the client secret is
-//! ever sent, can be obtained only as a field of [`LoginEndpoints`], and a
+//! ever sent, can be obtained only from [`LoginEndpoints`], and a
 //! [`LoginEndpoints`] exists only after every check below has passed. So no
 //! secret can leave before its provider's discovery has been validated.
 //!
@@ -27,13 +27,26 @@ use super::default_discovery_url;
 use crate::config::KeyServerProviderConfig;
 use crate::security::safe_reqwest_message;
 
-/// The validated endpoints of one provider's browser-login leg.
+/// The validated endpoints of one provider's browser-login leg. Fields are
+/// private: only [`LoginDiscovery::endpoints`] constructs one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginEndpoints {
+    authorization_endpoint: String,
+    token_endpoint: String,
+}
+
+impl LoginEndpoints {
     /// Where the browser is sent to sign in. HTTPS.
-    pub authorization_endpoint: String,
+    #[must_use]
+    pub fn authorization_endpoint(&self) -> &str {
+        &self.authorization_endpoint
+    }
+
     /// Where the code is exchanged with the client secret. HTTPS.
-    pub token_endpoint: String,
+    #[must_use]
+    pub fn token_endpoint(&self) -> &str {
+        &self.token_endpoint
+    }
 }
 
 /// Why a provider's login discovery was refused. No variant prints a URL.
