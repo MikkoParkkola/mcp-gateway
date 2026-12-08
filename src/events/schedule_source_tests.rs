@@ -744,3 +744,48 @@ fn a_bounded_timezone_answers_like_a_name_that_is_no_zone() {
     });
     assert_eq!(parses, 1, "a valid zone bypassed the check");
 }
+
+/// A refused state directory is neither read nor written, and an unrecorded
+/// tick is not sent: another account's directory never holds tick state.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_state_directory_is_neither_loaded_nor_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub(dir.path(), &crate::config::EventsConfig::default());
+    let mut events = drain(&hub);
+    let state = dir.path().join("schedule");
+    let args = json!({"cron": "*/5 * * * *", "label": "standup"});
+    let first = ScheduleSource::new(&hub, state.clone());
+    start(&first, &args).await;
+    // A second timer's state, which only a load could bring back.
+    let elsewhere = start(&first, &json!({"cron": "*/10 * * * *", "label": "x"})).await;
+    first.tick_at(at(10, 0, 0));
+    let files = || -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        std::fs::read_dir(&state)
+            .expect("state")
+            .map(|entry| {
+                let path = entry.expect("entry").path();
+                let bytes = std::fs::read(&path).expect("record");
+                (path, bytes)
+            })
+            .collect()
+    };
+    let before = files();
+    assert_eq!(before.len(), 2, "both timers recorded");
+    received(&mut events);
+    let source = ScheduleSource::new(&hub, state.clone());
+    start(&source, &args).await;
+    let other = rustix::process::geteuid().as_raw().wrapping_add(1);
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(Some(other)));
+    source.tick_at(at(10, 5, 0));
+    crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
+    assert!(
+        !source.state.lock().last.contains_key(&elsewhere),
+        "nothing was loaded from the refused directory"
+    );
+    assert!(
+        received(&mut events).is_empty(),
+        "an unrecorded tick is not sent"
+    );
+    assert_eq!(files(), before, "nothing written");
+}
