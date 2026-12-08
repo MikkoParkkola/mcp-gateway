@@ -295,12 +295,13 @@ impl MacTable {
         }
     }
 
-    /// Whether process group `pgid` still holds a member that is not a zombie,
-    /// for the stop rows' record only; `None` when the pid listing fails. A
+    /// Whether process group `pgid` still holds a member that is not a zombie:
+    /// read after a group kill answers EPERM, which macOS's killpg gives for a
+    /// group of zombies, so the kill is told apart from one that failed.
+    /// `None` when the pid listing fails. A
     /// group lives in one session, so another session's process (getpgid
     /// refused) is never a member; a member we may not read (another user's)
     /// counts as live.
-    #[cfg(test)]
     pub(in crate::transport::stdio) fn group_has_live_member(pgid: u32) -> Option<bool> {
         let group = i32::try_from(pgid)
             .ok()
@@ -359,11 +360,15 @@ impl ProcessTable for MacTable {
             .ok()
             .and_then(Pid::from_raw)
             .ok_or(SignalError::Failed)?;
-        match Libproc.info(id.pid) {
+        let gate = match Libproc.info(id.pid) {
             Lookup::Found(info) if info.start == id.start => by_pid_gate(sig, info.state)?,
             Lookup::Found(_) | Lookup::Missing(Miss::Gone) => return Err(SignalError::Mismatch),
             Lookup::Missing(Miss::Foreign) => return Err(SignalError::Denied),
             Lookup::Missing(Miss::Failed) => return Err(SignalError::Failed),
+        };
+        // A zombie is sent nothing (`by_pid_gate`).
+        if gate == super::Gate::Done {
+            return Ok(Handle::ByPid);
         }
         let signal = match sig {
             Sig::Stop => Signal::STOP,
