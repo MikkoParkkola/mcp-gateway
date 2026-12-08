@@ -27,6 +27,19 @@ pub struct PlanView {
     /// said which servers it keeps. `dropped_comments` is then empty without meaning "nothing dropped", and `apply`'s
     /// final render may still refuse; `Applied::dropped` reports what it dropped.
     pub decided_at_apply: bool,
+    /// Backends the write would add, by name.
+    pub added: Vec<String>,
+    /// Backends the write would remove, by name.
+    pub removed: Vec<String>,
+    /// Adopted candidates named like a backend the file already holds, which the write replaces, by name.
+    pub replaced: Vec<String>,
+    /// Adoption candidates with values bound for the store, by name: written unless the store skips them for size when
+    /// the plan is applied. A candidate with none is in `added` or `replaced`.
+    pub adopting: Vec<String>,
+    /// Servers left out at plan time, with their reason codes and fields, never a value.
+    pub skipped: Vec<Outcome>,
+    /// Paths besides the config the real run would create (the wizard's first run).
+    pub also_creates: Vec<PathBuf>,
 }
 
 /// What an applied plan did.
@@ -84,6 +97,11 @@ where
             .map_err(|e| format!("Failed to load {}: {e}", path.display()))?,
     };
     let secrets = edit(&mut config)?;
+    // The backend names before the edit, for the view's added and removed lists.
+    let before_names: std::collections::BTreeSet<String> = match current {
+        Some((before, _)) => before.backends.keys().cloned().collect(),
+        None => std::collections::BTreeSet::new(),
+    };
     // An adoption's size skips are known only to the store, at apply, and its final render decides for itself
     // (seat review r1): a layout refusal here may come from a server apply leaves out, so it waits for that render.
     let adopting = !secrets.outcomes().is_empty() && !secrets.fields().is_empty();
@@ -96,12 +114,56 @@ where
     if let Some((text, _)) = &rendered {
         parses(path, text)?;
     }
+    let after_names: std::collections::BTreeSet<String> = config.backends.keys().cloned().collect();
+    let adopted: Vec<&String> = secrets
+        .outcomes()
+        .iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Adopted { name } => Some(name),
+            Outcome::Skipped { .. } => None,
+        })
+        .collect();
+    // Only a candidate with a value for the store can be skipped for size at apply.
+    let adopting: Vec<String> = adopted
+        .iter()
+        .filter(|name| {
+            secrets
+                .backends()
+                .iter()
+                .any(|b| b.name == ***name && !b.literals.is_empty())
+        })
+        .map(|name| (*name).clone())
+        .collect();
     let view = PlanView {
         creates: current.is_none(),
         changes: rendered.is_some() || deferred || !secrets.fields().is_empty(),
         dropped_comments: rendered.map(|(_, lines)| lines).unwrap_or_default(),
         stored_fields: secrets.fields().to_vec(),
         decided_at_apply: deferred,
+        added: after_names
+            .iter()
+            .filter(|name| !before_names.contains(*name) && !adopting.contains(*name))
+            .cloned()
+            .collect(),
+        removed: before_names
+            .iter()
+            .filter(|name| !after_names.contains(*name))
+            .cloned()
+            .collect(),
+        // From the backends the file held before the edit: an adoption under a name already there replaces it.
+        replaced: adopted
+            .iter()
+            .filter(|name| before_names.contains(**name))
+            .map(|name| (*name).clone())
+            .collect(),
+        adopting,
+        skipped: secrets
+            .outcomes()
+            .iter()
+            .filter(|outcome| matches!(outcome, Outcome::Skipped { .. }))
+            .cloned()
+            .collect(),
+        also_creates: Vec::new(),
     };
     Ok((config, secrets, view))
 }
@@ -175,6 +237,23 @@ impl ConfigPlan {
     #[must_use]
     pub fn view(&self) -> &PlanView {
         &self.view
+    }
+
+    /// The edited config as a preview may use it: every value bound for the secret store replaced by a placeholder,
+    /// so nothing worked out from it (the wizard's client export) can carry a literal the real write would store.
+    #[must_use]
+    pub fn config_for_preview(&self) -> Config {
+        without_stored_values(&self.config, &self.secrets)
+    }
+
+    /// The target check `apply` makes before it writes, made without writing: a dry run reports the refusal the
+    /// real run would meet even when nothing would change.
+    ///
+    /// # Errors
+    ///
+    /// The refusal `apply` would give, ready to print.
+    pub fn check_target(&self) -> Result<(), String> {
+        self.locked.may_write(&self.path)
     }
 
     /// Write exactly this plan, under the lock it holds: open the secret store when the plan moves a value to it,
@@ -400,16 +479,40 @@ where
     })
 }
 
+/// Stands in for a value the secret store would keep, in a config only a preview uses.
+pub(crate) const STORED_PLACEHOLDER: &str = "<stored when written>";
+
+/// `config` with every literal `secrets` would move to the store replaced by [`STORED_PLACEHOLDER`].
+fn without_stored_values(config: &Config, secrets: &SecretPlan) -> Config {
+    let mut config = config.clone();
+    for planned in secrets.backends() {
+        let Some(backend) = config.backends.get_mut(&planned.name) else {
+            continue;
+        };
+        for (header, key, _) in &planned.literals {
+            let map = if *header {
+                &mut backend.headers
+            } else {
+                &mut backend.env
+            };
+            if let Some(value) = map.get_mut(key) {
+                STORED_PLACEHOLDER.clone_into(value);
+            }
+        }
+    }
+    config
+}
+
 /// Plan `edit` against `current` (the config file's text; `None` when there is none) with no lock and without reading
 /// the config file (the load may still read the env files a load reads): what a plan needs that no file can tell.
-/// `path` names the file in messages only.
-#[allow(dead_code, reason = "the wizard's first-run dry run calls it")]
+/// `path` names the file in messages only. Returns the edited config with every value bound for the store replaced
+/// by a placeholder (as [`ConfigPlan::config_for_preview`]), and the view.
 pub(crate) fn plan_text<F>(
     path: &Path,
     current: Option<&str>,
     mode: CommentLoss,
     edit: F,
-) -> Result<PlanView, String>
+) -> Result<(Config, PlanView), String>
 where
     F: FnOnce(&mut Config) -> Result<SecretPlan, String>,
 {
@@ -420,7 +523,8 @@ where
                 .map_err(|e| format!("Failed to load {}: {e}", path.display()))
         })
         .transpose()?;
-    core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit).map(|(_, _, view)| view)
+    core(path, loaded.as_ref().map(|(c, t)| (c, *t)), mode, edit)
+        .map(|(config, secrets, view)| (without_stored_values(&config, &secrets), view))
 }
 
 /// Row D15's seam: a plan whose substitution step skips its planned fields, so `apply` must catch a literal still in
