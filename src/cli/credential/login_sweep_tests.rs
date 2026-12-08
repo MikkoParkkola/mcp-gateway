@@ -7,12 +7,10 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::login::{Step, Swept, sweep};
-use super::login_tests::{
-    NAME, chain, kill_at, listed, login_as, recover_as, soon, stopped,
-};
-use super::test_vault::{TestVault, private_tempdir};
 use super::CredentialError;
+use super::login::{Step, Swept, sweep};
+use super::login_tests::{NAME, chain, kill_at, listed, login_as, recover_as, soon, stopped};
+use super::test_vault::{TestVault, private_tempdir};
 use crate::secret_store::{SecretStore as _, StoreError};
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -114,7 +112,11 @@ fn t4_a_failed_record_write_keeps_the_intent() {
     let got = login_as(root.path(), chain(&vault), NAME, b"late");
     assert!(got.is_err(), "{got:?}");
     std::fs::set_permissions(&sweeps, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(listed(root.path(), "intents"), vec!["p.json"], "intent kept");
+    assert_eq!(
+        listed(root.path(), "intents"),
+        vec!["p.json"],
+        "intent kept"
+    );
     assert!(listed(root.path(), "sweeps").is_empty(), "no record");
 }
 
@@ -137,7 +139,11 @@ fn t5_t9_an_absent_item_is_probed_and_kept_by_age() {
         let got = sweep_at(root.path(), &vault, after);
         assert_eq!(got, vec![(entry.clone(), want)], "{row}");
         assert!(probed(&vault, &entry), "{row}: probed");
-        assert_eq!(listed(root.path(), "sweeps").len(), usize::from(kept), "{row}");
+        assert_eq!(
+            listed(root.path(), "sweeps").len(),
+            usize::from(kept),
+            "{row}"
+        );
     }
     let root = private_tempdir().unwrap();
     let vault = TestVault::working();
@@ -145,7 +151,11 @@ fn t5_t9_an_absent_item_is_probed_and_kept_by_age() {
     assert_eq!(vault.delete(&entry), Ok(()));
     let past = SystemTime::now() - HOUR;
     let got = sweep(root.path(), chain(&vault), NAME, past, soon()).unwrap();
-    assert_eq!(got, vec![(entry.clone(), Swept::Kept)], "clock stepped back");
+    assert_eq!(
+        got,
+        vec![(entry.clone(), Swept::Kept)],
+        "clock stepped back"
+    );
     assert!(probed(&vault, &entry), "clock stepped back: probed");
     assert_eq!(listed(root.path(), "sweeps").len(), 1);
 }
@@ -186,7 +196,11 @@ fn t10_only_an_unmarked_intent_becomes_a_record() {
             let got = login_as(root.path(), chain(&vault), NAME, b"new");
             assert_eq!(got, stopped(died), "{row}");
         }
-        assert_eq!(recover_as(root.path(), chain(&vault), NAME), Ok(()), "{row}");
+        assert_eq!(
+            recover_as(root.path(), chain(&vault), NAME),
+            Ok(()),
+            "{row}"
+        );
         assert_eq!(listed(root.path(), "sweeps").len(), records, "{row}");
     }
 }
@@ -230,7 +244,10 @@ fn t12_logins_never_probe_and_the_sweep_probes_unlocked() {
             Duration::from_secs(1),
             std::time::Instant::now(),
         );
-        assert!(free.is_ok(), "the sweep held the profile lock while probing");
+        assert!(
+            free.is_ok(),
+            "the sweep held the profile lock while probing"
+        );
     }));
     let got = sweep_at(root.path(), &vault, Duration::ZERO);
     assert_eq!(got, vec![(entry, Swept::Deleted)]);
@@ -264,7 +281,11 @@ fn t14_a_failed_delete_or_a_crash_after_it_keeps_the_record() {
     vault.fail_deletes();
     let got = sweep_at(root.path(), &vault, Duration::ZERO);
     assert_eq!(got, vec![(entry.clone(), Swept::Undecided)]);
-    assert_eq!(listed(root.path(), "sweeps").len(), 1, "kept after a failed delete");
+    assert_eq!(
+        listed(root.path(), "sweeps").len(),
+        1,
+        "kept after a failed delete"
+    );
     vault.allow_deletes();
     {
         let _kill = kill_at(Step::SweepDeleted);
@@ -272,7 +293,11 @@ fn t14_a_failed_delete_or_a_crash_after_it_keeps_the_record() {
         assert_eq!(got, stopped(Step::SweepDeleted));
     }
     assert!(vault.names().is_empty(), "deleted");
-    assert_eq!(listed(root.path(), "sweeps").len(), 1, "record left by the crash");
+    assert_eq!(
+        listed(root.path(), "sweeps").len(),
+        1,
+        "record left by the crash"
+    );
     let again = sweep_at(root.path(), &vault, HOUR);
     assert_eq!(again, vec![(entry, Swept::Kept)]);
 }
