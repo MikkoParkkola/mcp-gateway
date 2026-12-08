@@ -28,9 +28,21 @@ No cut item has a caller outside `src/`: the tests, benches, examples and
 were narrowed. The first attempt also narrowed seven more modules (`chains`,
 `context_compression`, `context_integrity`, `projection`, `provider`,
 `scheduler`, `tracing_context`). Clippy then reported their items as dead,
-because their only users were doctests and the old public path. Those seven
-stay `pub` and `#[doc(hidden)]`, unchanged from the base. Deleting a whole
-public module is a separate decision, so no `allow(dead_code)` was added.
+because their only users were doctests and the old public path. The operator
+then decided each one, and every decision is its own commit:
+
+| Module | Decision |
+|---|---|
+| `context_compression` | deleted: nothing used it |
+| `chains` | deleted whole: nothing called the runner, checkpoint store or retry policy |
+| `tracing_context` | deleted whole: nothing used it; trace forwarding is a separate ticket |
+| `scheduler` | the job layer is deleted (`SchedulerConfig`, `JobConfig`, `ActionConfig`, `ScheduleAction`, `JobStatus`, `ScheduleEntry`, `EntrySnapshot`, `CronScheduler`); `CronExpression` stays, crate-private, for the event schedule source |
+| `provider` | crate-private; adapters, registry and the namespace, filter and rename transforms deleted; `Transform` is reduced to `transform_result`, and `ResponseTransform` stays for dispatch |
+| `context_integrity` | crate-private; the unused feedback types deleted |
+| `projection` | crate-private; the unused canonical view types deleted; the `*Spec` types stay |
+
+No `allow(dead_code)` was added anywhere; clippy's dead-code list decided what
+went. Each deletion commit is a clean revert point for restoring the code.
 
 Doctests: `no_run` blocks that only showed a signature or duplicated an
 existing round-trip test were dropped; blocks with a real check became unit
