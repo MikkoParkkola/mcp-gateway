@@ -299,9 +299,10 @@ async fn meta_mcp_dispatch(
         // a peer calls when it has no handshake to make.
         "server/discover" => crate::protocol::JsonRpcResponse::success_serialized(
             id,
-            state
-                .meta_mcp
-                .discover_document(state.live_config.running().server.modern_protocol),
+            state.meta_mcp.discover_document_for(
+                state.live_config.running().server.modern_protocol,
+                intake.protocol_revision_owned.as_deref(),
+            ),
         ),
         "initialize" => {
             // Its greeting counts tools per backend: the same managed-grant

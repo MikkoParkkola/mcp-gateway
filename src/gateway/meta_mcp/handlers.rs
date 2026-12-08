@@ -29,6 +29,21 @@ impl MetaMcp {
     /// story from the handshake and another from discovery.
     #[must_use]
     pub fn discover_document(&self, modern_enabled: bool) -> serde_json::Value {
+        self.discover_document_for(modern_enabled, None)
+    }
+
+    /// [`Self::discover_document`] for a request whose revision is verified
+    /// (`revision`, the echoed header or the session's negotiated one). A 2025
+    /// revision is offered no Events: `events/*` answers it -32601. An
+    /// unversioned probe (`None`) keeps the offer.
+    #[must_use]
+    pub(crate) fn discover_document_for(
+        &self,
+        modern_enabled: bool,
+        revision: Option<&str>,
+    ) -> serde_json::Value {
+        let reaches_events =
+            modern_enabled && revision.is_none_or(crate::protocol::meta::declares_modern_era);
         // Modern: this document IS the 2026 surface. Only identity and the version
         // list are taken from it; capabilities are rebuilt below.
         let handshake = crate::gateway::meta_mcp_helpers::build_initialize_result(
@@ -73,7 +88,7 @@ impl MetaMcp {
         // one source, so the drift this guards against stays guarded.
         let capabilities = crate::gateway::meta_mcp_helpers::build_server_capabilities(
             crate::gateway::meta_mcp_helpers::discovery_extensions(
-                self.events_offer(modern_enabled),
+                self.events_offer(reaches_events),
             ),
             self.change_feed().for_discover(),
         );
