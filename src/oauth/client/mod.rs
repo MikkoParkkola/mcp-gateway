@@ -20,6 +20,7 @@ use url::Url;
 use super::callback;
 use super::metadata::{self, AuthorizationServerMetadata, IssuerSource, ProtectedResourceMetadata};
 use super::storage::{TokenInfo, TokenStorage};
+use crate::security::sanitize::redact_url_for_diagnostics as redact_url;
 use crate::security::{request_error_category, safe_oauth_http_error, safe_reqwest_message};
 use crate::{Error, Result};
 
@@ -272,7 +273,7 @@ impl std::fmt::Debug for OAuthClientConfig {
             .field("callback_port", &self.callback_port)
             .field("callback_path", &self.callback_path)
             .field("token_refresh_buffer_secs", &self.token_refresh_buffer_secs)
-            .field("issuer", &self.issuer)
+            .field("issuer", &self.issuer.as_deref().map(redact_url))
             .finish()
     }
 }
@@ -369,7 +370,7 @@ impl OAuthClient {
             .and_then(ProtectedResourceMetadata::authorization_server)
             .map(str::to_string);
         if let Some(meta) = found {
-            debug!(resource = %crate::security::sanitize::redact_url_for_diagnostics(&meta.resource), "Found protected resource metadata");
+            debug!(resource = %redact_url(&meta.resource), "Found protected resource metadata");
             // Use scopes from metadata if not specified
             if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
                 self.scopes.clone_from(&meta.scopes_supported);

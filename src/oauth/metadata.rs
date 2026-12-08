@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tracing::info;
 use url::Url;
 
+use crate::security::safe_reqwest_message;
 use crate::{Error, Result};
 
 /// OAuth Authorization Server Metadata (RFC 8414)
@@ -131,11 +132,9 @@ impl AuthorizationServerMetadata {
         let url = well_known_url(base_url, "oauth-authorization-server")?;
         info!(url = %crate::security::sanitize::redact_url_for_diagnostics(&url), "Discovering OAuth authorization server metadata");
 
-        let response = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| Error::OAuth(format!("Failed to fetch OAuth metadata: {e}")))?;
+        let response = client.get(&url).send().await.map_err(|e| {
+            Error::OAuth(safe_reqwest_message("Failed to fetch OAuth metadata", &e))
+        })?;
 
         if !response.status().is_success() {
             return Err(Error::OAuth(format!(
@@ -144,10 +143,9 @@ impl AuthorizationServerMetadata {
             )));
         }
 
-        let metadata: Self = response
-            .json()
-            .await
-            .map_err(|e| Error::OAuth(format!("Failed to parse OAuth metadata: {e}")))?;
+        let metadata: Self = response.json().await.map_err(|e| {
+            Error::OAuth(safe_reqwest_message("Failed to parse OAuth metadata", &e))
+        })?;
 
         // RFC 8414 s3.3: the issuer in the response must match the one the
         // well-known URI was built from. Without this the response body
@@ -206,8 +204,13 @@ impl ProtectedResourceMetadata {
         let url = well_known_url(base_url, "oauth-protected-resource")?;
         info!(url = %crate::security::sanitize::redact_url_for_diagnostics(&url), "Discovering OAuth protected resource metadata");
 
+        // `safe_reqwest_message`, never `{e}`: a reqwest error prints its URL,
+        // and the path-aware URL carries the backend's path.
         let response = client.get(&url).send().await.map_err(|e| {
-            Error::OAuth(format!("Failed to fetch protected resource metadata: {e}"))
+            Error::OAuth(safe_reqwest_message(
+                "Failed to fetch protected resource metadata",
+                &e,
+            ))
         })?;
 
         if !response.status().is_success() {
@@ -218,7 +221,10 @@ impl ProtectedResourceMetadata {
         }
 
         let metadata: Self = response.json().await.map_err(|e| {
-            Error::OAuth(format!("Failed to parse protected resource metadata: {e}"))
+            Error::OAuth(safe_reqwest_message(
+                "Failed to parse protected resource metadata",
+                &e,
+            ))
         })?;
 
         info!(resource = %crate::security::sanitize::redact_url_for_diagnostics(&metadata.resource), "Discovered protected resource");

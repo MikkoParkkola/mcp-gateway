@@ -100,7 +100,13 @@ impl std::fmt::Debug for OAuthConfig {
             .field("callback_path", &self.callback_path)
             .field("token_refresh_buffer_secs", &self.token_refresh_buffer_secs)
             .field("shared_account", &self.shared_account)
-            .field("issuer", &self.issuer)
+            .field(
+                "issuer",
+                &self
+                    .issuer
+                    .as_deref()
+                    .map(crate::security::sanitize::redact_url_for_diagnostics),
+            )
             .finish()
     }
 }

@@ -240,3 +240,35 @@ async fn with_no_resource_metadata_the_origin_fallback_still_works() {
         .await
         .expect("servers without protected-resource metadata keep working");
 }
+
+// ── Nothing credential-bearing reaches errors or Debug output ──
+
+/// The path-aware fetch error is what `initialize` logs when that lookup
+/// fails; a backend path can be a secret (webhook-style MCP URLs).
+#[tokio::test]
+async fn a_failed_path_aware_fetch_does_not_echo_the_backend_path() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let resource = format!("{closed}/api/mcp/s/hunter2-secret/mcp");
+    let e = ProtectedResourceMetadata::discover(&Client::new(), &resource)
+        .await
+        .expect_err("nothing listens on that port");
+    assert!(!e.to_string().contains("hunter2"), "leaked: {e}");
+}
+
+#[test]
+fn debug_output_redacts_an_issuer_pin() {
+    let pin = Some("https://user:hunter2@idp.example/t?k=hunter2".to_string());
+    let cfg = crate::config::OAuthConfig {
+        issuer: pin.clone(),
+        ..Default::default()
+    };
+    let client_cfg = OAuthClientConfig {
+        issuer: pin,
+        ..Default::default()
+    };
+    for dbg in [format!("{cfg:?}"), format!("{client_cfg:?}")] {
+        assert!(!dbg.contains("hunter2"), "leaked: {dbg}");
+    }
+}
