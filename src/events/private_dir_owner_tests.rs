@@ -52,7 +52,11 @@ fn a_symlink_at_the_last_component_is_refused() {
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert!(create_private_dir(&link).is_err(), "a link is not followed");
     assert_eq!(mode(&real), 0o755, "the link's target is untouched");
-    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing made through it");
+    assert_eq!(
+        std::fs::read_dir(&real).unwrap().count(),
+        0,
+        "nothing made through it"
+    );
 }
 
 #[test]
@@ -78,7 +82,11 @@ fn a_trailing_slash_or_dot_does_not_follow_a_link() {
             create_private_dir(Path::new(&shown)).is_err(),
             "{shown}: a link reached through a trailing / or /. is refused"
         );
-        assert_eq!(mode(&real), 0o755, "{shown}: the link's target is untouched");
+        assert_eq!(
+            mode(&real),
+            0o755,
+            "{shown}: the link's target is untouched"
+        );
     }
 }
 
@@ -102,7 +110,12 @@ fn a_refused_seen_directory_is_neither_loaded_nor_written() {
     let dir = root.path().join("seen");
     let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     assert!(Seen::new(dir.clone(), 8).first_sighting("r", "k", now));
-    let record = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let record = std::fs::read_dir(&dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     let before = std::fs::read(&record).unwrap();
     let later = now + crate::duration_bound::delta!(minutes, 1);
     let seen = Seen::new(dir.clone(), 8);

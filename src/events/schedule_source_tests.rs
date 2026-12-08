@@ -772,7 +772,14 @@ async fn a_refused_state_directory_is_neither_loaded_nor_written() {
     crate::secret_store::TEST_OWNER.with(|owner| owner.set(Some(other)));
     source.tick_at(at(10, 5, 0));
     crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
-    assert!(received(&mut events).is_empty(), "an unrecorded tick is not sent");
-    assert_eq!(std::fs::read(&record).expect("record"), before, "nothing written");
+    assert!(
+        received(&mut events).is_empty(),
+        "an unrecorded tick is not sent"
+    );
+    assert_eq!(
+        std::fs::read(&record).expect("record"),
+        before,
+        "nothing written"
+    );
     assert_eq!(std::fs::read_dir(&state).expect("state").count(), 1);
 }
