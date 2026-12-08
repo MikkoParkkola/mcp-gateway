@@ -77,6 +77,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "third-party MCP client config JSON edited to add the gateway entry; no gateway secret",
     ),
     (
+        "src/commands/config_export/backup.rs",
+        "third-party MCP client config JSON: its backup, the read-back check of the written entry and the rollback; no gateway secret",
+    ),
+    (
         "src/commands/api.rs",
         "operator-named request body for one api call (--data @FILE), read size-capped at 16 MiB and sent as given; not a config or secret file",
     ),
@@ -240,6 +244,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/gateway/meta_mcp/boundary_pins/heartbeat_scans.rs",
         "cfg(test) heartbeat scans reading the crate's own sources, the privacy page, and the launch scripts, workflows and root Makefile they check; no secret",
+    ),
+    (
+        "src/gateway/meta_mcp/boundary_pins/heartbeat_wiring_scans.rs",
+        "cfg(test) heartbeat wiring scans reading the crate's own sources, Cargo.toml, the build script, the workflows and the Dockerfile they check; no secret",
     ),
     (
         "src/transport/stdio_cache.rs",

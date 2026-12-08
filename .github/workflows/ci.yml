@@ -2946,8 +2946,9 @@ jobs:
           # stage's `apt-get upgrade` is restored from the shared gha cache, and
           # a release image ships whatever packages were current when that layer
           # was first built. MCP_GATEWAY_OFFICIAL_RELEASE is "1" only on a tag
-          # push: only that image is an official release build, which sends the
-          # daily heartbeat (scripts/dev/official-build.rs).
+          # push: only that image is an official release build, whose daily
+          # heartbeat reports the version as published; any other build reports
+          # it with +source (scripts/dev/official-build.rs).
           build-args: |
             APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
             MCP_GATEWAY_OFFICIAL_RELEASE=${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && '1' || '' }}
