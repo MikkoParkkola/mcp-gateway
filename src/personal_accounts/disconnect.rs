@@ -37,17 +37,16 @@ pub(crate) enum SettleOutcome {
 
 impl Authority {
     /// Whether `record`'s provider subject is fenced against an offer that
-    /// captured `captured` as the revocation sequence. A Google record without
-    /// a subject is refused outright: losing the subject must not be a way
-    /// around a disconnect.
+    /// captured `captured` as the revocation sequence. Any issuer's record
+    /// lacking a subject counts as fenced, since no fence can be checked
+    /// for it and dropping the subject must not step around a disconnect.
     pub(in crate::personal_accounts) fn subject_fenced(
         &self,
-        account: &AccountKey,
         record: &GrantRecord,
         captured: u64,
     ) -> Result<bool, AccountError> {
         let Some(subject) = record.provider_account_id.as_deref() else {
-            return Ok(is_google(account));
+            return Ok(true);
         };
         let digest = subject_digest(subject)?;
         Ok(self
@@ -55,12 +54,6 @@ impl Authority {
             .get(&digest)
             .is_some_and(|fence| fence.pending || fence.moved_at > captured))
     }
-}
-
-/// Google's issuer, compared exactly as configured, with or without the
-/// trailing slash its discovery document omits.
-fn is_google(account: &AccountKey) -> bool {
-    account.oauth_issuer.trim_end_matches('/') == "https://accounts.google.com"
 }
 
 /// Move every grant holding `subject` to `target`, advancing each one's
