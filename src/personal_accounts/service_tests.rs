@@ -606,6 +606,9 @@ fn invalidate_revokes_durably_and_retires_prior_lease() {
 
 #[path = "service_refresh_tests.rs"]
 mod service_refresh_tests;
+#[cfg(test)]
+#[path = "service_generation_cas_tests.rs"]
+mod service_generation_cas_tests;
 
 #[path = "service_scope_tests.rs"]
 mod service_scope_tests;

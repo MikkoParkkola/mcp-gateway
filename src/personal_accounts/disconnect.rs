@@ -19,6 +19,10 @@ use crate::personal_accounts::{
 #[path = "disconnect_tests.rs"]
 mod disconnect_tests;
 
+#[cfg(test)]
+#[path = "disconnect_review_tests.rs"]
+mod disconnect_review_tests;
+
 /// What a started disconnect must hand back to settle it: the subject's
 /// digest and the sequence value its fence took. Non-secret.
 #[derive(Clone, Debug, Eq, PartialEq)]
