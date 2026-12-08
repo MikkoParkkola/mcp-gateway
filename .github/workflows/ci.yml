@@ -644,11 +644,31 @@ jobs:
       # The lib test target one part at a time (one rustc of it whole peaked at 14.04 GiB on a 16 GB runner), then
       # every other target, then the production code with the part unset (scripts/ci/lib-parts.sh clippy).
       - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
-      # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
-      # ignores a disallowed path it cannot resolve, so each clippy.toml clock
-      # entry is proven to still bite by planting a read in a scratch copy.
-      - name: The clock lint still bites (MIK-8202)
-        run: scripts/dev/check_clock_lint.sh --self-test
+      # Here because this job is a required Linux check: the futures' depth
+      # margin below rustc's recursion limit, which Windows and Kani exceed
+      # first (MIK-7678).
+      - name: Trait-recursion margin
+        run: scripts/ci/check-recursion-margin.sh
+
+  # The pedantic job's other checks, in two jobs beside it rather than steps
+  # after it, so none waits on the lint: each step compiles the crate afresh
+  # anyway (other profiles, features or config). Each job keeps its own cache,
+  # saved on a release-line push: a shared key would be re-saved by `check`
+  # alone and lose the release-profile dependencies. Same run rule as `check`.
+  check-registry:
+    name: "Clippy (pedantic): registry ban and release build"
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       # MIK-8387: production code reaches the backend registry only through
       # Registry or a classed statement-level allow. Non-test targets only,
       # from its own config (the repo clippy.toml is untouched). The release
@@ -669,14 +689,6 @@ jobs:
           cargo clippy --release --lib --bins --no-default-features -- -D warnings
       - name: The registry lint still bites (MIK-8387)
         run: scripts/dev/check_registry_lint.sh --self-test
-      # Only the judge can build the read token that Firewall::reads and
-      # ReadHistory::reserve take. The probe build must fail with exactly the
-      # pinned error in each forgery and nowhere else, so a widened token, a
-      # loosened signature or a leaked test constructor turns the job red.
-      - name: Only the judge can build a read token
-        run: |
-          python3 scripts/ci/check-reads-token.py --self-test
-          python3 scripts/ci/check-reads-token.py
       # The command preview's test seams must never compile into a build
       # without debug assertions. This build must fail, and on the guard's
       # own message, so deleting or breaking the guard turns the job red.
@@ -691,11 +703,35 @@ jobs:
             echo "::error::the release build failed, but not on the sandbox-fixtures guard"
             exit 1
           fi
-      # Here because this job is a required Linux check: the futures' depth
-      # margin below rustc's recursion limit, which Windows and Kani exceed
-      # first (MIK-7678).
-      - name: Trait-recursion margin
-        run: scripts/ci/check-recursion-margin.sh
+
+  check-probes:
+    name: "Clippy (pedantic): clock lint, read token, CodeQL paths"
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+      # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
+      # ignores a disallowed path it cannot resolve, so each clippy.toml clock
+      # entry is proven to still bite by planting a read in a scratch copy.
+      # A raw read elsewhere fails `check`'s lint, which runs every part.
+      - name: The clock lint still bites (MIK-8202)
+        run: scripts/dev/check_clock_lint.sh --self-test
+      # Only the judge can build the read token that Firewall::reads and
+      # ReadHistory::reserve take. The probe build must fail with exactly the
+      # pinned error in each forgery and nowhere else, so a widened token, a
+      # loosened signature or a leaked test constructor turns the job red.
+      - name: Only the judge can build a read token
+        run: |
+          python3 scripts/ci/check-reads-token.py --self-test
+          python3 scripts/ci/check-reads-token.py
       # MIK-8490: codeql.yml skips test-only paths by name. Fail if a file the
       # product build compiles (rustc dep-info, lib and bins, three feature
       # sets) matches one of those globs, so no product code leaves the scan.
@@ -2883,7 +2919,7 @@ jobs:
     # previously this job's needs: covered clippy/test/fmt/audit but not the
     # security jobs, so a red secrets-scan or leak-lint would not have
     # blocked ghcr.io publish.
-    needs: [check, test, task-sdk-recovery, fmt, audit, secrets-scan, secret-leak-lint, public-claims, public-repo-hygiene, service-template-smoke, usability-smoke, helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, release-criteria, release-script-tests, package-tests, release-signing-checks]
+    needs: [check, check-registry, check-probes, test, task-sdk-recovery, fmt, audit, secrets-scan, secret-leak-lint, public-claims, public-repo-hygiene, service-template-smoke, usability-smoke, helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, release-criteria, release-script-tests, package-tests, release-signing-checks]
     permissions:
       contents: read
       packages: write

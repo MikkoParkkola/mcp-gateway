@@ -86,5 +86,32 @@ class Export(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
 
 
+class ClippyFloor(unittest.TestCase):
+    def phases(self, mode: str) -> list[str]:
+        """The part variable of each clippy call the helper makes in `mode`, from the fake cargo's log."""
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = Path(tmp.name)
+        (t / "bin").mkdir()
+        cargo = t / "bin" / "cargo"
+        cargo.write_text(FAKE_CARGO)
+        cargo.chmod(cargo.stat().st_mode | stat.S_IEXEC)
+        env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(t / "log"),
+               "FAKE_DIR": str(t), "FAKE_EMPTY": "0"}
+        env.pop("MCP_GATEWAY_TEST_PART", None)
+        env.pop("CARGO", None)
+        done = subprocess.run(["bash", str(HELPER), mode, "--all-features", "--", "-D", "warnings"], cwd=ROOT,
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [line.split()[0] for line in (t / "log").read_text().splitlines()]
+
+    def test_the_floor_lints_part_zero_and_the_production_code_only(self):
+        self.assertEqual(self.phases("clippy-floor"), ["part=0", "part=unset"])
+
+    def test_the_full_lint_still_runs_every_part_first(self):
+        self.assertEqual(self.phases("clippy"), ["part=1", "part=2", "part=3", "part=4", "part=5", "part=0",
+                                                 "part=unset"])
+
+
 if __name__ == "__main__":
     unittest.main()

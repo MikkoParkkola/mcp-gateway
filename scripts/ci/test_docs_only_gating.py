@@ -26,7 +26,7 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 
 SKIPPED = {
-    "check", "kani", "fmt", "audit",
+    "check", "check-registry", "check-probes", "kani", "fmt", "audit",
     "helm-chart-smoke", "helm-oci-roundtrip", "helm-supply-chain", "helm-airgap",
     "k8s-kind-rollback", "upgrade-rehearsal", "service-template-smoke",
     "usability-smoke",

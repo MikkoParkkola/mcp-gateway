@@ -21,6 +21,10 @@
 # unset, so production code keeps the lints tp_partial allows. The command is ${CARGO:-cargo}. Target and profile
 # selectors in CARGO_FLAGS are refused. Every phase runs even after one fails; the exit status is 1 when any failed.
 #
+# lib-parts.sh clippy-floor [CARGO_FLAGS...] -- [CLIPPY_ARGS...]: clippy's last two phases only (part 0, then unset).
+# They compile every line no #[cfg(tpK)] gates, test-scope modules included, for a lint self-test whose plants sit
+# outside every part; the full lint is still `clippy`.
+#
 # The one place MCP_GATEWAY_TEST_PART is set: only as a prefix on the command that compiles part K, never exported
 # to the caller (workflow lines may not name it; scripts/release/test_grep_no_test_hook.py), and removed from the
 # other targets' and the doctests' calls even when the caller set it. Every part is checked against 1..N, N read from
@@ -28,7 +32,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...] | clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...] | count" >&2
+  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...] | clippy|clippy-floor [CARGO_FLAGS...] -- [CLIPPY_ARGS...] | count" >&2
   exit 2
 }
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -81,7 +85,7 @@ if [ "$mode" = run ]; then
   exit "$status"
 fi
 
-if [ "$mode" = clippy ]; then
+if [ "$mode" = clippy ] || [ "$mode" = clippy-floor ]; then
   shift
   flags=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
@@ -128,7 +132,8 @@ if [ "$mode" = clippy ]; then
     return "$rc"
   }
   status=0
-  for k in $(seq 1 "$n"); do
+  # BSD seq counts down from 1 to 0, so the floor skips the loop instead of setting n=0.
+  [ "$mode" = clippy-floor ] || for k in $(seq 1 "$n"); do
     phase "$k" env MCP_GATEWAY_TEST_PART="$k" "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --profile test -- \
       ${@+"$@"} || status=1
   done

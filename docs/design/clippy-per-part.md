@@ -91,7 +91,9 @@ they stay as they are.
 - Slots: a matrix over parts would add 4 jobs for each of Clippy and Windows clippy, and 20 for feature-combos.
   feature-combos.yml:50 already shards to save concurrent-job slots.
 - Warm state: Clippy (pedantic)'s later steps (registry ban, clock lint, recursion margin) reuse the same
-  target dir, so a per-part matrix would recompile dependencies on every leg.
+  target dir, so a per-part matrix would recompile dependencies on every leg. (Later: those steps moved to two
+  parallel "Clippy (pedantic): ..." jobs with caches of their own, since each recompiled the crate anyway; the
+  clock self-test now lints only part 0 and the unset phase, `lib-parts.sh clippy-floor`.)
 - Wall time (CI run 47621499305 on a train PR): the lint step takes 4m46 on Linux, 11m03 on Windows, and up to
   23m in the feature-combos shards (cap 45 min). Each part re-lints the shared lib code, so sequential costs
   roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The feature-combos shards
