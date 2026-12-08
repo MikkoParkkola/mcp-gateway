@@ -116,6 +116,10 @@ pub(crate) trait CredentialReleaseObserver: Send + Sync {
 pub(crate) struct ConsentExpectation {
     pub(crate) prior: PriorGrant,
     pub(crate) authorization_generation: u64,
+    /// The store-wide disconnect count at capture. Compared only against the
+    /// fence of the subject the commit turns out to carry, never as a whole,
+    /// so one user's disconnect does not refuse every open offer.
+    pub(crate) revocation_sequence: u64,
 }
 
 /// The grant state an expectation captured, without credential bytes.
@@ -128,8 +132,12 @@ pub(crate) enum PriorGrant {
 }
 
 impl ConsentExpectation {
-    /// Snapshot a lookup and the generation read under the same acquisition.
-    pub(crate) fn captured(lookup: &AccountLookup, authorization_generation: u64) -> Self {
+    /// Snapshot a lookup and the counters read under the same acquisition.
+    pub(crate) fn captured(
+        lookup: &AccountLookup,
+        authorization_generation: u64,
+        revocation_sequence: u64,
+    ) -> Self {
         let prior = match lookup {
             AccountLookup::Absent => PriorGrant::Absent,
             AccountLookup::Connected(record) => PriorGrant::Connected(version_of(record)),
@@ -141,13 +149,21 @@ impl ConsentExpectation {
         Self {
             prior,
             authorization_generation,
+            revocation_sequence,
         }
     }
 
-    /// Absence on a key that was never fenced: a fresh store's capture.
+    /// Whether `current` still holds this account's captured state. The
+    /// revocation sequence is deliberately not part of it; see the field.
+    pub(crate) fn account_unchanged(&self, current: &Self) -> bool {
+        self.prior == current.prior
+            && self.authorization_generation == current.authorization_generation
+    }
+
+    /// Absence on a fresh store: nothing fenced, nothing disconnected.
     #[cfg(test)]
     pub(crate) fn absent() -> Self {
-        Self::captured(&AccountLookup::Absent, 0)
+        Self::captured(&AccountLookup::Absent, 0, 0)
     }
 }
 

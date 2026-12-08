@@ -193,6 +193,31 @@ struct Authority {
     // Per-digest fence counter (never 0), kept without a grant; omitted while empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     authorization_generations: BTreeMap<String, u64>,
+    // Store-wide count of disconnects; each subject fence records the count at
+    // its last move, so an offer can capture it before it knows the subject.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    revocation_sequence: u64,
+    // Disconnect fences keyed by provider-subject digest; omitted while empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    subject_fences: BTreeMap<String, SubjectFence>,
+}
+
+/// One provider subject's disconnect fence.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubjectFence {
+    /// The `revocation_sequence` value this subject's last disconnect took.
+    moved_at: u64,
+    /// Upstream revocation has not answered `200` yet.
+    pending: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -206,6 +231,10 @@ struct AuthorityEntry {
     record_sha256: Option<String>,
     state: GrantState,
     legacy_migration: Option<String>,
+    // Digest of the grant's provider subject, so a disconnect finds every grant
+    // holding it without opening records; a tombstone keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_subject: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

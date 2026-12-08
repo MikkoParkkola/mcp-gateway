@@ -177,9 +177,12 @@ fn authority_naming(config: &StoreConfig, basename: &str, state: GrantState) -> 
                 record_sha256: Some("0".repeat(64)),
                 state,
                 legacy_migration: None,
+                provider_subject: None,
             },
         )]),
         authorization_generations: BTreeMap::new(),
+        revocation_sequence: 0,
+        subject_fences: BTreeMap::new(),
     }
 }
 

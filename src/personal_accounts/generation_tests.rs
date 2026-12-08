@@ -17,7 +17,7 @@ use std::path::Path;
 
 const KEY: [u8; 32] = [0x6b; 32];
 
-fn alice() -> AccountKey {
+pub(super) fn alice() -> AccountKey {
     AccountKey {
         principal_authority: "https://identity.example".into(),
         principal_subject: "alice".into(),
@@ -27,7 +27,7 @@ fn alice() -> AccountKey {
     }
 }
 
-fn grant(access_token: &str) -> GrantRecord {
+pub(super) fn grant(access_token: &str) -> GrantRecord {
     GrantRecord {
         generation: "0123456789abcdef0123456789abcdef".into(),
         token_revision: 1,
@@ -56,14 +56,14 @@ fn settings(root: &Path) -> StoreConfig {
     }
 }
 
-fn initialized() -> (tempfile::TempDir, StoreConfig, PersonalAccountStore) {
+pub(super) fn initialized() -> (tempfile::TempDir, StoreConfig, PersonalAccountStore) {
     let root = tempfile::tempdir().expect("temp root");
     let config = settings(root.path());
     let store = PersonalAccountStore::initialize(config.clone()).expect("initialize");
     (root, config, store)
 }
 
-fn guarded(
+pub(super) fn guarded(
     store: &PersonalAccountStore,
     expected: &crate::personal_accounts::ConsentExpectation,
     record: &GrantRecord,
@@ -227,7 +227,35 @@ struct LegacyAuthority {
     instance_id: String,
     store_epoch: String,
     commit_revision: u64,
-    entries: BTreeMap<String, AuthorityEntry>,
+    entries: BTreeMap<String, LegacyEntry>,
+}
+
+/// The entry shape before the provider subject existed, field for field.
+#[derive(serde::Serialize)]
+struct LegacyEntry {
+    generation: String,
+    token_revision: u64,
+    authorization_epoch: u64,
+    descriptor_revision: String,
+    record_basename: Option<String>,
+    record_sha256: Option<String>,
+    state: GrantState,
+    legacy_migration: Option<String>,
+}
+
+impl From<&AuthorityEntry> for LegacyEntry {
+    fn from(entry: &AuthorityEntry) -> Self {
+        Self {
+            generation: entry.generation.clone(),
+            token_revision: entry.token_revision,
+            authorization_epoch: entry.authorization_epoch,
+            descriptor_revision: entry.descriptor_revision.clone(),
+            record_basename: entry.record_basename.clone(),
+            record_sha256: entry.record_sha256.clone(),
+            state: entry.state.clone(),
+            legacy_migration: entry.legacy_migration.clone(),
+        }
+    }
 }
 
 #[test]
@@ -242,6 +270,7 @@ fn default_generation_manifest_serializes_in_the_old_format() {
         record_sha256: None,
         state: GrantState::Revoked,
         legacy_migration: None,
+        provider_subject: None,
     };
     let digest = alice().digest().expect("digest");
     let mut current = Authority {
@@ -250,12 +279,14 @@ fn default_generation_manifest_serializes_in_the_old_format() {
         commit_revision: 3,
         entries: BTreeMap::from([(digest.clone(), entry.clone())]),
         authorization_generations: BTreeMap::new(),
+        revocation_sequence: 0,
+        subject_fences: BTreeMap::new(),
     };
     let legacy = LegacyAuthority {
         instance_id: current.instance_id.clone(),
         store_epoch: current.store_epoch.clone(),
         commit_revision: 3,
-        entries: BTreeMap::from([(digest.clone(), entry)]),
+        entries: BTreeMap::from([(digest.clone(), LegacyEntry::from(&entry))]),
     };
     // WHEN / THEN: it is byte-identical to the old shape, so older binaries,
     // which refuse unknown fields, still read it

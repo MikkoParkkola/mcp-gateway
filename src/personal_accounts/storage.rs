@@ -342,6 +342,8 @@ fn empty_authority(config: &StoreConfig) -> Result<Authority, AccountError> {
         commit_revision: 0,
         entries: std::collections::BTreeMap::new(),
         authorization_generations: std::collections::BTreeMap::new(),
+        revocation_sequence: 0,
+        subject_fences: std::collections::BTreeMap::new(),
     })
 }
 

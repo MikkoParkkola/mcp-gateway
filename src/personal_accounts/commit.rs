@@ -49,6 +49,10 @@ mod repair_tests;
 #[path = "generation_tests.rs"]
 mod generation_tests;
 
+#[cfg(unix)]
+#[path = "disconnect.rs"]
+mod disconnect;
+
 /// One named persistence boundary. The fault control is `cfg(test)`-only, so
 /// the call sites are too; in a release build this expands to nothing and the
 /// nine names cost nothing. A macro rather than a function because the enum it
@@ -285,6 +289,14 @@ fn advance_generation(next: &mut Authority, digest: &str) -> Result<(), Manifest
     Ok(())
 }
 
+/// The manifest's name for a provider subject: a domain-separated digest, so
+/// the authority never carries the raw subject.
+#[cfg(unix)]
+pub(in crate::personal_accounts) fn subject_digest(subject: &str) -> Result<String, AccountError> {
+    let encoded = super::encode_fields(b"mcp-gateway/provider-subject/v1", &[subject])?;
+    Ok(hex::encode(Sha256::digest(encoded)))
+}
+
 /// Seal a record, make it the accepted candidate, and publish the manifest that
 /// names it. Shared by first consent, re-consent and refresh — they differ only
 /// in what they check beforehand, and in whether they advance the generation.
@@ -339,6 +351,12 @@ fn stage_publication(
             record_sha256: Some(hex::encode(Sha256::digest(bytes.as_bytes()))),
             state: GrantState::Connected,
             legacy_migration,
+            provider_subject: record
+                .provider_account_id
+                .as_deref()
+                .map(subject_digest)
+                .transpose()
+                .map_err(ManifestRefusal::Staged)?,
         },
     );
 

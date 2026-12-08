@@ -89,14 +89,21 @@ impl PersonalAccountStore {
         {
             let digest = account.digest()?;
             let mut authority = self.lock_authority();
-            let current = {
+            let (current, subject_fenced) = {
                 let held = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
-                self.expectation_under(held, &digest, account)?
+                let current = self.expectation_under(held, &digest, account)?;
+                (
+                    current,
+                    held.subject_fenced(record, expected.revocation_sequence)?,
+                )
             };
             // The generation is part of the comparison, and the commit below
             // advances it: two offers that captured the same one cannot both
             // publish, even when the first left every grant field unchanged.
-            if current != *expected {
+            // The subject the record carries is checked against its own
+            // disconnect fence, so another principal's disconnect of the same
+            // provider account refuses this one too.
+            if !expected.account_unchanged(&current) || subject_fenced {
                 // Nothing written, nothing removed: the journey lost a race it
                 // was meant to lose, and the winner keeps the account.
                 return Ok(GuardedCommit::Fenced);
@@ -146,7 +153,11 @@ impl PersonalAccountStore {
     ) -> Result<ConsentExpectation, AccountError> {
         let lookup = super::storage::lookup(&self.config, held, digest, account)?;
         let generation = held.authorization_generation(digest);
-        Ok(ConsentExpectation::captured(&lookup, generation))
+        Ok(ConsentExpectation::captured(
+            &lookup,
+            generation,
+            held.revocation_sequence,
+        ))
     }
 }
 
