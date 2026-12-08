@@ -333,6 +333,42 @@ Each pass cell must hold completely.
 | L2 | Live: revoke, then revoke again | record Google's codes; set the 400 rule from them |
 | L3 | Live, per IdP before rollout: one person through the bearer flow and the browser login | the issuer's subject rule matches; otherwise that IdP cannot bind |
 
+## Open items from the final review (fixed in the first implementation PR)
+
+Round 3 of review found no break in the mechanism (browser sign-in, then
+consent, bound on the issuer's subject rule). The items below are
+specification gaps inside it. Each gets a named test and its fix in the first
+implementation PR; none reopens the design.
+
+| # | Item | Fix | Test |
+|---|---|---|---|
+| O1 | The Google account bound is whichever one the proven person selects in their browser, so a browser signed in to someone else's Google session could bind it | Google leg sends `max_age=0`, and the ID token's `auth_time` must be within the flow. When the IdP is Google itself, the Google `sub` must equal the requester's. With `allowed_domains`, the Google `hd` claim must be an allowed domain | `google_binding_requires_fresh_auth_and_domain` |
+| O2 | A callback for another principal can publish across a completed disconnect | Each Google `sub` has a durable revocation sequence. The row captures it before redemption, and `commit_grant_if` refuses if it moved | `publish_refused_after_disconnect_completes` |
+| O3 | A code exchange returning after revoke answered 200 drops its new refresh token unrevoked | Any token the commit refuses because the revocation sequence moved is revoked, and the fence stays pending until those revokes settle | `late_exchange_token_is_revoked` |
+| O4 | A request already holding a credential can register a pooled session after the abort sweep | Pool checkout and registration check the grant generation under the same lock that retires it | `retired_generation_cannot_open_session` |
+| O5 | One Google descriptor can still share a Cloud project with unrelated integrations | The docs require a dedicated Cloud project per gateway, and startup refuses any other descriptor whose client id belongs to Google's issuer | `second_google_client_refused`, plus a docs check |
+| O6 | CSP `form-action 'self'` blocks the POST's redirect to the IdP | POST answers a same-origin page with a top-level sign-in link to the IdP | `confirm_post_returns_same_origin_page` |
+| O7 | Google's code response lists `https://www.googleapis.com/auth/userinfo.email`; only the short alias was normalized | Normalize the full documented URIs too | `full_userinfo_uri_accepted` |
+| O8 | The bearer refusal misses an `aud` array that also contains the gateway audience | Refuse a bearer token when any `aud` member, or `azp`, is a login or descriptor client id | `bearer_with_reserved_member_refused` |
+
+Medium items folded into the same PR, each with a test:
+- a revoked grant turns into `ReconnectRequired` once its fence clears;
+- an Entra domain policy uses `tid`, not `email_verified`, which Entra does
+  not send;
+- an offer is claimed exclusively only after identity matches, and a
+  claimed-but-unproven row is not handed out again;
+- an `exchanging` row has a deadline and a cleanup owner;
+- results check the binder;
+- binder cookies are reused per browser and expire with the offer;
+- `commit_grant_if` bumps the generation, so sibling offers cannot both
+  publish;
+- the Entra hosts are named exactly (`login.microsoftonline.com`,
+  `login.microsoftonline.us`, `login.microsoftonline.cn`,
+  `login.partner.microsoftonline.cn`);
+- the connect routes require `deployment: single_process`;
+- every dynamic string on a page is HTML-encoded, and OAuth `error` values
+  render only as a fixed page.
+
 ## Fail-fast
 
 Before code:
