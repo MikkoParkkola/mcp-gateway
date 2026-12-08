@@ -27,7 +27,8 @@
 //! If the client requests specific scopes, the engine intersects them with the
 //! policy's granted scopes: the client receives only what the policy allows AND
 //! what it asked for. Requesting no specific scopes grants everything the policy
-//! allows (the common case).
+//! allows (the common case). If the matched rule grants none of a non-empty
+//! request, issuance is refused, because an empty list means "all".
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -52,7 +53,9 @@ impl PolicyEngine {
     /// Resolve the effective scopes for a verified identity.
     ///
     /// Evaluates rules in order; returns the scopes of the first matching rule.
-    /// If no rule matches, returns `None` (the caller should reject the request).
+    /// Returns `None` (the caller should reject the request) if no rule
+    /// matches, or if the first matching rule grants none of a non-empty
+    /// requested backend or tool list.
     #[must_use]
     pub fn resolve_scopes(
         &self,
@@ -77,7 +80,7 @@ impl PolicyEngine {
                     issuer = %identity.issuer,
                     "Policy rule matched"
                 );
-                return Some(apply_intersection(&policy_scopes, requested));
+                return apply_intersection(&policy_scopes, requested);
             }
         }
         debug!(email = %identity.email, "No policy rule matched");
@@ -131,15 +134,23 @@ fn matches_rule(criteria: &MatchCriteria, identity: &VerifiedIdentity) -> bool {
 ///
 /// If the client requests a specific subset (`requested` is non-empty), only
 /// grant what intersects. An empty `requested` means "grant everything".
-fn apply_intersection(policy: &PolicyScopes, requested: &RequestedScopes) -> TokenScopes {
+/// `None` means a non-empty request matched nothing in that rule.
+fn apply_intersection(policy: &PolicyScopes, requested: &RequestedScopes) -> Option<TokenScopes> {
     let backends = intersect_scope_list(&policy.backends, &requested.backends);
     let tools = intersect_scope_list(&policy.tools, &requested.tools);
 
-    TokenScopes {
+    // Refuse rather than narrow to []: downstream, [] means everything.
+    let disjoint = |req: &[String], got: &[String]| !req.is_empty() && got.is_empty();
+    if disjoint(&requested.backends, &backends) || disjoint(&requested.tools, &tools) {
+        debug!("Requested scopes lie outside the matched policy; refusing");
+        return None;
+    }
+
+    Some(TokenScopes {
         backends,
         tools,
         rate_limit: policy.rate_limit,
-    }
+    })
 }
 
 /// Compute the intersection of two scope lists.
@@ -354,7 +365,10 @@ mod tests {
             tools: vec!["admin_x".to_string()],
         };
         let scopes = engine.resolve_scopes(&github_identity(), &requested);
-        assert!(scopes.is_none(), "disjoint tools request was issued: {scopes:?}");
+        assert!(
+            scopes.is_none(),
+            "disjoint tools request was issued: {scopes:?}"
+        );
     }
 
     #[test]
@@ -366,7 +380,10 @@ mod tests {
             tools: vec![],
         };
         let scopes = engine.resolve_scopes(&github_identity(), &requested);
-        assert!(scopes.is_none(), "disjoint backends request was issued: {scopes:?}");
+        assert!(
+            scopes.is_none(),
+            "disjoint backends request was issued: {scopes:?}"
+        );
     }
 
     #[test]
