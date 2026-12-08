@@ -53,12 +53,14 @@ impl Scripted {
 }
 
 /// How one reap is held back: a wall-clock delay, one that pauses tokio's
-/// clock after the real wait returned, or a wait that fails.
+/// clock after the real wait returned, a wait that fails, or a reaper that
+/// panics before any wait.
 #[derive(Clone, Copy)]
 enum Hold {
     Wall(Duration),
     Paused(Duration),
     Fails,
+    Panics,
 }
 
 #[derive(Default)]
@@ -95,6 +97,11 @@ pub(crate) fn delay_reap_paused(delay: Duration) {
 /// The next reap's wait fails, as `wait()` can on an OS error.
 pub(crate) fn fail_reap() {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Fails));
+}
+
+/// The next reaper panics before it waits.
+pub(crate) fn panic_reap() {
+    STATE.with_borrow_mut(|state| state.hold = Some(Hold::Panics));
 }
 
 pub(crate) fn probes() -> usize {
@@ -181,6 +188,7 @@ pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
             tokio::time::sleep(delay).await;
         }
         Some(Hold::Fails) => return false,
+        Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
         None => {
             let _ = child.wait().await;
         }

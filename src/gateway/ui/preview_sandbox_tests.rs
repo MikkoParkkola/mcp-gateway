@@ -821,3 +821,18 @@ async fn a_failed_reap_keeps_busy_taken() {
         "Busy stays taken after a failed reap"
     );
 }
+
+/// D4: a reaper that panics before the reap is confirmed must not release
+/// Busy as it unwinds: the next preview is refused as busy.
+#[tokio::test(flavor = "current_thread")]
+async fn a_panicking_reaper_keeps_busy_taken() {
+    let (_server, started) = f1(&[("TOOLS", &two_tools())]);
+    seam::script(Scripted::started(started));
+    seam::panic_reap();
+    let key = fresh_key();
+    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    assert!(
+        !freed_within(key, Duration::from_millis(500)).await,
+        "Busy stays taken after a reaper panic"
+    );
+}
