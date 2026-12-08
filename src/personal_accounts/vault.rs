@@ -242,7 +242,7 @@ fn custody_refusal(context: &str, error: &CustodyError) -> PropagationError {
 ///
 /// The five account-key fields, separated by the existing versioned
 /// length-prefixed digest, plus the grant authority the credential was released
-/// under: a re-authorized, fenced, disconnected or scope-narrowed account gets
+/// under: a re-authorized, fenced or disconnected account gets
 /// a different binding, while a routine token refresh keeps its own, and with
 /// it the upstream session and cached results. No
 /// token material, and no raw subject: the digest already distinguishes

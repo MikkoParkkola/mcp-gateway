@@ -24,7 +24,7 @@
 //! `PersonalAccountStore::commit_grant_if_unchanged`, whose single-acquisition
 //! contract the `consent` module states and its witness observes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -191,8 +191,6 @@ pub(crate) enum AccountServiceError {
     Revoked,
     #[error("account must reconnect")]
     ReconnectRequired,
-    #[error("refresh would broaden granted scopes")]
-    ScopeBroadeningRefused,
     #[error("credential lease is no longer valid")]
     LeaseRetired,
     #[error("stale consent was fenced by a later grant or revoke")]
@@ -235,6 +233,28 @@ fn version_of(record: &GrantRecord) -> GrantVersion {
         authorization_epoch: record.authorization_epoch,
         descriptor_revision: record.descriptor_revision.clone(),
     }
+}
+
+/// Sign-in scopes, not API access: a reply may carry them whatever the
+/// descriptor lists.
+const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
+
+/// Google's documented aliases, as the short names a descriptor lists.
+fn canonical_scope(scope: &str) -> &str {
+    match scope {
+        "userinfo.email" | "https://www.googleapis.com/auth/userinfo.email" => "email",
+        "userinfo.profile" | "https://www.googleapis.com/auth/userinfo.profile" => "profile",
+        other => other,
+    }
+}
+
+/// The API scopes a list grants: aliases normalized, identity scopes dropped.
+fn api_scopes(scopes: &[String]) -> BTreeSet<&str> {
+    scopes
+        .iter()
+        .map(|scope| canonical_scope(scope))
+        .filter(|scope| !IDENTITY_SCOPES.contains(scope))
+        .collect()
 }
 
 /// A clock that cannot read backwards into "still valid": an unreadable clock
@@ -322,7 +342,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             // and the next attempt costs the user nothing.
             Err(ProviderRefreshError::Unavailable) => Err(AccountServiceError::ProviderUnavailable),
             Err(ProviderRefreshError::InvalidGrant) => {
-                self.fence_after_invalid_grant(account, &expected)
+                self.fence_into_reconnect(account, &expected)
             }
         }
     }
@@ -438,33 +458,19 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         rotated: TokenRefresh,
         generation: u64,
     ) -> Result<CredentialLease, AccountServiceError> {
-        // An omitted scope list means "unchanged", never "none".
-        let mut scopes = rotated.scopes.unwrap_or_else(|| current.scopes.clone());
-        scopes.sort();
-        scopes.dedup();
-        if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
-            // A refresh may narrow what the user granted. It may never widen
-            // it: that is a new consent, and the user has not given it.
-            return Err(AccountServiceError::ScopeBroadeningRefused);
+        // An omitted scope list means "unchanged", never "none". Any other
+        // difference, missing or foreign, is not the authorization the user
+        // gave: fence it, and the reply's token goes nowhere.
+        if let Some(reply) = &rotated.scopes
+            && api_scopes(reply) != api_scopes(&current.scopes)
+        {
+            return self.fence_into_reconnect(account, expected);
         }
-        // Narrower is a DIFFERENT authorization, so the epoch moves and every
-        // lease issued under the old one is retired by that alone.
-        let narrowed = scopes.len() < current.scopes.len();
-        let authorization_epoch = if narrowed {
-            current
-                .authorization_epoch
-                .checked_add(1)
-                .ok_or(AccountError::StorageUnavailable)?
-        } else {
-            current.authorization_epoch
-        };
         let next = GrantRecord {
             token_revision: current
                 .token_revision
                 .checked_add(1)
                 .ok_or(AccountError::StorageUnavailable)?,
-            authorization_epoch,
-            scopes,
             access_token: rotated.access_token,
             // An omitted refresh token means "keep using the one you have".
             refresh_token: rotated
@@ -483,13 +489,14 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         }
     }
 
-    /// The provider rejected the grant this refresh was rotating.
+    /// The provider rejected the grant, or answered for an authorization the
+    /// user never gave (a scope reply that differs from the validated set).
     ///
     /// The account must be fenced durably BEFORE the refusal is reported, or a
     /// user told to reconnect keeps resolving and releasing as connected. The
     /// fence is a compare-and-swap on the whole expected version, so a grant
     /// re-authorized while the provider was answering is never tombstoned.
-    fn fence_after_invalid_grant(
+    fn fence_into_reconnect(
         &self,
         account: &AccountKey,
         expected: &GrantVersion,

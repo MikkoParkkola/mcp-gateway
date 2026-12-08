@@ -121,7 +121,6 @@ async fn prepare_reconnect_required_surfaces_reconnect() {
 async fn prepare_other_custody_refusals_stay_plain() {
     let plain = [
         account(AccountServiceError::Revoked),
-        account(AccountServiceError::ScopeBroadeningRefused),
         account(AccountServiceError::LeaseRetired),
         account(AccountServiceError::Store(AccountError::StorageUnavailable)),
         account(AccountServiceError::ProviderUnavailable),
