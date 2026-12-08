@@ -225,8 +225,9 @@ impl VaultStrategy {
 /// A custody refusal, keeping its type where a connect could answer it.
 ///
 /// Only "no grant" and "reconnect required" become
-/// [`PropagationError::ConnectRequired`]; every other outcome (revoked, scope
-/// refusal, lease retirement, store failure, busy) stays a plain refusal. The
+/// [`PropagationError::ConnectRequired`]; every other outcome (revoked, lease
+/// retirement, store failure, busy) stays a plain refusal. A refresh whose
+/// scopes left the validated set is fenced, so it arrives as reconnect. The
 /// message is the same either way.
 fn custody_refusal(context: &str, error: &CustodyError) -> PropagationError {
     let reason = format!("{context}: {error}");
