@@ -13,13 +13,15 @@
 //! `created` mark, profile (activation), scratch removed, intent cleared. The
 //! previous key stays: retiring it is not this protocol's job.
 //!
-//! Stated residuals, none of them a wrong delete: a keychain create that timed
-//! out, or that returned before its `created` mark was written, may leave an
-//! entry no profile names, reported for cleanup; an ownership check that cannot
-//! decide keeps the intent (and the scratch) until a later run decides it.
+//! A keychain create that is not proven (it timed out, or the process died
+//! before its `created` mark) may still land: its entry, recorded before the
+//! create, becomes a sweep record, and [`sweep`] deletes the item whenever it
+//! finds it, warns from 24 hours and gives up with a final warning at 30
+//! days. An ownership check that cannot decide keeps the intent (and the
+//! scratch) until a later run decides it.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{
     Backend, CredentialError, MAX_BYTES, Profile, delete_secret, files, read_profile, read_secret,
@@ -41,6 +43,38 @@ pub(crate) enum Step {
     ScratchRemoved,
     Cleared,
     RecoveryDeletedEntry,
+    SweepRecorded,
+    SweepDeleted,
+}
+
+/// What one sweep did with one record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Swept {
+    /// The item was there: deleted, and the record dropped.
+    Deleted,
+    /// Absent, under 24 hours old: the record is kept.
+    Kept,
+    /// Absent, 24 hours to 30 days old: warned, the record kept.
+    Aging,
+    /// Absent at 30 days or more: a final warning, the record dropped.
+    Expired,
+    /// The probe or the delete did not answer: the record is kept.
+    Undecided,
+}
+
+/// From this age an absent item is warned about each sweep.
+const WARN_AFTER: Duration = Duration::from_secs(24 * 3600);
+
+/// At this age an absent item's record is dropped after a final warning.
+const DROP_AFTER: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// A keychain create that may still land: its entry, and when the record was
+/// made (seconds since the Unix epoch, wall clock).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SweepRecord {
+    entry: String,
+    started_at: u64,
 }
 
 /// How often a login waiting for a lock tries again.
@@ -248,7 +282,8 @@ pub(crate) fn recover(
 /// Rolls back the intent's entry, deleting it only with proof this login
 /// created it: on the keychain the `created` mark and the entry in this
 /// root's namespace for `name`; on files the entry being the very file of its
-/// scratch. An entry without proof stays and is reported. Then [`finish`].
+/// scratch. An unmarked keychain entry becomes a sweep record instead; any
+/// other entry without proof stays and is reported. Then [`finish`].
 fn undo(
     root: &Path,
     backend: Backend<'_>,
@@ -256,6 +291,17 @@ fn undo(
     intent: &Intent,
 ) -> Result<(), CredentialError> {
     let entry = intent.entry.as_str();
+    if let (Backend::Keychain { .. }, false) = (backend, intent.created) {
+        // An unmarked keychain create may still land: its entry, recorded
+        // before the create, goes to a sweep record, made durable before the
+        // intent is cleared. One already there (a crash after writing it)
+        // keeps its age.
+        if files::read_sweep(root, entry)?.is_none() {
+            write_sweep_record(root, entry)?;
+        }
+        reached(Step::SweepRecorded)?;
+        return finish(root, backend, name, intent);
+    }
     let proven = match backend {
         Backend::Keychain { .. } => intent.created && ours_on_keychain(root, name, entry)?,
         Backend::Files { root: keys } => files::take_back(keys, entry)? == files::TakeBack::Removed,
@@ -287,6 +333,115 @@ fn finish(
         reached(Step::ScratchRemoved)?;
     }
     files::clear_intent(root, name)
+}
+
+fn write_sweep_record(root: &Path, entry: &str) -> Result<(), CredentialError> {
+    let started_at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let record = SweepRecord {
+        entry: entry.to_owned(),
+        started_at,
+    };
+    let bytes = serde_json::to_vec(&record)
+        .map_err(|e| CredentialError::Failed(format!("encode the sweep record: {e}")))?;
+    files::write_sweep(root, entry, &bytes)
+}
+
+/// When the record for `entry` was made; a record that cannot be read as one
+/// is refused, and the sweep keeps it.
+fn started_at(root: &Path, entry: &str) -> Result<SystemTime, CredentialError> {
+    let bytes = files::read_sweep(root, entry)?.ok_or(CredentialError::Missing)?;
+    let record: SweepRecord = serde_json::from_slice(&bytes)
+        .map_err(|_| CredentialError::Refused("not a sweep record"))?;
+    if record.entry != entry {
+        return Err(CredentialError::Refused("not a sweep record"));
+    }
+    Ok(SystemTime::UNIX_EPOCH + Duration::from_secs(record.started_at))
+}
+
+/// Sweeps profile `name`'s records of keychain creates that may still land.
+/// Under the profile's lock it only snapshots the records (one naming the
+/// live profile's entry is dropped, never deleted); it then releases the
+/// lock and probes each entry, so no keychain call runs on a login's path or
+/// under the lock: a present item is deleted (its recorded 128-bit name is
+/// the proof), an absent one is kept, warned about from 24 hours, and dropped
+/// after a final warning at 30 days of wall-clock age (a negative age counts
+/// as none). An unanswered probe or delete keeps the record. The lock is
+/// retaken briefly to drop the finished records. `now` is the wall clock.
+pub(crate) fn sweep(
+    root: &Path,
+    backend: Backend<'_>,
+    name: &str,
+    now: SystemTime,
+    deadline: Instant,
+) -> Result<Vec<(String, Swept)>, CredentialError> {
+    let Backend::Keychain { store, .. } = backend else {
+        return Ok(Vec::new());
+    };
+    let due = {
+        let (lock_path, _pin) = files::lock_path(root, name)?;
+        let _held = take(&lock_path, deadline)?;
+        let Some(id) = read_store_id(root)? else {
+            return Ok(Vec::new());
+        };
+        let live = read_profile(root, name)?.map(|profile| profile.entry);
+        let mut due = Vec::new();
+        for entry in files::list_sweeps(root, &format!("{id}.{name}."))? {
+            if !ours_on_keychain(root, name, &entry)? {
+                continue;
+            }
+            if live.as_deref() == Some(entry.as_str()) {
+                files::remove_sweep(root, &entry)?;
+                continue;
+            }
+            let started = started_at(root, &entry)?;
+            due.push((entry, started));
+        }
+        due
+    };
+    let mut outcomes = Vec::new();
+    let mut finished = Vec::new();
+    for (entry, started) in due {
+        let age = now.duration_since(started).unwrap_or(Duration::ZERO);
+        let outcome = match store.exists(&entry) {
+            Ok(true) => match store.delete(&entry) {
+                Ok(()) => {
+                    reached(Step::SweepDeleted)?;
+                    Swept::Deleted
+                }
+                Err(_) => Swept::Undecided,
+            },
+            Ok(false) if age >= DROP_AFTER => {
+                tracing::warn!(
+                    entry = entry.as_str(),
+                    "a timed-out keychain create never landed in 30 days; check for this item by hand"
+                );
+                Swept::Expired
+            }
+            Ok(false) if age >= WARN_AFTER => {
+                tracing::warn!(
+                    entry = entry.as_str(),
+                    "a timed-out keychain create has not landed in 24 hours; still watched"
+                );
+                Swept::Aging
+            }
+            Ok(false) => Swept::Kept,
+            Err(_) => Swept::Undecided,
+        };
+        if matches!(outcome, Swept::Deleted | Swept::Expired) {
+            finished.push(entry.clone());
+        }
+        outcomes.push((entry, outcome));
+    }
+    if !finished.is_empty() {
+        let (lock_path, _pin) = files::lock_path(root, name)?;
+        let _held = take(&lock_path, deadline)?;
+        for entry in &finished {
+            files::remove_sweep(root, entry)?;
+        }
+    }
+    Ok(outcomes)
 }
 
 /// `entry` is `<id>.<name>.<r>` for this root's store id and exactly 32

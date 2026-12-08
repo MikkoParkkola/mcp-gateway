@@ -29,6 +29,52 @@ const PROFILES: &str = "profiles";
 const INTENTS: &str = "intents";
 const LOCKS: &str = "locks";
 const STORE: &str = "store";
+const SWEEPS: &str = "sweeps";
+
+/// Replaces the sweep record for `entry` with `bytes`, as durably as an
+/// intent is written.
+pub(super) fn write_sweep(root: &Path, entry: &str, bytes: &[u8]) -> Result<(), CredentialError> {
+    write_named(root, SWEEPS, entry, bytes)
+}
+
+/// The sweep record for `entry`; `None` when there is none.
+pub(super) fn read_sweep(root: &Path, entry: &str) -> Result<Option<Vec<u8>>, CredentialError> {
+    read_named(root, SWEEPS, entry)
+}
+
+/// The entries that have a sweep record and start with `prefix`, sorted;
+/// none when the folder was never made.
+pub(super) fn list_sweeps(root: &Path, prefix: &str) -> Result<Vec<String>, CredentialError> {
+    let (dir, _pin) = match readable_dir(root, SWEEPS) {
+        Err(CredentialError::Missing) => return Ok(Vec::new()),
+        judged => judged?,
+    };
+    let listing = std::fs::read_dir(&dir).map_err(|e| failed("list the sweep records", &e))?;
+    let mut entries = Vec::new();
+    for item in listing {
+        let item = item.map_err(|e| failed("list the sweep records", &e))?;
+        let name = item.file_name();
+        let Some(entry) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        if entry.starts_with(prefix) && one_name(entry).is_ok() {
+            entries.push(entry.to_owned());
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+/// Removes the sweep record for `entry`, durably; one already absent is done.
+pub(super) fn remove_sweep(root: &Path, entry: &str) -> Result<(), CredentialError> {
+    one_name(entry)?;
+    remove_synced(
+        root,
+        SWEEPS,
+        &format!("{entry}.json"),
+        ("remove the sweep record", "sync the sweep directory"),
+    )
+}
 
 /// The longest entry or profile name, in bytes.
 const MAX_NAME: usize = 200;
