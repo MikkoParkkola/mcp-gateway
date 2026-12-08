@@ -1515,8 +1515,8 @@ mcp_gateway::runtime::Compiler use
 mcp_gateway::runtime::ContainerProvider use
 mcp_gateway::runtime::DivergenceRecord use
 mcp_gateway::runtime::DivergenceRegistry use
-mcp_gateway::runtime::HebbBridgeConfig use
 mcp_gateway::runtime::LocalProcessProvider use
+mcp_gateway::runtime::MemoryBridgeConfig use
 mcp_gateway::runtime::MountSpec use
 mcp_gateway::runtime::MountType use
 mcp_gateway::runtime::NetworkEgressPolicy use
@@ -1579,7 +1579,7 @@ mcp_gateway::runtime::compiler::VirtioFsMount struct
 mcp_gateway::runtime::descriptor mod
 mcp_gateway::runtime::descriptor::AttestationConfig struct
 mcp_gateway::runtime::descriptor::CheckpointPolicy struct
-mcp_gateway::runtime::descriptor::HebbBridgeConfig struct
+mcp_gateway::runtime::descriptor::MemoryBridgeConfig struct
 mcp_gateway::runtime::descriptor::MountSpec struct
 mcp_gateway::runtime::descriptor::MountType enum
 mcp_gateway::runtime::descriptor::NetworkEgressPolicy enum
