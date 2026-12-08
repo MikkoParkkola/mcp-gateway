@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use dashmap::DashMap;
 use tokio::sync::Semaphore;
 
 use crate::config::BackendConfig;
@@ -22,13 +21,13 @@ mod ops;
 mod package_cache;
 mod pool;
 mod registry;
+mod retirements;
 
 use cached_metadata::CachedMetadata;
 #[cfg(test)]
 pub(crate) use pool::PoolKey;
-#[cfg(not(test))]
-use pool::PoolKey;
 use pool::PooledEntry;
+pub(crate) use retirements::GrantRetirements;
 
 pub(crate) use annotations::prepare_tool_metadata;
 pub use lifecycle::runtime_plan_for_backend;
@@ -50,7 +49,10 @@ pub struct Backend {
     /// own transport and start lock, so concurrent warm-start/client requests do
     /// not spawn duplicate connections for the same slot and distinct users
     /// never share a session (IDP.7).
-    pool: DashMap<PoolKey, Arc<PooledEntry>>,
+    pool: Arc<retirements::PoolMap>,
+    /// The personal-account fence this backend's per-user slots answer to,
+    /// once custody attaches it. Unset means no managed account is served.
+    retirements: std::sync::OnceLock<Arc<GrantRetirements>>,
     /// Failsafe configuration, cloned so a freshly created pool slot
     /// (`pooled_entry`) can build its own independent `Failsafe` (MIK-6735
     /// fix 1). The per-backend `Failsafe` this replaced is gone; every slot,

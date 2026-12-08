@@ -17,7 +17,7 @@ use std::path::Path;
 
 const KEY: [u8; 32] = [0x6b; 32];
 
-pub(super) fn alice() -> AccountKey {
+pub(in crate::personal_accounts) fn alice() -> AccountKey {
     AccountKey {
         principal_authority: "https://identity.example".into(),
         principal_subject: "alice".into(),
@@ -27,7 +27,7 @@ pub(super) fn alice() -> AccountKey {
     }
 }
 
-pub(super) fn grant(access_token: &str) -> GrantRecord {
+pub(in crate::personal_accounts) fn grant(access_token: &str) -> GrantRecord {
     GrantRecord {
         generation: "0123456789abcdef0123456789abcdef".into(),
         token_revision: 1,
@@ -56,7 +56,8 @@ fn settings(root: &Path) -> StoreConfig {
     }
 }
 
-pub(super) fn initialized() -> (tempfile::TempDir, StoreConfig, PersonalAccountStore) {
+pub(in crate::personal_accounts) fn initialized()
+-> (tempfile::TempDir, StoreConfig, PersonalAccountStore) {
     let root = tempfile::tempdir().expect("temp root");
     let config = settings(root.path());
     let store = PersonalAccountStore::initialize(config.clone()).expect("initialize");

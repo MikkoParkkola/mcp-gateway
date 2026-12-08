@@ -92,6 +92,9 @@ pub(crate) struct CustodyHandle<P, O> {
     permits: Arc<Semaphore>,
     shutting_down: AtomicBool,
     capacity: usize,
+    /// The store's pool fence, kept here so it outlives a shutdown that
+    /// releases the store, and so backends can attach to it.
+    retirements: Arc<crate::backend::GrantRetirements>,
 }
 
 /// One admitted call: the service to run it against, and the permit that keeps
@@ -117,14 +120,21 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
         // refusal on first use.
         let store = PersonalAccountStore::open(config)?;
         let capacity = capacity.max(1);
+        let retirements = Arc::clone(store.retirements());
         Ok(Self {
             service: std::sync::Mutex::new(Some(Arc::new(AccountService::new(
                 store, provider, observer,
             )))),
             permits: Arc::new(Semaphore::new(capacity)),
             shutting_down: AtomicBool::new(false),
+            retirements,
             capacity,
         })
+    }
+
+    /// The pool fence this custody's generation advances retire into.
+    pub(crate) fn retirements(&self) -> Arc<crate::backend::GrantRetirements> {
+        Arc::clone(&self.retirements)
     }
 
     #[cfg_attr(

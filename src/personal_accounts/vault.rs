@@ -64,6 +64,12 @@ pub(crate) trait AccountCustody: Send + Sync {
 
     /// Recheck the lease against current state and release the credential.
     async fn release(&self, lease: &CredentialLease) -> Result<ReleasedCredentials, CustodyError>;
+
+    /// The pool fence this custody retires advanced generations into, for the
+    /// backends it serves to attach to. `None` for a custody with no store.
+    fn retirements(&self) -> Option<Arc<crate::backend::GrantRetirements>> {
+        None
+    }
 }
 
 #[async_trait::async_trait]
@@ -81,6 +87,10 @@ where
 
     async fn release(&self, lease: &CredentialLease) -> Result<ReleasedCredentials, CustodyError> {
         CustodyHandle::release(self, lease).await
+    }
+
+    fn retirements(&self) -> Option<Arc<crate::backend::GrantRetirements>> {
+        Some(CustodyHandle::retirements(self))
     }
 }
 
@@ -232,8 +242,9 @@ fn custody_refusal(context: &str, error: &CustodyError) -> PropagationError {
 ///
 /// The five account-key fields, separated by the existing versioned
 /// length-prefixed digest, plus the grant authority the credential was released
-/// under: a re-authorized or rotated account produces a different binding, so a
-/// result cached for the previous grant is never served for the new one. No
+/// under: a re-authorized, fenced, disconnected or scope-narrowed account gets
+/// a different binding, while a routine token refresh keeps its own, and with
+/// it the upstream session and cached results. No
 /// token material, and no raw subject: the digest already distinguishes
 /// principals without publishing them into cache keys and log lines.
 fn cache_binding(
@@ -244,7 +255,7 @@ fn cache_binding(
         .digest()
         .map_err(|error| PropagationError::Refuse(format!("account key is unusable: {error}")))?;
     Ok(format!(
-        "acct:v1:{digest}:{}:{}:{}:{}:{}:{}",
+        "{BINDING_PREFIX}{digest}:{}:{}:{}:{}:{}:{}",
         lease.generation.len(),
         lease.generation,
         lease.authorization_epoch,
@@ -252,6 +263,25 @@ fn cache_binding(
         lease.descriptor_revision.len(),
         lease.descriptor_revision,
     ))
+}
+
+/// Version tag of [`cache_binding`]; v2 carries the authorization generation
+/// where v1 carried the token revision.
+const BINDING_PREFIX: &str = "acct:v2:";
+
+/// The account digest and authorization generation a [`cache_binding`] names,
+/// or `None` for any other binding. It sits beside the encoder so the format
+/// has one owner: the pool fence reads it, and nothing else parses a binding.
+pub(crate) fn grant_of_binding(binding: &str) -> Option<(&str, u64)> {
+    let rest = binding.strip_prefix(BINDING_PREFIX)?;
+    let (digest, rest) = rest.split_once(':')?;
+    let (length, rest) = rest.split_once(':')?;
+    let rest = rest
+        .get(length.parse::<usize>().ok()?..)?
+        .strip_prefix(':')?;
+    let (_epoch, rest) = rest.split_once(':')?;
+    let (generation, _) = rest.split_once(':')?;
+    Some((digest, generation.parse().ok()?))
 }
 
 #[async_trait::async_trait]
@@ -285,3 +315,7 @@ fn now_secs() -> i64 {
 #[cfg(test)]
 #[path = "vault_tests.rs"]
 mod vault_tests;
+
+#[cfg(all(test, unix))]
+#[path = "pool_retirement_tests.rs"]
+mod pool_retirement_tests;

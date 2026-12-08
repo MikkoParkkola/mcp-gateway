@@ -78,6 +78,10 @@ pub(crate) struct CredentialLease {
     pub(crate) scopes: Vec<String>,
     pub(crate) descriptor_revision: String,
     pub(crate) token_revision: u64,
+    /// The account key's authorization generation, read in the same authority
+    /// acquisition as the record. Upstream sessions are keyed on it, so a
+    /// refresh keeps the session and any generation move retires it.
+    pub(crate) authorization_generation: u64,
 }
 
 /// Transport credentials, produced only after a successful release recheck.
@@ -208,7 +212,11 @@ pub(crate) enum AccountServiceError {
 
 /// The non-secret binding a lease publishes. Built from the durable record, so
 /// a lease can never claim a field the store did not commit.
-fn lease_of(account: &AccountKey, record: &GrantRecord) -> CredentialLease {
+fn lease_of(
+    account: &AccountKey,
+    record: &GrantRecord,
+    authorization_generation: u64,
+) -> CredentialLease {
     CredentialLease {
         account: account.clone(),
         generation: record.generation.clone(),
@@ -216,6 +224,7 @@ fn lease_of(account: &AccountKey, record: &GrantRecord) -> CredentialLease {
         scopes: record.scopes.clone(),
         descriptor_revision: record.descriptor_revision.clone(),
         token_revision: record.token_revision,
+        authorization_generation,
     }
 }
 
@@ -287,8 +296,8 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         &self,
         account: &AccountKey,
     ) -> Result<CredentialLease, AccountServiceError> {
-        let record = self.connected(account)?;
-        Ok(lease_of(account, &record))
+        let (record, generation) = self.connected(account)?;
+        Ok(lease_of(account, &record, generation))
     }
 
     /// Single-flight per account key. Applies through the store's version CAS.
@@ -302,13 +311,13 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         // Read again inside the flight: a waiter normally finds the leader's
         // rotation already durable and unexpired, which is why one round trip
         // serves both and neither serves a token the other replaced.
-        let current = self.connected(account)?;
+        let (current, generation) = self.connected(account)?;
         if !expired(&current) {
-            return Ok(lease_of(account, &current));
+            return Ok(lease_of(account, &current, generation));
         }
         let expected = version_of(&current);
         match self.provider.refresh(account, &current).await {
-            Ok(rotated) => self.apply(account, &current, &expected, rotated),
+            Ok(rotated) => self.apply(account, &current, &expected, rotated, generation),
             // Transient. Nothing durable moves, so the account stays connected
             // and the next attempt costs the user nothing.
             Err(ProviderRefreshError::Unavailable) => Err(AccountServiceError::ProviderUnavailable),
@@ -323,7 +332,8 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         &self,
         lease: &CredentialLease,
     ) -> Result<ReleasedCredentials, AccountServiceError> {
-        let current = match self.store.lookup(&lease.account)? {
+        let (lookup, generation) = self.store.lookup_with_generation(&lease.account)?;
+        let current = match lookup {
             AccountLookup::Connected(record) => record,
             AccountLookup::ReconnectRequired(_) => {
                 return Err(AccountServiceError::ReconnectRequired);
@@ -336,7 +346,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         };
         // The WHOLE lease, not the token revision alone: a superseded
         // generation, authorization or descriptor is just as retired.
-        if lease_of(&lease.account, &current) != *lease {
+        if lease_of(&lease.account, &current, generation) != *lease {
             return Err(AccountServiceError::LeaseRetired);
         }
         let credentials = ReleasedCredentials {
@@ -394,9 +404,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
 
     /// The current grant, or the typed reason there is none. A storage failure
     /// propagates as itself: it is never reported as absence.
-    fn connected(&self, account: &AccountKey) -> Result<GrantRecord, AccountServiceError> {
-        match self.store.lookup(account)? {
-            AccountLookup::Connected(record) => Ok(record),
+    fn connected(&self, account: &AccountKey) -> Result<(GrantRecord, u64), AccountServiceError> {
+        let (lookup, generation) = self.store.lookup_with_generation(account)?;
+        match lookup {
+            AccountLookup::Connected(record) => Ok((record, generation)),
             AccountLookup::Absent => Err(AccountServiceError::ConnectOffer),
             AccountLookup::Revoked(_) => Err(AccountServiceError::Revoked),
             AccountLookup::ReconnectRequired(_) => Err(AccountServiceError::ReconnectRequired),
@@ -417,12 +428,15 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
     }
 
     /// Turn a provider rotation into a durable replacement, or refuse it.
+    /// A refresh never moves the authorization generation, so the lease keeps
+    /// the one read with `current`; one that moved meanwhile fails `release`.
     fn apply(
         &self,
         account: &AccountKey,
         current: &GrantRecord,
         expected: &GrantVersion,
         rotated: TokenRefresh,
+        generation: u64,
     ) -> Result<CredentialLease, AccountServiceError> {
         // An omitted scope list means "unchanged", never "none".
         let mut scopes = rotated.scopes.unwrap_or_else(|| current.scopes.clone());
@@ -461,7 +475,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             ..current.clone()
         };
         match self.store.refresh_tokens(account, expected, &next)? {
-            RefreshOutcome::Committed => Ok(lease_of(account, &next)),
+            RefreshOutcome::Committed => Ok(lease_of(account, &next, generation)),
             // The grant moved while the provider was answering. Theirs is the
             // live one; this rotation has nothing left to apply to, and must
             // not be written over it.

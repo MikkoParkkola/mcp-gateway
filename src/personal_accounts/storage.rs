@@ -399,6 +399,7 @@ pub(super) fn initialize(config: StoreConfig) -> Result<PersonalAccountStore, Ac
     Ok(PersonalAccountStore {
         config,
         authority: parking_lot::Mutex::new(Some(authority)),
+        retirements: std::sync::Arc::default(),
         _record_lock: record_lock,
         _authority_lock: authority_lock,
     })
@@ -470,6 +471,7 @@ pub(super) fn open(config: StoreConfig) -> Result<PersonalAccountStore, AccountE
     Ok(PersonalAccountStore {
         config,
         authority: parking_lot::Mutex::new(Some(authority)),
+        retirements: std::sync::Arc::default(),
         _record_lock: record_lock,
         _authority_lock: authority_lock,
     })

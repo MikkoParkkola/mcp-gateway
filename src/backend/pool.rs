@@ -11,9 +11,10 @@ use std::time::Duration;
 use parking_lot::RwLock;
 use tokio::sync::Mutex;
 
-use super::Backend;
+use super::{Backend, GrantRetirements};
 use crate::failsafe::Failsafe;
 use crate::transport::Transport;
+use crate::{Error, Result};
 
 /// Seconds since the Unix epoch, saturating to 0 on a pre-epoch clock.
 pub(crate) fn now_unix_secs() -> u64 {
@@ -232,8 +233,42 @@ impl Backend {
     /// Callers that intend to USE the slot's transport want
     /// [`Backend::claim_pooled_entry`] instead: this one hands back an entry the
     /// evictor is still free to remove.
-    pub(super) fn pooled_entry(&self, key: &PoolKey) -> Arc<PooledEntry> {
-        self.pooled_entry_with(key, |_| ()).0
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BackendUnavailable`] when `key`'s account generation is retired.
+    pub(super) fn pooled_entry(&self, key: &PoolKey) -> Result<Arc<PooledEntry>> {
+        Ok(self.admitted_with(key, |_| ())?.0)
+    }
+
+    /// [`Backend::pooled_entry_with`], decided under the account fence when one
+    /// is attached. Checkout and slot creation therefore cannot interleave with
+    /// a retirement: either the retirement sweeps the slot this creates, or the
+    /// fence refuses the retired generation here.
+    fn admitted_with<R>(
+        &self,
+        key: &PoolKey,
+        under_guard: impl FnOnce(&Arc<PooledEntry>) -> R,
+    ) -> Result<(Arc<PooledEntry>, R)> {
+        let Some(fence) = self.retirements.get() else {
+            return Ok(self.pooled_entry_with(key, under_guard));
+        };
+        fence
+            .admit(key, || self.pooled_entry_with(key, under_guard))
+            .ok_or_else(|| {
+                Error::BackendUnavailable(format!(
+                    "{}: the account authorization this session was opened under was retired",
+                    self.name
+                ))
+            })
+    }
+
+    /// Let custody's fence retire this backend's per-user slots. Only the first
+    /// attach counts; a backend answers to one custody for its lifetime.
+    pub(crate) fn attach_retirements(&self, fence: &Arc<GrantRetirements>) {
+        if self.retirements.set(Arc::clone(fence)).is_ok() {
+            fence.attach(&self.pool);
+        }
     }
 
     /// Fetch (or lazily create) the entry for `key` AND claim one in-flight slot
@@ -250,12 +285,13 @@ impl Backend {
     /// Lock order is shard → transport, matching every other nesting in this
     /// module (`shared_transport`, `stop_all`), so no cycle exists. The read
     /// guard is scoped to the claim itself and never survives to an `.await`.
-    fn claim_pooled_entry(&self, key: &PoolKey) -> Arc<PooledEntry> {
-        self.pooled_entry_with(key, |entry| {
-            let _transport = entry.transport.read();
-            entry.in_flight.fetch_add(1, Ordering::SeqCst);
-        })
-        .0
+    fn claim_pooled_entry(&self, key: &PoolKey) -> Result<Arc<PooledEntry>> {
+        Ok(self
+            .admitted_with(key, |entry| {
+                let _transport = entry.transport.read();
+                entry.in_flight.fetch_add(1, Ordering::SeqCst);
+            })?
+            .0)
     }
 
     /// The canonical shared slot's `PooledEntry`. Inserted at construction and
@@ -342,7 +378,7 @@ impl Backend {
 
     #[cfg(test)]
     pub(crate) fn set_transport_for_test(&self, transport: Arc<dyn Transport>) {
-        let entry = self.pooled_entry(&PoolKey::Shared);
+        let entry = self.shared_entry();
         *entry.transport.write() = Some(transport);
     }
 
@@ -354,7 +390,7 @@ impl Backend {
         key: &PoolKey,
         transport: Arc<dyn Transport>,
     ) {
-        let entry = self.pooled_entry(key);
+        let entry = self.pooled_entry(key).expect("test keys are never retired");
         *entry.transport.write() = Some(transport);
     }
 
@@ -365,6 +401,24 @@ impl Backend {
         self.pool
             .get(key)
             .and_then(|entry| entry.value().transport.read().clone())
+    }
+
+    /// Test-only: whether `key` holds a slot at all, started or not. A
+    /// race test reads it to know a request has passed its first checkout.
+    #[cfg(test)]
+    pub(crate) fn has_slot_for_test(&self, key: &PoolKey) -> bool {
+        self.pool.contains_key(key)
+    }
+
+    /// Test-only: take every concurrency permit, so a request parks between
+    /// its first checkout and its claim until the guard drops.
+    #[cfg(test)]
+    pub(crate) async fn hold_all_permits_for_test(&self) -> tokio::sync::SemaphorePermit<'_> {
+        let all = u32::try_from(self.semaphore.available_permits()).expect("permit count");
+        self.semaphore
+            .acquire_many(all)
+            .await
+            .expect("semaphore open")
     }
 
     /// Test-only: the consecutive and lifetime unserved probe counts, which
@@ -393,7 +447,7 @@ impl Backend {
     /// trip one identity's slot without touching another's.
     #[cfg(test)]
     pub(crate) fn trip_circuit_breaker_for_test_key(&self, key: &PoolKey) {
-        let entry = self.pooled_entry(key);
+        let entry = self.pooled_entry(key).expect("test keys are never retired");
         let threshold = entry.failsafe.circuit_breaker.stats().failure_threshold;
         for _ in 0..threshold {
             entry
@@ -414,11 +468,15 @@ impl Backend {
     /// Mark the start of a client request against `key`, returning a guard that
     /// protects the slot from being stopped until dropped. The only caller-facing
     /// way to write the idle clock.
-    pub(super) fn begin_activity(&self, key: &PoolKey) -> ActivityGuard {
+    ///
+    /// # Errors
+    ///
+    /// Refused when `key`'s account generation is retired.
+    pub(super) fn begin_activity(&self, key: &PoolKey) -> Result<ActivityGuard> {
         self.last_used.store(now_unix_secs(), Ordering::Relaxed);
-        let entry = self.claim_pooled_entry(key);
+        let entry = self.claim_pooled_entry(key)?;
         entry.touch();
-        ActivityGuard::adopt_claimed(entry, true)
+        Ok(ActivityGuard::adopt_claimed(entry, true))
     }
 
     /// Hold the shared slot's transport open for internal work without claiming
@@ -434,7 +492,12 @@ impl Backend {
     /// the transport. Without a lease the reaper can take it in between, and the
     /// caller sees a spurious `BackendUnavailable` for a backend that is fine.
     pub(super) fn begin_internal_activity(&self) -> ActivityGuard {
-        ActivityGuard::adopt_claimed(self.claim_pooled_entry(&PoolKey::Shared), false)
+        // The shared slot carries no account generation, so it is never fenced.
+        let (entry, ()) = self.pooled_entry_with(&PoolKey::Shared, |entry| {
+            let _transport = entry.transport.read();
+            entry.in_flight.fetch_add(1, Ordering::SeqCst);
+        });
+        ActivityGuard::adopt_claimed(entry, false)
     }
 
     /// Stop this backend's process if it has been unused past

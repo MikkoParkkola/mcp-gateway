@@ -187,23 +187,35 @@ pub(super) fn account_key(subject: &str, id: &str) -> AccountKey {
 }
 
 /// The AUTHORITY-BEARING binding `vault::cache_binding` produces:
-/// `acct:v1:{digest}:{gen_len}:{generation}:{epoch}:{token_revision}:{rev_len}:{descriptor_revision}`.
+/// `acct:v2:{digest}:{gen_len}:{generation}:{epoch}:{authorization_generation}:{rev_len}:{descriptor_revision}`.
 ///
 /// Formatting it is a fixture prerequisite for seeding the per-user pool slot
 /// the real dispatch will select — it is not a second encoder and not a store.
 /// The digest comes from the production `AccountKey::digest`, and no token value
 /// enters the string. `propagate`/`refresh` are never called to manufacture it.
-pub(super) fn expected_identity_key(subject: &str, id: &str, token_revision: u64) -> String {
+/// No token revision either: a refresh keeps this binding, so one slot serves
+/// an account before and after its token rotates.
+pub(super) fn expected_identity_key(subject: &str, id: &str) -> String {
+    expected_identity_key_at(subject, id, AUTHORIZATION_EPOCH)
+}
+
+/// As [`expected_identity_key`] at a given authorization epoch, which a scope
+/// narrowing moves.
+pub(super) fn expected_identity_key_at(subject: &str, id: &str, epoch: u64) -> String {
     let digest = account_key(subject, id)
         .digest()
         .expect("fixture account key is well formed");
     let revision = descriptor_revision();
     format!(
-        "acct:v1:{digest}:{}:{GENERATION}:{AUTHORIZATION_EPOCH}:{token_revision}:{}:{revision}",
+        "acct:v2:{digest}:{}:{GENERATION}:{epoch}:{SEEDED_AUTHORIZATION}:{}:{revision}",
         GENERATION.len(),
         revision.len(),
     )
 }
+
+/// Each seeded account is committed exactly once, which advances its
+/// authorization generation from 0 to 1.
+const SEEDED_AUTHORIZATION: u64 = 1;
 
 /// A connected grant at [`SEEDED_REVISION`]. `expires_at: u64::MAX` means no
 /// refresh is due; a caller wanting the refresh path passes `0`.
@@ -313,6 +325,10 @@ fn store_config(root: &std::path::Path) -> StoreConfig {
 pub(super) struct ScriptedProvider {
     rotated: String,
     calls: Arc<AtomicUsize>,
+    /// The rotated token's expiry; `0` makes every dispatch refresh again.
+    expires_at: u64,
+    /// `(n, scopes)`: the n-th refresh (1-based) narrows to `scopes`.
+    narrow: Option<(usize, Vec<String>)>,
 }
 
 impl RefreshProvider for ScriptedProvider {
@@ -321,15 +337,19 @@ impl RefreshProvider for ScriptedProvider {
         _account: &AccountKey,
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let scopes = match &self.narrow {
+            Some((on, narrowed)) if *on == call => narrowed.clone(),
+            _ => current.scopes.clone(),
+        };
         let rotated = TokenRefresh {
             access_token: self.rotated.clone(),
             refresh_token: None,
             // Never broader than what was granted: the service refuses
             // broadening, and this fixture must not smuggle scope past it.
-            scopes: Some(current.scopes.clone()),
+            scopes: Some(scopes),
             token_type: "Bearer".into(),
-            expires_at: u64::MAX,
+            expires_at: self.expires_at,
         };
         async move { Ok(rotated) }
     }
@@ -404,6 +424,24 @@ pub(super) fn custody_with(seed: &[(AccountKey, GrantRecord)]) -> Custody {
 
 /// As [`custody_with`], with the scripted rotation chosen.
 pub(super) fn custody_with_rotation(seed: &[(AccountKey, GrantRecord)], rotated: &str) -> Custody {
+    custody_scripted(seed, rotated, u64::MAX, None)
+}
+
+/// As [`custody_with`], with a rotation that never stays fresh (every dispatch
+/// refreshes again) and that narrows the grant on the `narrow` refresh.
+pub(super) fn custody_always_refreshing(
+    seed: &[(AccountKey, GrantRecord)],
+    narrow: Option<(usize, Vec<String>)>,
+) -> Custody {
+    custody_scripted(seed, ROTATED_TOKEN, 0, narrow)
+}
+
+fn custody_scripted(
+    seed: &[(AccountKey, GrantRecord)],
+    rotated: &str,
+    expires_at: u64,
+    narrow: Option<(usize, Vec<String>)>,
+) -> Custody {
     let root = tempfile::TempDir::new().expect("fixture tempdir");
     let config = store_config(root.path());
 
@@ -422,6 +460,8 @@ pub(super) fn custody_with_rotation(seed: &[(AccountKey, GrantRecord)], rotated:
         ScriptedProvider {
             rotated: rotated.to_string(),
             calls: Arc::clone(&refresh_calls),
+            expires_at,
+            narrow,
         },
         Arc::clone(&observer),
         4,
@@ -533,4 +573,6 @@ impl crate::transport::Transport for CapturingTransport {
 
 #[path = "account_resolver_gateway.rs"]
 mod gateway;
-pub(super) use gateway::{Bind, Descriptors, execute, external_cfg, gateway, slots};
+pub(super) use gateway::{
+    Bind, Descriptors, execute, external_cfg, gateway, gateway_with_cache, slots,
+};

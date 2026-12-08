@@ -105,6 +105,14 @@ pub(crate) fn install_account_strategies(
             });
         };
         meta_mcp.set_backend_identity_propagation(backend, Arc::clone(&installed.strategy));
+        // A managed backend's per-user sessions answer to custody's fence, so a
+        // generation advance (reconnect, fence, disconnect) retires them.
+        if propagation.strategy == PropagationStrategyKind::Vault
+            && let Some(fence) = custody.and_then(|custody| custody.retirements())
+            && let Some(served) = meta_mcp.backends.get(backend)
+        {
+            served.attach_retirements(&fence);
+        }
         tracing::info!(
             backend,
             account = %bound.descriptor_id,

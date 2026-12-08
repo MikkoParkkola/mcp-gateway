@@ -160,6 +160,18 @@ pub(in super::super) fn gateway(
     custody: &Arc<dyn AccountCustody>,
     identity_slots: &[String],
 ) -> (MetaMcp, Arc<Dispatches>) {
+    gateway_with_cache(binds, descriptors, custody, identity_slots, None)
+}
+
+/// As [`gateway`], with the production response cache switched on, so a test
+/// can observe which dispatches were answered from it.
+pub(in super::super) fn gateway_with_cache(
+    binds: &[(&str, Bind<'_>)],
+    descriptors: &Descriptors<'_>,
+    custody: &Arc<dyn AccountCustody>,
+    identity_slots: &[String],
+    cache: Option<Arc<crate::cache::ResponseCache>>,
+) -> (MetaMcp, Arc<Dispatches>) {
     let config = fixture_config(binds, descriptors.compiled);
     // The production compilation, refusals included: an invalid fixture
     // configuration fails HERE rather than reaching a dispatch assertion.
@@ -206,6 +218,7 @@ pub(in super::super) fn gateway(
     }
 
     let mut meta = MetaMcp::new(registry);
+    meta.cache = cache;
     meta.enable_transparency_log(leaked_transparency_logger());
     let gateway_key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
 
@@ -272,19 +285,13 @@ pub(in super::super) async fn execute(
         .await
 }
 
-/// Per-user pool slots for each `(subject, descriptor)` pair, at BOTH the seeded
-/// and the refreshed token revision. The authority-bearing binding changes when
-/// a refresh commits, so seeding only the seeded revision would make the refresh
-/// case fail on a missing slot rather than on its credential.
+/// Per-user pool slots, one per `(subject, descriptor)` pair. One is enough
+/// now that a refresh keeps the binding: the slot seeded here is the one the
+/// refresh case must reuse.
 pub(in super::super) fn slots(pairs: &[(&str, &str)]) -> Vec<String> {
     pairs
         .iter()
-        .flat_map(|(subject, id)| {
-            [
-                expected_identity_key(subject, id, SEEDED_REVISION),
-                expected_identity_key(subject, id, REFRESHED_REVISION),
-            ]
-        })
+        .map(|(subject, id)| expected_identity_key(subject, id))
         .collect()
 }
 

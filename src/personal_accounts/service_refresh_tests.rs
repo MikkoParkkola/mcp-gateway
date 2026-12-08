@@ -416,7 +416,11 @@ fn a_newer_grant_during_a_held_refresh_is_not_tombstoned_by_a_stale_invalid_gran
             "resolve after superseded invalid grant",
         )
         .expect("the reconnected account still resolves");
-        assert_eq!(lease, expected_lease(alice(), &newer));
+        // The reconnect commit is the key's second publication, so the lease
+        // carries authorization generation 2.
+        let mut expected = expected_lease(alice(), &newer);
+        expected.authorization_generation = 2;
+        assert_eq!(lease, expected);
 
         let service = Arc::try_unwrap(service)
             .ok()

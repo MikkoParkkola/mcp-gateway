@@ -2404,6 +2404,8 @@ impl MetaMcp {
 // ============================================================================
 
 #[cfg(test)]
+mod account_resolver_cache_tests;
+#[cfg(test)]
 mod account_resolver_fixture;
 #[cfg(test)]
 mod account_resolver_gate;

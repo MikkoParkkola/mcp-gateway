@@ -41,9 +41,8 @@ use std::time::Duration;
 
 use super::account_resolver_fixture::{
     ALICE_PERSONAL_TOKEN, ALICE_WORK_TOKEN, BOB_WORK_TOKEN, Bind, Descriptors, PERSONAL,
-    REFRESHED_REVISION, ROTATED_TOKEN, SEEDED_REVISION, STATIC_FALLBACK, WORK, account_key,
-    custody_with, custody_with_rotation, execute, expected_identity_key, external_cfg, gateway,
-    grant, identity, slots,
+    ROTATED_TOKEN, STATIC_FALLBACK, WORK, account_key, custody_with, custody_with_rotation,
+    execute, expected_identity_key, external_cfg, gateway, grant, identity, slots,
 };
 use super::account_resolver_gate::{gated, rendezvous};
 
@@ -112,12 +111,12 @@ async fn alice_and_bob_dispatch_only_their_own_token_on_one_descriptor() {
     // at the seeded revision.
     assert_eq!(
         calls[0].identity_key.as_deref(),
-        Some(expected_identity_key("alice", WORK, SEEDED_REVISION).as_str()),
+        Some(expected_identity_key("alice", WORK).as_str()),
         "the identity/cache key must be alice's authority-bearing account binding"
     );
     assert_eq!(
         calls[1].identity_key.as_deref(),
-        Some(expected_identity_key("bob", WORK, SEEDED_REVISION).as_str()),
+        Some(expected_identity_key("bob", WORK).as_str()),
         "the identity/cache key must be bob's authority-bearing account binding"
     );
     assert_ne!(
@@ -358,8 +357,8 @@ async fn revocation_between_lease_and_release_refuses_at_the_recheck() {
 /// production single-flight and version CAS — and put the ROTATED token on the
 /// wire. Nothing re-implements a refresh here: the only scripted part is the
 /// provider's answer, and its call count proves the production path ran once.
-/// The refreshed token revision must also show up in the binding, because the
-/// authority the credential was released under changed.
+/// The binding must NOT move: a refresh changes neither the user nor the
+/// scopes, so the cache and pooled session stay keyed on the same grant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn expired_grant_is_refreshed_through_real_custody_before_dispatch() {
     let custody = custody_with_rotation(
@@ -386,8 +385,8 @@ async fn expired_grant_is_refreshed_through_real_custody_before_dispatch() {
     );
     assert_eq!(
         call.identity_key.as_deref(),
-        Some(expected_identity_key("alice", WORK, REFRESHED_REVISION).as_str()),
-        "a committed refresh must move the cache/session binding to the new token revision"
+        Some(expected_identity_key("alice", WORK).as_str()),
+        "a routine refresh must keep the cache/session binding (keyed on the authorization generation)"
     );
     assert_eq!(
         custody.refreshes(),
@@ -508,11 +507,11 @@ async fn alice_and_bob_dispatch_concurrently_only_their_own_token() {
     let mut expected = vec![
         (
             Some(format!("Bearer {ALICE_WORK_TOKEN}")),
-            Some(expected_identity_key("alice", WORK, SEEDED_REVISION)),
+            Some(expected_identity_key("alice", WORK)),
         ),
         (
             Some(format!("Bearer {BOB_WORK_TOKEN}")),
-            Some(expected_identity_key("bob", WORK, SEEDED_REVISION)),
+            Some(expected_identity_key("bob", WORK)),
         ),
     ];
     expected.sort();

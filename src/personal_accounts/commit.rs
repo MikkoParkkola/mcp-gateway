@@ -47,7 +47,7 @@ mod repair_tests;
 // legacy-manifest case needs.
 #[cfg(all(test, unix))]
 #[path = "generation_tests.rs"]
-mod generation_tests;
+pub(in crate::personal_accounts) mod generation_tests;
 
 #[cfg(unix)]
 #[path = "disconnect.rs"]

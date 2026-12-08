@@ -31,6 +31,7 @@ impl AccountCustody for Scripted {
                 scopes: vec![],
                 descriptor_revision: "d1".into(),
                 token_revision: 1,
+                authorization_generation: 1,
             }),
         }
     }

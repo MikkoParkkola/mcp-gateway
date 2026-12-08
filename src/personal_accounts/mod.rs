@@ -178,6 +178,9 @@ pub(crate) struct PersonalAccountStore {
     // `None` means poisoned: a post-rename failure left this copy unable to vouch
     // for itself, so it refuses rather than serve state a restart would re-read.
     authority: parking_lot::Mutex<Option<Authority>>,
+    // The pool fence this store retires into; backends serving its accounts
+    // attach to the same one.
+    retirements: std::sync::Arc<crate::backend::GrantRetirements>,
     // Both halves stay exclusively owned even if a config mispairs a directory.
     _record_lock: crate::fs_lock::ExclusiveFileLock,
     _authority_lock: crate::fs_lock::ExclusiveFileLock,
@@ -248,10 +251,16 @@ enum GrantState {
 /// The authority guard, and the only thing any operation may hold it as.
 ///
 /// Under `cfg(test)` it carries the witness session for the acquisition it
-/// represents and closes that session when the guard drops. Outside tests it is
-/// the `parking_lot` guard and nothing else — one field, no `Drop`.
+/// represents and closes that session when the guard drops. In every build it
+/// remembers the authorization generations it was acquired over, and on drop,
+/// still holding the mutex, retires pooled sessions of every key whose
+/// generation moved. That makes the authority lock the one place a generation
+/// advance reaches the pools, whichever writer advanced it.
 struct AuthorityGuard<'store> {
     guard: parking_lot::MutexGuard<'store, Option<Authority>>,
+    /// ponytail: cloned per acquisition; it holds only keys ever advanced.
+    before: BTreeMap<String, u64>,
+    retirements: &'store crate::backend::GrantRetirements,
     #[cfg(test)]
     ticket: consent::witness::Ticket,
 }
@@ -270,12 +279,19 @@ impl std::ops::DerefMut for AuthorityGuard<'_> {
     }
 }
 
-#[cfg(test)]
 impl Drop for AuthorityGuard<'_> {
     fn drop(&mut self) {
+        if let Some(held) = self.guard.as_ref() {
+            for (digest, generation) in &held.authorization_generations {
+                if self.before.get(digest) != Some(generation) {
+                    self.retirements.retire(digest, *generation);
+                }
+            }
+        }
         // Logged before the mutex itself is released, which is what makes
         // "released, then the competitor acquired" a causal order rather than
         // two timestamps that happen to be in that sequence.
+        #[cfg(test)]
         self.ticket.released();
     }
 }
@@ -339,7 +355,12 @@ impl PersonalAccountStore {
             &self.config.store_dir,
         );
         AuthorityGuard {
+            before: guard
+                .as_ref()
+                .map(|held| held.authorization_generations.clone())
+                .unwrap_or_default(),
             guard,
+            retirements: &self.retirements,
             #[cfg(test)]
             ticket,
         }
@@ -349,12 +370,28 @@ impl PersonalAccountStore {
     /// the authority is consulted, so a malformed identity is never reported as
     /// connectable absence.
     pub(crate) fn lookup(&self, account: &AccountKey) -> Result<AccountLookup, AccountError> {
+        Ok(self.lookup_with_generation(account)?.0)
+    }
+
+    /// [`Self::lookup`] plus the key's authorization generation, both read in
+    /// one authority acquisition so a lease cannot pair a record with a
+    /// generation from a different moment.
+    pub(crate) fn lookup_with_generation(
+        &self,
+        account: &AccountKey,
+    ) -> Result<(AccountLookup, u64), AccountError> {
         let digest = account.digest()?;
         let authority = self.lock_authority();
         let authority = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
         #[cfg(test)]
         store_probe::entered(store_probe::StoreOp::Lookup, &self.config.store_dir);
-        storage::lookup(&self.config, authority, &digest, account)
+        let lookup = storage::lookup(&self.config, authority, &digest, account)?;
+        Ok((lookup, authority.authorization_generation(&digest)))
+    }
+
+    /// The pool fence generation advances in this store retire into.
+    pub(crate) fn retirements(&self) -> &std::sync::Arc<crate::backend::GrantRetirements> {
+        &self.retirements
     }
 
     /// Commit a new grant generation for an account.
@@ -474,7 +511,7 @@ pub(crate) use worker::{CustodyError, CustodyStartError};
 pub use vault::ConnectKind;
 /// The managed-account dispatch strategy and its object-safe custody: one
 /// `VaultStrategy` per bound backend, reached through the one resolver.
-pub(crate) use vault::{AccountCustody, VaultStrategy};
+pub(crate) use vault::{AccountCustody, VaultStrategy, grant_of_binding};
 
 /// The one refresh provider a gateway runs: the real policy over the real
 /// transport, the system clock, and the gateway's own environment overlay.

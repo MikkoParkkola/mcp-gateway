@@ -196,6 +196,7 @@ fn expected_lease(account: AccountKey, record: &GrantRecord) -> CredentialLease 
         scopes: record.scopes.clone(),
         descriptor_revision: record.descriptor_revision.clone(),
         token_revision: record.token_revision,
+        authorization_generation: 1,
     }
 }
 
