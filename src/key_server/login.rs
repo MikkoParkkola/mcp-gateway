@@ -118,13 +118,16 @@ impl OidcVerifier {
     ///
     /// Returns [`OidcError`] if the token is invalid, expired, from an unknown
     /// issuer, signed with an unknown key, or violates audience or domain
-    /// restrictions.
+    /// restrictions, or names a login client id in `aud` or `azp` (O8).
     pub async fn verify(
         &self,
         token: &str,
         config: &KeyServerOidcConfig,
     ) -> Result<VerifiedIdentity, OidcError> {
         let (provider, claims) = self.verify_signed(token, config).await?;
+        if self.names_login_client(&claims) {
+            return Err(OidcError::ReservedClient);
+        }
         // For an enabled key server `audiences` is non-empty (enforced by
         // `KeyServerConfig::validate`); the guard only serves providers built
         // directly in unit tests.
@@ -164,6 +167,23 @@ impl OidcVerifier {
         }
         claims.check_login(provider, expected)?;
         Ok(claims.into_identity())
+    }
+
+    /// O8: any `aud` member, or `azp`, is some provider's login client id.
+    /// Every provider counts, not only the token's own issuer.
+    fn names_login_client(&self, claims: &IdTokenClaims) -> bool {
+        let reserved = |v: Option<&str>| {
+            v.is_some_and(|id| {
+                self.providers
+                    .iter()
+                    .any(|p| p.login.as_ref().is_some_and(|l| l.client_id == id))
+            })
+        };
+        let aud = match &claims.aud {
+            Value::Array(members) => members.iter().any(|m| reserved(m.as_str())),
+            other => reserved(other.as_str()),
+        };
+        aud || reserved(claims.login.azp.as_ref().and_then(Value::as_str))
     }
 }
 

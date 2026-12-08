@@ -719,6 +719,14 @@ impl Config {
         if let Some(token) = self.key_server.admin_token.as_mut() {
             subst(token);
         }
+        for login in self
+            .key_server
+            .oidc
+            .iter_mut()
+            .filter_map(|p| p.login.as_mut())
+        {
+            subst(&mut login.client_secret);
+        }
         for oauth in self.backends.values_mut().filter_map(|b| b.oauth.as_mut()) {
             for slot in [oauth.client_id.as_mut(), oauth.client_secret.as_mut()] {
                 slot.map(&mut subst);
@@ -1222,6 +1230,13 @@ impl Config {
             && let Some(token) = self.key_server.admin_token.as_deref()
         {
             Self::validate_env_reference("key_server.admin_token", token, overlay)?;
+        }
+        for (idx, p) in self.key_server.oidc.iter().enumerate() {
+            let Some(login) = p.login.as_ref().filter(|_| self.key_server.enabled) else {
+                continue;
+            };
+            let field = format!("key_server.oidc[{idx}].login.client_secret");
+            Self::validate_env_reference(&field, &login.client_secret, overlay)?;
         }
 
         for (name, backend) in self.backends.iter().filter(|(_, b)| b.enabled) {

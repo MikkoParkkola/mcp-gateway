@@ -177,6 +177,33 @@ impl KeyServerConfig {
                 )));
             }
         }
+        self.validate_login_clients()
+    }
+
+    /// Client separation: a login client id is no provider's audience and is
+    /// unique across providers, so a login token never acts as a bearer.
+    fn validate_login_clients(&self) -> Result<()> {
+        let logins: Vec<&str> = self
+            .oidc
+            .iter()
+            .filter_map(|p| p.login.as_ref().map(|l| l.client_id.as_str()))
+            .collect();
+        for (idx, id) in logins.iter().enumerate() {
+            if logins[..idx].contains(id) {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server login client id '{id}' is used by more than one provider"
+                )));
+            }
+            if self
+                .oidc
+                .iter()
+                .any(|p| p.audiences.iter().any(|a| a == id))
+            {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server login client id '{id}' appears in a provider's audiences"
+                )));
+            }
+        }
         Ok(())
     }
 }

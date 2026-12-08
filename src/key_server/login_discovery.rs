@@ -120,13 +120,60 @@ impl LoginDiscovery {
         &self,
         provider: &KeyServerProviderConfig,
     ) -> Result<Arc<LoginEndpoints>, LoginDiscoveryError> {
-        let _ = (
-            provider,
-            &self.http,
-            default_discovery_url as fn(&str) -> String,
-        );
-        Err(LoginDiscoveryError::Status(0))
+        if let Some(hit) = self.cache.get(&provider.issuer) {
+            return Ok(Arc::clone(&hit));
+        }
+        let url = provider
+            .discovery_url
+            .clone()
+            .unwrap_or_else(|| default_discovery_url(&provider.issuer));
+        if !url.starts_with("https://") {
+            return Err(LoginDiscoveryError::InsecureDiscoveryUrl);
+        }
+        let doc = self.fetch(&url).await?;
+        let endpoints = Arc::new(validate(&provider.issuer, doc)?);
+        self.cache
+            .insert(provider.issuer.clone(), Arc::clone(&endpoints));
+        Ok(endpoints)
     }
+
+    /// GET the document with redirects off; a 3xx is a refusal, not a hop.
+    async fn fetch(&self, url: &str) -> Result<LoginDiscoveryDocument, LoginDiscoveryError> {
+        let transport = |e: reqwest::Error| {
+            LoginDiscoveryError::Transport(safe_reqwest_message("login discovery fetch", &e))
+        };
+        let response = self.http.get(url).send().await.map_err(transport)?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(LoginDiscoveryError::Redirected);
+        }
+        if !status.is_success() {
+            return Err(LoginDiscoveryError::Status(status.as_u16()));
+        }
+        response.json().await.map_err(transport)
+    }
+}
+
+/// The exact-issuer rule and the HTTPS rule for both endpoints.
+fn validate(
+    issuer: &str,
+    doc: LoginDiscoveryDocument,
+) -> Result<LoginEndpoints, LoginDiscoveryError> {
+    if doc.issuer != issuer {
+        return Err(LoginDiscoveryError::IssuerMismatch);
+    }
+    for (field, value) in [
+        ("authorization_endpoint", &doc.authorization_endpoint),
+        ("token_endpoint", &doc.token_endpoint),
+    ] {
+        if !value.starts_with("https://") {
+            return Err(LoginDiscoveryError::InsecureEndpoint(field));
+        }
+    }
+    Ok(LoginEndpoints {
+        authorization_endpoint: doc.authorization_endpoint,
+        token_endpoint: doc.token_endpoint,
+    })
 }
 
 #[cfg(test)]
