@@ -22,7 +22,7 @@
 //! - `iat` is checked: tokens issued more than `max_token_age` ago are rejected
 //!   to prevent OIDC token replay (default 5 minutes).
 //!
-//! # PQC Migration Note (issue #116)
+//! # Signing algorithms and the post-quantum transition (issue #116)
 //!
 //! RS256 / RS384 / RS512, ES256 and ES384 are accepted because external OIDC
 //! providers (Google, GitHub, Azure AD) choose the signing algorithm, not us.
@@ -442,7 +442,7 @@ impl OidcVerifier {
             warn!(
                 issuer = %provider.issuer,
                 "OIDC issuer signs ID tokens with ES256 (P-256), which is deprecated; \
-                 configure the IdP to sign with ES384, or RS256 with a key of 3072 bits or more"
+                 if you run this IdP, sign with ES384, or RS256 with a key of 3072 bits or more"
             );
         }
 
@@ -909,17 +909,20 @@ mod tests {
         let (forger, _) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
         let iss = "https://idp-d.example";
         let verifier = seeded_verifier(&[iss], &jwks);
-        let tokens = [
-            token(Algorithm::ES256, &forger, iss),
-            token(Algorithm::ES256, &key, iss),
-        ];
 
-        let (results, log) = verify_all(&verifier, &tokens);
+        // Captured separately, so the test can tell which attempt warned.
+        let (forged, forged_log) =
+            verify_all(&verifier, &[token(Algorithm::ES256, &forger, iss)]);
+        let (genuine, genuine_log) = verify_all(&verifier, &[token(Algorithm::ES256, &key, iss)]);
 
-        assert!(results[0].is_err(), "a token signed by another key must fail");
-        assert!(results[1].is_ok(), "the genuine token validates: {:?}", results[1]);
-        let warnings = log.lines().filter(|l| l.contains("ES256")).count();
-        assert_eq!(warnings, 1, "only the verified token warns, got: {log}");
+        assert!(forged[0].is_err(), "a token signed by another key must fail");
+        assert!(
+            !forged_log.contains("ES256"),
+            "the forged token must not warn: {forged_log}"
+        );
+        assert!(genuine[0].is_ok(), "the genuine token validates: {:?}", genuine[0]);
+        let warnings = genuine_log.lines().filter(|l| l.contains("ES256")).count();
+        assert_eq!(warnings, 1, "the verified token warns once: {genuine_log}");
     }
 
     #[test]

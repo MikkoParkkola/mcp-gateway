@@ -262,7 +262,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ES384, or RS256 with a key of 3072 bits or more, and drops the claim that
   P-256 is a post-quantum interim step. ES256 ID tokens still validate, but the
   first verified one from each issuer logs a deprecation warning naming ES384,
-  once per process.
+  once per issuer for the life of the key server's verifier.
 
 - **A crafted `costs.json` can no longer reset an exhausted daily budget.**
   Restoring the saved totals skipped a valid per-tool total when it would
