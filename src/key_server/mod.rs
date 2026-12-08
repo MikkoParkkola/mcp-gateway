@@ -35,6 +35,8 @@ pub mod audit;
 pub mod handler;
 pub mod oidc;
 pub mod policy;
+#[cfg(test)]
+mod scope_invariant_tests;
 pub mod store;
 
 use std::sync::Arc;
