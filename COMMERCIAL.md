@@ -19,7 +19,7 @@ capability registry/engine, identity, security, governance, cost, deployment,
 and the generic building blocks that were MIT in the 3.x line — is
 Noncommercial.
 
-Examples that require a commercial license:
+Examples that require a commercial license unless the use is permitted under the free permissions below or `LICENSE-NONCOMMERCIAL`:
 
 - A company runs the gateway (in any configuration) internally or in a product.
 - A company uses the ranking, capability, identity, security, cost, governance,
@@ -73,7 +73,7 @@ Both standard licenses:
   costs remain yours.
 - Require you to identify the licensed organization and named project. After
   choosing a commercial-license tier, email **mikko.parkkola@iki.fi** with the
-  organization's legal name, your sponsoring GitHub account, and the product
+  organization's legal name, your sponsoring GitHub account (if you pay through GitHub Sponsors), and the product
   name (`mcp-gateway`). A project-tagged link helps attribution but does not
   replace these details.
 - Do not include support, SLA, custom development, indemnity, trademark rights,
