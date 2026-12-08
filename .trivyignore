@@ -48,6 +48,6 @@ CVE-2026-140250 exp:2027-01-02
 # uncapped or deep symlink linkpath drives a quadratic getDirs in async
 # extract. Both are fixed only in tar 8 (no 7.x fix), and npm 12 cannot run
 # tar 8 (pack fails: "source.once is not a function"). They are reachable only
-# when npm unpacks a package archive (operator-configured npx installs).
+# when npm unpacks a package archive (operator-configured npx installs, and npm install too).
 CVE-2026-140118 exp:2027-01-02
 CVE-2026-140119 exp:2027-01-02
