@@ -30,13 +30,13 @@
 //! elliptic-curve signatures alike, so key size only buys classical margin.
 //!
 //! Until providers issue post-quantum signatures, operators running their own
-//! `IdP` (Keycloak, Dex, Authentik) should configure it to sign with **ES384**
-//! (ECDSA P-384), or RS256 with a key of 3072 bits or more. Do not choose
-//! ES256: P-256 is the curve the December 2026 NSA advisory steers inventories
-//! away from (it keeps P-384 and P-521), and Chrome stops trusting P-256 CA
-//! keys on 2027-03-15. ES256 tokens are still accepted, because refusing them
-//! would break logins at providers that issue them, but each issuer that sends
-//! one gets a one-time deprecation warning naming ES384.
+//! `IdP` should configure it to sign with **ES384** (ECDSA P-384), or RS256
+//! with a key of 3072 bits or more, where its signer supports that. (Dex's
+//! built-in signer does neither; it needs an external signer such as its Vault
+//! signer.) Do not choose ES256 (P-256). ES256 tokens are still accepted,
+//! because refusing them would break logins at providers that issue them, but
+//! each issuer that sends a verified one gets a deprecation warning naming
+//! ES384, once per verifier lifetime.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -901,6 +901,25 @@ mod tests {
             warnings.iter().all(|l| l.contains("ES384")),
             "the warning must name the alternative: {log}"
         );
+    }
+
+    #[test]
+    fn a_forged_es256_token_does_not_use_up_the_warning() {
+        let (key, jwks) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
+        let (forger, _) = ec_issuer_key(&rcgen::PKCS_ECDSA_P256_SHA256);
+        let iss = "https://idp-d.example";
+        let verifier = seeded_verifier(&[iss], &jwks);
+        let tokens = [
+            token(Algorithm::ES256, &forger, iss),
+            token(Algorithm::ES256, &key, iss),
+        ];
+
+        let (results, log) = verify_all(&verifier, &tokens);
+
+        assert!(results[0].is_err(), "a token signed by another key must fail");
+        assert!(results[1].is_ok(), "the genuine token validates: {:?}", results[1]);
+        let warnings = log.lines().filter(|l| l.contains("ES256")).count();
+        assert_eq!(warnings, 1, "only the verified token warns, got: {log}");
     }
 
     #[test]
