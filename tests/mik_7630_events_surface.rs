@@ -169,6 +169,7 @@ async fn events_is_served_whether_or_not_the_client_declares_it() {
         let recorded = || {
             gw.logs()
                 .lines()
+                .map(gateway::without_ansi)
                 .filter(|line| line.contains("events request") && line.contains(negotiated))
                 .count()
         };
