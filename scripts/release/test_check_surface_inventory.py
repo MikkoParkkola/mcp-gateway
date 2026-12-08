@@ -643,6 +643,68 @@ def test_a_part_tag_beside_the_test_cfg_keeps_the_run_test_gated() -> None:
     assert not inv.test_gated("#[cfg(tp3)]\n")
 
 
+def _planted_crate(tmp: Path) -> Path:
+    files = {
+        "lib.rs": (
+            "pub mod a;\nmod hidden;\npub use hidden::{Re, Two as Alias, self as h2};\nmod g;\npub use g::*;\n"
+            "pub mod inl {\n    pub fn inner() {}\n    fn private() {}\n}\npub(crate) mod c;\n"
+            "#[cfg(test)]\npub mod t;\npub struct X;\nimpl X {\n    pub fn method() {}\n}\n"
+            'const S: &str = "\npub fn in_string() {}";\n'
+        ),
+        "a.rs": "pub struct S;\npub(crate) fn no() {}\npub enum E { V }\npub static mut M: u8 = 0;\n",
+        "hidden.rs": "pub struct Re;\npub struct Two;\npub struct NotExported;\n",
+        "g.rs": "pub fn globbed() {}\n",
+        "c.rs": "pub fn unseen() {}\n",
+        "t.rs": "pub fn test_only() {}\n",
+    }
+    for name, text in files.items():
+        (tmp / name).write_text(text, encoding="utf-8")
+    return tmp / "lib.rs"
+
+
+def test_public_api_lists_reachable_items_only() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        found = inv.public_api(_planted_crate(Path(tmp)))
+    assert found == [
+        "mcp_gateway::Alias use",
+        "mcp_gateway::Re use",
+        "mcp_gateway::X struct",
+        "mcp_gateway::a mod",
+        "mcp_gateway::a::E enum",
+        "mcp_gateway::a::M static",
+        "mcp_gateway::a::S struct",
+        "mcp_gateway::globbed fn",
+        "mcp_gateway::h2 use",
+        "mcp_gateway::inl mod",
+        "mcp_gateway::inl::inner fn",
+    ], found
+
+
+def test_public_api_snapshot_reports_both_directions() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        lib = _planted_crate(Path(tmp))
+        snap = Path(tmp) / "public-api.txt"
+        have = inv.public_api(lib)
+        inv.write_public_api(snap, lib)
+        assert snap.read_text(encoding="utf-8").startswith(inv.PUBLIC_API_HEADER)
+        assert inv.public_api_errors(snap, lib) == []
+        (Path(tmp) / "a.rs").write_text("pub struct S;\npub enum E { V }\npub static mut M: u8 = 0;\npub fn planted_new() {}\n", encoding="utf-8")
+        snap.write_text("\n".join(x for x in have if "globbed" not in x) + "\nmcp_gateway::gone fn\n", encoding="utf-8")
+        errors = inv.public_api_errors(snap, lib)
+    assert any("new public item" in e and "a::planted_new fn" in e for e in errors), errors
+    assert any("new public item" in e and "globbed fn" in e for e in errors), errors
+    assert any("no longer has" in e and "mcp_gateway::gone fn" in e for e in errors), errors
+    assert len(errors) == 3, errors
+
+
+def test_public_api_snapshot_matches_the_repository() -> None:
+    assert inv.public_api_errors() == [], inv.public_api_errors()[:20]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

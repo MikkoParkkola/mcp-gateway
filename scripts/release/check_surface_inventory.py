@@ -9,6 +9,9 @@ inventory lists an item the code no longer has.
 
 Surfaces: config (gateway.yaml keys), env (MCP_GATEWAY_* variables),
 routes (HTTP listener paths), lib (crate-root public items in src/lib.rs).
+Every public item below the crate root is held in docs/design/public-api.txt,
+and any difference from the code fails. To accept an intended API change, run
+`--write-public-api` and commit the file in the same PR.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
@@ -18,6 +21,7 @@ migration, one row per item, and a defined-at path under src/cli/.
 Usage:
   check_surface_inventory.py            check the doc, exit 1 on any gap
   check_surface_inventory.py --list S   print extracted items of surface S
+  check_surface_inventory.py --write-public-api   rewrite docs/design/public-api.txt from the code
 """
 
 from __future__ import annotations
@@ -742,6 +746,133 @@ def lib_documented(path: Path | None = None, keep: frozenset[str] = LIB_KEEP) ->
     return errors
 
 
+# ── Public API snapshot ──────────────────────────────────────────────────────
+# Every public item reachable from the crate root, one sorted line each, kept
+# in PUBLIC_API so a new or removed public item is a deliberate, reviewed edit
+# of that file in the same PR. Lexical, like the rest of this file: names, not
+# signatures; methods, fields and variants follow their type; cfg is ignored on
+# purpose (one list on every OS and feature set), test-only code is skipped.
+
+PUBLIC_API = ROOT / "docs/design/public-api.txt"
+PUBLIC_API_HEADER = (
+    "# Public items of the mcp-gateway library crate, one per line, sorted.\n"
+    "# Checked by scripts/release/check_surface_inventory.py: a PR that adds or\n"
+    "# removes a public item updates this file in the same PR. Regenerate with\n"
+    "#   python3 scripts/release/check_surface_inventory.py --write-public-api\n"
+    "# Names only: methods, fields and variants follow their type; cfg is ignored.\n"
+)
+
+
+# LIB_ITEM_RE, also matching an indented item (the body of an inline module).
+PUB_ITEM_RE = re.compile(r"^[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^"), re.M)
+
+
+def _depths(mask: str) -> list[int]:
+    """Brace depth before each character of `mask`."""
+    out, d = [], 0
+    for c in mask:
+        out.append(d)
+        d += (c == "{") - (c == "}")
+    return out
+
+
+def _use_leaves(body: str) -> list[tuple[str, str]]:
+    """(source path, exported name) for each leaf of a `use` tree body."""
+    body = " ".join(body.split())
+    if "{" not in body:
+        src, _, alias = body.partition(" as ")
+        src = src.strip()
+        name = alias.strip() or src.rsplit("::", 1)[-1]
+        if name == "self":
+            src = src.rsplit("::", 1)[0]
+            name = src.rsplit("::", 1)[-1]
+        return [(src, name)]
+    head = body[: body.index("{")]
+    inner = body[body.index("{") + 1 : body.rindex("}")]
+    out = []
+    for _, part in split_top(inner, inner):
+        part = part.strip()
+        if part:
+            out += [(head + s if s != "self" else head.rstrip(":"), n) for s, n in _use_leaves(part)]
+    return out
+
+
+def public_api(root: Path | None = None) -> list[str]:
+    """Sorted `path kind` lines for every public item reachable from `root`."""
+    root = root or SRC / "lib.rs"
+    found: set[str] = set()
+
+    def child_file(f: Path, name: str, attrs: str) -> Path | None:
+        via = re.search(r'path\s*=\s*"([^"]+)"', attrs)
+        if via:
+            return f.parent / via.group(1)
+        base = f.parent if f.name in ("lib.rs", "main.rs", "mod.rs") or f == root else f.parent / f.stem
+        return next((c for c in (base / f"{name}.rs", base / name / "mod.rs") if c.exists()), None)
+
+    def walk_file(f: Path, path: str, seen: tuple[Path, ...]) -> None:
+        if f in seen or (f != root and _orphan.file_is_test(f)):
+            return
+        code, mask = prod_scan(f)
+        walk_scope(f, code, mask, 0, len(code), path, seen + (f,))
+
+    def walk_scope(f: Path, code: str, mask: str, start: int, end: int, path: str, seen) -> None:
+        depth = _depths(mask[start:end])
+        base = depth[0] if depth else 0
+        for m in PUB_ITEM_RE.finditer(code, start, end):
+            if mask[m.start(2)] == " " or depth[m.start(2) - start] != base or test_gated(m.group(1)):
+                continue  # inside a comment or string, nested in a body, or test-only
+            kind = m.group(2).split()[-1]
+            if kind == "use":
+                stop = code.index(";", m.end(2))
+                for src, name in _use_leaves(code[m.end(2) : stop]):
+                    if name != "*":
+                        found.add(f"{path}::{name} use")
+                        continue
+                    target = src.removesuffix("::*").removeprefix("self::")
+                    child = child_file(f, target, "") if re.fullmatch(r"\w+", target) else None
+                    if child is None:
+                        found.add(f"{path}::* glob {target}")  # not resolved: the glob itself is the item
+                    else:
+                        walk_file(child, path, seen)
+                continue
+            name = " ".join(m.group(3).split()).split(" as ")[-1].split(":")[0].removeprefix("mut ").split()[0]
+            if kind == "crate":
+                kind = "extern crate"
+            found.add(f"{path}::{name} {kind}")
+            if kind != "mod":
+                continue
+            opener = re.match(r"\s*([;{])", mask[m.end(3) :])
+            if opener and opener.group(1) == "{":
+                open_at = m.end(3) + opener.start(1)
+                walk_scope(f, code, mask, open_at + 1, matching_brace(mask, open_at), f"{path}::{name}", seen)
+            else:
+                child = child_file(f, name, m.group(1))
+                if child is not None:
+                    walk_file(child, f"{path}::{name}", seen)
+
+    walk_file(root, "mcp_gateway", ())
+    return sorted(found)
+
+
+def write_public_api(snapshot: Path = PUBLIC_API, root: Path | None = None) -> None:
+    """Accept the code's public API: rewrite the snapshot from public_api()."""
+    snapshot.write_text(PUBLIC_API_HEADER + "".join(f"{x}\n" for x in public_api(root)), encoding="utf-8")
+
+
+def public_api_errors(snapshot: Path = PUBLIC_API, root: Path | None = None) -> list[str]:
+    """Lines public_api() and the checked-in snapshot disagree on."""
+    have = set(public_api(root))
+    try:
+        text = snapshot.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [f"{rel(snapshot)} is missing; create it with --write-public-api"]
+    want = {line for line in text.splitlines() if line.strip() and not line.startswith("#")}
+    hint = f"if intended, run --write-public-api and commit {rel(snapshot)} in this PR"
+    return [f"new public item not in the snapshot: {x}; {hint}" for x in sorted(have - want)] + [
+        f"snapshot lists a public item the code no longer has: {x}; {hint}" for x in sorted(want - have)
+    ]
+
+
 # ── The inventory doc ────────────────────────────────────────────────────────
 
 EXTRACTORS = {
@@ -1012,7 +1143,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", choices=sorted(EXTRACTORS), help="print one surface's extracted items")
     ap.add_argument("--doc", type=Path, default=DOC)
     ap.add_argument("--summary", action="store_true", help="print class counts per surface from the doc")
+    ap.add_argument("--write-public-api", action="store_true", help=f"rewrite {rel(PUBLIC_API)} from the code")
     args = ap.parse_args(argv)
+    if args.write_public_api:
+        write_public_api()
+        return 0
     if args.summary:
         table: dict[str, dict[str, int]] = {}
         for r in parse_doc(args.doc.read_text(encoding="utf-8")):
@@ -1030,6 +1165,7 @@ def main(argv: list[str] | None = None) -> int:
     extracted = extract_all()
     errors = check(args.doc.read_text(encoding="utf-8"), extracted)
     errors += lib_documented()
+    errors += public_api_errors()
     errors += cli_cite_errors(args.doc.read_text(encoding="utf-8"))
     errors += check_hidden_table(args.doc.read_text(encoding="utf-8"), HIDDEN_TABLE.read_text(encoding="utf-8"))
     for line in errors:
