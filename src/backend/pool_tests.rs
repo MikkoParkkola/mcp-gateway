@@ -376,7 +376,7 @@ async fn reconcile_after_start_closes_orphaned_transport_when_evictor_wins_race(
     // Simulate ensure_entry_started's in-flight state: an entry was
     // cloned out of the pool (as pooled_entry would) and start_entry
     // just finished building its transport into it.
-    let entry = backend.pooled_entry(&key).expect("an unfenced slot");
+    let entry = backend.pooled_entry(&key).expect("live");
     let transport = Arc::new(SessionMock::new("A"));
     *entry.transport.write() = Some(Arc::clone(&transport) as Arc<dyn Transport>);
 
@@ -417,7 +417,7 @@ async fn reconcile_after_start_keeps_transport_when_still_registered() {
     let backend = per_user_backend();
     let key = per_user_key("userA");
 
-    let entry = backend.pooled_entry(&key).expect("an unfenced slot");
+    let entry = backend.pooled_entry(&key).expect("live");
     let transport = Arc::new(SessionMock::new("A"));
     *entry.transport.write() = Some(Arc::clone(&transport) as Arc<dyn Transport>);
 
@@ -579,9 +579,7 @@ async fn in_flight_request_is_never_stopped() {
     backend.set_transport_for_test(transport.clone());
 
     // A request is running...
-    let activity = backend
-        .begin_activity(&PoolKey::Shared)
-        .expect("an unfenced slot");
+    let activity = backend.begin_activity(&PoolKey::Shared).expect("live");
     // ...but it began long ago (a slow upstream call).
     backend
         .pool
@@ -915,7 +913,7 @@ async fn per_user_eviction_spares_a_slot_with_work_in_flight() {
         .store(0, Ordering::Relaxed);
 
     // A request is running against this per-user slot.
-    let activity = backend.begin_activity(&key).expect("an unfenced slot");
+    let activity = backend.begin_activity(&key).expect("live");
     backend
         .pool
         .get(&key)
@@ -1056,9 +1054,7 @@ fn claiming_a_lease_is_excluded_while_the_reaper_holds_the_transport() {
         let claimed = Arc::clone(&claimed);
         let release = Arc::clone(&release);
         std::thread::spawn(move || {
-            let _lease = backend
-                .begin_activity(&PoolKey::Shared)
-                .expect("an unfenced slot");
+            let _lease = backend.begin_activity(&PoolKey::Shared).expect("live");
             claimed.store(true, Ordering::SeqCst);
             // Keep the lease alive so the assertions below see a real count.
             while !release.load(Ordering::SeqCst) {
@@ -1229,14 +1225,11 @@ async fn a_leased_slot_is_never_evicted() {
     let mock = Arc::new(SessionMock::new("A"));
     backend.set_pooled_transport_for_test(&key, Arc::clone(&mock) as Arc<dyn Transport>);
 
-    let lease = backend.begin_activity(&key).expect("an unfenced slot");
+    let lease = backend.begin_activity(&key).expect("live");
     // begin_activity touches the idle clock, so re-stale it: the lease must be
     // the ONLY thing keeping this slot alive, or the test proves nothing.
-    backend
-        .pooled_entry(&key)
-        .expect("an unfenced slot")
-        .last_used
-        .store(0, Ordering::Relaxed);
+    let slot = backend.pooled_entry(&key).expect("live");
+    slot.last_used.store(0, Ordering::Relaxed);
 
     assert_eq!(
         backend
@@ -1256,11 +1249,7 @@ async fn a_leased_slot_is_never_evicted() {
 
     drop(lease);
     // Dropping the guard touches the clock too.
-    backend
-        .pooled_entry(&key)
-        .expect("an unfenced slot")
-        .last_used
-        .store(0, Ordering::Relaxed);
+    slot.last_used.store(0, Ordering::Relaxed);
 
     assert_eq!(
         backend
@@ -1344,9 +1333,7 @@ async fn health_recovery_does_not_close_a_transport_a_request_is_using() {
     }));
 
     // Exactly what an in-flight request owns when recovery fires.
-    let lease = backend
-        .begin_activity(&PoolKey::Shared)
-        .expect("an unfenced slot");
+    let lease = backend.begin_activity(&PoolKey::Shared).expect("live");
     let held = backend
         .shared_entry()
         .transport
@@ -1415,9 +1402,7 @@ async fn shutdown_waits_for_a_replaced_transports_cleanup() {
         dropped: Arc::clone(&dropped),
     }));
 
-    let lease = backend
-        .begin_activity(&PoolKey::Shared)
-        .expect("an unfenced slot");
+    let lease = backend.begin_activity(&PoolKey::Shared).expect("live");
     let held = backend
         .shared_entry()
         .transport
