@@ -199,9 +199,8 @@ pub(super) fn expected_identity_key(subject: &str, id: &str) -> String {
     expected_identity_key_at(subject, id, AUTHORIZATION_EPOCH)
 }
 
-/// As [`expected_identity_key`] at a given authorization epoch, which a scope
-/// narrowing moves.
-pub(super) fn expected_identity_key_at(subject: &str, id: &str, epoch: u64) -> String {
+/// As [`expected_identity_key`] at a given authorization epoch.
+fn expected_identity_key_at(subject: &str, id: &str, epoch: u64) -> String {
     let digest = account_key(subject, id)
         .digest()
         .expect("fixture account key is well formed");
@@ -345,8 +344,8 @@ impl RefreshProvider for ScriptedProvider {
         let rotated = TokenRefresh {
             access_token: self.rotated.clone(),
             refresh_token: None,
-            // Never broader than what was granted: the service refuses
-            // broadening, and this fixture must not smuggle scope past it.
+            // Never broader than what was granted: a foreign scope fences the
+            // grant, and this fixture must not smuggle scope past that.
             scopes: Some(scopes),
             token_type: "Bearer".into(),
             expires_at: self.expires_at,
@@ -428,7 +427,8 @@ pub(super) fn custody_with_rotation(seed: &[(AccountKey, GrantRecord)], rotated:
 }
 
 /// As [`custody_with`], with a rotation that never stays fresh (every dispatch
-/// refreshes again) and that narrows the grant on the `narrow` refresh.
+/// refreshes again) and whose `narrow` refresh answers with a scope list that
+/// drops granted scopes, which custody fences into reconnect.
 pub(super) fn custody_always_refreshing(
     seed: &[(AccountKey, GrantRecord)],
     narrow: Option<(usize, Vec<String>)>,
