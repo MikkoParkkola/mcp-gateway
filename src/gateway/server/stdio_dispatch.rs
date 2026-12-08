@@ -570,7 +570,12 @@ impl Gateway {
                 crate::gateway::delivery_facts::outlet(&error);
                 // Recorded before it is answered, as on `/mcp`.
                 let request = (arguments.as_ref(), tool_name.as_str(), session_id);
-                let answer = checked_refusal(meta_mcp, (generation, &caller), request, (id, error));
+                let answer = checked_refusal(
+                    meta_mcp,
+                    (line_generation, &caller),
+                    request,
+                    (id, error),
+                );
                 break 'tool_call Box::pin(answer).await;
             }
             caller.signing = signing_context.as_ref();
