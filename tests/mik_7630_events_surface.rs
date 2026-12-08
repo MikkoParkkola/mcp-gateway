@@ -51,9 +51,26 @@ async fn discover_advertises_events_only_when_enabled() {
         if with_route && modern {
             gw.event_names(Some(ALICE), Some(EVENT)).await;
         } else if with_route {
-            // Nothing can list events with the 2026 revision off; give the
-            // capability scan the time `event_names` would have waited.
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            // Nothing can list events with the 2026 revision off. The webhook
+            // source reads its catalogue from the webhook registry, so wait
+            // until that registry holds the route: a GET there answers 405
+            // (the route takes POST) once loaded, 404 before.
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            let loaded = loop {
+                let status = gw
+                    .client
+                    .get(format!("{}/webhooks/github/push", gw.url))
+                    .send()
+                    .await
+                    .expect("GET the webhook route")
+                    .status()
+                    .as_u16();
+                if status == 405 || tokio::time::Instant::now() >= deadline {
+                    break status == 405;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            };
+            assert!(loaded, "the event route never loaded: {}", gw.logs());
         }
         let answer = if modern {
             gw.rpc(Some(ALICE), "server/discover", json!({})).await
