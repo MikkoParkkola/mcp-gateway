@@ -115,11 +115,7 @@ pub(crate) fn refusals(inspection: &Inspection, user: &Sid) -> Vec<PrivacyRefusa
         // A NULL DACL grants everyone everything, so nothing else about the
         // DACL matters; the owner still does, because the repair must fix it.
         found.push(PrivacyRefusal::NullDacl);
-        match inspection.owner.as_ref() {
-            Some(owner) if owner == user => {}
-            Some(owner) => found.push(PrivacyRefusal::ForeignOwner(owner.to_sddl())),
-            None => found.push(PrivacyRefusal::Unreadable),
-        }
+        found.extend(owner_refusal(inspection.owner.as_ref(), user));
         return found;
     };
     let mut read_write = false;
@@ -153,15 +149,20 @@ pub(crate) fn refusals(inspection: &Inspection, user: &Sid) -> Vec<PrivacyRefusa
     if !read_write || user_denied {
         found.push(PrivacyRefusal::NoReadWrite);
     }
-    match inspection.owner.as_ref() {
-        Some(owner) if owner == user => {}
-        Some(owner) => found.push(PrivacyRefusal::ForeignOwner(owner.to_sddl())),
-        None => found.push(PrivacyRefusal::Unreadable),
-    }
+    found.extend(owner_refusal(inspection.owner.as_ref(), user));
     if !inspection.protected || inherited {
         found.push(PrivacyRefusal::NotProtected);
     }
     found
+}
+
+/// P4: the owner must be this user; `None` when it is.
+fn owner_refusal(owner: Option<&Sid>, user: &Sid) -> Option<PrivacyRefusal> {
+    match owner {
+        Some(owner) if owner == user => None,
+        Some(owner) => Some(PrivacyRefusal::ForeignOwner(owner.to_sddl())),
+        None => Some(PrivacyRefusal::Unreadable),
+    }
 }
 
 /// Every rule the descriptor breaks for a file of class `what`.
@@ -288,6 +289,24 @@ fn same_place(dir: &File, configured: &Path) -> Result<(), PrivacyRefusal> {
 /// Judge an open directory handle against reparse, locality, the configured
 /// path and P1-P5.
 pub(crate) fn judge_dir(dir: &File, configured: &Path) -> Result<(), PrivacyRefusal> {
+    judge_dir_object(dir, configured)?;
+    first(privacy_refusals(dir))
+}
+
+/// What every files-store call checks of its held directory, as unix checks
+/// "a real directory, this account's own": the object rules of [`judge_dir`]
+/// and the owner, by the same rule as P4 in [`refusals`] (this user). The
+/// DACL rules (P1-P3, P5) stay with the probe, which judges them.
+pub(crate) fn judge_dir_owned(dir: &File, configured: &Path) -> Result<(), PrivacyRefusal> {
+    judge_dir_object(dir, configured)?;
+    let inspection = crate::win_acl::inspect(dir).map_err(|_| PrivacyRefusal::Unreadable)?;
+    let user = user().map_err(|_| PrivacyRefusal::Unreadable)?;
+    owner_refusal(inspection.owner.as_ref(), user).map_or(Ok(()), Err)
+}
+
+/// The object rules: not a reparse point, a directory, a local ACL-keeping
+/// volume, and still the directory the configured path leads to.
+fn judge_dir_object(dir: &File, configured: &Path) -> Result<(), PrivacyRefusal> {
     let attrs = attributes(dir)?;
     if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(PrivacyRefusal::ReparsePoint);
@@ -298,8 +317,7 @@ pub(crate) fn judge_dir(dir: &File, configured: &Path) -> Result<(), PrivacyRefu
     if !crate::win_acl::volume_is_local(dir).map_err(|_| PrivacyRefusal::Unreadable)? {
         return Err(PrivacyRefusal::NotLocal);
     }
-    same_place(dir, configured)?;
-    first(privacy_refusals(dir))
+    same_place(dir, configured)
 }
 
 /// Every rule a lock directory (`fs_lock`) breaks; empty when another
@@ -312,22 +330,7 @@ pub(crate) fn judge_dir(dir: &File, configured: &Path) -> Result<(), PrivacyRefu
 /// The user, SYSTEM and Administrators are trusted, as unix trusts root.
 pub(crate) fn judge_lock_dir(dir: &File, configured: &Path) -> Vec<PrivacyRefusal> {
     use windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD;
-    let attrs = match attributes(dir) {
-        Ok(attrs) => attrs,
-        Err(refusal) => return vec![refusal],
-    };
-    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return vec![PrivacyRefusal::ReparsePoint];
-    }
-    if attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return vec![PrivacyRefusal::NotRegular];
-    }
-    match crate::win_acl::volume_is_local(dir) {
-        Ok(true) => {}
-        Ok(false) => return vec![PrivacyRefusal::NotLocal],
-        Err(_) => return vec![PrivacyRefusal::Unreadable],
-    }
-    if let Err(refusal) = same_place(dir, configured) {
+    if let Err(refusal) = judge_dir_object(dir, configured) {
         return vec![refusal];
     }
     let (Ok(user), Ok(inspection)) = (user(), crate::win_acl::inspect(dir)) else {
@@ -520,6 +523,13 @@ pub(crate) fn create_dir_private(path: &Path) -> io::Result<()> {
 /// Create a store file that is private from its first instant.
 pub(crate) fn create_file_private(path: &Path, share: Share) -> io::Result<File> {
     crate::win_acl::create_file_private(path, user()?, share)
+}
+
+/// Create `name` inside the held directory `dir`, owner-only from its first
+/// instant and unshared; no path is resolved (`win_acl::open_in`). The
+/// directory's volume keeps ACLs: `judge_dir_owned` checked it on this handle.
+pub(crate) fn create_in(dir: &File, name: &str) -> io::Result<File> {
+    crate::win_acl::open_in(dir, name, crate::win_acl::Relative::CreatePrivate(user()?))
 }
 
 /// Flush a file's data and metadata.
