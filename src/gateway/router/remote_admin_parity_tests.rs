@@ -368,9 +368,8 @@ fn masked(body: &Value, side: &str) -> Value {
     body
 }
 
-/// The secret references `body` says it stored: each names its own
-/// gateway's store (a path, a time and a random part), so two gateways never
-/// agree on one. Each is checked to name its field's slot.
+/// The secret references `body` says it stored, each checked to name its
+/// field's slot: they hold a per-gateway path, time and random part.
 fn references(body: &Value, side: &str) -> Vec<String> {
     let Some(stored) = body["secrets_stored"].as_array() else {
         return Vec::new();
@@ -390,17 +389,17 @@ fn references(body: &Value, side: &str) -> Vec<String> {
         .collect()
 }
 
-/// `text` with each of `references` replaced by one placeholder.
+/// `text` with each reference, raw or with JSON/YAML-escaped backslashes (a
+/// Windows path), replaced by one placeholder.
 fn unreferenced(text: &str, references: &[String]) -> String {
     references.iter().fold(text.to_owned(), |text, r| {
-        text.replace(r.as_str(), "<reference>")
+        text.replace(&r.replace('\\', "\\\\"), "<reference>")
+            .replace(r.as_str(), "<reference>")
     })
 }
 
-/// Two gateway.yaml texts agree: the same parsed document (a backend's `env`
-/// is written in the gateway's map order, which differs between processes)
-/// and the same lines in any order, so a lost comment or a layout change
-/// still shows.
+/// Two gateway.yaml texts agree parsed (`env` keys come in per-process map
+/// order) and as lines in any order, so a lost comment still shows.
 fn assert_same_yaml(cli: &str, ui: &str, argv: &[&str]) {
     let parsed = |text: &str| crate::yaml::from_str::<Value>(text).expect("gateway.yaml parses");
     assert_eq!(parsed(cli), parsed(ui), "{argv:?}: the same gateway.yaml");
@@ -409,11 +408,7 @@ fn assert_same_yaml(cli: &str, ui: &str, argv: &[&str]) {
         lines.sort_unstable();
         lines.join("\n")
     };
-    assert_eq!(
-        lines(cli),
-        lines(ui),
-        "{argv:?}: the same gateway.yaml lines"
-    );
+    assert_eq!(lines(cli), lines(ui), "{argv:?}: gateway.yaml lines");
 }
 
 /// One step under the admin key: see [`same_as`].
@@ -742,8 +737,7 @@ async fn a_remote_add_with_env_values_matches_the_ui() {
     );
 }
 
-/// The UI request and the command of each step of this slice, for a caller
-/// the gateway refuses before it reads anything.
+/// Each step's UI request and command, for a caller refused before any read.
 fn refused_steps() -> Vec<(reqwest::Method, String, Option<Value>, Vec<&'static str>)> {
     use reqwest::Method;
     let mut steps: Vec<_> = first_steps()
@@ -781,10 +775,9 @@ fn refused_steps() -> Vec<(reqwest::Method, String, Option<Value>, Vec<&'static 
     steps
 }
 
-/// CLIREMOTE.17: a non-admin, a scoped admin, a revoked key and an expired
-/// key each get the UI's own refusal through every command of this slice:
-/// the same status and body, the gateway's reason shown verbatim, exit 3,
-/// and nothing written or audited differently.
+/// CLIREMOTE.17: a non-admin, a scoped admin, a revoked and an expired key
+/// each get the UI's refusal through every command: the same status and
+/// body, its reason verbatim, exit 3, nothing written or audited apart.
 #[tokio::test]
 async fn each_refused_credential_gets_the_ui_refusal() {
     let url = upstream().await;

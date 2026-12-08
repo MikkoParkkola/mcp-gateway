@@ -615,15 +615,13 @@ fn local_is_hidden_from_help() {
     }
 }
 
-/// A value only the env rows hold: it must reach the request body and
-/// nothing a person sees.
+/// A value only the env rows hold: it reaches the body and nothing shown.
 const VALUE: &str = "remote-env-row-value-5d1a";
 
 /// A fake file system: the bytes at a path (`-` is stdin), or why not.
 type Read = Box<dyn Fn(&Path) -> Result<Vec<u8>, String>>;
 
-/// `inputs` resolved as production resolves them, over a fake environment
-/// holding `API_TOKEN` and the fake file system `read`.
+/// `inputs` resolved as production does, `API_TOKEN` set, over `read`.
 fn values_from(read: Read) -> impl FnOnce(&EnvInputs) -> Values {
     move |inputs| {
         env_values(
@@ -650,15 +648,8 @@ fn no_file() -> Read {
 
 /// The value appears in neither stream of `outcome`.
 fn assert_unshown(outcome: &CliOutcome, argv: &[&str]) {
-    let shown = format!(
-        "{}{}",
-        String::from_utf8_lossy(outcome.stdout()),
-        outcome.stderr()
-    );
-    assert!(
-        !shown.contains(VALUE),
-        "{argv:?}: the value is shown: {shown}"
-    );
+    let shown = String::from_utf8_lossy(outcome.stdout()) + outcome.stderr();
+    assert!(!shown.contains(VALUE), "{argv:?}: shown: {shown}");
 }
 
 /// CLIREMOTE.16: `-e NAME`, `--env-file FILE` and `--env-file -` each put the
@@ -696,16 +687,18 @@ async fn a_remote_add_sends_env_values_by_name_or_file() {
     }
 }
 
-/// CLIREMOTE.16: a value on the command line, a name the environment lacks,
-/// or an env file that cannot be read or is not a JSON object is a usage
-/// error before any request, and no output shows the value.
+/// CLIREMOTE.16: a value on the command line (refused before `--env-file -`
+/// is read, so a refused command never waits on stdin), a name the
+/// environment lacks, or an env file that cannot be read or is not a JSON
+/// object is a usage error before any request, and no output shows the value.
 #[tokio::test]
 async fn a_bad_env_input_is_refused_before_any_send() {
     let on_argv = format!("API_TOKEN={VALUE}");
     let unreadable: Read = Box::new(|_| Err("--env-file vals.json: permission denied".to_owned()));
     let not_json: Read = Box::new(|_| Ok(format!("API_TOKEN={VALUE}").into_bytes()));
-    let rows: [(Vec<&str>, Read); 4] = [
+    let rows: [(Vec<&str>, Read); 5] = [
         (vec!["-e", on_argv.as_str()], no_file()),
+        (vec!["-e", on_argv.as_str(), "--env-file", "-"], no_file()),
         (vec!["-e", "UNSET_NAME"], no_file()),
         (vec!["--env-file", "vals.json"], unreadable),
         (vec!["--env-file", "vals.json"], not_json),
@@ -731,30 +724,6 @@ async fn a_bad_env_input_is_refused_before_any_send() {
         );
         assert_unshown(&outcome, &argv);
     }
-}
-
-/// A value on the command line is refused before `--env-file -` is read: a
-/// refused command never waits on stdin.
-#[tokio::test]
-async fn a_value_on_the_command_line_is_refused_before_stdin_is_read() {
-    let on_argv = format!("API_TOKEN={VALUE}");
-    let argv = [
-        "add",
-        "a",
-        "-e",
-        on_argv.as_str(),
-        "--env-file",
-        "-",
-        "--gateway",
-        GW,
-    ];
-    let (sent, outcome) = drive_with(&argv, GW, values_from(no_file()), || {
-        panic!("a refused env input sends nothing")
-    })
-    .await;
-    assert!(sent.is_empty(), "sent {sent:?}");
-    assert_eq!(outcome.exit(), CliExit::Usage, "{}", outcome.stderr());
-    assert_unshown(&outcome, &argv);
 }
 
 /// A gateway refusal that echoes a submitted env value prints its reason
