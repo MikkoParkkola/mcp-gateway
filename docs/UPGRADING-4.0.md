@@ -166,3 +166,9 @@ wrote under the per-issuer key is simply not read by 3.x.
 Item 10 rolls back the same way: 3.x reads `usage.json`, `transitions.json` and `costs.json`
 from `~/.mcp-gateway` again, so history 4.0.0 recorded under `MCP_GATEWAY_CONFIG_DIR` is not
 seen until you stop 4.0.0 and copy those files back.
+
+Personal account custody does not roll back the same way. Back up the custody store's
+authority and record directories before upgrading. The authority manifest gains an
+`authorization_generations` field once an account is connected, disconnected, marked for
+reconnection or fenced, and older versions refuse a manifest that carries it rather than read
+it. A manifest in which no generation has moved is written exactly as before.

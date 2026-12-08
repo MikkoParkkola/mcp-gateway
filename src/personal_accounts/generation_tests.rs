@@ -9,7 +9,8 @@ use super::{AUTHORITY_FILE, AUTHORITY_SCHEMA, authority_aad, seal_bytes};
 use crate::personal_accounts::consent::GuardedCommit;
 use crate::personal_accounts::storage::{TokenEnvelope, open_bytes};
 use crate::personal_accounts::{
-    AccountKey, AccountLookup, GrantRecord, PersonalAccountStore, StoreConfig,
+    AccountKey, AccountLookup, Authority, AuthorityEntry, FenceOutcome, GrantRecord, GrantState,
+    GrantVersion, PersonalAccountStore, RefreshOutcome, StoreConfig,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -157,6 +158,112 @@ fn old_records_without_generation_still_load() {
         guarded(&store, &offer, &grant("after-upgrade")),
         GuardedCommit::Committed
     );
+}
+
+fn generation(store: &PersonalAccountStore) -> u64 {
+    store
+        .capture_consent(&alice())
+        .expect("capture")
+        .authorization_generation
+}
+
+fn version(of: &GrantRecord) -> GrantVersion {
+    GrantVersion {
+        generation: of.generation.clone(),
+        token_revision: of.token_revision,
+        authorization_epoch: of.authorization_epoch,
+        descriptor_revision: of.descriptor_revision.clone(),
+    }
+}
+
+#[test]
+fn reconnect_required_advances_the_generation_on_both_paths() {
+    // GIVEN: a connected grant on each path
+    let (_root, _config, store) = initialized();
+    let seeded = grant("seed");
+    store.commit_grant(&alice(), &seeded).expect("seed");
+    let before = generation(&store);
+    // WHEN: the descriptor moves
+    store
+        .mark_reconnect_required(&alice(), &"1".repeat(64))
+        .expect("descriptor fence");
+    // THEN: the generation moved with it
+    assert_eq!(generation(&store), before + 1);
+
+    // GIVEN: a fresh connected grant
+    store.commit_grant(&alice(), &seeded).expect("reseed");
+    let before = generation(&store);
+    // WHEN: the provider rejects exactly that grant
+    let outcome = store
+        .fence_expected_version(&alice(), &version(&seeded))
+        .expect("expected-version fence");
+    // THEN: it is fenced, and the generation moved with it
+    assert_eq!(outcome, FenceOutcome::Fenced);
+    assert_eq!(generation(&store), before + 1);
+}
+
+#[test]
+fn refresh_keeps_the_generation() {
+    // GIVEN: a connected grant and an offer captured over it
+    let (_root, _config, store) = initialized();
+    let seeded = grant("seed");
+    store.commit_grant(&alice(), &seeded).expect("seed");
+    let before = generation(&store);
+    // WHEN: its tokens rotate
+    let mut rotated = seeded.clone();
+    rotated.token_revision += 1;
+    rotated.access_token = "rotated".into();
+    let outcome = store
+        .refresh_tokens(&alice(), &version(&seeded), &rotated)
+        .expect("refresh");
+    // THEN: committed, and the authorization generation did not move
+    assert_eq!(outcome, RefreshOutcome::Committed);
+    assert_eq!(generation(&store), before);
+}
+
+/// The manifest shape before the generation existed, field for field.
+#[derive(serde::Serialize)]
+struct LegacyAuthority {
+    instance_id: String,
+    store_epoch: String,
+    commit_revision: u64,
+    entries: BTreeMap<String, AuthorityEntry>,
+}
+
+#[test]
+fn default_generation_manifest_serializes_in_the_old_format() {
+    // GIVEN: an authority holding a grant whose generation never moved
+    let entry = AuthorityEntry {
+        generation: "0123456789abcdef0123456789abcdef".into(),
+        token_revision: 1,
+        authorization_epoch: 1,
+        descriptor_revision: "0".repeat(64),
+        record_basename: None,
+        record_sha256: None,
+        state: GrantState::Revoked,
+        legacy_migration: None,
+    };
+    let digest = alice().digest().expect("digest");
+    let mut current = Authority {
+        instance_id: "gateway-instance".into(),
+        store_epoch: "0123456789abcdef0123456789abcdef".into(),
+        commit_revision: 3,
+        entries: BTreeMap::from([(digest.clone(), entry.clone())]),
+        authorization_generations: BTreeMap::new(),
+    };
+    let legacy = LegacyAuthority {
+        instance_id: current.instance_id.clone(),
+        store_epoch: current.store_epoch.clone(),
+        commit_revision: 3,
+        entries: BTreeMap::from([(digest.clone(), entry)]),
+    };
+    // WHEN / THEN: it is byte-identical to the old shape, so older binaries,
+    // which refuse unknown fields, still read it
+    let old = serde_json::to_vec(&legacy).expect("legacy");
+    assert_eq!(serde_json::to_vec(&current).expect("current"), old);
+    // AND: the field appears only once a generation actually moves
+    current.authorization_generations.insert(digest, 1);
+    assert_ne!(serde_json::to_vec(&current).expect("advanced"), old);
 }
 
 /// Open the sealed manifest, remove `authorization_generations`, reseal it in

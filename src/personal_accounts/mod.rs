@@ -190,8 +190,8 @@ struct Authority {
     store_epoch: String,
     commit_revision: u64,
     entries: BTreeMap<String, AuthorityEntry>,
-    // Per-digest fence counter, kept without a grant; absent in older manifests.
-    #[serde(default)]
+    // Per-digest fence counter (never 0), kept without a grant; omitted while empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     authorization_generations: BTreeMap<String, u64>,
 }
 
