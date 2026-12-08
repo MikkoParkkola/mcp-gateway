@@ -201,7 +201,6 @@ backend" and "fails a capability file" first.**
 | 173 | `meta_mcp.cache_tools` is retired: nothing ever read it. A config that sets it loads and logs one warning; `upgrade` removes it, or names it when it cannot do so safely, and `init` no longer writes it | Run `mcp-gateway upgrade`, or delete the key. To change how long tool lists are cached, set `meta_mcp.cache_ttl` |
 | 174 | Every frame a backend's text reaches a client in passes one screen (content inspection, context integrity, response firewall) on every route. Over HTTP `/mcp` an interim question the firewall would rewrite is refused (-32600), as over stdio, instead of delivered redacted; backend errors, `prompts/get` and `resources/read` bodies, catalogue listings and notifications streamed during a call can now arrive redacted or be refused | None by default. To allow flagged text in a prompt, resource or listing, add a firewall rule whose `tool_match` names the method (`prompts/get`, `resources/read`, ...) |
 | 175 | The per-backend route `POST /mcp/{name}` refuses what `/mcp` refuses under every security posture, with the same code and status: a malformed request, a contradicted or doubled protocol header, an unsupported revision, or a 2026-07-28 request missing its required `_meta`. Before, only `hardened` checked these; elsewhere the route forwarded them to the backend | None for a client whose requests `/mcp` accepts. A client that sent such a request to `/mcp/{name}` gets the refusal `/mcp` gives it and fixes the request |
-| 176 | Search-ranking, transition and cost state is kept under `MCP_GATEWAY_CONFIG_DIR` | If you set that variable, move the three state files across once; see below |
 
 Changes not yet numbered wait in `upgrading.d/` at the repository root, one file per pull request; release preparation numbers them into this list.
 
@@ -4745,19 +4744,6 @@ precautions it does not exercise.
 To go back, follow [Rolling back](#rolling-back): restore the config copy from step 1 and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
-
-## 176. Search-ranking, transition and cost state is kept under `MCP_GATEWAY_CONFIG_DIR`
-
-3.x always kept `usage.json` (the call counts behind search ranking), `transitions.json` and
-`costs.json` in `.mcp-gateway` under your home directory, whatever `MCP_GATEWAY_CONFIG_DIR`
-said. 4.0.0 reads and writes all three in the directory that variable names. A relative value
-is taken from the gateway's working directory, and a leading `~` is not expanded.
-
-Without the variable, or with it set to the absolute path of that home directory, nothing
-moves. Otherwise 4.0.0 starts with no ranking, transition or cost history. To keep it, stop
-3.x and let it exit cleanly, since that is when it saves the ranking and transition files.
-Then copy whichever of the three files exist into the configured directory before the first
-4.0.0 start. 4.0.0 reloads all three at start.
 
 ## After upgrading
 
