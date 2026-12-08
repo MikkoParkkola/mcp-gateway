@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{IdTokenClaims, OidcError, OidcVerifier, VerifiedIdentity, check_audience};
-use crate::config::KeyServerOidcConfig;
+use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
 
 /// Microsoft Entra hosts, matched exactly (sovereign clouds included).
 const ENTRA_HOSTS: [&str; 4] = [
@@ -158,30 +158,99 @@ impl OidcVerifier {
         config: &KeyServerOidcConfig,
         expected: &LoginExpectation<'_>,
     ) -> Result<VerifiedIdentity, LoginError> {
-        let (_provider, claims) = self.verify_signed(token, config).await?;
-        let _ = expected;
+        let (provider, claims) = self.verify_signed(token, config).await?;
+        if provider.issuer != expected.issuer {
+            return Err(LoginError::Issuer);
+        }
+        claims.check_login(provider, expected)?;
         Ok(claims.into_identity())
     }
 }
 
 impl IdTokenClaims {
     fn into_identity(self) -> VerifiedIdentity {
+        // Only the Entra subject rule reads these, so only Entra keeps them.
+        let entra = entra_tenant(&self.iss).is_some();
+        let keep = |v: Option<Value>| match v {
+            Some(Value::String(s)) if entra => Some(s),
+            _ => None,
+        };
         VerifiedIdentity {
+            entra: EntraIds {
+                oid: keep(self.login.oid),
+                tid: keep(self.login.tid),
+            },
             subject: self.sub,
             email: self.email.unwrap_or_default(),
             name: self.name,
             groups: self.groups.unwrap_or_default(),
             issuer: self.iss,
-            entra: EntraIds::default(),
         }
+    }
+
+    /// The login leg's own audience, `azp`, nonce and domain rules.
+    fn check_login(
+        &self,
+        provider: &KeyServerProviderConfig,
+        expected: &LoginExpectation<'_>,
+    ) -> Result<(), LoginError> {
+        let client = Some(expected.client_id);
+        let aud = match &self.aud {
+            Value::Array(members) if members.len() == 1 => members[0].as_str(),
+            other => other.as_str(),
+        };
+        if expected.client_id.is_empty() || aud != client {
+            return Err(LoginError::Audience);
+        }
+        if self
+            .login
+            .azp
+            .as_ref()
+            .is_some_and(|azp| azp.as_str() != client)
+        {
+            return Err(LoginError::AuthorizedParty);
+        }
+        let nonce = self.login.nonce.as_ref().and_then(Value::as_str);
+        if expected.nonce.is_empty() || nonce != Some(expected.nonce) {
+            return Err(LoginError::Nonce);
+        }
+        if provider.allowed_domains.is_empty() {
+            return Ok(());
+        }
+        self.check_login_domain(provider)
+    }
+
+    /// `allowed_domains` for the login leg: Entra sends no `email_verified`,
+    /// so there the issuer-path tenant must match `tid` instead.
+    fn check_login_domain(&self, provider: &KeyServerProviderConfig) -> Result<(), LoginError> {
+        if let Some(tenant) = entra_tenant(&provider.issuer) {
+            if self.login.tid.as_ref().and_then(Value::as_str) != Some(tenant) {
+                return Err(LoginError::Tenant);
+            }
+        } else if self.login.email_verified != Some(Value::Bool(true)) {
+            return Err(LoginError::EmailUnverified);
+        }
+        let domain = self
+            .email
+            .as_deref()
+            .and_then(|email| email.rsplit_once('@'))
+            .filter(|(local, _)| !local.is_empty())
+            .map(|(_, domain)| domain);
+        let allowed = domain.is_some_and(|d| provider.allowed_domains.iter().any(|a| a == d));
+        allowed.then_some(()).ok_or(LoginError::DomainNotAllowed)
     }
 }
 
 /// The tenant in an Entra-shaped issuer (`https://<entra host>/<tenant>/v2.0`),
 /// or `None` for any other issuer.
 fn entra_tenant(issuer: &str) -> Option<&str> {
-    let _ = (issuer, ENTRA_HOSTS);
-    None
+    let (host, path) = issuer.strip_prefix("https://")?.split_once('/')?;
+    let tenant = path.strip_suffix("/v2.0")?;
+    let tenant_ok = !tenant.is_empty()
+        && tenant
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    (ENTRA_HOSTS.contains(&host) && tenant_ok).then_some(tenant)
 }
 
 /// Whether the browser-proven `login` identity is the `requester`, under the
@@ -199,8 +268,19 @@ pub fn match_subject(
     requester: &VerifiedIdentity,
     login: &VerifiedIdentity,
 ) -> Result<(), SubjectMismatch> {
-    let _ = (requester, login);
-    Ok(())
+    if requester.issuer != login.issuer {
+        return Err(SubjectMismatch::Different);
+    }
+    let Some(tenant) = entra_tenant(&requester.issuer) else {
+        let same = !requester.subject.is_empty() && requester.subject == login.subject;
+        return same.then_some(()).ok_or(SubjectMismatch::Different);
+    };
+    let Some(oid) = requester.entra.oid.as_deref().filter(|o| !o.is_empty()) else {
+        return Err(SubjectMismatch::RequesterLacksOid);
+    };
+    let in_tenant = |id: &VerifiedIdentity| id.entra.tid.as_deref() == Some(tenant);
+    let same = in_tenant(requester) && in_tenant(login) && login.entra.oid.as_deref() == Some(oid);
+    same.then_some(()).ok_or(SubjectMismatch::Different)
 }
 
 #[cfg(test)]
