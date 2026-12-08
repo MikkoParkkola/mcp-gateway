@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::records::{load_records, write_record};
+use super::records::{load_records_strict, write_record};
 
 /// How long an id is remembered.
 const WINDOW: chrono::Duration = crate::duration_bound::delta!(hours, 24);
@@ -28,13 +28,18 @@ struct SeenFile {
 pub(crate) struct Seen {
     dir: PathBuf,
     max_per_route: usize,
-    routes: Mutex<Option<HashMap<String, SeenFile>>>,
-    /// Asked before `dir` is read or written: a refused directory is neither,
-    /// and ids stay in memory.
-    gate: super::records::DirGate,
-    /// Whether `dir`'s records have been merged into `routes` yet: on the
-    /// first call the directory is usable, not necessarily the first call.
-    merged: std::sync::atomic::AtomicBool,
+    state: Mutex<SeenState>,
+}
+
+/// The seen-sets in memory and how they stand against `dir`, under one lock.
+#[derive(Default)]
+struct SeenState {
+    routes: HashMap<String, SeenFile>,
+    /// Whether `dir`'s records have been merged in, from a load that fully
+    /// succeeded. Nothing is written before.
+    loaded: bool,
+    /// Whether the last check of `dir` failed (the warn is not repeated).
+    failing: bool,
 }
 
 impl Seen {
@@ -42,15 +47,31 @@ impl Seen {
         Self {
             dir,
             max_per_route,
-            routes: Mutex::new(None),
-            gate: super::records::DirGate::new(),
-            merged: std::sync::atomic::AtomicBool::new(false),
+            state: Mutex::new(SeenState::default()),
         }
     }
 
-    fn dir_ok(&self) -> bool {
-        self.gate
-            .usable(&self.dir, "seen", "inbound ids are kept in memory only")
+    /// Whether this call may write `dir`: checked anew, and with `dir`'s
+    /// records merged into memory first if they are not yet.
+    fn ready(&self, state: &mut SeenState) -> bool {
+        let lost = "inbound ids are kept in memory only";
+        if !super::records::usable_dir(&self.dir, &mut state.failing, "seen", lost) {
+            return false;
+        }
+        if state.loaded {
+            return true;
+        }
+        match load_records_strict::<SeenFile>(&self.dir) {
+            Ok(stored) => {
+                merge_stored(&mut state.routes, stored, self.max_per_route);
+                state.loaded = true;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "events: seen records not loaded; tried again on the next id");
+                false
+            }
+        }
     }
 
     /// Record `key` for `route` at `now`; `false` when it was already seen
@@ -60,12 +81,9 @@ impl Seen {
     /// `seen_max_per_route` ids); an append log with periodic compaction is
     /// the upgrade if a busy route makes this measurable.
     pub(crate) fn first_sighting(&self, route: &str, key: &str, now: DateTime<Utc>) -> bool {
-        let mut guard = self.routes.lock();
-        let routes = guard.get_or_insert_with(HashMap::new);
-        if self.dir_ok() && !self.merged.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            self.merge_stored(routes);
-        }
-        let file = routes.entry(route.to_owned()).or_insert_with(|| SeenFile {
+        let mut guard = self.state.lock();
+        let persist = self.ready(&mut guard);
+        let file = guard.routes.entry(route.to_owned()).or_insert_with(|| SeenFile {
             v: 1,
             route: route.to_owned(),
             seen: HashMap::new(),
@@ -75,16 +93,8 @@ impl Seen {
             return false;
         }
         file.seen.insert(key.to_owned(), now);
-        if file.seen.len() > self.max_per_route {
-            let mut by_age: Vec<(DateTime<Utc>, String)> =
-                file.seen.iter().map(|(k, at)| (*at, k.clone())).collect();
-            by_age.sort();
-            let over = file.seen.len() - self.max_per_route;
-            for (_, old) in by_age.into_iter().take(over) {
-                file.seen.remove(&old);
-            }
-        }
-        if !self.dir_ok() {
+        hold_to(&mut file.seen, self.max_per_route);
+        if !persist {
             return true;
         }
         let persisted = write_record(&self.dir, &file_name(route), &*file)
@@ -97,23 +107,44 @@ impl Seen {
         }
         true
     }
+}
 
-    /// Adds `dir`'s records under what `routes` already holds: an id seen
-    /// in memory keeps its time.
-    fn merge_stored(&self, routes: &mut HashMap<String, SeenFile>) {
-        use std::collections::hash_map::Entry;
-        for (_, file) in load_records::<SeenFile>(&self.dir) {
-            match routes.entry(file.route.clone()) {
-                Entry::Vacant(slot) => {
-                    slot.insert(file);
-                }
-                Entry::Occupied(mut held) => {
-                    for (id, at) in file.seen {
-                        held.get_mut().seen.entry(id).or_insert(at);
-                    }
+/// Adds the `stored` seen-sets under what `routes` already holds (an id seen
+/// in memory keeps its time), then holds every route to `max` ids.
+fn merge_stored(
+    routes: &mut HashMap<String, SeenFile>,
+    stored: Vec<(PathBuf, SeenFile)>,
+    max: usize,
+) {
+    use std::collections::hash_map::Entry;
+    for (_, file) in stored {
+        match routes.entry(file.route.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(file);
+            }
+            Entry::Occupied(mut held) => {
+                for (id, at) in file.seen {
+                    held.get_mut().seen.entry(id).or_insert(at);
                 }
             }
         }
+    }
+    for file in routes.values_mut() {
+        hold_to(&mut file.seen, max);
+    }
+}
+
+/// Drops the oldest ids (ties by id) until at most `max` remain.
+fn hold_to(seen: &mut HashMap<String, DateTime<Utc>>, max: usize) {
+    while seen.len() > max {
+        let Some(oldest) = seen
+            .iter()
+            .min_by_key(|&(id, at)| (*at, id.clone()))
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        seen.remove(&oldest);
     }
 }
 

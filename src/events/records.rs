@@ -432,22 +432,26 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
             Refused::ForeignOwner => Error::new(
                 ErrorKind::PermissionDenied,
-                Final(std::format!(
+                std::format!(
                     "{shown} belongs to another account; refusing to use it as a private directory"
-                )),
+                ),
             ),
             Refused::NotDir => Error::new(
                 ErrorKind::PermissionDenied,
-                Final(std::format!(
-                    "{shown} is not a directory (a link is not followed)"
-                )),
+                std::format!("{shown} is not a directory (a link is not followed)"),
             ),
             Refused::Io(e) => e,
         };
-        std::fs::DirBuilder::new()
+        // A file already at the path falls through to the judge, which
+        // refuses it as not a directory.
+        match std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)?;
+            .create(dir)
+        {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
         let shown = dir.display();
         let owner = crate::secret_store::expected_owner();
         let opened = match HeldDir::open_owned(dir, owner) {
@@ -484,66 +488,27 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The payload of a [`create_private_dir`] refusal that stays true until
-/// someone changes the directory: another account's, or not a directory.
-#[derive(Debug)]
-#[cfg_attr(
-    not(unix),
-    expect(dead_code, reason = "only the unix helper refuses for good")
-)]
-struct Final(String);
-
-impl std::fmt::Display for Final {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Final {}
-
-/// A store's private directory, asked about until the answer is final. Made
-/// and owned, or refused for good, is remembered; a passing I/O error is
-/// asked again on the next use, warned once per run of failures.
-pub(crate) struct DirGate {
-    verdict: std::sync::OnceLock<bool>,
-    failing: std::sync::atomic::AtomicBool,
-}
-
-impl DirGate {
-    pub(crate) const fn new() -> Self {
-        Self {
-            verdict: std::sync::OnceLock::new(),
-            failing: std::sync::atomic::AtomicBool::new(false),
+/// Whether a store may read and write `dir` for this one call, asked anew
+/// every time: any refusal or failure means memory only for the call.
+/// `failing` (kept under the store's own lock) limits the warn to the first
+/// of a run of them; `store` names the store, `lost` what memory-only costs.
+pub(crate) fn usable_dir(
+    dir: &Path,
+    failing: &mut bool,
+    store: &'static str,
+    lost: &'static str,
+) -> bool {
+    match create_private_dir(dir) {
+        Ok(()) => {
+            *failing = false;
+            true
         }
-    }
-
-    /// Whether `dir` may be read and written now. `store` names it in the
-    /// warn, `lost` says what a refusal costs.
-    pub(crate) fn usable(&self, dir: &Path, store: &'static str, lost: &'static str) -> bool {
-        use std::sync::atomic::Ordering;
-        if let Some(&usable) = self.verdict.get() {
-            return usable;
-        }
-        let path = dir.display();
-        match create_private_dir(dir) {
-            Ok(()) => {
-                self.failing.store(false, Ordering::Relaxed);
-                *self.verdict.get_or_init(|| true)
+        Err(error) => {
+            if !std::mem::replace(failing, true) {
+                let path = dir.display();
+                tracing::warn!(%error, %path, store, lost, "events: private directory not usable");
             }
-            Err(error)
-                if error
-                    .get_ref()
-                    .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Final>) =>
-            {
-                tracing::warn!(%error, %path, store, lost, "events: private directory refused");
-                *self.verdict.get_or_init(|| false)
-            }
-            Err(error) => {
-                if !self.failing.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(%error, %path, store, lost, "events: private directory unavailable; asked again on next use");
-                }
-                false
-            }
+            false
         }
     }
 }
@@ -666,14 +631,7 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         let parsed =
             crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|v| {
-                    v.get("v")
-                        .and_then(Value::as_u64)
-                        // No build wrote a version 0.
-                        .is_some_and(|v| (1..=u64::from(MAX_LOADABLE_VERSION)).contains(&v))
-                })
-                .and_then(|v| serde_json::from_value::<T>(v).ok());
+                .and_then(|bytes| parse_record::<T>(&bytes));
         if let Some(record) = parsed {
             records.push((path, record));
         } else {
@@ -683,6 +641,49 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         }
     }
     records
+}
+
+/// One record's bytes as `T`, if its stored version is one this build loads
+/// (1 up to `MAX_LOADABLE_VERSION`; none was ever written as 0).
+fn parse_record<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let version = value.get("v")?.as_u64()?;
+    if version == 0 || version > u64::from(MAX_LOADABLE_VERSION) {
+        return None;
+    }
+    serde_json::from_value(value).ok()
+}
+
+/// [`load_records`] for a store that merges what it stored before it writes
+/// again: a listing or read that fails for a passing reason is an error, so
+/// a partial load is never taken for a whole one. A record refused for its
+/// mode or owner, gone since the listing, or of a shape this build cannot
+/// read is skipped and logged, as there.
+pub(crate) fn load_records_strict<T: for<'de> Deserialize<'de>>(
+    dir: &Path,
+) -> std::io::Result<Vec<(PathBuf, T)>> {
+    use std::io::ErrorKind;
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if !is_record_file(&path) {
+            continue;
+        }
+        let read =
+            crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord);
+        let record = match read {
+            Ok(bytes) => parse_record::<T>(&bytes),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        match record {
+            Some(record) => records.push((path, record)),
+            None => tracing::warn!(dir = %dir.display(), "events store record skipped"),
+        }
+    }
+    Ok(records)
 }
 
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {

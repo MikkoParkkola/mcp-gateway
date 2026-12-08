@@ -217,13 +217,21 @@ pub(crate) struct ScheduleSource {
     max_timers: usize,
     max_per_principal: usize,
     timers: parking_lot::Mutex<HashMap<String, Timer>>,
-    /// Last emitted tick per timer key, read from `dir` once.
-    last: parking_lot::Mutex<Option<HashMap<String, DateTime<Utc>>>>,
-    /// Asked before `dir` is read or written; see [`Self::dir_ok`].
-    gate: super::records::DirGate,
-    /// Whether `dir`'s ticks have been merged into `last` yet: on the first
-    /// tick the directory is usable.
-    merged: std::sync::atomic::AtomicBool,
+    /// Tick state and how it stands against `dir`, under one lock.
+    state: parking_lot::Mutex<TickState>,
+}
+
+/// The last emitted tick per timer key, merged from `dir` before the first
+/// write, from a load that fully succeeded.
+#[derive(Default)]
+struct TickState {
+    last: HashMap<String, DateTime<Utc>>,
+    loaded: bool,
+    /// Whether the last check of `dir` failed (the warn is not repeated).
+    failing: bool,
+    /// Timers stopped before `dir` was loaded: their stored ticks are
+    /// removed at the merge, not taken back.
+    stopped: std::collections::HashSet<String>,
 }
 
 impl ScheduleSource {
@@ -234,24 +242,44 @@ impl ScheduleSource {
             max_timers: hub.config.schedule.max_timers,
             max_per_principal: hub.config.schedule.max_timers_per_principal,
             timers: parking_lot::Mutex::new(HashMap::new()),
-            last: parking_lot::Mutex::new(None),
-            gate: super::records::DirGate::new(),
-            merged: std::sync::atomic::AtomicBool::new(false),
+            state: parking_lot::Mutex::new(TickState::default()),
         }
     }
 
-    /// Adds `dir`'s recorded ticks under what `last` already holds.
-    fn merge_stored(&self, last: &mut HashMap<String, DateTime<Utc>>) {
-        for (_, fired) in super::records::load_records::<Fired>(&self.dir) {
-            last.entry(fired.key).or_insert(fired.last);
+    /// Whether this call may write `dir`: checked anew, and with `dir`'s
+    /// ticks merged in first if they are not yet. A stored tick is taken
+    /// back unless memory holds a later one (the floors' maximum), and a
+    /// stopped timer's is removed. Without `dir`, no tick is recorded and,
+    /// by the floor's rule, none is sent.
+    fn ready(&self, state: &mut TickState) -> bool {
+        let lost = "scheduled ticks are not sent";
+        if !super::records::usable_dir(&self.dir, &mut state.failing, "schedule", lost) {
+            return false;
         }
-    }
-
-    /// Whether `dir` may be used now. A refused directory is neither read nor
-    /// written, so no tick is recorded and, by the floor's rule, none is sent.
-    fn dir_ok(&self) -> bool {
-        self.gate
-            .usable(&self.dir, "schedule", "scheduled ticks are not sent")
+        if state.loaded {
+            return true;
+        }
+        let stored = match super::records::load_records_strict::<Fired>(&self.dir) {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%error, "events: schedule ticks not loaded; tried again on the next tick");
+                return false;
+            }
+        };
+        for (_, fired) in stored {
+            if state.stopped.contains(&fired.key) {
+                if let Err(error) = super::records::remove_record(&self.dir, &fired_file(&fired.key))
+                {
+                    tracing::warn!(%error, "events: stopped timer's tick state not removed");
+                }
+                continue;
+            }
+            let held = state.last.entry(fired.key).or_insert(fired.last);
+            *held = (*held).max(fired.last);
+        }
+        state.stopped.clear();
+        state.loaded = true;
+        true
     }
 
     /// Fire every timer whose expression matches the minute of `now` and
@@ -271,12 +299,10 @@ impl ScheduleSource {
             .filter(|(_, timer)| due(timer, minute))
             .map(|(key, timer)| (key.clone(), timer.label.clone()))
             .collect();
-        let mut guard = self.last.lock();
-        let last = guard.get_or_insert_with(HashMap::new);
-        if self.dir_ok() && !self.merged.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            self.merge_stored(last);
-        }
-        self.prune(last, minute);
+        let mut guard = self.state.lock();
+        let persist = self.ready(&mut guard);
+        let last = &mut guard.last;
+        self.prune(last, minute, persist);
         // Logged once `guard` is released.
         let mut unpersisted = Vec::new();
         for (key, label) in firing {
@@ -292,6 +318,12 @@ impl ScheduleSource {
             }) {
                 continue;
             }
+            // Not durable, not sent: an unrecorded tick could repeat after a
+            // restart and break the floor. Without `dir`, memory gets no
+            // floor either, so it never holds one `dir` lacks.
+            if !persist {
+                continue;
+            }
             last.insert(key.clone(), minute);
             // Written before the emit: a restart in this minute reads it back.
             let fired = Fired {
@@ -299,11 +331,6 @@ impl ScheduleSource {
                 key: key.clone(),
                 last: minute,
             };
-            // Not durable, not sent: an unrecorded tick could repeat after a
-            // restart and break the floor. A refused directory records none.
-            if !self.dir_ok() {
-                continue;
-            }
             if let Err(error) = super::records::write_record(&self.dir, &fired_file(&key), &fired)
                 .and_then(super::records::Placed::durable)
             {
@@ -334,7 +361,7 @@ impl ScheduleSource {
     /// whose subscriptions ended while the gateway was down never see
     /// `on_last_subscriber`. A day, not at once: at startup the timers are
     /// restarted after the first tick may already have run.
-    fn prune(&self, last: &mut HashMap<String, DateTime<Utc>>, now: DateTime<Utc>) {
+    fn prune(&self, last: &mut HashMap<String, DateTime<Utc>>, now: DateTime<Utc>, persist: bool) {
         let timers = self.timers.lock();
         let stale: Vec<String> = last
             .iter()
@@ -346,7 +373,7 @@ impl ScheduleSource {
         drop(timers);
         for key in stale {
             last.remove(&key);
-            if !self.dir_ok() {
+            if !persist {
                 continue;
             }
             if let Err(error) = super::records::remove_record(&self.dir, &fired_file(&key)) {
@@ -557,13 +584,15 @@ impl EventSource for ScheduleSource {
     }
 
     /// The timer stops and its last-tick state goes with it, so timer churn
-    /// leaves nothing behind.
+    /// leaves nothing behind. Without `dir`, the stop is remembered and the
+    /// stored tick removed at the merge.
     async fn on_last_subscriber(&self, key: &str) {
         self.timers.lock().remove(key);
-        if let Some(last) = self.last.lock().as_mut() {
-            last.remove(key);
-        }
-        if !self.dir_ok() {
+        let mut state = self.state.lock();
+        let persist = self.ready(&mut state);
+        state.last.remove(key);
+        if !persist {
+            state.stopped.insert(key.to_owned());
             return;
         }
         if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
