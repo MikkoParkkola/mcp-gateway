@@ -14,6 +14,10 @@
 
 use serde_json::{Value, json};
 
+#[path = "trace_onward.rs"]
+mod onward;
+pub(crate) use onward::{Onward, onward_for_attempt};
+
 /// A `traceparent`, and whatever vendor state travelled with it.
 ///
 /// Every field is independently optional because the three are governed by two
@@ -369,5 +373,18 @@ mod tests {
     fn parent_of(traceparent: &str) -> Option<String> {
         TraceContext::from_meta(&json!({ "traceparent": traceparent }))
             .and_then(|tc| tc.trace_id().map(str::to_string))
+    }
+
+    #[test]
+    fn a_tab_around_a_comma_keeps_a_valid_tracestate() {
+        // W3C OWS is space or tab: the meta route must not drop, before the
+        // HTTP hop ever sees it, state the HTTP validator would relay.
+        let onward = TraceContext::from_meta(&json!({
+            "traceparent": TRACEPARENT,
+            "tracestate": "a=1,\tb=2",
+        }))
+        .expect("the traceparent is valid")
+        .to_meta();
+        assert_eq!(onward["tracestate"], json!("a=1,\tb=2"));
     }
 }
