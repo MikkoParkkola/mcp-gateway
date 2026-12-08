@@ -179,6 +179,7 @@ fn authority_naming(config: &StoreConfig, basename: &str, state: GrantState) -> 
                 legacy_migration: None,
             },
         )]),
+        authorization_generations: BTreeMap::new(),
     }
 }
 

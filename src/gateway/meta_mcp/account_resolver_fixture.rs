@@ -70,7 +70,7 @@ use crate::personal_accounts::identity::AccountDescriptor as AccountKeyDescripto
 use crate::personal_accounts::{
     AccountCustody, AccountKey, GrantRecord, PersonalAccountStore, StoreConfig,
 };
-use crate::personal_accounts::{ConsentExpectation, CustodyHandle, GrantVersion};
+use crate::personal_accounts::{ConsentExpectation, CustodyHandle, GrantVersion, PriorGrant};
 use crate::personal_accounts::{
     CredentialLease, CredentialReleaseObserver, ProviderRefreshError, RefreshProvider,
     ReleasedCredentials, TokenRefresh,
@@ -224,23 +224,29 @@ pub(super) fn grant(access_token: &str, expires_at: u64) -> GrantRecord {
 }
 
 /// The `(expectation, record)` pair that publishes a genuinely NEW grant on top
-/// of `current` for the SAME account: the compare-and-set expectation naming the
-/// grant now in the store, and a successor at [`REFRESHED_REVISION`] carrying
-/// different token material. Used to reconnect an account underneath a
+/// of `current` for the SAME account: the compare-and-set expectation captured
+/// through the REAL custody handle, and a successor at [`REFRESHED_REVISION`]
+/// carrying different token material. Used to reconnect an account underneath a
 /// credential that was already prepared.
-pub(super) fn reconnect_from(
+pub(super) async fn reconnect_from(
+    custody: &Custody,
+    account: &AccountKey,
     current: &GrantRecord,
     access_token: &str,
 ) -> (ConsentExpectation, GrantRecord) {
-    let expectation = ConsentExpectation::Connected(GrantVersion {
-        generation: current.generation.clone(),
-        token_revision: current.token_revision,
-        authorization_epoch: current.authorization_epoch,
-        descriptor_revision: current.descriptor_revision.clone(),
-    });
+    let expectation = capture(custody, account).await;
     let mut next = grant(access_token, current.expires_at);
     next.token_revision = REFRESHED_REVISION;
     (expectation, next)
+}
+
+/// The store's own capture, generation included, through live custody.
+async fn capture(custody: &Custody, account: &AccountKey) -> ConsentExpectation {
+    custody
+        .handle
+        .capture_consent(account)
+        .await
+        .expect("the consent expectation must capture through real custody")
 }
 
 /// Revoke `current` through the REAL custody handle, then publish a successor
@@ -250,9 +256,9 @@ pub(super) fn reconnect_from(
 /// through the live `CustodyHandle`, so this is the real publication path and
 /// not a store a test reopened behind custody's back.
 ///
-/// The CAS expectation named here is `Revoked`, matching the state
-/// `invalidate` just committed: a `Connected` expectation would be asking the
-/// store to compare against a state that no longer exists, and the commit
+/// The CAS expectation is captured after `invalidate`, and asserted to be the
+/// `Revoked` tombstone it just committed: a `Connected` expectation would ask
+/// the store to compare against a state that no longer exists, and the commit
 /// would be fenced.
 pub(super) async fn revoke_and_reconnect(
     custody: &Custody,
@@ -265,12 +271,17 @@ pub(super) async fn revoke_and_reconnect(
         .invalidate(account)
         .await
         .expect("the seeded grant must revoke through real custody");
-    let expectation = ConsentExpectation::Revoked(GrantVersion {
-        generation: current.generation.clone(),
-        token_revision: current.token_revision,
-        authorization_epoch: current.authorization_epoch,
-        descriptor_revision: current.descriptor_revision.clone(),
-    });
+    let expectation = capture(custody, account).await;
+    assert_eq!(
+        expectation.prior,
+        PriorGrant::Revoked(GrantVersion {
+            generation: current.generation.clone(),
+            token_revision: current.token_revision,
+            authorization_epoch: current.authorization_epoch,
+            descriptor_revision: current.descriptor_revision.clone(),
+        }),
+        "the capture must name the tombstone `invalidate` just committed"
+    );
     let mut next = grant(access_token, current.expires_at);
     next.generation = RECONNECT_GENERATION.to_string();
     custody

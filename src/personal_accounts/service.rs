@@ -108,8 +108,19 @@ pub(crate) trait CredentialReleaseObserver: Send + Sync {
 }
 
 /// Non-secret prior state a consent journey captured before talking to a provider.
+///
+/// `authorization_generation` is the account key's durable fence counter. It
+/// exists with or without a grant, so an offer captured over absence is fenced
+/// by the same comparison as one captured over a connected grant.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ConsentExpectation {
+pub(crate) struct ConsentExpectation {
+    pub(crate) prior: PriorGrant,
+    pub(crate) authorization_generation: u64,
+}
+
+/// The grant state an expectation captured, without credential bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PriorGrant {
     Absent,
     Connected(GrantVersion),
     Revoked(GrantVersion),
@@ -117,19 +128,26 @@ pub(crate) enum ConsentExpectation {
 }
 
 impl ConsentExpectation {
-    /// Snapshot lookup without retaining credential bytes.
-    pub(crate) fn captured(lookup: &AccountLookup) -> Self {
-        match lookup {
-            AccountLookup::Absent => Self::Absent,
-            AccountLookup::Connected(record) => Self::Connected(GrantVersion {
-                generation: record.generation.clone(),
-                token_revision: record.token_revision,
-                authorization_epoch: record.authorization_epoch,
-                descriptor_revision: record.descriptor_revision.clone(),
-            }),
-            AccountLookup::Revoked(version) => Self::Revoked(version.clone()),
-            AccountLookup::ReconnectRequired(version) => Self::ReconnectRequired(version.clone()),
+    /// Snapshot a lookup and the generation read under the same acquisition.
+    pub(crate) fn captured(lookup: &AccountLookup, authorization_generation: u64) -> Self {
+        let prior = match lookup {
+            AccountLookup::Absent => PriorGrant::Absent,
+            AccountLookup::Connected(record) => PriorGrant::Connected(version_of(record)),
+            AccountLookup::Revoked(version) => PriorGrant::Revoked(version.clone()),
+            AccountLookup::ReconnectRequired(version) => {
+                PriorGrant::ReconnectRequired(version.clone())
+            }
+        };
+        Self {
+            prior,
+            authorization_generation,
         }
+    }
+
+    /// Absence on a key that was never fenced: a fresh store's capture.
+    #[cfg(test)]
+    pub(crate) fn absent() -> Self {
+        Self::captured(&AccountLookup::Absent, 0)
     }
 }
 

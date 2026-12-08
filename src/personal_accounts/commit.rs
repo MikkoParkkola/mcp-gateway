@@ -42,6 +42,13 @@ use std::path::Path;
 #[path = "repair_tests.rs"]
 mod repair_tests;
 
+// The durable authorization generation: fences, tombstones and the
+// generation-checked consent commit. A child here for the sealing helpers the
+// legacy-manifest case needs.
+#[cfg(all(test, unix))]
+#[path = "generation_tests.rs"]
+mod generation_tests;
+
 /// One named persistence boundary. The fault control is `cfg(test)`-only, so
 /// the call sites are too; in a release build this expands to nothing and the
 /// nine names cost nothing. A macro rather than a function because the enum it
@@ -468,6 +475,23 @@ fn refusal_as_fault(refusal: &ManifestRefusal) -> AccountError {
     }
 }
 
+impl Authority {
+    /// The account key's authorization generation. A key never fenced is 0.
+    pub(in crate::personal_accounts) fn authorization_generation(&self, _digest: &str) -> u64 {
+        0
+    }
+}
+
+/// Advance the account key's authorization generation and nothing else.
+#[cfg(unix)]
+pub(in crate::personal_accounts) fn fence_authorization(
+    _config: &StoreConfig,
+    _slot: &mut Option<Authority>,
+    _account: &AccountKey,
+) -> Result<(), AccountError> {
+    Ok(())
+}
+
 #[cfg(unix)]
 #[cfg_attr(
     all(not(test), not(kani)),
@@ -586,6 +610,17 @@ pub(in crate::personal_accounts) fn fence_expected_version(
     _account: &AccountKey,
     _expected: &GrantVersion,
 ) -> Result<FenceOutcome, AccountError> {
+    Err(AccountError::InvalidConfiguration)
+}
+
+/// Without the unix writers there is no durable counter to move.
+#[cfg(not(unix))]
+pub(in crate::personal_accounts) fn fence_authorization(
+    config: &StoreConfig,
+    slot: &mut Option<Authority>,
+    account: &AccountKey,
+) -> Result<(), AccountError> {
+    let _ = (config, slot, account);
     Err(AccountError::InvalidConfiguration)
 }
 

@@ -341,6 +341,7 @@ fn empty_authority(config: &StoreConfig) -> Result<Authority, AccountError> {
         store_epoch: hex::encode(epoch),
         commit_revision: 0,
         entries: std::collections::BTreeMap::new(),
+        authorization_generations: std::collections::BTreeMap::new(),
     })
 }
 

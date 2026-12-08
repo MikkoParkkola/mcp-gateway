@@ -264,6 +264,17 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             .await
     }
 
+    /// Capture the expectation a consent offer will later commit against.
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired by the consent journey"))]
+    pub(crate) async fn capture_consent(
+        &self,
+        account: &AccountKey,
+    ) -> Result<ConsentExpectation, CustodyError> {
+        let account = account.clone();
+        self.offload(move |service| Ok(service.store().capture_consent(&account)?))
+            .await
+    }
+
     /// Stop accepting, let in-flight work finish, then release the store so
     /// both file locks are freed.
     ///

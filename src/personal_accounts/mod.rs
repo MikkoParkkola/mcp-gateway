@@ -175,12 +175,10 @@ pub(crate) enum AccountLookup {
 /// Lifetime-owned durable personal store.
 pub(crate) struct PersonalAccountStore {
     config: StoreConfig,
-    // `None` means poisoned: a failure after the manifest rename left this copy
-    // unable to vouch for itself, so it refuses instead of serving a state the
-    // durable authority may already have superseded. A restart re-reads it.
+    // `None` means poisoned: a post-rename failure left this copy unable to vouch
+    // for itself, so it refuses rather than serve state a restart would re-read.
     authority: parking_lot::Mutex<Option<Authority>>,
-    // Both halves must remain exclusively owned even if another configuration
-    // incorrectly pairs one of the directories with a different counterpart.
+    // Both halves stay exclusively owned even if a config mispairs a directory.
     _record_lock: crate::fs_lock::ExclusiveFileLock,
     _authority_lock: crate::fs_lock::ExclusiveFileLock,
 }
@@ -192,6 +190,9 @@ struct Authority {
     store_epoch: String,
     commit_revision: u64,
     entries: BTreeMap<String, AuthorityEntry>,
+    // Per-digest fence counter, kept without a grant; absent in older manifests.
+    #[serde(default)]
+    authorization_generations: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -529,11 +530,9 @@ impl PersonalAccountStore {
         storage::commit::revoke(&self.config, &mut authority, account)
     }
 
-    /// Fence the grant a provider rejected, and only while it is still the
-    /// live one. Distinct from `mark_reconnect_required`, which fences on a
-    /// DESCRIPTOR move and deliberately does nothing when the descriptor is
-    /// unchanged; this one compares the whole expected version instead, under
-    /// the same single acquisition that publishes the fence.
+    /// Fence the grant a provider rejected, only while it is still live. Unlike
+    /// `mark_reconnect_required`, which fences on a DESCRIPTOR move, this
+    /// compares the whole expected version under the acquisition that publishes.
     pub(crate) fn fence_expected_version(
         &self,
         account: &AccountKey,
@@ -591,8 +590,8 @@ impl PersonalAccountStore {
 pub(crate) use service::CredentialLease;
 #[cfg(test)]
 pub(crate) use service::{
-    ConsentExpectation, CredentialReleaseObserver, ProviderRefreshError, RefreshProvider,
-    ReleasedCredentials, TokenRefresh,
+    ConsentExpectation, CredentialReleaseObserver, PriorGrant, ProviderRefreshError,
+    RefreshProvider, ReleasedCredentials, TokenRefresh,
 };
 #[cfg(test)]
 pub(crate) use worker::CustodyHandle;

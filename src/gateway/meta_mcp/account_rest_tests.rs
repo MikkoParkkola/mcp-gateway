@@ -1316,7 +1316,7 @@ async fn a_reconnected_grant_refuses_the_credential_prepared_under_the_old_one()
         "the warm entry must be Alice's own account credential, not the legacy trap"
     );
 
-    let (expectation, reconnected) = reconnect_from(&seeded, ROTATED_TOKEN);
+    let (expectation, reconnected) = reconnect_from(&custody, &alice, &seeded, ROTATED_TOKEN).await;
     custody
         .handle
         .commit_grant_if(&alice, &expectation, &reconnected)

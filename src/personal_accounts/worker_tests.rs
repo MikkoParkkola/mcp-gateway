@@ -706,7 +706,7 @@ fn invalidate_and_conditional_commit_delegate_to_the_real_store_off_the_caller_t
         assert_eq!(
             domain_err(
                 fx.handle
-                    .commit_grant_if(&alice(), &ConsentExpectation::Absent, &replacement)
+                    .commit_grant_if(&alice(), &ConsentExpectation::absent(), &replacement)
                     .await,
                 "stale conditional commit",
             ),

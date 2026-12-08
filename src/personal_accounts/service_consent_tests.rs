@@ -9,6 +9,11 @@ use std::sync::atomic::Ordering;
 use crate::personal_accounts::consent::witness::{self, Phase};
 
 use super::*;
+use crate::personal_accounts::service::PriorGrant;
+
+fn fresh_absent() -> ConsentExpectation {
+    ConsentExpectation::absent()
+}
 
 fn reconnect_descriptor() -> String {
     "1".repeat(64)
@@ -54,7 +59,7 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
         .expect("intervening grant after captured absent");
     assert_eq!(
         domain_err(
-            service.commit_grant_if(&alice(), &ConsentExpectation::Absent, &second),
+            service.commit_grant_if(&alice(), &fresh_absent(), &second),
             "stale absent after newer grant",
         ),
         AccountServiceError::StaleConsentFenced
@@ -67,12 +72,10 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
     );
     assert_eq!(after_absent.generation, first.generation);
 
-    let connected_first = ConsentExpectation::captured(
-        &service
-            .store()
-            .lookup(&alice())
-            .expect("capture connected first"),
-    );
+    let connected_first = service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture connected first");
     refuse_scaffold(
         service.commit_grant_if(&alice(), &connected_first, &second),
         "exact current connected commit",
@@ -86,12 +89,10 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
     );
     assert_eq!(after_second.generation, second.generation);
 
-    let connected_second = ConsentExpectation::captured(
-        &service
-            .store()
-            .lookup(&alice())
-            .expect("capture connected second"),
-    );
+    let connected_second = service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture connected second");
     refuse_scaffold(service.invalidate(&alice()), "newer revoke after connected")
         .expect("invalidate publishes a newer revoke");
     assert_eq!(
@@ -103,7 +104,7 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
     );
     assert_eq!(
         domain_err(
-            service.commit_grant_if(&alice(), &ConsentExpectation::Absent, &third),
+            service.commit_grant_if(&alice(), &fresh_absent(), &third),
             "stale absent after newer revoke",
         ),
         AccountServiceError::StaleConsentFenced
@@ -116,8 +117,10 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
         AccountLookup::Revoked(expected_version(&second))
     );
 
-    let revoked =
-        ConsentExpectation::captured(&service.store().lookup(&alice()).expect("capture revoked"));
+    let revoked = service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture revoked");
     service
         .store()
         .commit_grant(&alice(), &third)
@@ -137,12 +140,10 @@ fn stale_consent_expectation_cannot_overwrite_newer_grant_or_revoke() {
     );
     assert_eq!(after_third.generation, third.generation);
 
-    let connected_third = ConsentExpectation::captured(
-        &service
-            .store()
-            .lookup(&alice())
-            .expect("capture connected third"),
-    );
+    let connected_third = service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture connected third");
     refuse_scaffold(
         service.commit_grant_if(&alice(), &connected_third, &fourth),
         "exact current connected commit of fourth",
@@ -169,7 +170,7 @@ fn a_current_absent_expectation_commits_the_first_grant() {
 
     refuse_scaffold(
         fx.service
-            .commit_grant_if(&alice(), &ConsentExpectation::Absent, &first),
+            .commit_grant_if(&alice(), &fresh_absent(), &first),
         "current absent commit",
     )
     .expect("a first-time connection commits against a current Absent capture");
@@ -202,15 +203,14 @@ fn a_current_revoked_expectation_commits_a_reconnection() {
         .store()
         .revoke(&alice())
         .expect("durable revoke before reconnection");
-    let captured = ConsentExpectation::captured(
-        &fx.service
-            .store()
-            .lookup(&alice())
-            .expect("capture the revoke"),
-    );
+    let captured = fx
+        .service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture the revoke");
     assert_eq!(
-        captured,
-        ConsentExpectation::Revoked(expected_version(&grant()))
+        captured.prior,
+        PriorGrant::Revoked(expected_version(&grant()))
     );
 
     let reconnected = grant_gen("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -250,14 +250,13 @@ fn a_current_reconnect_required_expectation_commits_a_reconnection() {
         .store()
         .mark_reconnect_required(&alice(), &reconnect_descriptor())
         .expect("fence the grant on a descriptor change");
-    let captured = ConsentExpectation::captured(
-        &fx.service
-            .store()
-            .lookup(&alice())
-            .expect("capture the fence"),
-    );
+    let captured = fx
+        .service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture the fence");
     assert!(
-        matches!(captured, ConsentExpectation::ReconnectRequired(_)),
+        matches!(captured.prior, PriorGrant::ReconnectRequired(_)),
         "the capture must carry the fenced state, not a connected one"
     );
 
@@ -295,12 +294,11 @@ fn a_stale_reconnect_required_expectation_is_fenced_by_a_newer_grant() {
         .store()
         .mark_reconnect_required(&alice(), &reconnect_descriptor())
         .expect("fence the grant on a descriptor change");
-    let captured = ConsentExpectation::captured(
-        &fx.service
-            .store()
-            .lookup(&alice())
-            .expect("capture the fence"),
-    );
+    let captured = fx
+        .service
+        .store()
+        .capture_consent(&alice())
+        .expect("capture the fence");
 
     // Another journey finishes first.
     let winner = grant_gen("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -352,7 +350,7 @@ fn a_conditional_consent_commit_takes_the_authority_lock_exactly_once() {
     let mark = recording.mark();
     refuse_scaffold(
         fx.service
-            .commit_grant_if(&alice(), &ConsentExpectation::Absent, &first),
+            .commit_grant_if(&alice(), &fresh_absent(), &first),
         "witnessed conditional commit",
     )
     .expect("a current expectation commits");
@@ -392,7 +390,7 @@ fn the_guarded_store_entrypoint_fences_a_stale_expectation_without_writing() {
     let recording = witness::watch(&store);
     let mark = recording.mark();
     let outcome = refuse_guarded_scaffold(
-        store.commit_grant_if_unchanged(&alice(), &ConsentExpectation::Absent, &replacement),
+        store.commit_grant_if_unchanged(&alice(), &fresh_absent(), &replacement),
         "stale guarded commit",
     )
     .expect("a stale expectation is an ordinary refusal, not a store failure");
@@ -444,8 +442,9 @@ fn the_guarded_store_entrypoint_fences_a_stale_expectation_without_writing() {
 fn a_competing_writer_cannot_land_between_the_comparison_and_the_commit() {
     let (tmp, store) = seed(&[(&alice(), grant())]);
     let store = Arc::new(store);
-    let captured =
-        ConsentExpectation::captured(&store.lookup(&alice()).expect("capture the current state"));
+    let captured = store
+        .capture_consent(&alice())
+        .expect("capture the current state");
     let guarded_record = grant_gen("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     let competing_record = grant_gen("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
 

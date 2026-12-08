@@ -24,7 +24,7 @@
 //! itself, and a caller cannot manufacture a session it did not take.
 
 use super::service::ConsentExpectation;
-use super::{AccountError, AccountKey, GrantRecord, PersonalAccountStore};
+use super::{AccountError, AccountKey, Authority, GrantRecord, PersonalAccountStore};
 
 /// Outcome of a guarded commit. A fenced expectation is an ordinary refusal:
 /// the journey lost a race it was meant to lose, and nothing was written.
@@ -91,9 +91,12 @@ impl PersonalAccountStore {
             let mut authority = self.lock_authority();
             let current = {
                 let held = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
-                super::storage::lookup(&self.config, held, &digest, account)?
+                self.expectation_under(held, &digest, account)?
             };
-            if ConsentExpectation::captured(&current) != *expected {
+            // The generation is part of the comparison, and the commit below
+            // advances it: two offers that captured the same one cannot both
+            // publish, even when the first left every grant field unchanged.
+            if current != *expected {
                 // Nothing written, nothing removed: the journey lost a race it
                 // was meant to lose, and the winner keeps the account.
                 return Ok(GuardedCommit::Fenced);
@@ -102,6 +105,48 @@ impl PersonalAccountStore {
             super::storage::commit::commit_grant(&self.config, &mut authority, account, record)?;
             Ok(GuardedCommit::Committed)
         }
+    }
+
+    /// Capture the expectation an offer will later commit against.
+    ///
+    /// The lookup and the generation are read under ONE acquisition, so the
+    /// pair is a state the authority actually held.
+    #[cfg_attr(
+        all(not(test), not(kani)),
+        expect(dead_code, reason = "wired by the consent journey")
+    )]
+    pub(crate) fn capture_consent(
+        &self,
+        account: &AccountKey,
+    ) -> Result<ConsentExpectation, AccountError> {
+        let digest = account.digest()?;
+        let authority = self.lock_authority();
+        let held = authority.as_ref().ok_or(AccountError::StorageUnavailable)?;
+        self.expectation_under(held, &digest, account)
+    }
+
+    /// Durably advance the account key's authorization generation, whether or
+    /// not a grant exists, so every offer captured before it is fenced.
+    #[cfg_attr(
+        all(not(test), not(kani)),
+        expect(dead_code, reason = "wired by the disconnect journey")
+    )]
+    pub(crate) fn fence_authorization(&self, account: &AccountKey) -> Result<(), AccountError> {
+        let mut authority = self.lock_authority();
+        super::storage::commit::fence_authorization(&self.config, &mut authority, account)
+    }
+
+    /// The expectation the HELD authority holds. Takes the guard's contents,
+    /// never the lock, so a guarded commit compares without a second session.
+    fn expectation_under(
+        &self,
+        held: &Authority,
+        digest: &str,
+        account: &AccountKey,
+    ) -> Result<ConsentExpectation, AccountError> {
+        let lookup = super::storage::lookup(&self.config, held, digest, account)?;
+        let generation = held.authorization_generation(digest);
+        Ok(ConsentExpectation::captured(&lookup, generation))
     }
 }
 
