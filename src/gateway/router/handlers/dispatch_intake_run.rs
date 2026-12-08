@@ -574,12 +574,14 @@ pub(in crate::gateway::router::handlers) async fn intake(
     if !is_modern && crate::protocol::meta::ADDED_IN_2026_07_28.contains(&method.as_str()) {
         // A 2026 method reached by a 2025 client. Serving it would tell that
         // client the gateway speaks a revision it cannot hold up its end of.
+        // HTTP 200, as every other legacy Method not found: a 404 on a session
+        // request reads as an expired session.
         return Err(build_error_response(
             Some(id.clone()),
             METHOD_NOT_FOUND,
             format!("method '{method}' requires MCP 2026-07-28"),
             &session_id,
-            StatusCode::NOT_FOUND,
+            StatusCode::OK,
         ));
     }
 
