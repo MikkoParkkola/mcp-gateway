@@ -201,7 +201,7 @@ fn google_grant_without_subject_is_refused() {
 }
 
 #[test]
-fn other_issuer_grant_without_subject_commits() {
+fn other_issuer_grant_without_subject_is_refused() {
     // GIVEN: an offer for an account at an issuer other than Google
     let (_root, _config, store) = initialized();
     let mut account = principal("bob");
@@ -209,11 +209,20 @@ fn other_issuer_grant_without_subject_commits() {
     let offer = store.capture_consent(&account).expect("capture");
     let mut record = holding(SHARED);
     record.provider_account_id = None;
-    // WHEN / THEN: no subject is required there, and it publishes
+    // WHEN: it publishes
     let outcome = store
         .commit_grant_if_unchanged(&account, &offer, &record)
         .expect("a guarded commit answers");
-    assert_eq!(outcome, GuardedCommit::Committed);
+    // THEN: no issuer is exempt; a subject-less grant never lands
+    assert_eq!(
+        outcome,
+        GuardedCommit::Fenced,
+        "a non-Google grant without a subject must not publish"
+    );
+    assert_eq!(
+        store.lookup(&account).expect("lookup"),
+        AccountLookup::Absent
+    );
 }
 
 #[test]
