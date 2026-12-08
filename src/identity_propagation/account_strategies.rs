@@ -173,6 +173,11 @@ impl PreparedAccountCredential {
         &self.cache_binding
     }
 
+    /// The pool fence of the custody a managed credential was released from.
+    pub(crate) fn retirements(&self) -> Option<Arc<crate::backend::GrantRetirements>> {
+        self.managed.as_ref()?.strategy.retirements()
+    }
+
     /// Whether a PUBLISHED lifetime is still open at `now`.
     ///
     /// THE PER-DISPATCH READING IS NOT UNIVERSAL. `expires_at <= minted_at` is

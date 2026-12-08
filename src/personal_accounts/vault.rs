@@ -114,6 +114,11 @@ impl VaultStrategy {
         }
     }
 
+    /// The pool fence of this strategy's custody, if it has a store.
+    pub(crate) fn retirements(&self) -> Option<Arc<crate::backend::GrantRetirements>> {
+        self.custody.retirements()
+    }
+
     /// The WHOLE of `propagate`, plus the lease the credential was released
     /// under.
     ///

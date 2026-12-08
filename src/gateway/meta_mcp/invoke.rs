@@ -1759,6 +1759,8 @@ impl MetaMcp {
         // `Drop` releases the key, so an early return after dispatch cannot
         // strand the entry as in-flight until the guard times out.
         let mut idem_reservation: Option<IdempotencyReservation> = None;
+        let prepared = account_credential.as_deref();
+        self.refuse_retired_binding(server, dispatch_binding.as_deref(), prepared)?;
         if let (Some(idem_cache), Some(key), Some(fingerprint)) =
             (&self.idempotency_cache, &idem_key, &idem_fingerprint)
         {
@@ -1853,6 +1855,7 @@ impl MetaMcp {
                 },
             );
             if let Some(cached) = cache.get(&cache_key) {
+                self.refuse_retired_binding(server, dispatch_binding.as_deref(), prepared)?;
                 debug!(server, tool, trace_id, "Cache hit");
                 if let Some(ref stats) = self.stats {
                     stats.record_cache_hit();
