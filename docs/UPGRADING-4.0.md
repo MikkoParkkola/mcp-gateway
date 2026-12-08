@@ -4711,13 +4711,7 @@ precautions it does not exercise.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
-2. If cost governance is on and 4.0 will use the data directory 3.x used (the default), move
-   its `costs.json` aside and keep it; never delete it. 3.x has stopped, so it cannot write
-   the file again. 3.x saved all-time totals there, and 4.0 reads a `costs.json` saved
-   earlier the same UTC day as today's spend, which can block budgets at once. If 4.0 will use
-   a different data directory, there is nothing to move. A directory with a valid snapshot
-   from today restores today's spend; one with no snapshot starts today's recorded spend at zero.
-3. Install 4.0 and run the upgrade step against the same data directory. It prints the
+2. Install 4.0 and run the upgrade step against the same data directory. It prints the
    breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
    OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
    PHASE2.CREDENTIALS_PRESERVED]. `--dry-run` shows what it would do without writing.
@@ -4727,7 +4721,7 @@ precautions it does not exercise.
    mcp-gateway upgrade --data-dir ~/.mcp-gateway
    ```
 
-4. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
+3. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
    reached every backend and now reaches none (item 32). Then replace every plaintext
    `auth.api_keys[].key` with its digest (item 41). The same key keeps working
    [PHASE2.API_KEY_MIGRATED_TO_DIGEST]:
@@ -4737,19 +4731,17 @@ precautions it does not exercise.
    printf %s "$KEY" | mcp-gateway hash-key --verify sha256:<hex>
    ```
 
-5. With auth on, enable the audit log on a writable path (item 43):
+4. With auth on, enable the audit log on a writable path (item 43):
    `security.transparency_log.enabled: true` and `path`.
-6. Start the gateway. If it refuses, the error names the setting or file; the bold list at the
+5. Start the gateway. If it refuses, the error names the setting or file; the bold list at the
    top of this guide says which items refuse the start, and each item says what to change.
-7. Check a real caller: the same API key reaches the same backend tool
+6. Check a real caller: the same API key reaches the same backend tool
    [PHASE2.ACTIVE_CALLER_POST_UPGRADE], and the call left an audit record
    [PHASE2.AUDIT_LOG_WRITTEN].
-8. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
+7. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
    `initialize` for it is then refused [PHASE3.MODERN_OFF_INITIALIZE_REFUSED].
 
-To go back, follow [Rolling back](#rolling-back): stop 4.0, move 4.0's `costs.json` aside if
-3.x will read the directory it wrote it in, put back the config copy from step 1 and, only if
-you kept one in step 2, the 3.x `costs.json`, and start
+To go back, follow [Rolling back](#rolling-back): restore the config copy from step 1 and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
 
@@ -4772,8 +4764,9 @@ These need no action and have no startup notice.
   host's local days"), except one saved while a legacy UTC day is still open,
   which counts that UTC day; a `costs.json` from 3.x has no day basis and counts the
   UTC day it was saved on. Processes that share one state directory share one
-  `costs.json`, and the last save wins. Item 74 covers stdio. A `costs.json` from 3.x is
-  the exception to "no action": see step 2 of the walkthrough above.
+  `costs.json`, and the last save wins. Item 74 covers stdio. A `costs.json` from 3.x
+  holds the spend of the UTC day it was saved, so today's spend carries over on an in-place
+  upgrade; leave the file where it is.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
   add the directory to `capabilities.directories`.
@@ -4789,10 +4782,8 @@ These need no action and have no startup notice.
 
 ## Rolling back
 
-With cost governance on: if 3.x will read a directory where 4.0 wrote a `costs.json`, stop 4.0
-and move 4.0's `costs.json` aside, whether or not you kept a 3.x file. 3.x reads that file as
-all-time totals, and 4.0's holds only the day's spend. Then, only if you kept a 3.x
-`costs.json`, put it back before starting 3.x.
+With cost governance on, 3.5.x restores a `costs.json` that 4.0 saved the same UTC day as
+that day's spend, so no swap of the file is needed. Leave it in place.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
