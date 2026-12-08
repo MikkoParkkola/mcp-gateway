@@ -174,7 +174,10 @@ async fn events_is_served_whether_or_not_the_client_declares_it() {
     .await;
     gw.event_names(Some(ALICE), Some(EVENT)).await;
     for (capabilities, negotiated) in [
-        (json!({"extensions": {EVENTS_EXT: {}}}), "events_negotiated=true"),
+        (
+            json!({"extensions": {EVENTS_EXT: {}}}),
+            "events_negotiated=true",
+        ),
         (json!({}), "events_negotiated=false"),
     ] {
         let recorded = || {

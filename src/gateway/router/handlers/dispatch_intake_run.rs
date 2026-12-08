@@ -546,7 +546,13 @@ pub(in crate::gateway::router::handlers) async fn intake(
             cert_identity.as_ref(),
             client.as_ref(),
         );
-        return Err(super::notification_answer(state, &method, &request, caller, &session_id));
+        return Err(super::notification_answer(
+            state,
+            &method,
+            &request,
+            caller,
+            &session_id,
+        ));
     }
 
     // For requests, id is guaranteed to exist (checked in parse_request)
