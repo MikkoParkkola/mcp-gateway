@@ -125,8 +125,12 @@ impl ExtensionSet {
     /// specification's "supported, no settings" — and the shape
     /// [`Self::from_capabilities`] requires on the way back in, so a value this
     /// produces survives a round trip through a peer.
+    ///
+    /// Keys come out sorted by identifier, as serde_json orders every object
+    /// it writes (no `preserve_order`); JSON gives object key order no meaning,
+    /// so the canonical [`Extension`] order stays internal to the set.
     #[must_use]
-    pub fn to_extensions(&self) -> std::collections::HashMap<String, Value> {
+    pub fn to_extensions(&self) -> serde_json::Map<String, Value> {
         self.supported
             .iter()
             .map(|extension| (extension.id().to_string(), serde_json::json!({})))

@@ -190,11 +190,15 @@ pub(crate) fn initialize_extensions(
 /// the cluster b capability and trace metadata design §3.1a
 /// for why the source is the implemented set and never a catalogue of known
 /// identifiers. `events` says whether the events service can serve this
-/// surface; Tasks is always declared.
+/// surface; Tasks is always declared. The served keys are sorted by identifier
+/// (`ExtensionSet::to_extensions`).
 pub(crate) fn discovery_extensions(
     events: crate::protocol::extensions::EventsOffer,
 ) -> std::collections::HashMap<String, Value> {
-    crate::protocol::extensions::ExtensionSet::gateway_declares(events).to_extensions()
+    crate::protocol::extensions::ExtensionSet::gateway_declares(events)
+        .to_extensions()
+        .into_iter()
+        .collect()
 }
 
 /// Build `ServerCapabilities` from an explicit extension source.
