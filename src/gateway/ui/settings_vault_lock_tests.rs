@@ -153,12 +153,8 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
         assert_eq!(status, StatusCode::OK, "{ROW} delete: {body}");
         assert!(!file.exists(), "{ROW} the deleted entry's file is gone");
     } else {
-        // Off Unix the files delete is refused before the vault is opened.
-        assert_eq!(
-            status,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{ROW} delete: {body}"
-        );
+        // Off Unix the files delete is refused before the vault is opened: nothing attempted.
+        assert_eq!(status, StatusCode::CONFLICT, "{ROW} delete: {body}");
         assert!(file.is_file(), "{ROW} the refused entry's file stays");
     }
     drop(shared);
@@ -176,9 +172,8 @@ async fn ui_writes_on_a_files_config_skip_the_shared_home_lock() {
 }
 
 /// A keychain delete on a files config never takes the row's own lock. A test
-/// build has no keychain client on any target (`os_secret_store()` is `None`):
-/// macOS and Windows refuse the delete up front, and every other target
-/// answers that there is none, before the vault. Which
+/// build has no keychain client on any target (`os_secret_store()` is `None`),
+/// so every target answers that there is none, before the vault. Which
 /// lock a real keychain delete takes is pinned by the opener's own rows and by
 /// the delete site's source row.
 #[tokio::test]
@@ -191,15 +186,84 @@ async fn a_keychain_delete_on_a_files_config_takes_no_own_lock() {
         !own.exists(),
         "{ROW} no lock in the row's directory: {body}"
     );
-    if cfg!(any(target_os = "macos", windows)) {
-        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-        assert_eq!(
-            body["error"], "keychain_delete_unavailable",
-            "{ROW}: {body}"
+    assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
+    assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
+}
+
+/// Whether the reload lock or the config sidecar is held elsewhere: taking
+/// both, in their order, is refused as busy within a short wait.
+#[cfg(unix)]
+async fn config_locks_held(ctx: &crate::config_reload::ReloadContext) -> bool {
+    matches!(
+        // limit-under-test (fires-only): a Busy answer within the wait proves the lock is held; a slow runner only delays the poll
+        ctx.hold_config(std::time::Duration::from_millis(50)).await,
+        Err(crate::config_reload::ConfigWriteError::Busy)
+    )
+}
+
+/// A request dropped while its delete's worker is parked on the vault lock
+/// leaves the reload lock and the config sidecar held until the worker ends,
+/// then frees them. The worker parks because this row holds its own vault
+/// lock. Off Unix the files delete is refused before the vault, so no worker
+/// parks there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dropped_delete_keeps_the_config_locks_until_its_worker_ends() {
+    const ROW: &str = "a_dropped_delete_keeps_the_config_locks_until_its_worker_ends";
+    let route = Route::new(BASE).await;
+    let (status, body) = route.save(json!([secret("dropped-delete-5b18")])).await;
+    assert_eq!(status, StatusCode::OK, "{ROW} settings save: {body}");
+    plant_unused(&route);
+    let ctx = route
+        .state
+        .meta_mcp
+        .reload_context()
+        .expect("fixture: a reload context");
+    let vault = hold(&route.dir.path().join("vault.lock"));
+    let guard = Guard::for_route(
+        routes::UI_SETTINGS_UNUSED_ENTRY,
+        &Method::DELETE,
+        Some(client(true)),
+    );
+    let query = Ok(Query(StoreQuery {
+        store: "files".to_owned(),
+    }));
+    let request = tokio::spawn(delete_unused_entry(
+        State(Arc::clone(&route.state)),
+        guard,
+        Named(PLANTED.to_owned()),
+        query,
+    ));
+    let bound = Instant::now() + crate::test_wait::HANG_BOUND;
+    while !config_locks_held(&ctx).await {
+        assert!(
+            Instant::now() < bound,
+            "{ROW}: the delete never took the locks"
         );
-    } else {
-        assert_eq!(status, StatusCode::CONFLICT, "{ROW}: {body}");
-        assert_eq!(body["error"], "no_keychain", "{ROW}: {body}");
+        tokio::task::yield_now().await;
+    }
+    request.abort();
+    assert!(request.await.is_err(), "{ROW}: the request was not dropped");
+    assert!(
+        config_locks_held(&ctx).await,
+        "{ROW}: the dropped request released the locks while its worker ran"
+    );
+    // The sidecar alone, the lock another gateway process would wait on.
+    assert!(
+        matches!(
+            crate::config_persistence::lock::lock_config_deferred(&ctx.config_path, Instant::now())
+                .await,
+            Err(crate::config_persistence::lock::NotLocked::Busy)
+        ),
+        "{ROW}: the config sidecar was released while its worker ran"
+    );
+    drop(vault);
+    while config_locks_held(&ctx).await {
+        assert!(
+            Instant::now() < bound,
+            "{ROW}: the locks outlived the worker"
+        );
+        tokio::task::yield_now().await;
     }
 }
 
@@ -287,8 +351,8 @@ fn ui_vaults_outside_tests_take_the_per_user_lock() {
     assert_eq!(calls, 3, "{ROW}: call sites of the opener");
 }
 
-/// The delete locks for the store its request names: inside the delete
-/// handler, the one opener call passes the request's store as its target. No
+/// The delete locks for the store its request names: inside the locked
+/// delete, the one opener call passes the request's store as its target. No
 /// route row can see that argument once a test build has no keychain client.
 #[test]
 fn the_delete_site_locks_for_the_requests_store() {
@@ -296,8 +360,8 @@ fn the_delete_site_locks_for_the_requests_store() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gateway/ui/settings_unused.rs");
     let text = std::fs::read_to_string(path).expect("settings_unused.rs");
     let code = crate::test_source_text::sanitize(&text);
-    let body = block_after(&code, "fn delete_unused_entry(")
-        .unwrap_or_else(|| panic!("{ROW}: no delete handler"));
+    let body = block_after(&code, "fn locked_delete(")
+        .unwrap_or_else(|| panic!("{ROW}: no locked delete"));
     let calls: Vec<String> = body
         .match_indices("ui_vault(")
         .map(|(at, _)| {

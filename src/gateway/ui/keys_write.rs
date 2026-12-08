@@ -157,6 +157,7 @@ pub(super) fn variant_of(error: &ReplaceError) -> &'static str {
         ReplaceError::Secrets(_) => "secrets",
         ReplaceError::NoConfigFile => "no_config_file",
         ReplaceError::ConfigRefused(_) => "config_refused",
+        ReplaceError::EntryPending { .. } => "entry_pending",
     }
 }
 
@@ -176,6 +177,7 @@ pub(super) fn refused_by_writer(error: ReplaceError) -> Response {
         // The writer's own read check: nothing was written, so these are the
         // preconditions' answers, never the guard's text.
         ReplaceError::NoConfigFile => fixed(StatusCode::CONFLICT, "no_config_file"),
+        ReplaceError::EntryPending { class } => super::errors::entry_pending(class).into_response(),
         ReplaceError::ConfigRefused(_) => fixed(
             StatusCode::CONFLICT,
             "reload is off or gateway.yaml could not be loaded",

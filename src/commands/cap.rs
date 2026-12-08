@@ -54,6 +54,7 @@ pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) 
             shadow,
             gateway_config,
             force,
+            dry_run,
         } => {
             let mode = super::config_write::comment_loss(force);
             cap_discover(
@@ -63,6 +64,7 @@ pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) 
                 shadow,
                 gateway_config,
                 mode,
+                super::config_write::RewriteMode::from_dry_run(dry_run),
             )
             .await
         }

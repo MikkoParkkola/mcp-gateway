@@ -129,6 +129,7 @@ pub(crate) fn save_outcome(
         | ReplaceError::Failed(_)
         | ReplaceError::Secrets(_)
         | ReplaceError::NoConfigFile
+        | ReplaceError::EntryPending { .. }
         | ReplaceError::ConfigRefused(_) => {
             if trace.restored {
                 SaveOutcome::RolledBack
@@ -400,6 +401,7 @@ fn map_error(error: ReplaceError, halt: Option<Halt>) -> Mapped {
         ReplaceError::Secrets(SaveError::Commit(never)) => match never {},
         ReplaceError::NoConfigFile => UiRefused::Preview(PreviewRefused::NoConfigFile),
         ReplaceError::ConfigRefused(why) => UiRefused::Preview(PreviewRefused::Unread(why)),
+        ReplaceError::EntryPending { class } => UiRefused::EntryPending { class },
         ReplaceError::Unsupported(why) => UiRefused::Preview(PreviewRefused::Untrusted(why)),
         ReplaceError::Stage(_) => write_failed("stage"),
         ReplaceError::Write(_) => write_failed("write"),

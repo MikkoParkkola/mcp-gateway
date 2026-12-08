@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/commands/config_export/backup.rs	create_backup	helper:copy_keeping_access	1	helper	config backup keeps the config's access

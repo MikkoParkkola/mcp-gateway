@@ -340,6 +340,13 @@ pub(crate) enum Command {
         #[arg(long)]
         force: bool,
 
+        /// Show what would change without writing anything
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing. Refused with a gateway destination (--gateway, or its environment variable)")
+        )]
+        dry_run: bool,
+
         /// Stdio command and arguments (after `--` separator, claude/codex style)
         #[arg(last = true)]
         trailing_command: Vec<String>,
@@ -372,6 +379,13 @@ pub(crate) enum Command {
         /// Remove without asking; needed when stdin is not a terminal (`--force` counts too)
         #[arg(long)]
         yes: bool,
+
+        /// Show what would change without writing anything
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change in the local config and write nothing; asks nothing. Refused with a gateway destination (--gateway, or its environment variable)")
+        )]
+        dry_run: bool,
 
         /// Where to send the change instead of the local config file.
         #[command(flatten)]
