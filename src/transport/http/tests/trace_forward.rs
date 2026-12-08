@@ -92,7 +92,9 @@ fn transport_at(url: &str, configured: &[(&str, &str)]) -> Arc<HttpTransport> {
 }
 
 fn call_params(meta: Value) -> Value {
-    json!({ "name": "t", "arguments": {}, "_meta": meta })
+    let mut params = json!({ "name": "t", "arguments": {} });
+    params["_meta"] = meta;
+    params
 }
 
 fn traced_meta() -> Value {
@@ -377,7 +379,8 @@ fn every_http_post_is_classified() {
     for entry in std::fs::read_dir(&dir).expect("the transport dir") {
         let path = entry.expect("an entry").path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "tests.rs" {
+        let rust = path.extension().is_some_and(|ext| ext == "rs");
+        if !rust || name.ends_with("_tests.rs") || name == "tests.rs" {
             continue;
         }
         let source = std::fs::read_to_string(&path).expect("readable");

@@ -16,7 +16,9 @@ fn traceparent(flags: &str) -> String {
 }
 
 fn params(meta: Value) -> Value {
-    json!({ "name": "t", "arguments": {}, "_meta": meta })
+    let mut params = json!({ "name": "t", "arguments": {} });
+    params["_meta"] = meta;
+    params
 }
 
 fn run(meta: Value) -> (Option<Value>, Option<Onward>) {
