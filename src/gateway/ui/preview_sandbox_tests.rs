@@ -20,7 +20,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::seam::{self, Scripted};
-use super::{PreviewFailure, admit, protected_dir, run};
+use super::{PreviewFailure, admit, protected_dir, run, spawn_reaper};
 use crate::gateway::ui::preview::Busy;
 use crate::preview_sandbox::{Isolation, Network, Refusal, Started, Target};
 use crate::transport::PipeFailure;
@@ -834,5 +834,23 @@ async fn a_panicking_reaper_keeps_busy_taken() {
     assert!(
         !freed_within(key, Duration::from_millis(500)).await,
         "Busy stays taken after a reaper panic"
+    );
+}
+
+/// D4: a reaper cancelled before its first poll has not confirmed a reap,
+/// so Busy stays taken. On a current-thread runtime the spawned task cannot
+/// run before this row yields, so the abort lands before it starts.
+#[tokio::test(flavor = "current_thread")]
+async fn a_reaper_aborted_before_it_runs_keeps_busy_taken() {
+    let (_server, started) = f1(&[]);
+    let key = fresh_key();
+    let busy = Busy::for_key(key).expect("the row's key is free");
+    let reaper = spawn_reaper(started.child, busy);
+    reaper.abort();
+    let ended = reaper.await.expect_err("the reaper was aborted");
+    assert!(ended.is_cancelled(), "cancelled, not panicked: {ended}");
+    assert!(
+        Busy::for_key(key).is_none(),
+        "Busy stays taken after a reaper aborted before it ran"
     );
 }
