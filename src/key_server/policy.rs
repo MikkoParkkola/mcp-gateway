@@ -582,7 +582,8 @@ mod tests {
 
     #[test]
     fn intersect_requested_glob_must_be_inside_the_policy_glob() {
-        // Downstream a trailing `*` is a prefix glob, so a requested glob is
+        // Tool enforcement reads a trailing `*` as a prefix glob, and a
+        // backend scope of `*` means every backend, so a requested glob is
         // granted only when its own prefix lies inside the policy's. `x**`
         // covers names starting "x*"; a request for `x*` covers every "x"
         // name and `*` covers everything, so neither may pass.
