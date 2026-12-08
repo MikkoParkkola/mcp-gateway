@@ -256,18 +256,16 @@ Out of scope, split to their own tickets: refusing a capability with an empty
 base URL at load (a loader defect, different cause), and the private
 capability repo's Google files.
 
-## Open decisions (operator)
+## Operator decisions (2026-12-08)
 
-1. Removal cadence: per-service releases as each live check passes
-   (recommended), or one major-version release.
-2. A live check still red on 2027-02-01: remove the REST files anyway and
-   accept the loss (recommended, since the terms forbid agent REST access
-   after that), or keep them past enforcement.
-3. Accept the listed capability losses (batch label changes, attachment
+1. Removal cadence: each service's REST files go in the release after its
+   live check passes, all before 2027-02-01.
+2. A live check still red on 2027-02-01: the REST files are removed anyway.
+3. The listed capability losses are accepted: batch label changes, attachment
    downloads, contacts listing, event attachments, plus send and delete if S5
-   fails). Recommended: accept; none has a compliant route.
-4. Per-user Google accounts on shared gateways: a follow-up after
-   2027-01-15 (recommended), or inside this work.
+   fails.
+4. Per-user Google accounts on shared gateways are in this work. This reopens
+   D8; the per-user section is pending its own review.
 
 ## Test plan
 
