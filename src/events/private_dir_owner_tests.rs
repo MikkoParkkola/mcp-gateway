@@ -101,6 +101,18 @@ fn an_owned_unreadable_directory_is_repaired() {
     assert_eq!(mode(&dir), 0o700);
 }
 
+/// Linux: the repair judges the owner first; another account's unreadable
+/// directory is refused and keeps its mode.
+#[cfg(target_os = "linux")]
+#[test]
+fn another_accounts_unreadable_directory_keeps_its_mode() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = dir_with_mode(root.path(), 0o300);
+    let refused = as_other(|| create_private_dir(&dir));
+    assert!(refused.is_err(), "another account's 0300 directory is refused");
+    assert_eq!(mode(&dir), 0o300, "refused before any chmod");
+}
+
 /// A refused seen directory is neither read nor written: the id is held in
 /// memory only.
 #[test]
