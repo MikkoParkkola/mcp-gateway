@@ -757,14 +757,21 @@ async fn a_refused_state_directory_is_neither_loaded_nor_written() {
     let args = json!({"cron": "*/5 * * * *", "label": "standup"});
     let first = ScheduleSource::new(&hub, state.clone());
     start(&first, &args).await;
+    // A second timer's state, which only a load could bring back.
+    let elsewhere = start(&first, &json!({"cron": "*/10 * * * *", "label": "x"})).await;
     first.tick_at(at(10, 0, 0));
-    let record = std::fs::read_dir(&state)
-        .expect("state")
-        .next()
-        .expect("one")
-        .expect("entry")
-        .path();
-    let before = std::fs::read(&record).expect("record");
+    let files = || -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        std::fs::read_dir(&state)
+            .expect("state")
+            .map(|entry| {
+                let path = entry.expect("entry").path();
+                let bytes = std::fs::read(&path).expect("record");
+                (path, bytes)
+            })
+            .collect()
+    };
+    let before = files();
+    assert_eq!(before.len(), 2, "both timers recorded");
     received(&mut events);
     let source = ScheduleSource::new(&hub, state.clone());
     start(&source, &args).await;
@@ -773,13 +780,12 @@ async fn a_refused_state_directory_is_neither_loaded_nor_written() {
     source.tick_at(at(10, 5, 0));
     crate::secret_store::TEST_OWNER.with(|owner| owner.set(None));
     assert!(
+        !source.last.lock().as_ref().expect("read once").contains_key(&elsewhere),
+        "nothing was loaded from the refused directory"
+    );
+    assert!(
         received(&mut events).is_empty(),
         "an unrecorded tick is not sent"
     );
-    assert_eq!(
-        std::fs::read(&record).expect("record"),
-        before,
-        "nothing written"
-    );
-    assert_eq!(std::fs::read_dir(&state).expect("state").count(), 1);
+    assert_eq!(files(), before, "nothing written");
 }

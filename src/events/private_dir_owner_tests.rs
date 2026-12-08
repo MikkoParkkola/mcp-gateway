@@ -138,3 +138,30 @@ fn a_refused_seen_directory_is_neither_loaded_nor_written() {
     assert_eq!(std::fs::read(&record).unwrap(), before, "nothing written");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
+
+/// Only a final refusal is remembered: a seen directory that failed with a
+/// passing I/O error (its parent briefly unsearchable) is retried, and the
+/// next id persists once the error clears.
+#[test]
+fn a_passing_io_error_is_retried_not_remembered() {
+    // Root searches a 0000 directory anyway, so the error cannot be staged.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("p");
+    std::fs::create_dir(&parent).unwrap();
+    let dir = parent.join("seen");
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let seen = crate::events::dedupe::Seen::new(dir.clone(), 8);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(seen.first_sighting("r", "a", now), "kept in memory");
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!dir.exists(), "the failing call made nothing");
+    assert!(seen.first_sighting("r", "b", now));
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        1,
+        "the id after the error cleared persists"
+    );
+}
