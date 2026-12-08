@@ -31,8 +31,8 @@ Discovery reads the resource's protected-resource metadata at the path-aware
 URL first (`https://host/.well-known/oauth-protected-resource/<path>`), then at
 the origin. A document whose `resource` names neither this backend's URL nor,
 for the origin form, its origin is refused. The comparison is on the exact
-string, apart from one trailing `/` on an identifier with no query or
-fragment.
+string; the only tolerated difference is the presence or absence of a single
+trailing `/`, on an identifier with no query or fragment.
 
 ### Redirect URI construction
 
