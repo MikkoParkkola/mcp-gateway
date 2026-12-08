@@ -23,7 +23,7 @@ the operator writes one spec.
 | `env`             | `map<string,string>`  | No       | Environment variables                            |
 | `mounts`          | [`MountSpec[]`](#mountspec) | No   | Filesystem mounts (read-only + writable overlay) |
 | `attestation`     | [`AttestationConfig?`](#attestationconfig) | No | Image attestation requirements (B1-IDENT) |
-| `hebb_bridge`     | [`HebbBridgeConfig?`](#hebbbridgeconfig) | No | Memory bridge configuration (B2-MEM) |
+| `hebb_bridge`     | [`MemoryBridgeConfig?`](#memorybridgeconfig) | No | Memory bridge configuration (B2-MEM) |
 | `checkpoint_policy` | [`CheckpointPolicy?`](#checkpointpolicy) | No | Snapshot/persistence policy (B3-DURABLE) |
 | `substrate_override` | [`Substrate?`](#substrate) | No | Pin to specific substrate (AC.5) |
 
@@ -67,11 +67,11 @@ the operator writes one spec.
 | `signer`    | `string`  | Yes      | Expected signer identity                        |
 | `rekor_url` | `string?` | No       | Transparency log URL                            |
 
-### HebbBridgeConfig (B2-MEM)
+### MemoryBridgeConfig (B2-MEM)
 
 | Field         | Type      | Required | Description                                   |
 |---------------|-----------|----------|-----------------------------------------------|
-| `endpoint`    | `string`  | Yes      | Hebb database endpoint URL                    |
+| `endpoint`    | `string`  | Yes      | Memory database endpoint URL                  |
 | `namespace`   | `string`  | Yes      | Memory namespace for this sandbox             |
 | `max_entries` | `usize`   | No       | Max entries to retain (default: `10000`)      |
 
@@ -138,7 +138,7 @@ the operator writes one spec.
     "rekor_url": "https://rekor.sigstore.dev"
   },
   "hebb_bridge": {
-    "endpoint": "http://hebb:8080",
+    "endpoint": "http://memory:8080",
     "namespace": "agent-session-42",
     "max_entries": 10000
   },

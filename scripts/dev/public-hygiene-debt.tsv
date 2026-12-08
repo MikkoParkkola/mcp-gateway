@@ -2,7 +2,7 @@
 # repository, or text that is being reworded. One <path or directory/> TAB
 # <check id> TAB <most hits> per line. A line that no longer matches anything, or covers more hits than its count, fails the
 # hygiene check, so this list only shrinks; it is not a place to add to.
-docs/runtime/descriptor_spec.md	private-name	6
+docs/runtime/descriptor_spec.md	private-name	2
 docs/runtime/substrate_mapping.md	private-name	3
 scripts/release/surface_docs.py	private-name	1
 src/backend/annotations.rs	private-name	2

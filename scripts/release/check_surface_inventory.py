@@ -20,8 +20,8 @@ and macro input are not told apart from module scope; a multiline
 `cfg(test)` can be misread; an explicit re-export plus an overlapping glob
 list one binding twice; one module declared with several `#[path]` variants
 is read once; `pub use{..}` with no space, spaces around `::`, an alias of a
-module alias, and `super::` globs are not followed; `extract_lib` and the
-snapshot read use-trees separately.
+module alias, and `super::` globs or module re-exports are not followed;
+`extract_lib` and the snapshot read use-trees separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
