@@ -182,6 +182,41 @@ fn settle_turns_revoked_into_reconnect_required() {
 }
 
 #[test]
+fn google_grant_without_subject_is_refused() {
+    // GIVEN: a first-time Google offer whose record lost its subject
+    let (_root, _config, store) = initialized();
+    let offer = capture(&store, "bob");
+    let mut record = holding(SHARED);
+    record.provider_account_id = None;
+    // WHEN: it publishes
+    let outcome = store
+        .commit_grant_if_unchanged(&principal("bob"), &offer, &record)
+        .expect("a guarded commit answers");
+    // THEN: refused, so a dropped subject cannot step around a disconnect
+    assert_eq!(outcome, GuardedCommit::Fenced);
+    assert_eq!(
+        store.lookup(&principal("bob")).expect("lookup"),
+        AccountLookup::Absent
+    );
+}
+
+#[test]
+fn other_issuer_grant_without_subject_commits() {
+    // GIVEN: an offer for an account at an issuer other than Google
+    let (_root, _config, store) = initialized();
+    let mut account = principal("bob");
+    account.oauth_issuer = "https://login.example".into();
+    let offer = store.capture_consent(&account).expect("capture");
+    let mut record = holding(SHARED);
+    record.provider_account_id = None;
+    // WHEN / THEN: no subject is required there, and it publishes
+    let outcome = store
+        .commit_grant_if_unchanged(&account, &offer, &record)
+        .expect("a guarded commit answers");
+    assert_eq!(outcome, GuardedCommit::Committed);
+}
+
+#[test]
 fn offer_over_revoked_is_refused_after_settle() {
     // GIVEN: alice re-consents while her disconnect is pending
     let (_root, _config, store) = initialized();

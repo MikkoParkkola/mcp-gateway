@@ -38,7 +38,7 @@ pub(super) fn grant(access_token: &str) -> GrantRecord {
         refresh_token: Some("synthetic-generation-refresh-material".into()),
         token_type: "Bearer".into(),
         expires_at: 0,
-        provider_account_id: None,
+        provider_account_id: Some("google-subject-generation".into()),
         client_id: "synthetic-google-client".into(),
     }
 }
