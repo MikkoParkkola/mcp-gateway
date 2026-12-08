@@ -191,9 +191,12 @@ pub(super) fn strip_extension(
     match value {
         Value::Object(map) => {
             map.remove(extension.id());
-            map.values_mut().for_each(|inner| strip_extension(inner, extension));
+            map.values_mut()
+                .for_each(|inner| strip_extension(inner, extension));
         }
-        Value::Array(items) => items.iter_mut().for_each(|inner| strip_extension(inner, extension)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|inner| strip_extension(inner, extension)),
         _ => {}
     }
 }

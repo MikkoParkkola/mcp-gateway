@@ -264,7 +264,9 @@ async fn meta_mcp_dispatch(
             let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
             // SEP-3415: the client MAY declare the extension. What it
             // negotiated is recorded; the request is served either way.
-            let negotiated = state.meta_mcp.events_negotiated(&intake.declared_extensions);
+            let negotiated = state
+                .meta_mcp
+                .events_negotiated(&intake.declared_extensions);
             tracing::debug!(
                 method = %method,
                 events_negotiated =

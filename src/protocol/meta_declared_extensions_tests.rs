@@ -90,7 +90,10 @@ fn a_client_not_declaring_events_does_not_negotiate_it() {
     let silent = json!({ "extensions": { Extension::Tasks.id(): {} } });
     let set = negotiated(EventsOffer::Offered, &silent);
     assert!(!set.contains(Extension::Events), "{set:?}");
-    assert!(set.contains(Extension::Tasks), "premise: Tasks still negotiates");
+    assert!(
+        set.contains(Extension::Tasks),
+        "premise: Tasks still negotiates"
+    );
 }
 
 #[test]

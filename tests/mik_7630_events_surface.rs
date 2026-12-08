@@ -67,10 +67,28 @@ async fn discover_advertises_events_only_when_enabled() {
         answer["result"]["capabilities"].clone()
     };
     for (enabled, with_route, modern, offered, case) in [
-        (true, true, true, true, "events on with a webhook event route"),
+        (
+            true,
+            true,
+            true,
+            true,
+            "events on with a webhook event route",
+        ),
         (false, true, true, false, "events off"),
-        (true, false, true, false, "events on but no source configured"),
-        (true, true, false, false, "a populated catalogue with the 2026 revision off"),
+        (
+            true,
+            false,
+            true,
+            false,
+            "events on but no source configured",
+        ),
+        (
+            true,
+            true,
+            false,
+            false,
+            "a populated catalogue with the 2026 revision off",
+        ),
     ] {
         let caps = advertised(enabled, with_route, modern).await;
         assert_eq!(
@@ -157,9 +175,14 @@ async fn a_2025_revision_peer_gets_no_events() {
         .await;
     let result = &modern_init["result"];
     assert_eq!(result["protocolVersion"], "2025-11-25", "{modern_init}");
-    assert!(result["capabilities"].get("events").is_none(), "{modern_init}");
     assert!(
-        result["capabilities"]["extensions"].get(EVENTS_EXT).is_none(),
+        result["capabilities"].get("events").is_none(),
+        "{modern_init}"
+    );
+    assert!(
+        result["capabilities"]["extensions"]
+            .get(EVENTS_EXT)
+            .is_none(),
         "{modern_init}"
     );
 }

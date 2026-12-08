@@ -396,9 +396,11 @@ impl Gateway {
             .client
             .post(format!("{}/mcp", self.url))
             .bearer_auth(api_key)
-            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            .json(
+                &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "events-test", "version": "1"}}}))
+                "clientInfo": {"name": "events-test", "version": "1"}}}),
+            )
             .send()
             .await
             .unwrap_or_else(|e| panic!("initialize: {e}; logs={}", self.logs()));
