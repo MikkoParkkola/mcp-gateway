@@ -9,8 +9,8 @@
 //! **AC.7 (B1-IDENT)**: descriptor carries attestation requirements via
 //! [`AttestationConfig`]; substrate enforces.
 //!
-//! **AC.8 (B2-MEM)**: descriptor carries hebb-bridge config via
-//! [`HebbBridgeConfig`]; substrate enforces.
+//! **AC.8 (B2-MEM)**: descriptor carries memory-bridge config via
+//! [`MemoryBridgeConfig`]; substrate enforces.
 //!
 //! **AC.9 (B3-DURABLE)**: descriptor carries checkpoint policy via
 //! [`CheckpointPolicy`]; substrate enforces.
@@ -83,12 +83,12 @@ pub struct SandboxDescriptor {
     #[serde(default)]
     pub attestation: Option<AttestationConfig>,
 
-    /// Hebb memory-bridge configuration (B2-MEM).
+    /// Memory-bridge configuration (B2-MEM).
     ///
-    /// When `Some`, the substrate MUST wire the sandbox into the hebb
+    /// When `Some`, the substrate MUST wire the sandbox into the
     /// memory bridge so agent session memory is persisted and retrievable.
     #[serde(default)]
-    pub hebb_bridge: Option<HebbBridgeConfig>,
+    pub hebb_bridge: Option<MemoryBridgeConfig>,
 
     /// Checkpoint policy (B3-DURABLE).
     ///
@@ -213,16 +213,16 @@ pub struct AttestationConfig {
     pub rekor_url: Option<String>,
 }
 
-// ── HebbBridgeConfig (B2-MEM) ────────────────────────────────────────────
+// ── MemoryBridgeConfig (B2-MEM) ──────────────────────────────────────────
 
-/// Hebb memory-bridge configuration.
+/// Memory-bridge configuration.
 ///
-/// When present, the substrate wires the sandbox into the hebb memory
+/// When present, the substrate wires the sandbox into the memory
 /// bridge so agent session memory is persisted and retrievable across
 /// sandbox restarts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HebbBridgeConfig {
-    /// Hebb database endpoint URL.
+pub struct MemoryBridgeConfig {
+    /// Memory database endpoint URL.
     pub endpoint: String,
 
     /// Namespace for this sandbox's memory.
