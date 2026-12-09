@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/personal_accounts/worker_callback.rs	invalid_grant	scope_refusal	1	no-record	the consent callback refuses a grant whose scopes do not match the account descriptor; the journey fails on the callback page, no tool call to record
