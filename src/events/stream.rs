@@ -9,10 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::Value;
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, mpsc};
 
 use super::EventsHub;
-use super::rpc::Caller;
 use super::types::RpcError;
 use crate::security::tenant_reads::ReadAttribution;
 
@@ -126,22 +125,105 @@ impl Default for Streams {
     }
 }
 
+/// One admitted stream's place under both caps, held by its task: given
+/// back when the task returns, whatever its transport does afterwards.
+pub(super) struct Slot {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    hub: std::sync::Weak<EventsHub>,
+    principal: String,
+    tasks: Arc<AtomicUsize>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.tasks.fetch_sub(1, Ordering::SeqCst);
+        let Some(hub) = self.hub.upgrade() else {
+            return;
+        };
+        let mut held = hub.streams.per_principal.lock();
+        if let Some(count) = held.get_mut(&self.principal) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.principal);
+            }
+        }
+    }
+}
+
+impl Streams {
+    /// The heartbeat floor in force.
+    pub(super) fn floor_ms(&self) -> u64 {
+        self.floor_ms.load(Ordering::SeqCst)
+    }
+
+    /// Take one stream slot for `principal`, under its own cap and the
+    /// total. Both are taken or neither: the count is raised under its lock
+    /// only once the permit is held.
+    pub(super) fn admit(
+        &self,
+        hub: &Arc<EventsHub>,
+        principal: &str,
+        per_principal: usize,
+    ) -> Result<Slot, RpcError> {
+        let mut held = self.per_principal.lock();
+        let mine = held.get(principal).copied().unwrap_or(0);
+        if mine >= per_principal {
+            return Err(RpcError::exhausted("streams", Some(per_principal)));
+        }
+        let total = self.cap.load(Ordering::SeqCst);
+        let permit = Arc::clone(&self.permits)
+            .try_acquire_owned()
+            .map_err(|_| RpcError::exhausted("streams", Some(total)))?;
+        *held.entry(principal.to_owned()).or_insert(0) += 1;
+        self.tasks.fetch_add(1, Ordering::SeqCst);
+        Ok(Slot {
+            _permit: permit,
+            hub: Arc::downgrade(hub),
+            principal: principal.to_owned(),
+            tasks: Arc::clone(&self.tasks),
+        })
+    }
+
+    /// Test-only: count one more transport holding a stream body.
+    #[cfg(test)]
+    pub(super) fn body(&self) -> BodyCount {
+        self.bodies.fetch_add(1, Ordering::SeqCst);
+        BodyCount(Arc::clone(&self.bodies))
+    }
+}
+
+/// Test-only: marks one reservation as pending for as long as it lives.
+#[cfg(test)]
+pub(super) struct Pending(Arc<AtomicUsize>);
+
+#[cfg(test)]
+impl Pending {
+    pub(super) fn start(hub: &EventsHub) -> Self {
+        hub.streams.pending_now.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(&hub.streams.pending_now))
+    }
+}
+
+#[cfg(test)]
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl EventsHub {
-    /// Open an `events/stream` for `caller`: every refusal is answered here,
-    /// before any frame exists; an admitted stream has its first frame built
-    /// and judged, and its task running.
-    ///
-    /// # Errors
-    /// The refusal to answer as plain JSON; no stream was opened.
-    pub(crate) async fn open_stream(
-        self: &Arc<Self>,
-        caller: Caller,
-        open: StreamOpen,
-        gate: Arc<dyn StreamGate>,
-        stop: watch::Receiver<bool>,
-    ) -> Result<Opened, RpcError> {
-        let _ = (caller, open, gate, stop);
-        Err(RpcError::method_not_found())
+    /// Whether `descriptor`'s type is delivered by push.
+    // Placeholder until the predicate shared with `events/poll` lands: it
+    // decides both modes from one function.
+    pub(super) fn offers_push(&self, descriptor: &super::types::EventDescriptor) -> bool {
+        let _ = (self, descriptor);
+        true
+    }
+
+    /// Test-only: a forced abort, and how long after the last frame.
+    #[cfg(test)]
+    pub(super) fn note_abort(&self, since_last_send: std::time::Duration) {
+        self.streams.aborted_pending.lock().push(since_last_send);
     }
 }
 

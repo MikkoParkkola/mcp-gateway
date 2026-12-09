@@ -148,6 +148,50 @@ fn digest_for(
     session_id: &str,
     backend: &str,
 ) -> ViewDigest {
+    with_scope(state, subject, caller, |scope| {
+        state.meta_mcp.visible_digest(
+            backend,
+            scope,
+            (
+                Some(session_id).filter(|s| !s.is_empty()),
+                subject.code_mode_url,
+            ),
+        )
+    })
+}
+
+/// Of `backends`, the ones the caller holding `credential` is admitted to
+/// right now, under the scope a POST of that caller would be judged under;
+/// `None` when the credential no longer resolves. What an open
+/// `events/stream` asks before every page and every heartbeat.
+pub(super) async fn live_backends(
+    state: &AppState,
+    (credential, subject): Caller<'_>,
+    session_id: &str,
+    backends: Vec<String>,
+) -> Option<std::collections::HashSet<String>> {
+    let auth = state.subscriptions.authorizer();
+    let Judged::Live(caller) = resolve_caller(state, auth, (credential, subject)).await else {
+        return None;
+    };
+    let session = Some(session_id).filter(|s| !s.is_empty());
+    Some(with_scope(state, subject, &caller, |scope| {
+        backends
+            .into_iter()
+            .filter(|backend| state.meta_mcp.admits_backend(backend, scope, session))
+            .collect()
+    }))
+}
+
+/// Run `judged` under the scope a POST of the resolved caller would be
+/// judged under: the identities the stream was opened with stand in for the
+/// ones a request carries.
+fn with_scope<T>(
+    state: &AppState,
+    subject: &ViewSubject,
+    caller: &ResolvedCaller,
+    judged: impl FnOnce(InvokeScope<'_>) -> T,
+) -> T {
     let client = &caller.client;
     // The agent as it validates now: its scopes are the registry's current
     // ones. The subject's snapshot only pins which agent the stream is (L-1).
@@ -184,14 +228,7 @@ fn digest_for(
             )),
         ),
     };
-    state.meta_mcp.visible_digest(
-        backend,
-        scope,
-        (
-            Some(session_id).filter(|s| !s.is_empty()),
-            subject.code_mode_url,
-        ),
-    )
+    judged(scope)
 }
 
 /// Every backend's view for the resolved caller.

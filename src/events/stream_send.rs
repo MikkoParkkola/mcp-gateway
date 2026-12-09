@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! How an `events/stream` task writes: room first, then the judge, then the
+//! last access check, then the send; and its one close.
+
+use serde_json::Value;
+use tokio::sync::mpsc::OwnedPermit;
+use tokio::time::Instant;
+
+use super::services::AccessVerdict;
+use super::stream::Item;
+use super::stream_limits::{Exit, Reason, race, race_close};
+use super::stream_task::Task;
+use super::types::RpcError;
+use crate::security::tenant_reads::ReadAttribution;
+
+/// What became of one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    Written,
+    /// The judge withheld it.
+    Withheld,
+    /// The clock could not date its last check: nothing was written, and
+    /// nothing may follow from that.
+    Undated,
+}
+
+impl Task {
+    /// Room for one item, waited for no longer than the write deadline.
+    pub(super) async fn reserve(&mut self) -> Result<OwnedPermit<Item>, Exit> {
+        #[cfg(test)]
+        let pending = super::stream::Pending::start(&self.hub);
+        let room = self.tx.clone().reserve_owned();
+        let got = race(&self.limits, &self.tx, &mut self.stop, true, room).await;
+        #[cfg(test)]
+        drop(pending);
+        match got {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err(Exit::Gone),
+            Err(exit) => {
+                #[cfg(test)]
+                if exit == Exit::Abort {
+                    self.hub
+                        .note_abort(Instant::now() - self.limits.last_send);
+                }
+                Err(exit)
+            }
+        }
+    }
+
+    /// Write `frame` into the room `permit` holds: judged and recorded,
+    /// then access and expiry checked once more, then sent. Nothing waits
+    /// between that last check and the send.
+    pub(super) async fn send(
+        &mut self,
+        permit: OwnedPermit<Item>,
+        frame: Value,
+        hidden: Option<ReadAttribution>,
+    ) -> Result<Sent, Exit> {
+        let judging = self.gate.judge(frame, hidden);
+        let judged = race(&self.limits, &self.tx, &mut self.stop, true, judging).await?;
+        let Some(judged) = judged else {
+            return Ok(Sent::Withheld);
+        };
+        #[cfg(test)]
+        self.hub.streams.after_record.pause().await;
+        if let Some(reason) = self.limits.due(Instant::now()) {
+            return Err(Exit::Close(reason));
+        }
+        match self.admitted().await {
+            AccessVerdict::Admits => {}
+            AccessVerdict::Undated => return Ok(Sent::Undated),
+            AccessVerdict::Refuses => return Err(Exit::Close(Reason::Revoked)),
+        }
+        let Some(text) = (judged.0)() else {
+            return Ok(Sent::Withheld);
+        };
+        permit.send(Item::Frame(text));
+        self.limits.last_send = Instant::now();
+        Ok(Sent::Written)
+    }
+
+    /// The error a `terminated` notice carries for `reason`; `None` for a
+    /// close that is not a termination.
+    fn termination(reason: Reason) -> Option<RpcError> {
+        match reason {
+            Reason::Revoked | Reason::Expired => Some(RpcError::forbidden()),
+            Reason::Removed => Some(RpcError::not_found()),
+            Reason::Schema(feature) => Some(RpcError::schema_changed(feature)),
+            Reason::Blocked | Reason::Graceful => None,
+        }
+    }
+
+    /// The one close. Entered once: its own waits end only when the reader
+    /// goes away or the write deadline passes. The terminated notice and the
+    /// result are judged separately and go out as one item, so no reader
+    /// sees the first without the second.
+    pub(super) async fn close(self, reason: Reason) {
+        let mut judged = Vec::new();
+        let terminated = Self::termination(reason).map(|error| self.frames.terminated(&error));
+        for frame in terminated.into_iter().chain([self.frames.result()]) {
+            let judging = self.gate.judge(frame, None);
+            match race_close(&self.limits, &self.tx, judging).await {
+                Some(Some(frame)) => judged.push(frame),
+                // Withheld: the other frame still goes.
+                Some(None) => {}
+                None => return,
+            }
+        }
+        let room = self.tx.clone().reserve_owned();
+        match race_close(&self.limits, &self.tx, room).await {
+            Some(Ok(permit)) => {
+                // Committed only now that they are certain to be handed over.
+                let frames = judged.into_iter().filter_map(|frame| (frame.0)());
+                permit.send(Item::Terminal(frames.collect()));
+            }
+            Some(Err(_)) => {}
+            None => {
+                #[cfg(test)]
+                if !self.tx.is_closed() {
+                    self.hub
+                        .note_abort(Instant::now() - self.limits.last_send);
+                }
+            }
+        }
+    }
+}

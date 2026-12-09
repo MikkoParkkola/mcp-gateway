@@ -121,6 +121,40 @@ enum KeyCheck<'a> {
     ThisRequest { name: &'a str, principal: &'a str },
 }
 
+/// What an access check reads of a holder, whichever kind it is: a stored
+/// subscription's row, or the credential a live stream was opened with.
+struct Held<'a> {
+    /// `None` only for a row stored before the kind was recorded.
+    kind: Option<crate::security::audit::CredentialKind>,
+    api_key: Option<&'a ApiKeyRef>,
+    /// A row from before keys were bound to their secret: always refused.
+    legacy_key: bool,
+    binding: Option<&'a LiveBinding>,
+    principal: Option<&'a str>,
+}
+
+impl<'a> Held<'a> {
+    fn of_row(sub: &'a Subscription) -> Self {
+        Self {
+            kind: sub.credential_kind,
+            api_key: sub.api_key.as_ref(),
+            legacy_key: sub.legacy_api_key_name.is_some(),
+            binding: sub.binding.as_ref(),
+            principal: sub.credential_principal.as_deref(),
+        }
+    }
+
+    fn of_credential(credential: &'a super::records::Credential) -> Self {
+        Self {
+            kind: Some(credential.kind),
+            api_key: credential.api_key.as_ref(),
+            legacy_key: false,
+            binding: credential.binding.as_ref(),
+            principal: Some(credential.principal.as_str()),
+        }
+    }
+}
+
 /// Whether the secret fingerprinted `tag` still authenticates as key `k`:
 /// it is the key's current digest, or its previous one before the grace ends
 /// (ADR-022). A rotation that drops the old secret at once leaves no digest
@@ -251,6 +285,22 @@ impl Services {
         sub: &Subscription,
         backend: Option<&str>,
     ) -> AccessVerdict {
+        self.admission_held(&Held::of_row(sub), backend).await
+    }
+
+    /// [`Self::admission`] for the credential a live stream was opened
+    /// with: the one rule, so a stream and a stored subscription cannot be
+    /// judged differently.
+    pub(crate) async fn admission_of(
+        &self,
+        credential: &super::records::Credential,
+        backend: Option<&str>,
+    ) -> AccessVerdict {
+        self.admission_held(&Held::of_credential(credential), backend)
+            .await
+    }
+
+    async fn admission_held(&self, held: &Held<'_>, backend: Option<&str>) -> AccessVerdict {
         #[cfg(test)]
         if let Some(verdict) = forced_verdict::forced() {
             return verdict;
@@ -258,39 +308,31 @@ impl Services {
         let Ok(now) = crate::clock::utc_now() else {
             return AccessVerdict::Undated;
         };
-        if self.admits_at(sub, backend, now).await {
+        if self.admits_at(held, backend, now).await {
             AccessVerdict::Admits
         } else {
             AccessVerdict::Refuses
         }
     }
 
-    async fn admits_at(
-        &self,
-        sub: &Subscription,
-        backend: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> bool {
+    async fn admits_at(&self, held: &Held<'_>, backend: Option<&str>, now: DateTime<Utc>) -> bool {
         use crate::security::audit::CredentialKind as Kind;
-        match sub.credential_kind {
+        match held.kind {
             // A stored row must name the secret that opened it: one stored
             // before holders were bound carries no fingerprint and is refused
             // by the holder check.
             None | Some(Kind::ApiKey) => {
-                sub.legacy_api_key_name.is_none()
-                    && sub.api_key.is_some()
-                    && self.admits_grant(
-                        sub.api_key.as_ref().map(KeyCheck::Holder),
-                        backend,
-                        Ok(now),
-                    )
+                !held.legacy_key
+                    && held.api_key.is_some()
+                    && self.admits_grant(held.api_key.map(KeyCheck::Holder), backend, Ok(now))
             }
             // No credential was presented: authentication is off.
             Some(Kind::None | Kind::LocalTransport) => true,
-            Some(kind) => match &sub.binding {
+            Some(kind) => match held.binding {
                 // The binding must be the one this kind is re-checked by.
                 Some(binding) if binding.kind() == kind => {
-                    self.binding_live(binding, sub, backend, now).await
+                    self.binding_live(binding, held.principal, backend, now)
+                        .await
                 }
                 _ => false,
             },
@@ -300,7 +342,7 @@ impl Services {
     async fn binding_live(
         &self,
         binding: &LiveBinding,
-        sub: &Subscription,
+        credential_principal: Option<&str>,
         backend: Option<&str>,
         now: DateTime<Utc>,
     ) -> bool {
@@ -356,7 +398,7 @@ impl Services {
             LiveBinding::StaticBearer => credentials
                 .bearer_principal
                 .as_deref()
-                .is_some_and(|live| sub.credential_principal.as_deref() == Some(live)),
+                .is_some_and(|live| credential_principal == Some(live)),
             LiveBinding::StaticBearerSha256 { bearer_sha256 } => {
                 use subtle::ConstantTimeEq as _;
                 credentials

@@ -157,7 +157,7 @@ impl EventsHub {
         checked_arguments(&descriptor, Some(&record.arguments)).map(|_| ())
     }
 
-    fn visible(&self, caller: &Caller, name: &str) -> Result<EventDescriptor, RpcError> {
+    pub(super) fn visible(&self, caller: &Caller, name: &str) -> Result<EventDescriptor, RpcError> {
         if let Some(found) = self
             .catalogue()
             .into_iter()
@@ -256,7 +256,7 @@ impl EventsHub {
 
 /// Canonical (RFC 8785) arguments, after the descriptor's `inputSchema`:
 /// an object whose keys it names, each value of the declared type.
-fn checked_arguments(
+pub(super) fn checked_arguments(
     descriptor: &EventDescriptor,
     arguments: Option<&Value>,
 ) -> Result<Value, RpcError> {

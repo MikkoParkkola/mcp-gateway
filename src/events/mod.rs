@@ -56,6 +56,12 @@ mod schedule_source;
 mod services;
 mod store;
 mod stream;
+mod stream_frames;
+mod stream_limits;
+mod stream_loop;
+mod stream_open;
+mod stream_send;
+mod stream_task;
 pub(crate) use stream::{Item as StreamItem, Judged, Opened, StreamGate, StreamOpen};
 #[cfg(test)]
 mod stream_test_support;

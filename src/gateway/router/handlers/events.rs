@@ -211,12 +211,29 @@ pub(super) async fn serve(
         .events_negotiated(&intake.declared_extensions)
         .contains(crate::protocol::extensions::Extension::Events);
     tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
-    let session = Some(intake.session_id.as_str());
-    let client = intake.client.as_ref();
-    let credential = match intake.presented.credential(client, state) {
-        Ok(credential) => credential,
+    let caller = match request_caller(state, hub, intake, invoke_scope, read_key) {
+        Ok(caller) => caller,
         Err(why) => return JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
     };
+    answer(hub, id, method, intake.params(), &caller).await
+}
+
+/// The events caller of the request `intake` read: its credential as events
+/// keep it, its principal, and the backends it is shown now.
+///
+/// # Errors
+/// Why the credential cannot be kept (a dashboard timeout no timestamp holds,
+/// an API key whose matched secret is unknown).
+pub(super) fn request_caller(
+    state: &super::super::AppState,
+    hub: &std::sync::Arc<EventsHub>,
+    intake: &super::dispatch_intake::Intake<'_>,
+    invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
+    read_key: Option<String>,
+) -> Result<Caller, String> {
+    let session = Some(intake.session_id.as_str());
+    let client = intake.client.as_ref();
+    let credential = intake.presented.credential(client, state)?;
     let auth_on = state.live_config.generation().auth().enabled;
     let principal = principal(&intake.events_owner, auth_on);
     let visible = hub
@@ -224,15 +241,14 @@ pub(super) async fn serve(
         .into_iter()
         .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
         .collect();
-    let caller = caller(
+    Ok(caller(
         client,
         principal,
         intake.verified_identity.clone(),
         read_key,
         credential,
         visible,
-    );
-    answer(hub, id, method, intake.params(), &caller).await
+    ))
 }
 
 /// Answer one `events/*` request.

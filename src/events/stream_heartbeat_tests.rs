@@ -119,3 +119,47 @@ async fn other_callers_occurrence_writes_nothing() {
     assert_eq!(method(&reader.frame().await), EVENT);
     assert_eq!(before.elapsed(), Duration::ZERO);
 }
+
+// 2.35: a tick that falls due in the middle of a page goes out between its
+// frames, carrying the place of the last one sent.
+#[tokio::test(start_paused = true)]
+async fn heartbeat_due_mid_page_uses_the_last_sent_cursor() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    for t in ["e1", "e2", "e3"] {
+        f.put(t).await;
+    }
+    // e1 is in the channel; the reader takes nothing for six seconds.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let first = reader.frame().await;
+    assert_eq!(tag(&first), "e1");
+    let beat = reader.frame().await;
+    assert_eq!(method(&beat), HEARTBEAT, "the due tick, before e2");
+    assert_eq!(tag(&reader.frame().await), "e2");
+    assert_eq!(tag(&reader.frame().await), "e3");
+    drop(reader);
+    let mut again = resume(&f, &cursor(&beat)).await;
+    assert_eq!(tag(&again.frame().await), "e2", "right after e1");
+}
+
+// 2.46: a tick that falls due between two pages goes out before the next
+// page is read.
+#[tokio::test(start_paused = true)]
+async fn tick_due_between_pages_is_sent_before_the_next_read() {
+    let f = fixture();
+    let reader = f.open().await;
+    let from = cursor(&reader.first);
+    drop(reader);
+    for n in 0..70 {
+        f.put(&format!("e{n}")).await;
+    }
+    let mut again = resume(&f, &from).await;
+    // The first page is 64 occurrences: take 63, leave the last waiting.
+    for n in 0..63 {
+        assert_eq!(tag(&again.frame().await), format!("e{n}"));
+    }
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(tag(&again.frame().await), "e63");
+    assert_eq!(method(&again.frame().await), HEARTBEAT, "before page two");
+    assert_eq!(tag(&again.frame().await), "e64");
+}

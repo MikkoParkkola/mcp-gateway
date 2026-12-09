@@ -76,6 +76,26 @@ impl RpcError {
         )
     }
 
+    /// [`UNSUPPORTED`] ending a stream whose type's schema (`feature`:
+    /// `inputSchema` or `payloadSchema`) changed in place (SEP-3415).
+    pub(crate) fn schema_changed(feature: &str) -> Self {
+        Self::new(
+            UNSUPPORTED,
+            "Unsupported",
+            Some(json!({ "feature": feature, "reason": "schema_changed" })),
+        )
+    }
+
+    /// `-32020`: an `Mcp-Param-*` header and the argument it mirrors
+    /// disagree, or one is there without the other.
+    pub(crate) fn header_mismatch() -> Self {
+        Self::new(
+            crate::error::rpc_codes::HEADER_MISMATCH,
+            "HeaderMismatch",
+            None,
+        )
+    }
+
     /// `-32000`: the backend could not be started to learn its transport, the
     /// code `tools/call` answers a backend failure with (MIK-7969).
     pub(crate) fn backend_unavailable() -> Self {
