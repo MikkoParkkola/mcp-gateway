@@ -31,10 +31,12 @@ GHSA = re.compile(r"GHSA(-[0-9a-z]{4}){3}")
 # Minor and patch may be left out (`>= 3.5` means 3.5.0), as GitHub ranges allow.
 _NUM = r"(0|[1-9]\d*)"
 _PRE_ID = r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+# re.ASCII: `\d` must not match other scripts' digits (`4.0.1٢` is not 4.0.12).
 VERSION = re.compile(
-    rf"{_NUM}(?:\.{_NUM})?(?:\.{_NUM})?(?:-({_PRE_ID}(?:\.{_PRE_ID})*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    rf"{_NUM}(?:\.{_NUM})?(?:\.{_NUM})?(?:-({_PRE_ID}(?:\.{_PRE_ID})*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+    re.ASCII,
 )
-CONSTRAINT = re.compile(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*")
+CONSTRAINT = re.compile(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*", re.ASCII)
 
 
 def version_key(text):
@@ -94,8 +96,10 @@ def _overlaps(a, b):
 
 def load_table(text):
     rows = [line.split("\t") for line in text.splitlines() if line and not line.startswith("#")]
-    if rows[0] != ["line", "from", "to"]:
+    if not rows or rows[0] != ["line", "from", "to"]:
         raise ValueError("release-lines.tsv header changed")
+    if len(rows) < 2:
+        raise ValueError("release-lines.tsv lists no lines")
     return [(line, lo, hi) for line, lo, hi in rows[1:]]
 
 
@@ -108,7 +112,9 @@ def lines_for(ranges, table):
     spans = [((version_key(lo), True), (version_key(hi), False) if hi else None) for _, lo, hi in table]
     hit = set()
     for text in ranges:
-        rng = parse_range(text or "")
+        if not isinstance(text, str):
+            raise ValueError("not a range")
+        rng = parse_range(text)
         matched = {table[i][0] for i, span in enumerate(spans) if _overlaps(rng, span)}
         # Each entry must map on its own: a mapped entry must not hide an unmapped one.
         if not matched:
@@ -128,8 +134,12 @@ def lines_for(ranges, table):
 def main_version_from(cargo_text):
     data = tomllib.loads(cargo_text)
     version = data.get("package", {}).get("version")
-    # `version.workspace = true` inherits [workspace.package]'s version.
-    return version if isinstance(version, str) else data["workspace"]["package"]["version"]
+    if isinstance(version, str):
+        return version
+    # Only `version.workspace = true` inherits [workspace.package]'s version.
+    if version == {"workspace": True}:
+        return data["workspace"]["package"]["version"]
+    raise ValueError("Cargo.toml has no readable package version")
 
 
 def gh_api(path):
@@ -182,6 +192,9 @@ def _check(ids, api):
         advisories = [api(f"repos/{REPO}/security-advisories/{i}") for i in ids]
     else:
         advisories = api(f"repos/{REPO}/security-advisories?state=draft&per_page=100")
+    # Fail closed: a response of another shape must never read as "no drafts".
+    if not isinstance(advisories, list) or not all(isinstance(a, dict) for a in advisories):
+        raise RuntimeError("GitHub returned an unexpected advisory response")
     worst = 0
     for adv in advisories:
         gid = adv.get("ghsa_id", "")
@@ -202,7 +215,7 @@ def _check(ids, api):
             if line not in fixed:
                 worst = max(worst, 1)
     if not advisories:
-        print("no draft advisories")
+        print("no draft advisories", file=sys.stderr)
     return worst
 
 
