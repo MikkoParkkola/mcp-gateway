@@ -50,7 +50,7 @@ src/config_reload/env_poll_tests.rs	3
 src/config_reload/history_deadline_tests.rs	1
 src/config_reload/override_audit_tests.rs	3
 src/config_reload/replace_tests.rs	1
-src/config_reload/tests/reload_serialization.rs	2
+src/config_reload/tests/reload_serialization.rs	1
 src/config_reload/writer_lock_tests.rs	1
 src/cost_accounting/enforcer_atomic_tests.rs	1
 src/counters/latency_persist_tests.rs	1
