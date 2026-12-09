@@ -210,7 +210,10 @@ fn intersect_scope_list(policy: &[String], requested: &[String]) -> Vec<String> 
 /// Check if a `policy_item` (possibly with `*` wildcard) matches a `request_item`.
 fn scope_matches(policy_item: &str, request_item: &str) -> bool {
     if let Some(prefix) = policy_item.strip_suffix('*') {
-        request_item.starts_with(prefix)
+        // A requested glob is compared by its own prefix: "x*" covers every
+        // name starting "x", which a "x**" policy (prefix "x*") does not.
+        let requested = request_item.strip_suffix('*').unwrap_or(request_item);
+        requested.starts_with(prefix)
     } else {
         policy_item == request_item
     }
@@ -523,6 +526,27 @@ mod tests {
     #[test]
     fn resolve_scopes_rejects_tool_request_outside_restricted_policy() {
         let scopes = resolve_restricted(&[], &["nope"]);
+        assert_eq!(scopes.err(), Some(ScopeRefusal::Denied));
+    }
+
+    #[test]
+    fn resolve_scopes_disjoint_first_match_does_not_fall_through() {
+        // First match wins, including its refusal: a later, wider rule for
+        // the same identity must not pick up a request the first one refused.
+        let mut wide = github_actions_rule();
+        wide.scopes.backends = vec!["*".to_string()];
+        wide.scopes.tools = vec!["*".to_string()];
+        let engine = make_engine(vec![github_actions_rule(), wide]);
+        let identity = make_identity(
+            "runner@github.invalid",
+            "https://token.actions.githubusercontent.com",
+            &[],
+        );
+        let requested = RequestedScopes {
+            backends: vec![],
+            tools: vec!["admin_x".to_string()],
+        };
+        let scopes = engine.resolve_scopes(&identity, &requested);
         assert_eq!(scopes.err(), Some(ScopeRefusal::Denied));
     }
 
