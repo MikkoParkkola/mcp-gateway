@@ -569,8 +569,15 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 
 ### Google OAuth web-client checklist
 
-1. Google Cloud Console -> APIs & Services -> Credentials -> **Create OAuth
-   client ID** -> Application type **Web application**.
+0. Create a **dedicated Google Cloud project** that holds only this
+   gateway's OAuth client. When a user disconnects, the gateway revokes their
+   Google token, and Google's revoke removes the user's grant for every client
+   in the project. In a shared project, disconnecting here would also sign the
+   user out of your other apps. For the same reason the gateway refuses to
+   start with more than one `personal_managed` descriptor whose `issuer` is
+   `https://accounts.google.com`: put every Google scope in one descriptor.
+1. In that project: Google Cloud Console -> APIs & Services -> Credentials ->
+   **Create OAuth client ID** -> Application type **Web application**.
 2. Authorized redirect URIs: exactly `<public_origin>/accounts/v1/callback`
    (for example `https://chat.example.com/accounts/v1/callback`) — no
    trailing slash, must byte-match the descriptor's `redirect_uri`.
