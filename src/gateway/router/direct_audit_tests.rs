@@ -725,6 +725,16 @@ fn invocations(fx: &Fixture) -> Vec<Value> {
         .collect()
 }
 
+/// A log the helpers cannot read must fail the row, never read as empty:
+/// an empty read would let every no-record assertion pass vacuously.
+#[tokio::test]
+#[should_panic(expected = "audit log")]
+async fn an_unreadable_audit_log_fails_the_row_instead_of_reading_empty() {
+    let fx = fixture(Setup::default()).await;
+    std::fs::remove_file(&fx.path).expect("premise: the fixture opened the log file");
+    let _ = invocations(&fx);
+}
+
 fn only_invocation(fx: &Fixture) -> Value {
     let mut all = invocations(fx);
     assert_eq!(
