@@ -4,7 +4,7 @@
 //! MCP notifications, so the listener re-reads the backend's tools view
 //! through the calls' discovery path at the snapshot interval and announces
 //! `tools_changed` when the translated tool changed at all. The resource and
-//! prompt kinds are refused `-32014 a2a_no_such_capability` (lead Q2).
+//! prompt kinds are refused `-32026 a2a_no_such_capability` (lead Q2).
 //!
 //! Before P4, `tools_changed` on A2A is accepted but has no listener, so A2
 //! and A3 go red at their first expected event; A1 goes red on the reason
@@ -178,7 +178,7 @@ async fn a1_a2a_resource_and_prompt_kinds_are_refused() {
             )
             .await;
         let err = error(&answer);
-        assert_eq!(err["code"], -32014, "{name}: typed refusal, got {answer}");
+        assert_eq!(err["code"], -32026, "{name}: typed refusal, got {answer}");
         assert_eq!(
             err["data"],
             json!({"feature": "backendEvents", "value": name, "reason": "a2a_no_such_capability"}),

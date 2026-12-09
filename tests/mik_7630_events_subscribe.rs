@@ -239,7 +239,7 @@ async fn verification_rejects_wrong_echo_and_single_use_challenge() {
                 params(&rx.url, &whsec(32), json!({})),
             )
             .await;
-        assert_eq!(error(&answer)["code"], -32015, "{reply:?}: {answer}");
+        assert_eq!(error(&answer)["code"], -32027, "{reply:?}: {answer}");
         assert_eq!(
             error(&answer)["data"]["reason"],
             "challenge_failed",
@@ -512,7 +512,7 @@ async fn unsubscribe_is_idempotent_and_scoped_to_the_caller() {
     assert_eq!(subs_on_disk(root.path()), 0);
 }
 
-/// T26 (SAFETY.5): the per-principal cap answers -32013, and a held key can
+/// T26 (SAFETY.5): the per-principal cap answers -32025, and a held key can
 /// still be refreshed and rotated at the cap.
 #[tokio::test]
 async fn subscription_caps_answer_resource_exhausted() {
@@ -541,7 +541,7 @@ async fn subscription_caps_answer_resource_exhausted() {
             params(&rx.url, &whsec(32), json!({"repo": "r3"})),
         )
         .await;
-    assert_eq!(error(&over)["code"], -32013, "{over}");
+    assert_eq!(error(&over)["code"], -32025, "{over}");
     assert_eq!(error(&over)["data"]["limit"], "subscriptions");
     assert_eq!(error(&over)["data"]["max"], 3);
     let rotate = gw
@@ -591,7 +591,7 @@ async fn global_subscription_cap_answers_resource_exhausted() {
             params(&rx.url, &whsec(32), json!({"repo": "c2"})),
         )
         .await;
-    assert_eq!(error(&over)["code"], -32013, "{over}");
+    assert_eq!(error(&over)["code"], -32025, "{over}");
     let refresh = gw
         .rpc(
             Some(CAROL),
@@ -721,7 +721,7 @@ async fn verification_posts_are_rate_limited_per_host() {
         10,
         "ten challenge POSTs per host per minute"
     );
-    assert_eq!(error(&last)["code"], -32013, "{last}");
+    assert_eq!(error(&last)["code"], -32025, "{last}");
     assert_eq!(error(&last)["data"]["limit"], "verifications");
 }
 

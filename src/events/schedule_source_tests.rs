@@ -298,7 +298,7 @@ async fn the_timer_caps_hold() {
         .on_first_subscriber(&key, "p", NAME, &third)
         .await
         .expect_err("over the global cap");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
     source
         .on_first_subscriber(&a, "p", NAME, &json!({"cron": "0 1 * * *"}))
         .await
@@ -352,7 +352,7 @@ async fn the_per_principal_timer_cap_counts_held_timers() {
         .authorize("p", NAME, &json!({"cron": "0 3 * * *"}))
         .await
         .expect_err("a third timer");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
     source
         .authorize("p", NAME, &held[0])
         .await
@@ -388,7 +388,7 @@ async fn a_restart_over_the_cap_keeps_the_earliest_timers() {
         .on_first_subscriber(&key, "p", NAME, &rows[2])
         .await
         .expect_err("the latest timer is past the cap");
-    assert_eq!(error.code, -32013);
+    assert_eq!(error.code, -32025);
 }
 
 /// A replay starts a shared timer for whichever holder it reads first: one
@@ -597,14 +597,14 @@ async fn timers_past_the_cap_are_refused_at_fan_out() {
         .authorize("p", NAME, &timers[2])
         .await
         .expect_err("past the cap");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
 }
 
 /// MIK-8202: the timer cap judges every lease on one reading, never a fresh
 /// read per row. With the thread's clock reading before 1970, every row live
 /// at the supplied reading still counts, so no key is ranked past the cap by
 /// a row the scan lost. An authorization the clock cannot judge answers the
-/// explicit clock error, never -32012 (which revokes).
+/// explicit clock error, never -32024 (which revokes).
 #[tokio::test]
 async fn the_timer_cap_judges_every_lease_on_one_reading() {
     let dir = tempfile::tempdir().expect("dir");

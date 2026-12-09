@@ -654,7 +654,7 @@ async fn a_task_source_admits_at_delivery_after_the_row_expired() {
             .await
             .expect_err("subscribe asks the store")
             .code,
-        -32012
+        -32024
     );
     source.authorize_row(&sub).await.expect("delivery admits");
 }
