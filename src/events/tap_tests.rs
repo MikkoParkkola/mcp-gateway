@@ -164,7 +164,7 @@ impl Fixture {
     }
     async fn verdict(&self, who: &Caller, arguments: Value, after: Option<&str>) -> TapRead {
         self.hub
-            .read_after(who, NAME, &arguments, after, 1000, None)
+            .read_after(who, NAME, &arguments, after, 1000)
             .await
     }
     /// `who`'s cursor at the head now: a read without one starts from now.
@@ -238,21 +238,17 @@ async fn a_tapped_occurrence_carries_its_pre_redaction_attribution() {
     assert_eq!(tapped.attribution_keys, ["repo"]);
 }
 
-// ITEM.1: each item carries its timestamp and a cursor that resumes right
-// after it; the page's start resumes before the first item.
+// ITEM.1: each item carries a cursor that resumes right after it; the
+// page's start resumes before the first item.
 #[tokio::test]
 async fn each_item_resumes_after_itself_and_start_before_the_page() {
     let f = fixture();
     let start = f.start(&alice()).await;
-    let mut first = occurrence(NAME, "e0", json!({}));
-    let at = Utc::now() - chrono::Duration::minutes(5);
-    first.occurred_at = at;
-    f.put(first).await;
-    f.put_tag("e1").await;
-    f.put_tag("e2").await;
+    for tag in ["e0", "e1", "e2"] {
+        f.put_tag(tag).await;
+    }
     let page = f.read(&alice(), json!({}), Some(&start)).await;
     assert_eq!(tags(&page), ["e0", "e1", "e2"]);
-    assert_eq!(page.occurrences[0].timestamp, at, "the occurrence's own instant");
     for (i, item) in page.occurrences.iter().enumerate() {
         let rest = f.read(&alice(), json!({}), Some(&item.cursor)).await;
         let want: Vec<String> = (i + 1..3).map(|n| format!("e{n}")).collect();
@@ -289,7 +285,7 @@ async fn a_zero_read_says_whether_anything_is_owed() {
         let hub = Arc::clone(&f.hub);
         async move {
             match hub
-                .read_after(&alice(), NAME, &arguments, Some(&after), 0, None)
+                .read_after(&alice(), NAME, &arguments, Some(&after), 0)
                 .await
             {
                 TapRead::Page(page) => page,
@@ -645,7 +641,7 @@ async fn a_page_cut_at_max_says_there_is_more() {
         let hub = Arc::clone(&f.hub);
         async move {
             match hub
-                .read_after(&alice(), NAME, &json!({}), Some(&after), 2, None)
+                .read_after(&alice(), NAME, &json!({}), Some(&after), 2)
                 .await
             {
                 TapRead::Page(page) => page,
@@ -659,34 +655,6 @@ async fn a_page_cut_at_max_says_there_is_more() {
     let last = read(first.cursor).await;
     assert_eq!(tags(&last), ["e2"]);
     assert!(!last.more, "nothing after it");
-}
-
-// NB.1: a time floor past every occurrence after the cursor leaves an empty,
-// truncated page with nothing more; one before them keeps them all.
-#[tokio::test]
-async fn a_time_floor_past_the_cursor_truncates() {
-    let f = fixture();
-    let start = f.start(&alice()).await;
-    let mut stale = occurrence(NAME, "old", json!({}));
-    stale.occurred_at = Utc::now() - chrono::Duration::hours(2);
-    f.put(stale).await;
-    let floor = |hours| Some(Utc::now() - chrono::Duration::hours(hours));
-    let (reader, arguments) = (alice(), json!({}));
-    let read = |not_before| {
-        f.hub
-            .read_after(&reader, NAME, &arguments, Some(&start), 10, not_before)
-    };
-    let TapRead::Page(cut) = read(floor(1)).await else {
-        panic!("denied")
-    };
-    assert!(cut.occurrences.is_empty());
-    assert!(!cut.more);
-    assert!(cut.truncated, "the floor passed the cursor");
-    let TapRead::Page(kept) = read(floor(3)).await else {
-        panic!("denied")
-    };
-    assert_eq!(tags(&kept), ["old"]);
-    assert!(!kept.truncated);
 }
 
 // FW.1: an occurrence whose delivery body cannot be sent is left out of the

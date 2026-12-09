@@ -39,7 +39,7 @@ pub(crate) struct TapPage {
     /// when truncated.
     pub start: String,
     /// Occurrences after the given cursor were lost before this read:
-    /// evicted, from before a restart or a reload, or below the time floor.
+    /// evicted, or from before a restart or a reload.
     pub truncated: bool,
     /// The read stopped at `max` or the page byte bound with occurrences
     /// still after the returned cursor.
@@ -53,8 +53,6 @@ pub(crate) struct Tapped {
     pub(super) body: Vec<u8>,
     /// Resumes right after this occurrence.
     pub(super) cursor: String,
-    /// When it occurred: the instant the body renders.
-    pub(super) timestamp: DateTime<Utc>,
     /// What the data named before redaction, as fan-out takes it; for the
     /// answer path's tenant read verdict.
     pub(super) attribution: Option<crate::security::tenant_reads::ReadAttribution>,
@@ -345,7 +343,8 @@ impl EventsHub {
     }
 
     /// Up to `max` occurrences of `name` after `after`, as `caller` may see
-    /// them now, none older than `not_before`.
+    /// them now. `max = 0` renders nothing and says, by `more`, whether an
+    /// occurrence this caller may see is owed.
     ///
     /// `after = None` starts from now: no occurrences and a cursor at the
     /// head. A cursor that does not unseal for this caller and type, or is
@@ -372,7 +371,6 @@ impl EventsHub {
         arguments: &Value,
         after: Option<&str>,
         max: usize,
-        not_before: Option<DateTime<Utc>>,
     ) -> TapRead {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
@@ -412,7 +410,7 @@ impl EventsHub {
         };
         // `from` is exclusive: what this read owes starts after it. A place
         // the ring evicted past restarts just before the oldest retained.
-        let (from, mut truncated) = match opened {
+        let (from, truncated) = match opened {
             Some((incarnation, seq)) if incarnation == snap.incarnation => {
                 (seq.max(snap.evicted_through), seq < snap.evicted_through)
             }
@@ -425,11 +423,6 @@ impl EventsHub {
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
         for entry in snap.entries.iter().filter(|e| e.seq > from) {
             let event = &entry.event;
-            if not_before.is_some_and(|floor| event.occurred_at < floor) {
-                truncated = true;
-                last = entry.seq;
-                continue;
-            }
             if !self.reader_admits(principal, arguments, event, now).await {
                 last = entry.seq;
                 continue;
@@ -457,7 +450,6 @@ impl EventsHub {
             occurrences.push(Tapped {
                 body,
                 cursor: seal(entry.seq),
-                timestamp: event.occurred_at,
                 attribution,
                 attribution_keys: services.attribution_keys(),
             });
