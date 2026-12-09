@@ -38,6 +38,7 @@ pub(crate) mod log_once;
 mod meta_mcp_config;
 mod pattern_grammar;
 mod per_user_headers_posture;
+pub(crate) mod presence;
 mod record_key;
 pub(crate) use record_key::publish_new_file;
 mod remote_provenance_posture;
@@ -49,6 +50,9 @@ mod strict_keys;
 pub(crate) use strict_keys::is_retired_key;
 mod validation;
 pub(crate) use validation::CLEARTEXT_REFUSAL;
+// The web UI's key routes ask the shared name rule; without the UI nothing outside config does.
+#[cfg(feature = "webui")]
+pub(crate) use validation::name_refusal;
 mod ws_backend;
 
 use std::{
@@ -72,6 +76,7 @@ pub(crate) use config_file::{PENDING_SLOT_PREFIX, reserved_slot_reference};
 pub(crate) use pattern_grammar::check_backend_allowed_tools;
 pub(crate) use pattern_grammar::tool_pattern_matches;
 
+pub(crate) use env_overlay::StartupSlot;
 pub use env_overlay::{EnvOverlay, Evaluated, HomeResolver, LiveEnv, ResolvedEnvFiles, SystemHome};
 use env_overlay::{SecretFileDigests, SecretRefsRead, digest};
 pub use input_schema::InputSchemaEnforcement;
@@ -84,8 +89,8 @@ pub(crate) use secret_ref::{is_keychain_name, is_reference, is_template_syntax};
 pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
-    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_config_text,
-    read_recovery_text,
+    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_checked_text,
+    read_config_text, read_recovery_text,
 };
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
@@ -318,10 +323,8 @@ impl Config {
     /// # Errors
     ///
     /// As the guarded read: a missing, unreadable or non-regular file.
-    pub(crate) fn guarded_text(path: &Path) -> Result<String> {
-        Ok(config_file::ConfigFile::read(path.to_path_buf())?
-            .text()
-            .to_owned())
+    pub(crate) fn guarded_text(path: &Path) -> Result<crate::wiped_bytes::WipedText> {
+        Ok(config_file::ConfigFile::read(path.to_path_buf())?.into_text())
     }
 
     /// Load the config, warning on (rather than refusing) a malformed env file.
@@ -353,11 +356,22 @@ impl Config {
     ///
     /// As [`Config::load`].
     pub fn load_literal(path: Option<&Path>) -> Result<Self> {
+        Self::literal(path, Tolerance::Warn)
+    }
+
+    /// As [`Config::load_literal`], refusing a config whose env file does not
+    /// read: the load a write starts from, since the write decides each
+    /// feature's switch from the file merged with the environment.
+    pub(crate) fn load_literal_checked(path: Option<&Path>) -> Result<Self> {
+        Self::literal(path, Tolerance::Fail)
+    }
+
+    fn literal(path: Option<&Path>, tolerance: Tolerance) -> Result<Self> {
         let resolved = Self::prepare(path)?;
         Ok(Self::evaluate(
             resolved.as_ref(),
             &SystemHome,
-            Tolerance::Warn,
+            tolerance,
             Expansion::Literal,
         )?
         .config)
@@ -369,12 +383,25 @@ impl Config {
     /// literally — still be validated against the environment it declares.
     #[must_use]
     pub fn env_overlay(&self) -> EnvOverlay {
+        // invariant: a tolerant read warns on a file it cannot use; it never fails.
+        self.overlay_with(Tolerance::Warn).expect("tolerant")
+    }
+
+    /// As [`Config::env_overlay`], with `tolerance` choosing what a file that
+    /// does not read does: `Fail` makes it the error, for a write, which must
+    /// not decide the switches on part of the environment.
+    fn overlay_with(&self, tolerance: Tolerance) -> Result<EnvOverlay> {
         let mut overlay = EnvOverlay::none();
         for entry in &self.env_files {
             let resolved = Self::expand_home(entry, &overlay, &SystemHome);
-            overlay.apply_file_tolerant(&resolved);
+            match tolerance {
+                Tolerance::Fail => overlay.apply_file(&resolved)?,
+                Tolerance::Warn => overlay.apply_file_tolerant(&resolved),
+            }
         }
-        overlay
+        // No load follows to read the bytes, so none are kept.
+        overlay.drop_source_texts();
+        Ok(overlay)
     }
 
     /// Load a config together with the environment it was evaluated against.
@@ -384,6 +411,13 @@ impl Config {
     /// that leaves the gateway running against half an env file.
     pub fn load_evaluated(path: Option<&Path>) -> Result<Evaluated> {
         Self::load_evaluated_with_home(path, &SystemHome)
+    }
+
+    /// The built-in defaults plus the environment, with no config file and no search for one:
+    /// for a serve whose one resolution found no file (K1), so a file that appears later is
+    /// never loaded.
+    pub(crate) fn load_evaluated_defaults() -> Result<Evaluated> {
+        Self::evaluate(None, &SystemHome, Tolerance::Fail, Expansion::Resolve)
     }
 
     /// As [`Config::load_evaluated`], with `~` resolved through `home`.
@@ -417,6 +451,16 @@ impl Config {
         )
     }
 
+    /// The env files a load of `path` uses: the file's `env_files`, or the
+    /// `MCP_GATEWAY_*` variable that replaces them. One chooser for the
+    /// loader and for the presence tree of a load that skips the environment.
+    fn chosen_env_files(path: Option<&ConfigFile>) -> Result<EnvFileConfig> {
+        let spec: EnvFileConfig = Self::figment(path, &EnvOverlay::none())
+            .extract()
+            .map_err(load_error::from_figment)?;
+        Ok(spec)
+    }
+
     /// Resolve `~` and apply env files in sequence, then build the config.
     ///
     /// Sequential by construction: each entry is applied to the overlay before
@@ -429,9 +473,7 @@ impl Config {
         tolerance: Tolerance,
         expansion: Expansion,
     ) -> Result<Evaluated> {
-        let spec: EnvFileConfig = Self::figment(path, &EnvOverlay::none())
-            .extract()
-            .map_err(load_error::from_figment)?;
+        let spec = Self::chosen_env_files(path)?;
 
         let mut overlay = EnvOverlay::none();
         let mut paths = Vec::with_capacity(spec.env_files.len());
@@ -474,6 +516,8 @@ impl Config {
         env_paths: ResolvedEnvFiles,
         expansion: Expansion,
     ) -> Result<Evaluated> {
+        // The three in-load readers of the env text below need it present.
+        overlay.require_source_texts()?;
         // Both entry points funnel through here, so the refusal lives here
         // rather than at each of them: startup accepted a cross-file
         // substitution silently for as long as only the reload path checked.
@@ -517,6 +561,16 @@ impl Config {
             Expansion::Literal => Self::yaml(path),
         };
         let mut config: Self = figment.extract().map_err(load_error::from_figment)?;
+        // Switches: a spelled bool from the tree the values came from (the
+        // file alone on Literal, which takes no value from the environment);
+        // presence always from the file merged with the environment, so a
+        // literal load, the writers' load, keeps an environment-configured
+        // feature unswitched rather than writing it off.
+        let merged = match expansion {
+            Expansion::Resolve => None,
+            Expansion::Literal => Some(Self::figment(path, &overlay)),
+        };
+        presence::decide(&mut config, &figment, merged.as_ref().unwrap_or(&figment));
         // Before any validation, so a misspelt key is reported rather than the
         // validation error its absence causes.
         strict_keys::refuse_unrecognised_keys(path, &figment)?;
@@ -582,6 +636,10 @@ impl Config {
             }
             Expansion::Literal => RawInputs::default(),
         };
+        // The drop point: every reader of the env files' bytes has run (the
+        // substitution scan and the line lookup above, `raw_inputs` just
+        // now), so the overlay keeps only digests and values from here on.
+        overlay.drop_source_texts();
         if expansion == Expansion::Resolve {
             overlay.record_secret_files(files);
         }
@@ -592,6 +650,7 @@ impl Config {
             secret_refs,
             inputs,
             configured,
+            startup_session: env_overlay::StartupSlot::default(),
         })
     }
 
@@ -777,8 +836,20 @@ mod keychain_macos_tests;
 #[cfg(test)]
 mod keychain_ref_tests;
 #[cfg(tp3)]
+#[cfg(test)]
+mod keychain_test_build_tests;
+#[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod keychain_windows_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod oauth_rewrite_latch_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod presence_switch_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod presence_writer_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod secret_file_ref_tests;

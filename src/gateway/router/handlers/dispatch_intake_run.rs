@@ -6,9 +6,9 @@ use super::{
     OAuthAgentIdentity, SessionId, SigningInvocationContext, StatusCode, SurfaceRequest,
     TASKS_EXTENSION, Value, VerifiedIdentity, build_accepted_response, build_error_response,
     build_error_response_with_data, build_http_error_response, build_response, debug, events,
-    extract_agent_identity, json, listened_task_ids, log_agent_identity, mcp_cancel_key,
-    parse_request_ref, reaches_tasks_extension, request_checks, request_session_owner,
-    session_id_header, tasks, validate_agent_identity, view_facts, warn,
+    extract_agent_identity, json, listened_task_ids, log_agent_identity, parse_request_ref,
+    reaches_tasks_extension, request_checks, request_session_owner, session_id_header, tasks,
+    validate_agent_identity, view_facts, warn,
 };
 use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
 
@@ -240,6 +240,8 @@ pub(in crate::gateway::router::handlers) async fn intake(
     );
 
     let raw_id = crate::protocol::mrtr::raw_request_id(&request);
+    // The same id as the refusal writer states it: present, absent or unreadable.
+    let answer_id = crate::gateway::router::AnswerId::of(&request);
     // A failed grant-decision write refuses under this id (MIK-7663.GH2409.3).
     crate::gateway::meta_mcp::grant_audit::note_answer_id(raw_id.as_ref());
     // MIK-8382 intake: judged on the request as sent, before signing capture
@@ -283,9 +285,9 @@ pub(in crate::gateway::router::handlers) async fn intake(
     if let Some(error) = intake_error {
         return Err(answer_intake(
             state,
-            &request,
+            (&request, &generation),
             (client.as_ref(), grant_subject.as_ref()),
-            (raw_id, &session_id),
+            (answer_id, &session_id),
             &error,
         )
         .await);
@@ -356,25 +358,31 @@ pub(in crate::gateway::router::handlers) async fn intake(
     if let Some(context) = signing_context.as_mut()
         && let Err(error) = context.restore(&mut request)
     {
-        return Err(build_error_response(
-            None,
-            error.to_rpc_code(),
-            crate::gateway::meta_mcp::signing::wire_error_message(&error),
-            &session_id,
-            StatusCode::BAD_REQUEST,
-        ));
+        // An envelope the context cannot restore (an unusable id, an origin
+        // changed after capture) is a refusal of the request's form like the
+        // malformed nonce below, and is recorded the same way. It is answered
+        // with no id, as before: the id was not accepted, or the origin it
+        // came with is not the one the request now has.
+        let who = (client.as_ref(), grant_subject.as_ref());
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
+        let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
+        let no_id = crate::gateway::router::AnswerId::Absent;
+        return Err(refused
+            .answer_signing(state, called, (no_id, site), error)
+            .await);
     }
     if let Some(error) = signing_context
         .as_ref()
         .and_then(|context| context.refuse_malformed_nonce_early().err())
     {
-        return Err(build_error_response(
-            raw_id,
-            error.to_rpc_code(),
-            crate::gateway::meta_mcp::signing::wire_error_message(&error),
-            &session_id,
-            StatusCode::BAD_REQUEST,
-        ));
+        // Recorded before it is answered, by the one router writer; it keeps
+        // its early place, ahead of every gate.
+        let who = (client.as_ref(), grant_subject.as_ref());
+        let (refused, called, _) = intake_refused(state, (&request, &generation), who, &session_id);
+        let site = crate::gateway::router::meta_refusal_audit::SigningSite::Intake;
+        return Err(refused
+            .answer_signing(state, called, (answer_id, site), error)
+            .await);
     }
 
     // MIK-8499: carry the client's `params._meta` into a meta tool's own
@@ -533,25 +541,18 @@ pub(in crate::gateway::router::handlers) async fn intake(
     // era, version, mirrored-header and removed-method checks ran accepted a
     // malformed or disabled modern notification as though it had been honoured.
     if method.starts_with("notifications/") {
-        // MIK-7642 PR.C: a cancel aborts this caller's own in-flight call
-        // under that id, if one is running; never forwarded (MIK-8072).
-        if method == "notifications/cancelled" {
-            let aborted = request
-                .get("params")
-                .and_then(|params| params.get("requestId"))
-                .and_then(|id| {
-                    let caller = (
-                        grant_subject.as_ref(),
-                        cert_identity.as_ref(),
-                        client.as_ref(),
-                    );
-                    mcp_cancel_key(caller, &session_id, id)
-                })
-                .is_some_and(|key| state.meta_mcp.inflight_calls().cancel(&key));
-            debug!(target: super::DISPATCH_INTAKE_TARGET, aborted, "Client cancel never forwarded");
-        }
-        debug!(target: super::DISPATCH_INTAKE_TARGET, notification = %method, "Handling notification");
-        return Err(build_accepted_response(&session_id));
+        let caller = (
+            grant_subject.as_ref(),
+            cert_identity.as_ref(),
+            client.as_ref(),
+        );
+        return Err(super::notification_answer(
+            state,
+            &method,
+            &request,
+            caller,
+            &session_id,
+        ));
     }
 
     // For requests, id is guaranteed to exist (checked in parse_request)
@@ -566,12 +567,14 @@ pub(in crate::gateway::router::handlers) async fn intake(
     if !is_modern && crate::protocol::meta::ADDED_IN_2026_07_28.contains(&method.as_str()) {
         // A 2026 method reached by a 2025 client. Serving it would tell that
         // client the gateway speaks a revision it cannot hold up its end of.
+        // HTTP 200, as every other legacy Method not found: a 404 on a session
+        // request reads as an expired session.
         return Err(build_error_response(
             Some(id.clone()),
             METHOD_NOT_FOUND,
             format!("method '{method}' requires MCP 2026-07-28"),
             &session_id,
-            StatusCode::NOT_FOUND,
+            StatusCode::OK,
         ));
     }
 
@@ -696,6 +699,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
             era,
             is_modern,
             declared_capabilities,
+            declared_extensions,
             protocol_revision_owned,
             header_profile,
             owner: owners.task,
@@ -749,44 +753,44 @@ pub(super) fn intake_judgement(
 /// records it (`invalid`), then answered -32003 / 400 with the request's id.
 async fn answer_intake(
     state: &AppState,
-    request: &Value,
+    (request, pin): (&Value, &crate::config_reload::Generation),
     (client, grant_subject): (
         Option<&AuthenticatedClient>,
         Option<&crate::identity_grants::GrantSubject>,
     ),
-    (id, session_id): (Option<crate::protocol::RequestId>, &str),
+    (id, session_id): (crate::gateway::router::AnswerId, &str),
     error: &crate::Error,
 ) -> axum::response::Response {
-    let empty = Value::Object(serde_json::Map::new());
-    let params = request.get("params");
-    let name = params
-        .and_then(|params| params.get("name"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let arguments = params
-        .and_then(|params| params.get("arguments"))
-        .unwrap_or(&empty);
-    // ponytail: the target as the request spells it, `gateway_invoke`'s
-    // server and tool else the called name; a surfaced name is recorded
-    // unmapped, since mapping is the backend-touching step this precedes.
-    let field = |key: &str| {
-        arguments
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    };
-    let target = if name == "gateway_invoke" {
-        (field("server"), field("tool"))
-    } else {
-        ("", name)
-    };
-    crate::gateway::router::meta_refusal_audit::Refused::of(
+    let (refused, name, arguments) =
+        intake_refused(state, (request, pin), (client, grant_subject), session_id);
+    let target = crate::gateway::router::meta_refusal_audit::request_target(arguments, name);
+    refused.answer_intake(state, target, id, error).await
+}
+
+/// The refusal an intake answer records, built from the request as sent
+/// (it is not parsed yet), with the called name and its arguments.
+fn intake_refused<'r>(
+    state: &AppState,
+    (request, pin): (&'r Value, &'r crate::config_reload::Generation),
+    (client, grant_subject): (
+        Option<&'r AuthenticatedClient>,
+        Option<&'r crate::identity_grants::GrantSubject>,
+    ),
+    session_id: &'r str,
+) -> (
+    crate::gateway::router::meta_refusal_audit::Refused<'r>,
+    &'r str,
+    &'r Value,
+) {
+    let (name, arguments) =
+        crate::gateway::router::meta_refusal_audit::call_name_and_arguments(request);
+    let refused = crate::gateway::router::meta_refusal_audit::Refused::of(
         arguments,
         client,
         grant_subject,
         session_id,
         state.live_config.generation().auth().record_key(),
-    )
-    .answer_intake(state, target, id, error)
-    .await
+        Some(pin),
+    );
+    (refused, name, arguments)
 }

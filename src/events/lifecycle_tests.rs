@@ -84,6 +84,7 @@ impl EventSource for Probe {
 
 fn caller(principal: &str) -> Caller {
     Caller {
+        previous_secret: false,
         principal: Some(principal.to_owned()),
         credential: Credential {
             kind: crate::security::audit::CredentialKind::None,
@@ -665,3 +666,6 @@ mod reconcile_table;
 
 #[path = "lifecycle_revoke_notice_tests.rs"]
 mod revoke_notice;
+
+#[path = "lifecycle_unsub_durable_tests.rs"]
+mod unsub_durable;

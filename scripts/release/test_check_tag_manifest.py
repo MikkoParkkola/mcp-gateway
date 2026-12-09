@@ -715,12 +715,21 @@ LINUX_LIB_BINARY = ("1", "a consumer rerun after a day fails red until the build
 # rerun within the day reuses it; after that the shard fails red at the download until linux-gateway-bin reruns.
 # Nothing published depends on it.
 LINUX_GATEWAY_BINARY = ("1", "a shard rerun after a day fails red until the build reruns; a large debug binary per run")
+# ci.yml's Windows lib test exe (windows-lib-build): only the four lib legs of the same run download it. A leg rerun
+# later than that is red at the download, never green, until windows-lib-build runs again. Nothing published reads it.
+WINDOWS_LIB_EXE = ("1", "a Windows leg rerun after a day is red until windows-lib-build reruns; one large test exe per run")
+# affected-map.yml's part results: only the same run's merge job reads them (the part's units and, for a lib part,
+# its instrumented test binary). A merge rerun after a day fails at the download until the parts rerun; the published
+# map is the cache, not this artifact.
+AFFECTED_MAP_PART = ("1", "only the same run's merge reads them; rerunning the parts rewrites them; instrumented binaries")
 SHORT_HANDOFFS = {  # (workflow, artifact name) -> (retention-days, reason)
+    ("affected-map.yml", "affected-map-${{ matrix.part }}"): AFFECTED_MAP_PART,
     ("coverage-probe.yml", "cov-shard-sdk"): COVERAGE_BUNDLE,
     ("coverage-probe.yml", "cov-shard-${{ matrix.part }}"): COVERAGE_BUNDLE,
     ("ci.yml", "macos-lib-lists-${{ matrix.shard }}"): MACOS_LIB_LISTS,
     ("ci.yml", "linux-lib-tests-p${{ matrix.part }}"): LINUX_LIB_BINARY,
     ("ci.yml", "linux-gateway-bin"): LINUX_GATEWAY_BINARY,
+    ("ci.yml", "windows-lib-tests"): WINDOWS_LIB_EXE,
 }
 
 
@@ -2617,7 +2626,14 @@ class WorkflowWiring(unittest.TestCase):
         # to after the event. A dispatch runs at `--ref <tag>`, so a dispatch
         # from anywhere else would build one commit and label it another.
         self.assertNotIn("ls-remote", "\n".join(live_lines("release.yml")), "release.yml must not look a tag up again")
-        (block,) = steps("release.yml", "resolve")
+        # resolve has two steps: the refusal, run below, and `decide`, which only
+        # writes the publish decision to GITHUB_OUTPUT.
+        block, decide = steps("release.yml", "resolve")
+        self.assertEqual(
+            [l.strip() for l in decide if l.strip()],
+            ["- id: decide", 'run: echo "publish=1" >> "$GITHUB_OUTPUT"'],
+            "resolve's second step is not exactly the publish decision",
+        )
         start = next(i for i, l in enumerate(block) if re.match(r"^\s*run:\s*\|\s*$", l))
         indent = len(block[start]) - len(block[start].lstrip())
         body = textwrap.dedent("\n".join(

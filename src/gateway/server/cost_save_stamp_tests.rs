@@ -22,7 +22,7 @@ use crate::cost_accounting::registry::CostRegistry;
 fn a_cost_save_stamps_saved_at_with_its_own_reading() {
     const T: u64 = 1_800_000_000;
     let cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     let enforcer = BudgetEnforcer::new(cfg.clone(), Arc::new(CostRegistry::new(&cfg)));
@@ -30,7 +30,11 @@ fn a_cost_save_stamps_saved_at_with_its_own_reading() {
     let dir = tempfile::tempdir().expect("tempdir");
     {
         let _clock = at_secs(T);
-        save_costs(&enforcer, dir.path());
+        save_costs(
+            &enforcer,
+            &crate::cost_accounting::CostTracker::new(),
+            dir.path(),
+        );
     }
     let loaded = persistence::load(&dir.path().join("costs.json")).expect("load");
     assert_eq!(loaded.saved_at, T);

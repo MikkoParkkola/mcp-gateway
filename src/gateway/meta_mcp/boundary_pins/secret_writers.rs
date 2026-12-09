@@ -35,22 +35,23 @@ use super::scan::{Place, Sink, expr_attrs, item_attrs, test_only, walk};
 
 const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.rs"];
 
-/// The config writers, from the public editors down to the atomic write, and
+/// The config writers, from the public planner down to the atomic write, and
 /// the web UI's one write wrapper: a call of one is a `persist:<name>` site.
+/// A `plan_config` call is the site of the write its `apply` makes: a plan
+/// writes only through its own `apply`.
 /// Found by the scan and cross-checked by a text search of the tree (the
 /// review packet lists both).
-const WRITERS: [&str; 14] = [
-    "edit_config",
+const WRITERS: [&str; 13] = [
+    "plan_config",
     "write_config_and_reload",
     "write_config_and_reload_outcome",
     "mutate_config_and_reload_with",
     "edit_config_text",
-    "write_config",
-    "write_config_text",
     "write_config_with",
     "write_spliced",
     "write_yaml_at",
     "replace_audited",
+    "replace_traced",
     "replace_detached",
     "write_audited",
     "mutate_config_and_reload",
@@ -323,7 +324,11 @@ fn w1_the_walk_finds_the_known_writers() {
             "import_servers",
             "persist:config_write",
         ),
-        ("src/cli_support.rs", "adopt_with", "backends.insert"),
+        (
+            "src/cli_support/plan.rs",
+            "plan_adopt_literals",
+            "backends.insert",
+        ),
     ] {
         let key = (file.to_owned(), func.to_owned(), kind.to_owned());
         assert!(found.contains_key(&key), "{key:?} not found");
@@ -379,11 +384,12 @@ fn w1_init_is_stored_and_bound_to_its_executable_custody_row() {
 #[test]
 fn w1r_a_new_writer_is_listed_to_add() {
     let body: syn::Block = syn::parse_quote!({
-        crate::config_persistence::edit_config(path, mode, |config| {
+        crate::config_persistence::plan_config(path, mode, |config| {
             let target = &mut *config;
             target.backends.insert(name, backend);
-            Ok(())
-        })?;
+            Ok(SecretPlan::none())
+        })?
+        .apply()?;
         super::config_write::write(path, mode, |c| add_backend(c, n, r))?;
         let mut backends = BTreeMap::new();
         backends.insert(name, backend);
@@ -395,7 +401,7 @@ fn w1r_a_new_writer_is_listed_to_add() {
     sites.function("src/new.rs", "plant", &body);
     let wrong = differences(&sites.counts, &pin_table("secret_writers")).join("\n");
     for (kind, n) in [
-        ("persist:edit_config", 1),
+        ("persist:plan_config", 1),
         ("persist:config_write", 1),
         ("backends.insert", 2),
         ("env.insert", 1),
@@ -412,7 +418,7 @@ fn w1r_a_new_writer_is_listed_to_add() {
 /// W1s: a row nothing matches fails as stale, naming its file.
 #[test]
 fn w1s_a_stale_row_fails_naming_its_file() {
-    let stale = "src/nowhere.rs\tf\tpersist:edit_config\t1\tstores\tnone\n";
+    let stale = "src/nowhere.rs\tf\tpersist:plan_config\t1\tstores\tnone\n";
     let (_root, table) = scratch_table(
         "secret_writers",
         &live_base("secret_writers"),
@@ -440,7 +446,7 @@ fn secret_writers_reads_a_required_row_from_a_fragment() {
 /// A row with a class outside the list fails.
 #[test]
 fn secret_writers_refuses_an_unlisted_class() {
-    let bad = "src/x.rs\tf\tpersist:edit_config\t1\tfine\twhy\n";
+    let bad = "src/x.rs\tf\tpersist:plan_config\t1\tfine\twhy\n";
     let (_root, table) = scratch_table(
         "secret_writers",
         &live_base("secret_writers"),

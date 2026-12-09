@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -244,7 +245,7 @@ def test_backend_keys_match_strict_keys_oracle() -> None:
     for const in ("KNOWN_BACKEND_KEYS", "A2A_BACKEND_KEYS"):
         body = re.search(rf"const {const}: &\[&str\] = &\[(.*?)\];", code, re.S).group(1)
         want |= set(re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", body)))
-    retired = {"idle_timeout", "circuit_breaker"}
+    retired = {"idle_timeout", "circuit_breaker", "transport"}
     got = {
         e.id.split(".")[2]
         for e in inv.extract_config()
@@ -334,6 +335,58 @@ def test_cli_membership_is_the_rust_tests_and_row_format_stays() -> None:
     twice = good + "| `x --help` | KEEP | clap-generated | - | src/cli/mod.rs:1 |\n"
     assert any("listed twice" in e for e in inv.check(twice + rows, full))
 
+CITE_SRC = """pub struct Cli {
+    /// The config file
+    #[arg(short, long, global = true)]
+    pub config: Option<PathBuf>,
+}
+
+pub enum Command {
+    /// Add a backend
+    Add {
+        /// Where to send it
+        #[arg(
+            long = "gateway",
+            short_alias = 'u',
+        )]
+        url: Option<String>,
+        #[arg(short, long)]
+        quiet: bool,
+    },
+}
+"""
+
+
+def test_a_cli_cite_must_still_declare_its_item() -> None:
+    import tempfile
+
+    tmp = tempfile.TemporaryDirectory()
+    tmp_path = Path(tmp.name)
+    (tmp_path / "src" / "cli").mkdir(parents=True)
+    (tmp_path / "src" / "cli" / "mod.rs").write_text(CITE_SRC)
+    head = "## Surface: cli\n| Item | Class | Reason | Migration | Defined at |\n|---|---|---|---|---|\n"
+
+    def errors(*rows: tuple[str, int]) -> list[str]:
+        body = "".join(f"| `{item}` | KEEP | why | - | src/cli/mod.rs:{n} |\n" for item, n in rows)
+        return inv.cli_cite_errors(head + body, tmp_path)
+
+    good = [
+        ("mcp-gateway", 1),  # the root's struct
+        ("mcp-gateway --config", 4),  # the field
+        ("mcp-gateway -c", 4),  # a bare `short`: the field's first letter
+        ("mcp-gateway add", 9),  # the command's variant
+        ("mcp-gateway add --help", 9),  # clap's help flag cites its command
+        ("mcp-gateway add --gateway", 15),  # a renamed long, in a multi-line attribute above the field
+        ("mcp-gateway add -u", 15),  # a short alias in that attribute
+        ("mcp-gateway add -q", 17),  # a bare `short` on the next field
+    ]
+    assert errors(*good) == [], errors(*good)
+    stale = errors(("mcp-gateway --config", 9), ("mcp-gateway add --gateway", 17), ("mcp-gateway add -c", 17))
+    assert len(stale) == 3 and all("does not declare it" in e for e in stale), stale
+    gone = errors(("mcp-gateway add", 99))
+    assert len(gone) == 1 and "no line of a file" in gone[0], gone
+
+
 def test_repository_inventory_is_complete() -> None:
     assert inv.main([]) == 0, "docs/design/surface-4.0.md misses surface items; see stderr"
 
@@ -347,8 +400,84 @@ HIDDEN_DOC = """## Surface: config
 """
 
 
-def table(*keys: str) -> str:
-    return "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+def table(*keys: str, env: tuple[str, ...] = ()) -> str:
+    config = "pub(super) const HIDDEN_CONFIG_KEYS: &[&str] = &[" + ", ".join(f'"{k}"' for k in keys) + "];"
+    return config + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[" + ", ".join(f'"{n}"' for n in env) + "];"
+
+
+HIDDEN_ENV_DOC = (
+    HIDDEN_DOC
+    + """## Surface: env
+| Item | Class | Reason | Migration | Defined at |
+|---|---|---|---|---|
+| `GW_SHOWN` | KEEP | needed | - | src/a.rs:4 |
+| `GW_HIDDEN` | INTERNAL | tuning | hidden variable | src/a.rs:5 |
+| `GW_AUTO` | AUTO | derived | hidden variable | src/a.rs:6 |
+"""
+)
+
+
+def test_hidden_env_table_must_match_the_inventory() -> None:
+    both = ("GW_HIDDEN", "GW_AUTO")
+    assert inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=both)) == []
+    lacks = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=("GW_HIDDEN",)))
+    assert any("lacks 'GW_AUTO'" in e for e in lacks), lacks
+    holds = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_SHOWN")))
+    assert any("holds 'GW_SHOWN'" in e for e in holds), holds
+    repeats = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto", env=(*both, "GW_AUTO")))
+    assert any("repeats 'GW_AUTO'" in e for e in repeats), repeats
+    no_table = inv.check_hidden_table(HIDDEN_ENV_DOC, table("a.hidden", "a.auto").split("\n")[0])
+    assert any("no HIDDEN_ENV_VARS table" in e for e in no_table), no_table
+
+
+# One more hidden env row: a test hook a debug build reads and a release build compiles out.
+HOOK_DOC = HIDDEN_ENV_DOC + (
+    "| `GW_TEST_HOOK` | INTERNAL | test hook compiled into debug builds only; absent from release binaries"
+    " | hidden variable | src/a.rs:7 |\n"
+)
+DEBUG_ONLY = "#[cfg(debug_assertions)]"
+
+
+def gated_table(*entries: tuple[str, bool]) -> str:
+    """The variable table one entry per line, each (name, True) with the debug-only cfg line directly above it."""
+    body = "".join((f"    {DEBUG_ONLY}\n" if gated else "") + f'    "{name}",\n' for name, gated in entries)
+    return table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n" + body + "];"
+
+
+def test_a_debug_only_hook_entry_is_compiled_out_of_release_builds() -> None:
+    def errors(*entries: tuple[str, bool]) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, gated_table(*entries)) if DEBUG_ONLY in e]
+
+    right = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", True))
+    assert right == [], right
+    ungated = errors(("GW_AUTO", False), ("GW_HIDDEN", False), ("GW_TEST_HOOK", False))
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    # The cfg line belongs directly above the hook: one above the entry before it gates that entry, not the hook.
+    misplaced = errors(("GW_AUTO", False), ("GW_HIDDEN", True), ("GW_TEST_HOOK", False))
+    assert sorted(m.split("'")[1] for m in misplaced) == ["GW_HIDDEN", "GW_TEST_HOOK"], misplaced
+
+
+def test_a_commented_entry_is_still_checked() -> None:
+    """An entry with a trailing comment is read like a bare one, a comment line between the cfg line and its entry
+    does not ungate it (a Rust attribute applies to the next item), and an entry line that cannot be read is named."""
+    head = table("a.hidden", "a.auto").split("\n")[0] + "\npub(super) const HIDDEN_ENV_VARS: &[&str] = &[\n"
+
+    def errors(body: str) -> list[str]:
+        return [e for e in inv.check_hidden_table(HOOK_DOC, head + body + "];") if "variable table:" in e]
+
+    ungated = errors('    "GW_AUTO",\n    "GW_HIDDEN",\n    "GW_TEST_HOOK", // the clock hook\n')
+    assert len(ungated) == 1 and "'GW_TEST_HOOK'" in ungated[0], ungated
+    wrongly = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", // a plain entry\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(wrongly) == 1 and "'GW_AUTO'" in wrongly[0], wrongly
+    across = errors(f'    "GW_AUTO",\n    "GW_HIDDEN",\n    {DEBUG_ONLY}\n    // read by the clock seam\n    "GW_TEST_HOOK",\n')
+    assert across == [], across
+    unread = errors(f'    "GW_AUTO",\n    concat!("GW_", "HIDDEN"),\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK",\n')
+    assert len(unread) == 1 and "cannot read" in unread[0], unread
+    # Several entries on one line are read one by one; a cfg line gates only the first of them.
+    shared = errors(f'    "GW_AUTO", "GW_HIDDEN",\n    {DEBUG_ONLY}\n    "GW_TEST_HOOK", "GW_AUTO",\n')
+    assert shared == [], shared
+    hidden_behind = errors(f'    {DEBUG_ONLY}\n    "GW_AUTO", "GW_TEST_HOOK",\n')
+    assert sorted(m.split("'")[1] for m in hidden_behind) == ["GW_AUTO", "GW_TEST_HOOK"], hidden_behind
 
 
 def test_hidden_table_matches_internal_and_auto_rows() -> None:
@@ -513,6 +642,219 @@ def test_a_part_tag_beside_the_test_cfg_keeps_the_run_test_gated() -> None:
     assert inv.test_gated("#[cfg(tp3)]\n#[cfg(test)]\n")
     assert inv.test_gated("#[cfg(test)]\n#[cfg(tp3)]\n")
     assert not inv.test_gated("#[cfg(tp3)]\n")
+
+
+def _planted_crate(tmp: Path) -> Path:
+    files = {
+        "lib.rs": (
+            "pub mod a;\nmod hidden;\npub use hidden::{Re, Two as Alias};\nmod g;\npub use g::*;\n"
+            "pub mod inl {\n    pub fn inner() {}\n    fn private() {}\n}\npub(crate) mod c;\n"
+            "#[cfg(test)]\npub mod t;\npub struct X;\nimpl X {\n    pub fn method() {}\n}\n"
+            'const S: &str = "\npub fn in_string() {}";\n'
+        ),
+        "a.rs": "pub struct S;\npub(crate) fn no() {}\npub enum E { V }\npub static mut M: u8 = 0;\n",
+        "hidden.rs": "pub struct Re;\npub struct Two;\npub struct NotExported;\n",
+        "g.rs": "pub fn globbed() {}\n",
+        "c.rs": "pub fn unseen() {}\n",
+        "t.rs": "pub fn test_only() {}\n",
+    }
+    for name, text in files.items():
+        (tmp / name).write_text(text, encoding="utf-8")
+    return tmp / "lib.rs"
+
+
+def test_public_api_lists_reachable_items_only() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        found = inv.public_api(_planted_crate(Path(tmp)))
+    assert found == [
+        "mcp_gateway::Alias use",
+        "mcp_gateway::Re use",
+        "mcp_gateway::X struct",
+        "mcp_gateway::a mod",
+        "mcp_gateway::a::E enum",
+        "mcp_gateway::a::M static",
+        "mcp_gateway::a::S struct",
+        "mcp_gateway::globbed fn",
+        "mcp_gateway::inl mod",
+        "mcp_gateway::inl::inner fn",
+    ], found
+
+
+def test_public_api_snapshot_reports_both_directions() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        lib = _planted_crate(Path(tmp))
+        snap = Path(tmp) / "public-api.txt"
+        have = inv.public_api(lib)
+        inv.write_public_api(snap, lib)
+        assert snap.read_text(encoding="utf-8").startswith(inv.PUBLIC_API_HEADER)
+        assert inv.public_api_errors(snap, lib) == []
+        (Path(tmp) / "a.rs").write_text("pub struct S;\npub enum E { V }\npub static mut M: u8 = 0;\npub fn planted_new() {}\n", encoding="utf-8")
+        snap.write_text("\n".join(x for x in have if "globbed" not in x) + "\nmcp_gateway::gone fn\n", encoding="utf-8")
+        errors = inv.public_api_errors(snap, lib)
+    assert any("new public item" in e and "a::planted_new fn" in e for e in errors), errors
+    assert any("new public item" in e and "globbed fn" in e for e in errors), errors
+    assert any("no longer has" in e and "mcp_gateway::gone fn" in e for e in errors), errors
+    assert len(errors) == 3, errors
+
+
+def test_public_api_snapshot_matches_the_repository() -> None:
+    assert inv.public_api_errors() == [], inv.public_api_errors()[:20]
+
+
+def _api_of(files: dict[str, str]) -> list[str]:
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        for name, text in files.items():
+            (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+        return inv.public_api(Path(tmp) / "lib.rs")
+
+
+def test_public_api_follows_a_raw_identifier_module_file() -> None:
+    found = _api_of({"lib.rs": "pub mod r#override;\n", "override.rs": "pub struct Hook;\n"})
+    assert "mcp_gateway::r#override::Hook struct" in found, found
+
+
+def test_public_api_resolves_a_glob_of_an_inline_or_qualified_module() -> None:
+    found = _api_of({"lib.rs": "mod hidden {\n    pub mod child {\n        pub fn a() {}\n    }\n}\npub use hidden::child::*;\n"})
+    assert "mcp_gateway::a fn" in found, found
+    assert not any("glob" in x for x in found), found
+    found = _api_of({"lib.rs": "mod hidden;\npub use hidden::child::*;\n", "hidden.rs": "pub mod child {\n    pub fn b() {}\n}\n"})
+    assert "mcp_gateway::b fn" in found, found
+
+
+def test_public_api_walks_under_a_module_alias() -> None:
+    found = _api_of({"lib.rs": "mod hidden;\npub use hidden::inner as alias;\n", "hidden.rs": "pub mod inner {\n    pub fn deep() {}\n}\n"})
+    assert "mcp_gateway::alias use" in found and "mcp_gateway::alias::deep fn" in found, found
+
+
+def test_public_api_ignores_formatting() -> None:
+    found = _api_of({"lib.rs": "mod hidden;\npub use {hidden::Thing};\npub struct A; pub struct B;\n", "hidden.rs": "pub struct Thing;\n"})
+    assert {"mcp_gateway::Thing use", "mcp_gateway::A struct", "mcp_gateway::B struct"} <= set(found), found
+
+
+def test_public_api_mismatch_names_the_full_regeneration_command() -> None:
+    import tempfile
+
+    cmd = "python3 scripts/release/check_surface_inventory.py --write-public-api"
+    with tempfile.TemporaryDirectory(dir=inv.ROOT / "src") as tmp:
+        lib = Path(tmp) / "lib.rs"
+        lib.write_text("pub fn f() {}\n", encoding="utf-8")
+        snap = Path(tmp) / "api.txt"
+        snap.write_text("", encoding="utf-8")
+        errors = inv.public_api_errors(snap, lib)
+        missing = inv.public_api_errors(Path(tmp) / "absent.txt", lib)
+    assert errors and all(cmd in e for e in errors), errors
+    assert missing and cmd in missing[0], missing
+
+
+class _CountingRe:
+    """Stands in for PUB_ITEM_RE and records every scope scan, cut short or not, by scope: (file text id, start)."""
+
+    def __init__(self, real) -> None:
+        self.real, self.scans = real, []
+
+    def finditer(self, code, start, end):
+        self.scans.append((id(code), start))  # each file's text is read once per public_api(), so its id names the file
+        return self.real.finditer(code, start, end)
+
+
+def _scan_converging_chain(levels: int, back_edge: bool, alias_cut_above: bool = False) -> tuple[list[str], list[tuple[int, int]]]:
+    """public_api() of a chain where each level globs two modules that both glob the next level, with every scope scan.
+    With `alias_cut_above`, the chain hangs below `h`, which first aliases `k`, and `k` globs `h` back: an alias cut
+    of `h` that lies outside the chain."""
+    files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
+    if alias_cut_above:
+        files["lib.rs"] = files["lib.rs"].replace("pub use l0::*;\n", "mod h;\nmod hid;\npub use h::*;\n")
+        files["h.rs"] = "pub use crate::hid::k as ak;\npub use crate::l0::*;\n"
+        files["hid.rs"] = "pub mod k;\n"  # public inside a private module: re-exportable, walked only as `ak`
+        files["hid/k.rs"] = "pub use crate::h::*;\n"
+    for i in range(levels):
+        files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
+        for side in ("p", "q"):
+            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
+    files[f"l{levels}.rs"] = "pub fn leaf() {}\n" + ("pub use crate::l0::*;\n" if back_edge else "")
+    counter = _CountingRe(inv.PUB_ITEM_RE)
+    inv.PUB_ITEM_RE = counter
+    try:
+        found = _api_of(files)
+    finally:
+        inv.PUB_ITEM_RE = counter.real
+    return found, counter.scans
+
+
+def _assert_each_scope_scanned_once(levels: int, scans: list[tuple[int, int]], extra: int = 0) -> None:
+    scopes = 1 + (levels + 1) + 2 * levels + extra  # lib.rs, l0..lN, each p/q, and `extra` other scopes
+    repeats = [n for n in Counter(scans).values() if n > 1]
+    assert len(scans) == scopes and not repeats, f"{len(scans)} scope scans for {scopes} scopes; rescans {repeats[:5]}"
+
+
+def test_public_api_walks_converging_globs_once() -> None:
+    found, scans = _scan_converging_chain(17, back_edge=False)
+    assert "mcp_gateway::leaf fn" in found, found
+    _assert_each_scope_scanned_once(17, scans)
+
+
+def test_public_api_scans_a_converging_glob_cycle_linearly() -> None:
+    # With a glob back edge from the leaf to the top, every branch meets an ancestor still being
+    # walked, so no walk below the top completes; each scope must still be scanned once, not once
+    # per route through the chain.
+    found, scans = _scan_converging_chain(12, back_edge=True)
+    assert "mcp_gateway::leaf fn" in found, found
+    _assert_each_scope_scanned_once(12, scans)
+
+
+def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
+    # `s` globs `a`, and `a` aliases `s`: reached through `a`, the walk of `s` under `alias` is cut by the
+    # ancestor `a`, so it must not hide `alias::a_own` from the direct `pub use s as alias` route. `s` is a
+    # hidden public module (a private one cannot be re-exported publicly, E0365), declared after the two
+    # `use` lines so each order reaches `s` through the route under test first.
+    files = {"a.rs": "pub fn a_own() {}\npub use crate::s as alias;\n", "s.rs": "pub use crate::a::*;\n"}
+    for order in ("pub use a::*;\npub use s as alias;\n", "pub use s as alias;\npub use a::*;\n"):
+        found = _api_of({"lib.rs": order + "mod a;\n#[doc(hidden)]\npub mod s;\n", **files})
+        assert "mcp_gateway::alias::a_own fn" in found, (order, found)
+
+
+def test_public_api_alias_cut_does_not_hide_a_pending_glob_walk() -> None:
+    # `y` globs its ancestor `x` (a same-path cut, so `y` waits on `x`); `x` then globs `r`, which is above
+    # it under another path (an alias cut). `y`'s walk is not final, so the later `pub use y as alias` must
+    # walk it again and reach `alias::r_own` through `x` and `r`. This crate type-checks with rustc.
+    found = _api_of(
+        {
+            "lib.rs": "pub use r::*;\npub use y as alias;\n#[doc(hidden)]\npub mod r;\n#[doc(hidden)]\npub mod x;\n#[doc(hidden)]\npub mod y;\n",
+            "r.rs": "pub fn r_own() {}\npub use crate::x as alias;\n",
+            "x.rs": "pub fn x_own() {}\npub use crate::y::*;\npub use crate::r::*;\n",
+            "y.rs": "pub fn y_own() {}\npub use crate::x::*;\n",
+        }
+    )
+    assert "mcp_gateway::alias::r_own fn" in found, found
+
+
+def test_public_api_alias_cut_elsewhere_keeps_a_cycle_linear() -> None:
+    # An alias cut of `h` outside the chain must not stop the chain's same-path cycle walks from being reused.
+    found, scans = _scan_converging_chain(12, back_edge=True, alias_cut_above=True)
+    assert "mcp_gateway::leaf fn" in found, found
+    _assert_each_scope_scanned_once(12, scans, extra=2)  # h, k
+
+
+def test_public_api_leading_colons_name_an_external_path() -> None:
+    found = _api_of({"lib.rs": "mod core {\n    pub mod fmt {\n        pub fn local() {}\n    }\n}\npub use ::core::fmt as external;\n"})
+    assert "mcp_gateway::external use" in found, found
+    assert not any(x.startswith("mcp_gateway::external::") for x in found), found
+
+
+def test_public_api_group_self_and_anonymous_imports() -> None:
+    mods = "mod hidden {\n    pub mod inner {\n        pub fn x() {}\n    }\n}\n"
+    found = _api_of({"lib.rs": mods + "pub use hidden::inner::{self};\n"})
+    assert "mcp_gateway::inner use" in found and "mcp_gateway::inner::x fn" in found, found
+    assert "mcp_gateway::self use" not in found, found
+    found = _api_of({"lib.rs": mods + "pub use hidden::inner as _;\n"})
+    assert not any("::_" in x for x in found), found
 
 
 if __name__ == "__main__":

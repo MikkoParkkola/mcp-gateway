@@ -388,8 +388,12 @@ impl UpgradeContext<'_> {
 
         for m in &migrations {
             if !self.quiet {
-                let prefix = if self.dry_run { "[dry-run] " } else { "" };
-                println!("  {prefix}Applying: {}", m.description);
+                let verb = if self.dry_run {
+                    "would apply"
+                } else {
+                    "Applying"
+                };
+                println!("  {verb}: {}", m.description);
             }
             if !self.dry_run {
                 (m.apply)(self.data_dir)?;
@@ -438,7 +442,8 @@ fn check_upgrade_with(data_dir: &Path, notices: &mut impl std::io::Write) -> std
     };
 
     let Some(installed) = SemVer::parse(&raw) else {
-        eprintln!("Warning: unreadable version stamp '{raw}'; treating as fresh install.");
+        // Through the log, which escapes it: the stamp file's text must not start a stderr line of its own.
+        tracing::warn!(stamp = %raw, "unreadable version stamp; treating as a fresh install");
         write_stamp(&stamp, current_str)?;
         return webhook_notice::mark(data_dir);
     };
@@ -488,9 +493,31 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let current_str = env!("CARGO_PKG_VERSION");
     let current = SemVer::parse(current_str).expect("CARGO_PKG_VERSION is always valid semver");
 
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("Error: cannot create data directory {}: {e}", dir.display());
-        return ExitCode::FAILURE;
+    // A link to nothing, at the data folder or any folder above it, is refused in both modes before either touches
+    // it: the real run cannot create a folder through it, and a dry run must not read it as a fresh install.
+    if let Some(link) = dir.ancestors().find(|p| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) && !p.exists()
+    }) {
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &format!(
+                "data directory {}: {} is a symlink to a path that does not exist.",
+                dir.display(),
+                link.display()
+            ),
+            "Point the link at a folder, or pass another --data-dir.",
+        );
+    }
+    // Created only by a run that writes: a dry run reads the stamp, and a missing folder reads as a fresh install.
+    if !dry_run && let Err(e) = std::fs::create_dir_all(&dir) {
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &format!("cannot create data directory {}: {e}", dir.display()),
+            &format!(
+                "Check that you can create {}, or pass another --data-dir.",
+                dir.display()
+            ),
+        );
     }
 
     let stamp = stamp_path(&dir);
@@ -498,8 +525,14 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let raw_stamp = match read_stamp(&stamp) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("Error: cannot read stamp file: {e}");
-            return ExitCode::FAILURE;
+            return super::fail(
+                super::CliExit::LocalFailure,
+                &format!("cannot read stamp file: {e}"),
+                &format!(
+                    "Check that {} exists and that you can read it.",
+                    stamp.display()
+                ),
+            );
         }
     };
 
@@ -509,15 +542,24 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
             println!("Fresh install detected — writing version stamp {current_str}.");
         }
         if !dry_run && let Err(e) = write_stamp(&stamp, current_str) {
-            eprintln!("Error: failed to write stamp: {e}");
-            return ExitCode::FAILURE;
+            return super::fail(
+                super::CliExit::LocalFailure,
+                &format!("failed to write stamp: {e}"),
+                &format!("Check that you can write to {}.", stamp.display()),
+            );
         }
         return ExitCode::SUCCESS;
     };
 
     let Some(installed) = SemVer::parse(&raw) else {
-        eprintln!("Error: unreadable version stamp '{raw}'.");
-        return ExitCode::FAILURE;
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &format!("unreadable version stamp '{raw}'."),
+            &format!(
+                "Write the version this data was last upgraded to (for example 3.2.0) into {}, then run 'mcp-gateway upgrade' again.",
+                stamp.display()
+            ),
+        );
     };
 
     match installed.cmp(&current) {
@@ -547,10 +589,11 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
                     print_upgrade_summary(&installed, &current, n, dry_run, quiet);
                     ExitCode::SUCCESS
                 }
-                Err(e) => {
-                    eprintln!("Error: upgrade failed: {e}");
-                    ExitCode::FAILURE
-                }
+                Err(e) => super::fail(
+                    super::CliExit::LocalFailure,
+                    &format!("upgrade failed: {e}"),
+                    "Run 'mcp-gateway upgrade --dry-run' to see the pending steps, then run 'mcp-gateway upgrade' again.",
+                ),
             }
         }
     }
@@ -566,8 +609,11 @@ fn print_upgrade_summary(
     if quiet {
         return;
     }
-    let prefix = if dry_run { "[dry-run] " } else { "" };
-    println!("{prefix}mcp-gateway upgraded v{old} \u{2192} v{new}");
+    if dry_run {
+        println!("  would upgrade v{old} \u{2192} v{new}");
+    } else {
+        println!("mcp-gateway upgraded v{old} \u{2192} v{new}");
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -168,10 +168,14 @@ impl DispatchNotes {
 
     /// The decision object for this call's record: a cache hit or a replay
     /// ran no gate, so it was not decided again, and says which it was.
+    /// `pin` is the stamp of the generation the request was pinned to; with
+    /// none, the one published when the record is written.
     pub(crate) fn decided(
         &self,
         meta: &MetaMcp,
+        pin: Option<&crate::config_reload::Stamp>,
         outcome: crate::security::audit::AuditOutcome,
+        credential_kind: crate::security::audit::CredentialKind,
     ) -> crate::security::decision_record::Decision {
         use crate::security::decision_record::Decided;
         let live = meta.live_config();
@@ -184,13 +188,15 @@ impl DispatchNotes {
             self.decision.as_not_redecided().decision(
                 decided,
                 crate::security::decision_record::Refused::No,
-                live.as_deref(),
+                (pin, live.as_deref()),
+                credential_kind,
             )
         } else {
             self.decision.decision(
                 Decided::Fresh,
                 crate::security::decision_record::Refused::of(outcome),
-                live.as_deref(),
+                (pin, live.as_deref()),
+                credential_kind,
             )
         }
     }

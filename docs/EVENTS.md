@@ -7,13 +7,30 @@ registers a webhook (an HTTPS callback URL and a `whsec_` secret), and
 response firewall, rate limited, budgeted and audited. Events are served over
 HTTP only, and only to an authenticated caller.
 
-Events are off by default:
+Events need the 2026-07-28 revision (`server.modern_protocol`). `server/discover`
+lists the extension as `capabilities.extensions["io.modelcontextprotocol/events"]`
+with an empty settings object (no list-change notifications) while the events
+service has an event type to offer. A client may also declare that identifier
+in its per-request capabilities. The gateway records whether it did, and serves
+`events/*` to a 2026-07-28 request either way. A request on a 2025 revision
+gets -32601 for every `events/*` method, and its `initialize` result lists no
+Events.
+
+Events are off until `events` has a `store_dir` or `sources`, written in the
+file or set through the environment (`enabled: false` keeps them off either
+way):
 
 ```yaml
 events:
-  enabled: true
   store_dir: ~/.mcp-gateway/events
 ```
+
+When the gateway writes the whole config file out again (a CLI write given
+`--force`, or a first write that creates the file), a `store_dir` or `sources`
+set only through the environment (such as `MCP_GATEWAY_EVENTS__STORE_DIR`) is
+not written into the file: events stay on while the variable is set and are off
+once it is gone. A `store_dir` or `sources` the file holds is written as it is,
+and so is one the write itself sets to another value.
 
 The sources below are opt-in; each is off until its `events.sources.*` switch is on.
 
@@ -25,7 +42,6 @@ can run a standing instruction on a timetable.
 
 ```yaml
 events:
-  enabled: true
   sources:
     schedule: true
 ```

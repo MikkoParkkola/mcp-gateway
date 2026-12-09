@@ -37,9 +37,23 @@ a timeout-named builder or call (`.with_x_timeout(1 s)`), a timeout-named field
 (`timeout: 300 ms`), or a `timeout(W, ..)` whose result is asserted `is_ok`.
 A `// timing:` tag from the closed set, a `timing-oracle: vs <timer> (<ticket>)`
 (`(why: <reason>)` in place of the ticket on new lines), or a paused clock
-exempts a site. For an elapsed bound, the paused clock exempts it only when
-the instant measured is tokio's: a `std::time::Instant` reads real time on a
-paused clock too (MIK-8360).
+exempts a site from these new-code rules. Only the paused clock also exempts
+it from the 5 s rule, in every mode; a tag or an oracle does not, so a changed
+line meets the 5 s rule exactly as it will after merge. For an elapsed bound,
+the paused clock exempts it only when the instant measured is tokio's: a
+`std::time::Instant` reads real time on a paused clock too (MIK-8360).
+
+New test code may not derive a real-clock bound from a timer the product runs
+(#3826), since a host slow enough to use the timer up fails the test too. A
+window that names a product `const NAME: Duration` (one `from_secs` or
+`from_millis`, outside test code), alone, scaled, plus a margin, or through
+the right-hand side of a local let or const it reads, is refused; so is a
+`timeout(W, f)` whose future itself runs a product `*_within` call handed a
+budget of W or more. Wait for the event; keep a hang guard well above the
+timer. Without `--base`, every such site, and every literal under 10 s equal
+to a timer the file can reach, prints as a `BUDGET LIST` line that never fails
+the run. This check reads Rust test code only; the rows of
+scripts/ci/test_*.py are judged by their own tickets.
 
 Stated misses: `timeout_at`; a `select!` arm on `sleep`; a `let`-bound result
 first consumed over 2000 characters later; a fn that pauses the clock partway,
@@ -49,8 +63,16 @@ the timeout's result can be read as consuming it: that fails loudly, never
 quietly. And, for MIK-8360 (none is lexical; the fix pattern follows each):
 - a bounded wait whose clock starts before its premise holds (MIK-8359 t14):
   wait first on a premise signal that moves without the event under test;
-- a bound derived from a product timeout plus a fixed margin (#3826): any
-  margin can be outrun; await the event and keep the bound a hang guard;
+- a bound derived from a product timeout plus a fixed margin (#3826) in a form
+  the product-timer rule cannot see: any margin can be outrun; await the event
+  and keep the bound a hang guard. Not seen: a literal equal in value to a
+  product budget (under 10 s the floor refuses it anyway; at 10 s and over the
+  match is mostly chance); a timer behind a re-export the module walk cannot
+  follow; an explicit budget raced by an elapsed assert, or by a future that is
+  not the call, an `async` block, or a spawn of one;
+- for every new-code rule except the product-timer one, a window counts as new
+  through the bindings it reads directly: an edit two bindings up from it does
+  not make it new;
 - a literal window handed to a generic helper whose builder sees only its
   parameter, or a timing-named const passed as an argument;
 - a short window as a positional constructor argument with no timing name
@@ -69,7 +91,23 @@ quietly. And, for MIK-8360 (none is lexical; the fix pattern follows each):
   (a child process, a pipe, a socket): while that I/O stalls the runtime
   advances virtual time, so load can still move the measured span. Which
   awaits are real I/O needs types, so the paused-clock exemption stands; bound
-  such a row on the event or deadline observed as fired, or on a hang guard.
+  such a row on the event or deadline observed as fired, or on a hang guard;
+- for the deadline rule (below): a deadline reassigned after its `let mut`, a
+  deadline held in a struct field, one built two lets up, or one a helper
+  builds from a Duration parameter; a success told by a `match` or `if let Err`
+  arm, a variant compare, a bool bound first (`let ok = r.is_ok()`), or a
+  result returned to the caller; a comparison helper over a fixed instant;
+  and a failure-asserted deadline on a call other than `timeout()`, which a
+  fast quiet machine can fail before the call waits.
+
+A deadline handed to a call whose success the test asserts is
+judged too: `lock(p, Instant::now() + W).expect(..)`, or a `let` of that
+deadline visible at the call, with the result chained into `.expect`,
+`.unwrap` or `?`, or asserted `is_ok` or as a bool. W under 5 s, or
+unresolvable, fails in every mode; in new code W under 10 s fails when a line
+of the deadline, the call or the assertion changed, unless a tag or an oracle
+exempts that part. A paused clock exempts only a `tokio::time::Instant`
+deadline. The rule lives in check_timing_asserts_deadline.py.
 
 The allowlist is shrink-only: with `--base <ref>` a row absent from the list
 at `ref` fails. The comparison is skipped only when `ref` has no list.
@@ -110,7 +148,6 @@ from check_timing_asserts_core import (
     includers_of,
     parse_allowlist,
     resolve,
-    scan_text,
     scan_timeouts,
     tree_consts,
 )
@@ -123,16 +160,31 @@ from check_timing_asserts_newcode import (
     FLOOR_S,
     IS_OK,
     ORACLE,
+    PRODUCT_BUDGET,
     SETTER,
     SLEEP,
     TAG,
     TIMER,
+    budget_list,
+    budgets_of,
     fn_spans,
-    oracle_covers,
-    scan_new,
 )
 from check_timing_asserts_carry import carried_rows, make_revision
 from base_revision import Compare, add_argument, comparison_commit
+import check_timing_asserts_core as _core
+import check_timing_asserts_newcode as _newcode
+from check_timing_asserts_deadline import DEADLINE_SUCCESS, new_findings as _deadline_new, tree_findings as _deadline_tree
+
+
+def scan_text(path, text, consts, threshold=THRESHOLD_S, sites=None):
+    """The 5 s rule on `text`, and the every-mode part of the deadline rule (a short deadline handed
+    to a success-asserted call, check_timing_asserts_deadline.py), so every caller sees both."""
+    return _core.scan_text(path, text, consts, threshold, sites) + _deadline_tree(path, text, consts, threshold)
+
+
+def scan_new(path, text, consts, includers, added, carried=frozenset(), budgets=None):
+    """The new-code rules on the spans touching `added`, the deadline rule's 10 s floor among them."""
+    return _newcode.scan_new(path, text, consts, includers, added, carried, budgets) + _deadline_new(path, text, consts, added, carried)
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST = Path(__file__).with_name("timing-asserts-allowlist.tsv")
@@ -209,30 +261,28 @@ def read_base(ref: str) -> list[Row] | None:
     return None
 
 
-def judge_new(found, rows, texts, consts, includers, added, carried=frozenset()):
-    """(findings left for the 5 s rule, new-code errors), given added lines.
+def judge_new(found, rows, texts, consts, includers, added, carried=frozenset(), budgets=None):
+    """(findings for the 5 s rule, new-code errors), given added lines.
 
-    A window on a changed line that carries a well-formed `timing-oracle:` is
-    excused from the 5 s rule too (C), so an oracle under 5 s is possible. A
-    new-code error is dropped only where the 5 s rule already reports the
-    same line as an error; an allowlisted line in a changed span is still
-    judged as new, so the allowlist never covers new code (#3746 review).
+    The 5 s rule's findings pass through unchanged: a changed line meets that
+    rule exactly as it will once merged, when no line is new. A `timing:` tag
+    or a `timing-oracle:` exempts a site from the new-code rules only; excusing
+    the 5 s rule as well passed a line in its own pull request and failed every
+    pull request after it. A new-code error is dropped only where the 5 s rule
+    already reports the same line as an error; an allowlisted line in a
+    changed span is still judged as new, so the allowlist never covers new
+    code (#3746 review).
     """
-    kept = [
-        f
-        for f in found
-        if not (f.line in added.get(f.path, ()) and oracle_covers(texts[f.path], f.line, f.assertion))
-    ]
     listed = {r[:3] for r in rows}
-    reported = {(f.path, f.line) for f in kept if (f.path, f.fn, f.assertion) not in listed}
+    reported = {(f.path, f.line) for f in found if (f.path, f.fn, f.assertion) not in listed}
     errors = [
         str(f)
         for path, lines in sorted(added.items())
         if path in texts
-        for f in scan_new(path, texts[path], consts, includers, lines, carried=carried)
+        for f in scan_new(path, texts[path], consts, includers, lines, carried=carried, budgets=budgets)
         if (f.path, f.line) not in reported
     ]
-    return kept, errors
+    return found, errors
 
 
 def _pinned_base(ref: str) -> str:
@@ -375,9 +425,14 @@ def main(argv: list[str] | None = None) -> int:
         base_rows = read_base(pin)
         if base_rows is not None:
             carried = _compute_carried(pin, base_rows, rows)
-        found, new_errors = judge_new(found, rows, texts, consts, includers, changed, carried=carried)
+        found, new_errors = judge_new(found, rows, texts, consts, includers, changed, carried=carried, budgets=budgets_of(texts, consts))
     else:
         print("No --base: the new-code rules (10 s floor, sleep windows, poll budgets) were not run.")
+        timers = budgets_of(texts, consts)
+        # Product-timer audit: listed, never failing.
+        for path, text in texts.items():
+            for line in budget_list(path, text, consts, includers, timers):
+                print(line)
     errors = judge(found, rows, base_rows, carried=carried) + new_errors
     for line in errors:
         print(line)

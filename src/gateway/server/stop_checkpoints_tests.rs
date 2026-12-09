@@ -235,7 +235,7 @@ async fn l_classes_the_real_pass_set() {
     ranker.record_use("s", "t");
     let tracker = Arc::new(crate::transition::TransitionTracker::new());
     let cost_config = crate::cost_accounting::config::CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     let (_, enforcer) = super::super::persistence::boot_cost_governance(&cost_config, data);
@@ -248,7 +248,10 @@ async fn l_classes_the_real_pass_set() {
     let all = classes(
         (ranker, data.join("usage.json")),
         (tracker, data.join("transitions.json")),
-        enforcer.map(|enforcer| (enforcer, data.to_path_buf())),
+        enforcer.map(|enforcer| {
+            let costs = Arc::new(crate::cost_accounting::CostTracker::new());
+            (enforcer, costs, data.to_path_buf())
+        }),
         &counters,
         &health,
     );

@@ -28,20 +28,21 @@ fn patch() -> Patch {
         }],
     }
 }
-async fn check(refusal: UiRefused, status: StatusCode, code: &str, retry: bool) {
-    let response = answer(refusal);
+async fn check(refusal: UiRefused, asked: Asked, status: StatusCode, code: &str, retry: bool) {
+    let response = answer(refusal, asked);
     assert_eq!(response.status(), status, "shared answer status");
     assert_eq!(response.headers().contains_key(RETRY_AFTER), retry);
     if retry {
         let header = response.headers().get(RETRY_AFTER).expect("Retry-After");
-        assert!(
-            header
-                .to_str()
-                .expect("ASCII")
-                .parse::<u64>()
-                .expect("retry seconds")
-                > 0
-        );
+        let seconds = header
+            .to_str()
+            .expect("ASCII")
+            .parse::<u64>()
+            .expect("retry seconds");
+        assert!(seconds > 0);
+        if status == StatusCode::CONFLICT {
+            assert_eq!(seconds, 1, "a refusal that clears by itself: retry in 1 s");
+        }
     }
     let (_, body) = decode(response).await;
     assert_eq!(body["error"], code, "{body}");
@@ -49,6 +50,7 @@ async fn check(refusal: UiRefused, status: StatusCode, code: &str, retry: bool) 
         code,
         "the config write is recovering; retry"
             | "the config is being written; retry"
+            | "the secret store is busy; retry"
             | "the secret store did not answer; retry"
             | "the secret store refused the value"
     ) {
@@ -61,9 +63,12 @@ async fn check(refusal: UiRefused, status: StatusCode, code: &str, retry: bool) 
 }
 macro_rules! row {
     ($name:ident, $refusal:expr, $status:ident, $code:expr, $retry:expr) => {
+        row!($name, Save, $refusal, $status, $code, $retry);
+    };
+    ($name:ident, $asked:ident, $refusal:expr, $status:ident, $code:expr, $retry:expr) => {
         #[doc = concat!("Red oracle: ", stringify!($name), " maps to ", stringify!($status), ", its code and retry contract, without payload text.")]
         #[tokio::test]
-        async fn $name() { check($refusal, StatusCode::$status, $code, $retry).await; }
+        async fn $name() { check($refusal, Asked::$asked, StatusCode::$status, $code, $retry).await; }
     };
 }
 row!(
@@ -140,8 +145,22 @@ row!(
 row!(
     no_audit_log,
     UiRefused::NoAuditLog,
+    CONFLICT,
+    "audit_log_required",
+    false
+);
+row!(
+    audit_refused,
+    UiRefused::AuditRefused,
     SERVICE_UNAVAILABLE,
     "audit_log_required",
+    false
+);
+row!(
+    writer_refused,
+    UiRefused::WriterRefused,
+    CONFLICT,
+    "failed",
     false
 );
 row!(
@@ -164,12 +183,20 @@ row!(
 row!(
     stale_unpreviewable,
     UiRefused::StaleUnpreviewable(CANARY.into()),
-    SERVICE_UNAVAILABLE,
+    CONFLICT,
     "stale",
     true
 );
 row!(
     recovering,
+    UiRefused::Preview(PreviewRefused::Recovering),
+    CONFLICT,
+    "the config write is recovering; retry",
+    true
+);
+row!(
+    recovering_on_the_diff,
+    Diff,
     UiRefused::Preview(PreviewRefused::Recovering),
     SERVICE_UNAVAILABLE,
     "the config write is recovering; retry",
@@ -185,12 +212,28 @@ row!(
 row!(
     untrusted,
     UiRefused::Preview(PreviewRefused::Untrusted(CANARY.into())),
-    SERVICE_UNAVAILABLE,
+    CONFLICT,
     "gateway.yaml could not be loaded",
     false
 );
 row!(
     unread,
+    UiRefused::Preview(PreviewRefused::Unread(CANARY.into())),
+    CONFLICT,
+    "gateway.yaml could not be loaded",
+    false
+);
+row!(
+    untrusted_on_the_diff,
+    Diff,
+    UiRefused::Preview(PreviewRefused::Untrusted(CANARY.into())),
+    SERVICE_UNAVAILABLE,
+    "gateway.yaml could not be loaded",
+    false
+);
+row!(
+    unread_on_the_diff,
+    Diff,
     UiRefused::Preview(PreviewRefused::Unread(CANARY.into())),
     SERVICE_UNAVAILABLE,
     "gateway.yaml could not be loaded",
@@ -201,6 +244,21 @@ row!(
     UiRefused::Busy(BusyReason::Locked),
     CONFLICT,
     "the config is being written; retry",
+    true
+);
+// SAVE.5 (S5a-3): the vault lock's wait ran out before anything was written.
+row!(
+    vault_busy,
+    UiRefused::Busy(BusyReason::Vault),
+    CONFLICT,
+    "the secret store is busy; retry",
+    true
+);
+row!(
+    busy_restart,
+    UiRefused::Busy(BusyReason::Restart),
+    CONFLICT,
+    "a restart is being prepared; retry",
     true
 );
 row!(
@@ -287,6 +345,65 @@ async fn vault_failed() {
     assert!(!body.to_string().contains(CANARY));
 }
 
+/// SAVE.6 (S6b): an unopenable vault answers 500 and logs the word
+/// `vault_open`, never what the opener said.
+#[test]
+fn s6b_a_vault_that_cannot_open_logs_its_word() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let files = crate::secret_store::FilesStore::new(scratch.path());
+    let damaged = crate::secret_store::StoreError::Failed(CANARY.into());
+    let openings = [
+        Ok((
+            Arc::new(files) as super::super::secret_slots::Store,
+            Err(damaged),
+        )),
+        Err(super::super::secret_slots::Unopened::Failed),
+    ];
+    for opening in openings {
+        let mut answered = None;
+        let warns = crate::test_log_capture::warn_variants(|| {
+            answered = secret_target(opening).err().map(|r| r.status());
+        });
+        assert_eq!(answered, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+        assert_eq!(words, ["vault_open"], "{warns:?}");
+        assert!(
+            warns.iter().all(|(_, line)| !line.contains(CANARY)),
+            "{warns:?}"
+        );
+    }
+}
+
+/// SAVE.6 (S6c, reload half): an internal reload failure stays told apart in
+/// the refusal warn, by variant and by class.
+#[test]
+fn s6c_an_internal_reload_failure_logs_its_class() {
+    let refusal = UiRefused::ReloadRefused {
+        class: RefusalClass::Internal,
+    };
+    let warns = crate::test_log_capture::warn_variants(|| {
+        drop(answer_for(refusal, &[], Asked::Save));
+    });
+    let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+    assert_eq!(words, ["reload_refused"], "{warns:?}");
+    assert!(warns[0].1.contains("Internal"), "{warns:?}");
+}
+
+/// SAVE.6 (S6d, glm code seat): a vault lock wait's 409 logs the busy word,
+/// never "failed", so a lock wait is told apart from a write that failed.
+#[test]
+fn s6d_a_vault_busy_refusal_logs_the_busy_word() {
+    let warns = crate::test_log_capture::warn_variants(|| {
+        drop(answer_for(
+            UiRefused::Busy(BusyReason::Vault),
+            &[],
+            Asked::Save,
+        ));
+    });
+    let words: Vec<&str> = warns.iter().map(|(word, _)| word.as_str()).collect();
+    assert_eq!(words, ["busy"], "{warns:?}");
+}
+
 /// A save with no reload context attempted nothing: through the save handler, 409,
 /// no Retry-After, gateway.yaml unchanged. The diff route, a read, keeps the 503 below.
 #[tokio::test]
@@ -317,4 +434,18 @@ async fn reload_not_enabled() {
         body,
         json!({"error": "Config reload is not enabled on this gateway"})
     );
+}
+
+/// Review r1 (kimi): a writer refusal keeps the failed write's body byte for
+/// byte; only its status moves, from 500 to the refusal's 409.
+#[tokio::test]
+async fn a_writer_refusal_keeps_the_failed_write_body() {
+    let refused = answer(UiRefused::WriterRefused, Asked::Save);
+    let failed = answer(UiRefused::Failed(FAILED.to_owned()), Asked::Save);
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!refused.headers().contains_key(RETRY_AFTER));
+    let (_, refused) = decode(refused).await;
+    let (_, failed) = decode(failed).await;
+    assert_eq!(refused, failed);
 }

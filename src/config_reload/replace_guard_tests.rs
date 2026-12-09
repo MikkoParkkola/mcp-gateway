@@ -25,6 +25,7 @@ fn counted_save(dir: &Path) -> (Replace, Arc<std::sync::atomic::AtomicUsize>) {
         compute: Box::new(|_| Ok(with_slot())),
         replaced: Replaced::Discard,
         secrets: Some(step(dir, Arc::new(store))),
+        status_change: crate::config_reload::StatusChange::Refuse,
     };
     (save, creates)
 }
@@ -376,7 +377,7 @@ fn assert_not_the_config(file: &Path) {
 fn assert_reads_as_config(path: &Path) {
     let read = crate::config::read_config_text(path);
     assert!(
-        matches!(&read, Ok(Some(text)) if text == START),
+        matches!(&read, Ok(Some(text)) if text.expose_str() == START),
         "{} no longer reads: {read:?}",
         path.display()
     );

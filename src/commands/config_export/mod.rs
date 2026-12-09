@@ -28,7 +28,15 @@
 
 use crate::cli::stdout::println;
 
+mod backup;
+mod entry_url;
+mod preview;
 mod watch;
+
+pub use backup::rollback_client_config;
+use backup::{create_backup, verify_gateway_entry};
+use entry_url::{GatewayEntry, gateway_url, print_notes, probe_addr, url_notes};
+pub(crate) use preview::Preview;
 
 #[cfg(tp1)]
 #[cfg(test)]
@@ -51,6 +59,7 @@ use mcp_gateway::{
 };
 
 use crate::commands::paths::{claude_desktop_path, home_path, windsurf_path, zed_settings_path};
+use crate::commands::{CliExit, check_config_command, fail};
 
 // ── Internal types ────────────────────────────────────────────────────────────
 
@@ -97,23 +106,53 @@ struct SafeMergeResult {
     verified: bool,
 }
 
-const BACKUP_MARKER: &str = ".mcp-gateway.bak.";
+/// A row's seam: a hook run between the merge's check and its backup, so the row can change the client file there.
+#[cfg(test)]
+type SeamHook = Box<dyn Fn(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static SEAM: std::cell::RefCell<Option<SeamHook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `hook` at the seam on this thread, until replaced or cleared.
+#[cfg(test)]
+fn set_seam(hook: Option<SeamHook>) {
+    SEAM.with(|h| *h.borrow_mut() = hook);
+}
+
+#[cfg(test)]
+fn between_check_and_backup(path: &Path) {
+    SEAM.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook(path);
+        }
+    });
+}
 
 // ── Core logic ────────────────────────────────────────────────────────────────
 
 /// Build the JSON entry to insert for this gateway instance.
 ///
-/// Proxy mode produces `{"url": "http://host:port/mcp"}`.
-/// Stdio mode produces `{"command": "mcp-gateway", "args": ["serve", "--stdio", ...]}`.
-pub fn build_gateway_entry(
+/// Proxy mode produces `{"url": ...}` from [`gateway_url`], with its notes.
+/// Stdio mode produces `{"command": "mcp-gateway", "args": ["serve", "--stdio", ...]}`
+/// and no notes: the entry holds no URL.
+///
+/// # Errors
+///
+/// In proxy mode, a `server.public_url` no client can use.
+pub(crate) fn build_gateway_entry(
     config: &Config,
     config_path: Option<&Path>,
     mode: ConnectionMode,
-) -> Value {
+) -> Result<GatewayEntry, String> {
     match resolve_mode(mode, config) {
         ConnectionMode::Proxy | ConnectionMode::Auto => {
-            json!({
-                "url": format!("http://{}:{}/mcp", config.server.host, config.server.port)
+            let url = gateway_url(config)?;
+            Ok(GatewayEntry {
+                value: json!({ "url": url }),
+                url: Some(url),
+                notes: url_notes(config),
             })
         }
         ConnectionMode::Stdio => {
@@ -122,9 +161,13 @@ pub fn build_gateway_entry(
                 args.push("-c".to_string());
                 args.push(p.display().to_string());
             }
-            json!({
-                "command": "mcp-gateway",
-                "args": args
+            Ok(GatewayEntry {
+                value: json!({
+                    "command": "mcp-gateway",
+                    "args": args
+                }),
+                url: None,
+                notes: Vec::new(),
             })
         }
     }
@@ -133,18 +176,14 @@ pub fn build_gateway_entry(
 /// Resolve `Auto` mode to a concrete `Proxy` or `Stdio` decision.
 ///
 /// Auto resolution:
-/// 1. If a gateway daemon is reachable at `host:port/health` → Proxy.
+/// 1. If a TCP connect to `probe_addr` succeeds (a gateway runs here) → Proxy.
 /// 2. If `mcp-gateway` is on `PATH` → Stdio.
 /// 3. Otherwise → Proxy (user must start daemon manually).
 pub fn resolve_mode(mode: ConnectionMode, config: &Config) -> ConnectionMode {
     if mode != ConnectionMode::Auto {
         return mode;
     }
-    let health_url = format!(
-        "http://{}:{}/health",
-        config.server.host, config.server.port
-    );
-    if probe_health(&health_url) {
+    if probe_health(&probe_addr(config)) {
         return ConnectionMode::Proxy;
     }
     if which_mcp_gateway().is_some() {
@@ -154,19 +193,12 @@ pub fn resolve_mode(mode: ConnectionMode, config: &Config) -> ConnectionMode {
     }
 }
 
-/// Probe the gateway health endpoint with a 500 ms TCP-connect timeout.
+/// Probe `host_port` with a 500 ms TCP-connect timeout.
 ///
 /// Returns `true` if a TCP connection succeeds (daemon is reachable).
-fn probe_health(url: &str) -> bool {
+fn probe_health(host_port: &str) -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
     use std::time::Duration;
-
-    let host_port = url
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split('/')
-        .next()
-        .unwrap_or("");
 
     let addr = host_port
         .to_socket_addrs()
@@ -195,13 +227,40 @@ fn which_mcp_gateway() -> Option<PathBuf> {
 /// The write is atomic (tempfile + rename in the same directory).
 ///
 /// Returns the action taken, or an error string if the operation failed.
-pub fn merge_into_config(
+/// The merge without its backup and check: the entry upserted, then written. For the rows only.
+#[cfg(test)]
+fn merge_into_config(
     path: &Path,
     servers_key: &str,
     entry_name: &str,
     entry: &Value,
 ) -> Result<ExportAction, String> {
-    let existed = path.exists();
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
+    write_doc(path, &doc)?;
+    Ok(action)
+}
+
+/// The client config with the entry upserted, and whether that creates or updates the file, worked out read-only:
+/// the check a dry run reports and the real write makes before any backup. A file that does not parse as plain JSON,
+/// or whose server map is not an object, is refused here.
+fn planned_doc(
+    path: &Path,
+    servers_key: &str,
+    entry_name: &str,
+    entry: &Value,
+) -> Result<(Value, ExportAction), String> {
+    // Looked at before it is opened: a FIFO or a device would block the read, and only a regular file is a config.
+    let existed = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => {
+            return Err(format!(
+                "{} is not a regular file; nothing was written",
+                path.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("Cannot inspect {}: {e}", path.display())),
+    };
     let mut doc: Value = if existed {
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
@@ -239,7 +298,11 @@ pub fn merge_into_config(
     } else {
         ExportAction::Created
     };
+    Ok((doc, action))
+}
 
+/// Write `doc` over the client config at `path`, atomically and owner-only.
+fn write_doc(path: &Path, doc: &Value) -> Result<(), String> {
     // Ensure parent directory exists before writing.
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -248,8 +311,8 @@ pub fn merge_into_config(
             .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
 
-    let json_str = serde_json::to_string_pretty(&doc)
-        .map_err(|e| format!("JSON serialization failed: {e}"))?;
+    let json_str =
+        serde_json::to_string_pretty(doc).map_err(|e| format!("JSON serialization failed: {e}"))?;
 
     let old_mode = file_mode(path);
     // 0600 from creation, then rename (F18 W4): the client config holds other
@@ -260,7 +323,7 @@ pub fn merge_into_config(
         eprintln!("{note}");
     }
 
-    Ok(action)
+    Ok(())
 }
 
 /// The one stderr line `merge_into_config` prints when it tightened the file's
@@ -296,8 +359,14 @@ fn merge_into_config_with_safety(
     entry_name: &str,
     entry: &Value,
 ) -> Result<SafeMergeResult, String> {
+    // Checked before the backup, so a file the merge refuses gets no backup; the merge itself is worked out again
+    // from the file after the backup, so an edit another program made in between is kept, not overwritten.
+    planned_doc(path, servers_key, entry_name, entry)?;
+    #[cfg(test)]
+    between_check_and_backup(path);
     let backup_path = create_backup(path)?;
-    let action = merge_into_config(path, servers_key, entry_name, entry)?;
+    let (doc, action) = planned_doc(path, servers_key, entry_name, entry)?;
+    write_doc(path, &doc)?;
     verify_gateway_entry(path, servers_key, entry_name, entry)?;
 
     Ok(SafeMergeResult {
@@ -305,114 +374,6 @@ fn merge_into_config_with_safety(
         backup_path,
         verified: true,
     })
-}
-
-fn create_backup(path: &Path) -> Result<Option<PathBuf>, String> {
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| format!("Cannot determine file name for {}", path.display()))?
-        .to_string_lossy();
-    let timestamp = crate::clock::utc_now()
-        .map_err(|e| format!("System clock error while creating backup: {e}"))?
-        .timestamp_nanos_opt()
-        .ok_or_else(|| "System clock is past 2262: cannot stamp the backup".to_owned())?;
-    let backup_path = parent.join(format!("{file_name}{BACKUP_MARKER}{timestamp}"));
-
-    // Keeps the config's access: a plain copy on Windows takes the folder's.
-    mcp_gateway::config_persistence::copy_keeping_access(path, &backup_path).map_err(|e| {
-        format!(
-            "Cannot create backup {} from {}: {e}",
-            backup_path.display(),
-            path.display()
-        )
-    })?;
-
-    Ok(Some(backup_path))
-}
-
-fn verify_gateway_entry(
-    path: &Path,
-    servers_key: &str,
-    entry_name: &str,
-    entry: &Value,
-) -> Result<(), String> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("Cannot verify {}: {e}", path.display()))?;
-    let doc: Value = serde_json::from_str(&content)
-        .map_err(|e| format!("Cannot parse {} after write: {e}", path.display()))?;
-    let actual = doc
-        .get(servers_key)
-        .and_then(|servers| servers.get(entry_name))
-        .ok_or_else(|| {
-            format!(
-                "Verification failed: '{}.{}' missing from {}",
-                servers_key,
-                entry_name,
-                path.display()
-            )
-        })?;
-
-    if actual == entry {
-        Ok(())
-    } else {
-        Err(format!(
-            "Verification failed: '{}.{}' in {} does not match planned entry",
-            servers_key,
-            entry_name,
-            path.display()
-        ))
-    }
-}
-
-pub fn rollback_client_config(backup_path: &Path) -> Result<PathBuf, String> {
-    let original_path = original_path_from_backup(backup_path)?;
-    let bytes = std::fs::read(backup_path)
-        .map_err(|e| format!("Cannot read backup {}: {e}", backup_path.display()))?;
-
-    if let Some(parent) = original_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
-    }
-
-    // 0600 from creation, then rename, as the merge writes it (F18 W4).
-    let text = String::from_utf8(bytes).map_err(|_| {
-        format!(
-            "Backup {} is not UTF-8; refusing to restore it",
-            backup_path.display()
-        )
-    })?;
-    mcp_gateway::config_persistence::write_text_atomic(&original_path, &text)?;
-
-    Ok(original_path)
-}
-
-fn original_path_from_backup(backup_path: &Path) -> Result<PathBuf, String> {
-    let file_name = backup_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("Invalid backup file name: {}", backup_path.display()))?;
-    let (original_name, _) = file_name.rsplit_once(BACKUP_MARKER).ok_or_else(|| {
-        format!(
-            "Backup file name must contain '{BACKUP_MARKER}': {}",
-            backup_path.display()
-        )
-    })?;
-
-    if original_name.is_empty() {
-        return Err(format!(
-            "Backup file name has empty original path: {}",
-            backup_path.display()
-        ));
-    }
-
-    Ok(backup_path.with_file_name(original_name))
 }
 
 // ── Client specs ──────────────────────────────────────────────────────────────
@@ -523,8 +484,14 @@ pub async fn run_config_export(
                 return ExitCode::SUCCESS;
             }
             Err(e) => {
-                eprintln!("Error: Rollback failed: {e}");
-                return ExitCode::FAILURE;
+                return fail(
+                    CliExit::LocalFailure,
+                    &format!("Rollback failed: {e}"),
+                    &format!(
+                        "Fix what the error names in {} or in the client config it restores, then run the rollback again.",
+                        backup_path.display()
+                    ),
+                );
             }
         }
     }
@@ -532,22 +499,66 @@ pub async fn run_config_export(
     let config = match Config::load(Some(config_path)) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Error: Cannot load {}: {e}", config_path.display());
-            return ExitCode::FAILURE;
+            return fail(
+                CliExit::LocalFailure,
+                &format!("Cannot load {}: {e}", config_path.display()),
+                &format!("Run '{}' to see why.", check_config_command(config_path)),
+            );
+        }
+    };
+    export_config(
+        &config,
+        target,
+        mode,
+        name,
+        watch,
+        Preview::from_dry_run(dry_run),
+        config_path,
+    )
+    .await
+}
+
+/// The export of a loaded `config` (`config_path` names it and is watched under `watch`): `run_config_export` after
+/// its load, and the setup wizard's dry run, which hands it the planned config.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn export_config(
+    config: &Config,
+    target: ExportTarget,
+    mode: ConnectionMode,
+    name: &str,
+    watch: bool,
+    preview: Preview<'_>,
+    config_path: &Path,
+) -> ExitCode {
+    let dry_run = matches!(preview, Preview::DryRun { .. });
+    let resolved = resolve_mode(mode, config);
+    // Decided before anything is printed or written: a URL no client can use
+    // stops the export here.
+    let gateway = match build_gateway_entry(config, Some(config_path), resolved) {
+        Ok(gateway) => gateway,
+        Err(e) => {
+            return fail(
+                CliExit::LocalFailure,
+                &e,
+                "Give the gateway an address clients can reach in its config, then rerun 'mcp-gateway setup export'.",
+            );
         }
     };
 
     if dry_run {
-        println!("Dry-run mode — no files will be written.");
+        super::dry_run::header(
+            &mut std::io::stdout(),
+            "export the gateway entry to AI clients",
+        );
         println!();
     }
-
-    let resolved = resolve_mode(mode, &config);
     let mode_label = match resolved {
         ConnectionMode::Proxy | ConnectionMode::Auto => "proxy",
         ConnectionMode::Stdio => "stdio",
     };
-    let entry = build_gateway_entry(&config, Some(config_path), resolved);
+    // Notes go to stderr, so stdout stays the JSON document for --target generic.
+    print_notes(&gateway, &mut std::io::stderr());
+    let entry = gateway.value.clone();
 
     if target == ExportTarget::Generic {
         // Generic: print JSON to stdout.
@@ -556,6 +567,9 @@ pub async fn run_config_export(
             "{}",
             serde_json::to_string_pretty(&wrapper).unwrap_or_default()
         );
+        if dry_run {
+            super::dry_run::footer(&mut std::io::stdout(), "export it");
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -568,10 +582,10 @@ pub async fn run_config_export(
     );
     println!();
 
-    let results = do_export(target, name, dry_run, &entry);
+    let results = do_export(target, name, preview, &entry);
 
     let mut written = 0usize;
-    let mut failed = false;
+    let mut failed = 0_usize;
 
     for r in &results {
         let path = r.path.display();
@@ -588,7 +602,7 @@ pub async fn run_config_export(
             }
             ExportAction::Skipped(reason) => format!("Skipped  ({reason})"),
             ExportAction::Failed(err) => {
-                failed = true;
+                failed += 1;
                 format!("FAILED   {err}")
             }
         };
@@ -597,34 +611,49 @@ pub async fn run_config_export(
     }
 
     println!();
-    if dry_run {
-        println!("Would export to {written} client(s) ({mode_label} mode).");
-    } else {
+    // A dry run's count is in its footer.
+    if !dry_run {
         println!("Exported to {written} client(s) ({mode_label} mode).");
     }
     println!();
     println!("Entry name: \"{name}\"");
-    println!("Gateway endpoint: configured from server.host/server.port");
+    let endpoint = gateway.url.as_deref().unwrap_or("none (stdio entry)");
+    println!("Gateway endpoint: {endpoint}");
+    if dry_run {
+        super::dry_run::footer(
+            &mut std::io::stdout(),
+            &format!("export to {written} client(s) ({mode_label} mode)"),
+        );
+    }
 
     if watch {
         watch::run_watch_loop(target, mode, name, config_path).await;
     }
 
-    if failed {
-        ExitCode::FAILURE
+    if failed > 0 {
+        fail(
+            CliExit::LocalFailure,
+            &format!("{failed} client config(s) could not be written."),
+            "Fix the clients marked FAILED above, then rerun 'mcp-gateway setup export'.",
+        )
     } else {
         ExitCode::SUCCESS
     }
 }
 
 /// Perform the actual export for all specs; returns a result per client.
-fn do_export(target: ExportTarget, name: &str, dry_run: bool, entry: &Value) -> Vec<ExportResult> {
+fn do_export(
+    target: ExportTarget,
+    name: &str,
+    preview: Preview<'_>,
+    entry: &Value,
+) -> Vec<ExportResult> {
     let specs = client_specs(target);
 
     specs
         .into_iter()
         .map(|spec| {
-            let (action, safety) = export_one_detailed(&spec, name, entry, dry_run);
+            let (action, safety) = export_one_detailed(&spec, name, entry, preview);
             ExportResult {
                 client: spec.label,
                 path: spec.path,
@@ -666,14 +695,14 @@ pub(super) fn export_one(
     entry: &Value,
     dry_run: bool,
 ) -> ExportAction {
-    export_one_detailed(spec, name, entry, dry_run).0
+    export_one_detailed(spec, name, entry, Preview::from_dry_run(dry_run)).0
 }
 
 fn export_one_detailed(
     spec: &ClientSpec,
     name: &str,
     entry: &Value,
-    dry_run: bool,
+    preview: Preview<'_>,
 ) -> (ExportAction, Option<ExportSafety>) {
     // For workspace-relative paths (Cursor, VS Code, Cline): skip if the
     // parent directory does not exist, since there is no project open.
@@ -683,7 +712,7 @@ fn export_one_detailed(
         || spec.label == "Cline")
         && let Some(parent) = spec.path.parent()
         && !parent.as_os_str().is_empty()
-        && !parent.exists()
+        && !preview.has_dir(parent)
     {
         return (
             ExportAction::Skipped(format!("no {} directory", parent.display())),
@@ -696,7 +725,7 @@ fn export_one_detailed(
     if spec.label != "Claude Code"
         && let Some(parent) = spec.path.parent()
         && !parent.as_os_str().is_empty()
-        && !parent.exists()
+        && !preview.has_dir(parent)
     {
         return (
             ExportAction::Skipped(format!("{} not installed", spec.label)),
@@ -704,13 +733,11 @@ fn export_one_detailed(
         );
     }
 
-    if dry_run {
-        // Dry-run: report what would happen without touching the filesystem.
-        let action = if spec.path.exists() {
-            ExportAction::Updated
-        } else {
-            ExportAction::Created
-        };
+    if let Preview::DryRun { .. } = preview {
+        // The real write's own read-only merge: a file it would refuse is reported FAILED, as the real run reports
+        // it, and nothing is touched.
+        let action = planned_doc(&spec.path, spec.servers_key, name, entry)
+            .map_or_else(ExportAction::Failed, |(_, action)| action);
         (action, None)
     } else {
         match merge_into_config_with_safety(&spec.path, spec.servers_key, name, entry) {

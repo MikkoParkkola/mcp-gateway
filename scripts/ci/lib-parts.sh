@@ -15,6 +15,12 @@
 # runs even after one fails; the exit status is 1 when any failed. The packaged suite runs it from the unpacked crate,
 # release verify from the checkout.
 #
+# lib-parts.sh clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...]: lint what `cargo clippy CARGO_FLAGS --all-targets` would, in
+# the crate in the current directory, without the lib test target's whole compile: the lib test target one part at a
+# time (parts 1..N), then every other target at part 0 (no test module), then the lib and binaries with the part
+# unset, so production code keeps the lints tp_partial allows. The command is ${CARGO:-cargo}. Target and profile
+# selectors in CARGO_FLAGS are refused. Every phase runs even after one fails; the exit status is 1 when any failed.
+#
 # The one place MCP_GATEWAY_TEST_PART is set: only as a prefix on the command that compiles part K, never exported
 # to the caller (workflow lines may not name it; scripts/release/test_grep_no_test_hook.py), and removed from the
 # other targets' and the doctests' calls even when the caller set it. Every part is checked against 1..N, N read from
@@ -22,7 +28,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...]" >&2
+  echo "usage: $0 export PARTS DEST | cov PLAN PART | run [CARGO_FLAGS...] -- [TEST_ARGS...] | clippy [CARGO_FLAGS...] -- [CLIPPY_ARGS...] | count" >&2
   exit 2
 }
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -44,6 +50,11 @@ part_count() {
 }
 
 mode="${1:-}"
+# lib-parts.sh count: print N for the crate in the current directory, read and checked as every mode reads it.
+if [ "$mode" = count ] && [ $# -eq 1 ]; then
+  part_count ./scripts/dev/test-parts-build.rs
+  exit
+fi
 if [ "$mode" = run ] && [ -z "${MCP_GATEWAY_TEST_HOME_DIR:-}" ]; then
   # Tests that resolve the gateway home in-process refuse to run without a private one: run the whole suite once
   # more inside a home of its own (the shards' implementation, removed afterwards). A home the caller set is kept.
@@ -67,6 +78,66 @@ if [ "$mode" = run ]; then
   env -u MCP_GATEWAY_TEST_PART cargo test ${flags[@]+"${flags[@]}"} --no-fail-fast --bins --test '*' --examples \
     -- ${@+"$@"} || status=1
   env -u MCP_GATEWAY_TEST_PART cargo test ${flags[@]+"${flags[@]}"} --no-fail-fast --doc -- ${@+"$@"} || status=1
+  exit "$status"
+fi
+
+if [ "$mode" = clippy ]; then
+  shift
+  flags=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    # The helper picks the targets and the profile: a caller's --all-targets would bring the whole lib test target
+    # back into the unset phase, so every selector is refused before cargo runs.
+    case "$1" in
+      --all-targets | --lib | --bins | --bin | --bin=* | --tests | --test | --test=* | --benches | --bench | --bench=* | \
+        --examples | --example | --example=* | --profile | --profile=* | --release | -r)
+        echo "::error::lib-parts: clippy picks the targets and the profile itself; '$1' is refused" >&2
+        exit 2
+        ;;
+    esac
+    flags+=("$1")
+    shift
+  done
+  [ $# -gt 0 ] || usage
+  shift
+  cargo="${CARGO:-cargo}"
+  n="$(part_count ./scripts/dev/test-parts-build.rs)"
+  # Each phase's peak, for the log only: GNU time's maximum resident set of the largest process in the phase (it names
+  # none), the quantity the clippy memory baseline recorded. It goes to stderr (a caller may parse stdout
+  # as JSON) and never changes a phase's status. Without GNU time (macOS, Windows) nothing is added.
+  # GNU time is the `time` program first on PATH that answers `-V` (BSD time does not).
+  gnu_time="$(type -P time 2>/dev/null || true)"
+  if [ -z "$gnu_time" ] || ! "$gnu_time" -V >/dev/null 2>&1; then
+    gnu_time=""
+  fi
+  phase() {
+    local label="$1" rc=0 report rss
+    shift
+    if [ -z "$gnu_time" ]; then
+      "$@"
+      return
+    fi
+    # No report file, no measurement: the phase still runs, untimed, with its own status.
+    if ! report="$(mktemp 2>/dev/null)"; then
+      "$@"
+      return
+    fi
+    "$gnu_time" -v -o "$report" "$@" || rc=$?
+    rss="$(sed -nE 's/.*Maximum resident set size \(kbytes\): *([0-9]+).*/\1/p' "$report" 2>/dev/null || true)"
+    rm -f "$report"
+    echo "lib-parts: clippy phase $label max_rss_kb=${rss:-unknown} rc=$rc" >&2
+    return "$rc"
+  }
+  status=0
+  for k in $(seq 1 "$n"); do
+    phase "$k" env MCP_GATEWAY_TEST_PART="$k" "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --profile test -- \
+      ${@+"$@"} || status=1
+  done
+  # Part 0 compiles no test module: the lib test target at its shared floor, and every other target. --all-targets
+  # keeps cargo's skip of a target whose required-features are off, which named globs would make an error.
+  phase 0 env MCP_GATEWAY_TEST_PART=0 "$cargo" clippy ${flags[@]+"${flags[@]}"} --all-targets -- ${@+"$@"} || status=1
+  # The production code with the part unset, so tp_partial's allowances never reach it.
+  phase unset env -u MCP_GATEWAY_TEST_PART "$cargo" clippy ${flags[@]+"${flags[@]}"} --lib --bins -- ${@+"$@"} \
+    || status=1
   exit "$status"
 fi
 

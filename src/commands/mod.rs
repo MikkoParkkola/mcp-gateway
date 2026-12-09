@@ -12,25 +12,33 @@ mod accounts;
 mod add_remove;
 #[cfg(feature = "webui")]
 mod api;
+#[cfg(feature = "webui")]
+pub(crate) mod remote_admin;
+// The router's rows drive the real CLI against a served router (test-only).
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use api::run_api_for_tests;
 mod api_key_rewrite;
 mod audit;
 #[cfg(feature = "webui")]
 mod audit_lookup;
 mod backend_url_keys;
 mod cap;
-mod capability_dirs;
-/// The shared exit table and error shape; used by the webui-only remote commands until `MIK-9765.LERR.2`.
-#[cfg(feature = "webui")]
+pub(crate) mod capability_dirs;
+/// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local
+/// exits every command leaves through.
 mod cli_exit;
+pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
 pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;
 pub mod config_write;
+pub(crate) mod confirm;
 #[cfg(feature = "webui")]
 mod dashboard_link;
 #[cfg(feature = "discovery")]
 pub(crate) mod discover;
 mod doctor;
+pub(crate) mod dry_run;
 mod hash_key;
 mod identity;
 mod init_backends;
@@ -101,6 +109,13 @@ pub(crate) fn check_config_command(path: &std::path::Path) -> String {
     format!("mcp-gateway doctor --config {arg}")
 }
 
+/// The remedy when a command could not load, edit or write the config at `path` (`None`: the one it discovers): the
+/// message names what to fix, and doctor says why a config does not load.
+pub(crate) fn write_remedy(path: Option<&std::path::Path>) -> String {
+    let doctor = path.map_or_else(|| "mcp-gateway doctor".to_owned(), check_config_command);
+    format!("Fix what the message names, or run '{doctor}' if the config does not load.")
+}
+
 /// Now for a CLI command, or the error it exits non-zero with: chrono's own
 /// clock read panics on a clock before 1970 (MIK-8202 P4a).
 pub(crate) fn clock_now() -> Result<chrono::DateTime<chrono::Utc>, String> {
@@ -132,18 +147,54 @@ pub fn run_init_command(
     with_examples: bool,
     profile: InitProfile,
 ) -> ExitCode {
-    if output.exists() {
-        eprintln!(
-            "Error: {} already exists. Remove it first or choose a different path with --output.",
-            output.display()
-        );
-        return ExitCode::FAILURE;
+    let (config_content, sample_files) = match init_inputs(output, with_examples, profile) {
+        Ok(inputs) => inputs,
+        Err(code) => return code,
+    };
+    match mcp_gateway::cli_support::write_init_files(output, &config_content, &sample_files) {
+        Ok(reference) => {
+            print_init_success(output, profile, !sample_files.is_empty(), &reference);
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(CliExit::LocalFailure, &e, &init_writable(output)),
     }
+}
 
+/// The remedy for an `init` write that failed: the folder must exist and be writable.
+fn init_writable(output: &std::path::Path) -> String {
+    format!(
+        "Check that the folder of {} exists and that you can write to it.",
+        output.display()
+    )
+}
+
+/// `init`'s inputs: the template text, and each sample capability file with its content.
+type InitInputs = (String, Vec<(std::path::PathBuf, &'static str)>);
+
+/// `init`'s read-only checks and inputs, before anything is written: the destination must be absent and no sample
+/// path in the way; then the template text and the sample files. A refusal is printed as `init` prints it, and its
+/// exit code returned. The wizard's first-run dry run calls it too, so its refusals are `init`'s own.
+fn init_inputs(
+    output: &std::path::Path,
+    with_examples: bool,
+    profile: InitProfile,
+) -> Result<InitInputs, ExitCode> {
+    if output.exists() {
+        return Err(fail(
+            CliExit::LocalFailure,
+            &format!("{} already exists.", output.display()),
+            "Remove it first or choose a different path with --output.",
+        ));
+    }
     let sample_files = init_sample_capability_files(output, with_examples, profile);
     if let Err(e) = preflight_init_targets(output, &sample_files) {
-        eprintln!("Error: {e}");
-        return ExitCode::FAILURE;
+        // A path in the way (a file where the folder goes, a sample already there) is named in the error.
+        let remedy = if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "Remove the path named above, or choose a different path with --output.".to_owned()
+        } else {
+            init_writable(output)
+        };
+        return Err(fail(CliExit::LocalFailure, &e.to_string(), &remedy));
     }
 
     let (starter, skipped) = if with_examples && profile == InitProfile::Local {
@@ -154,18 +205,10 @@ pub fn run_init_command(
     for line in &skipped {
         eprintln!("{line}");
     }
-    let config_content = build_init_config(with_examples, profile, &starter);
-
-    match mcp_gateway::cli_support::write_init_files(output, &config_content, &sample_files) {
-        Ok(reference) => {
-            print_init_success(output, profile, !sample_files.is_empty(), &reference);
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("Error: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    Ok((
+        build_init_config(with_examples, profile, &starter),
+        sample_files,
+    ))
 }
 
 fn build_init_config(with_examples: bool, profile: InitProfile, starter: &str) -> String {
@@ -365,16 +408,16 @@ pub fn run_tls_command(cmd: TlsCommand) -> ExitCode {
         TlsCommand::InitCa {
             cn,
             validity_days,
-            out,
-        } => tls_init_ca(&cn, validity_days, &out),
+            output,
+        } => tls_init_ca(&cn, validity_days, &output),
         TlsCommand::IssueServer {
             ca_cert,
             ca_key,
             cn,
             san_dns,
             validity_days,
-            out,
-        } => tls_issue_server(&ca_cert, &ca_key, &cn, &san_dns, validity_days, &out),
+            output,
+        } => tls_issue_server(&ca_cert, &ca_key, &cn, &san_dns, validity_days, &output),
         TlsCommand::IssueClient {
             ca_cert,
             ca_key,
@@ -382,7 +425,7 @@ pub fn run_tls_command(cmd: TlsCommand) -> ExitCode {
             ou,
             spiffe_uri,
             validity_days,
-            out,
+            output,
         } => tls_issue_client(
             &ca_cert,
             &ca_key,
@@ -390,19 +433,60 @@ pub fn run_tls_command(cmd: TlsCommand) -> ExitCode {
             ou.as_deref(),
             spiffe_uri,
             validity_days,
-            &out,
+            &output,
         ),
     }
 }
 
+/// Refuses a tls command whose output would replace something: `out` already
+/// holds `<stem>.crt` or `<stem>.key`. Each path is looked at itself, never
+/// through it, so any entry there (a file, a directory, a link even when it
+/// dangles) refuses, and so does a lookup that fails for any reason other
+/// than "not found". Called first, before any key is generated or read, so a
+/// refusal writes nothing. The check runs once, when the command starts:
+/// anything that creates these files while it runs, another tls command or
+/// any other process, can still race; the rerun case is closed.
+fn refuse_existing_tls_output(out: &std::path::Path, stem: &str) -> Result<(), ExitCode> {
+    for extension in ["crt", "key"] {
+        let path = out.join(format!("{stem}.{extension}"));
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(fail(
+                    CliExit::LocalFailure,
+                    &format!("{} already exists.", path.display()),
+                    "Remove it first or choose a different --out.",
+                ));
+            }
+            Err(e) => {
+                return Err(fail(
+                    CliExit::LocalFailure,
+                    &format!(
+                        "cannot tell whether {} exists ({e}); nothing was written.",
+                        path.display()
+                    ),
+                    "Check the directory's access permissions, or choose a different --out.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn tls_init_ca(cn: &str, validity_days: u32, out: &std::path::Path) -> ExitCode {
+    if let Err(code) = refuse_existing_tls_output(out, "ca") {
+        return code;
+    }
     println!("Generating Root CA: {cn}");
     let params = CaParams { cn, validity_days };
     match CertGenerator::init_ca(&params) {
         Ok(cert) => {
             if let Err(e) = CertGenerator::write_to_dir(&cert, out, "ca") {
-                eprintln!("Error: Failed to write CA files: {e}");
-                return ExitCode::FAILURE;
+                return fail(
+                    CliExit::LocalFailure,
+                    &format!("Failed to write CA files: {e}"),
+                    &out_writable(out),
+                );
             }
             println!("  CA cert: {}", out.join("ca.crt").display());
             println!("  CA key:  {}", out.join("ca.key").display());
@@ -413,10 +497,11 @@ fn tls_init_ca(cn: &str, validity_days: u32, out: &std::path::Path) -> ExitCode 
             println!("    ca_cert: \"{}\"", out.join("ca.crt").display());
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("Error: CA generation failed: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &format!("CA generation failed: {e}"),
+            "Check the --cn and --validity-days values, then rerun 'mcp-gateway tls init-ca'.",
+        ),
     }
 }
 
@@ -428,8 +513,11 @@ fn tls_issue_server(
     validity_days: u32,
     out: &std::path::Path,
 ) -> ExitCode {
+    if let Err(code) = refuse_existing_tls_output(out, "server") {
+        return code;
+    }
     println!("Issuing server certificate for: {cn}");
-    let (ca_cert_pem, ca_key_pem) = match read_ca_files(ca_cert, ca_key) {
+    let (ca_cert_pem, ca_key_pem) = match read_ca_files("tls issue-server", ca_cert, ca_key) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
@@ -448,8 +536,11 @@ fn tls_issue_server(
     match CertGenerator::issue_leaf(&params, &ca_cert_pem, &ca_key_pem) {
         Ok(cert) => {
             if let Err(e) = CertGenerator::write_to_dir(&cert, out, "server") {
-                eprintln!("Error: Failed to write server cert files: {e}");
-                return ExitCode::FAILURE;
+                return fail(
+                    CliExit::LocalFailure,
+                    &format!("Failed to write server cert files: {e}"),
+                    &out_writable(out),
+                );
             }
             println!("  Cert: {}", out.join("server.crt").display());
             println!("  Key:  {}", out.join("server.key").display());
@@ -461,10 +552,11 @@ fn tls_issue_server(
             println!("    server_key:  \"{}\"", out.join("server.key").display());
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("Error: Server cert generation failed: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &format!("Server cert generation failed: {e}"),
+            "Check the CA files and the --cn and --san-dns values, then rerun 'mcp-gateway tls issue-server'.",
+        ),
     }
 }
 
@@ -477,8 +569,14 @@ fn tls_issue_client(
     validity_days: u32,
     out: &std::path::Path,
 ) -> ExitCode {
+    // One stem for both the check and the write, so they cannot name
+    // different files.
+    let stem = cn.replace(['/', ' '], "-");
+    if let Err(code) = refuse_existing_tls_output(out, &stem) {
+        return code;
+    }
     println!("Issuing client certificate for: {cn}");
-    let (ca_cert_pem, ca_key_pem) = match read_ca_files(ca_cert, ca_key) {
+    let (ca_cert_pem, ca_key_pem) = match read_ca_files("tls issue-client", ca_cert, ca_key) {
         Ok(pair) => pair,
         Err(code) => return code,
     };
@@ -490,12 +588,14 @@ fn tls_issue_client(
         san_uris,
         validity_days,
     };
-    let stem = cn.replace(['/', ' '], "-");
     match CertGenerator::issue_leaf(&params, &ca_cert_pem, &ca_key_pem) {
         Ok(cert) => {
             if let Err(e) = CertGenerator::write_to_dir(&cert, out, &stem) {
-                eprintln!("Error: Failed to write client cert files: {e}");
-                return ExitCode::FAILURE;
+                return fail(
+                    CliExit::LocalFailure,
+                    &format!("Failed to write client cert files: {e}"),
+                    &out_writable(out),
+                );
             }
             println!("  Cert: {}", out.join(format!("{stem}.crt")).display());
             println!("  Key:  {}", out.join(format!("{stem}.key")).display());
@@ -511,30 +611,49 @@ fn tls_issue_client(
             );
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("Error: Client cert generation failed: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &format!("Client cert generation failed: {e}"),
+            "Check the CA files and the --cn and --spiffe-uri values, then rerun 'mcp-gateway tls issue-client'.",
+        ),
     }
 }
 
-/// Read CA cert and key PEM files, returning early with `FAILURE` on I/O errors.
+/// The remedy when a file under `out` could not be written.
+fn out_writable(out: &std::path::Path) -> String {
+    format!(
+        "Check that {} exists and that you can write to it.",
+        out.display()
+    )
+}
+
+/// Read CA cert and key PEM files for `leaf` (`tls issue-server` or `tls issue-client`), returning early with the
+/// error already printed.
 fn read_ca_files(
+    leaf: &str,
     ca_cert: &std::path::Path,
     ca_key: &std::path::Path,
 ) -> Result<(String, String), ExitCode> {
+    let readable = |path: &std::path::Path| {
+        format!(
+            "Check that {} exists and that you can read it.",
+            path.display()
+        )
+    };
     let cert = std::fs::read_to_string(ca_cert).map_err(|e| {
-        eprintln!("Error: Cannot read CA cert '{}': {e}", ca_cert.display());
-        ExitCode::FAILURE
+        fail(
+            CliExit::LocalFailure,
+            &format!("Cannot read CA cert '{}': {e}", ca_cert.display()),
+            &readable(ca_cert),
+        )
     })?;
     // Through the library's mode-checked key loader (F18 R6): the CA key signs
     // every client identity the gateway trusts, so one other users can read is
     // refused before anything is issued. The DER it returns is re-encoded as
     // the PEM `issue_leaf` takes; both accept PKCS#8 only, as before.
-    let key_path = ca_key.to_str().ok_or_else(|| {
-        eprintln!("Error: CA key path is not valid UTF-8");
-        ExitCode::FAILURE
-    })?;
+    let key_path = ca_key
+        .to_str()
+        .ok_or_else(|| usage(leaf, "CA key path is not valid UTF-8"))?;
     let key = mcp_gateway::mtls::cert_manager::load_private_key(key_path)
         .map_err(|e| e.to_string())
         .and_then(|der| {
@@ -543,8 +662,12 @@ fn read_ca_files(
                 .map_err(|e| format!("Cannot use CA key '{}': {e}", ca_key.display()))
         })
         .map_err(|e| {
-            eprintln!("Error: {e}");
-            ExitCode::FAILURE
+            // The key loader refuses a missing file, one others can read, and anything but a PKCS#8 key.
+            let remedy = format!(
+                "Check that {} exists, that only its owner can read it, and that it holds a PKCS#8 private key.",
+                ca_key.display()
+            );
+            fail(CliExit::LocalFailure, &e, &remedy)
         })?;
     Ok((cert, key))
 }
@@ -559,6 +682,10 @@ mod api_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 mod dashboard_link_tls_tests;
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "remote_admin_tests.rs"]
+mod remote_admin_tests;
 #[cfg(tp2)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "remote_exit_tests.rs"]
@@ -673,22 +800,74 @@ mod admin_credential_tests {
             "auth is on in the starter config, so the audit log must be too"
         );
     }
+
+    /// AUTO.5's risk line: a generated config switches no presence-driven feature on. Fails the day `init` starts
+    /// writing one of their configuration keys.
+    #[test]
+    fn generated_configs_switch_nothing_on() {
+        for profile in [InitProfile::Local, InitProfile::Minimal] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("gateway.yaml");
+            let code = super::run_init_command(&path, false, profile);
+            assert_eq!(code, std::process::ExitCode::SUCCESS, "{profile}: init");
+            let config =
+                mcp_gateway::config::Config::load(Some(&path)).expect("init's config loads");
+            assert!(
+                !config.control_plane.export.is_enabled(),
+                "{profile}: export is on"
+            );
+            assert!(!config.events.is_enabled(), "{profile}: events are on");
+            assert!(
+                !config.playbooks.is_enabled(),
+                "{profile}: playbooks are on"
+            );
+            #[cfg(feature = "cost-governance")]
+            assert!(
+                !config.cost_governance.is_enabled(),
+                "{profile}: cost governance is on"
+            );
+        }
+    }
 }
 
-/// The serve paths' first load of the config. A byte write a crash left
-/// behind is recovered first ([`mcp_gateway::config_reload::recover_before_start`]),
-/// so the gateway never starts on bytes no reload accepted; an unresolvable
-/// one refuses the start. Read-only commands load without it.
-pub(crate) fn load_for_serve(
+/// The serve paths' first load of the config, given the one path config resolution found. The
+/// startup gate runs first: it takes the config lock (or proves none is needed), repairs what a
+/// crashed write left and refuses what it cannot settle. The config is then loaded from the path
+/// the gate checked, and the session rides in the result, still holding the lock, to the
+/// construction that finishes it. With no path, the built-in defaults load and nothing is
+/// searched for. Read-only commands load without the gate.
+pub(crate) async fn load_for_serve(
     path: Option<&std::path::Path>,
 ) -> mcp_gateway::Result<mcp_gateway::config::Evaluated> {
-    if let Some(path) = path {
-        mcp_gateway::config_reload::recover_before_start(path)
-            .map_err(mcp_gateway::Error::Config)?;
-    }
-    mcp_gateway::config::Config::load_evaluated(path)
+    // Boxed: the gated load holds the startup session and the loaded config across its await,
+    // which would otherwise sit inline in both serve paths' futures.
+    Box::pin(gated_load(path)).await
 }
 
+async fn gated_load(
+    path: Option<&std::path::Path>,
+) -> mcp_gateway::Result<mcp_gateway::config::Evaluated> {
+    let Some(path) = path else {
+        return mcp_gateway::config::Config::load_evaluated_defaults();
+    };
+    let session = crate::config_reload::startup_settle::prepare_start(path)
+        .await
+        .map_err(|class| mcp_gateway::Error::Config(class.to_string()))?;
+    #[cfg(all(test, unix))]
+    crate::config_reload::serve_seams::reached(
+        session.target(),
+        crate::config_reload::serve_seams::Point::AfterPrepare,
+    );
+    let mut evaluated = mcp_gateway::config::Config::load_evaluated(Some(session.target()))?;
+    evaluated.startup_session = crate::config::StartupSlot::holding(session);
+    Ok(evaluated)
+}
+
+#[cfg(test)]
+pub(crate) mod serve_fixture;
 #[cfg(tp2)]
 #[cfg(test)]
 mod serve_load_tests;
+#[cfg(tp2)]
+#[cfg(test)]
+mod serve_session_tests;

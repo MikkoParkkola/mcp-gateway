@@ -61,6 +61,9 @@ mod provenance_signer;
 mod real_store_guard_tests;
 #[cfg(tp4)]
 #[cfg(test)]
+mod recovery_audit_start_tests;
+#[cfg(tp4)]
+#[cfg(test)]
 mod remote_provenance_start_tests;
 #[cfg(tp4)]
 #[cfg(test)]
@@ -77,10 +80,18 @@ mod capability_publish_tests;
 #[cfg(all(test, unix))]
 mod capability_snapshot_tests;
 mod run_wiring;
+mod serving_audit;
+#[cfg(tp4)]
+#[cfg(test)]
+mod serving_log_tests;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 pub(crate) mod signing_allocation_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+mod signing_writer_tests;
 mod start_checks;
+mod stdio_caller_context;
 mod stdio_catalogue;
 mod stdio_channel;
 mod stdio_delivery;
@@ -98,6 +109,7 @@ mod stdio_route_stage;
 #[cfg(test)]
 pub(crate) mod stdio_seams;
 mod stdio_shutdown;
+mod stdio_signing;
 mod stdio_single;
 mod stdio_startup;
 mod stdio_tasks;
@@ -114,6 +126,7 @@ mod test_seams;
 mod tilde_tests;
 pub(crate) use stdio_nonce::StdioNonce;
 mod support;
+pub(crate) use support::PeerChainVerified;
 mod tools_changed;
 // Two questions leave this module, both to `config_reload`, and each is
 // exported under the question it answers. A reload asks about the config that
@@ -122,6 +135,8 @@ mod tools_changed;
 // the same function the bind path calls, named here for the caller.
 pub(crate) use cleartext::reload_posture_refusal;
 pub(crate) use support::start_refusal as next_start_refusal;
+#[cfg(test)]
+mod http_test_config;
 mod warmstart;
 mod window_saver;
 #[cfg(test)]
@@ -255,6 +270,9 @@ pub struct Gateway {
     /// its plan here once it fixes its budget. `None` for a gateway built in
     /// memory, whose stop then leaves the process exit to its caller.
     retire: Option<crate::retire::RetireCell>,
+    /// The record key and the serving log, opened once at construction and shared by every
+    /// metadata build (WIRE.4).
+    serving_audit: serving_audit::ServingAudit,
     /// In-process test settings: data directory and bound-port channel.
     #[cfg(test)]
     test_seams: test_seams::TestSeams,
@@ -354,6 +372,72 @@ fn leaky_single_user_backends(config: &Config) -> Vec<&str> {
 /// authorization decision — reaching the gateway over stdio already grants
 /// full tool access. If the ledger ever gains shared storage, revisit it.
 pub(crate) const STDIO_CREDENTIAL_PRINCIPAL: &str = "stdio";
+
+/// Why `prepare_signing` stopped a request before it was parsed.
+pub(super) enum Unprepared {
+    /// Answered as it stands: nothing to record.
+    Answered(serde_json::Value),
+    /// A signing refusal of the request's form, under the every-call scope
+    /// and ahead of every gate: an envelope that cannot be restored (answered
+    /// with no id) or a malformed nonce (with the request's id). Recorded
+    /// before it is answered.
+    SigningRefused(crate::gateway::router::AnswerId, crate::Error),
+}
+
+/// Every other early stop is answered as it stands.
+impl From<serde_json::Value> for Unprepared {
+    fn from(answer: serde_json::Value) -> Self {
+        Self::Answered(answer)
+    }
+}
+
+/// The stdio caller's record principal: the stdio constant, keyed like any
+/// principal. One place, so every stdio record names it alike.
+pub(super) fn stdio_record_principal(
+    record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+) -> crate::gateway::record_principal::RecordPrincipal {
+    crate::gateway::record_principal::InternalPrincipal::new(STDIO_CREDENTIAL_PRINCIPAL.to_owned())
+        .record_form(record_key)
+}
+
+/// The `who` of a stdio record made before the caller context exists (an
+/// early refusal): the parts `AuditWho::from_caller` reads off that context,
+/// which on stdio are constant (`build_stdio_caller_context`).
+pub(super) fn stdio_audit_who(
+    record_key: &crate::gateway::record_principal::RecordPrincipalKey,
+) -> crate::security::audit::AuditWho {
+    crate::security::audit::AuditWho::from_parts(
+        crate::security::audit::CredentialKind::LocalTransport,
+        stdio_record_principal(record_key),
+        None,
+        None,
+        // The stdio transport presents no API key.
+        false,
+    )
+}
+
+/// The answer to a request [`Unprepared`] stopped: as it stands, or, for a
+/// signing refusal, recorded first by the writer `/mcp` uses, keeping its
+/// early place ahead of every gate. Its record names the revision of `line`'s
+/// pinned generation.
+pub(super) async fn answer_unprepared(
+    meta_mcp: &crate::gateway::meta_mcp::MetaMcp,
+    line: &dyn crate::gateway::authz::StdioLine,
+    request: &serde_json::Value,
+    session_id: &str,
+    stop: Unprepared,
+) -> serde_json::Value {
+    let (id, error) = match stop {
+        Unprepared::Answered(answer) => return answer,
+        Unprepared::SigningRefused(id, error) => (id, error),
+    };
+    let (called, arguments) = crate::gateway::router::call_name_and_arguments(request);
+    let who = stdio_audit_who(meta_mcp.record_key());
+    let request = (arguments, called, session_id);
+    stdio_signing::early_refusal(meta_mcp, (line, who), request, (id, error))
+        .await
+        .to_value_lossy()
+}
 
 #[cfg(tp4)]
 #[cfg(test)]

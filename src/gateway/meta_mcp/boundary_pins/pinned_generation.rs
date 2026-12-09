@@ -86,11 +86,13 @@ fn g2_the_scan_flags_a_none_generation_only() {
     assert!(!flagged("Other { generation: None }"));
 }
 
-/// The stdio dispatch and entry files: a message is judged under the
-/// generation its line was pinned to, so neither reads the live config.
-const STDIO_FILES: [&str; 2] = [
+/// The stdio dispatch and entry files, and the stdio signing refusals'
+/// recorder: a message is judged and recorded under the generation its line
+/// was pinned to, so none reads the live config.
+const STDIO_FILES: [&str; 3] = [
     "src/gateway/server/stdio_dispatch.rs",
     "src/gateway/server/stdio_single.rs",
+    "src/gateway/server/stdio_signing.rs",
 ];
 
 /// The stdio dispatch file, where every caller context and authorizer of a
@@ -98,10 +100,11 @@ const STDIO_FILES: [&str; 2] = [
 const STDIO_DISPATCH: &str = STDIO_FILES[0];
 
 /// Reads of the line's pinned generation (`generation.generation()`) in the
-/// dispatch: the authorizers of `dispatch_relay_scoped` and
-/// `dispatch_tools_call`, the delivery record of `dispatch_relay_scoped`,
-/// and the two caller contexts'.
-const LINE_READS: usize = 5;
+/// dispatch: the authorizer, the tasks caller context and the delivery record
+/// of the relay path, and the one read at the top of the `dispatch_tools_call`
+/// tool-call block, which its authorizer, caller context and refusal records
+/// reuse.
+const LINE_READS: usize = 4;
 
 /// In the stdio dispatch and entry files: every live-config read, in method
 /// or fully-qualified form; which files the walk reached; the dispatch's

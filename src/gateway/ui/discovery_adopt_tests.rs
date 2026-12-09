@@ -27,6 +27,7 @@ async fn body_of(response: Response) -> (StatusCode, Value) {
 /// One row per writer outcome: the result, its status, and the `error` code
 /// when the answer names one. Every `Refused` and `Secrets` split has its own
 /// row, so the mapping test pins each branch.
+#[allow(clippy::too_many_lines)] // one table row per outcome
 fn writer_outcomes() -> Vec<(
     Result<ReplaceOutcome, ReplaceError>,
     StatusCode,
@@ -40,13 +41,17 @@ fn writer_outcomes() -> Vec<(
             StatusCode::CONFLICT,
             "stale",
         ),
-        (Err(ReplaceError::Busy), StatusCode::SERVICE_UNAVAILABLE, ""),
+        (Err(ReplaceError::Busy), StatusCode::CONFLICT, ""),
         (
             Ok(ReplaceOutcome {
                 revision: Some(FileRevision::of(b"new")),
                 kept_beside: None,
-                reload: crate::config_reload::ReloadOutcome::no_changes(),
+                reload: crate::config_reload::ReplaceReload::Applied(
+                    crate::config_reload::ReloadOutcome::no_changes(),
+                ),
                 secrets: Vec::new(),
+                intent_id: None,
+                reload_applied: false,
             }),
             StatusCode::CREATED,
             "",
@@ -55,8 +60,12 @@ fn writer_outcomes() -> Vec<(
             Ok(ReplaceOutcome {
                 revision: None,
                 kept_beside: None,
-                reload: crate::config_reload::ReloadOutcome::no_changes(),
+                reload: crate::config_reload::ReplaceReload::Applied(
+                    crate::config_reload::ReloadOutcome::no_changes(),
+                ),
                 secrets: Vec::new(),
+                intent_id: None,
+                reload_applied: false,
             }),
             StatusCode::INTERNAL_SERVER_ERROR,
             "",
@@ -73,8 +82,21 @@ fn writer_outcomes() -> Vec<(
         ),
         (
             Err(ReplaceError::NoAuditLog),
+            StatusCode::CONFLICT,
+            "audit_log_required",
+        ),
+        (
+            Err(ReplaceError::AuditRefused(CANARY.to_owned())),
             StatusCode::SERVICE_UNAVAILABLE,
             "audit_log_required",
+        ),
+        (
+            Err(ReplaceError::WriterRefused {
+                code: "foreign-owner",
+                text: CANARY.to_owned(),
+            }),
+            StatusCode::CONFLICT,
+            "",
         ),
         failed(ReplaceError::Refused(REFERENCES.to_owned())),
         failed(ReplaceError::Refused(CANARY.to_owned())),
@@ -111,10 +133,75 @@ fn writer_outcomes() -> Vec<(
         ),
         (
             Err(ReplaceError::ConfigRefused(GUARD_DETAIL.to_owned())),
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             "gateway.yaml could not be loaded",
         ),
     ]
+}
+
+/// R4: the adopt's refusals that attempted nothing are 409, and only the
+/// ones that clear by themselves carry `Retry-After: 1`.
+#[tokio::test]
+async fn discovery_adopt_refusals_follow_the_class() {
+    use crate::gateway::restart_config_floor::Refusal as Gate;
+    let cases = [
+        (ReplaceError::Busy, StatusCode::CONFLICT, Some("1")),
+        (
+            ReplaceError::Gated(Gate::ReplayOwed),
+            StatusCode::CONFLICT,
+            Some("1"),
+        ),
+        (
+            ReplaceError::Gated(Gate::Restarting),
+            StatusCode::CONFLICT,
+            None,
+        ),
+        (ReplaceError::NoAuditLog, StatusCode::CONFLICT, None),
+        (
+            ReplaceError::AuditRefused(CANARY.into()),
+            StatusCode::SERVICE_UNAVAILABLE,
+            None,
+        ),
+        (
+            ReplaceError::ConfigRefused(CANARY.into()),
+            StatusCode::CONFLICT,
+            None,
+        ),
+        (ReplaceError::NoConfigFile, StatusCode::CONFLICT, None),
+        (
+            ReplaceError::Stale {
+                current: FileRevision::of(b"c"),
+            },
+            StatusCode::CONFLICT,
+            None,
+        ),
+        (
+            ReplaceError::WriterRefused {
+                code: "acl-not-kept",
+                text: CANARY.into(),
+            },
+            StatusCode::CONFLICT,
+            None,
+        ),
+        (
+            ReplaceError::Write(CANARY.into()),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            None,
+        ),
+    ];
+    for (error, status, after) in cases {
+        let label = format!("{error:?}");
+        let reply = answer("tool", Err(error));
+        let header = reply
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .map(|v| v.to_str().unwrap().to_owned());
+        assert_eq!(
+            (reply.status(), header.as_deref()),
+            (status, after),
+            "{label}"
+        );
+    }
 }
 
 /// Every writer outcome has one status, and no inner text leaves.
@@ -150,7 +237,7 @@ fn a_guard_refusal_is_logged_in_full_and_answered_without_a_path() {
         });
         (futures::executor::block_on(body_of(response)), logs)
     };
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status, StatusCode::CONFLICT);
     assert!(
         logs.contains(GUARD_DETAIL),
         "the detail was not logged: {logs}"
@@ -201,7 +288,8 @@ fn run(
 /// its reference, and leaves every other byte as it was.
 #[test]
 fn the_compute_splices_a_disabled_backend_with_references() {
-    let text = "# kept\nbackends:\n  other:\n    command: other # kept too\n";
+    let text =
+        "# kept\nsecrets:\n  store: files\nbackends:\n  other:\n    command: other # kept too\n";
     let reference = "file:/secrets/tool-key".to_owned();
     let out = run(
         text,
@@ -223,10 +311,19 @@ fn the_compute_splices_a_disabled_backend_with_references() {
 /// spliced and is refused, never re-serialised.
 #[test]
 fn a_populated_flow_mapping_is_refused_and_an_empty_one_spliced() {
-    assert!(run("backends: {}\n", &[], &[], stdio_backend(), &[]).is_ok());
+    assert!(
+        run(
+            "secrets:\n  store: files\nbackends: {}\n",
+            &[],
+            &[],
+            stdio_backend(),
+            &[]
+        )
+        .is_ok()
+    );
     for text in [
-        "backends: {other: {command: other}}\n",
-        "# note\nbackends: {other: {command: other}}\n",
+        "secrets:\n  store: files\nbackends: {other: {command: other}}\n",
+        "# note\nsecrets:\n  store: files\nbackends: {other: {command: other}}\n",
     ] {
         assert_eq!(
             run(text, &[], &[], stdio_backend(), &[]),
@@ -242,7 +339,7 @@ fn a_populated_flow_mapping_is_refused_and_an_empty_one_spliced() {
 fn the_compute_refuses_a_managed_name_and_a_short_reference_list() {
     assert_eq!(
         run(
-            "backends:\n  tool:\n    command: x\n",
+            "secrets:\n  store: files\nbackends:\n  tool:\n    command: x\n",
             &[],
             &[],
             stdio_backend(),
@@ -252,7 +349,7 @@ fn the_compute_refuses_a_managed_name_and_a_short_reference_list() {
     );
     assert_eq!(
         run(
-            "backends: {}\n",
+            "secrets:\n  store: files\nbackends: {}\n",
             &[(false, "API_KEY".to_owned())],
             &[],
             stdio_backend(),
@@ -372,7 +469,7 @@ fn adoption_takes_out_literals_in_a_fixed_order() {
         ["env.A_KEY", "env.Z_API_KEY", "headers.Authorization"]
     );
     assert_eq!(
-        adopted.literals[0].value.as_bytes(),
+        adopted.literals[0].value.expose_bytes(),
         b"file:/looks/like/a/reference"
     );
     let backend = &adopted.backend;
@@ -452,7 +549,7 @@ fn a_store_that_cannot_be_chosen_has_a_fixed_answer() {
 fn a_key_the_serializer_quotes_is_adopted() {
     let reference = "file:/secrets/tool-key".to_owned();
     let out = run(
-        "backends: {}\n",
+        "secrets:\n  store: files\nbackends: {}\n",
         &[(false, "X: Y".to_owned())],
         std::slice::from_ref(&reference),
         stdio_backend(),
@@ -473,7 +570,14 @@ fn escaped_keys_each_take_their_own_reference() {
     let references: Vec<String> = (0..keys.len())
         .map(|n| format!("file:/secrets/k{n}"))
         .collect();
-    let out = run("backends: {}\n", &slots, &references, stdio_backend(), &[]).expect("spliced");
+    let out = run(
+        "secrets:\n  store: files\nbackends: {}\n",
+        &slots,
+        &references,
+        stdio_backend(),
+        &[],
+    )
+    .expect("spliced");
     let config = crate::config::Config::from_file_text(&out).expect("loads");
     for (key, reference) in keys.iter().zip(&references) {
         assert_eq!(&config.backends["tool"].env[*key], reference, "{key}");

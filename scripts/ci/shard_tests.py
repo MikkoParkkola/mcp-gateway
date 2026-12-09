@@ -8,8 +8,8 @@ a plain `cargo test` over a subset of test targets. The shards of one OS are
 exact complements of the command that job ran before sharding:
 
 - the library is split by a libtest filter and the matching `--skip` (Windows
-  splits the skipped part again by module filters, so it has three lib
-  shards), or run whole in one shard (macOS). Filters match substrings of
+  cuts it by module filters into four lib legs, each skipping the filters of
+  the legs before it), or run whole in one shard (macOS). Filters match substrings of
   the test path, so a module filter also takes its nested paths;
 - the integration targets are split by `--test` glob classes `[a-l]*` and
   `[!a-l]*`, or taken whole (`*`) where the OS runs a single integration shard.
@@ -69,12 +69,16 @@ BASE = ["test", "--all-features", "--no-fail-fast"]
 #  libtest args before the OS skips, floor of selected tests)
 _LIB_A = ("suite", ["--lib"], [LIB_SPLIT])
 _LIB_B = ("suite", ["--lib"], ["--skip", LIB_SPLIT])
-# Windows splits lib-b again: its tests ran about 23 min after a 22-min build (run 42493724287),
-# the longest job on a lane pull request. These top-level modules move to lib-c (4,727 of 9,251
-# tests then); lib-b skips them, so each library test still runs in exactly one shard.
-LIB_C_MODULES = ["security::", "capability::", "events::", "backend::", "transport::", "oauth::"]
-_WIN_LIB_B = ("suite", ["--lib"], ["--skip", LIB_SPLIT, *(x for m in LIB_C_MODULES for x in ("--skip", m))])
-_WIN_LIB_C = ("suite", ["--lib"], [*LIB_C_MODULES, "--skip", LIB_SPLIT])
+# Windows runs its library from one shared exe in four legs, so a leg costs setup only, not a
+# compile. gateway:: is cut in two (router and server first, then the rest of it), security::
+# runs on its own, and lib-b takes whatever is left. Each leg skips the filters of the legs
+# before it (the cascade test_os_shards.py checks), so every library test runs in exactly one.
+_WIN_FIRST = ["gateway::router::", "gateway::server::"]
+_WIN_SKIP_FIRST = [x for f in _WIN_FIRST for x in ("--skip", f)]
+_WIN_LIB_A = ("suite", ["--lib"], list(_WIN_FIRST))
+_WIN_LIB_D = ("suite", ["--lib"], [LIB_SPLIT, *_WIN_SKIP_FIRST])
+_WIN_LIB_C = ("suite", ["--lib"], ["security::", *_WIN_SKIP_FIRST, "--skip", LIB_SPLIT])
+_WIN_LIB_B = ("suite", ["--lib"], [*_WIN_SKIP_FIRST, "--skip", LIB_SPLIT, "--skip", "security::"])
 # The binary's own unit tests (599 of them) moved into the library behind `cli::run`: the
 # `--bins` selection of every int shard dropped by 597 (the binary keeps 2), and the library
 # shards gained them. Linux int-a measured 1063 before (run 42963873558), so 466 after, at the
@@ -90,15 +94,17 @@ SHARDS: dict[str, dict[str, list[tuple[str, list[str], list[str], int]]]] = {
         "int-b": [("suite", ["--test", GLOB_B], [], 1371), ("doc", ["--doc"], [], 55)],
     },
     "windows": {
-        "lib-a": [(*_LIB_A, 5335)],
-        # The former lib-b floor (6747), divided in the measured proportion.
-        "lib-b": [(*_WIN_LIB_B, 3299)],
-        "lib-c": [(*_WIN_LIB_C, 3448)],
+        # Floors: 0.575 of each leg's count replayed over run 45007740526's 20,327 names
+        # (the lowest selected-to-floor proportion among the former legs).
+        "lib-a": [(*_WIN_LIB_A, 2528)],
+        "lib-d": [(*_WIN_LIB_D, 2861)],
+        "lib-c": [(*_WIN_LIB_C, 1086)],
+        "lib-b": [(*_WIN_LIB_B, 5211)],
         "int-a": [("suite", ["--bins", "--test", GLOB_A], [], 295)],
         "int-b": [("suite", ["--test", GLOB_B], [], 1238)],
     },
     # macOS builds the lib test parts, never the whole binary (it swapped the 3-core, 7 GB runner): `lib-b`
-    # builds and runs parts 1-4 one at a time, `int` runs its suite and `int-lib` builds and runs part 5 in the
+    # builds and runs parts 1 and 3, `lib-c` parts 2 and 4 in its own job, one at a time, `int` runs its suite and `int-lib` builds and runs part 5 in the
     # same job. PARTS is the one source of which leg takes which part; the workflow names the leg only.
     "macos": {
         "lib-b": [("parts", ["--lib"], [], 0)],
@@ -106,8 +112,10 @@ SHARDS: dict[str, dict[str, list[tuple[str, list[str], list[str], int]]]] = {
         "int-lib": [("parts", ["--lib"], [], 0)],
     },
 }
-# Which lib test parts each part-building leg builds and runs (`run-prebuilt-parts <os> <leg> --build`).
-PARTS = {"macos": {"lib-b": (1, 2, 3, 4), "int-lib": (5,)}}
+# Which lib test parts each part-building leg builds and runs (`run-prebuilt-parts <os> <leg> --build`). lib-b's
+# four parts were the train's longest macOS job; split over two legs as 1+3 and 2+4, the pairing whose slower leg
+# was shortest on two measured trains' per-part compile and test times, int becomes the longest.
+PARTS = {"macos": {"lib-b": (1, 3), "lib-c": (2, 4), "int-lib": (5,)}}
 # The macOS part counts the floors come from (each part's list less the macOS skips), with the run they were read
 # from: the E1 dispatch run at 0a3037aecd, both legs' per-part notices. Each leg's floor is its parts' sum, 2% under.
 MACOS_PART_COUNTS = {"run": "44460056220 (E1, macOS, 0a3037aecd)", 1: 3827, 2: 3700, 3: 4526, 4: 5157, 5: 3615}
@@ -129,7 +137,7 @@ for _leg, _parts in PARTS["macos"].items():
     SHARDS["macos"][_leg] = [("parts", ["--lib"], [], sum(MACOS_PART_COUNTS[k] for k in _parts) * 98 // 100)]
 # Shards that are matrix legs of their own but compile nothing: they run from the lib test binary one job
 # of the run builds and shares (ci.yml's linux-lib-build, `export-lib`), under the same guards as `run`.
-SHARED_BUILD = {"linux": ("lib-a", "lib-b")}
+SHARED_BUILD = {"linux": ("lib-a", "lib-b"), "windows": ("lib-a", "lib-b", "lib-c", "lib-d")}
 # The lib test binary's folder under BY_BINARY, as the cargo runner names it (`mcp_gateway-<hash>`, hash dropped).
 LIB_TARGET = "mcp_gateway"
 # Built, not run: the default `cargo test` target set compiles examples, and
@@ -159,6 +167,19 @@ HEADER = re.compile(r"^\s*(Running|Doc-tests) ")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RUNNING = re.compile(r"^running (\d+) tests?$")
 RESULT = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored")
+# test_dir_keep.rs report_unkept: "<kind> at <path> is in a temp dir no test kept; created by <test>",
+# on raw stderr, so it can start mid-line. The kind is read, never listed: a new writer's kind fails too.
+# The path runs to the report's fixed suffix, so a path with spaces is read whole.
+# The kind is one or two lowercase words (every writer's kind is), and the path holds no " at ", so lowercase
+# words or an earlier " at " that raw stderr put before the report on the same line are not read into either.
+UNKEPT = re.compile(r"\b([a-z]+(?: [a-z]+)?) at ((?:(?! at ).)+?) is in a temp dir no test kept; created by (\S+)")
+
+
+def unkept(lines: list[str]) -> list[str]:
+    """One failure per distinct unkept-dir report in a step's output, whatever its kind."""
+    return list(dict.fromkeys(
+        f"unkept temp dir: {m.group(1)} at {m.group(2)}; created by {m.group(3)}"
+        for line in lines for m in UNKEPT.finditer(line)))
 
 
 def selected(lines: list[str]) -> int:
@@ -320,7 +341,8 @@ def private_home(base: dict[str, str] | None, tmp: str | None):
     env = dict(os.environ if base is None else base)
     env.update(values)
     # A test that skips for a missing tool or right fails here: a feature's only check must not pass by not running.
-    # Every shard runs through this home; the packaged-crate suite does not, and skips what its crate lacks.
+    # Every shard runs through this home, the packaged-crate suite's included (lib-parts.sh re-runs itself under
+    # `with-home`); a file the package leaves out on purpose skips there through test_wait::skip_unshipped.
     env.setdefault("TESTS_REQUIRE_ALL", "1")
     try:
         yield env
@@ -409,6 +431,8 @@ def run_steps(os_kind: str, shard: str, program: tuple[str, ...] = ("cargo",)) -
                 failed.append(f"{step}: cargo exited {rc}")
             if n < floor:
                 failed.append(f"{step}: selected {n} tests, below the floor of {floor}")
+            # One failure per distinct report, even when two steps print the same one.
+            failed += [u for u in unkept(lines) if u not in failed]
         if EXAMPLES.get(os_kind) == shard:
             rc, _ = cargo(["build", "--all-features", "--examples"], program, env)
             if rc != 0:
@@ -500,6 +524,10 @@ def self_test() -> int:
         "print('test result: ok. 99999 passed; 0 failed; 0 ignored')\n"
         "if os.environ.get('PLANT_LEAK'):\n"
         "    open(os.path.join(os.environ['TMPDIR'], '.tmpAbC123.hwm'), 'w').close()\n"
+        "if os.environ.get('PLANT_UNKEPT'):\n"
+        "    import sys\n"
+        "    sys.stderr.write('shutdown save at /tmp/.tmpZz9Yy8/s.json is in a temp dir no test kept;'\n"
+        "                     ' created by a::b::row\\n')\n"
     ))
     os.environ["PLANT_LEAK"] = "1"
     try:
@@ -520,6 +548,15 @@ def self_test() -> int:
         assert contents(leftover, None).endswith(
             f"{os.path.join('tasks', 'task-d.json')} 2B"), contents(leftover, None)
     assert run_steps("linux", "lib-a", fake) == [], "the control run must stay green"
+    # K6 on a cargo shard's run path: a report a test printed (raw stderr, merged into the step's
+    # output) fails the shard once, by its test, beside the control run above that stays green.
+    os.environ["PLANT_UNKEPT"] = "1"
+    try:
+        reported = run_steps("linux", "lib-a", fake)
+    finally:
+        del os.environ["PLANT_UNKEPT"]
+    assert reported == ["unkept temp dir: shutdown save at /tmp/.tmpZz9Yy8/s.json; created by a::b::row"], \
+        f"a cargo shard whose test printed an unkept report did not fail on it: {reported}"
     assert unexpected({"a": ["x"], "b": ["x"]}, [("[ab]", "x", 1, "one allowed")]) == ["b"], \
         "the count bounds a source"
     assert all(n <= LEFTOVER_CEILING.get((p, h), 0) for p, h, n, _ in KNOWN_LEFTOVERS), \
@@ -635,7 +672,10 @@ def self_test() -> int:
         assert unexpected(found, synthetic) == [".tmpLink01", ".tmpStray1"], found
     per_binary_rows()
     prebuilt_rows()
+    unkept_rows()
+    logfile_rows()
     built_parts_rows()
+    built_parts_root_rows()
     # H1: every shard, on every OS, gives cargo and a prebuilt lib
     # binary a private gateway home beside its TMPDIR, and removes it after the
     # shard, also when cargo fails (R6.1, R6.4, R6.5). The recorder stands in
@@ -700,6 +740,8 @@ def self_test() -> int:
             binary = os.path.join(record_dir, "fake-lib")
             with open(binary, "w", encoding="utf-8") as f:
                 f.write(f"#!{sys.executable}\n{recorder_src}")
+            with open(binary + ".root", "w", encoding="utf-8") as f:  # as export-lib leaves it
+                f.write(ROOT + "\n")
             single = next(name for name, steps in SHARDS["linux"].items() if len(steps) == 1)
             assert run_prebuilt("linux", single, binary) == 0, "the prebuilt control run"
             assert not os.path.exists(home_given("linux")), "a prebuilt shard removes its home"
@@ -728,8 +770,59 @@ def self_test() -> int:
     with_home_rows()
     export_home_rows()
     home_copies_rows()
+    windows_shared_rows()
     print("shard_tests self-test: ok")
     return 0
+
+
+def unkept_rows() -> None:
+    """K6: every unkept-dir report fails the shard naming its test, whatever its kind, wherever it
+    starts on the line (raw stderr lands mid-line after a `test x ... ` prefix); a clean log passes."""
+    audit = ("test gateway::server::test_seams::health_start_tests::h12_both_files_are_saved_before_serving_and"
+             "_the_stop_is_clean ... audit log at /tmp/.tmpmFJ46f/audit.jsonl is in a temp dir no test kept;"
+             " created by gateway::server::test_seams::health_start_tests::h12_both_files_are_saved_before_ser"
+             "ving_and_the_stop_is_clean")
+    assert unkept([audit]) == [
+        "unkept temp dir: audit log at /tmp/.tmpmFJ46f/audit.jsonl; created by gateway::server::test_seams::"
+        "health_start_tests::h12_both_files_are_saved_before_serving_and_the_stop_is_clean"], unkept([audit])
+    # A kind no writer uses today fails the same way: the check reads the report, not a list of kinds.
+    novel = "frobnicator spool at /tmp/.tmpQx12Ab/spool.bin is in a temp dir no test kept; created by a::b::row"
+    assert unkept(["", novel, "test a::b::row ... ok"]) == [
+        "unkept temp dir: frobnicator spool at /tmp/.tmpQx12Ab/spool.bin; created by a::b::row"], unkept([novel])
+    # The same report printed twice by one test is one failure; two tests are two.
+    other = novel.replace("a::b::row", "a::b::other")
+    assert len(unkept([novel, novel, other])) == 2, unkept([novel, novel, other])
+    clean = ["running 2 tests", "test a::b::row ... ok", "test a::b::other ... ok",
+             "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"]
+    assert unkept(clean) == [], unkept(clean)
+    # One raw line per kind the writers emit, from the full-lib sizing run (only the Spark mirror prefix of each
+    # path is replaced by /tmp), and the worker-thread creator a multi-thread runtime gives.
+    sized = [
+        ("package cache", "/tmp/.tmpOpr9CV/pkg-cache",
+         "backend::package_cache::retry_tests::a_backend_that_dies_for_an_unrelated_reason_is_not_retried"),
+        ("config lock", "/tmp/.tmpTQ6JVm/capabilities",
+         "capability::file_writer::tests::create_race_has_one_winner"),
+        ("shutdown save", "/tmp/.tmpBsItVX/ranker.json",
+         "gateway::server::persistence::shutdown_deadline_tests::the_state_saves_end_at_the_deadline_they_are_given"),
+        ("periodic save", "/tmp/.tmpnwcyRg", "gateway::server::persistence::tests::cost_saver_stops_on_shutdown"),
+        ("skill bundle", "/tmp/.tmp6oTLRb/skills",
+         "skills::watcher::burst_tests::a_pass_that_leaves_changes_behind_warns_once"),
+        ("config lock", "/tmp/.tmpzYfy13/gateway.yaml", "tokio-rt-worker"),
+    ]
+    for kind, path, creator in sized:
+        line = f"{kind} at {path} is in a temp dir no test kept; created by {creator}"
+        assert unkept([line]) == [f"unkept temp dir: {kind} at {path}; created by {creator}"], line
+    # A path with a space is read whole: the report's fixed suffix ends it, so a spaced temp dir and a Windows
+    # user name with a space both fail the shard with the whole path.
+    for path in ("/tmp/with space/.tmpAb12Cd/audit.jsonl", r"C:\Users\Jane Doe\AppData\Local\Temp\.tmpAb12Cd\skills"):
+        line = f"test a::b::row ... audit log at {path} is in a temp dir no test kept; created by a::b::row"
+        assert unkept([line]) == [f"unkept temp dir: audit log at {path}; created by a::b::row"], unkept([line])
+    # Raw stderr ahead of the report on one line: lowercase words, and a panic message with its own " at ",
+    # are read into neither the kind nor the path.
+    tail = "audit log at /tmp/.tmpZz9Yy8/a.jsonl is in a temp dir no test kept; created by a::b::row"
+    want = ["unkept temp dir: audit log at /tmp/.tmpZz9Yy8/a.jsonl; created by a::b::row"]
+    for noise in ("warning some text ", "thread 'x' panicked at src/a.rs:1:2: oops "):
+        assert unkept([noise + tail]) == want, unkept([noise + tail])
 
 
 def with_home_rows() -> None:
@@ -825,6 +918,28 @@ def home_copies_rows() -> None:
         f"the two copies make the home differently: {mkdir_line(runner.gateway_home)!r}")
 
 
+def logfile_rows() -> None:
+    """L1-L2: libtest's logfile reads as name -> result, a multi-line ignore reason included; a missing or unreadable
+    file reads as no results."""
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "results.log")
+        with open(path, "w") as f:
+            # The shape libtest writes, `#[ignore = "needs\nroot"]` included: the name ends the record's last line.
+            # An unlisted name before a listed one stays visible (no record absorbs another).
+            f.write("ok a::x\nignored: needs\nroot and a newline a::y\nfailed a::z\nignored a::w\n"
+                    "ok a::unlisted\nok a::v\n")
+        got = logfile_results(path)
+        assert got == {"a::x": "ok", "a::y": "ignored", "a::z": "failed", "a::w": "ignored", "a::unlisted": "ok",
+                       "a::v": "ok"}, got
+        # L2: a reason line that opens with a result word splits the record and yields an extra name (`line`), so
+        # the part's count check fails: the edge fails closed, never open.
+        with open(path, "w") as f:
+            f.write("ignored: first line\nok then this a::v\n")
+        assert set(logfile_results(path)) == {"line", "a::v"}, logfile_results(path)
+        assert logfile_results(os.path.join(root, "absent.log")) == {}
+        assert logfile_results(root) == {}, "an unreadable path (a directory) must read as no results"
+
+
 def built_parts_rows() -> None:
     """R1-R5: a part-building leg builds its parts in order through lib-parts.sh, deletes each binary before the next
     build, accounts for every listed name, keeps going after a failed part, and holds its floor."""
@@ -842,12 +957,20 @@ def built_parts_rows() -> None:
                     'for b in "$d"/p*/lib-tests-p*; do [ -e "$b" ] && { echo "left $b" >> "$LOG"; exit 7; }; done\n'
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
+                    '[ "$(eval echo \\${STALE_$k:-})" = 1 ] && printf "ok m$k::a\\nok m$k::b\\n" > "$d/p$k/results.log"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
-                    'echo "test m$k::a ... ok"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
+                    'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
+                    '[ "\\$b" = nolog ] && lf=/dev/null\n'
+                    'echo "test m$k::a ... ok"; echo "ok m$k::a" >> "\\$lf"\ncase "\\$b" in short) ;; panic) echo "test m$k::b - should panic ... ok" ;;'
                     ' child) echo "test m$k::child_process ... test m$k::b ... ok" ;;'
                     ' diag) echo "diagnostic: test m$k::b ... ok" ;;'
+                    ' split) echo "test m$k::b ... stray output from another test"; echo ok ;;'
+                    ' unkept) echo "test m$k::b ... ok"; echo "skill bundle at /tmp/.tmpQq1Ww2/skills is in a temp dir'
+                    ' no test kept; created by m$k::b" >&2 ;;'
                     ' *) echo "test m$k::b ... ok" ;; esac\n'
-                    '[ "\\$b" = extra ] && echo "test m$k::z ... ok"\n[ "\\$b" = red ] && exit 101\nexit 0\nEOF\n'
+                    'case "\\$b" in short|diag) ;; *) echo "ok m$k::b" >> "\\$lf" ;; esac\n'
+                    '[ "\\$b" = extra ] && { echo "test m$k::z ... ok"; echo "ok m$k::z" >> "\\$lf"; }\n'
+                    '[ "\\$b" = red ] && exit 101\nexit 0\nEOF\n'
                     '[ "$(eval echo \\${FAIL_LIST_$k:-})" = 1 ] && { rm "$d/p$k/list.txt"; exit 6; }\nexit 0\n')
         os.chmod(fake, 0o755)
 
@@ -865,12 +988,16 @@ def built_parts_rows() -> None:
                     os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
             return rc, open(log).read().split("\n")[:-1]
 
+        live = dict(PARTS["macos"])
         try:
-            # R1: the leg's parts from PARTS, in order, each binary gone before the next build; the clean run passes.
-            rc, steps = leg_run("lib-b", 8)
-            assert (rc, steps) == (0, ["build 1", "build 2", "build 3", "build 4"]), (rc, steps)
-            rc, steps = leg_run("int-lib", 2)
-            assert (rc, steps) == (0, ["build 5"]), (rc, steps)
+            # R1: each leg builds its parts from the live PARTS, in order, each binary gone before the next build; the
+            # clean run passes. The live split: lib-b 1 and 3, lib-c 2 and 4, int-lib 5.
+            assert live == {"lib-b": (1, 3), "lib-c": (2, 4), "int-lib": (5,)}, live
+            for leg, parts in live.items():
+                rc, steps = leg_run(leg, 2 * len(parts))
+                assert (rc, steps) == (0, [f"build {k}" for k in parts]), (leg, rc, steps)
+            # R2-R5 test the mechanism on a four-part leg, whatever the live split; restored below.
+            PARTS["macos"]["lib-b"] = (1, 2, 3, 4)
             # R2: a part that ran a listed test less, or a test it does not list, fails the leg.
             assert leg_run("lib-b", 8, BEHAVE_2="short")[0] == 1, "a part that ran one test fewer passed"
             assert leg_run("lib-b", 8, BEHAVE_3="extra")[0] == 1, "a part that ran an unlisted test passed"
@@ -888,14 +1015,139 @@ def built_parts_rows() -> None:
             assert leg_run("lib-b", 8, BEHAVE_2="panic")[0] == 0, "a should-panic result was not counted"
             # A result after a child process's unfinished line, on the same line, counts as run.
             assert leg_run("lib-b", 8, BEHAVE_2="child")[0] == 0, "a result after a child's partial line was not counted"
+            # A result whose line another test's raw output split (`test b ... <stray>`, then `ok` alone) counts
+            # as run: libtest wrote it, only the terminal stream interleaved (run 46779430142, lib-b part 2).
+            assert leg_run("lib-b", 8, BEHAVE_2="split")[0] == 0, "a result split by another test's output was lost"
+            # A binary that wrote no logfile, though its output shows every result, fails the leg: the file is the record.
+            assert leg_run("lib-b", 8, BEHAVE_2="nolog")[0] == 1, "a part with no logfile passed"
+            # ...also when an earlier run left a complete results.log in the part's folder: it is removed first.
+            assert leg_run("lib-b", 8, BEHAVE_2="nolog", STALE_2="1")[0] == 1, "a stale results.log was credited"
             # A result-shaped phrase inside other output is not a result: b never ran, so the leg fails.
             assert leg_run("lib-b", 8, BEHAVE_2="diag")[0] == 1, "a diagnostic's text counted as a run test"
             assert leg_run("lib-b", 9)[0] == 1, "a leg under its floor passed"
+            # K6 on the built-parts path: a part whose tests all ran and passed still fails the leg when one
+            # printed an unkept report.
+            assert leg_run("lib-b", 8, BEHAVE_2="unkept")[0] == 1, "a part whose test printed an unkept report passed"
             # R5: the solo lane's lib-b builds every part.
             rc, steps = leg_run("lib-b", 10, MACOS_LIB_SOLO="true")
             assert (rc, steps) == (0, [f"build {k}" for k in range(1, part_count() + 1)]), (rc, steps)
         finally:
             SHARDS["macos"].update(saved)
+            PARTS["macos"].update(live)
+
+
+def built_parts_root_rows() -> None:
+    """R6-R9: the part that lists a root row runs it once more under PRIVILEGE, before its binary goes; a red, a
+    non-zero exit or a missing row fails the leg; parts without root rows never use PRIVILEGE."""
+    global PRIVILEGE
+    saved_leg, saved_priv = SHARDS["macos"]["lib-b"], PRIVILEGE
+    # These rows test the mechanism on a four-part leg, whatever the live split; restored below.
+    saved_parts = PARTS["macos"]["lib-b"]
+    PARTS["macos"]["lib-b"] = (1, 2, 3, 4)
+    row = ROOT_ROWS + "r"
+    with tempfile.TemporaryDirectory() as root:
+        log, build, priv = (os.path.join(root, x) for x in ("log", "build.sh", "priv.sh"))
+        # Stand-in build: part K lists mK::a, and the part named by ROOT_PART also lists the root row. Its binary
+        # reports the row as ignored on a plain run; with --ignored it acts per ROOT_BEHAVE (ok, some, red, exit, none).
+        with open(build, "w") as f:
+            f.write(f'#!/bin/sh\necho "build $2" >> "$LOG"\nmkdir -p "$3/p$2"\nout="$3/p$2/lib-tests-p$2"\n'
+                    f'echo "m$2::a: test" > "$3/p$2/list.txt"\n'
+                    f'[ "$2" = "${{ROOT_PART:-}}" ] && printf "{row}1: test\\n{row}2: test\\n" >> "$3/p$2/list.txt"\n'
+                    f'printf \'#!/bin/sh\\ncase " $* " in *" --ignored "*) ;; *)\\n'
+                    f'  lf=/dev/null; p=; for a; do [ "$p" = --logfile ] && lf=$a; p=$a; done\\n'
+                    f'  echo "test m%s::a ... ok"; echo "ok m%s::a" >> "$lf"\\n'
+                    f'  grep -q root "$0.list" && {{ echo "test {row}1 ... ignored"; echo "test {row}2 ... ignored";'
+                    f' echo "ignored {row}1" >> "$lf"; echo "ignored {row}2" >> "$lf"; }}\\n'
+                    f'  echo run >> "$LOG"\\n  exit 0 ;; esac\\n\' "$2" "$2" > "$out"\n'
+                    f'cp "$3/p$2/list.txt" "$out.list"\n'
+                    f'cat >> "$out" <<"EOF"\ncase "${{ROOT_BEHAVE:-ok}}" in\n'
+                    f'  ok) echo "test {row}1 ... ok"; echo "test {row}2 ... ok" ;;\n'
+                    f'  some) echo "test {row}1 ... ok" ;;\n'
+                    f'  dup) echo "test {row}1 ... ok"; echo "test {row}1 ... ok"; echo "test {row}2 ... ok" ;;\n'
+                    f'  ignored) echo "test {row}1 ... ignored"; echo "test {row}2 ... ignored" ;;\n'
+                    f'  red) echo "test {row}1 ... FAILED"; echo "test {row}2 ... ok"; exit 101 ;;\n'
+                    f'  exit) echo "test {row}1 ... ok"; echo "test {row}2 ... ok"; exit 3 ;;\n'
+                    f'esac\nexit 0\nEOF\n')
+        # Stand-in privilege: logs the binary it starts, whether that binary is still on disk, the directory and
+        # manifest dir it runs in (the part's own run gets both as the repo root; tests read fixtures by them), and
+        # its arguments.
+        with open(priv, "w") as f:
+            f.write('#!/bin/sh\nb=$1; shift\n[ -e "$b" ] && on=present || on=gone\n'
+                    # A private gateway home leaking into the root run would stop the rows' mcpg-c child.
+                    '[ -n "${MCP_GATEWAY_TEST_HOME_DIR:-}" ] && on="$on private-home"\n'
+                    'echo "priv $(basename "$b") $on cwd=$(pwd -P) manifest=${CARGO_MANIFEST_DIR:-unset} $*" >> "$LOG"\n'
+                    'exec "$b" "$@"\n')
+        # The production prefix the root run uses, pinned before the stand-in replaces it.
+        assert PRIVILEGE == ("sudo", "-E"), PRIVILEGE
+        # The rows below build their expected call from ROOT_ROWS, so pin its literal value here.
+        assert ROOT_ROWS == "config_persistence_access_tests::root::", ROOT_ROWS
+        PRIVILEGE = ("sh", priv)
+        SHARDS["macos"]["lib-b"] = [("parts", ["--lib"], [], 4)]
+
+        def leg(**env: str) -> tuple[int, list[str]]:
+            open(log, "w").close()
+            keep = {k: os.environ.get(k) for k in ("LOG", "MACOS_LIB_SOLO", "ROOT_PART", "ROOT_BEHAVE", "MCP_GATEWAY_TEST_HOME_DIR")}
+            for k in ("MACOS_LIB_SOLO", "ROOT_PART", "ROOT_BEHAVE", "MCP_GATEWAY_TEST_HOME_DIR"):
+                os.environ.pop(k, None)
+            os.environ.update({"LOG": log, **env})
+            # Run from elsewhere, so a root run that does not set its own directory shows in R6's cwd= field.
+            here = os.getcwd()
+            os.chdir(root)
+            try:
+                with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                    rc = run_built_parts("macos", "lib-b", tempfile.mkdtemp(dir=root), ("sh", build))
+            finally:
+                os.chdir(here)
+                for k, v in keep.items():
+                    os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+            return rc, open(log).read().split("\n")[:-1]
+
+        # Each part's plain run logs `run` after its build; the root run must come after part 3's.
+        plain = [x for k in range(1, 5) for x in (f"build {k}", "run")]
+        call = (f"priv lib-tests-p3 present cwd={os.path.realpath(ROOT)} manifest={ROOT} "
+                f"{ROOT_ROWS} --ignored --test-threads=1")
+        try:
+            # R9: no part lists a root row, so nothing runs under PRIVILEGE.
+            assert leg() == (0, plain), leg()
+            # R10 (fixture): the stand-ins behave as these rows assume, run directly with no runner in between.
+            fixture = os.path.join(root, "fixture")
+            env = {**os.environ, "LOG": log, "ROOT_PART": "3"}
+            subprocess.run(["sh", build, "export", "3", fixture], env=env, check=True)
+            binary = os.path.join(fixture, "p3", "lib-tests-p3")
+            os.chmod(binary, 0o755)
+            expect = {"ok": ([f"{row}1 ... ok", f"{row}2 ... ok"], 0), "some": ([f"{row}1 ... ok"], 0),
+                      "dup": ([f"{row}1 ... ok", f"{row}1 ... ok", f"{row}2 ... ok"], 0),
+                      "red": ([f"{row}1 ... FAILED", f"{row}2 ... ok"], 101),
+                      "exit": ([f"{row}1 ... ok", f"{row}2 ... ok"], 3), "none": ([], 0),
+                      "ignored": ([f"{row}1 ... ignored", f"{row}2 ... ignored"], 0)}
+            for behave, (lines, code) in expect.items():
+                p = subprocess.run(["sh", priv, binary, ROOT_ROWS, "--ignored", "--test-threads=1"],
+                                   env={**env, "ROOT_BEHAVE": behave}, capture_output=True, text=True)
+                got = [x[len("test "):] for x in p.stdout.splitlines()]
+                assert (got, p.returncode) == (lines, code), (behave, got, p.returncode)
+            p = subprocess.run(["sh", binary], env=env, capture_output=True, text=True)
+            assert (p.stdout.splitlines(), p.returncode) == (
+                ["test m3::a ... ok", f"test {row}1 ... ignored", f"test {row}2 ... ignored"], 0), (p.stdout, p.returncode)
+            # R6: part 3's root rows run under PRIVILEGE once, with the filter, after part 3's own run and while its
+            # binary is on disk.
+            rc, steps = leg(ROOT_PART="3")
+            assert (rc, steps) == (0, [*plain[:6], call, *plain[6:]]), (rc, steps)
+            # The same for part 1, so a root run tied to one part number cannot pass.
+            rc, steps = leg(ROOT_PART="1")
+            assert (rc, steps) == (0, [*plain[:2], call.replace("-p3 ", "-p1 "), *plain[2:]]), (rc, steps)
+            # R7: a FAILED root row, or a root run that exits non-zero, fails the leg; the one privileged call happens in
+            # the same place as in R6, and part 4 still builds and runs.
+            for behave in ("red", "exit"):
+                rc, steps = leg(ROOT_PART="3", ROOT_BEHAVE=behave)
+                assert (rc, steps) == (1, [*plain[:6], call, *plain[6:]]), (behave, rc, steps)
+            # R8: a root run that reports none, only some, or none as passed (every root row ignored, exit 0) of the
+            # listed root rows fails the leg, and so does one that reports a listed row twice (each runs once).
+            for behave in ("none", "some", "ignored", "dup"):
+                rc, steps = leg(ROOT_PART="3", ROOT_BEHAVE=behave)
+                assert (rc, steps) == (1, [*plain[:6], call, *plain[6:]]), (behave, rc, steps)
+        finally:
+            SHARDS["macos"]["lib-b"], PRIVILEGE = saved_leg, saved_priv
+            PARTS["macos"]["lib-b"] = saved_parts
 
 
 def prebuilt_rows() -> None:
@@ -922,6 +1174,8 @@ def prebuilt_rows() -> None:
                         '  for t in $n; do echo "$t: test"; done; exit 0; fi\n'
                         f"{body}\n")
             os.chmod(fake, 0o644)  # run_prebuilt restores the exec bit an artifact drops
+            with open(fake + ".root", "w") as f:  # export-lib's record of where it built
+                f.write(ROOT + "\n")
         # Linux: a shared-build leg runs under the TMPDIR guard a cargo shard has. The binary sees its own
         # BY_BINARY folder as TMPDIR, and a test that leaves a file there fails the leg.
         lfloor = max(SHARDS["linux"][leg][0][3] for leg in SHARED_BUILD["linux"])
@@ -938,6 +1192,17 @@ def prebuilt_rows() -> None:
         said = out.buffer.getvalue().decode()
         assert rc == 1 and f"::error::linux lib-a left in TMPDIR: {LIB_TARGET}/stray-file" in said, \
             f"a Linux leg that left a temp file did not fail as `run` does: rc {rc}"
+        # K6 on the prebuilt path: a report the binary's test printed on stderr fails the leg by its test, as
+        # it does a cargo shard, even when nothing is left in TMPDIR.
+        binary(lok + '; echo "shutdown save at /tmp/.tmpPb4Qr5/s.json is in a temp dir no test kept;'
+               ' created by gateway::a" >&2')
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with contextlib.redirect_stdout(out):
+            rc = run_prebuilt("linux", "lib-a", fake)
+        out.flush()
+        said = out.buffer.getvalue().decode()
+        want = "::error::linux lib-a unkept temp dir: shutdown save at /tmp/.tmpPb4Qr5/s.json; created by gateway::a"
+        assert rc == 1 and want in said, f"a prebuilt leg whose test printed an unkept report passed: rc {rc}"
         # Only the shared-build legs run from the binary on Linux: an integration shard compiles its own.
         assert main(["shard_tests.py", "run-prebuilt", "linux", "int-a", fake]) == 2, "int-a ran prebuilt"
         # export-lib copies the executable cargo names, and fails when cargo names none.
@@ -956,6 +1221,71 @@ def prebuilt_rows() -> None:
             f.write("#!/bin/sh\necho '   Compiling x'\n")
         os.chmod(cargo_none, 0o755)
         assert export_lib(os.path.join(root, "out2"), (cargo_none,)) == 1
+
+
+def windows_shared_rows() -> None:
+    """Windows lib legs run from one exported exe: the four-leg table, the run-prebuilt route, the .exe name and
+    its recorded build root, a pairwise overlap check, and no test run once the partition check has failed."""
+    # The four legs and the filters each one runs (cascade form: each skips the filters before it).
+    want = {
+        "lib-a": ["gateway::router::", "gateway::server::"],
+        "lib-d": ["gateway::", "--skip", "gateway::router::", "--skip", "gateway::server::"],
+        "lib-c": ["security::", "--skip", "gateway::router::", "--skip", "gateway::server::", "--skip", "gateway::"],
+        "lib-b": ["--skip", "gateway::router::", "--skip", "gateway::server::", "--skip", "gateway::",
+                  "--skip", "security::"],
+    }
+    libs = {leg: steps[0][2] for leg, steps in SHARDS["windows"].items() if steps[0][1] == ["--lib"]}
+    assert libs == want, f"Windows lib legs are not the four-leg cut: {sorted(libs)}"
+    assert set(SHARED_BUILD.get("windows", ())) == set(want), "every Windows lib leg runs from the shared exe"
+    # Overlap is pairwise: a name two of three legs list is caught even though no name is in all three.
+    saved_listed = globals()["listed"]
+    picks = {(): {"t1", "t2", "t3"}}
+    try:
+        def fake_listed(_binary, args, _os_kind):
+            return picks.get(tuple(args), set())
+        globals()["listed"] = fake_listed
+        saved_win = SHARDS["windows"]
+        SHARDS["windows"] = {"x": [("suite", ["--lib"], ["x"], 1)], "y": [("suite", ["--lib"], ["y"], 1)],
+                             "z": [("suite", ["--lib"], ["z"], 1)]}
+        picks.update({("x",): {"t1"}, ("y",): {"t1", "t2"}, ("z",): {"t3"}})
+        found = union_problems("fake", "windows")
+        assert found and "both" in found[0] and "t1" in found[0], f"a test in two of three legs passed: {found}"
+    finally:
+        globals()["listed"] = saved_listed
+        SHARDS["windows"] = saved_win
+    with tempfile.TemporaryDirectory() as root:
+        art = {"reason": "compiler-artifact", "target": {"kind": ["lib"], "name": "mcp_gateway"},
+               "profile": {"test": True}, "executable": os.path.join(root, "built.exe")}
+        with open(art["executable"], "w") as f:
+            f.write("exe")
+        cargo = os.path.join(root, "cargo")
+        with open(cargo, "w") as f:
+            f.write(f"#!/bin/sh\necho '{json.dumps(art)}'\n")
+        os.chmod(cargo, 0o755)
+        dest = os.path.join(root, "out")
+        assert export_lib(dest, (cargo,), os_name="nt") == 0
+        exe = os.path.join(dest, LIB_BINARY + ".exe")
+        assert open(exe).read() == "exe", "export-lib on Windows did not write lib-tests.exe"
+        assert open(exe + ".root").read().strip() == ROOT, "export-lib did not record the root it built in"
+        # A leg runs only from an exe built in its own checkout: a missing or different root is refused
+        # before the exe runs (it would exit 9 if run).
+        fake = os.path.join(root, "leg-exe")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 9\n")
+        os.chmod(fake, 0o755)
+        assert run_prebuilt("windows", "lib-a", fake) == 1, "an exe with no recorded root ran"
+        with open(fake + ".root", "w") as f:
+            f.write("/somewhere/else\n")
+        assert run_prebuilt("windows", "lib-a", fake) == 1, "an exe built under another root ran"
+        # A failed partition check stops the leg before any test runs (the exe marks a run).
+        ran = os.path.join(root, "ran")
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = --list ]; then echo "only::one: test"; exit 0; fi\ntouch {ran}\n')
+        with open(fake + ".root", "w") as f:
+            f.write(ROOT + "\n")
+        assert run_prebuilt("windows", "lib-a", fake) == 1 and not os.path.exists(ran), \
+            "a leg ran its tests after the partition check failed"
+    assert main(["shard_tests.py", "run-prebuilt", "windows", "int-a", "x"]) == 2, "a Windows int leg ran prebuilt"
 
 
 def parts_rows() -> None:
@@ -1159,7 +1489,7 @@ def lib_test_binary(lines: list[str]) -> str | None:
     return None
 
 
-def export_lib(dest: str, program: tuple[str, ...] = ("cargo",)) -> int:
+def export_lib(dest: str, program: tuple[str, ...] = ("cargo",), os_name: str = os.name) -> int:
     """Build the `--lib` test binary (the same build `cargo test --all-features --lib` reuses) and
     copy it to `dest` as LIB_BINARY, for the SHARED_BUILD legs on other runners."""
     rc, lines = cargo([*BASE, "--lib", "--no-run", "--message-format=json-render-diagnostics"], program)
@@ -1168,8 +1498,12 @@ def export_lib(dest: str, program: tuple[str, ...] = ("cargo",)) -> int:
         print(f"::error::export-lib: no lib test executable (cargo exited {rc})")
         return 1
     os.makedirs(dest, exist_ok=True)
-    out = os.path.join(dest, LIB_BINARY)
+    # Windows runs only a file named .exe; beside the copy, `.root` names the checkout it was built in,
+    # since the exe's compile-time paths point there.
+    out = os.path.join(dest, LIB_BINARY + (".exe" if os_name == "nt" else ""))
     shutil.copy2(path, out)
+    with open(out + ".root", "w") as f:
+        f.write(ROOT + "\n")
     os.chmod(out, 0o755)
     print(f"::notice::export-lib: {path} -> {out} ({os.path.getsize(out)} bytes)")
     return 0
@@ -1196,12 +1530,17 @@ def union_problems(binary: str, os_kind: str) -> list[str]:
     except RuntimeError as error:
         return [f"lib union: {error}"]
     names = sorted(sets)
-    both = set.intersection(*sets.values()) if len(sets) > 1 else set()
-    missing = whole - set().union(*sets.values())
+    # Pairwise: with three legs or more, a test two of them pick is in no all-legs intersection.
+    seen: set[str] = set()
+    both: set[str] = set()
+    for chosen in sets.values():
+        both |= seen & chosen
+        seen |= chosen
+    missing = whole - seen
     print(f"::notice::{os_kind} lib union: whole {len(whole)}, "
           + ", ".join(f"{n} {len(sets[n])}" for n in names) + f", overlap {len(both)}, missing {len(missing)}")
-    out = [f"lib union: {len(both)} test(s) in both halves, e.g. {sorted(both)[:3]}"] * bool(both)
-    out += [f"lib union: {len(missing)} test(s) in neither half, e.g. {sorted(missing)[:3]}"] * bool(missing)
+    out = [f"lib union: {len(both)} test(s) that two legs both select, e.g. {sorted(both)[:3]}"] * bool(both)
+    out += [f"lib union: {len(missing)} test(s) no leg selects, e.g. {sorted(missing)[:3]}"] * bool(missing)
     return out
 
 
@@ -1214,6 +1553,9 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
     os.chmod(binary, 0o755)  # an artifact round trip drops the exec bit
     # The coverage guard: the halves' selections on this binary partition its whole list.
     union = union_problems(binary, os_kind)
+    if union:
+        # The legs do not partition this binary, so no count it gives could be trusted: run nothing.
+        return 0, union
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     tmp = tempfile.mkdtemp(prefix="shard-tmp-") if os_kind in TMP_GUARDED else None
     if tmp:
@@ -1234,6 +1576,7 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
     n = selected(["     Running unittests src/lib.rs (prebuilt)", *lines])
     failed = [f"{step}: test binary {os.path.basename(binary)} exited {rc}"] * (rc != 0)
     failed += union
+    failed += unkept(lines)
     if tmp:
         failed += tmp_problems(os_kind, shard, tmp)
     return n, failed
@@ -1242,6 +1585,15 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
 def run_prebuilt(os_kind: str, shard: str, binary: str) -> int:
     """Run a SHARED_BUILD shard from one exported lib test binary. Same floor and report."""
     ((step, _args, _test_args, floor),) = SHARDS[os_kind][shard]
+    # Its compile-time paths point at the checkout export-lib recorded; refuse an exe from any other.
+    try:
+        built_in = open(binary + ".root").read().strip()
+    except OSError:
+        built_in = None
+    if built_in != ROOT:
+        print(f"::error::{os_kind} {shard} {step}: {os.path.basename(binary)} was built in "
+              f"{built_in or 'a checkout it did not record'}, not {ROOT}")
+        return 1
     n, failed = _run_binary(os_kind, shard, binary)
     print(f"::notice::{os_kind} {shard} {step} (prebuilt): selected {n} (floor {floor})")
     failed += [f"{step}: selected {n} tests, below the floor of {floor}"] * (n < floor)
@@ -1307,6 +1659,62 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
+def logfile_results(path: str) -> dict[str, str]:
+    """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
+    or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
+    binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
+    there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that is
+    missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return {}
+    # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
+    # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
+    # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
+    # name the part does not list: the count check then fails the part, never passes it.
+    records: list[list[str]] = []
+    for line in lines:
+        words = line.split()
+        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
+            records.append(words)
+        elif records:
+            records[-1] += words
+    return {w[-1]: w[0].rstrip(":") for w in records if len(w) >= 2}
+
+
+# The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
+# them once more as root, from the same binary, before it is deleted. PRIVILEGE is the prefix for that run; the
+# self-test swaps in a logging stand-in.
+ROOT_ROWS = "config_persistence_access_tests::root::"
+PRIVILEGE: tuple[str, ...] = ("sudo", "-E")
+
+
+def _echo_results(p: subprocess.Popen) -> dict[str, list[str]]:
+    """Pass P's output through to the job log as it comes and gather every libtest result, by test name, in order."""
+    assert p.stdout is not None
+    seen: dict[str, list[str]] = {}
+    for chunk in p.stdout:
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        if hit := RESULT_LINE.match(ANSI.sub("", chunk.decode("utf-8", "replace").rstrip("\r\n"))):
+            seen.setdefault(hit.group(1), []).append(hit.group(2))
+    return seen
+
+
+def _run_root_rows(binary: str, roots: list[str], env: dict[str, str]) -> list[str]:
+    """ROOTS, the root rows a part lists, run again under PRIVILEGE from the repo root with the plain job env (the
+    0700 gateway dirs of private_home would block the mcpg-c child those rows start). Returns the problems: a non-zero
+    exit, and every root row whose results are anything but a single `ok`."""
+    p = subprocess.Popen([*PRIVILEGE, binary, ROOT_ROWS, "--ignored", "--test-threads=1"],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ROOT)
+    results = _echo_results(p)
+    rc = p.wait()
+    out = [f"root rows exited {rc}"] * (rc != 0)
+    out += [f"root row {name}: {', '.join(results.get(name, [])) or 'not reported'}"
+            for name in roots if results.get(name) != ["ok"]]
+    return out
+
 
 def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, ...] = ()) -> int:
     """Build and run LEG's lib test parts one at a time (PARTS, leg_parts): `lib-parts.sh export K DIRECTORY` builds
@@ -1324,6 +1732,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
         print(f"::group::{os_kind} {leg}: part {k}", flush=True)
         binary = os.path.join(directory, f"p{k}", f"lib-tests-p{k}")
         recorded = os.path.join(directory, f"p{k}", "list.txt")
+        results = os.path.join(directory, f"p{k}", "results.log")
         try:
             rc = subprocess.run([*script, "export", str(k), directory], cwd=ROOT).returncode
             if rc != 0 or not os.path.isfile(binary) or not os.path.isfile(recorded):
@@ -1332,18 +1741,26 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             listed_names = {x[: -len(": test")] for x in open(recorded).read().splitlines() if x.endswith(": test")}
             want = {n for n in listed_names if not any(p in n for p in patterns)}
             os.chmod(binary, 0o755)
-            reported: dict[str, str] = {}
+            part_lines: list[str] = []
+            # A binary that writes no logfile must not be credited with an earlier run's. Whatever cannot be removed
+            # (a directory) also cannot be read as results, so the part fails either way.
+            with contextlib.suppress(OSError):
+                os.remove(results)
             with private_home(env, None) as home_env:
-                p = subprocess.Popen([binary, *SKIPS[os_kind]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     env=home_env, cwd=ROOT)
+                p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
                 assert p.stdout is not None
                 for raw in p.stdout:
                     sys.stdout.buffer.write(raw)
                     sys.stdout.buffer.flush()
-                    m = RESULT_LINE.match(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
-                    if m:
-                        reported[m.group(1)] = m.group(2)
+                    part_lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
                 prc = p.wait()
+            reported = logfile_results(results)
+            # The writer's root rows, which the run above reports as ignored: once more as root, from this binary
+            # before it goes. Only a part whose own list holds them; no other part calls the prefix.
+            roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
+            if roots:
+                failed += [f"part {k}: {x}" for x in _run_root_rows(binary, roots, env)]
         finally:
             # The binary goes before the next part builds, also when an export or a run failed part way.
             if os.path.lexists(binary):
@@ -1353,6 +1770,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
         print(f"::notice::{os_kind} {leg} part {k}: ran {len(reported)}, its list less the skips {len(want)}")
         if prc != 0:
             failed.append(f"part {k}: test binary exited {prc}")
+        failed += [f"part {k}: {u}" for u in unkept(part_lines)]
         if set(reported) != want:
             failed.append(f"part {k}: ran {len(reported)} tests, its list less the skips is {len(want)} "
                           f"(missing e.g. {sorted(want - set(reported))[:3]}, extra e.g. {sorted(set(reported) - want)[:3]})")

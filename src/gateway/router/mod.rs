@@ -29,6 +29,7 @@ use crate::mtls::MtlsPolicy;
 use crate::security::firewall::Firewall;
 
 mod accounts;
+pub(crate) use accounts::SessionConfirmed;
 mod app_state_announce;
 use crate::personal_accounts::AccountHandles;
 pub(crate) use accounts::{ConnectOffers, account_handles_of};
@@ -50,6 +51,12 @@ mod hardened_identity;
 mod identity;
 pub(crate) mod inflight_calls;
 mod meta_refusal_audit;
+// Stdio records its signing, malformed-retry and admission refusals with the
+// same writer as `/mcp`.
+pub(crate) use meta_refusal_audit::{
+    AnswerId, SigningSite, answer_stdio_malformed, answer_stdio_signing_refusal,
+    call_name_and_arguments, settle_stdio_admission,
+};
 // Re-exported rather than widening `mod handlers` itself, so exactly one item
 // becomes crate-visible. The `MIK-7334.CATALOGUE.1` C10a/C10b cells drive the
 // production constructor instead of reimplementing it; see its doc comment.
@@ -82,14 +89,22 @@ pub fn is_loopback_bind(host: &str) -> bool {
 }
 
 /// `true` when `host` is a wildcard bind (empty, `0.0.0.0` or `::`), which
-/// serves every interface, loopback included.
-#[cfg(feature = "webui")]
+/// serves every interface, loopback included. One pair of brackets is allowed
+/// (`[::]`), and an IPv4-mapped IPv6 address is judged as the IPv4 address it
+/// carries, so `::ffff:0.0.0.0` is a wildcard too. Every caller (the sign-in
+/// origin, the dashboard link, `setup export`) classifies with this one test.
+#[cfg(any(feature = "webui", feature = "config-export"))]
 pub(crate) fn is_wildcard_bind(host: &str) -> bool {
+    let host = origin_guard::strip_brackets(host);
     host.is_empty()
         || host
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_unspecified())
+            .is_ok_and(|ip| ip.to_canonical().is_unspecified())
 }
+/// Shared with the dashboard link and `setup export`, which read the same
+/// bind host.
+#[cfg(any(feature = "webui", feature = "config-export"))]
+pub(crate) use origin_guard::strip_brackets;
 mod well_known;
 // Direct-route guard chain (design doc 2026-09-27-direct-route-guards.md §2.2).
 mod direct_guards;
@@ -218,12 +233,19 @@ mod mrtr_component_tests;
 #[cfg(all(test, feature = "webui"))]
 mod signin_form_tests;
 #[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod signin_rotate_tests;
+#[cfg(tp1)]
 #[cfg(test)]
 mod task_lifecycle_tests;
 
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod activity_secret_tests;
+
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod activity_counts_route_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "metrics"))]
 mod backend_origin_count_tests;
@@ -249,6 +271,9 @@ mod f13_fetch_on_miss_tests;
 mod f13_text_a_tests;
 #[cfg(all(test, feature = "firewall"))]
 mod firewall_publish_fixture;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod gateway_health_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod gateway_status_tests;
@@ -312,6 +337,12 @@ mod metrics_scrape_tests;
 mod mik8154_lease_rows_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
+mod overview_decisions_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod overview_needs_you_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
 mod overview_sources_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
@@ -367,10 +398,18 @@ mod ui_stream_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod canary_tests;
+/// A CLI user edits a capability by the revision the CLI prints.
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod capability_cli_tests;
 /// The capability editor's audit record: the change, never the content.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod capability_edit_audit_tests;
+/// The costs views report the USD the enforcer charged.
+#[cfg(tp1)]
+#[cfg(all(test, feature = "cost-governance"))]
+mod charged_spend_tests;
 /// A context-integrity rewrite is recorded as the gateway's rewrite.
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
@@ -481,6 +520,14 @@ mod recent_writes_route_more_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod recent_writes_route_tests;
+/// A withheld direct call and a missing one leave the same firewall state.
+#[cfg(tp1)]
+#[cfg(all(test, feature = "firewall"))]
+mod refused_call_parity_tests;
+/// A withheld surfaced task call and a missing name leave the request firewall uncharged.
+#[cfg(tp1)]
+#[cfg(all(test, feature = "firewall"))]
+mod refused_call_task_parity_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "firewall"))]
 mod relay_key_settlement_tests; // MIK-8488 PR-A: site 18's key release
@@ -488,10 +535,16 @@ mod relay_key_settlement_tests; // MIK-8488 PR-A: site 18's key release
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod reload_status_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod remote_admin_parity_tests;
 #[cfg(all(test, feature = "firewall"))]
 pub(super) mod route_matrix_driver_tests;
 #[cfg(all(test, feature = "firewall"))]
 pub(super) mod route_matrix_x14_nonce_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod server_name_route_tests;
 /// MIK-8504: the provisional-session cap refuses before anything runs.
 /// MIK-8533: past the POST cap a sessionless legacy call is served without a session.
 #[cfg(tp1)]
@@ -500,6 +553,10 @@ mod session_capacity_degrade_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod session_capacity_tests;
+/// A settings save's outcome and intent id on its one admin record.
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod settings_save_audit_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod slot_quota_direct_tests;
@@ -646,6 +703,9 @@ mod ui_capability_reload_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod ui_tool_call_cell_tests;
+#[cfg(tp1)]
+#[cfg(all(test, feature = "webui"))]
+mod ui_tool_call_deadline_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod ui_tool_call_gates_tests;

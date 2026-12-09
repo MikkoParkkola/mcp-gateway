@@ -529,15 +529,133 @@ impl MetaMcp {
     }
 }
 
+/// A won cold claim, from the claim until its fill ends. While it lives a
+/// listing may wait on the claim's lease. Dropped without a publish (a failed
+/// lookup or fetch, a panic, or a request cut short mid-lookup), it settles
+/// the lease to a plain retry backoff and wakes those waiters, so none waits
+/// out a backoff nothing will fill.
+pub(in crate::gateway::meta_mcp) struct ColdAttempt {
+    backend: std::sync::Arc<Backend>,
+    principal_id: String,
+    generation: u64,
+    /// What the publish gate reads the grant with, captured when the claim
+    /// was won; `None` on a backend with no managed account.
+    gate: Option<crate::gateway::meta_mcp::publish_gate::GateInputs>,
+    /// Set when the lender refused the fill: the settle on drop records it.
+    refused: Option<crate::backend::LendRefusal>,
+}
+
+impl ColdAttempt {
+    /// `principal_id`'s claim `generation` on `backend`, just won.
+    pub(in crate::gateway::meta_mcp) fn new(
+        backend: std::sync::Arc<Backend>,
+        principal_id: String,
+        generation: u64,
+        gate: Option<crate::gateway::meta_mcp::publish_gate::GateInputs>,
+    ) -> Self {
+        Self {
+            backend,
+            principal_id,
+            generation,
+            gate,
+            refused: None,
+        }
+    }
+
+    /// Whether the publish gate lets `binding` be indexed now: a fresh
+    /// custody read must still give it. No gate inputs, nothing to read. A
+    /// result the grant has moved past also drops the claim's lease, so the
+    /// next reader fills under the current grant instead of waiting out a
+    /// backoff.
+    async fn gate_allows(&self, binding: &str) -> bool {
+        use crate::gateway::meta_mcp::publish_gate::Publish;
+        let Some(gate) = &self.gate else {
+            return true;
+        };
+        let judged = gate.judge(&self.backend, binding).await;
+        if judged == Publish::Superseded {
+            self.backend
+                .release_cold_attempt(&self.principal_id, self.generation);
+        }
+        judged == Publish::Allow
+    }
+}
+
+impl Drop for ColdAttempt {
+    fn drop(&mut self) {
+        self.backend
+            .settle_cold_attempt(&self.principal_id, self.generation, self.refused.take());
+    }
+}
+
+/// A claimed cold view's fill, resolved in the request and owning everything
+/// it needs, so it runs inline (a stored read) or as its own task (a listing)
+/// with no borrowed request context to lose.
+pub(in crate::gateway::meta_mcp) struct ColdFill {
+    attempt: ColdAttempt,
+    binding: String,
+    headers: crate::transport::LentCredential,
+}
+
+impl ColdFill {
+    /// The fill bound of the backend this fill runs on.
+    pub(in crate::gateway::meta_mcp) fn backend_bound(&self) -> std::time::Duration {
+        self.attempt.backend.tools_fill_bound()
+    }
+
+    /// Fill the caller's own slot, within the backend's own fetch bound, then
+    /// publish it over the claim's lease. The credential headers are dropped
+    /// as soon as the fetch returns, so a hung backend holds none past it.
+    /// The attempt settles as it drops; after a publish there is nothing left
+    /// to settle.
+    pub(in crate::gateway::meta_mcp) async fn run(self) {
+        let Self {
+            mut attempt,
+            binding,
+            headers,
+        } = self;
+        let backend = &attempt.backend;
+        backend.extend_cold_lease(
+            &attempt.principal_id,
+            attempt.generation,
+            backend.tools_fill_bound(),
+        );
+        let filled = backend
+            .tools_for_check(Some(&binding), headers, false)
+            .await;
+        match filled {
+            Ok(_) => {
+                if attempt.gate_allows(&binding).await {
+                    backend.publish_cold_view(&attempt.principal_id, attempt.generation, &binding);
+                }
+            }
+            // The lender's refusal (`gate::is_authorization_refusal`): the
+            // settle on drop keeps it for the stored reads in this lease.
+            Err(crate::Error::Forbidden {
+                code,
+                status,
+                message,
+            }) => {
+                attempt.refused = Some(crate::backend::LendRefusal {
+                    code,
+                    status,
+                    message,
+                });
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "caller_verdict_outcome_tests.rs"]
 mod outcome_tests;
 
 /// Test-only hook between the invocation policy and the dispatch's
-/// resolution, for the MIK-8439 rows that change state in that window (a
-/// cooldown, a reload, a profile). Compiled out of non-test builds. The hook
-/// is thread-local, so its rows run on the default current-thread tokio
+/// resolution, for the rows that change state in that window (a cooldown, a
+/// reload, a profile). Compiled out of non-test builds. The hook is
+/// thread-local, so its rows run on the default current-thread tokio
 /// runtime: on a multi-thread one the dispatch may resolve on another
 /// thread and never fire it.
 #[cfg(test)]
@@ -583,100 +701,3 @@ mod not_found_race_tests;
 #[cfg(test)]
 #[path = "noview_cooldown_tests.rs"]
 mod noview_cooldown_tests;
-
-/// A won cold claim, from the claim until its fill ends. While it lives a
-/// listing may wait on the claim's lease. Dropped without a publish (a failed
-/// lookup or fetch, a panic, or a request cut short mid-lookup), it settles
-/// the lease to a plain retry backoff and wakes those waiters, so none waits
-/// out a backoff nothing will fill.
-pub(in crate::gateway::meta_mcp) struct ColdAttempt {
-    backend: std::sync::Arc<Backend>,
-    principal_id: String,
-    generation: u64,
-    /// What the publish gate reads the grant with, captured when the claim
-    /// was won; `None` on a backend with no managed account.
-    gate: Option<crate::gateway::meta_mcp::publish_gate::GateInputs>,
-}
-
-impl ColdAttempt {
-    /// `principal_id`'s claim `generation` on `backend`, just won.
-    pub(in crate::gateway::meta_mcp) fn new(
-        backend: std::sync::Arc<Backend>,
-        principal_id: String,
-        generation: u64,
-        gate: Option<crate::gateway::meta_mcp::publish_gate::GateInputs>,
-    ) -> Self {
-        Self {
-            backend,
-            principal_id,
-            generation,
-            gate,
-        }
-    }
-
-    /// Whether the publish gate lets `binding` be indexed now: a fresh
-    /// custody read must still give it. No gate inputs, nothing to read. A
-    /// result the grant has moved past also drops the claim's lease, so the
-    /// next reader fills under the current grant instead of waiting out a
-    /// backoff.
-    async fn gate_allows(&self, binding: &str) -> bool {
-        use crate::gateway::meta_mcp::publish_gate::Publish;
-        let Some(gate) = &self.gate else {
-            return true;
-        };
-        let judged = gate.judge(&self.backend, binding).await;
-        if judged == Publish::Superseded {
-            self.backend
-                .release_cold_attempt(&self.principal_id, self.generation);
-        }
-        judged == Publish::Allow
-    }
-}
-
-impl Drop for ColdAttempt {
-    fn drop(&mut self) {
-        self.backend
-            .settle_cold_attempt(&self.principal_id, self.generation);
-    }
-}
-
-/// A claimed cold view's fill, resolved in the request and owning everything
-/// it needs, so it runs inline (a stored read) or as its own task (a listing)
-/// with no borrowed request context to lose.
-pub(in crate::gateway::meta_mcp) struct ColdFill {
-    attempt: ColdAttempt,
-    binding: String,
-    headers: crate::transport::LentCredential,
-}
-
-impl ColdFill {
-    /// The fill bound of the backend this fill runs on.
-    pub(in crate::gateway::meta_mcp) fn backend_bound(&self) -> std::time::Duration {
-        self.attempt.backend.tools_fill_bound()
-    }
-
-    /// Fill the caller's own slot, within the backend's own fetch bound, then
-    /// publish it over the claim's lease. The credential headers are dropped
-    /// as soon as the fetch returns, so a hung backend holds none past it.
-    /// The attempt settles as it drops; after a publish there is nothing left
-    /// to settle.
-    pub(in crate::gateway::meta_mcp) async fn run(self) {
-        let Self {
-            attempt,
-            binding,
-            headers,
-        } = self;
-        let backend = &attempt.backend;
-        backend.extend_cold_lease(
-            &attempt.principal_id,
-            attempt.generation,
-            backend.tools_fill_bound(),
-        );
-        let filled = backend
-            .tools_for_check(Some(&binding), headers, false)
-            .await;
-        if filled.is_ok() && attempt.gate_allows(&binding).await {
-            backend.publish_cold_view(&attempt.principal_id, attempt.generation, &binding);
-        }
-    }
-}

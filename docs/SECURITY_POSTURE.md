@@ -21,16 +21,16 @@ with source files, is in the [OWASP Agentic AI self-assessment](OWASP_AGENTIC_AI
 | Destructive-call confirmation | A destructive meta-tool running without the user agreeing to it |
 | Capability pin check | Tampering with a pinned capability file. A file whose `sha256:` pin no longer matches is refused |
 | Process limits for CLI capabilities | A CLI capability starting arbitrary programs. It runs only if it is pinned and its command is on `capabilities.process_commands`, with no shell, in a private directory, with a cleared environment, an output cap and a timeout. Unset, the list admits the commands the shipped catalogue runs: `gws`, `openpencil-mcp`, `pact-mcp`, `pyghidra-mcp` and `skill-scanner scan`. Setting the key replaces that list, so keep the entries you still need |
-| Response inspection and context integrity | Nothing is blocked by default. Both observe tool output and record what they find |
+| Response inspection and context integrity | Nothing is blocked by default. Both observe tool output and record what they find. Above a 64 KiB threshold, context integrity classifies only the start and end of a tool answer |
 
 ## Opt-in
 
 | Setting | Turn it on | What it adds |
 |---|---|---|
-| Authentication | `auth.enabled: true` with API keys or a bearer token ([Multi-User Setup](MULTI_USER.md)) | Callers on paths outside `auth.public_paths` must identify themselves, and each key reaches only its listed backends. The config `mcp-gateway init` writes has auth on but lists `/mcp` in `auth.public_paths`, so tool calls stay anonymous; remove `/mcp` from that list to require credentials for tools. With auth on, the gateway also requires the audit log below and refuses plain HTTP on a network address unless `server.cleartext_http` says how traffic is protected |
+| Authentication | `auth.enabled: true` with API keys or a bearer token ([Multi-User Setup](MULTI_USER.md)) | Callers on paths outside `auth.public_paths` must identify themselves, and each key reaches only its listed backends. The config `mcp-gateway init` writes has auth on but lists `/mcp` in `auth.public_paths`, so tool calls stay anonymous; remove `/mcp` from that list to require credentials for tools. A public path skips the credential requirement, not the credential: a request that presents a key, bearer or any other `Authorization` header which does not validate is refused 401, on HTTP and on streams alike; only a request that presents nothing is served anonymously, and a dashboard cookie that has ended is cleared, not refused. With auth on, the gateway also requires the audit log below and refuses plain HTTP on a network address unless `server.cleartext_http` says how traffic is protected |
 | Audit log | `security.transparency_log.enabled: true` | A hash-chained record of every call. A failed write withholds the result |
 | Hardened posture | `security.posture: hardened` | Several controls raised together: context integrity at `team_shared` or stricter and not bypassable, the firewall and anomaly blocking on, backends confined by the SSRF guard (list exceptions in `security.hardened.private_backends`), and message signing required. Needs a restart |
-| Context integrity | `security.context_integrity.preset: team_shared` | Tool output that fails the baseline is withheld instead of delivered |
+| Context integrity | `security.context_integrity.preset: team_shared` | Tool output that fails the baseline is withheld instead of delivered. Above a 64 KiB threshold only the start and end of an answer are classified, so content in the middle cannot by itself get it withheld |
 | Response inspection blocking | `security.response_inspection.action_mode: true` | Anomalous responses are blocked instead of logged |
 | Anomaly detection | `security.firewall.anomaly_detection: true`, plus `anomaly_block_threshold` to block | Unusual tool-call sequences. Calls with no caller identity are refused |
 | Relay detection | `security.firewall.collusion` with `action: observe` or `block` | Content delivered to one caller that another caller then sends out |
@@ -50,7 +50,8 @@ To turn CLI capabilities off entirely, set `capabilities.process_execution: disa
   port can call tools until you remove it.
 - **Prompt injection is flagged, not removed.** The response firewall warns about injection text
   but delivers it. Withholding it needs context integrity at `team_shared` or the hardened
-  posture.
+  posture, and even then only the start and end of an answer over the 64 KiB threshold are
+  checked: injection text in its middle cannot by itself get the answer withheld.
 - **Configured backend URLs are trusted.** The SSRF guard does not re-check URLs you put in
   `backends:` unless you set `security.trust_configured_backends: false` or use the hardened
   posture.
@@ -69,5 +70,17 @@ To turn CLI capabilities off entirely, set `capabilities.process_execution: disa
   or re-encoded content goes unseen.
 - **Downstream tools keep their own risks.** The gateway screens calls and results. It cannot
   make an unsafe backend safe.
+
+<a id="env-parser-buffers"></a>
+**Env-file parser copies are not wiped.** The gateway overwrites its own buffers of an env
+file's text and of the values in it before it frees them. The `dotenvy` library that parses
+those files keeps line buffers of its own while it reads, and those copies are not overwritten:
+they are freed as they are.
+
+<a id="yaml-parse-copies"></a>
+**YAML parse copies are not wiped.** The gateway overwrites its buffers holding the whole text
+of `gateway.yaml` and of the identity grants file. Parsing that text into settings copies
+individual values inside the YAML and JSON parsers and into the loaded config, and those
+copies are not overwritten.
 
 For the full list of what changed in 4.0, see [UPGRADING-4.0.md](UPGRADING-4.0.md).

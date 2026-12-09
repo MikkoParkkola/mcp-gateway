@@ -95,21 +95,38 @@ impl MetaMcp {
         if let Some((effect, source)) = effect {
             noted.note_effect(effect, source);
         }
-        let decision = Box::new(noted.decision(
-            crate::security::decision_record::Decided::Replayed,
-            crate::security::decision_record::Refused::No,
-            self.live_config().as_deref(),
-        ));
+        let decision = Box::new(
+            noted.decision(
+                crate::security::decision_record::Decided::Replayed,
+                crate::security::decision_record::Refused::No,
+                (
+                    caller
+                        .generation
+                        .map(crate::config_reload::Generation::stamp),
+                    self.live_config().as_deref(),
+                ),
+                caller.credential_kind,
+            ),
+        );
+        // The envelope's parts the entry reads; its hash only when the stored
+        // facts carry none.
+        let hash = if facts.request_hash().is_some() {
+            super::record::RequestHash::Carried
+        } else {
+            super::record::RequestHash::Derive
+        };
+        let record_args = super::record::RecordArgs::named(&envelope).for_log(&envelope, hash);
         match self
             .write_invocation(
                 log,
-                &envelope,
+                &record_args,
                 session_id,
-                caller,
+                crate::security::audit::AuditWho::from_caller(caller),
                 &trace_id,
                 &facts,
                 attribution,
                 decision,
+                super::super::super::grant_audit::open_slot_recorded(),
             )
             .await
         {

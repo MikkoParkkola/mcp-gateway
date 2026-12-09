@@ -26,9 +26,7 @@ pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// later than `deadline`.
 fn take_lock(lock_path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, StoreError> {
     lock_file_blocking(lock_path, "the secret vault", deadline).map_err(|e| match e {
-        NotLocked::Busy => StoreError::Failed(
-            "another save held the vault lock until the deadline; nothing was written".to_owned(),
-        ),
+        NotLocked::Busy => StoreError::Busy,
         NotLocked::Failed(why) | NotLocked::Refused(why) => {
             StoreError::Failed(format!("cannot take the vault lock: {why}"))
         }
@@ -104,9 +102,11 @@ pub(crate) struct NewSecret<'a> {
 pub(crate) enum SaveError<E> {
     /// Refused before anything was written.
     Refused(StoreError),
-    /// A store or index write failed; this save's entries were removed.
+    /// A store or index write failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Store(StoreError),
-    /// The caller's commit failed; this save's entries were removed.
+    /// The caller's commit failed; this save's entries were rolled back
+    /// (best effort: see [`save_secrets`]).
     Commit(E),
 }
 
@@ -114,8 +114,12 @@ pub(crate) enum SaveError<E> {
 /// their reference texts, in order. All or nothing (ADR-024).
 ///
 /// `commit` writes the config. It must leave the old config in force when it
-/// returns `Err`, since every new entry is then removed; a panic inside it
-/// removes them too. The lock order is reload, then config sidecar, then
+/// returns `Err`, since the new entries are then rolled back; a panic inside it
+/// rolls them back too. Rollback is best effort: a create that timed out, or
+/// an entry whose in-flight lock is held or unusable, or whose delete fails or
+/// times out, is kept. A kept
+/// entry stays live in the index, so the unused listing offers it while it
+/// still exists. The lock order is reload, then config sidecar, then
 /// vault: a caller holding either of the first two takes it before this.
 ///
 /// # Errors
@@ -253,7 +257,22 @@ impl Written {
         let mut removed = BTreeSet::new();
         let mut kept = Vec::new();
         for name in self.created.iter().rev() {
-            match store.delete(name) {
+            // Under the name's in-flight lock, as every delete runs, so a late
+            // call from this rollback and a later delete of the same name never
+            // reach the store at once. No mark is written: a name whose delete
+            // does not finish stays live in the index, so the listing still
+            // offers it, and the lock holds any later delete back until the
+            // late call is over. A lock held elsewhere or unusable keeps the
+            // name rather than deleting without it.
+            let held = match super::inflight::take(&vault.index, name) {
+                Ok(held) => held,
+                Err(why) => {
+                    tracing::warn!(entry = %name, ?why, "a rolled-back secret entry is kept: its in-flight lock was not taken");
+                    kept.push(name.clone());
+                    continue;
+                }
+            };
+            match store.delete_holding(name, held) {
                 Ok(()) => {
                     removed.insert(name.as_str());
                 }
@@ -371,8 +390,61 @@ pub(crate) fn unused_entries_until(
     referenced: &BTreeSet<String>,
     deadline: Instant,
 ) -> Result<Vec<UnusedEntry>, StoreError> {
+    unused_and_pending_until(vault, stores, referenced, deadline).0
+}
+
+/// An entry whose delete may still be running: the probe kept its mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingEntry {
+    pub(crate) name: String,
+    pub(crate) store: StoreKind,
+    /// When the delete's intent line was written.
+    pub(crate) since_ms: u64,
+    /// The fixed word for the error that kept the mark, when one did.
+    pub(crate) class: Option<&'static str>,
+}
+
+/// [`unused_entries_until`], plus every entry the probe left pending. A
+/// pending entry is neither surely there nor surely gone, so its store is not
+/// asked: it is listed as pending, never as unused. The pending rows stand
+/// even when an ordinary entry's existence check fails.
+pub(crate) fn unused_and_pending_until(
+    vault: &Vault,
+    stores: &[&dyn SecretStore],
+    referenced: &BTreeSet<String>,
+    deadline: Instant,
+) -> (Result<Vec<UnusedEntry>, StoreError>, Vec<PendingEntry>) {
     // A save holding the lock may have created entries it has not committed.
-    let _lock = take_lock(&vault.lock_path, deadline)?;
+    let _lock = match take_lock(&vault.lock_path, deadline) {
+        Ok(lock) => lock,
+        Err(error) => return (Err(error), Vec::new()),
+    };
+    // A delete's mark is settled first where no call can still be running, so
+    // an entry whose late delete landed is not listed again.
+    let mut pending = Vec::new();
+    for (mark, store, probed) in super::inflight::probe_all(&vault.index, stores) {
+        tracing::debug!(entry = %mark.name, store = store.as_str(), ?probed, "a pending delete was probed");
+        if let super::inflight::Probed::Kept { class } = probed {
+            pending.push(PendingEntry {
+                name: mark.name,
+                store,
+                since_ms: mark.at_ms,
+                class: class.map(|class| class.word),
+            });
+        }
+    }
+    let unused = unused_listed(vault, stores, referenced, &pending);
+    (unused, pending)
+}
+
+/// The ordinary unused entries: every live row not referenced and not pending
+/// whose store says it exists.
+fn unused_listed(
+    vault: &Vault,
+    stores: &[&dyn SecretStore],
+    referenced: &BTreeSet<String>,
+    pending: &[PendingEntry],
+) -> Result<Vec<UnusedEntry>, StoreError> {
     let mut unused = Vec::new();
     for live in vault.index.live()? {
         if referenced.contains(&live.name) {
@@ -382,6 +454,12 @@ pub(crate) fn unused_entries_until(
         let Some(store) = stores.iter().find(|s| s.kind().as_str() == live.store) else {
             continue;
         };
+        if pending
+            .iter()
+            .any(|mark| mark.name == live.name && mark.store == store.kind())
+        {
+            continue;
+        }
         if store.exists(&live.name)? {
             unused.push(UnusedEntry {
                 name: live.name,

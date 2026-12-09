@@ -34,7 +34,9 @@ include = [
     "demo.tape",
     "src/**",
     "scripts/dev/test-parts-build.rs",
+    "scripts/dev/official-build.rs",
     "tests/**",
+    "ui-tests/asset-names.mjs",
     "benches/**",
     "benchmarks/public_claims.json",
     "benchmarks/discovery_response_fixture.json",
@@ -82,6 +84,7 @@ include = [
     "deploy/kubernetes/enterprise-alpha/values.enterprise.example.yaml",
     "deploy/single-node/docker-compose.yaml",
     "Dockerfile",
+    "docs/CLI.md",
     "docs/CLIENTS.md",
     "docs/DEPLOYMENT.md",
     "docs/identity_grants.md",
@@ -105,6 +108,7 @@ include = [
     "docs/runtime/descriptor_spec.md",
     "docs/runtime/divergence_registry.md",
     "docs/runtime/substrate_mapping.md",
+    "docs/SECURITY_POSTURE.md",
     "docs/SHADOW_SCAN.md",
     "docs/TEAM_DEPLOYMENT.md",
     "docs/trustcard.md",
@@ -305,14 +309,19 @@ nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
+# Renders the man page in the release build's example and in its row; never linked into the binary.
+clap_mangen = "0.2"
 # `test-util` for `start_paused`: the list-drain budget cell (MIK 7570).
 tokio = { version = "1.52", features = ["test-util"] }
 tokio-test = "0.4"
@@ -325,16 +334,18 @@ serde_urlencoded = "0.7"
 # MIK-8512: a compressed-body row for the doctor npm lookup (already in Cargo.lock).
 flate2 = "1.1"
 criterion = { version = "0.8", features = ["html_reports"] }
-jsonschema = { version = "0.60.0", default-features = false }
+jsonschema = { version = "0.61.2", default-features = false }
 # MIK-8387 boundary pins: parse the crate's own source (already in Cargo.lock).
 syn = { version = "2.0.119", features = ["full", "visit"] }
 # The mutant-site scan (src/mutant_scan.rs) walks raw token trees (already in Cargo.lock).
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+# The owner-surface pin prints a parsed file back as tokens (already in Cargo.lock).
+quote = "1.0.47"
 
 # The preview relay's rows listen on a Unix socket with a backlog of one (rustix `net`), to stall a
 # connect; tests only (already in Cargo.lock, no new crate).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1.1", features = ["net"] }
+rustix = { version = "1.1", features = ["net", "pty"] }
 
 [features]
 default = ["a2a", "webui", "config-export", "cost-governance", "firewall", "discovery", "semantic-search", "tool-profiles", "metrics"]
@@ -382,6 +393,24 @@ name = "task_upstream_recovery_sdk"
 path = "tests/task_upstream_recovery_sdk.rs"
 required-features = ["task-sdk-recovery"]
 
+# The preview sandbox's integration rows call its test-only doors. They need
+# `--features sandbox-fixtures` (CI builds --all-features); without it cargo
+# skips these three targets.
+[[test]]
+name = "preview_sandbox_linux"
+path = "tests/preview_sandbox_linux.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_linux_fetch"
+path = "tests/preview_sandbox_linux_fetch.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_inherited_fd"
+path = "tests/preview_sandbox_inherited_fd.rs"
+required-features = ["sandbox-fixtures"]
+
 [[bench]]
 name = "gateway_benchmarks"
 harness = false
@@ -398,7 +427,7 @@ strip = true
 
 [lints.rust]
 unsafe_code = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(coverage)', 'cfg(mutants)', 'cfg(reads_token_probe)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(coverage)', 'cfg(mutants)', 'cfg(reads_token_probe)', 'cfg(tokio_unstable)'] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

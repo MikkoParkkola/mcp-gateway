@@ -82,6 +82,24 @@ test('S4 a refused key keeps the sign-in view, says so, and is not kept', async 
   await page.keyboard.press('Enter');
   await expect(page.locator('.signin-error')).toHaveText('Paste an API key, or use the sign-in link.');
   expect(seen.length).toBe(before);
+  // R14(b): a public status path now answers a key it cannot validate with
+  // 401 rather than a signed-out 200; the page reacts in the same words.
+  await page.unroute('**/ui/api/status');
+  const refusedWith = [];
+  await page.route('**/ui/api/status', (route) => {
+    refusedWith.push(route.request().headers().authorization ?? '');
+    return route.fulfill({ status: 401, json: {} });
+  });
+  await page.locator('#signin-key').fill('mcpg_stale');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.signin-error'), 'R14(b): a 401 key check gives the refusal sentence')
+    .toHaveText('That key was not accepted.');
+  await expect(page.locator('#signin-key'), 'R14(b): the field is marked refused')
+    .toHaveAttribute('aria-invalid', 'true');
+  // The refused key is dropped: the shell's next API call presents none.
+  const url = await page.evaluate(() => document.querySelector('script[type="module"][src^="/ui/assets/"]').src);
+  await page.evaluate(async (u) => (await import(u)).api('/ui/api/status').catch(() => null), url);
+  expect(refusedWith.at(-1), 'R14(b): the 401 key is not presented again').toBe('');
 });
 
 for (const width of WIDTHS) {
@@ -213,6 +231,8 @@ test.describe('sign-in on a touch screen', () => {
   test('S11 the sign-in button is at least 44 px tall', async ({ page }) => {
     await gate(page);
     await page.goto('/ui/overview/status');
+    // The sign-in view draws only once the status answer arrives; a hidden button measures 0.
+    await expect(page.locator('#signin')).toBeVisible();
     const h = await page.locator('#signin button[type="submit"]').evaluate((b) => b.getBoundingClientRect().height);
     expect(h).toBeGreaterThanOrEqual(44);
   });

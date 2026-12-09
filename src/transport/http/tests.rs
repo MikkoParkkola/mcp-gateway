@@ -29,6 +29,10 @@ mod session_expiry;
 /// Unix only: the row holds its port with `SO_REUSEPORT`.
 #[cfg(unix)]
 mod session_expiry_resend;
+/// The W3C trace pair each HTTP send attempt carries (uses the resend row's
+/// request reader, so Unix only as that row is).
+#[cfg(unix)]
+mod trace_forward;
 
 /// An unpinned flavour connects as a Streamable pin does (MIK-8044).
 mod unpinned_flavour;
@@ -402,6 +406,9 @@ async fn drop_aborts_refresh_task_without_close() {
 
 #[path = "status_typing_tests.rs"]
 mod status_typing;
+
+#[path = "response_cap_tests.rs"]
+mod response_cap;
 
 /// MIK-8339: an OAuth transport always shares one login gate with its client.
 /// A gated client keeps its own gate; an ungated one is given the transport's.

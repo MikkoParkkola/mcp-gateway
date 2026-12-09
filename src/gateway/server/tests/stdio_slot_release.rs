@@ -5,7 +5,7 @@
 //! when the answer never reaches the writer: withheld by the read judge,
 //! refused by its delivery record, cancelled before it was queued, or still
 //! queued when the session ended. Driven through the real read loop, with the
-//! session's Meta-MCP read through the `stdio_meta_mcp_for_test` seam.
+//! session's Meta-MCP read through the `meta_mcp_for_test` seam.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -151,7 +151,7 @@ async fn open_unboxed(setup: Setup, capacity: usize) -> Session {
         .await
         .expect("gateway boots")
         .with_data_dir(dir.path().to_path_buf());
-    let meta = gateway.stdio_meta_mcp_for_test();
+    let meta = gateway.meta_mcp_for_test();
     let (stdin, input) = tokio::io::duplex(64 * 1024);
     let (output, reader) = tokio::io::duplex(capacity);
     let task = tokio::spawn(async move { gateway.run_stdio_on(input, output, None).await });

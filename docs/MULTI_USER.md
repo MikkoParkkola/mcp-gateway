@@ -63,6 +63,27 @@ A static bearer that was handed out for a single-user deployment keeps working
 as an unrestricted credential after you enable the key server. Inventory them,
 and keep the master bearer operator-only.
 
+### Adding the first API key from the web UI
+
+On a gateway whose only credential is the bearer token, the first API key you
+create in the web UI (or with `POST /ui/api/keys`) makes two
+credentials, which is multi-user. A running gateway never changes that, so the
+key is written to `gateway.yaml` and its secret shown once, but it starts to
+work only after a restart:
+
+- Until the restart, the new secret is refused and the bearer token stays the
+  only credential.
+- `gateway.yaml` takes no other change that keeps the key: the UI routes answer
+  409 `restart_pending` naming the key (a change with a fault of its own is
+  refused for that fault instead), and a hand edit is refused at reload.
+  The gateway status (`GET /ui/api/gateway`) lists the waiting keys, with
+  the start command where the platform has one while a start from the file
+  would succeed, or the reason it would be refused. An admin sees the same as
+  a banner under the top bar of every web UI page, with Copy for the command.
+  It is read again on every page you open and after every change you make,
+  and shows when it was last checked.
+- To cancel, revoke the key before restarting; the freeze ends at once.
+
 ## 1. Who is calling
 
 The key server verifies an OIDC token from your identity provider and exchanges
@@ -107,6 +128,47 @@ provider, so keep provider token lifetimes short.
 Key-server audit lines record the caller's subject and issuer, and the email only as `email_hash`, a keyed hash: the same email always gives the same value on one gateway, so one person's records still correlate, but the email itself is not written. The hash key is `key-server-email-hmac.json` in the gateway data directory; back it up (see the backup runbook). The key server requires the audit log (`security.transparency_log.enabled`).
 
 Some identity providers use the email address as the OIDC subject. The subject is the identifier tokens and revocation key on, so the gateway keeps it as it is, and such subjects reach the audit log unchanged. For each provider that sends email-shaped subjects, the gateway logs one WARN naming the provider; the warning carries only the subject's `email_hash`. Providers with opaque subjects are fully covered.
+
+### Admin writes in the audit log: intents and outcomes
+
+An admin write (a settings save, an API key created or revoked, a backend
+added or changed, a configuration adopted or restored) is logged twice: an
+intent record before anything changes, then the request's `admin_action`
+record once it has finished. A write refused before it got that far (for
+example a settings save refused before its intent) leaves only the
+`admin_action`, with no `intent_id`.
+
+- **An intent with no `admin_action` for the same request means the write was
+  not confirmed.** The log cannot tell you whether it took effect, so treat it
+  as not applied until you have checked both the configuration on disk and
+  what the running gateway uses (a key, for one, can be on disk and wait for a
+  restart). This holds for every admin write, not only for settings saves.
+- **A settings save shows once in Activity**, in the list, its counts and its
+  export. A finished save is its `admin_action` row, which carries the
+  `intent_id` of the intent it pairs with and its result in `save_outcome`:
+  - `applied`: the save changed the configuration file, or the reload it ran
+    took up a change (one made outside the UI included).
+  - `unchanged`: the file stayed byte for byte the same and the reload changed
+    nothing.
+  - `stale`: the file had changed since the editor read it, so the save wrote
+    nothing; load it again and redo the edit.
+  - `refused`: the save stopped before its new configuration was written;
+    nothing changed.
+  - `rolled_back`: the new configuration was written, the save then failed,
+    and the previous file was put back.
+  - `unknown`: the gateway cannot tell whether the change took, for example a
+    write it could not confirm, a rollback that failed, or new bytes on disk
+    that the gateway never took up. The audit log file stores this result as
+    `indeterminate`; Activity shows it as `unknown`.
+- **A save with no outcome yet** is a `config_save` row built from its intent.
+  It reads `in_progress` while it is younger than the time a save may take,
+  measured at `as_of`, the moment the read began; this is a judgement by age,
+  not a sign that anything is still running. After that it reads `unknown`.
+- **`unknown` means nobody knows the outcome.** Never read it as applied. The
+  log does not record why the outcome is missing, and the row names no cause.
+- **`outcome` is not the result.** It reads `change` on every admin action,
+  whatever happened, a rolled-back or `unknown` save included; read
+  `save_outcome` for how a save ended.
 
 ### Connecting a remote MCP client (ChatGPT and similar)
 
@@ -410,13 +472,27 @@ callers.
 
 ```yaml
 accounts:
-  # ...existing schema_version, enabled, deployment, instance_id, store_dir,
-  # authority_dir, current_key_id, keys unchanged...
+  # Unchanged from your existing accounts block:
+  enabled: true
+  deployment: single_process
+  instance_id: gateway-a
+  store_dir: /var/lib/mcp-gateway/accounts/store
+  authority_dir: /var/lib/mcp-gateway/accounts/authority
+  current_key_id: current
+  keys:
+    current: env:ACCOUNTS_KEY   # base64 of a 32-byte key
+  # New:
   hosted:
     public_origin: "https://chat.example.com"   # https origin only: no path, query, userinfo or default port
     return_paths: ["/"]                          # absolute paths the outcome page may land on; compared byte-exact
   adapters:
-    - kind: openwebui_signed_header               # existing fields (installation_id, header, issuer, hmac_secret_ref, ...) unchanged
+    - kind: openwebui_signed_header
+      # Unchanged adapter fields:
+      installation_id: owui-prod-1
+      header: X-OpenWebUI-Assertion
+      issuer: open-webui
+      hmac_secret_ref: env:OPENWEBUI_ADAPTER_HMAC
+      allowed_api_key_names: [owui-gateway-key]
       session:                                     # new, required: enables the connect-link bridge; exactly one adapter may carry it
         user_endpoint: "http://127.0.0.1:8090/api/v1/auths/"   # Open WebUI's session-user endpoint; https, or http on a loopback literal
         cookie_name: token                          # Open WebUI's session cookie name (default "token")
@@ -520,6 +596,13 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
   `previous_key_sha256` and `previous_expires_at` (DEPLOYMENT.md, "Rotating a key
   without a gap"): the old secret works only until the grace ends, and `principal`
   keeps the key's sessions, grants and tasks. A leaked key gets no grace.
+  Why `principal` matters for a rotation by hand: a key's identity is its
+  entry's `principal` field when it has one, and otherwise the first 12 hex
+  digits of its current digest. So changing only `key_sha256` on an entry with
+  no `principal` gives the key a new identity, and its sessions, grants and
+  tasks stay with the old one. Before such an edit, copy those 12 digits into a
+  `principal` field. A rotation through `POST /ui/api/keys/{name}/rotate`
+  writes it for you.
 - `mtls` or a TLS terminator in front. Bearer tokens on plain HTTP are readable
   by anything on the path, and the gateway refuses backend URLs that carry
   credentials over plain HTTP for the same reason.

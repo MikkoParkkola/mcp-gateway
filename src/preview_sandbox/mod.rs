@@ -4,7 +4,7 @@
 //! tools before the server is added (ADR-027).
 //!
 //! A preview runs inside a per-OS sandbox or does not run at all: where the
-//! host cannot provide one, [`start`] answers a [`Refusal`] naming the reason
+//! host cannot provide one, `start_preview` answers a [`Refusal`] naming the reason
 //! and, where one exists, the one-time step that fixes it. There is no
 //! unsandboxed fallback and no setting that turns the sandbox off.
 
@@ -24,44 +24,39 @@ use linux as os;
 /// refused and no helper subcommand exists.
 #[cfg(not(target_os = "linux"))]
 mod os {
-    use super::{Refusal, Started, Target};
+    use super::{Refusal, StartFailed, Started, Target};
 
     pub(super) fn dispatch(_: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
         None
     }
 
-    pub(super) fn start(
-        _: &std::path::Path,
-        _: &Target,
-        _: &[std::path::PathBuf],
-    ) -> Result<Started, Refusal> {
-        Err(Refusal::Unsupported)
-    }
-
-    pub(super) async fn start_fetching(
-        _: &std::path::Path,
-        _: &Target,
-        _: &[std::path::PathBuf],
+    pub(super) async fn start(
+        _: std::path::PathBuf,
+        _: Target,
+        _: Vec<std::path::PathBuf>,
         _: tokio::time::Instant,
-        _: Option<std::ffi::OsString>,
-        _: Option<std::ffi::OsString>,
-    ) -> Result<Started, Refusal> {
-        Err(Refusal::Unsupported)
+        _: (Option<std::ffi::OsString>, Option<std::ffi::OsString>),
+    ) -> Result<Started, Box<StartFailed>> {
+        Err(Box::new(StartFailed {
+            refusal: Refusal::Unsupported,
+            unreaped: None,
+        }))
     }
 
-    pub(super) fn classify(stderr: &str) -> Refusal {
-        Refusal::Step(stderr.trim().to_owned())
+    pub(super) async fn probe(_: &std::path::Path) -> Result<(), Refusal> {
+        Err(Refusal::Unsupported)
     }
 }
 
 mod install;
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::Serialize;
+#[cfg(target_os = "linux")]
 use tokio::io::AsyncReadExt as _;
 
 /// The command to preview: a program and its arguments, as typed.
@@ -72,8 +67,10 @@ pub struct Target {
 }
 
 /// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout, and reads a refusal from stderr. Dropping `child` ends
-/// the sandbox and everything in it.
+/// stdin and stdout. Its stderr belongs to the previewed package as much as
+/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. Dropping `child` ends the
+/// sandbox and everything in it.
 #[derive(Debug)]
 pub struct Started {
     pub child: tokio::process::Child,
@@ -99,13 +96,13 @@ pub struct Isolation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Network {
     /// Where the fetch phase may connect; `None` when there is no fetch phase.
-    pub fetch: Option<&'static str>,
+    pub fetch: Option<String>,
     pub run: &'static str,
 }
 
 impl Isolation {
     #[cfg(target_os = "linux")]
-    fn linux(plan: &linux::plan::Plan) -> Self {
+    fn linux(plan: &linux::plan::Plan, fetch: Option<String>) -> Self {
         Self {
             os: "linux",
             readable: plan
@@ -120,10 +117,7 @@ impl Isolation {
             writable: [linux::plan::HOME, "/tmp", "/dev/null", "/dev/zero", "/proc"]
                 .map(ToOwned::to_owned)
                 .into(),
-            network: Network {
-                fetch: None,
-                run: "none",
-            },
+            network: Network { fetch, run: "none" },
             cleanup: "process namespace killed",
         }
     }
@@ -186,59 +180,140 @@ pub fn dispatch_helper(args: &[OsString]) -> Option<ExitCode> {
     os::dispatch(args)
 }
 
-/// Start `target` in the sandbox. `protected` adds the gateway's own config
-/// paths (the loaded config file's directory) to those it hides itself.
+/// The refusal every uvx command answers until the uv fetch is enabled.
+pub(crate) const UV_NOT_ENABLED: &str = "uvx previews are not enabled in this build";
+
+/// Whether the route may offer `target` a preview at all, before any token
+/// or start: the command plan's own refusals, and the uv gate.
 ///
 /// # Errors
 ///
-/// A [`Refusal`] when the sandbox cannot be set up on this host. The
-/// sandbox's own steps refuse from inside the child; [`probe`] reads those.
-pub fn start(target: &Target, protected: &[PathBuf]) -> Result<Started, Refusal> {
-    let gateway = std::env::current_exe()
-        .map_err(|e| Refusal::Step(format!("finding the gateway binary ({e})")))?;
-    os::start(&gateway, target, protected)
+/// The plan's [`Refusal::Command`], or the uv gate's.
+pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
+    let phases = fetch::plan(target)?;
+    if matches!(phases.fetch, Some(fetch::Fetch::Uv(_))) {
+        return Err(Refusal::Command(UV_NOT_ENABLED.to_owned()));
+    }
+    Ok(())
 }
 
-/// [`start`] with the gateway binary named, for integration tests, whose own
-/// executable is the test harness rather than the gateway.
-///
-/// # Errors
-///
-/// As [`start`].
-#[doc(hidden)]
-pub fn start_with_helper(
-    gateway: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-) -> Result<Started, Refusal> {
-    os::start(gateway, target, protected)
+/// How long a refused start waits for its killed `unshare` to be reaped
+/// before it hands the process back unreaped.
+#[cfg(target_os = "linux")]
+pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
+
+/// A start refused once `unshare` existed: the refusal, and the killed
+/// process when it was not reaped within `TEARDOWN_CAP` (Linux).
+#[derive(Debug)]
+pub(crate) struct StartFailed {
+    // Read by the Linux start and probe, and by the helper-taking start that
+    // only tests and fixtures build; off Linux nothing else reads it.
+    #[cfg_attr(
+        not(any(
+            target_os = "linux",
+            test,
+            feature = "sandbox-fixtures",
+            feature = "webui"
+        )),
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox, the fixtures and the preview route read it"
+        )
+    )]
+    pub(crate) refusal: Refusal,
+    // Read by the Linux probe and the preview route, which reap it; off Linux
+    // without the web UI nothing reads it.
+    #[cfg_attr(
+        not(any(target_os = "linux", feature = "webui")),
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox and the preview route read it"
+        )
+    )]
+    pub(crate) unreaped: Option<tokio::process::Child>,
 }
 
-/// [`start`] after the helper's fetch step: the gateway serves the helper's
-/// control connection and the preview's own proxy until the fetch's
-/// credential has expired, and returns only then, so the run never overlaps
-/// a live credential. `deadline` is the preview's shared deadline.
-///
-/// # Errors
-///
-/// As [`start`], plus any refusal of the fetch step.
-pub async fn start_fetching(
+/// The gateway's own binary, which the sandbox runs as its helper: the one
+/// place a preview reads it.
+fn gateway() -> Result<PathBuf, Refusal> {
+    std::env::current_exe().map_err(|e| Refusal::Step(format!("finding the gateway binary ({e})")))
+}
+
+/// Start `target` in the sandbox, after [`check`]: the fetch phase when the
+/// command plan fetches a package, the run alone otherwise. `protected` adds
+/// the gateway's own config paths (the loaded config file's directory) to
+/// those it hides itself. It answers `Started` only once the helper has
+/// reported its setup over the control connection by `deadline`. A refusal
+/// can come later: the prepare is never cut short, so one that overran the
+/// deadline is refused when it returns, and a refused launch first gives its
+/// killed `unshare` up to `TEARDOWN_CAP` to be reaped. A refusal after
+/// `unshare` existed carries the killed process when it was not reaped.
+// The web UI's preview route calls it; its one other caller is the Linux
+// tp4 uv row.
+#[cfg_attr(
+    not(any(feature = "webui", all(test, target_os = "linux"))),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
+)]
+pub(crate) async fn start_preview(
     target: &Target,
     protected: &[PathBuf],
     deadline: tokio::time::Instant,
-) -> Result<Started, Refusal> {
-    let gateway = std::env::current_exe()
-        .map_err(|e| Refusal::Step(format!("finding the gateway binary ({e})")))?;
-    // A closure: `var_os` is generic, so its path alone is not a `Fn(&str)`.
+) -> Result<Started, Box<StartFailed>> {
+    // Closures: `var_os` is generic, so its path alone is not a `Fn(&str)`.
     let ca_bundle = ambient_ca_bundle(|name| std::env::var_os(name));
     let runtime_dir = ambient_runtime_dir(|name| std::env::var_os(name));
-    os::start_fetching(
-        &gateway,
-        target,
-        protected,
+    start_checked(gateway, target, protected, deadline, ca_bundle, runtime_dir).await
+}
+
+/// `start_preview` with the gateway binary named, for integration tests,
+/// whose own executable is the test harness; `ca_bundle` and `runtime_dir`
+/// stand for `SSL_CERT_FILE` and `XDG_RUNTIME_DIR`, so no test changes the
+/// process environment. Test builds only: the `sandbox-fixtures` feature,
+/// which a release build refuses.
+///
+/// # Errors
+///
+/// The [`Refusal`] of `start_preview`, after its command check.
+#[cfg(any(test, feature = "sandbox-fixtures"))]
+#[doc(hidden)]
+pub async fn start_preview_with_helper(
+    gateway: &std::path::Path,
+    target: &Target,
+    protected: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
+    runtime_dir: Option<OsString>,
+) -> Result<Started, Refusal> {
+    let gateway = || Ok(gateway.to_owned());
+    start_checked(gateway, target, protected, deadline, ca_bundle, runtime_dir)
+        .await
+        .map_err(|failed| failed.refusal)
+}
+
+/// [`check`], then the gateway binary, then the OS's start.
+async fn start_checked(
+    gateway: impl FnOnce() -> Result<PathBuf, Refusal>,
+    target: &Target,
+    protected: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
+    runtime_dir: Option<OsString>,
+) -> Result<Started, Box<StartFailed>> {
+    let refused = |refusal| {
+        Box::new(StartFailed {
+            refusal,
+            unreaped: None,
+        })
+    };
+    check(target).map_err(refused)?;
+    let gateway = gateway().map_err(refused)?;
+    let ambient = (ca_bundle, runtime_dir);
+    os::start(
+        gateway,
+        target.clone(),
+        protected.to_vec(),
         deadline,
-        ca_bundle,
-        runtime_dir,
+        ambient,
     )
     .await
 }
@@ -256,72 +331,142 @@ fn ambient_runtime_dir(lookup: impl Fn(&str) -> Option<OsString>) -> Option<OsSt
     lookup("XDG_RUNTIME_DIR")
 }
 
-/// [`start_fetching`] with the gateway binary named, for integration tests,
-/// as [`start_with_helper`] is for [`start`]; `ca_bundle` and `runtime_dir`
-/// stand for the `SSL_CERT_FILE` and `XDG_RUNTIME_DIR` values, so no test
-/// changes the process environment.
-///
-/// # Errors
-///
-/// As [`start_fetching`].
-#[doc(hidden)]
-pub async fn start_fetching_with_helper(
-    gateway: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-    deadline: tokio::time::Instant,
-    ca_bundle: Option<OsString>,
-    runtime_dir: Option<OsString>,
-) -> Result<Started, Refusal> {
-    os::start_fetching(gateway, target, protected, deadline, ca_bundle, runtime_dir).await
-}
-
 /// How long the probe's `/bin/true` may take through the whole setup.
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
-/// Run the real setup once with `/bin/true` as the target. Any failure is the
-/// refusal every command preview answers.
+/// The probe with the gateway binary named, for integration tests, as
+/// [`start_preview_with_helper`] is for `start_preview`. Test builds only:
+/// the `sandbox-fixtures` feature, which a release build refuses.
 ///
 /// # Errors
 ///
 /// The [`Refusal`] naming the step that failed.
-pub async fn probe() -> Result<(), Refusal> {
-    let target = Target {
-        program: PathBuf::from("/bin/true"),
-        args: Vec::new(),
-    };
-    let Started { mut child, .. } = start(&target, &[])?;
-    drop(child.stdin.take());
-    let mut stderr = child.stderr.take();
-    let finished = tokio::time::timeout(PROBE_DEADLINE, async {
-        let mut text = String::new();
-        if let Some(stderr) = stderr.as_mut() {
-            // Bounded by the deadline; the helper prints one line at most.
-            let _ = stderr.take(64 * 1024).read_to_string(&mut text).await;
+#[cfg(any(test, feature = "sandbox-fixtures"))]
+#[doc(hidden)]
+pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal> {
+    os::probe(gateway).await
+}
+
+/// What the probe's sandbox printed, from its untouched stderr: at most
+/// 64 KiB, read within 1 s.
+#[cfg(target_os = "linux")]
+async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
+    let mut text = String::new();
+    if let Some(stderr) = stderr {
+        let mut capped = stderr.take(64 * 1024);
+        let read = capped.read_to_string(&mut text);
+        let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
+    }
+    text
+}
+
+/// The probe that got no answer by its deadline.
+fn probe_unanswered() -> Refusal {
+    Refusal::Step(format!(
+        "the probe (no answer within {} s)",
+        PROBE_DEADLINE.as_secs()
+    ))
+}
+
+/// Whether this host runs command previews, asked by the route before each
+/// preview. A success is kept for the life of the process; a refusal is not,
+/// so the next call probes again. One probe runs at a time.
+pub(crate) struct Availability {
+    available: std::sync::atomic::AtomicBool,
+    probing: tokio::sync::Mutex<()>,
+}
+
+/// A probe run: it answers through the sender, then returns once its own
+/// cleanup is done.
+type ProbeAnswer = tokio::sync::oneshot::Sender<Result<(), Refusal>>;
+
+impl Availability {
+    const fn new() -> Self {
+        Self {
+            available: std::sync::atomic::AtomicBool::new(false),
+            probing: tokio::sync::Mutex::const_new(()),
         }
-        (child.wait().await, text)
-    })
-    .await;
-    match finished {
-        Ok((Ok(status), _)) if status.success() => Ok(()),
-        Ok((Ok(_), stderr)) => Err(os::classify(&stderr)),
-        Ok((Err(e), _)) => Err(Refusal::Step(format!("waiting for the probe ({e})"))),
-        // Dropping the child kills `unshare` and the namespace with it.
-        Err(_) => Err(Refusal::Step(format!(
-            "the probe (no answer within {} s)",
-            PROBE_DEADLINE.as_secs()
-        ))),
+    }
+
+    /// Ok once any probe has succeeded; otherwise probe, one at a time. The
+    /// whole call, the wait for a running probe included, is bounded by
+    /// [`PROBE_DEADLINE`]. The probe runs in its own task, which holds the
+    /// lock until the probe has cleaned up, so a caller that gives up never
+    /// leaves a second probe running beside the first.
+    async fn check_with<F, P>(&'static self, probe: P) -> Result<(), Refusal>
+    where
+        P: FnOnce(ProbeAnswer) -> F,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        use std::sync::atomic::Ordering;
+        if self.available.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let call = async {
+            let guard = self.probing.lock().await;
+            // A probe that finished while this caller queued may have answered.
+            if self.available.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let (sent, sent_to) = tokio::sync::oneshot::channel();
+            let probing = probe(sent);
+            tokio::spawn(async move {
+                let reply = async {
+                    let got = tokio::time::timeout(PROBE_DEADLINE, sent_to).await;
+                    let got = got.ok().and_then(Result::ok);
+                    let got = got.unwrap_or_else(|| Err(probe_unanswered()));
+                    if got.is_ok() {
+                        self.available.store(true, Ordering::Release);
+                    }
+                    let _ = answer.send(got);
+                };
+                // The answer goes out at once; the lock stays until cleanup.
+                tokio::join!(probing, reply);
+                drop(guard);
+            });
+            answered.await.unwrap_or_else(|_| Err(probe_unanswered()))
+        };
+        tokio::time::timeout(PROBE_DEADLINE, call)
+            .await
+            .unwrap_or_else(|_| Err(probe_unanswered()))
     }
 }
 
-static AVAILABILITY: tokio::sync::OnceCell<Result<(), Refusal>> =
-    tokio::sync::OnceCell::const_new();
+static AVAILABILITY: Availability = Availability::new();
 
-/// The probe's answer, run once and kept for the life of the process.
-pub async fn availability() -> &'static Result<(), Refusal> {
-    AVAILABILITY.get_or_init(probe).await
+/// The host's answer: see [`Availability`]. The web UI's preview route asks
+/// it before each describe; its rows ask [`ask`] on their own instances.
+#[cfg_attr(
+    not(feature = "webui"),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
+)]
+pub(crate) async fn availability() -> Result<(), Refusal> {
+    ask(&AVAILABILITY, gateway).await
 }
 
+/// `on`'s answer, probing (the real setup once, with `/bin/true` as the
+/// target) with the gateway binary `gateway` names. Any failure is the
+/// refusal every command preview answers.
+async fn ask(
+    on: &'static Availability,
+    gateway: impl FnOnce() -> Result<PathBuf, Refusal> + Send + 'static,
+) -> Result<(), Refusal> {
+    on.check_with(|answer| async move {
+        let probed = match gateway() {
+            Ok(gateway) => os::probe(&gateway).await,
+            Err(refusal) => Err(refusal),
+        };
+        let _ = answer.send(probed);
+    })
+    .await
+}
+
+#[cfg(test)]
+mod availability_rows;
+#[cfg(tp1)]
+#[cfg(test)]
+mod check_tests;
 mod fetch_output;
 #[cfg(tp1)]
 #[cfg(test)]
@@ -330,20 +475,65 @@ mod seam_tests;
 #[cfg(test)]
 mod staged_tests;
 
-/// Off Linux a fetching preview is refused as unsupported, like every other
-/// preview there (the non-Linux `os` stub).
+/// The one place each refusal's user-facing text is pinned as a literal; the
+/// route's rows compare against these values, not a second copy.
+#[cfg(tp1)]
+#[cfg(test)]
+#[test]
+fn every_refusal_reads_its_pinned_text() {
+    let addable = "; the server can still be added without a preview";
+    let table = [
+        (
+            Refusal::AppArmorRestricted,
+            "command previews need unprivileged user namespaces, which this host's AppArmor \
+             restricts (kernel.apparmor_restrict_unprivileged_userns = 1); the one-time fix, \
+             as root, is the AppArmor profile in SECURITY.md, loaded with apparmor_parser -r",
+        ),
+        (
+            Refusal::UserNamespacesDisabled,
+            "command previews need user namespaces, which this host's hardening turns off \
+             (user.max_user_namespaces = 0)",
+        ),
+        (
+            Refusal::Container,
+            "command previews cannot nest their sandbox inside a container; preview from a \
+             host install",
+        ),
+        (
+            Refusal::MissingTool("util-linux unshare"),
+            "command previews need util-linux unshare, which is not installed",
+        ),
+        (
+            Refusal::Unsupported,
+            "command previews need a sandbox this platform does not have in 4.0.0",
+        ),
+        (
+            Refusal::Step("binding".to_owned()),
+            "the command preview sandbox failed at binding",
+        ),
+        (
+            Refusal::Command("its quoting does not parse".to_owned()),
+            "this command cannot be previewed: its quoting does not parse",
+        ),
+    ];
+    for (refusal, text) in table {
+        assert_eq!(refusal.to_string(), format!("{text}{addable}"));
+    }
+}
+
+/// Off Linux every preview is refused as unsupported, fetching or not (the
+/// non-Linux `os` stub).
 #[cfg(tp1)]
 #[cfg(all(test, not(target_os = "linux")))]
 #[tokio::test]
-async fn start_fetching_is_unsupported_off_linux() {
+async fn a_preview_is_unsupported_off_linux() {
     let target = Target {
         program: PathBuf::from("/bin/true"),
         args: Vec::new(),
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    let started =
-        start_fetching_with_helper(Path::new("/bin/true"), &target, &[], deadline, None, None)
-            .await;
+    let gateway = std::path::Path::new("/bin/true");
+    let started = start_preview_with_helper(gateway, &target, &[], deadline, None, None).await;
     assert!(matches!(started, Err(Refusal::Unsupported)));
 }
 

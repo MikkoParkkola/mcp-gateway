@@ -15,6 +15,7 @@ use crate::identity_grants::GrantSubject;
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::protocol::meta::Declared;
 use crate::protocol::mrtr::RetryFields;
+use crate::security::transparency_log::issuance::TokenOnCall;
 
 /// Snapshot of the creating request's identity, rebuilt as a borrowed caller
 /// context at dispatch. `task` is always `None` on the rebuilt context so the
@@ -47,6 +48,8 @@ pub(crate) struct OwnedCallerContext {
     authentication: Authentication,
     /// How the creating request presented its credential (D1-c audit `who`).
     credential_kind: crate::security::audit::CredentialKind,
+    /// Whether the creating request matched its key's previous secret.
+    previous_secret: bool,
     admin: crate::gateway::authz::AdminStanding,
     input_capabilities: Declared,
     session_id: Option<String>,
@@ -73,6 +76,7 @@ pub(crate) struct OwnedCallerContext {
     /// taken from that request's memo when this context is built. In memory
     /// only: a restart settles a task rather than running it again.
     judged: crate::gateway::meta_mcp::visible::memo::Judged,
+    token: Option<TokenOnCall>,
 }
 
 impl OwnedCallerContext {
@@ -89,11 +93,13 @@ impl OwnedCallerContext {
         record_principal: crate::gateway::record_principal::RecordPrincipal,
         authentication: Authentication,
         credential_kind: crate::security::audit::CredentialKind,
+        previous_secret: bool,
         admin: crate::gateway::authz::AdminStanding,
         input_capabilities: Declared,
         session_id: Option<String>,
         protocol_revision: Option<String>,
         attestation: Option<String>,
+        token: Option<TokenOnCall>,
     ) -> Self {
         // The very string the admission request is keyed on, passed in from the
         // one construction site: it is the durable task's owner, not a display
@@ -110,6 +116,7 @@ impl OwnedCallerContext {
             record_principal,
             authentication,
             credential_kind,
+            previous_secret,
             admin,
             input_capabilities,
             session_id,
@@ -122,6 +129,7 @@ impl OwnedCallerContext {
             },
             dispatch_log: std::sync::Arc::default(),
             judged: crate::gateway::meta_mcp::visible::memo::judged(),
+            token,
         }
     }
 
@@ -168,6 +176,13 @@ impl OwnedCallerContext {
     }
 
     /// What the caller proved at submit, to find its own catalogue slot.
+    /// The exchanged token the creating request was made with: each step's
+    /// dispatch reopens it as the call's token, since a task-local does not
+    /// reach the spawned worker.
+    pub(crate) fn token(&self) -> Option<&TokenOnCall> {
+        self.token.as_ref()
+    }
+
     pub(crate) fn verified_identity(&self) -> Option<&VerifiedIdentity> {
         self.verified_identity.as_ref()
     }
@@ -191,6 +206,13 @@ impl OwnedCallerContext {
     #[cfg(test)]
     pub(crate) fn credential_principal_for_test(&self) -> &str {
         &self.credential_principal
+    }
+
+    /// Test-only: the creating request's previous-secret match this context
+    /// carries into its worker (erratum 4's W3c-cap and W3c-u rows).
+    #[cfg(test)]
+    pub(crate) fn previous_secret_for_test(&self) -> bool {
+        self.previous_secret
     }
 
     /// Rebuild the dispatch funnel.
@@ -249,6 +271,8 @@ impl OwnedCallerContext {
             record_principal: self.record_principal.clone(),
             authentication: self.authentication,
             credential_kind: self.credential_kind,
+            // The creating request's own previous-secret match (ROTATE.2w).
+            previous_secret: self.previous_secret,
             // No second lease. The worker's execution is admitted durably in
             // `Mode::Task`, and a `Mode::Sync` lease on the same principal and
             // key would refuse the very task it was taken for; there is also no

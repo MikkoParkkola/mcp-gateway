@@ -145,22 +145,23 @@ async fn stdio_serve_obeys_audit_required() {
 }
 
 /// P2c2: the derived default is not written back. The CLI writers load the
-/// file literally and re-serialise the whole config (`edit_config` with
-/// `CommentLoss::Rewrite`), so a value resolved at load would add an
+/// file literally and re-serialise the whole config (`plan_config` then
+/// `apply` with `CommentLoss::Rewrite`), so a value resolved at load would add an
 /// `enabled` line nobody wrote. The edit changes the port so the write
 /// cannot be skipped as a no-op.
 #[test]
 fn a_rewrite_does_not_write_the_derived_audit_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_config(&dir, AUTH_ON);
-    mcp_gateway::config_persistence::edit_config(
+    mcp_gateway::config_persistence::plan_config(
         &path,
         mcp_gateway::config_persistence::CommentLoss::Rewrite,
         |config| {
             config.server.port = 39_401;
-            Ok(())
+            Ok(mcp_gateway::cli_support::SecretPlan::none())
         },
     )
+    .and_then(mcp_gateway::config_persistence::ConfigPlan::apply)
     .expect("the rewrite succeeds");
     let text = std::fs::read_to_string(&path).expect("read back");
     let written: yaml::Value = yaml::from_str(&text).expect("valid YAML");
@@ -215,4 +216,75 @@ fn the_environment_sets_the_audit_switch_both_ways() {
     let on = on.expect("auth off with the variable set to true loads");
     assert_eq!(on.security.transparency_log.enabled, Some(true));
     assert!(on.security.transparency_log.is_enabled(on.auth.enabled));
+}
+
+/// STARTREC.2 where the operator reads it: a `serve` start that meets a pending write it cannot
+/// recover exits non-zero, and its stderr, at the default log level, names the journal and the
+/// steps to finish by hand. Three causes: the config the recovery would restore does not load (auth
+/// on with its log off), it names a reserved writer slot (whose name the line must keep), and its
+/// log cannot open (its folder is a regular file).
+#[test]
+fn a_refused_recovery_tells_the_operator_how_to_finish_on_stderr() {
+    use sha2::Digest as _;
+    for cause in [
+        "the restored config does not load",
+        "the restored config names a reserved slot",
+        "the restored log cannot open",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-folder");
+        std::fs::write(&blocker, "a plain file").unwrap();
+        let restored = if cause.ends_with("does not load") {
+            format!("{AUTH_ON}{LOG_OFF}")
+        } else if cause.ends_with("reserved slot") {
+            "backends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n    description: \"env:MCPGW_PENDING_SLOT_X\"\n".to_owned()
+        } else {
+            let log = blocker.join("audit.jsonl").display().to_string();
+            format!("security:\n  transparency_log:\n    enabled: true\n    path: {log:?}\n")
+        };
+        let config = write_config(&dir, "server:\n  port: 9\n");
+        let target = std::fs::canonicalize(&config).unwrap();
+        let staged = target.with_file_name(".gateway.yaml.replace-original");
+        mcp_gateway::gateway::test_helpers::write_owner_only(&staged, &restored).unwrap();
+        let journal = target.with_file_name(".gateway.yaml.replace-journal");
+        let pending = serde_json::json!({
+            "original_revision": hex::encode(sha2::Sha256::digest(restored.as_bytes())),
+            "state": "staged",
+            "version": 1,
+            "original": staged,
+            "target": target,
+        });
+        mcp_gateway::gateway::test_helpers::write_owner_only(&journal, pending.to_string())
+            .unwrap();
+
+        let output = gateway_bin::command(dir.path(), gateway_bin::Inherit::Environment)
+            .env_remove("RUST_LOG")
+            .current_dir(dir.path())
+            .args(["--config", config.to_str().unwrap(), "serve", "--stdio"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run the shipped binary");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{cause}: refused: {stderr}");
+        for told in [
+            ".gateway.yaml.replace-journal",
+            "original_revision",
+            "Nothing was recovered",
+        ] {
+            assert!(
+                stderr.contains(told),
+                "{cause}: stderr says {told:?}: {stderr}"
+            );
+        }
+        assert!(
+            journal.exists(),
+            "{cause}: the journal stays for the hand recovery"
+        );
+        if cause.ends_with("reserved slot") {
+            assert!(
+                stderr.contains("MCPGW_PENDING_SLOT_X"),
+                "{cause}: the line names the slot: {stderr}"
+            );
+        }
+    }
 }

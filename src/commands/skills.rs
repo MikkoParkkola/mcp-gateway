@@ -18,9 +18,21 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_write.rs"]
+mod write;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "skills_write_tests.rs"]
+mod write_tests;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use super::confirm::{Consent, confirm};
+use super::{CliExit, fail};
+
+use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
     ImportedSkill, SkillRegistry, default_agent_paths, install_bundles, parse_skill_dir,
@@ -41,21 +53,14 @@ pub async fn run_skills_generate(
     // (MIK-8044, `super::capability_dirs`).
     let dirs = match super::capability_dirs::resolve(capabilities, config) {
         Ok(dirs) => dirs,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return e.exit(),
     };
     let mut caps = match super::capability_dirs::load(&dirs).await {
         Ok(c) => c.all().to_vec(),
-        Err(e) => {
-            eprintln!("Error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return e.exit(),
     };
     if caps.is_empty() && matches!(dirs, super::capability_dirs::CapabilityDirs::Configured(_)) {
-        eprintln!("{}.", super::capability_dirs::NONE_FOUND);
-        return ExitCode::FAILURE;
+        return super::capability_dirs::none_found_failure();
     }
 
     // Apply optional filters
@@ -68,12 +73,28 @@ pub async fn run_skills_generate(
     }
 
     if caps.is_empty() {
-        eprintln!("No capabilities matched the given filters.");
-        return ExitCode::FAILURE;
+        return fail(
+            CliExit::LocalFailure,
+            "No capabilities matched the given filters",
+            "Run 'mcp-gateway tool list' to see the tools, then adjust --server or --category.",
+        );
     }
 
     let bundles = render_bundles(&caps);
     let total_commands: usize = bundles.iter().map(|b| b.command_docs.len()).sum();
+    // Worked out once, for the preview and the install alike.
+    let agent_paths = if install {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        default_agent_paths(&cwd)
+    } else {
+        vec![]
+    };
+
+    // The preview opens with the shared header; the announcement belongs to the run that writes.
+    if dry_run {
+        print_dry_run_summary(&bundles, total_commands, &out_dir, &agent_paths);
+        return ExitCode::SUCCESS;
+    }
 
     println!(
         "Generating {} skill bundle(s) ({} commands) into {}",
@@ -81,18 +102,6 @@ pub async fn run_skills_generate(
         total_commands,
         out_dir.display()
     );
-
-    if dry_run {
-        print_dry_run_summary(&bundles);
-        return ExitCode::SUCCESS;
-    }
-
-    let agent_paths = if install {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        default_agent_paths(&cwd)
-    } else {
-        vec![]
-    };
 
     match install_bundles(&bundles, &out_dir, &agent_paths).await {
         Ok(results) => {
@@ -107,10 +116,11 @@ pub async fn run_skills_generate(
             println!("\nDone. {} bundle(s) generated.", results.len());
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("Error: Failed to install skill bundles: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(
+            CliExit::LocalFailure,
+            &format!("Failed to install skill bundles: {e}"),
+            &format!("Check that you can write {}.", out_dir.display()),
+        ),
     }
 }
 
@@ -124,24 +134,20 @@ pub async fn run_skills_import(source: String, registry_path: Option<PathBuf>) -
     let skill = match load_skill_from_source(&source).await {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("Error: {e}");
-            return ExitCode::FAILURE;
+            return fail(
+                CliExit::LocalFailure,
+                &e,
+                &format!(
+                    "Check that {source} is a SKILL.md file, a folder holding one, or an http(s) URL."
+                ),
+            );
         }
     };
 
-    let mut registry = match SkillRegistry::load(&path) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("Error: Failed to load registry '{}': {e}", path.display());
-            return ExitCode::FAILURE;
-        }
+    let replaced = match write::import_into(&path, skill.clone(), CLI_LOCK_WAIT) {
+        Ok(replaced) => replaced,
+        Err(e) => return write::not_edited(&path, e),
     };
-
-    let replaced = registry.insert(skill.clone());
-    if let Err(e) = registry.save(&path) {
-        eprintln!("Error: Failed to save registry '{}': {e}", path.display());
-        return ExitCode::FAILURE;
-    }
 
     if replaced {
         println!("Updated skill '{}' in {}", skill.name, path.display());
@@ -174,8 +180,7 @@ pub fn run_skills_list(
     let registry = match SkillRegistry::load(&path) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("Error: Failed to load registry '{}': {e}", path.display());
-            return ExitCode::FAILURE;
+            return registry_unreadable(&path, &e);
         }
     };
 
@@ -206,8 +211,7 @@ pub fn run_skills_search(
     let registry = match SkillRegistry::load(&path) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("Error: Failed to load registry '{}': {e}", path.display());
-            return ExitCode::FAILURE;
+            return registry_unreadable(&path, &e);
         }
     };
 
@@ -238,16 +242,12 @@ pub fn run_skills_show(
     let registry = match SkillRegistry::load(&path) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("Error: Failed to load registry '{}': {e}", path.display());
-            return ExitCode::FAILURE;
+            return registry_unreadable(&path, &e);
         }
     };
 
     let Some(skill) = registry.get(name) else {
-        eprintln!(
-            "Error: skill '{name}' not found. Run `mcp-gateway skills list` to see all skills."
-        );
-        return ExitCode::FAILURE;
+        return skill_not_found(name);
     };
     if render == crate::cli::output::Render::Json {
         return crate::cli::output::print_document(json::show(skill));
@@ -296,31 +296,58 @@ pub fn run_skills_show(
     ExitCode::SUCCESS
 }
 
-/// Run `mcp-gateway skills remove <name>`.
-pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>) -> ExitCode {
+/// Run `mcp-gateway skills remove <name>`, asking first unless consent was given (after the not-found check, so a
+/// missing skill fails as before and asks nothing).
+pub fn run_skills_remove(name: &str, registry_path: Option<PathBuf>, consent: Consent) -> ExitCode {
     let path = resolve_registry_path(registry_path);
-    let mut registry = match SkillRegistry::load(&path) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("Error: Failed to load registry '{}': {e}", path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
-    if registry.remove(name).is_none() {
-        eprintln!("Error: skill '{name}' not found.");
-        return ExitCode::FAILURE;
+    if let Err(code) = write::look(&path, name) {
+        return code;
     }
-
-    if let Err(e) = registry.save(&path) {
-        eprintln!("Error: Failed to save registry '{}': {e}", path.display());
-        return ExitCode::FAILURE;
+    if let Some(stop) = confirm(&format!("Remove skill '{name}'?"), consent) {
+        return stop;
+    }
+    // The answer can take a person's time, so the lock is taken only now, and the removal is by name on the
+    // registry as loaded under it: a skill another writer added meanwhile is kept.
+    match write::apply_remove(&path, name, CLI_LOCK_WAIT) {
+        Ok(true) => {}
+        Ok(false) => return skill_not_found(name),
+        Err(e) => return write::not_edited(&path, e),
     }
     println!("Removed '{name}' from {}", path.display());
     ExitCode::SUCCESS
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+/// The registry at `path` could not be read: the remedy names it.
+fn registry_unreadable(path: &Path, error: &impl std::fmt::Display) -> ExitCode {
+    fail(
+        CliExit::LocalFailure,
+        &format!("Failed to load registry '{}': {error}", path.display()),
+        &format!(
+            "Fix or remove {}, or pass --registry naming another.",
+            path.display()
+        ),
+    )
+}
+
+/// The registry at `path` could not be saved.
+fn registry_unsaved(path: &Path, error: &impl std::fmt::Display) -> ExitCode {
+    fail(
+        CliExit::LocalFailure,
+        &format!("Failed to save registry '{}': {error}", path.display()),
+        &format!("Check that you can write {}.", path.display()),
+    )
+}
+
+/// No skill called `name` in the registry.
+fn skill_not_found(name: &str) -> ExitCode {
+    fail(
+        CliExit::LocalFailure,
+        &format!("skill '{name}' not found"),
+        "Run 'mcp-gateway skills list' to see all skills.",
+    )
+}
 
 fn resolve_registry_path(path: Option<PathBuf>) -> PathBuf {
     path.unwrap_or_else(SkillRegistry::default_path)
@@ -407,8 +434,20 @@ fn truncate(s: &str, max: usize) -> String {
     )
 }
 
-fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
-    println!("\n[dry-run] Would generate:");
+fn print_dry_run_summary(
+    bundles: &[mcp_gateway::skills::SkillBundle],
+    total_commands: usize,
+    out_dir: &Path,
+    agent_paths: &[PathBuf],
+) {
+    super::dry_run::header(
+        &mut std::io::stdout(),
+        &format!(
+            "generate {} skill bundle(s) ({total_commands} commands) into {}",
+            bundles.len(),
+            out_dir.display()
+        ),
+    );
     for bundle in bundles {
         println!("  mcp-gateway-{}/", bundle.category);
         println!("    SKILL.md");
@@ -416,7 +455,17 @@ fn print_dry_run_summary(bundles: &[mcp_gateway::skills::SkillBundle]) {
         for (name, _) in &bundle.command_docs {
             println!("    commands/{name}.md");
         }
+        // `--install`: where the install links (or copies) the bundle, as it names each one.
+        for agent_root in agent_paths {
+            println!(
+                "    linked: {}",
+                agent_root
+                    .join(format!("mcp-gateway-{}", bundle.category))
+                    .display()
+            );
+        }
     }
+    super::dry_run::footer(&mut std::io::stdout(), "write them");
 }
 
 #[cfg(tp2)]

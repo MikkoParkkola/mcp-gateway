@@ -88,6 +88,7 @@ impl ToolAuthorizer for MutablePolicy {
 
 fn context<'a>(policy: &'a MutablePolicy, retry: &'a RetryFields) -> MetaMcpCallerContext<'a> {
     MetaMcpCallerContext {
+        previous_secret: false,
         task: None,
         execution: None,
         signing: None,

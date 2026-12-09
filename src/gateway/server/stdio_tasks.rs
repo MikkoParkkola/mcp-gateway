@@ -182,15 +182,21 @@ pub(super) async fn shutdown(
     super::task_runtime::shutdown(expiry, &tasks.executor, &tasks.service, budget).await;
 }
 
-/// Remove the Tasks extension from an `initialize` or `server/discover`
-/// answer, for a session that serves no `tasks/*`.
-pub(super) fn strip_tasks_extension(value: &mut Value) {
+/// Remove `extension` from an `initialize` or `server/discover` answer, for a
+/// session that does not serve it.
+pub(super) fn strip_extension(
+    value: &mut Value,
+    extension: crate::protocol::extensions::Extension,
+) {
     match value {
         Value::Object(map) => {
-            map.remove(crate::protocol::extensions::Extension::Tasks.id());
-            map.values_mut().for_each(strip_tasks_extension);
+            map.remove(extension.id());
+            map.values_mut()
+                .for_each(|inner| strip_extension(inner, extension));
         }
-        Value::Array(items) => items.iter_mut().for_each(strip_tasks_extension),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|inner| strip_extension(inner, extension)),
         _ => {}
     }
 }
@@ -302,12 +308,15 @@ impl StdioTasks {
             .record_form(self.host.meta_mcp.record_key()),
             crate::gateway::meta_mcp::Authentication::Authenticated,
             crate::security::audit::CredentialKind::LocalTransport,
+            // The stdio transport presents no API key.
+            false,
             // As every stdio call: the client spawned this process.
             crate::gateway::authz::AdminStanding::Gateway,
             input_capabilities,
             Some(session_id.to_owned()),
             protocol_revision.map(str::to_owned),
             attestation,
+            None,
         )
     }
 
@@ -425,16 +434,18 @@ impl StdioTasks {
 }
 
 /// The answer to `initialize` or `server/discover`, without Tasks when this
-/// session serves no `tasks/*` (D6 rev 5 item 6): the advertisement matches the
-/// surface in both outcomes.
+/// session serves no `tasks/*` (D6 rev 5 item 6), and always without Events:
+/// stdio serves no `events/*` (they answer -32601), so the advertisement
+/// matches the surface in every outcome.
 pub(super) fn advertised(
     tasks: Option<&StdioTasks>,
     mut response: crate::protocol::JsonRpcResponse,
 ) -> crate::protocol::JsonRpcResponse {
-    if tasks.is_none()
-        && let Some(result) = response.result.as_mut()
-    {
-        strip_tasks_extension(result);
+    if let Some(result) = response.result.as_mut() {
+        strip_extension(result, crate::protocol::extensions::Extension::Events);
+        if tasks.is_none() {
+            strip_extension(result, crate::protocol::extensions::Extension::Tasks);
+        }
     }
     response
 }

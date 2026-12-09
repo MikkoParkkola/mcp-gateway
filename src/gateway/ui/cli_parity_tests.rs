@@ -18,7 +18,7 @@ use crate::gateway::routes;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Kind {
     /// A config change, by area (backends, discovery, capabilities, import,
-    /// previews, settings, reload).
+    /// previews, settings, reload, history).
     Config(&'static str),
     /// Not a config change, with the reason.
     Other(&'static str),
@@ -118,6 +118,7 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
         routes::UI_SETTINGS_UNUSED_ENTRY,
         Config("settings"),
     ),
+    change("POST", routes::UI_CONFIG_RESTORE, Config("history")),
     change("POST", routes::UI_DISCOVERY_ADOPT, Config("discovery")),
     change("POST", routes::UI_IMPORT_PREVIEW, Config("import")),
     change("POST", routes::UI_IMPORT, Config("import")),
@@ -187,6 +188,16 @@ use Class::{LocalOnly, NoLocalWrite, PartB, Remote};
 
 const HOST_STORE: &str = "the credential store is bound to this host";
 const LOCAL_READ: &str = "reads local files; refuses a gateway destination";
+const GATEWAY_READ: &str = "reads from the gateway; writes nothing";
+
+/// A command that exists only to send this UI change to a gateway.
+const fn gw(method: &'static str, path: &'static str) -> Class {
+    Remote {
+        method,
+        path,
+        note: "gateway only",
+    }
+}
 const SKILLS: &str = "writes local skills artifacts and their registry";
 const TLS: &str = "writes private keys on this host";
 
@@ -199,7 +210,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2; bootstrap without a config stays local",
+            note: "remote with a gateway destination; bootstrap without a config stays local",
         },
     ),
     cmd("api", NoLocalWrite("sends one UI API request")),
@@ -209,6 +220,8 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("audit show", NoLocalWrite("reads the local audit log")),
     cmd("audit verify", NoLocalWrite("verifies the local audit log")),
+    cmd("backends revive", gw("POST", routes::UI_BACKEND_REVIVE)),
+    cmd("backends update", gw("PATCH", routes::UI_BACKEND)),
     cmd(
         "cap discover",
         PartB(1, "--write-config adds discovered servers to the config"),
@@ -236,6 +249,8 @@ const CLI_COMMANDS: &[CliCommand] = &[
     cmd("cap search", NoLocalWrite("searches the registry")),
     cmd("cap test", NoLocalWrite("runs one capability")),
     cmd("cap validate", NoLocalWrite(LOCAL_READ)),
+    cmd("config reload", gw("POST", routes::UI_RELOAD)),
+    cmd("config show", NoLocalWrite(GATEWAY_READ)),
     cmd(
         "dashboard-link",
         Remote {
@@ -244,6 +259,8 @@ const CLI_COMMANDS: &[CliCommand] = &[
             note: "already remote",
         },
     ),
+    cmd("discovery adopt", gw("POST", routes::UI_DISCOVERY_ADOPT)),
+    cmd("discovery list", NoLocalWrite(GATEWAY_READ)),
     cmd("doctor", NoLocalWrite("checks; its --fix writes nothing")),
     cmd(
         "events dead-letters",
@@ -279,16 +296,20 @@ const CLI_COMMANDS: &[CliCommand] = &[
         NoLocalWrite("reconciles a resources file and prints it"),
     ),
     cmd("kubernetes plan", NoLocalWrite("prints a plan")),
-    cmd("list", NoLocalWrite(LOCAL_READ)),
+    cmd(
+        "list",
+        NoLocalWrite("reads local files and refuses a gateway; --available reads the gateway's"),
+    ),
     cmd("provenance public-key", NoLocalWrite("prints a public key")),
     cmd("provenance verify", NoLocalWrite("verifies a signature")),
     cmd("ranking eval", NoLocalWrite("prints an evaluation")),
+    cmd("registry search", NoLocalWrite(GATEWAY_READ)),
     cmd(
         "remove",
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "remote with a gateway destination",
         },
     ),
     CliCommand {
@@ -371,7 +392,13 @@ const UPGRADE: &str = "migrates local config files";
 /// Every call of a [`WRITERS`] entry under src/commands and src/cli.
 const CONFIG_WRITES: &[WriteSite] = &[
     site(
-        "src/cli/entry.rs",
+        "src/cli/credential/files.rs",
+        "replace",
+        ATOMIC,
+        LocalOnly("the CLI's own key store on this host: a pasted key or its profile"),
+    ),
+    site(
+        "src/cli/entry_discovered_write.rs",
         "write_discovered_to_config",
         SPLICE,
         PartB(1, "adds discovered servers to the config"),
@@ -383,7 +410,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "POST",
             path: routes::UI_BACKENDS,
-            note: "remote form in slice 2",
+            note: "the local path; a gateway destination sends the UI request",
         },
     ),
     site(
@@ -393,23 +420,23 @@ const CONFIG_WRITES: &[WriteSite] = &[
         Remote {
             method: "DELETE",
             path: routes::UI_BACKEND,
-            note: "remote form in slice 2",
+            note: "the local path; a gateway destination sends the UI request",
         },
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "create_backup",
         BACKUP,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
         "src/commands/config_export/mod.rs",
-        "merge_into_config",
+        "write_doc",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),
     ),
     site(
-        "src/commands/config_export/mod.rs",
+        "src/commands/config_export/backup.rs",
         "rollback_client_config",
         ATOMIC_TEXT,
         LocalOnly(CLIENT_CONFIG),
@@ -440,7 +467,7 @@ const CONFIG_WRITES: &[WriteSite] = &[
     ),
     site(
         "src/commands/upgrade_url_keys.rs",
-        "run_upgrade_with_config",
+        "upgrade_with_config",
         REWRITE,
         PartB(8, UPGRADE),
     ),

@@ -104,6 +104,13 @@ pub(crate) fn configured_key_principal(
 /// task's recorded owner and the key of its MCP child (MIK-7825).
 pub(crate) const CREDENTIAL_OWNER_PREFIX: &str = "credential:";
 
+/// The owner key of a credential principal: [`CREDENTIAL_OWNER_PREFIX`] and its
+/// storage form. The one builder of that string, so the transport's owner and
+/// every check that judges a credential against it cannot spell it two ways.
+pub(crate) fn credential_owner_key(principal: &InternalPrincipal) -> String {
+    format!("{CREDENTIAL_OWNER_PREFIX}{}", principal.storage_form())
+}
+
 /// MIK-7973: refuse a configuration where two credentials resolve to one
 /// principal, since each would then own the other's sessions, grants and tasks.
 ///
@@ -445,9 +452,23 @@ async fn authenticate_request(
     // operator who presents their admin token to `/mcp` — a public path on the
     // starter config, so ordinary tools stay open — was handed the public
     // identity and lost the management tools their token pays for.
-    if auth_config.is_public_path(path)
-        && let Some(presented) = presented_credential(request.headers())
-    {
+    if auth_config.is_public_path(path) {
+        let Some(presented) = presented_credential(request.headers()) else {
+            // Any `Authorization` header that is not a bearer (Basic, Digest,
+            // unreadable bytes, a bare scheme) presents something that does
+            // not authenticate: refused, with the answer a bad bearer gets, so
+            // a public path does not say which schemes are read.
+            if request
+                .headers()
+                .contains_key(axum::http::header::AUTHORIZATION)
+            {
+                return invalid_token(AuthFailureKind::InvalidCredential, path, &request);
+            }
+            // Nothing presented: the one request the public identity is for.
+            debug!(path = %path, "Public path, skipping auth");
+            request.extensions_mut().insert(public_client());
+            return next.run(request).await;
+        };
         if let Some((client, api_key)) = auth_config.validate_token_with_origin(&presented) {
             // The adapter allow-list is checked downstream against this, so the
             // provenance has to travel with the request rather than be re-derived.
@@ -459,8 +480,7 @@ async fn authenticate_request(
         // credentials here for the same reason a configured key is: the caller
         // proved who they are, and a public path that ignores that hands them
         // the anonymous identity — and with it the anonymous quota, which any
-        // unauthenticated flood can exhaust. Unrecognised input still falls
-        // through to the anonymous identity below, exactly as before.
+        // unauthenticated flood can exhaust.
         match key_server_credential(&state, &generation, &presented).await {
             live::KsCredential::Credential(found) => {
                 let (client, identity, via) = *found;
@@ -477,13 +497,19 @@ async fn authenticate_request(
             }
             live::KsCredential::NotOurs => {}
         }
-    }
-
-    // Check if path is public
-    if auth_config.is_public_path(path) {
-        debug!(path = %path, "Public path, skipping auth");
-        request.extensions_mut().insert(public_client());
-        return next.run(request).await;
+        // A presented credential that authenticated as nothing is refused, as
+        // a protected path refuses it: a removed or expired key must not keep
+        // working wherever anonymous access is allowed. With agent
+        // authentication on, the agent layer behind this one judges a bearer
+        // no gateway credential knows (it refuses all but a valid agent
+        // token); a configured key past its date is still answered here, so
+        // an expired key gets one answer in either mode.
+        let kind = refusal_kind(auth_config, &presented);
+        if state.agent_auth.enabled && !matches!(kind, AuthFailureKind::ExpiredApiKey) {
+            request.extensions_mut().insert(public_client());
+            return next.run(request).await;
+        }
+        return invalid_token(kind, path, &request);
     }
 
     // A browser navigation carries no Authorization header, so the dashboard
@@ -536,12 +562,18 @@ async fn authenticate_request(
 
     // 3. Reject. An expired key was matched and refused above, so it is
     // counted as its own kind rather than as a wrong credential.
-    let kind = if auth_config.is_expired_key(token) {
+    invalid_token(refusal_kind(auth_config, token), path, &request)
+}
+
+/// The kind a presented credential that authenticated as nothing is refused
+/// as: a configured key past its date (by either digest) is its own kind,
+/// anything else a wrong credential. The one choice both refusals make.
+fn refusal_kind(auth_config: &ResolvedAuthConfig, token: &str) -> AuthFailureKind {
+    if auth_config.is_expired_key(token) {
         AuthFailureKind::ExpiredApiKey
     } else {
         AuthFailureKind::InvalidCredential
-    };
-    invalid_token(kind, path, &request)
+    }
 }
 
 /// The IP of the socket the kernel accepted for `request`, when the serve

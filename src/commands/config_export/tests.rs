@@ -17,13 +17,58 @@ fn default_config() -> Config {
     Config::default()
 }
 
+/// A client edit made between the merge's check and its backup is kept: the write is worked out from the file as it
+/// stands after the backup.
+#[test]
+fn an_edit_between_check_and_backup_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    std::fs::write(&path, r#"{"mcpServers":{"a":{"command":"a"}}}"#).unwrap();
+    super::set_seam(Some(Box::new(|p: &Path| {
+        std::fs::write(
+            p,
+            r#"{"mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}"#,
+        )
+        .unwrap();
+    })));
+    let merged = merge_into_config_with_safety(
+        &path,
+        "mcpServers",
+        "gateway",
+        &json!({"url": "http://127.0.0.1:39400/mcp"}),
+    );
+    super::set_seam(None);
+    merged.expect("merged");
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        doc["mcpServers"].get("b").is_some(),
+        "the edit was lost: {doc}"
+    );
+    assert!(doc["mcpServers"].get("gateway").is_some(), "{doc}");
+}
+
+/// A client path that is not a regular file (a directory here; a FIFO or a socket takes the same branch) is refused
+/// before it is opened, so the check never blocks.
+#[test]
+fn a_special_client_path_is_refused_unopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    // A directory: not a regular file on every platform, and no socket-address length limit on a long temp path.
+    std::fs::create_dir(&path).expect("dir");
+    let refused = super::planned_doc(&path, "mcpServers", "gateway", &json!({"url": "x"}))
+        .expect_err("a directory is no config");
+    assert!(refused.contains("not a regular file"), "{refused}");
+}
+
 // ── build_gateway_entry ───────────────────────────────────────────────────────
 
 #[test]
 fn build_gateway_entry_proxy_mode() {
     // GIVEN: default config (host=127.0.0.1, port=39400) and Proxy mode
     let cfg = default_config();
-    let entry = build_gateway_entry(&cfg, None, ConnectionMode::Proxy);
+    let entry = build_gateway_entry(&cfg, None, ConnectionMode::Proxy)
+        .expect("entry")
+        .value;
 
     // THEN: produces {"url": "http://127.0.0.1:39400/mcp"}
     assert_eq!(entry["url"], "http://127.0.0.1:39400/mcp");
@@ -34,7 +79,9 @@ fn build_gateway_entry_proxy_mode() {
 fn build_gateway_entry_stdio_mode() {
     // GIVEN: default config and Stdio mode, no config path
     let cfg = default_config();
-    let entry = build_gateway_entry(&cfg, None, ConnectionMode::Stdio);
+    let entry = build_gateway_entry(&cfg, None, ConnectionMode::Stdio)
+        .expect("entry")
+        .value;
 
     // THEN: produces {"command": "mcp-gateway", "args": ["serve", "--stdio"]}
     assert_eq!(entry["command"], "mcp-gateway");
@@ -49,7 +96,9 @@ fn build_gateway_entry_stdio_with_config() {
     // GIVEN: Stdio mode with a config path supplied
     let cfg = default_config();
     let config_path = Path::new("/etc/mcp-gateway/gateway.yaml");
-    let entry = build_gateway_entry(&cfg, Some(config_path), ConnectionMode::Stdio);
+    let entry = build_gateway_entry(&cfg, Some(config_path), ConnectionMode::Stdio)
+        .expect("entry")
+        .value;
 
     // THEN: -c flag and path are appended to args
     let args = entry["args"].as_array().unwrap();

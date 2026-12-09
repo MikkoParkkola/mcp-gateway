@@ -412,27 +412,23 @@ async fn u_setup_a_probe_refusal_is_the_starts_own() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn u_dark_the_production_entry_refuses_uv() {
-    // Refused at the entry, before any helper: no gateway binary needed.
-    let gateway = PathBuf::from("/bin/false");
+    // Refused at the command check, before the gateway binary is looked up.
     let shim = UvShim::new(&PROBE_CLI);
     let marker = shim.tools.join("version-called");
     let target = Target {
         program: shim.tools.join("uvx"),
         args: vec![OsString::from("probe-cli")],
     };
-    let refused = super::start_fetching(
-        &gateway,
-        &target,
-        &[],
-        tokio::time::Instant::now() + GUARD,
-        None,
-        None,
-    )
-    .await
-    .map(|_| ());
+    let refused =
+        crate::preview_sandbox::start_preview(&target, &[], tokio::time::Instant::now() + GUARD)
+            .await
+            .map(|_| ())
+            .map_err(|failed| failed.refusal);
     assert_eq!(
         refused,
-        Err(Refusal::Step("the uv fetch is not built yet".into()))
+        Err(Refusal::Command(
+            "uvx previews are not enabled in this build".into()
+        ))
     );
     assert!(!marker.exists(), "a probe ran before the refusal");
     // Positive control: the stand-in's version call does leave the marker.

@@ -162,6 +162,9 @@ pub(crate) enum BusyReason {
     Locked,
     /// A restart is being prepared.
     Restart,
+    /// Another holder kept the secret vault's lock past the wait; nothing
+    /// was written.
+    Vault,
 }
 
 /// Why `ui_diff` gave no preview, or `ui_save` wrote nothing.
@@ -177,9 +180,21 @@ pub(crate) enum UiRefused {
         class: RefusalClass,
     },
     Unsupported(String),
-    /// Save: auth is on and no audit log is configured, or the audit log
-    /// refused this save's intent; nothing was written either way.
+    /// Save: auth is on and no audit log is configured; nothing was
+    /// attempted.
     NoAuditLog,
+    /// Save: the audit log refused this save's intent: an append was
+    /// started, so the outcome is not confirmed (nothing was written).
+    AuditRefused,
+    /// Save: the writer refused the file before the target changed, and left
+    /// no scratch behind. It keeps the body a failed write has; only its
+    /// status is the refusal's 409.
+    WriterRefused,
+    /// Save: the new config names a secret entry whose delete may still be
+    /// running; nothing was written (409). `class` is the probe's error word.
+    EntryPending {
+        class: Option<&'static str>,
+    },
     /// Save: the edit cannot be proven in place; the change as steps.
     Unprovable(Patch),
     /// Save: the file changed since the preview; the preview of it now.
@@ -274,6 +289,13 @@ pub(super) fn changes_for(
     edit: &PreviewEdit,
     text: &str,
 ) -> Result<Vec<(FieldPath, Change)>, UiRefused> {
+    let doc = parsed(text)?;
+    resolve(edit, &doc)
+}
+
+/// gateway.yaml's text as a document, an empty file being the empty root: the
+/// one parse the diff, the save and the Costs Settings read share.
+fn parsed(text: &str) -> Result<Value, UiRefused> {
     let doc = match crate::yaml::from_str::<Value>(text) {
         Ok(Value::Null) => Value::Mapping(crate::yaml::Mapping::new()),
         Ok(doc) => doc,
@@ -283,7 +305,7 @@ pub(super) fn changes_for(
             )));
         }
     };
-    resolve(edit, &doc)
+    Ok(doc)
 }
 
 /// Each entry as the editor's change at its path, the path's parameters
@@ -401,7 +423,8 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
         ))));
     }
     match crate::config::read_config_text(&target) {
-        Ok(Some(text)) => Ok((target, text)),
+        // The web UI's diff: a hand-out by design, the copy stays.
+        Ok(Some(text)) => Ok((target, text.expose_str().to_owned())),
         Ok(None) => Err(UiRefused::Preview(PreviewRefused::NoConfigFile)),
         Err(
             UnreadConfig::Refused(why)
@@ -411,13 +434,23 @@ fn read(ctx: &ReloadContext) -> Result<(std::path::PathBuf, String), UiRefused> 
     }
 }
 
+/// gateway.yaml as written, through the read the diff uses (an empty file is
+/// the empty root): for a page that shows what the file says, refused as the
+/// diff refuses.
+#[cfg(all(feature = "webui", feature = "cost-governance"))]
+pub(crate) fn written_document(ctx: &ReloadContext) -> Result<Value, UiRefused> {
+    let (_, text) = read(ctx)?;
+    parsed(&text)
+}
+
 /// The writer's own check before any write, on stand-ins for the slots.
 async fn validate(
     ctx: &ReloadContext,
     target: &std::path::Path,
     template: &keyedit::Template,
 ) -> Result<(), UiRefused> {
-    ctx.validate_template(target, template, None)
+    // A preview judges as the save does: settings never hold for a restart.
+    ctx.validate_template(target, template, None, super::StatusChange::Refuse)
         .await
         .map_err(|error| validate_refusal(&error))
 }
@@ -428,7 +461,9 @@ pub(super) const LOADER_REFUSED: &str = "the change would be refused by the conf
 
 pub(super) fn validate_refusal(e: &ReplaceError) -> UiRefused {
     match e {
-        ReplaceError::ReloadRefused { class, .. } => UiRefused::ReloadRefused { class: *class },
+        ReplaceError::ReloadRefused { class, .. } => UiRefused::ReloadRefused {
+            class: class.clone(),
+        },
         ReplaceError::Refused(_) => UiRefused::Invalid(LOADER_REFUSED.to_owned()),
         ReplaceError::Unsupported(_) => {
             UiRefused::Unsupported("this change is not supported here".to_owned())
@@ -441,10 +476,12 @@ pub(super) fn validate_refusal(e: &ReplaceError) -> UiRefused {
         | ReplaceError::AuditRefused(_)
         | ReplaceError::Stage(_)
         | ReplaceError::Write(_)
+        | ReplaceError::WriterRefused { .. }
         | ReplaceError::RollbackFailed { .. }
         | ReplaceError::Unconfirmed { .. }
         | ReplaceError::Secrets(_)
         | ReplaceError::NoConfigFile
+        | ReplaceError::EntryPending { .. }
         | ReplaceError::ConfigRefused(_) => {
             UiRefused::Failed("the preview did not complete".to_owned())
         }

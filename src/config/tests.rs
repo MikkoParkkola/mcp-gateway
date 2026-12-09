@@ -9,11 +9,13 @@ use crate::gateway::test_helpers::write_owner_only;
 
 mod capability_name;
 mod env_files;
+mod env_scanner;
 mod error_budget;
 mod idle_and_agents;
 mod load_error;
 mod loading;
 mod pattern_grammar;
+mod server_name_refusal;
 mod validate_config;
 
 /// The child half of ENVFILE.19d: with `HOME` unset or empty, `~` still

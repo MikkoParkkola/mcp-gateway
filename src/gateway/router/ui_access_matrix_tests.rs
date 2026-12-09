@@ -295,7 +295,10 @@ fn paths() -> Vec<&'static str> {
         .files
         .iter()
         .map(|file| file.path.as_str())
-        .filter(|path| cfg!(feature = "cost-governance") || *path != routes::UI_COSTS)
+        .filter(|path| {
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(path)
+        })
         .collect()
 }
 
@@ -352,6 +355,8 @@ fn shapes(method: &str, path: &str) -> Vec<&'static str> {
         "GET" if path == routes::UI_ACTIVITY_RECEIPT => vec!["plain", "bad-query", "other-receipt"],
         // CSV is the unsigned export, so it answers without a signing key.
         "GET" if path == routes::UI_ACTIVITY_EXPORT => vec!["plain", "bad-query", "csv"],
+        // A counts read is refused without a window, so it also gets one.
+        "GET" if path == routes::UI_ACTIVITY_COUNTS => vec!["plain", "bad-query", "window"],
         "GET" => vec!["plain", "bad-query"],
         _ => vec!["plain"],
     }
@@ -373,6 +378,8 @@ fn request(
         uri.push_str("?limit=1&limit=2");
     } else if shape == "csv" {
         uri.push_str("?format=csv&server=srv");
+    } else if shape == "window" {
+        uri.push_str("?server=srv&from=1970-01-01T00:00:00Z&to=2100-01-01T00:00:00Z");
     } else if path == routes::UI_ACTIVITY {
         // Only the seeded calls: the audit layer's own records for earlier
         // cells would otherwise page them out, newest first.
@@ -600,7 +607,10 @@ fn expected() -> Matrix {
     loaded()
         .files
         .iter()
-        .filter(|file| cfg!(feature = "cost-governance") || file.path != routes::UI_COSTS)
+        .filter(|file| {
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(&file.path.as_str())
+        })
         .flat_map(|file| &file.rows)
         .fold(Matrix::new(), |mut matrix, row| {
             let key = row[..4].join("\t");
@@ -662,7 +672,10 @@ fn every_ui_api_path_is_in_the_matrix() {
         .iter()
         .copied()
         .filter(|p| p.starts_with("/ui/api/") || *p == routes::DASHBOARD)
-        .filter(|p| cfg!(feature = "cost-governance") || *p != routes::UI_COSTS)
+        .filter(|p| {
+            cfg!(feature = "cost-governance")
+                || !crate::gateway::router::tests::UI_COST_GATED.contains(p)
+        })
         .filter(|p| !STREAMED.contains(p))
         .collect();
     let mut probed = paths();
@@ -703,3 +716,7 @@ mod pinned_mapping;
 /// Reloadable mismatch blocks and shared-body divergence diagnostics.
 #[path = "ui_access_matrix_test_output.rs"]
 mod output;
+
+/// Each UI write body refuses a field it does not know, through the same fixture.
+#[path = "ui_strict_body_tests.rs"]
+mod strict_bodies;

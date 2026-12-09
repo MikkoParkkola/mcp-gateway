@@ -10,6 +10,8 @@ mod drop;
 mod fetch_step;
 mod fetch_uv;
 mod helper;
+mod host_facts;
+mod launcher;
 mod mounts;
 pub(crate) mod plan;
 mod probe;
@@ -23,6 +25,9 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 
+#[cfg(test)]
+use host_facts::classify;
+use host_facts::{HostFacts, classify_with};
 use plan::{HostNamespaces, Plan};
 
 use super::{Refusal, Started, Target};
@@ -79,22 +84,198 @@ fn refuse(step: &str) -> ExitCode {
     ExitCode::from(REFUSED)
 }
 
-/// Start `target` inside a fresh namespace set and private root.
+/// Start `target` inside a fresh namespace set and private root, once its
+/// helper has reported its setup by `deadline`. A refusal after `unshare`
+/// existed hands back the killed process when it was not reaped in time.
 ///
 /// `protected` names the gateway's config paths beyond the ones the launcher
 /// resolves itself (the data dir and the OS config dir's `mcp-gateway`).
-pub(super) fn start(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-) -> Result<Started, Refusal> {
-    let unshare = find_unshare()?;
-    let plan = build_plan(target, protected, std::env::var_os("PATH").as_deref())?;
-    let child = launch(unshare, helper, &plan)?;
-    Ok(Started {
-        child,
-        isolation: super::Isolation::linux(&plan),
+pub(super) async fn start(
+    helper: PathBuf,
+    target: Target,
+    protected: Vec<PathBuf>,
+    deadline: tokio::time::Instant,
+    (ca_bundle, runtime_dir): (Option<OsString>, Option<OsString>),
+) -> Result<Started, Box<super::StartFailed>> {
+    use super::proxy::System;
+    use std::sync::Arc;
+    let ambient = Ambient {
+        ca_bundle,
+        runtime_dir,
+        path: std::env::var_os("PATH"),
+    };
+    start_phased(
+        helper,
+        target,
+        protected,
+        deadline,
+        ambient,
+        Arc::new(System),
+        Arc::new(System),
+    )
+    .await
+}
+
+/// [`start`] with the fetch proxy's resolver and dialer given (the rows
+/// pass fakes). The phase follows the command plan: a fetch phase whenever
+/// it names a package fetcher, the run alone otherwise.
+async fn start_phased(
+    helper: PathBuf,
+    target: Target,
+    protected: Vec<PathBuf>,
+    deadline: tokio::time::Instant,
+    ambient: Ambient,
+    resolve: std::sync::Arc<dyn super::proxy::Resolve>,
+    connect: std::sync::Arc<dyn super::proxy::Connect>,
+) -> Result<Started, Box<super::StartFailed>> {
+    let refused = |refusal| {
+        Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        })
+    };
+    let fetches = super::fetch::plan(&target)
+        .map_err(refused)?
+        .fetch
+        .is_some();
+    let phase = if fetches {
+        launcher::Phase::Fetch { resolve, connect }
+    } else {
+        launcher::Phase::Run
+    };
+    let prepare = move || launcher::prepare(&target, &protected, ambient, phase);
+    let launch = |mut prepared: launcher::Prepared| async move {
+        launcher::launch_prepared(&mut prepared, &helper, deadline).await
+    };
+    start_with(prepare, launch, deadline).await
+}
+
+/// The one start: `prepare` on the blocking pool (it probes versions and
+/// binds sockets, so it may block), under the caller's runtime; past
+/// `deadline` once it returns, a refusal and no launch; otherwise `launch`.
+pub(super) async fn start_with<X, T, L>(
+    prepare: impl FnOnce() -> Result<X, Refusal> + Send + 'static,
+    launch: impl FnOnce(X) -> L,
+    deadline: tokio::time::Instant,
+) -> Result<T, Box<super::StartFailed>>
+where
+    X: Send + 'static,
+    L: std::future::Future<Output = Result<T, Box<super::StartFailed>>>,
+{
+    let refused = |refusal| {
+        Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        })
+    };
+    let handle = tokio::runtime::Handle::current();
+    let prepared = tokio::task::spawn_blocking(move || {
+        // Binding the sockets needs the runtime for the whole prepare.
+        let _entered = handle.enter();
+        prepare()
     })
+    .await
+    .map_err(|e| refused(Refusal::Step(format!("preparing the preview ({e})"))))?
+    .map_err(refused)?;
+    // Checked once the prepare is back, never raced against it: a prepare
+    // that finished late is refused, never launched.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(refused(Refusal::Step(
+            "the preview's deadline passed before the launch".into(),
+        )));
+    }
+    launch(prepared).await
+}
+
+/// Whether this host runs the sandbox: the real setup once with `/bin/true`.
+/// Here alone the sandbox's stderr is read, from the handle the launch hands
+/// back, when `unshare` ended before any status or the target failed after
+/// one: `/bin/true` runs no package, so the text is `unshare`'s and the
+/// helper's.
+pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
+    let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
+    let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
+    probe_with(probe_prepare, spawn, &HostFacts::read(), deadline).await
+}
+
+/// The probe's prepare: `/bin/true` in the run phase, nothing protected.
+fn probe_prepare() -> Result<launcher::Prepared, Refusal> {
+    let target = Target {
+        program: PathBuf::from("/bin/true"),
+        args: Vec::new(),
+    };
+    let ambient = Ambient {
+        ca_bundle: None,
+        runtime_dir: None,
+        path: std::env::var_os("PATH"),
+    };
+    launcher::prepare(&target, &[], ambient, launcher::Phase::Run)
+}
+
+/// [`probe`] with the prepare, the spawn and the host's facts given, so a
+/// row can stand a fake launcher in for `unshare` and name the host.
+///
+/// It returns only once its prepare has returned and any child it spawned is
+/// reaped, never at the deadline alone: the availability lock is held until
+/// it returns, so two probes never overlap. The caller's answer is bounded by
+/// `Availability`, not here.
+///
+/// The probe shares [`start_with`] with every preview start but launches
+/// through `launch_with`, not `launch_prepared`: it alone reads the sandbox's
+/// stderr, to name the host's refusal, and a preview start drops that stderr
+/// unread because it may hold package output.
+async fn probe_with(
+    prepare: impl FnOnce() -> Result<launcher::Prepared, Refusal> + Send + 'static,
+    spawn: impl FnOnce(&'static Path, &plan::Plan) -> Result<tokio::process::Child, Refusal>,
+    host: &HostFacts,
+    deadline: tokio::time::Instant,
+) -> Result<(), Refusal> {
+    let launch = |mut prepared: launcher::Prepared| async move {
+        let unshare = prepared.unshare;
+        let spawn = |plan: &plan::Plan| spawn(unshare, plan);
+        let bounds = super::control::CONTROL_BOUNDS;
+        let (launched, ending) =
+            launcher::launch_with(&mut prepared, spawn, deadline, bounds, launcher::reap_exit)
+                .await;
+        let refusal = match (launched, ending) {
+            (Ok(Started { mut child, .. }), _) => {
+                drop(child.stdin.take());
+                let stderr = child.stderr.take();
+                match tokio::time::timeout_at(deadline, child.wait()).await {
+                    Ok(Ok(status)) if status.success() => return Ok(()),
+                    Ok(Ok(_)) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
+                    Err(_) => {
+                        // Killing `unshare` ends the namespace; `kill` reaps it.
+                        let _ = child.kill().await;
+                        super::probe_unanswered()
+                    }
+                }
+            }
+            (Err(failed), ending) => {
+                // ponytail: an unbounded reap of a killed `unshare`; one stuck
+                // in the kernel would hold the probe lock, while callers are
+                // still answered within the deadline by `Availability`.
+                if let Some(mut child) = failed.unreaped {
+                    let _ = child.wait().await;
+                }
+                match ending {
+                    Some(launcher::Ending {
+                        how: launcher::How::EndedSilently,
+                        stderr,
+                    }) => classify_with(&super::probe_stderr(stderr).await, host),
+                    _ => failed.refusal,
+                }
+            }
+        };
+        Err(Box::new(super::StartFailed {
+            refusal,
+            unreaped: None,
+        }))
+    };
+    start_with(prepare, launch, deadline)
+        .await
+        .map_err(|failed| failed.refusal)
 }
 
 fn find_unshare() -> Result<&'static Path, Refusal> {
@@ -142,158 +323,12 @@ fn launch(unshare: &Path, helper: &Path, plan: &Plan) -> Result<tokio::process::
         .map_err(|e| Refusal::Step(format!("starting unshare ({e})")))
 }
 
-/// [`start`] after the fetch step's handshake (`preview_sandbox::start_fetching`):
-/// the preview's own proxy and control socket, then the helper's session to
-/// `expired`, raced against `unshare` exiting. Any refusal after the spawn
-/// kills `unshare` (and with it the namespace) and reaps it before returning.
-pub(super) async fn start_fetching(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-    deadline: tokio::time::Instant,
-    ca_bundle: Option<OsString>,
-    runtime_dir: Option<OsString>,
-) -> Result<Started, Refusal> {
-    use super::proxy::System;
-    use std::sync::Arc;
-    uv_probe::staged_dark(target)?;
-    let ambient = Ambient {
-        ca_bundle,
-        runtime_dir,
-        path: std::env::var_os("PATH"),
-    };
-    start_fetching_with(
-        helper,
-        target,
-        protected,
-        deadline,
-        ambient,
-        Arc::new(System),
-        Arc::new(System),
-    )
-    .await
-}
-
-/// What `start_fetching` reads from the gateway's environment, passed in so
+/// What a start reads from the gateway's environment, passed in so
 /// the rows never change the process environment.
 struct Ambient {
     ca_bundle: Option<OsString>,
     runtime_dir: Option<OsString>,
     path: Option<OsString>,
-}
-
-/// [`start_fetching`] with the proxy's resolver and dialer given: production
-/// passes `System` for both; only the rows' `cfg(test)` fakes pass others.
-async fn start_fetching_with(
-    helper: &Path,
-    target: &Target,
-    protected: &[PathBuf],
-    deadline: tokio::time::Instant,
-    ambient: Ambient,
-    resolve: std::sync::Arc<dyn super::proxy::Resolve>,
-    connect: std::sync::Arc<dyn super::proxy::Connect>,
-) -> Result<Started, Refusal> {
-    use super::control::{CONTROL_BOUNDS, accept_helper, serve_session};
-    use super::proxy::{AllowlistProxy, System};
-    use std::sync::Arc;
-
-    let Ambient {
-        ca_bundle,
-        runtime_dir,
-        path,
-    } = ambient;
-    let begun = tokio::time::Instant::now();
-    let unshare = find_unshare()?;
-    let mut plan = build_plan(target, protected, path.as_deref())?;
-    let proxy = AllowlistProxy::bind(runtime_dir, resolve, connect, Arc::new(System))
-        .map_err(|e| Refusal::Step(format!("starting the fetch proxy ({e})")))?;
-    // Beside the proxy socket, in the proxy's owner-only directory, removed
-    // with it when the proxy drops.
-    let control = proxy.unix_path().with_file_name("control.sock");
-    let listener = tokio::net::UnixListener::bind(&control)
-        .map_err(|e| Refusal::Step(format!("binding the control socket ({e})")))?;
-    // The one CA bundle the fetch trusts, chosen here and snapshotted by its
-    // bytes beside the sockets, so it goes with the proxy's directory.
-    let bundle = ca_bundle::HostBundle::choose(ca_bundle.as_deref(), Path::new("/"))?;
-    let ca = bundle
-        .snapshot(proxy.unix_path().parent().unwrap_or(Path::new("/")))
-        .map_err(|e| {
-            Refusal::Step(format!(
-                "writing the CA snapshot of {} ({e})",
-                bundle.source.display()
-            ))
-        })?;
-    let (npm, uv) = uv_probe::package_fetch(target, &mut plan, path.as_deref(), proxy.unix_path())?;
-    plan.fetch = Some(plan::FetchPaths {
-        control: utf8(&control)?,
-        ca: utf8(&ca)?,
-        npm,
-        uv,
-    });
-    let mut child = launch(unshare, helper, &plan)?;
-    let outcome = match child.id() {
-        None => Err(Refusal::Step("unshare ended as it started".into())),
-        Some(unshare_pid) => {
-            let uid = rustix::process::getuid().as_raw();
-            let session = async {
-                let stream =
-                    accept_helper(listener, unshare_pid, uid, CONTROL_BOUNDS, deadline).await?;
-                serve_session(stream, &proxy, deadline, CONTROL_BOUNDS).await
-            };
-            let ended_first = tokio::select! {
-                served = session => Some(served),
-                _ = child.wait() => None,
-            };
-            match ended_first {
-                Some(served) => served,
-                None => Err(helper_ended(&mut child, proxy.fetches_begun() > 0).await),
-            }
-        }
-    };
-    match outcome {
-        Ok(()) => Ok(Started {
-            child,
-            isolation: super::Isolation::linux(&plan),
-        }),
-        Err(refusal) => {
-            // Ignored: unshare may already be gone. The reap is bounded by the
-            // lesser of a short bound and the deadline, so an unshare stuck in
-            // the kernel cannot hold the refusal; kill_on_drop and tokio's
-            // orphan reaping finish it.
-            let _ = child.start_kill();
-            let reap =
-                REAP_BOUND.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
-            let _ = tokio::time::timeout(reap, child.wait()).await;
-            Err(with_elapsed(refusal, begun))
-        }
-    }
-}
-
-/// How long a refused start waits for its killed `unshare` to be reaped.
-const REAP_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// Why the sandbox ended before its fetch step finished. Once the credential
-/// is out its stderr may hold npm output, URLs or paths, so it is never read.
-async fn helper_ended(child: &mut tokio::process::Child, credential_issued: bool) -> Refusal {
-    use tokio::io::AsyncReadExt as _;
-    let mut text = String::new();
-    if let (false, Some(mut stderr)) = (credential_issued, child.stderr.take()) {
-        let read = stderr.read_to_string(&mut text);
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), read).await;
-    }
-    ended_refusal(credential_issued, &text)
-}
-
-/// The refusal for a sandbox that ended first: fixed words once the
-/// credential was out, else the helper's own refusal from its stderr.
-fn ended_refusal(credential_issued: bool, stderr: &str) -> Refusal {
-    if credential_issued {
-        Refusal::Step("the fetch (the sandbox ended before it finished)".into())
-    } else if stderr.trim().is_empty() {
-        Refusal::Step("the sandbox helper ended before its fetch step".into())
-    } else {
-        classify(stderr)
-    }
 }
 
 /// The npm fetch a target needs, or `None` when it names no package (the
@@ -453,7 +488,11 @@ fn build_plan(
         env,
         program: utf8(&exec)?,
         target: argv,
+        // Set by `launcher::prepare` once its socket is bound.
+        control: String::new(),
         fetch: None,
+        #[cfg(debug_assertions)]
+        fault: None,
     })
 }
 
@@ -750,68 +789,10 @@ fn user_process_count() -> u64 {
     })
 }
 
-/// The host settings that decide which refusal a failed start gets.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct HostFacts {
-    max_user_namespaces: Option<String>,
-    apparmor_restricts_userns: Option<String>,
-    in_container: bool,
-}
-
-impl HostFacts {
-    fn read() -> Self {
-        let sysctl = |path: &str| fs::read_to_string(path).ok().map(|s| s.trim().to_owned());
-        Self {
-            max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
-            apparmor_restricts_userns: sysctl(
-                "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-            ),
-            in_container: Path::new("/.dockerenv").exists()
-                || Path::new("/run/.containerenv").exists(),
-        }
-    }
-}
-
-/// Name why `unshare` or the helper failed, from what it printed and the
-/// host's own settings, so the refusal can say which one-time step fixes it.
-pub(super) fn classify(stderr: &str) -> Refusal {
-    classify_with(stderr, &HostFacts::read())
-}
-
-fn classify_with(stderr: &str, host: &HostFacts) -> Refusal {
-    let apparmor = host.apparmor_restricts_userns.as_deref() == Some("1");
-    // The helper's own refusal names its step. On an AppArmor-restricted host
-    // the namespaces can be created and the mounts inside them still denied,
-    // which the one-time profile fixes too.
-    if let Some(step) = stderr
-        .lines()
-        .find_map(|line| line.strip_prefix("preview-sandbox: refused at "))
-    {
-        let denied = step.contains("Permission denied") || step.contains("Operation not permitted");
-        let mounting = ["mounting", "binding", "masking", "remounting", "pivoting"]
-            .iter()
-            .any(|verb| step.starts_with(verb));
-        if apparmor && denied && mounting {
-            return Refusal::AppArmorRestricted;
-        }
-        return Refusal::Step(step.to_owned());
-    }
-    if host.max_user_namespaces.as_deref() == Some("0") {
-        return Refusal::UserNamespacesDisabled;
-    }
-    // A container first: its sysctls are the host's, but its seccomp denial
-    // is what refused, and no AppArmor profile lifts that.
-    if host.in_container {
-        return Refusal::Container;
-    }
-    if apparmor {
-        return Refusal::AppArmorRestricted;
-    }
-    Refusal::Step(format!("starting the namespaces ({})", stderr.trim()))
-}
-
 #[cfg(test)]
 mod elf_fixture;
+#[cfg(test)]
+mod fd_scan;
 #[cfg(test)]
 mod fetch_pypi;
 #[cfg(test)]
@@ -826,6 +807,11 @@ mod fetch_uv_real_fixture;
 mod fetch_uv_real_rows;
 #[cfg(test)]
 mod fetch_uv_rows;
+#[cfg(test)]
+mod start_rows;
+// The rows plant the plan's fault, which only a debug build has.
+#[cfg(all(test, debug_assertions))]
+mod status_rows;
 #[cfg(tp4)]
 #[cfg(test)]
 mod tests;

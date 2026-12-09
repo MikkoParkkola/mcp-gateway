@@ -68,7 +68,7 @@ fn cli_key() -> ApiKeyConfig {
 }
 
 /// A gateway whose file and running table hold the root and one CLI key.
-fn with_cli_key() -> Fixture {
+pub(super) fn with_cli_key() -> Fixture {
     let bound = binding();
     let cli_item = item(
         CLI_NAME,
@@ -90,7 +90,7 @@ fn with_cli_key() -> Fixture {
 }
 
 /// A call authenticated as the CLI key, with the provenance the auth layer adds.
-fn as_cli_key(body: &serde_json::Value) -> Call {
+pub(super) fn as_cli_key(body: &serde_json::Value) -> Call {
     let (client, named) = resolved(vec![root_key(), cli_key()])
         .validate_token_with_origin(CLI_SECRET)
         .expect("premise: the CLI key validates");

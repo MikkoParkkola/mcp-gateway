@@ -48,6 +48,16 @@ fn pin_file_until(file: &Path, deadline: Instant) -> Result<String, String> {
         .map_err(|e| format!("not a valid YAML file ({}): {e}", real.display()))?;
     let hash = compute_capability_hash(&content);
     let pinned = super::rewrite_with_pin(&content, &hash);
+    // On Unix, `Inherit` never widens the mode bits of the writer's own
+    // snapshot of the file (and takes the creation default if that snapshot
+    // finds no file); access can still be wider than the mode bits, since
+    // macOS does not strip an ACL inherited from the folder (see
+    // `FileMode::Inherit`). On Unix a regular file's owner is kept or the
+    // save is refused (`foreign-owner`, `target-changed`). Windows saves
+    // `Private`: only a file owned by the gateway's account or its token's
+    // default owner is replaced, and the new file is owned by the gateway's
+    // account; see `write_atomic`. The refusal's message reaches the caller
+    // through the error below.
     let mode = if cfg!(windows) {
         FileMode::Private
     } else {

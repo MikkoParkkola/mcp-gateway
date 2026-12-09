@@ -15,18 +15,6 @@ use crate::preview_sandbox::fetch::Fetch;
 use crate::preview_sandbox::install::uv_name;
 use crate::preview_sandbox::{Refusal, Target};
 
-/// The production entry's refusal of every uv target: the uv fetch is
-/// staged dark until its real-uv rows are required in CI. The rows reach
-/// the fetch below this entry, through `start_fetching_with`.
-pub(super) fn staged_dark(target: &Target) -> Result<(), Refusal> {
-    match crate::preview_sandbox::fetch::plan(target) {
-        Ok(phases) if matches!(phases.fetch, Some(Fetch::Uv(_))) => {
-            Err(Refusal::Step("the uv fetch is not built yet".into()))
-        }
-        _ => Ok(()),
-    }
-}
-
 /// The package fetch a target needs: npm's (`npm_fetch`), uv's
 /// ([`uv_fetch`]), or neither (the handshake alone).
 pub(super) fn package_fetch(

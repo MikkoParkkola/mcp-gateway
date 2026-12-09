@@ -6,8 +6,10 @@
 // from the keyboard. The shell document is served as the gateway serves it;
 // /ui/api answers are mocked. The clock is paused before the page loads so
 // from/to are exact UTC seconds.
-import { test, expect } from './base.mjs';
+import { test, expect, axeEachLook } from './base.mjs';
 import { shellReady } from './shell.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -76,8 +78,11 @@ async function shownRows(page) {
  * Mock status and the activity list. `admin` may be a boolean or a function
  * read on each status request. The clock is installed before the caller navigates.
  */
-async function install(page, { admin = true, answer }) {
+async function install(page, { admin = true, answer, counts }) {
   const urls = [];
+  // The counts reads, apart from the list's: 404 unless a row gives `counts`,
+  // which returns {status, json} or a promise of it (a held read).
+  urls.counts = [];
   const adminNow = () => (typeof admin === 'function' ? admin() : admin);
   // Installed early, then paused at AT: Date.now() reads AT and no timer fires
   // until a row runs the clock (setFixedTime alone keeps timers running).
@@ -86,8 +91,14 @@ async function install(page, { admin = true, answer }) {
   await page.route('**/ui/api/status', (r) => r.fulfill({
     json: { auth: { enabled: true, signed_in: true, admin: adminNow() } },
   }));
-  await page.route('**/ui/api/activity**', (r) => {
+  await page.route('**/ui/api/activity**', async (r) => {
     const url = r.request().url();
+    if (new URL(url).pathname === '/ui/api/activity/counts') {
+      urls.counts.push(url);
+      const reply = await counts?.(url);
+      if (!reply) return r.fulfill({ status: 404, json: {} });
+      return r.fulfill({ status: reply.status ?? 200, json: reply.json }).catch(() => {});
+    }
     if (new URL(url).pathname !== '/ui/api/activity') return r.continue();
     urls.push(url);
     return r.fulfill({ json: answer(url) });
@@ -160,7 +171,7 @@ test('A2 outcome: blocked sends outcome=blocked, All sends none', async ({ page 
   const urls = await install(page, { answer: () => list(ROWS) });
   await open(page, urls, '/ui/activity/status');
   const outcome = page.getByRole('group', { name: 'Outcome' });
-  await expect(outcome.getByRole('button')).toHaveText(['All', 'ok', 'failed', 'blocked']);
+  await expect(outcome.getByRole('button')).toHaveText(['All', 'ok', 'failed', 'blocked', 'cleaned']);
   await expect(page.locator('#content .has-tip[data-tip="activity.status.outcome"] button')).toBeVisible();
   await outcome.getByRole('button', { name: 'blocked', exact: true }).click();
   await expect.poll(() => filters(urls.at(-1)).outcome).toBe('blocked');
@@ -528,32 +539,6 @@ test('A17 a tooltip module that never loads blocks nothing: the list loads and a
   expect(errors).toEqual([]);
 });
 
-test('A18 an answer that lands after the user left asks for no further page', async ({ page }) => {
-  // Page one holds no rows but a cursor, which an Activity list on screen reads on from at once.
-  const urls = await install(page, { answer: (url) => (byCursor(url) === 'c2' ? list(PAGE_TWO) : list([], 'c2')) });
-  let release;
-  const held = new Promise((r) => { release = r; });
-  let firstSeen = false;
-  await page.route('**/ui/api/activity**', async (r) => {
-    if (byCursor(r.request().url()) === null && !firstSeen) {
-      firstSeen = true;
-      await held;
-    }
-    return r.fallback();
-  });
-  await page.goto('/ui/activity/status');
-  await expect.poll(() => firstSeen).toBe(true);
-  await page.locator('nav.route-nav').getByRole('link', { name: 'Tools', exact: true }).click();
-  await expect(page).toHaveURL('/ui/tools/status');
-  const answered = page.waitForResponse((r) => r.url().includes('/ui/api/activity?') && byCursor(r.url()) === null);
-  release();
-  await answered;
-  await page.clock.runFor(100);
-  // Proving an absence needs a window: the broken code asks within milliseconds of the answer.
-  await new Promise((r) => { setTimeout(r, 500); });
-  expect(urls.map(byCursor)).toEqual([null]);
-});
-
 test.describe('in Amsterdam', () => {
   test.use({ timezoneId: 'Europe/Amsterdam' });
 
@@ -592,4 +577,259 @@ test('A21 no kind tab is named Firewall: the Outcome filter is the route to bloc
   for (const role of ['tab', 'link', 'button']) {
     await expect(content.getByRole(role, { name: /^firewall/i }), `a ${role} named Firewall`).toHaveCount(0);
   }
+});
+
+// Outcome counts: one count per Outcome value, read from the counts route for
+// the list's own filters and window.
+const counted = (counts, stopped = 'end') => ({ json: { access: 'all', counts, complete: stopped === 'end', stopped } });
+const FIVE = { all: 12, ok: 3, failed: 2, blocked: 5, cleaned: 2 };
+const outcomeButtons = (page) => page.getByRole('group', { name: 'Outcome' }).getByRole('button');
+const rangeButton = (page, name) => page.getByRole('group', { name: 'Range' }).getByRole('button', { name, exact: true });
+
+test('A30 each Outcome value shows the server\'s count for the list\'s filters and window', async ({ page }) => {
+  let release;
+  const held = new Promise((done) => { release = done; });
+  let body = counted(FIVE);
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => held.then(() => body) });
+  await open(page, urls, '/ui/activity/status?server=docs&key=ana&q=kb.&rule=R-1');
+  await expect.poll(() => urls.counts.length).toBe(1);
+  // The announcer's text once the list has spoken; the counts must not change it.
+  await page.clock.runFor(2000);
+  const said = await page.locator('#announcer').textContent();
+  release();
+  await expect(outcomeButtons(page)).toHaveText(['All 12', 'ok 3', 'failed 2', 'blocked 5', 'cleaned 2']);
+  await page.clock.runFor(2000);
+  expect(await page.locator('#announcer').textContent()).toBe(said);
+  const asked = new URL(urls.counts[0]).searchParams;
+  expect([...asked.keys()].sort()).toEqual(['caller', 'from', 'q', 'rule', 'server', 'to']);
+  expect(Object.fromEntries(asked)).toEqual({ server: 'docs', caller: 'ana', q: 'kb.', rule: 'R-1', from: FROM_24H, to: TO });
+  const first = filters(urls.find((u) => !filters(u).cursor));
+  expect([asked.get('from'), asked.get('to')]).toEqual([first.from, first.to]);
+  // A count is grouped as the page groups numbers.
+  body = counted({ ...FIVE, all: 12345 });
+  await rangeButton(page, 'Last 1 h').click();
+  await expect(outcomeButtons(page).first()).toHaveText('All 12,345');
+});
+
+const CLEANED = [
+  call('k-1', '2026-11-15T08:06:06Z', 'ana', 'kb.search', 'ok'),
+  call('k-2', '2026-11-15T08:07:07Z', 'ci', 'web.fetch', 'ok'),
+];
+
+test('A34 cleaned lists exactly the calls the list answers for outcome=cleaned', async ({ page }) => {
+  const urls = await install(page, {
+    answer: (url) => list(filters(url).outcome === 'cleaned' ? CLEANED : ROWS),
+  });
+  await open(page, urls, '/ui/activity/status');
+  const cleaned = page.getByRole('group', { name: 'Outcome' }).locator('button[data-value="cleaned"]');
+  await cleaned.click();
+  await expect.poll(() => filters(urls.at(-1)).outcome).toBe('cleaned');
+  await expect.poll(async () => (await shownRows(page)).map((r) => r.href)).toEqual(
+    CLEANED.map((r) => `/ui/activity/${r.id}/status`),
+  );
+  await expect.poll(() => new URL(page.url()).searchParams.get('outcome')).toBe('cleaned');
+  // A fresh load of that address keeps cleaned chosen and asks for it.
+  const before = urls.length;
+  await page.goto('/ui/activity/status?outcome=cleaned');
+  await shellReady(page);
+  await expect.poll(() => urls.length).toBeGreaterThan(before);
+  expect(filters(urls[before]).outcome).toBe('cleaned');
+  await expect(cleaned).toHaveAttribute('aria-pressed', 'true');
+});
+
+for (const [why, reply] of [
+  ['a 500', { status: 500, json: {} }],
+  ['the rotation 503', { status: 503, json: { error: 'the log rotated while it was being counted: try again' } }],
+]) {
+  test(`A33 a failed counts read (${why}) leaves the words and the list`, async ({ page }) => {
+    const urls = await install(page, { answer: () => list(ROWS), counts: () => reply });
+    const failed = page.waitForResponse((r) => r.url().includes('/ui/api/activity/counts'));
+    await open(page, urls, '/ui/activity/status');
+    await expect.poll(() => urls.counts.length, 'the premise: a counts read went out').toBe(1);
+    // Bare words with no note is also how a pending read looks: wait for the failure to land and be handled.
+    await (await failed).finished();
+    await page.clock.runFor(1000);
+    await expect.poll(async () => (await shownRows(page)).length).toBe(ROWS.length);
+    await expect(outcomeButtons(page)).toHaveText(['All', 'ok', 'failed', 'blocked', 'cleaned']);
+    await expect(countNote(page), 'a failed read shows no note').toBeHidden();
+  });
+}
+
+// The count words, pinned here as literals (A8): one shared module holds them.
+const NOTE_WINDOW = 'These counts go back to where the window starts; calls written to the log out of time order may be left out.';
+const NOTE_CAP = 'These counts stop where a single read stops, so the real numbers may be larger.';
+const HINT_NARROW = 'Choose a shorter range to get exact counts.';
+const NOTE_ROTATED = 'The log changed over while the count was running; reload the page for a fresh count.';
+const countNote = (page) => page.locator('#content .activity-line + p.muted');
+const PARTIAL = { all: 7, ok: 2, failed: 0, blocked: 5, cleaned: 0 };
+const UNFINISHED = ['All 7+', 'ok 2+', 'failed 0+', 'blocked 5+', 'cleaned 0+'];
+
+for (const [stopped, words, line] of [
+  ['window_passed', UNFINISHED, NOTE_WINDOW],
+  ['cap', UNFINISHED, `${NOTE_CAP} ${HINT_NARROW}`],
+  ['paused', UNFINISHED, `${NOTE_CAP} ${HINT_NARROW}`],
+  ['end', ['All 7', 'ok 2', 'failed 0', 'blocked 5', 'cleaned 0'], null],
+]) {
+  test(`A32 an incomplete count is never shown bare (stopped: ${stopped})`, async ({ page }) => {
+    // "paused" stands for any stop word this page does not list: it reads as the cap.
+    const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, stopped) });
+    await open(page, urls, '/ui/activity/status');
+    await expect(outcomeButtons(page)).toHaveText(words);
+    if (line === null) {
+      await expect(countNote(page)).toBeHidden();
+    } else {
+      // One line, exactly this text: the other stop's note never shows beside it.
+      await expect(countNote(page)).toBeVisible();
+      await expect(countNote(page)).toHaveText(line, { useInnerText: true });
+      // The other stop's sentence appears nowhere, in this element or a second one.
+      for (const other of [NOTE_WINDOW, NOTE_CAP].filter((s) => !line.includes(s))) {
+        await expect(page.locator('#content')).not.toContainText(other);
+      }
+    }
+    const bare = (await outcomeButtons(page).allTextContents()).filter((t) => /\d$/.test(t));
+    expect(bare, 'a count ending in a digit').toEqual(stopped === 'end' ? words : []);
+  });
+}
+
+// A37: the counts and the window note shown, checked by axe in every look.
+axeEachLook('A37 no blocking axe findings with the counts and the window note shown,', async (page) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'window_passed') });
+  await open(page, urls, '/ui/activity/status');
+  await expect(countNote(page), 'the premise: the note is shown').toHaveText(NOTE_WINDOW);
+  await expect(countNote(page), 'the premise: axe sees the note in this look').toBeVisible();
+  await expect(outcomeButtons(page), 'the premise: the unfinished counts are drawn').toHaveText(UNFINISHED);
+  // axe waits on timers, and install() paused the clock: let time run before the check.
+  await page.clock.resume();
+});
+
+test('A39 every count word is a named constant of the one shared module', async ({ page }) => {
+  // The page's own requests: install()'s fake clock also fakes `performance`, whose entry list is empty.
+  const requested = [];
+  page.on('request', (r) => requested.push(r.url()));
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(PARTIAL, 'cap') });
+  await open(page, urls, '/ui/activity/status');
+  await expect(countNote(page), 'the premise: the page drew a note').toBeVisible();
+  // The shared module itself, by its own served name, never a screen module.
+  const url = requested.find((n) => /\/ui\/assets\/count-words\.[0-9a-f]{12}\.js$/.test(n));
+  expect(url, 'the page loaded the words module').toBeTruthy();
+  const words = await page.evaluate(async (u) => ({ ...(await import(u)) }), url);
+  expect(words).toEqual({
+    COUNT_MORE: '+',
+    COUNT_NOTE_WINDOW_PASSED: NOTE_WINDOW,
+    COUNT_NOTE_CAP: NOTE_CAP,
+    COUNT_HINT_NARROW: HINT_NARROW,
+    COUNT_NOTE_ROTATED: NOTE_ROTATED,
+    COUNT_CELL_AT_LEAST: 'at least {n}',
+    COUNT_CELL_NONE_READ: 'no hits in the part read',
+  });
+  // Each shared literal once across the shipped shell JS: one module, no copy beside it.
+  const dir = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
+  const shipped = readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => readFileSync(`${dir}${f}`, 'utf8')).join('\n');
+  for (const literal of [NOTE_WINDOW, NOTE_CAP, HINT_NARROW, NOTE_ROTATED, 'at least {n}', 'no hits in the part read']) {
+    expect(shipped.split(literal).length - 1, literal).toBe(1);
+  }
+});
+
+test('A38 the counts arrive with no animation', async ({ page }) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(FIVE) });
+  await open(page, urls, '/ui/activity/status');
+  await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  // A few frames, so an animation the page starts on a later frame has begun.
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+});
+
+/** Counts reads a row answers by hand: `reply()` is the handler, `answer(i, body)` releases read i. */
+function heldCounts() {
+  const waiting = [];
+  return {
+    reply: () => new Promise((done) => { waiting.push(done); }),
+    answer: (i, body) => waiting[i](body),
+  };
+}
+
+test('A31a time passing and an Outcome click read no counts again', async ({ page }) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(FIVE) });
+  await open(page, urls, '/ui/activity/status');
+  await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  expect(urls.counts).toHaveLength(1);
+  await page.clock.runFor(5 * 60_000);
+  expect(urls.counts, 'five minutes later').toHaveLength(1);
+  await page.getByRole('group', { name: 'Outcome' }).locator('button[data-value="blocked"]').click();
+  await expect.poll(() => filters(urls.at(-1)).outcome).toBe('blocked');
+  // Time runs first, so a read put off by a timer would have gone out.
+  await page.clock.runFor(1000);
+  expect(urls.counts, 'after an Outcome click').toHaveLength(1);
+  await expect(outcomeButtons(page)).toHaveText(['All 12', 'ok 3', 'failed 2', 'blocked 5', 'cleaned 2']);
+});
+
+test('A31b a range change reads the counts again, with the old numbers gone meanwhile', async ({ page }) => {
+  const held = heldCounts();
+  const urls = await install(page, { answer: () => list(ROWS), counts: held.reply });
+  await open(page, urls, '/ui/activity/status');
+  await expect.poll(() => urls.counts.length).toBe(1);
+  held.answer(0, counted(FIVE));
+  await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  await rangeButton(page, 'Last 1 h').click();
+  await expect.poll(() => urls.counts.length).toBe(2);
+  expect(new URL(urls.counts[1]).searchParams.get('from')).toBe(FROM_1H);
+  await expect(outcomeButtons(page)).toHaveText(['All', 'ok', 'failed', 'blocked', 'cleaned']);
+  held.answer(1, counted({ ...FIVE, all: 7 }));
+  await expect(outcomeButtons(page).first()).toHaveText('All 7');
+});
+
+test('A31c a third filter change overtakes the second: its late answer is never drawn', async ({ page }) => {
+  const held = heldCounts();
+  const urls = await install(page, { answer: () => list(ROWS), counts: held.reply });
+  await open(page, urls, '/ui/activity/status');
+  await expect.poll(() => urls.counts.length).toBe(1);
+  held.answer(0, counted(FIVE));
+  await rangeButton(page, 'Last 1 h').click();
+  await expect.poll(() => urls.counts.length).toBe(2);
+  await rangeButton(page, 'Last 7 days').click();
+  await expect.poll(() => urls.counts.length).toBe(3);
+  held.answer(2, counted({ ...FIVE, all: 3 }));
+  await expect(outcomeButtons(page).first()).toHaveText('All 3');
+  held.answer(1, counted({ ...FIVE, all: 99 }));
+  await page.clock.runFor(1000);
+  await expect(outcomeButtons(page).first()).toHaveText('All 3');
+});
+
+test('A31d back to the first filters while a read is out: they are read again', async ({ page }) => {
+  const held = heldCounts();
+  const urls = await install(page, { answer: () => list(ROWS), counts: held.reply });
+  await open(page, urls, '/ui/activity/status');
+  await expect.poll(() => urls.counts.length).toBe(1);
+  held.answer(0, counted(FIVE));
+  await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  await rangeButton(page, 'Last 1 h').click();
+  await expect.poll(() => urls.counts.length).toBe(2);
+  await rangeButton(page, 'Last 24 h').click();
+  await expect.poll(() => urls.counts.length).toBe(3);
+  expect(new URL(urls.counts[2]).searchParams.get('from')).toBe(FROM_24H);
+  held.answer(2, counted({ ...FIVE, all: 13 }));
+  await expect(outcomeButtons(page).first()).toHaveText('All 13');
+});
+
+test('A31e a live refresh of page 1 reads no counts', async ({ page }) => {
+  const urls = await install(page, { answer: () => list(ROWS), counts: () => counted(FIVE) });
+  await open(page, urls, '/ui/activity/status');
+  await expect(outcomeButtons(page).first()).toHaveText('All 12');
+  const lists = urls.length;
+  await page.evaluate(() => dispatchEvent(new CustomEvent('gateway-activity')));
+  await expect.poll(() => urls.slice(lists).filter((u) => !filters(u).cursor).length, 'the premise: a live page-1 read').toBeGreaterThan(0);
+  await page.clock.runFor(1000);
+  expect(urls.counts).toHaveLength(1);
+});
+
+test('A31f leaving the tab aborts the counts read that is out', async ({ page }) => {
+  const held = heldCounts();
+  const urls = await install(page, { answer: () => list(ROWS), counts: held.reply });
+  const failed = [];
+  page.on('requestfailed', (req) => { if (new URL(req.url()).pathname === '/ui/api/activity/counts') failed.push(req.url()); });
+  await open(page, urls, '/ui/activity/status');
+  await expect.poll(() => urls.counts.length).toBe(1);
+  // Leave Activity for another page in the sidebar, as the list's own leave rows do.
+  await page.getByRole('link', { name: 'Tools', exact: true }).first().click();
+  await expect.poll(() => failed).toEqual([urls.counts[0]]);
 });

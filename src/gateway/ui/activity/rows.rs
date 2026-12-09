@@ -6,10 +6,12 @@
 //! entry the same way.
 
 use chrono::{DateTime, FixedOffset};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::answer::{Effect, Joined, Searched};
 use super::reader::{Line, Which};
+use crate::control_plane::UiDecisionRecord;
 use crate::gateway::authz::BackendGrant;
 use crate::security::decision_record::{Decision, read};
 use std::cell::{OnceCell, RefCell};
@@ -152,6 +154,9 @@ pub(super) enum Kind {
     /// A call an identity grant refused that has no invocation record of its
     /// own: read from its grant decision record, listed as a blocked call.
     Refusal,
+    /// A settings save whose outcome no `admin_action` in the read carries:
+    /// its intent record is that save's one row.
+    ConfigSave,
 }
 
 impl Kind {
@@ -167,6 +172,7 @@ impl Kind {
             Self::Call | Self::Refusal => "call",
             Self::Config => "config",
             Self::AdminAction => "admin_action",
+            Self::ConfigSave => "config_save",
         }
     }
 }
@@ -212,6 +218,9 @@ pub(super) fn kind_of(line: &Line) -> Option<Kind> {
         }
         Which::Invocation => match str_field(e, "event") {
             Some("admin_action") => Some(Kind::AdminAction),
+            // A save's intent: a row only while no outcome in the read pairs
+            // it, which the read's `Joiner` decides before access and filters.
+            Some("config_save_intent") => Some(Kind::ConfigSave),
             Some(_) => None,
             // A call record is the one kind with a request hash and no
             // event, action or type marker.
@@ -224,10 +233,14 @@ pub(super) fn kind_of(line: &Line) -> Option<Kind> {
 }
 
 fn feed_outcome(entry: &Value) -> Option<FeedOutcome> {
-    match str_field(entry, "outcome")? {
+    let word = str_field(entry, "outcome")?;
+    // The counters' rule: a rule's refusal is blocked; an invalid call fails.
+    if crate::security::audit::AuditOutcome::is_blocked_label(word) {
+        return Some(FeedOutcome::Blocked);
+    }
+    match word {
         "ok" => Some(FeedOutcome::Ok),
-        "tool_error" | "error" => Some(FeedOutcome::Failed),
-        "denied" | "invalid" => Some(FeedOutcome::Blocked),
+        "tool_error" | "error" | "invalid" => Some(FeedOutcome::Failed),
         _ => None,
     }
 }
@@ -250,6 +263,19 @@ fn copy(row: &mut Map<String, Value>, entry: &Value, keys: &[&str]) {
             row.insert((*key).to_string(), v.clone());
         }
     }
+}
+
+/// A governance record's outcome: "declined" when its `ui_decision` body is a
+/// decline, "change" for every other record. A decline (`is_decline`) has its
+/// decision word absent or "decline", no grant rows and no expiry.
+/// Nothing of the body is shown. A body that does not read stays "change";
+/// the store names it where it reads the log.
+fn config_outcome(entry: &Value) -> &'static str {
+    let declined = entry
+        .get("ui_decision")
+        .and_then(|body| UiDecisionRecord::deserialize(body).ok())
+        .is_some_and(|record| record.is_decline());
+    if declined { "declined" } else { "change" }
 }
 
 /// The row for `line`, or `None` for a kind Activity does not list.
@@ -319,26 +345,93 @@ pub(super) fn row(line: &Line, check: &Check<'_>, joined: &Joined) -> Option<Val
                 &["reason", "scope", "capability", "grant_id"],
             );
             row.insert("decision".into(), decision.into());
-            let mut who = Map::new();
-            if let Some(w) = e.get("who") {
-                copy(&mut who, w, &["account", "authority", "subject"]);
-            }
-            row.insert("who".into(), who.into());
+            row.insert("who".into(), named_who(e));
         }
         Kind::Config => {
             copy(&mut row, e, &["action", "actor_id", "target_id"]);
-            row.insert("outcome".into(), "change".into());
+            row.insert("outcome".into(), config_outcome(e).into());
         }
         Kind::AdminAction => {
+            // A capability editor's record also says what changed; the file
+            // hashes stay in the log.
             copy(
                 &mut row,
                 e,
-                &["surface", "route", "method", "http_status", "tool"],
+                &[
+                    "surface",
+                    "route",
+                    "method",
+                    "http_status",
+                    "tool",
+                    "action",
+                    "capability",
+                    "pin",
+                ],
             );
             row.insert("outcome".into(), "change".into());
+            row.insert("who".into(), named_who(e));
+            save_members(&mut row, line, kind);
         }
+        Kind::ConfigSave => save_members(&mut row, line, kind),
     }
     Some(row.into())
+}
+
+/// Who acted, by name only: the account and the identity it signed in with,
+/// never the key's principal or kind. Present, maybe empty, on every row
+/// that has it, so the screen never has to ask whether the key exists.
+fn named_who(e: &Value) -> Value {
+    let mut who = Map::new();
+    if let Some(w) = e.get("who") {
+        copy(&mut who, w, &["account", "authority", "subject"]);
+    }
+    who.into()
+}
+
+/// A settings save's members on its row. An admin action's record also says
+/// how the save ended and the intent it pairs with (every other admin action
+/// has neither); a `config_save` row is the intent's own named members, with
+/// `outcome` naming the row's class as for an admin action. How an unfinished
+/// save ended is the listing read's `save_outcome`, never the line's.
+fn save_members(row: &mut Map<String, Value>, line: &Line, kind: Kind) {
+    let e = &line.entry;
+    if kind == Kind::ConfigSave {
+        copy(row, e, &["fields", "outside_change"]);
+        if let Some(id) = save_intent_id(line, kind) {
+            row.insert("intent_id".into(), id.into());
+        }
+        row.insert("outcome".into(), "change".into());
+        if e.get("who").is_some() {
+            row.insert("who".into(), named_who(e));
+        }
+        return;
+    }
+    if let Some(word) = str_field(e, "save_outcome") {
+        row.insert("save_outcome".into(), served_outcome(word).into());
+    }
+    copy(row, e, &["intent_id"]);
+}
+
+/// A save's outcome word as a row serves it: the writer's `indeterminate`
+/// reads as `unknown`, so no row can show an undetermined save as done.
+fn served_outcome(word: &str) -> &str {
+    if word == "indeterminate" {
+        "unknown"
+    } else {
+        word
+    }
+}
+
+/// The one id that pairs a settings save's two records: the intent line's
+/// own entry hash, which the writer puts on the save's `admin_action` as
+/// `intent_id`. `None` for every other kind, and for a save refused before
+/// any intent existed.
+pub(super) fn save_intent_id(line: &Line, kind: Kind) -> Option<&str> {
+    match kind {
+        Kind::AdminAction => str_field(&line.entry, "intent_id"),
+        Kind::ConfigSave => str_field(&line.entry, "entry_hash"),
+        Kind::Call | Kind::Config | Kind::Refusal => None,
+    }
 }
 
 /// A call's request-side findings, from its decision record alone: the
@@ -393,7 +486,7 @@ impl Filter {
             let have = match kind {
                 Kind::Call | Kind::Refusal => str_field(e, "server"),
                 Kind::Config => str_field(e, "target_id"),
-                Kind::AdminAction => None,
+                Kind::AdminAction | Kind::ConfigSave => None,
             };
             if have != Some(server.as_str()) {
                 return false;
@@ -401,7 +494,7 @@ impl Filter {
         }
         if let Some(caller) = &self.caller {
             let have = match kind {
-                Kind::Call | Kind::Refusal | Kind::AdminAction => who_account(),
+                Kind::Call | Kind::Refusal | Kind::AdminAction | Kind::ConfigSave => who_account(),
                 Kind::Config => str_field(e, "actor_id"),
             };
             if have != Some(caller.as_str()) {
@@ -410,7 +503,13 @@ impl Filter {
         }
         if let Some(q) = &self.q {
             let tool = str_field(e, "tool");
+            // A capability save has no tool; its capability is what it names.
+            let capability = || {
+                kind == Kind::AdminAction
+                    && str_field(e, "capability").is_some_and(|c| c.contains(q.as_str()))
+            };
             let hit = tool.is_some_and(|t| t.contains(q.as_str()))
+                || capability()
                 || (kind.is_call() && str_field(e, "trace_id") == Some(q.as_str()));
             if !hit {
                 return false;

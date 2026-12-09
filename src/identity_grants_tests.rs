@@ -503,7 +503,10 @@ fn a_stalled_grants_read_does_not_hold_the_runtime_drop() {
 #[test]
 fn a_stalled_read_through_the_public_reader_does_not_hold_the_runtime_drop() {
     static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    fn stalled(_: &Path, _: crate::config::CheckedFile) -> std::io::Result<String> {
+    fn stalled(
+        _: &Path,
+        _: crate::config::CheckedFile,
+    ) -> std::io::Result<crate::wiped_bytes::WipedText> {
         RAN.store(true, std::sync::atomic::Ordering::SeqCst);
         // Never returns, as on a stalled mount; the thread leaks until exit.
         loop {
@@ -563,6 +566,7 @@ fn caller_identity_constructors_refuse_an_identity_that_names_no_one() {
 
     let id = |issuer: &str, subject: &str| {
         VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::for_test(),
             issuer.to_owned(),
             subject.to_owned(),
             "a@corp.invalid".to_owned(),

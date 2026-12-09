@@ -4,8 +4,9 @@
 //! extent, and nothing after it is lost.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::test_source_files::rust_files;
 use crate::test_source_text::{production_text, sanitize};
 
 /// `(source, kept, blanked)`: after blanking, every `kept` text remains and
@@ -305,20 +306,6 @@ fn a_doc_comment_in_a_macro_body_is_not_counted_but_a_doc_name_is() {
     syn::visit::Visit::visit_file(&mut parsed, &file);
     assert_eq!(parsed.counts.get("doc"), Some(&1));
     assert_eq!(parsed.counts.get("note"), None);
-}
-
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
 }
 
 /// Identifier counts in code: runs of word characters that do not start
@@ -654,4 +641,38 @@ fn a_part_tag_neither_makes_nor_unmakes_test_only_code() {
         .map(|c| part_tag(&attrs(&format!("#[cfg({c})]"))[0]))
         .collect();
     assert_eq!(tags, [true, true, false, false, false, false]);
+}
+
+/// Each predicate's value in a test build (`eval_with(.., Cfg::True)`) and
+/// outside one (`eval`), written out: `test` flips, every other atom stays
+/// unknown, `all()`/`any()` keep Rust's empty values, nesting propagates, and
+/// an operand that does not parse leaves the whole predicate unknown.
+#[test]
+fn eval_with_reads_the_test_atom_as_given() {
+    use crate::test_source_text::{Cfg, eval, eval_with};
+    let meta = |text: &str| syn::parse_str::<syn::Meta>(text).expect("a cfg predicate");
+    let cases = [
+        ("test", Cfg::True, Cfg::False),
+        ("not(test)", Cfg::False, Cfg::True),
+        ("any(not(test), test)", Cfg::True, Cfg::True),
+        ("all(not(test), unix)", Cfg::False, Cfg::Unknown),
+        ("unix", Cfg::Unknown, Cfg::Unknown),
+        ("all()", Cfg::True, Cfg::True),
+        ("any()", Cfg::False, Cfg::False),
+        ("not(all(test, unix))", Cfg::Unknown, Cfg::True),
+        (r#"any(test, "x")"#, Cfg::Unknown, Cfg::Unknown),
+    ];
+    for (text, in_tests, outside) in cases {
+        assert_eq!(
+            eval_with(&meta(text), Cfg::True),
+            in_tests,
+            "{text} in a test build"
+        );
+        assert_eq!(eval(&meta(text)), outside, "{text} outside");
+        assert_eq!(
+            eval_with(&meta(text), Cfg::False),
+            outside,
+            "{text} through eval_with"
+        );
+    }
 }

@@ -6,6 +6,7 @@
 // on planted faults alike.
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { servedSet } from '../asset-names.mjs';
 
 export const SHELL_DIR = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
 const TABS = ['status', 'actions', 'settings'];
@@ -55,15 +56,13 @@ function topLevelEntries(body) {
 
 /** The copy asset, parsed. */
 export function readCopy(dir = SHELL_DIR) {
-  const name = readdirSync(dir).find((f) => /^tips\.[0-9a-f]{12}\.json$/.test(f));
-  if (!name) throw new Error('no copy asset (tips.<hash>.json) in src/gateway/ui/shell');
-  return JSON.parse(readFileSync(dir + name, 'utf8'));
+  return JSON.parse(readFileSync(dir + 'tips.json', 'utf8'));
 }
 
 /** The screen modules' source: every hashed .js except the shell and the tooltip module. */
 export function readScreens(dir = SHELL_DIR) {
   return readdirSync(dir)
-    .filter((f) => /\.[0-9a-f]{12}\.js$/.test(f) && !/^(shell|tooltip)\./.test(f))
+    .filter((f) => f.endsWith('.js') && f !== 'shell.js' && f !== 'tooltip.js')
     .map((f) => readFileSync(dir + f, 'utf8'));
 }
 
@@ -73,9 +72,7 @@ export function readScreens(dir = SHELL_DIR) {
  * as a built tab: a11y.spec.mjs keeps reading the screens alone.
  */
 export function readShell(dir = SHELL_DIR) {
-  const name = readdirSync(dir).find((f) => /^shell\.[0-9a-f]{12}\.js$/.test(f));
-  if (!name) throw new Error('no shell module (shell.<hash>.js) in src/gateway/ui/shell');
-  return readFileSync(dir + name, 'utf8');
+  return readFileSync(dir + 'shell.js', 'utf8');
 }
 
 /**
@@ -238,3 +235,14 @@ export function orderProblems(copy) {
   }
   return out;
 }
+
+/** The single served asset whose served name fits `pattern`: its served name and served text, as the browser gets them. */
+export function served(pattern) {
+  builtSet ??= servedSet();
+  const hits = builtSet.assets.filter((a) => pattern.test(a.served));
+  if (hits.length !== 1) throw new Error(`want exactly one ${pattern} in the served set, have ${hits.length}`);
+  return { name: hits[0].served, text: Buffer.from(hits[0].bytes).toString('utf8') };
+}
+
+/** The served set (asset-names.mjs), built once per process. */
+let builtSet;

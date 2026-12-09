@@ -36,6 +36,10 @@ python3 scripts/ci/check_toolchain_pin.py --self-test	0	closed
 python3 scripts/ci/compare_coverage.py --self-test	0	closed
 python3 scripts/ci/test_coverage_probe_concurrency.py	0	closed
 python3 scripts/ci/test_coverage_probe_concurrency.py --self-test	0	closed
+python3 scripts/ci/test_affected_map.py	0	closed
+python3 scripts/ci/test_affected_map_plan.py	0	closed
+python3 scripts/ci/test_affected_select.py	0	closed
+python3 scripts/ci/test_affected_select_depth.py	0	closed
 python3 scripts/ci/coverage_shards.py --self-test	0	closed
 python3 scripts/ci/job_time_watch.py --self-test	0	closed
 python3 scripts/ci/mutants/run_mutants.py --self-test	2	closed
@@ -43,6 +47,7 @@ python3 scripts/ci/shard_tests.py --self-test	0	closed
 python3 scripts/ci/test_lib_union.py	0	closed
 python3 scripts/ci/test_lib_parts.py	1	closed
 python3 scripts/ci/test_lib_parts_cov.py	3	closed
+python3 scripts/ci/test_lib_parts_run.py Run Clippy	5	closed
 python3 scripts/ci/test_compile_cgroup.py	83	closed
 python3 scripts/ci/test_coverage_parts_wiring.py	2	closed
 python3 scripts/ci/test_coverage_union_merge.py	10	closed
@@ -73,7 +78,7 @@ python3 scripts/dev/check-orphan-test-modules.py	22	closed
 python3 scripts/dev/check_cfg_reader_copies.py	1	closed
 python3 scripts/dev/check_cfg_reader_copies.py --base <BASE_TIP> --compare merge-base	1	closed
 python3 scripts/dev/check-registry-packages.py --offline	1	closed
-"$GATE_PY" scripts/dev/check-timing-asserts.py --base <BASE_TIP> --compare merge-base	1	closed
+"$GATE_PY" scripts/dev/check-timing-asserts.py --base <BASE_TIP> --compare merge-base	23	closed
 python3 scripts/dev/check_test_wallclock.py --self-test	0	closed
 python3 scripts/dev/check_test_wallclock.py	3	closed
 python3 scripts/dev/check_test_wallclock.py --base <MERGE_BASE>	3	closed
@@ -95,10 +100,10 @@ python3 scripts/dev/test_events8_run.py	8	closed
 python3 scripts/dev/test_mcp_events_failfast.py	1	closed
 python3 scripts/dev/test_mcp_events_oauth_shim.py	1	closed
 python3 scripts/dev/test_pipefail_quiet_grep.py	2	closed
-python3 -I scripts/dev/test_rehash_ui_assets.py	0	closed
 python3 scripts/perf/test_per_call_gate.py	1	closed
 python3 scripts/release/changelog_fragments.py assemble --dry-run > /dev/null	1	closed
 python3 scripts/release/changelog_fragments.py check --base <BASE_TIP> --head <HEAD>	1	closed
+python3 scripts/release/check_changelog_sections.py	0	closed
 python3 scripts/release/check_identity_sources.py	47	closed
 "$GATE_PY" scripts/release/check_inventory_rows.py --all	35	closed
 "$GATE_PY" scripts/release/check_inventory_rows.py <BASE_TIP>	1	closed
@@ -113,11 +118,14 @@ python3 scripts/release/test_c6_killer_drift.py	2	closed
 python3 scripts/release/test_c6_mutation_sample.py	1	closed
 python3 scripts/release/test_c6_resolve.py	26	closed
 python3 scripts/release/test_changelog_fragments.py	2	closed
+python3 scripts/release/test_check_changelog_sections.py	1	closed
+python3 scripts/release/test_check_formula.py	0	closed
 python3 scripts/release/test_check_identity_sources.py	73	closed
 "$GATE_PY" scripts/release/test_check_inventory_rows.py	21	closed
 python3 scripts/release/test_check_keyless_read_only.py	1	closed
 python3 scripts/release/test_check_known_issues.py	1	closed
 python3 scripts/release/test_check_macos_exclusions.py	4	closed
+python3 scripts/release/test_check_man_page.py	0	closed
 python3 scripts/release/test_check_nfr_demo_1_recordings.py	1	closed
 python3 scripts/release/test_check_release_assets.py	1	closed
 python3 scripts/release/test_check_release_assets_client.py	1	closed
@@ -126,6 +134,7 @@ python3 scripts/release/test_check_security_fragments.py	1	closed
 # gate is tests/cli_surface_inventory.rs (cargo, CI only), not this cargo-free step.
 python3 scripts/release/test_check_surface_inventory.py	99	closed
 python3 scripts/release/test_check_tag_manifest.py	9	closed
+python3 scripts/release/test_check_version_sites.py	0	closed
 python3 scripts/release/test_count_release_criteria.py	0	closed
 python3 scripts/release/test_critical_function_coverage.py	4	closed
 python3 scripts/release/test_critical_path_coverage.py	1	closed
@@ -166,3 +175,4 @@ python3 scripts/dev/check_clippy_textlints.py	0	closed
 python3 scripts/dev/check_clippy_textlints.py --self-test	0	closed
 python3 scripts/ci/test_coverage_union.py	30	closed
 python3 scripts/release/test_coverage_grade.py	25	closed
+python3 scripts/release/test_c6_build_host_batch.py	5	closed

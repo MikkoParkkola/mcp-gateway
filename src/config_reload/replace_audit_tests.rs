@@ -398,7 +398,8 @@ pub(super) fn production_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) 
 
 /// Source pin for the reload choke point: the file-watch reload, the UI
 /// reload route and the admin reload tool reach the config lock only
-/// through `ReloadContext::reload_outcome`, and nothing in the gateway takes
+/// through `ReloadContext::reload_outcome_from` (the watcher directly, the
+/// other two by the gated entry), and nothing in the gateway takes
 /// the reader lock except that path, so a fourth reload path cannot skip
 /// the recovery intent unseen.
 #[cfg(tp3)]
@@ -437,11 +438,16 @@ fn every_in_gateway_reload_takes_the_lock_through_reload_outcome() {
         reload.contains(".reader_lock_for_reload("),
         "reload_outcome no longer takes its lock through reader_lock_for_reload"
     );
-    for entry in [
-        "config_reload/watcher.rs",
-        "gateway/ui/mod.rs",
-        "gateway/meta_mcp/invoke/admin.rs",
-    ] {
+    // The watcher already holds its own admission, so it runs the shared
+    // transaction itself: the public entry would ask the gate again.
+    let watcher = std::fs::read_to_string(src.join("config_reload/watcher.rs")).expect("read");
+    assert!(
+        watcher.contains(".reload_outcome_from(")
+            && !watcher.contains(".reload_outcome().await")
+            && !watcher.contains(".reload().await"),
+        "config_reload/watcher.rs no longer reloads through reload_outcome_from"
+    );
+    for entry in ["gateway/ui/mod.rs", "gateway/meta_mcp/invoke/admin.rs"] {
         let text = std::fs::read_to_string(src.join(entry)).expect("read entry point");
         // A manual reload goes through the config gate's wrapper, which must itself
         // run the same transaction (asserted below).
@@ -473,63 +479,6 @@ fn source_span(file: &str, from: &str, to: &str) -> String {
         .find(to)
         .unwrap_or_else(|| panic!("{file}: `{from}` has no following `{to}`"));
     text[at..at + len].to_string()
-}
-
-/// The HTTP gateway's reload reporting carries the audit log, so its reload
-/// context audits its recoveries.
-#[cfg(tp3)]
-#[test]
-fn the_http_gateway_reporting_carries_the_audit_log() {
-    let statement = source_span(
-        "gateway/server/run.rs",
-        "ReloadReporting::with_override_audit(",
-        ";",
-    );
-    assert!(
-        statement.contains(".with_audit_log("),
-        "run.rs's reload reporting does not carry the audit log, so the HTTP gateway's recoveries go unaudited"
-    );
-}
-
-/// Stdio's reload reporting carries the audit log, so its reload context
-/// audits its recoveries.
-#[cfg(tp3)]
-#[test]
-fn the_stdio_reporting_carries_the_audit_log() {
-    let statement = source_span(
-        "gateway/server/stdio_loop.rs",
-        "ReloadReporting::with_override_audit(",
-        ";",
-    );
-    assert!(
-        statement.contains(".with_audit_log("),
-        "stdio_loop.rs's reload reporting does not carry the audit log, so stdio's recoveries go unaudited"
-    );
-}
-
-/// The file watcher's reload context is built on the HTTP gateway's audited
-/// reporting: run.rs hands `reload_reporting` to the watcher, which passes
-/// it on and builds its context on that parameter, not on fresh reporting.
-#[cfg(tp3)]
-#[test]
-fn the_watcher_context_is_built_on_the_audited_reporting() {
-    let spawn = source_span("gateway/server/run.rs", "self.start_config_watcher(", ";");
-    let hand_on = source_span(
-        "gateway/server/run_steps.rs",
-        "ConfigWatcher::start_with_hook(",
-        ") {",
-    );
-    let context = source_span(
-        "config_reload/watcher.rs",
-        "let ctx = match ReloadContext::new(",
-        "match on_registered",
-    );
-    assert!(
-        spawn.contains("reload_reporting,")
-            && hand_on.contains("reporting,")
-            && context.contains(".with_reporting(reporting)"),
-        "the watcher's reload context is not built on the HTTP gateway's audited reporting, so the watcher's recoveries go unaudited"
-    );
 }
 
 /// A context built the production way, on reporting that carries an audit

@@ -115,6 +115,8 @@ def message(file: str, line: int, hit: tuple[str, str]) -> str:
 # ── YAML: block walk plus a quote-aware flow parser ──────────────────────────
 
 KEY = re.compile(r"""^(?P<dash>-\s+)?(?P<q>["']?)(?P<key>[a-z_][A-Za-z0-9_-]*)(?P=q)\s*:(?:\s+(?P<val>.*))?$""")
+# Tried only where KEY fails: a dotted key written as one YAML key, `a.b: 1`, names the path a.b.
+DOTTED_KEY = re.compile(r"^(?P<dash>-\s+)?(?P<key>[a-z_][a-z0-9_-]*(?:\.[a-z0-9_<>\[\]-]+)+)\s*:(?:\s+(?P<val>.*))?$")
 FLOW_ITEM = re.compile(r"^(?P<dash>-\s+)(?=[{\[])")
 BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*\s*(#.*)?$")
 
@@ -294,7 +296,7 @@ def yaml_paths(text: str, line0: int = 1) -> list[tuple[Seg, int, int]]:
         if is_comment and runs[n - 1] != run_seen:
             commented, run_seen = list(active), runs[n - 1]
         stack = commented if is_comment else active
-        m = KEY.match(body)
+        m = KEY.match(body) or DOTTED_KEY.match(body)
         item = None if m else FLOW_ITEM.match(body)
         if not m and not item:
             if body.startswith(("{", "[")) and not is_comment:
@@ -322,10 +324,11 @@ def yaml_paths(text: str, line0: int = 1) -> list[tuple[Seg, int, int]]:
         while stack and stack[-1][0] >= col:
             stack.pop()
         key, val = m.group("key"), (m.group("val") or "").strip()
-        path = tuple(s for _, s in stack) + (key,)
+        parts = segs(key)
+        path = tuple(s for _, s in stack) + parts
         run = runs[lineno - line0]
         out.append((path, lineno, run))
-        stack.append((col, key))
+        stack += [(col, s) for s in parts]
         if val.startswith(("{", "[")):
             while not balanced(val) and n < len(lines):
                 val += " " + (decomment(lines[n]) or (0, ""))[1]
@@ -360,6 +363,10 @@ def path_errors(found: list[tuple[Seg, int, int]], file: str, rows: Rows, whole_
     ]
     if not whole_file:
         tops = {p[0] for p, _, _ in found if len(p) == 1}
+        # A dotted key written at the block's top level (`a.b: 1`) has no one-segment parent path; its first
+        # segment is that block's top key all the same.
+        singles = {p for p, _, _ in found if len(p) == 1}
+        tops |= {p[0] for p, _, _ in found if len(p) > 1 and p[:1] not in singles}
         if not any(rows.top_level(k) for k in tops) or any(r < 0 for _, r in foreign_roots):
             return []
     errors: list[str] = []
@@ -460,6 +467,10 @@ def env_hit(name: str, rows: Rows) -> tuple[str, str] | None:
 def span_hits(span: str, rows: Rows) -> list[tuple[str, str]]:
     """Non-KEEP config named by one backticked prose span."""
     span = span.strip()
+    head = span.split(":", 1)[0].rstrip()
+    if ":" in span and DOTTED.match(head):
+        # A dotted key written with its value: the key counts, whatever follows the colon.
+        return dotted_hits(head, rows)
     if ":" in span:
         found = yaml_paths(span)
         if any(rows.top_level(p[0]) for p, _, _ in found if len(p) == 1):
@@ -467,13 +478,16 @@ def span_hits(span: str, rows: Rows) -> list[tuple[str, str]]:
         leaf = LEAF.match(span)
         return leaf_hits(leaf.group("leaf"), rows) if leaf else []
     if DOTTED.match(span):
-        path = segs(span)
-        if not rows.top_level(path[0]):
-            return []
-        hit = rows.classify(path)
-        return [hit] if hit and hit[0] not in ("KEEP", STRAY) else []
+        return dotted_hits(span, rows)
     leaf = LEAF.match(span)
     return leaf_hits(leaf.group("leaf"), rows) if leaf else []
+
+
+def dotted_hits(key: str, rows: Rows) -> list[tuple[str, str]]:
+    """A dotted key path names non-KEEP config only under a config section, and only when its row is not KEEP."""
+    path = segs(key)
+    found = rows.classify(path) if rows.top_level(path[0]) else None
+    return [found] if found and found[0] not in ("KEEP", STRAY) else []
 
 
 def leaf_hits(leaf: str, rows: Rows) -> list[tuple[str, str]]:
@@ -547,6 +561,7 @@ DOC_MENTIONS_ALLOWED: dict[tuple[str, str], str] = {
     ("docs/control_plane.md", "schema_version"): "a field of the control-plane API response, not a gateway config key",
     ("docs/CLI.md", "schema_version"): "a field of the JSON error document the CLI prints (src/commands/cli_exit.rs, CliError::outcome), not a gateway config key",
     ("docs/runtime/descriptor_spec.md", "max_entries"): "a field of the Hebb sandbox descriptor schema, not gateway config",
+    ("docs/SHADOW_SCAN.md", "transport"): "a field of a shadow-scan finding (its transport kind), not a gateway config key",
 }
 
 

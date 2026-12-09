@@ -4,25 +4,24 @@
 // Per-route screens: the shell document names its screens in a manifest
 // instead of loading them all, so a first paint carries the shell plus the
 // current route's screen only. The rest load at idle, or when the palette opens.
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test, expect } from './base.mjs';
 import { shellReady } from './shell.mjs';
+import { servedSet } from '../asset-names.mjs';
 
-const SHELL_DIR = fileURLToPath(new URL('../../src/gateway/ui/shell/', import.meta.url));
-const SHELL_RS = fileURLToPath(new URL('../../src/gateway/ui/shell.rs', import.meta.url));
+/** The served set the fixture server serves (asset-names.mjs, computed as the gateway computes it). */
+const SET = servedSet();
 
-/** A hashed asset's path, read from the shell directory at run time. */
+/** An asset's served path, by its plain stem and extension. */
 function asset(stem, ext) {
-  const name = readdirSync(SHELL_DIR).find((f) => new RegExp(`^${stem}\\.[0-9a-f]{12}\\.${ext}$`).test(f));
-  if (!name) throw new Error(`no ${stem}.<hash>.${ext} in src/gateway/ui/shell`);
-  return `/ui/assets/${name}`;
+  const found = SET.assets.find((a) => a.plain === `${stem}.${ext}`);
+  if (!found) throw new Error(`no ${stem}.${ext} in the served set`);
+  return `/ui/assets/${found.served}`;
 }
 
-/** Every hashed stylesheet and module that is neither the shell's nor the tooltip's: the screens. */
-const SCREEN_ASSETS = readdirSync(SHELL_DIR)
-  .filter((f) => /^[a-z-]+\.[0-9a-f]{12}\.(js|css)$/.test(f) && !/^(shell|tooltip)\./.test(f))
-  .map((f) => `/ui/assets/${f}`);
+/** Every served stylesheet and module that is neither the shell's nor the tooltip's: the screens. */
+const SCREEN_ASSETS = SET.assets
+  .filter((a) => /^[a-z-]+\.(js|css)$/.test(a.plain) && !/^(shell|tooltip)\./.test(a.plain))
+  .map((a) => `/ui/assets/${a.served}`);
 
 /** A signed-in admin and a short tools list, so the Tools screen has data. */
 async function toolsApi(page) {
@@ -41,10 +40,10 @@ test('R1 the first load of /ui/overview/status asks for no other screen before i
     const fcp = performance.getEntriesByName('first-contentful-paint')[0].startTime;
     return performance.getEntriesByType('resource').filter((r) => r.startTime < fcp).map((r) => new URL(r.name).pathname);
   });
-  // The shell's own reads of /ui/api may start first; its assets are the shell's, the fonts and the
-  // current route's own screen, which the shell loads before it renders it; every other screen waits.
+  // The shell's own reads of /ui/api may start first; its assets are the shell's (server-paths with it, its import), the fonts and the
+  // current route's own screen (with the chart module it imports), which the shell loads before it renders it; every other screen waits.
   for (const name of early.filter((n) => n.startsWith('/ui/assets/'))) {
-    expect(name, `requested before first paint: ${early.join(', ')}`).toMatch(/^\/ui\/assets\/((shell|overview)\.[0-9a-f]{12}\.(js|css)|[\w-]+\.[0-9a-f]{12}\.woff2)$/);
+    expect(name, `requested before first paint: ${early.join(', ')}`).toMatch(/^\/ui\/assets\/((shell|overview|chart)\.[0-9a-f]{12}\.(js|css)|server-paths\.[0-9a-f]{12}\.js|[\w-]+\.[0-9a-f]{12}\.woff2)$/);
   }
 });
 
@@ -99,11 +98,11 @@ test('R4b retrying a screen whose module failed keeps one copy of its loaded sty
 });
 
 test('R5 the screen manifest names only files in the asset table, and the head loads no screen', () => {
-  const doc = readFileSync(`${SHELL_DIR}index.html`, 'utf8');
+  const doc = SET.document;
   const block = doc.match(/<script type="application\/json" id="screens">([\s\S]*?)<\/script>/);
   expect(block, 'index.html carries the screen manifest').not.toBeNull();
   const manifest = JSON.parse(block[1]);
-  const table = new Set([...readFileSync(SHELL_RS, 'utf8').matchAll(/"([^"]+)",\s*include_bytes!/g)].map((m) => m[1]));
+  const table = new Set(SET.assets.map((a) => a.served));
   expect(Object.keys(manifest)).toContain('tools');
   for (const [id, entry] of Object.entries(manifest)) {
     expect(Object.keys(entry).sort(), id).toEqual(['css', 'js']);

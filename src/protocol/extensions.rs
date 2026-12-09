@@ -15,11 +15,17 @@
 use serde_json::Value;
 
 /// An extension this gateway knows about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Declaration order is the canonical order an [`ExtensionSet`] keeps, so two
+/// sets with the same members compare equal however they were built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Extension {
     /// `io.modelcontextprotocol/tasks` — long-running calls, polled rather than
     /// held open.
     Tasks,
+    /// `io.modelcontextprotocol/events` — SEP-3415 events, offered only while
+    /// the events service runs with something to offer.
+    Events,
 }
 
 impl Extension {
@@ -28,6 +34,7 @@ impl Extension {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Tasks => "io.modelcontextprotocol/tasks",
+            Self::Events => "io.modelcontextprotocol/events",
         }
     }
 
@@ -36,9 +43,24 @@ impl Extension {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "io.modelcontextprotocol/tasks" => Some(Self::Tasks),
+            "io.modelcontextprotocol/events" => Some(Self::Events),
             _ => None,
         }
     }
+}
+
+/// Whether this gateway offers the Events extension on a surface.
+///
+/// Tasks is always declared; Events depends on runtime state (the events
+/// service, its catalogue and the 2026 revision), so the caller that knows
+/// that state says which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventsOffer {
+    /// The events service can serve `events/*` to a peer reading this surface.
+    Offered,
+    /// It cannot: events are off, nothing is offered, or the peer's revision
+    /// has no Events.
+    NotOffered,
 }
 
 /// A set of extensions one party supports.
@@ -50,16 +72,11 @@ pub struct ExtensionSet {
 impl ExtensionSet {
     /// What this gateway declares: the single source of that answer.
     ///
-    /// Reached from `server/discover` through [`Self::to_extensions`], so the
-    /// advertised identifier and the negotiated one cannot drift — an earlier
-    /// revision of this comment said nothing called it, which stopped being
-    /// true the moment discovery advertised the extension.
-    ///
-    /// The `initialize` result deliberately does NOT carry it. The 2026-07-28
-    /// lifecycle scopes the handshake to "2025-11-25 and earlier", so the only
-    /// clients that reach `initialize` are the ones this extension is not for,
-    /// and adding a key to their result changes a wire answer they already
-    /// depend on to advertise something they can never use.
+    /// Reached from `server/discover` and from a 2026-era `initialize`
+    /// through [`Self::to_extensions`], so the advertised identifiers and the
+    /// negotiated ones cannot drift. A 2025-era `initialize` carries no
+    /// extensions at all (`meta_mcp_helpers::initialize_extensions`): the
+    /// peers on that path cannot reach the methods behind them.
     ///
     /// The task model in `super::tasks` is knowingly short of the extension
     /// specification for 4.0.0 — `input_required` is out of scope by design,
@@ -68,10 +85,12 @@ impl ExtensionSet {
     /// extension the gateway speaks, and MIK-7311 completes the model behind
     /// it.
     #[must_use]
-    pub fn gateway_declares() -> Self {
-        Self {
-            supported: vec![Extension::Tasks],
+    pub(crate) fn gateway_declares(events: EventsOffer) -> Self {
+        let mut supported = vec![Extension::Tasks];
+        if events == EventsOffer::Offered {
+            supported.push(Extension::Events);
         }
+        Self { supported }
     }
 
     /// Read a peer's declared extensions from its capabilities.
@@ -85,7 +104,7 @@ impl ExtensionSet {
         // null, a number or a string let a malformed declaration switch on
         // behaviour the peer never validly negotiated — presence is not
         // agreement.
-        let supported = capabilities
+        let mut supported: Vec<Extension> = capabilities
             .get("extensions")
             .and_then(Value::as_object)
             .map(|map| {
@@ -95,6 +114,8 @@ impl ExtensionSet {
                     .collect()
             })
             .unwrap_or_default();
+        // The JSON map yields keys by identifier, not in `Extension` order.
+        supported.sort_unstable();
         Self { supported }
     }
 
@@ -104,8 +125,12 @@ impl ExtensionSet {
     /// specification's "supported, no settings" — and the shape
     /// [`Self::from_capabilities`] requires on the way back in, so a value this
     /// produces survives a round trip through a peer.
+    ///
+    /// Keys come out sorted by identifier, as `serde_json` orders every object
+    /// it writes (no `preserve_order`); JSON gives object key order no meaning,
+    /// so the canonical [`Extension`] order stays internal to the set.
     #[must_use]
-    pub fn to_extensions(&self) -> std::collections::HashMap<String, Value> {
+    pub fn to_extensions(&self) -> serde_json::Map<String, Value> {
         self.supported
             .iter()
             .map(|extension| (extension.id().to_string(), serde_json::json!({})))
@@ -226,7 +251,7 @@ mod tests {
         // give the settings a non-object value and the parser drops the key;
         // tighten the parser past an empty object and the gateway stops being
         // able to read its own advertisement.
-        let declared = ExtensionSet::gateway_declares();
+        let declared = ExtensionSet::gateway_declares(EventsOffer::Offered);
         let map = declared.to_extensions();
         assert!(
             !map.is_empty(),
@@ -240,5 +265,44 @@ mod tests {
             "a peer that echoes this gateway's own advertisement back at it \
              must negotiate the set the gateway declared: {advertised}"
         );
+    }
+
+    #[test]
+    fn events_is_known_by_its_identifier() {
+        assert_eq!(Extension::Events.id(), "io.modelcontextprotocol/events");
+        assert_eq!(
+            Extension::from_id("io.modelcontextprotocol/events"),
+            Some(Extension::Events)
+        );
+    }
+
+    #[test]
+    fn an_events_declaration_needs_a_settings_object() {
+        let declared = ExtensionSet::from_capabilities(&json!({
+            "extensions": { "io.modelcontextprotocol/events": {} }
+        }));
+        assert!(declared.contains(Extension::Events));
+        for malformed in [json!(true), json!(null), json!("yes"), json!([]), json!(1)] {
+            let declared = ExtensionSet::from_capabilities(&json!({
+                "extensions": { "io.modelcontextprotocol/events": malformed }
+            }));
+            assert!(
+                !declared.contains(Extension::Events),
+                "a non-object settings value declared Events: {malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_events_offer_decides_whether_events_is_declared() {
+        // The settings value is `{}`: the specification reads an empty object
+        // as support with `listChanged` false, which is what this gateway does.
+        let offered = ExtensionSet::gateway_declares(EventsOffer::Offered).to_extensions();
+        assert_eq!(offered.get(Extension::Events.id()), Some(&json!({})));
+        assert_eq!(offered.get(Extension::Tasks.id()), Some(&json!({})));
+
+        let not_offered = ExtensionSet::gateway_declares(EventsOffer::NotOffered).to_extensions();
+        assert!(!not_offered.contains_key(Extension::Events.id()));
+        assert_eq!(not_offered.get(Extension::Tasks.id()), Some(&json!({})));
     }
 }

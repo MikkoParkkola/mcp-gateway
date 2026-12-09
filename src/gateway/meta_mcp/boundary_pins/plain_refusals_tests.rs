@@ -21,9 +21,10 @@ const PENDING: [&str; 0] = [];
 /// Every `crate::Error` variant that is not one of the twelve: covered by
 /// the refusal scan in `delivery_framing.rs` (`Forbidden`, `GatewayRefused`,
 /// `ResponseFirewallRefused`), or not a gateway decision.
-const OTHER_VARIANTS: [&str; 24] = [
+const OTHER_VARIANTS: [&str; 25] = [
     "Forbidden",
     "ResponseFirewallRefused",
+    "ResponseTooLarge",
     "AuditUnavailable",
     "ConfigValidation",
     "ConfigWatcher",
@@ -83,7 +84,9 @@ fn pinned(text: &str, columns: usize) -> Vec<String> {
 }
 
 const REGENERATE: &str = "regenerate: cargo test --lib plain_refusals -- --nocapture, copy the \
-                          printed table into the .tsv, and have the diff reviewed";
+                          printed table into the .tsv, and have the diff reviewed (BOUNDARY_PINS_BLESS \
+                          does not cover this table: it is one base table read whole, with no \
+                          fragments to write into)";
 
 fn names(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(ToString::to_string).collect()

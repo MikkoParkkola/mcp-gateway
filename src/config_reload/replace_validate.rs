@@ -10,13 +10,27 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{RefusalClass, ReplaceError, SecretStep};
+use super::{RefusalClass, ReplaceError, SecretStep, StatusChange};
 use crate::config::{Config, EnvOverlay, PENDING_SLOT_PREFIX, reserved_slot_reference};
 use crate::config_persistence::keyedit::{Segment, SlotId, Template};
 use crate::config_persistence::lock::Locked;
 use crate::config_reload::ReloadContext;
+use crate::config_reload::first_key::{
+    Decision, FaultCause, KeyListRefusal, Waiting, pending_reason, restart_pending_decision,
+    waiting_names,
+};
+
+/// A key list refused for one of the first-key question's own reasons: the
+/// class carries which, and the reason is its fixed sentence.
+fn key_list(refusal: KeyListRefusal) -> ReplaceError {
+    ReplaceError::ReloadRefused {
+        class: RefusalClass::KeyList(refusal),
+        reason: refusal.sentence().to_owned(),
+    }
+}
+use crate::config_reload::reload_context::Checked;
 use crate::config_reload::reload_context::EvaluatedReload;
-use crate::config_reload::reload_context::refusals::BeforeApplyKind;
+use crate::config_reload::reload_context::lock_api::ReloadRefusalKind;
 
 /// Each slot's `env:` reference and the stand-in its name resolves to: a
 /// fresh random value per slot per save, so two slots never stand in as
@@ -64,9 +78,12 @@ fn refuse_shared_credentials(
     let Some(bearer) = step.values.iter().find(|v| v.field == "auth.bearer_token") else {
         return Ok(());
     };
-    // Not text: the loader refuses it after the write, with its own message.
-    let Ok(bearer) = std::str::from_utf8(bearer.value.as_bytes()) else {
-        return Ok(());
+    // Not text: refused here, before the write intent is recorded, so the
+    // check never passes a bearer it did not compare. Fixed text: nothing of the value.
+    let Ok(bearer) = std::str::from_utf8(bearer.value.expose_bytes()) else {
+        return Err(ReplaceError::Refused(
+            "the new bearer token is not text; nothing was written".to_owned(),
+        ));
     };
     // A key that cannot be compared refuses the bearer, never drops out of
     // the comparison. Fixed text: the resolver's error is not quoted.
@@ -89,43 +106,60 @@ fn refuse_shared_credentials(
 }
 
 impl ReloadContext {
-    /// The refusals the reload transaction answers before it applies
-    /// anything, in its order, for a candidate the config writer validates
-    /// before any store entry exists. The reload still runs them again on the
-    /// written bytes; this only refuses earlier.
-    fn refuse_candidate(&self, evaluated: EvaluatedReload) -> Result<(), ReplaceError> {
+    /// The config writer's answer for a candidate, before any store entry exists:
+    /// the reload's own checks in the reload's own order (`check_before_apply`),
+    /// typed for the routes. The reload still runs them again on the written bytes.
+    fn answer_candidate(
+        &self,
+        evaluated: EvaluatedReload,
+        status_change: StatusChange,
+        file_waiting: Vec<String>,
+    ) -> Result<(), ReplaceError> {
         let invalid = |reason| ReplaceError::ReloadRefused {
             class: RefusalClass::Invalid,
             reason,
         };
-        if let Some(refusal) =
-            crate::security::posture::reload_refusal(self.live_config.running(), &evaluated.config)
-        {
-            return Err(invalid(refusal));
+        let waiting = match self.check_before_apply(evaluated) {
+            Ok(Checked::FirstKey(waiting)) => waiting,
+            Ok(Checked::Unchanged { .. } | Checked::Ready { .. }) => return Ok(()),
+            Err(refusal) => {
+                return Err(ReplaceError::ReloadRefused {
+                    class: match refusal.kind {
+                        ReloadRefusalKind::Posture => RefusalClass::Posture,
+                        ReloadRefusalKind::Other
+                        | ReloadRefusalKind::StatusChange
+                        | ReloadRefusalKind::Faulty => RefusalClass::Invalid,
+                    },
+                    reason: refusal.text,
+                });
+            }
+        };
+        let held =
+            status_change == StatusChange::HoldForRestart && matches!(waiting, Waiting::Yes { .. });
+        if !held {
+            match restart_pending_decision(&waiting, file_waiting) {
+                Decision::Pending(waiting) => {
+                    return Err(ReplaceError::ReloadRefused {
+                        reason: pending_reason(&waiting),
+                        class: RefusalClass::RestartPending { waiting },
+                    });
+                }
+                Decision::Invalid(refusal) => return Err(key_list(refusal)),
+                Decision::Continue => {}
+            }
         }
-        self.restart_only_refusal(&evaluated).map_err(invalid)?;
-        if evaluated.patch.is_empty() {
-            return Ok(());
+        match waiting {
+            // A removal only: the question's own sentence, typed for the routes.
+            Waiting::Faulty {
+                cause: FaultCause::RemovalOnly,
+                ..
+            } => return Err(key_list(KeyListRefusal::RemovalOnly)),
+            Waiting::Faulty { reason, .. } => return Err(invalid(reason)),
+            Waiting::No | Waiting::Yes { .. } => {}
         }
-        if let Some(refusal) = self.before_apply_refusal(&evaluated.config, &evaluated.patch) {
-            return Err(ReplaceError::ReloadRefused {
-                class: match refusal.kind {
-                    BeforeApplyKind::NetworkPosture => RefusalClass::Posture,
-                    BeforeApplyKind::AccountBinding | BeforeApplyKind::CapabilityClash => {
-                        RefusalClass::Invalid
-                    }
-                },
-                reason: refusal.text,
-            });
-        }
-        self.live_config
-            .prepare(evaluated.config, &evaluated.overlay)
-            .map(drop)
-            .map_err(|reason| {
-                invalid(crate::config_reload::reload_context::nothing_published(
-                    &reason,
-                ))
-            })
+        // Held: the question already built its key table and judged its start. A Yes that
+        // is not held was answered by the decision above; `No` never comes here.
+        Ok(())
     }
 
     /// Refuse `template`, before any entry exists, when the reload would
@@ -136,6 +170,7 @@ impl ReloadContext {
         target: &Path,
         template: &Template,
         step: Option<&SecretStep>,
+        status_change: StatusChange,
     ) -> Result<(), ReplaceError> {
         // The loader's rule: a reference, never a comment that mentions it.
         let reserved = std::str::from_utf8(template.bytes()).ok();
@@ -169,6 +204,11 @@ impl ReloadContext {
             class: RefusalClass::Invalid,
             reason: format!("Failed to parse config: {e}"),
         })?;
+        // The file's waiting keys, from the bytes being replaced: what a
+        // restart from them would bring in. None when they do not load.
+        let file_waiting = replaced.as_ref().map_or_else(Vec::new, |file| {
+            waiting_names(&self.live_config.generation(), file)
+        });
         if let Some(step) = step {
             refuse_shared_credentials(step, &evaluated.config, &evaluated.overlay)?;
         }
@@ -191,14 +231,18 @@ impl ReloadContext {
                 .map_err(refused)?;
         }
         let patch = crate::config_reload::compute_diff(&self.live_config.get(), &evaluated.config);
-        self.refuse_candidate(EvaluatedReload {
-            config: evaluated.config,
-            patch,
-            overlay: evaluated.overlay,
-            secret_refs: evaluated.secret_refs,
-            inputs: evaluated.inputs,
-            configured: evaluated.configured,
-        })
+        self.answer_candidate(
+            EvaluatedReload {
+                config: evaluated.config,
+                patch,
+                overlay: evaluated.overlay,
+                secret_refs: evaluated.secret_refs,
+                inputs: evaluated.inputs,
+                configured: evaluated.configured,
+            },
+            status_change,
+            file_waiting,
+        )
     }
 
     /// `Err(NoConfigFile)` when the file read under this lock is gone now.

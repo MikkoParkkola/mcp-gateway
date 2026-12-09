@@ -92,7 +92,16 @@ pub(super) async fn fixture(
 }
 
 pub(super) async fn get(state: &Arc<AppState>, bearer: Option<&str>) -> (StatusCode, String) {
-    let mut builder = Request::builder().method("GET").uri(OVERVIEW);
+    get_at(state, OVERVIEW, bearer).await
+}
+
+/// A GET of `uri` through the router, as `bearer` when one is given.
+pub(super) async fn get_at(
+    state: &Arc<AppState>,
+    uri: &str,
+    bearer: Option<&str>,
+) -> (StatusCode, String) {
+    let mut builder = Request::builder().method("GET").uri(uri);
     if let Some(credential) = bearer {
         builder = builder.header(header::AUTHORIZATION, format!("Bearer {credential}"));
     }
@@ -346,7 +355,7 @@ pub(super) async fn worst_case() -> (
             .expect("admin action appended");
     }
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     let tools: Vec<String> = (0..NEEDS_YOU_ROWS + 2)
@@ -467,7 +476,7 @@ async fn o4_a_budget_at_its_notify_percent_needs_you() {
     async fn limit_rows(spent: f64) -> Vec<Value> {
         let (mut state, _dir) = fixture(1, false).await;
         let mut cfg = CostGovernanceConfig {
-            enabled: true,
+            enabled: Some(true),
             ..Default::default()
         };
         cfg.budgets.daily = Some(1.0);
@@ -523,7 +532,7 @@ async fn o4b_limit_rows_come_highest_percent_first() {
 
     let (mut state, _dir) = fixture(1, false).await;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.daily = Some(1.0);
@@ -582,7 +591,7 @@ async fn o4c_the_threshold_is_the_configured_notify_percent() {
     use crate::cost_accounting::config::{AlertAction, AlertRule, CostGovernanceConfig};
 
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.daily = Some(1.0);
@@ -624,7 +633,7 @@ async fn o4d_needs_you_folds_past_its_cap() {
     use crate::cost_accounting::config::CostGovernanceConfig;
 
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     let tools: Vec<String> = (0..NEEDS_YOU_ROWS + 2)
@@ -670,7 +679,7 @@ async fn o4b_a_reloaded_notify_threshold_changes_the_limit_rows() {
 
     let (mut state, _dir) = fixture(1, false).await;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.daily = Some(1.0);
@@ -715,7 +724,7 @@ async fn o4d_a_reloaded_daily_limit_changes_the_limit_rows() {
 
     let (mut state, _dir) = fixture(1, false).await;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.budgets.daily = Some(1.0);

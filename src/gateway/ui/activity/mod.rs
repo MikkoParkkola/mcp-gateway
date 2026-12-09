@@ -8,12 +8,15 @@
 // the resolver the routes use, not a copy of its role rules.
 pub(in crate::gateway::ui) mod access;
 mod answer;
+/// The bounded counting scan, and the Policies screen's hits per rule.
+pub(in crate::gateway::ui) mod counts;
 mod csv;
 mod cursor;
 mod export;
 pub(in crate::gateway::ui) mod forward;
 mod joiner;
 mod key_lookup;
+mod read_state;
 mod reader;
 mod receipt;
 mod receipt_scan;
@@ -26,8 +29,9 @@ mod strict_scan;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -35,10 +39,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::access::{Access, Refused};
-use self::answer::{DELIVERY_WINDOW, Effect, Joined, SCOPE_LABEL, SUPPORTED_EFFECTS};
-use self::joiner::Joiner;
-use self::reader::{Limits, Look, read_page_joined};
-use self::rows::{FeedOutcome, Filter, Kind, NOT_A_CALL, kind_of, row};
+use self::answer::{DELIVERY_WINDOW, Effect, SCOPE_LABEL, SUPPORTED_EFFECTS};
+use self::reader::Limits;
+use self::rows::{FeedOutcome, Filter, row};
 use super::AppState;
 use super::errors::{auth_required, flat_error};
 use super::guard::Guard;
@@ -60,6 +63,7 @@ pub(super) fn activity_router() -> Router<Arc<AppState>> {
     Router::new()
         .route(routes::UI_ACTIVITY, get(list))
         .route(routes::UI_ACTIVITY_EXPORT, get(export_route))
+        .route(routes::UI_ACTIVITY_COUNTS, get(counts::counts_route))
         .route(routes::UI_ACTIVITY_RECEIPT, get(receipt_route))
         .route(routes::UI_KEY_SERVER_LOOKUP_EMAIL, post(key_lookup::lookup))
 }
@@ -114,6 +118,12 @@ fn logs(state: &AppState) -> Option<Logs> {
     })
 }
 
+/// The invocation log and the governance log, as every Activity read finds
+/// them; `None` when this gateway keeps no transparency log.
+pub(in crate::gateway::ui) fn log_paths(state: &AppState) -> Option<(PathBuf, Option<PathBuf>)> {
+    logs(state).map(|l| (l.invocation, l.governance))
+}
+
 /// The key rows' HMACs are checked with: the one the logger runs with. A
 /// reload changes the configured key, not the running logger's, so a key
 /// loaded but not yet running would read every row as invalid.
@@ -158,6 +168,41 @@ fn admit(
         )
     })?;
     Ok((access, logs))
+}
+
+/// An Activity request admitted as each Activity route admits it. The pinned
+/// generation, the guard and then the route's own input `T` (its query or its
+/// path) are taken in that order, so a malformed query is still refused before
+/// [`admit`] decides the caller's access.
+struct Admitted<T> {
+    access: Access,
+    logs: Logs,
+    input: T,
+}
+
+impl<T: FromRequestParts<Arc<AppState>>> FromRequestParts<Arc<AppState>> for Admitted<T> {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Response> {
+        let Extension(generation) = Extension::<Arc<Generation>>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let guard = Guard::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let input = T::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let (access, logs) = admit(state, &generation, &guard).map_err(|r| *r)?;
+        Ok(Self {
+            access,
+            logs,
+            input,
+        })
+    }
 }
 
 /// Run a blocking read off the async runtime, holding one of `reads`' slots
@@ -221,21 +266,16 @@ pub(in crate::gateway::ui) async fn stream_read<T: Send + 'static>(
     .map_err(|_| std::io::Error::other("the activity read did not finish"))?
 }
 
-async fn list(
-    State(state): State<Arc<AppState>>,
-    Extension(generation): Extension<Arc<Generation>>,
-    guard: Guard,
-    Query(query): Query<ListQuery>,
-) -> Response {
-    match admit(&state, &generation, &guard) {
-        Ok((access, logs)) => {
-            blocking(state.process.activity_reads(), move || {
-                list_page(&logs, &access, &query)
-            })
-            .await
-        }
-        Err(r) => *r,
-    }
+async fn list(State(state): State<Arc<AppState>>, read: Admitted<Query<ListQuery>>) -> Response {
+    let Admitted {
+        access,
+        logs,
+        input: Query(query),
+    } = read;
+    blocking(state.process.activity_reads(), move || {
+        list_page(&logs, &access, &query)
+    })
+    .await
 }
 
 fn not_kept() -> Response {
@@ -244,14 +284,13 @@ fn not_kept() -> Response {
 
 async fn receipt_route(
     State(state): State<Arc<AppState>>,
-    Extension(generation): Extension<Arc<Generation>>,
-    guard: Guard,
-    Path(id): Path<String>,
+    read: Admitted<Path<String>>,
 ) -> Response {
-    let (access, logs) = match admit(&state, &generation, &guard) {
-        Ok(admitted) => admitted,
-        Err(r) => return *r,
-    };
+    let Admitted {
+        access,
+        logs,
+        input: Path(id),
+    } = read;
     let Some(id) = receipt::parse_id(&id) else {
         return not_kept();
     };
@@ -369,54 +408,35 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
         bytes: PAGE_SCAN_BYTES,
     };
     let check = logs.check();
-    let joiner = std::cell::RefCell::new(Joiner::new(&check));
-    let mut answers: Vec<Joined> = Vec::new();
-    let mut fold = |line: &reader::Line, above: u64| {
-        joiner.borrow_mut().observe(line, above);
+    // Read before the head is opened: the read's `as_of` is a floor.
+    let start = read_state::read_start();
+    let read = |cursor: Option<&reader::Cursor>| {
+        read_state::list_read(logs, &check, access, &parsed.filter, limits, cursor)
     };
-    let keep = |line: &reader::Line, seen: reader::Seen| {
-        let mut j = joiner.borrow_mut();
-        if j.observe(line, seen.above) {
-            return false;
-        }
-        let Some(kind) = kind_of(line) else {
-            return false;
-        };
-        // Only a call has an answer to join; a refusal has none.
-        let this = if kind == Kind::Call {
-            j.join(line, seen)
-        } else {
-            NOT_A_CALL
-        };
-        if !access.admits(line, kind) {
-            return false;
-        }
-        if kind == Kind::Call {
-            j.count(&this);
-        }
-        let hit = parsed.filter.matches(line, kind, &this);
-        if hit {
-            answers.push(this);
-        }
-        hit
+    // Only a caller who may see save rows is handed the open set; anyone else
+    // gets a token marked as made without it. A seeing caller who presents
+    // such a token restarts at the head: continuing with no set would list a
+    // save whose outcome that read passed as unfinished.
+    let sees_saves = match access {
+        Access::All => true,
+        Access::Own { .. } | Access::Scoped { .. } => false,
     };
-    let look = if parsed.cursor.is_some() {
-        Look::Fold(&mut fold)
-    } else {
-        Look::Carried(reader::Seen {
-            above: 0,
-            head_covered: true,
-        })
-    };
-    let page = match read_page_joined(
-        &logs.invocation,
-        logs.governance.as_deref(),
-        parsed.cursor.as_ref(),
-        limits,
-        look,
-        keep,
-    ) {
-        Ok(page) => page,
+    let withheld = sees_saves && parsed.cursor.as_ref().is_some_and(|c| c.open_withheld);
+    let mut cursor_reset = withheld;
+    let mut first = read(parsed.cursor.as_ref().filter(|_| !withheld));
+    // A token whose segment is gone restarts at the head: a new read, so
+    // none of the saves the token left open is above it. Read again with
+    // none open, rather than pair against ids from the abandoned read.
+    if let Ok((page, ..)) = &first
+        && page.cursor_reset
+    {
+        cursor_reset = true;
+        if parsed.cursor.as_ref().is_some_and(|c| !c.open.is_empty()) {
+            first = read(None);
+        }
+    }
+    let (page, answers, counts) = match first {
+        Ok(read) => read,
         Err(error) => {
             tracing::warn!(%error, "activity read failed");
             return flat_error(
@@ -426,26 +446,42 @@ fn list_page(logs: &Logs, access: &Access, query: &ListQuery) -> Response {
             .into_response();
         }
     };
+    let continued = parsed.cursor.as_ref().filter(|_| !cursor_reset);
+    let as_of = read_state::as_of(continued, start);
     debug_assert_eq!(answers.len(), page.lines.len());
     let rows: Vec<Value> = page
         .lines
         .iter()
         .zip(&answers)
-        .filter_map(|(line, j)| row(line, &check, j))
+        .filter_map(|(line, j)| {
+            let mut built = row(line, &check, j)?;
+            read_state::stamp(&mut built, line, as_of);
+            Some(built)
+        })
         .collect();
-    let counts = joiner.into_inner();
+    let next_cursor = page.next.clone().map(|mut next| {
+        if sees_saves {
+            next.open = counts.open_ids();
+        } else {
+            next.open_withheld = true;
+        }
+        next.as_of = as_of.map(|t| t.to_rfc3339());
+        cursor::encode(&next)
+    });
     Json(json!({
         // Which Access this page applied. Status's admin flag does not say so.
         "access": access.scope(),
         "rows": rows,
+        // When this read began: an unfinished save's age is judged against it.
+        "as_of": as_of.map(|t| t.to_rfc3339()),
         // Log-wide, even when every row here is valid.
         "signing_anchor": {
             "invocation": check.report(reader::Which::Invocation),
             "governance": check.report(reader::Which::Governance),
         },
-        "next_cursor": page.next.as_ref().map(cursor::encode),
+        "next_cursor": next_cursor,
         "scan_exhausted": page.scan_exhausted,
-        "cursor_reset": page.cursor_reset || parsed.token_reset,
+        "cursor_reset": cursor_reset || parsed.token_reset,
         "unreadable_lines": page.unreadable.len(),
         "order": "recorded",
         "join_incomplete": counts.join_incomplete,
@@ -476,14 +512,13 @@ fn filters_sent(q: &ListQuery) -> Value {
 
 async fn export_route(
     State(state): State<Arc<AppState>>,
-    Extension(generation): Extension<Arc<Generation>>,
-    guard: Guard,
-    Query(query): Query<ExportQuery>,
+    read: Admitted<Query<ExportQuery>>,
 ) -> Response {
-    let (access, logs) = match admit(&state, &generation, &guard) {
-        Ok(admitted) => admitted,
-        Err(r) => return *r,
-    };
+    let Admitted {
+        access,
+        logs,
+        input: Query(query),
+    } = read;
     let signer = state.meta_mcp.public_provenance_signer();
     blocking(state.process.activity_reads(), move || {
         export_response(&logs, &access, &query, signer.as_deref())
@@ -676,6 +711,10 @@ mod answer_unattributed_tests;
 mod answer_window_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+#[path = "counts_tests.rs"]
+mod counts_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 #[path = "decision_export_tests.rs"]
 mod decision_export_tests;
 #[cfg(test)]
@@ -691,8 +730,22 @@ mod decision_receipt_tests;
 mod list_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+#[cfg(feature = "firewall")]
+#[path = "policy_hits2_tests.rs"]
+mod policy_hits2_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+#[cfg(feature = "firewall")]
+#[path = "policy_hits_tests.rs"]
+mod policy_hits_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 #[path = "refusal_tests.rs"]
 mod refusal_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "scan_window_tests.rs"]
+mod scan_window_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "scope_tests.rs"]
@@ -710,3 +763,7 @@ mod sigstate_tests;
 #[cfg(test)]
 #[path = "key_lookup_route_tests.rs"]
 mod key_lookup_route_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "save_rows_tests.rs"]
+mod save_rows_tests;

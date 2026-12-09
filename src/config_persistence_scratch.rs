@@ -3,7 +3,6 @@
 //! The scratch-and-rename writer: claim an owner-only scratch name next to
 //! the target, write and sync it, then rename it over the target.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,7 +31,7 @@ pub(super) const SCRATCH_ATTEMPTS: u64 = 8;
 
 /// Replace `path` with `text` atomically: exclusive scratch, `sync_all`, rename.
 ///
-/// The neutral-named door onto the same mechanism as [`write_config_text`](super::write_config_text),
+/// The same mechanism the config writers use,
 /// for files that are neither config nor YAML. The identity-grants file needs
 /// it for a reason stronger than credential hygiene: `IdentityGrantFile`
 /// defaults BOTH `schema_version` and `grants`, and the schema check compares
@@ -62,27 +61,19 @@ pub(super) fn write_yaml(path: &Path, yaml: &str) -> Result<(), String> {
 /// rename replaces whatever entry is there, so a symlink planted at the
 /// target since is replaced, never followed to another file.
 pub(super) fn write_yaml_at(path: &Path, yaml: &str) -> Result<(), String> {
-    let (mut file, tmp_path) = create_scratch_exclusive(path, next_scratch_seed())?;
-
-    // Leave no debris behind on any failure. The scratch name is unique per
-    // call, so without cleanup each failure would strand one more file next to
-    // the config instead of reusing a single stale one.
-    let cleanup = |e: &std::io::Error, what: &str| {
-        let _ = std::fs::remove_file(&tmp_path);
-        format!("Failed to {what} config: {e}")
-    };
-
-    // Write through the handle the exclusive create returned. Reopening by
-    // path would reopen the gap the exclusive create just closed.
-    let written = file
-        .write_all(yaml.as_bytes())
-        .and_then(|()| file.sync_all());
-    // Close before cleanup: Windows cannot delete a file held open without
-    // delete sharing.
-    drop(file);
-    written.map_err(|e| cleanup(&e, "write temp"))?;
-
-    rename_with_retry(&tmp_path, path).map_err(|e| cleanup(&e, "replace"))
+    // The shared writer, with the same owner rules as every other save: on
+    // Unix the config keeps its owner or the save refuses; on Windows the new
+    // file is owned by the gateway's account, after the owner check in
+    // `write_atomic`. `FileMode::Private`: mode 0600 on Unix (mode bits only;
+    // macOS keeps an ACL inherited from the folder), and a link at `path` is
+    // replaced.
+    super::write_atomic(
+        path,
+        yaml.as_bytes(),
+        super::FileMode::Private,
+        super::Symlink::Replace,
+    )
+    .map_err(|e| format!("Failed to save config {}: {e}", path.display()))
 }
 
 /// Create `path`, refusing a name already in use, with access limited to this
@@ -161,6 +152,7 @@ pub(crate) fn create_private_replacing(path: &Path) -> std::io::Result<std::fs::
 ///
 /// Returns an error when every candidate name is taken, or on any I/O failure
 /// other than a collision.
+#[cfg(test)]
 pub(super) fn create_scratch_exclusive(
     path: &Path,
     first: u64,

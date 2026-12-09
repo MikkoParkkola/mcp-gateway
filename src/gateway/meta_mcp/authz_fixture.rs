@@ -134,6 +134,7 @@ pub(in crate::gateway::meta_mcp) fn ctx(
     authorizer: &(dyn ToolAuthorizer + Sync),
 ) -> MetaMcpCallerContext<'_> {
     MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,

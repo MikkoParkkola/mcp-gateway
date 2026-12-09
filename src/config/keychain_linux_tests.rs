@@ -3,7 +3,6 @@
 //! The Linux keychain against stand-in `gdbus` and `secret-tool` scripts: what
 //! is spawned, in what order, and what is refused without a spawn.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -23,12 +22,7 @@ fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
         calls.display(),
         calls.display()
     );
-    // No spawn while the stub's write descriptor is open (ETXTBSY).
-    let _gate = super::keychain_linux::SPAWN_GATE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    std::fs::write(&path, script).expect("write stub");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("chmod stub");
+    crate::test_stub::write_executable(&path, &script);
     path
 }
 
@@ -53,7 +47,7 @@ fn a8_an_unlocked_item_is_searched_then_looked_up() {
     let keychain = keychain(dir.path(), UNLOCKED, "printf ' a\\n'");
     let bytes = keychain.read(NAME).expect("an unlocked item reads");
     // A21: the stored bytes exactly, leading space and trailing newline kept.
-    assert_eq!(bytes.as_bytes(), b" a\n");
+    assert_eq!(bytes.expose_bytes(), b" a\n");
     let log = calls(dir.path());
     let lines: Vec<&str> = log.lines().collect();
     assert_eq!(lines.len(), 2, "{log}");
@@ -186,7 +180,7 @@ fn a15_the_real_secret_service_reads_back_byte_exact_and_refuses_when_locked() {
     let keychain = LinuxKeychain::from_path();
     // Piped, `secret-tool lookup` prints the stored bytes and adds nothing.
     let read = keychain.read(REAL_NAME).expect("the stored entry");
-    assert_eq!(read.as_bytes(), b" a\n");
+    assert_eq!(read.expose_bytes(), b" a\n");
     assert_eq!(
         keychain.read("mcp-gateway-ci-absent").expect_err("absent"),
         KeychainError::Missing

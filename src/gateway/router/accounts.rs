@@ -29,6 +29,7 @@ use crate::personal_accounts::{
 
 #[path = "accounts/bridge.rs"]
 mod bridge;
+pub(crate) use bridge::SessionConfirmed;
 #[path = "accounts/callback.rs"]
 mod callback;
 #[path = "accounts/complete.rs"]

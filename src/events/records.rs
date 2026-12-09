@@ -97,6 +97,13 @@ pub(crate) struct Subscription {
     pub obs_basis: Option<super::observation::ObsBasis>,
 }
 
+/// Proof that an identity's fields came from a row this gateway stored. Its
+/// field is private, so only this module can make one; it is minted only by
+/// the two read-back methods below, which the events module alone can call.
+pub(crate) struct ReadFromOwnStore {
+    _sealed: (),
+}
+
 /// A subscriber's observed identity as a row stores it on disk: the fields of
 /// the verified identity it was written from, in the same JSON shape, so rows
 /// written before it load unchanged. Bytes are no verification, so it never
@@ -117,8 +124,13 @@ impl StoredIdentity {
     /// The verified identity these fields name, through the checked
     /// constructor: `None` for one that names nobody (an empty or blank
     /// issuer or subject), which then observes as no one.
-    pub(crate) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+    ///
+    /// What it vouches for, and no more: these fields arrived through a stored
+    /// row. Code inside this module could still deserialize such a row from
+    /// any text, so nothing here proves a verifier ever saw the values.
+    pub(super) fn verified(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
         crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
             self.issuer.clone(),
             self.subject.clone(),
             self.email.clone(),
@@ -212,6 +224,34 @@ pub(crate) enum LiveBinding {
 }
 
 impl LiveBinding {
+    /// The identity an OIDC bearer binding names, read back from the fields
+    /// this gateway stored when it verified the bearer: `None` for any other
+    /// binding, and for one that names nobody.
+    ///
+    /// The same limit as the stored identity's read-back: any crate code that
+    /// can name this enum can fill an OIDC binding from plain strings and hand
+    /// it in, so the token says where the fields came from, not who checked them.
+    pub(super) fn oidc_identity(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
+        let Self::OidcBearer {
+            issuer,
+            subject,
+            email,
+            groups,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        crate::key_server::oidc::VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::OwnStore(ReadFromOwnStore { _sealed: () }),
+            issuer.clone(),
+            subject.clone(),
+            email.clone(),
+            None,
+            groups.clone(),
+        )
+    }
+
     /// The credential kind this binding re-checks.
     pub(crate) const fn kind(&self) -> crate::security::audit::CredentialKind {
         use crate::security::audit::CredentialKind as Kind;
@@ -240,7 +280,7 @@ impl Credential {
     /// Whether delivery may outlive this credential only up to a bound: every
     /// kind but an API key, whose expiry and grant every attempt re-reads.
     pub(crate) const fn bounded(&self) -> bool {
-        !matches!(
+        !core::matches!(
             self.kind,
             crate::security::audit::CredentialKind::ApiKey
                 | crate::security::audit::CredentialKind::None
@@ -303,22 +343,9 @@ impl Subscription {
     /// The identity a per-user backend observes this row as: an OIDC
     /// bearer's own fields, so nothing is stored twice, or the stored one.
     pub(crate) fn observed_as(&self) -> Option<crate::key_server::oidc::VerifiedIdentity> {
-        if let Some(LiveBinding::OidcBearer {
-            issuer,
-            subject,
-            email,
-            groups,
-            ..
-        }) = &self.binding
-        {
+        if let Some(binding @ LiveBinding::OidcBearer { .. }) = &self.binding {
             // Checked: a binding that names nobody observes as no one.
-            return crate::key_server::oidc::VerifiedIdentity::checked(
-                issuer.clone(),
-                subject.clone(),
-                email.clone(),
-                None,
-                groups.clone(),
-            );
+            return binding.oidc_identity();
         }
         self.observed_identity.as_ref()?.verified()
     }
@@ -387,19 +414,67 @@ impl std::fmt::Debug for Verified {
 pub(crate) fn verified_file(principal: &str, url: &str) -> String {
     let digest =
         crate::hashing::sha256_hex(&serde_json::to_vec(&[principal, url]).unwrap_or_default());
-    format!("{digest}.json")
+    std::format!("{digest}.json")
 }
 
-/// Create `dir` (and parents) owner-only.
+/// Create `dir` (and parents) owner-only. Unix: mkdir only creates; the
+/// directory is then opened without following a link and its owner judged
+/// through that handle before anything changes, so another account's
+/// directory is refused with its mode untouched. Only this account's own is
+/// made 0700, through the same handle.
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        std::fs::DirBuilder::new()
+        use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        use crate::held_dir::{HeldDir, Refused, repair_unreadable};
+        let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
+            Refused::ForeignOwner => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!(
+                    "{shown} belongs to another account; refusing to use it as a private directory"
+                ),
+            ),
+            Refused::NotDir => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!("{shown} is not a directory (a link is not followed)"),
+            ),
+            Refused::Io(e) => e,
+        };
+        // A file already at the path falls through to the judge, which
+        // refuses it as not a directory.
+        match std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .create(dir)
+        {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        let shown = dir.display();
+        let owner = crate::secret_store::expected_owner();
+        let opened = match HeldDir::open_owned(dir, owner) {
+            // Its owner cannot read it: repaired through a handle that needs
+            // no read permission, where the platform has one.
+            Err(Refused::Io(e)) if e.kind() == ErrorKind::PermissionDenied => {
+                if !repair_unreadable(dir, owner, 0o700).map_err(|why| refusal(why, &shown))? {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        std::format!("{shown} is not readable by its owner; chmod u+rwx it"),
+                    ));
+                }
+                HeldDir::open_owned(dir, owner)
+            }
+            other => other,
+        };
+        let held = opened.map_err(|why| refusal(why, &shown))?.ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                std::format!("{shown} vanished as it was made"),
+            )
+        })?;
+        held.set_mode(0o700)
     }
     #[cfg(windows)]
     {
@@ -412,6 +487,8 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         }
     }
 }
+
+pub(crate) use super::deferred_warn::{Deferred, usable_dir};
 
 /// Where a write left its record.
 #[derive(Debug)]
@@ -448,7 +525,7 @@ pub(crate) fn write_record<T: Serialize>(
         reason = "temp name: a record's temporary write name"
     )]
     let suffix = rand::random::<u64>();
-    let temp = dir.join(format!(".{name}.{suffix}.tmp"));
+    let temp = dir.join(std::format!(".{name}.{suffix}.tmp"));
     // The handle is closed before the rename: Windows refuses to move a file
     // that is still open under an exclusive share mode.
     let written = {
@@ -531,14 +608,7 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         let parsed =
             crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|v| {
-                    v.get("v")
-                        .and_then(Value::as_u64)
-                        // No build wrote a version 0.
-                        .is_some_and(|v| (1..=u64::from(MAX_LOADABLE_VERSION)).contains(&v))
-                })
-                .and_then(|v| serde_json::from_value::<T>(v).ok());
+                .and_then(|bytes| parse_record::<T>(&bytes));
         if let Some(record) = parsed {
             records.push((path, record));
         } else {
@@ -548,6 +618,17 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         }
     }
     records
+}
+
+/// One record's bytes as `T`, if its stored version is one this build loads
+/// (1 up to `MAX_LOADABLE_VERSION`; none was ever written as 0).
+fn parse_record<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let version = value.get("v")?.as_u64()?;
+    if version == 0 || version > u64::from(MAX_LOADABLE_VERSION) {
+        return None;
+    }
+    serde_json::from_value(value).ok()
 }
 
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -562,13 +643,81 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        crate::private_fs::sync_dir(dir)
+    sync_with(dir, || {
+        #[cfg(windows)]
+        let synced = crate::private_fs::sync_dir(dir);
+        #[cfg(not(windows))]
+        let synced = std::fs::File::open(dir).and_then(|f| f.sync_all());
+        synced
+    })
+}
+
+/// Runs `sync`, the sync of directory `dir` (by path or through a held
+/// handle), behind the test-build fault seam: an armed failure for `dir`
+/// fires before it, and a success is counted.
+pub(crate) fn sync_with(
+    dir: &Path,
+    sync: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    #[cfg(test)]
+    if sync_fault::take(dir) {
+        return Err(std::io::Error::other("injected directory sync failure"));
     }
-    #[cfg(not(windows))]
-    {
-        std::fs::File::open(dir)?.sync_all()
+    let synced = sync();
+    #[cfg(test)]
+    if synced.is_ok() {
+        sync_fault::count(dir);
+    }
+    #[cfg(not(test))]
+    let _ = dir;
+    synced
+}
+
+/// Test builds only: make the next directory syncs of one path fail, and count
+/// the ones that succeed. Keyed by path, not thread: the RPC runs the store on a
+/// blocking worker, where a thread-local armed on the test thread never fires.
+#[cfg(test)]
+pub(crate) mod sync_fault {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    /// Per directory: (failures still armed, successful syncs).
+    static SLOTS: Mutex<Option<HashMap<PathBuf, (u32, u32)>>> = Mutex::new(None);
+
+    fn with<T>(dir: &Path, f: impl FnOnce(&mut (u32, u32)) -> T) -> T {
+        let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        f(slots
+            .get_or_insert_with(HashMap::new)
+            .entry(dir.to_path_buf())
+            .or_default())
+    }
+
+    /// The next `n` syncs of `dir` fail.
+    pub(crate) fn arm(dir: &Path, n: u32) {
+        with(dir, |slot| slot.0 += n);
+    }
+
+    /// Failures armed on `dir` and not yet spent.
+    pub(crate) fn armed(dir: &Path) -> u32 {
+        with(dir, |slot| slot.0)
+    }
+
+    /// Successful syncs of `dir` so far.
+    pub(crate) fn synced(dir: &Path) -> u32 {
+        with(dir, |slot| slot.1)
+    }
+
+    pub(super) fn take(dir: &Path) -> bool {
+        with(dir, |slot| {
+            let armed = slot.0 > 0;
+            slot.0 = slot.0.saturating_sub(1);
+            armed
+        })
+    }
+
+    pub(super) fn count(dir: &Path) {
+        with(dir, |slot| slot.1 += 1);
     }
 }
 
@@ -577,3 +726,9 @@ pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 #[path = "stored_identity_pin_tests.rs"]
 mod stored_identity_pin_tests;
+
+/// Another account's private directory is refused before its mode is touched.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "private_dir_owner_tests.rs"]
+mod private_dir_owner_tests;

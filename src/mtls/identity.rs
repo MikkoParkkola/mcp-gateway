@@ -154,6 +154,17 @@ mod tests {
 
     // ── from_der: basic fields ────────────────────────────────────────────────
 
+    /// Production's one constructor takes the token only the TLS acceptor can
+    /// make; its type here is exact, so a signature taking bytes or a bare
+    /// chain fails this test's build (cert.rs holds the same check for every
+    /// build).
+    #[test]
+    fn from_verified_peer_takes_the_verified_chain_token() {
+        type FromPeer =
+            fn(&crate::gateway::PeerChainVerified<'_>) -> crate::Result<Option<CertIdentity>>;
+        let _: FromPeer = CertIdentity::from_verified_peer;
+    }
+
     #[test]
     fn from_der_extracts_common_name() {
         // GIVEN: cert with CN=claude-code-agent

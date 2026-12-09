@@ -44,16 +44,16 @@ import tempfile
 TABLE = "tests/fixtures/stop_grace_cases.txt"
 DEFAULT_SRC = "src/config/server_config.rs"
 CAP_SRC = "src/duration_bound.rs"
-CLI_SRC = "src/cli/mod.rs"
+CLI_SRC = "src/cli/command.rs"
 # Every CLI subcommand is classified here, and the self-test fails until a new one
 # is: a run whose first argument after the image is one of ONE_SHOT_COMMANDS exits
 # without serving, so no stop grace applies. LONG_RUNNING_COMMANDS serve or loop
 # (`kubernetes controller` runs a reconcile loop) and need the grace. A first word
 # in neither set needs it too: a longer grace never cuts a stop short.
 ONE_SHOT_COMMANDS = frozenset({
-    "accounts", "add", "api", "audit", "cap", "dashboard-link", "doctor", "events", "get", "hash-key",
-    "identity", "import", "init", "list", "provenance", "ranking", "remove", "runtime", "setup", "skills",
-    "stats", "tls", "tool", "trust", "upgrade", "validate",
+    "accounts", "add", "api", "audit", "backends", "cap", "config", "dashboard-link", "discovery", "doctor",
+    "events", "get", "hash-key", "identity", "import", "init", "list", "provenance", "ranking", "registry",
+    "remove", "runtime", "setup", "skills", "stats", "tls", "tool", "trust", "upgrade", "validate",
 })
 LONG_RUNNING_COMMANDS = frozenset({"serve", "kubernetes"})
 # clap's own: the help subcommand and the help and version flags print and exit.

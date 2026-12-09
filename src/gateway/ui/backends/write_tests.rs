@@ -4,9 +4,10 @@
 //! unknown never says nothing was written.
 
 use super::*;
+use crate::config_reload::NO_AUDIT_LOG;
 
 async fn message(e: &ReplaceError) -> (StatusCode, String) {
-    let response = refused_write(e);
+    let response = refused_write(BACKEND_WRITE, e);
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 1 << 16)
         .await
@@ -47,7 +48,7 @@ async fn the_writer_refusals_answer_fixed_text() {
 
     let detail = "/secret/path/gateway.yaml is writable by its group";
     let (status, text) = message(&ReplaceError::ConfigRefused(detail.to_owned())).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{text}");
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
     assert!(text.contains("gateway.yaml could not be loaded"), "{text}");
     assert!(
         !text.contains("/secret/path"),
@@ -68,11 +69,12 @@ async fn the_audit_log_answer_follows_the_type_not_the_words() {
     );
 }
 
-/// SAVE.6: the typed refusal answers 503 `audit_log_required` with its text.
+/// SAVE.6: the typed refusal answers 409 `audit_log_required` with its text
+/// (no log is the posture: nothing was attempted).
 #[tokio::test]
-async fn the_no_audit_log_refusal_answers_503_audit_log_required() {
+async fn the_no_audit_log_refusal_answers_409_audit_log_required() {
     let (status, text) = message(&ReplaceError::NoAuditLog).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{text}");
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
     assert!(
         text.contains("audit_log_required") && text.contains(NO_AUDIT_LOG),
         "{text}"
@@ -80,17 +82,16 @@ async fn the_no_audit_log_refusal_answers_503_audit_log_required() {
 }
 
 /// T6e and the store's other refusals: each answers fixed text naming no
-/// store detail. A vault lock another save held past the deadline is the
-/// store's `Refused(Failed(..))` (`secret_store/save.rs` `take_lock`): a 503
+/// store detail. A vault lock held past the deadline is the
+/// store's `Refused(Busy)` (`secret_store/save.rs` `take_lock`): a 503
 /// that says nothing was written. A timed-out create is a 503 that says its
 /// entry may land later; an unavailable store and an over-limit value 422.
 #[tokio::test]
 async fn the_store_refusals_answer_fixed_text_by_kind() {
     use crate::secret_store::{SaveError, StoreError, StoreKind};
-    let busy = "another save held the vault lock until the deadline; nothing was written";
     let cases = [
         (
-            SaveError::Refused(StoreError::Failed(busy.to_owned())),
+            SaveError::Refused(StoreError::Busy),
             StatusCode::SERVICE_UNAVAILABLE,
             "nothing was written",
         ),

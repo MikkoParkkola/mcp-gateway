@@ -49,6 +49,9 @@ pub mod handler;
 #[cfg(test)]
 mod identity_rules_tests;
 mod issuance;
+#[cfg(tp5)]
+#[cfg(test)]
+mod issuance_expiry_tests;
 /// The row after an abrupt death, a rotation and a mark fault.
 #[cfg(tp5)]
 #[cfg(test)]
@@ -229,6 +232,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&temp.identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // The quota follows the verified identity, not this token: a second
             // exchange for the same issuer/subject must not mint a second cap.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
@@ -323,6 +327,7 @@ impl KeyServer {
 
         let actor = oidc_client_identity_key(&identity);
         let client = AuthenticatedClient {
+            previous_secret: false,
             // Same identity, same material, same kind as the exchanged token
             // above: one person's two credential mechanisms are one bucket.
             quota_principal: Some(QuotaPrincipal::oidc_identity(&actor)),
@@ -462,6 +467,7 @@ mod tests {
                 ks.store.as_ref(),
                 ks.config.token_ttl_secs,
                 TemporaryToken {
+                    issuance_row: None,
                     jti: format!("jti-{bearer}"),
                     token: bearer.to_string(),
                     identity: identity(subject, "u@corp.invalid", issuer),
@@ -488,6 +494,7 @@ mod tests {
             crate::key_server::email_hash::EmailHashKey::for_test(),
         );
         let token = TemporaryToken {
+            issuance_row: None,
             jti: "jti-empty".to_string(),
             token: "mcpgw_empty_backends".to_string(),
             identity: identity("sub", "u@corp.invalid", "https://issuer.invalid"),
@@ -518,6 +525,7 @@ mod tests {
             ks.store.as_ref(),
             ks.config.token_ttl_secs,
             TemporaryToken {
+                issuance_row: None,
                 jti: "jti-runtime".to_string(),
                 token: text.to_string(),
                 identity: identity("sub", "u@corp.invalid", "https://issuer.invalid"),

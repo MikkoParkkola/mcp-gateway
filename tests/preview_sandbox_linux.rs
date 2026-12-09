@@ -22,8 +22,8 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mcp_gateway::preview_sandbox::{Refusal, Started, Target, start_with_helper};
-use preview_sandbox_common::{Output, skip_or_fail};
+use mcp_gateway::preview_sandbox::{Refusal, Started, Target, start_preview_with_helper};
+use preview_sandbox_common::{Output, sandbox_runs, skip_or_fail};
 use tokio::io::AsyncReadExt as _;
 
 /// Run `program args` in the sandbox and collect what it printed, or `None`
@@ -32,7 +32,20 @@ async fn sandboxed(program: &str, args: &[&str]) -> Option<Output> {
     sandboxed_protecting(program, args, &[]).await
 }
 
-/// As [`sandboxed`], with `protected` passed to the launcher as gateway paths.
+/// `target` started with `protected` as gateway paths, once the probe says
+/// this host runs the sandbox (`None`: skipped). A start refused after that
+/// is a sandbox bug on a working host, so it panics.
+async fn start(target: &Target, protected: &[PathBuf]) -> Option<Started> {
+    let gateway = Path::new(gateway_bin::path());
+    if !sandbox_runs(gateway).await {
+        return None;
+    }
+    let started = start_preview_with_helper(gateway, target, protected, deadline(), None, None)
+        .await
+        .unwrap_or_else(|refusal| panic!("the probe passed, then the start refused: {refusal}"));
+    Some(started)
+}
+
 /// Run `program args` with `protected` as gateway paths and collect what it
 /// printed, a helper refusal included.
 async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> Option<Output> {
@@ -40,11 +53,7 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         program: PathBuf::from(program),
         args: args.iter().map(Into::into).collect(),
     };
-    let started = start_with_helper(Path::new(gateway_bin::path()), &target, protected);
-    let Started { mut child, .. } = match started {
-        Ok(started) => started,
-        Err(refusal) => return skip_or_fail(&refusal),
-    };
+    let Started { mut child, .. } = start(&target, protected).await?;
     drop(child.stdin.take());
     let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let run = async {
@@ -72,6 +81,12 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         stdout,
         stderr,
     })
+}
+
+/// The deadline each start here gets: the helper's whole setup fits well
+/// inside it on a working host.
+fn deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + Duration::from_secs(60)
 }
 
 /// As [`sandboxed_raw`], where the helper refusing any step is a test failure:
@@ -329,23 +344,29 @@ async fn a_gateway_path_covers_an_interpreter_bind_back() {
         return;
     };
     let tool = tool.to_str().unwrap();
-    let Some(open) = sandboxed_raw(tool, &["--version"], &[]).await else {
+    // Started through its bind-back: no refusal.
+    if sandboxed_raw(tool, &["--version"], &[]).await.is_none() {
         return;
+    }
+    // Hidden: the helper finds no program to start and reports it before
+    // the target, so the start itself refuses.
+    let target = Target {
+        program: PathBuf::from(tool),
+        args: vec!["--version".into()],
     };
-    assert!(
-        !open.stderr.contains("refused at starting"),
-        "{}",
-        open.stderr
-    );
-    let Some(covered) =
-        sandboxed_raw(tool, &["--version"], &[PathBuf::from("/usr/local/bin")]).await
-    else {
-        return;
-    };
-    assert!(
-        covered.stderr.contains("refused at starting"),
-        "{tool}: {}",
-        covered.stderr
+    let covered = start_preview_with_helper(
+        Path::new(gateway_bin::path()),
+        &target,
+        &[PathBuf::from("/usr/local/bin")],
+        deadline(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        covered.err(),
+        Some(Refusal::Step("target_missing".into())),
+        "{tool}"
     );
 }
 
@@ -470,7 +491,9 @@ fn the_helper_refuses_outside_fresh_namespaces() {
         "host": {"user": inode("user"), "mnt": inode("mnt"), "pid": inode("pid"), "net": inode("net"), "ipc": inode("ipc"), "uts": inode("uts")},
         "read_only": [], "masked": [], "hidden": [], "bound_back": [],
         "limits": {"address_space": 1, "file_size": 1, "open_files": 1, "processes": 1},
-        "env": [], "program": "/bin/true", "target": ["/bin/true"]
+        "env": [], "program": "/bin/true", "target": ["/bin/true"],
+        // Never reached: the namespace check comes before the connection.
+        "control": "/nonexistent/control.sock"
     });
     let home = tempfile::tempdir().unwrap();
     let out = gateway_bin::command(home.path(), gateway_bin::Inherit::Nothing)
@@ -498,13 +521,7 @@ async fn started_sleeper(marker: &str) -> Option<Started> {
 /// Start `target` and wait until the host runs `sleep <marker>`, or `None`
 /// when the host refuses the sandbox.
 async fn started_until(target: &Target, marker: &str) -> Option<Started> {
-    let started = match start_with_helper(Path::new(gateway_bin::path()), target, &[]) {
-        Ok(started) => started,
-        Err(refusal) => {
-            skip_or_fail(&refusal);
-            return None;
-        }
-    };
+    let started = start(target, &[]).await?;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !host_has(marker) {
         if std::time::Instant::now() > deadline {

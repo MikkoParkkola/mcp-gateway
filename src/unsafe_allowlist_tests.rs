@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 /// Product and test-helper files allowed to hold `unsafe`.
 const ALLOWED: &[&str] = &[
     "src/win_acl.rs",
+    // Part of the `win_acl` module (ADR-016): the handle-relative opens.
+    "src/win_acl/relative.rs",
     "src/win_cred.rs",
     "src/transport/stdio_sweep_macos.rs",
     "src/gateway/server/tests/alloc_meter.rs",
@@ -22,7 +24,6 @@ const TEST_EXEMPT: &[&str] = &[
     "tests/capability_default_directories.rs",
     "tests/capability_egress_env_proxy.rs",
     "tests/capability_egress_proxy_opt_in.rs",
-    "tests/common/era_probe_cap.rs",
     "tests/hardened_backend_env_proxy.rs",
     "tests/loopback_backend_env_proxy.rs",
     "tests/redact_memory_peak.rs",

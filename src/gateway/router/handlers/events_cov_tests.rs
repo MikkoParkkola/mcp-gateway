@@ -10,6 +10,7 @@ use crate::gateway::auth::AuthenticatedClient;
 /// A client that authenticated with `kind`.
 fn client(kind: CredentialKind) -> AuthenticatedClient {
     AuthenticatedClient {
+        previous_secret: false,
         name: "alice".to_owned(),
         rate_limit: 0,
         backends: vec!["*".to_owned()],
@@ -37,6 +38,7 @@ fn presented(facts: Option<CredentialFacts>, session_sha256: Option<String>) -> 
 /// Facts that name `jti` and an expiry a day out.
 fn facts(jti: Option<&str>) -> CredentialFacts {
     CredentialFacts {
+        issuance_row: None,
         expires_at: Some(
             crate::clock::utc_now().expect("the test host's clock reads after 1970")
                 + crate::duration_bound::delta!(days, 1),

@@ -7,28 +7,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect, WIDTHS, blockingViolations } from './base.mjs';
-import { PAGES, withFixturePages, shellReady, shellModuleUrl } from './shell.mjs';
+import { PAGES, withFixturePages, shellReady, shellModuleUrl, recordAnnouncements, announced } from './shell.mjs';
 
 const PROBE = '**/ui/api/page-probe*';
 const COUNT = '**/ui/api/decisions/count';
 const LIVE = '[aria-live], [role="status"], [role="alert"], [role="log"], [role="marquee"], [role="timer"], output';
-
-/** Record the text of every entry added to the announcer, from first paint. */
-async function recordAnnouncements(page) {
-  await page.addInitScript(() => {
-    window.__writes = [];
-    addEventListener('DOMContentLoaded', () => {
-      const region = document.getElementById('announcer');
-      if (!region) return;
-      new MutationObserver((records) => {
-        for (const r of records) for (const n of r.addedNodes) window.__writes.push((n.textContent ?? '').trim());
-      }).observe(region, { childList: true });
-    });
-  });
-}
-
-const writes = (page) => page.evaluate(() => window.__writes ?? []);
-const announced = async (page) => (await writes(page)).filter(Boolean);
 
 /** Call an export of the shell module inside the page. */
 async function callShell(page, name, ...args) {
@@ -211,8 +194,11 @@ test('L5c a new identity\'s first count is not announced', async ({ page }) => {
   count = 7;
   await page.locator('.top .signout').click();
   await expect(page.locator('#signin')).toBeVisible();
+  // The logout answer can land after the sign-in view shows: wait until it has been handled
+  // and "Signed out." is queued, then let the queue drain. When it lands within the
+  // announcer's pause it shares one entry with "Ending the session…", so match inside entries.
+  await expect.poll(async () => (await announced(page)).some((t) => t.includes('Signed out.'))).toBe(true);
   await drained(page);
-  expect(await announced(page)).toContain('Signed out.');
   await signIn(page);
   await expect(page.locator('nav.route-nav .count')).toHaveText('7');
   await drained(page);
@@ -397,9 +383,35 @@ test('L16 a message queued as the session expires is not said over sign-in', asy
   await recordAnnouncements(page);
   await gate(page);
   await page.route(PROBE, (r) => r.fulfill({ status: 401, json: {} }));
+  // R14(a): once signed in, every other API request, the live stream
+  // included, is held unanswered, so the one 401 below is the only thing that
+  // can bring the sign-in view back.
+  let holding = false;
+  await page.route('**/ui/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!holding || path.startsWith('/ui/api/page-probe')) return route.fallback();
+    return undefined;
+  });
+  // The live stream opens during sign-in, before the hold, so each stream
+  // request from then on is tracked: the row must not pass on a stream 401.
+  const streams = [];
+  let tracking = false;
+  const isStream = (r) => new URL(r.url()).pathname === '/ui/api/stream';
+  const entry = (r) => streams.find((s) => s.request === r);
+  page.on('request', (r) => { if (tracking && isStream(r)) streams.push({ request: r, status: null, closed: false }); });
+  page.on('response', (res) => { const s = entry(res.request()); if (s) s.status = res.status(); });
+  for (const ended of ['requestfinished', 'requestfailed']) {
+    page.on(ended, (r) => { const s = entry(r); if (s) s.closed = true; });
+  }
   await page.goto('/ui/overview/status');
+  tracking = true;
   await signIn(page);
   await expect(page.locator('#signin')).toBeHidden();
+  // Premise: the stream is served and still open, so only the probe below can
+  // sign the session out.
+  await expect.poll(() => streams.filter((s) => s.status === 200 && !s.closed).length).toBeGreaterThan(0);
+  expect(streams.map((s) => s.status).filter((st) => st !== null && st !== 200)).toEqual([]);
+  holding = true;
   const url = await shellModuleUrl(page);
   await page.evaluate(async (u) => {
     const m = await import(u);

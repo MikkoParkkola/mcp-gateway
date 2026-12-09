@@ -17,8 +17,11 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 
 ## Exit codes
 
-`api`, `dashboard-link`, `events dead-letters` and `audit lookup-email` exit with these codes. Other commands
-exit 0 on success and nonzero on failure (2 when their arguments are wrong) until they move to the same table.
+`api`, `dashboard-link`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
+`registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these codes, and
+so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on success,
+2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
+`audit verify`) keeps the code it has always had.
 
 | Code | Meaning |
 | --- | --- |
@@ -29,7 +32,7 @@ exit 0 on success and nonzero on failure (2 when their arguments are wrong) unti
 | `4` | not found |
 | `5` | network |
 | `6` | gateway |
-| `7` | declined (reserved) |
+| `7` | declined |
 | `8` | uncertain outcome |
 | `130` | interrupted (reserved) |
 
@@ -42,9 +45,58 @@ What each code tells a script:
 - **4**: the gateway does not have what was asked for.
 - **5**: the gateway could not be reached, or its answer to a read was lost on the way. Retrying is safe.
 - **6**: the gateway answered with an error, or with an answer the CLI cannot use.
+- **7**: the command asked before deleting something and the answer was not yes. Nothing was changed. A command
+  that would ask runs without a terminal only with `--yes`, and otherwise exits 2.
 - **8**: a change was sent, but whether the gateway applied it is unknown. Check the gateway's state before
   sending it again.
-- **7** and **130** are reserved and not used yet.
+- **130** is reserved and not used yet.
+
+## Where remote commands send their request
+
+`api`, `audit lookup-email`, `dashboard-link`, `events dead-letters` and `stats` talk to a running gateway. Each
+takes the gateway's base URL from the first of these that is set:
+
+1. `--gateway URL`.
+2. The `MCP_GATEWAY_URL` environment variable.
+3. A saved login (not yet: until the CLI can sign in, this step is empty).
+4. The address in `--config` (`server.host` and `server.port`), else `http://127.0.0.1:39400` for `stats`.
+
+The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
+`MCP_GATEWAY_TOKEN` environment variable.
+
+`backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
+`config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
+one request the web UI sends, once, so the gateway applies that route's permission, validation and audit; nothing is
+written on this machine. If the answer to a change is lost, the command exits 8 and does not retry: check the
+gateway before you send it again. `config show` prints a sanitized snapshot, not gateway.yaml text. `backends
+revive` exits 6, with the gateway's answer on stdout, when the backend's transport was not rebuilt.
+
+`add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
+names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
+`--env-file`, `--keep-as-text` or `--force`, and `remove` takes no `--force`. With a gateway, a command after
+`--` is sent only when every argument is a plain word (ASCII letters and digits and `. _ / : = @ + -`), because the
+gateway splits the command string into arguments with its own host's rules; for anything else, pass the whole
+command with `--command`, quoted the way the destination gateway's argument parser splits it. `list` (without `--available`) and
+`get` read the local file only and refuse a gateway destination. Sent to a gateway, `add` prints the gateway's JSON
+answer; `remove` prints the gateway's JSON answer as sent: nothing for a 204 without a body, and the
+gateway's JSON `note` when it answers 200
+(the file kept comment lines it could not place); `list --available` prints the gateway's library as JSON.
+
+## Request bodies
+
+`api --data` takes a body inline, from `@FILE`, or from standard input (`-`), up to 16 MiB. It must be JSON, with
+two exceptions chosen by the route, never by a flag: a PUT to one capability (`/ui/api/capabilities/NAME`, with or
+without `?validate=1`) and a POST to its `validate` route send the body as `application/x-yaml`, byte for byte.
+
+Saving or deleting a capability needs the revision of the copy you loaded, so a change someone else made in the
+meantime is never overwritten. `api GET /ui/api/capabilities/NAME > NAME.yaml` prints the file and, on stderr, a
+line `api: revision "<sha256>"; ...`. Edit the file, then
+`api PUT /ui/api/capabilities/NAME --data @NAME.yaml --if-match '"<sha256>"'`, quoting the value exactly as
+printed. Take the revision from the same load as the text you edited, never from the capability list. If the save
+is refused because the file changed, load it again, make your change on the new text, and save with the new
+revision. A delete takes `--if-match` the same way: load the file, check it is the version you mean to remove, then
+`api DELETE /ui/api/capabilities/NAME --if-match '"<sha256>"'`. If the delete is refused because the file changed,
+load it again and check the new version before deleting with the new revision.
 
 ## Command classes
 
@@ -66,6 +118,8 @@ Every command is in one class:
 | `audit lookup-email` | `JSON_DEFAULT` |
 | `audit show` | `JSON_DEFAULT` |
 | `audit verify` | `JSON_CAPABLE` |
+| `backends revive` | `JSON_DEFAULT` |
+| `backends update` | `JSON_DEFAULT` |
 | `cap discover` | `JSON_CAPABLE` |
 | `cap import` | `ACTION` |
 | `cap import-url` | `ACTION` |
@@ -76,7 +130,11 @@ Every command is in one class:
 | `cap search` | `JSON_CAPABLE` |
 | `cap test` | `JSON_CAPABLE` |
 | `cap validate` | `JSON_CAPABLE` |
+| `config reload` | `JSON_DEFAULT` |
+| `config show` | `JSON_DEFAULT` |
 | `dashboard-link` | `JSON_CAPABLE` |
+| `discovery adopt` | `JSON_DEFAULT` |
+| `discovery list` | `JSON_DEFAULT` |
 | `doctor` | `JSON_CAPABLE` |
 | `events dead-letters` | `JSON_DEFAULT` |
 | `get` | `JSON_CAPABLE` |
@@ -94,6 +152,7 @@ Every command is in one class:
 | `provenance public-key` | `JSON_DEFAULT` |
 | `provenance verify` | `JSON_CAPABLE` |
 | `ranking eval` | `JSON_CAPABLE` |
+| `registry search` | `JSON_DEFAULT` |
 | `remove` | `ACTION` |
 | `runtime compile` | `JSON_DEFAULT` |
 | `serve` | `ACTION` |
@@ -132,13 +191,19 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
 | `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `backends revive` | (none) | the gateway's answer, passed through |
+| `backends update` | (none) | the gateway's answer, passed through |
 | `cap discover` | `--format json` | the discovered servers |
 | `cap list` | `--json` | schema_version, directory, capabilities |
 | `cap registry-list` | `--json` | schema_version, capabilities |
 | `cap search` | `--json` | schema_version, query, capabilities |
 | `cap test` | `--json` | schema_version, capability, arguments, result |
 | `cap validate` | `--json` | schema_version, name, description, provider, auth, warnings |
+| `config reload` | (none) | the gateway's answer, passed through |
+| `config show` | (none) | the gateway's sanitized config snapshot, passed through |
 | `dashboard-link` | `--json` | schema_version, url |
+| `discovery adopt` | (none) | the gateway's answer, passed through |
+| `discovery list` | (none) | the gateway's answer, passed through |
 | `doctor` | `--format json` | the doctor report (`doctor.v1`) |
 | `events dead-letters` | (none) | the gateway's answer, passed through |
 | `get` | `--json` | schema_version, name, transport, description, enabled, command, url, env, headers |
@@ -155,6 +220,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `provenance public-key` | (none) | jwk, thumbprint |
 | `provenance verify` | `--json` | schema_version, status, accepted, kid, reason |
 | `ranking eval` | `--format json` | the evaluation report |
+| `registry search` | (none) | the gateway's answer, passed through |
 | `runtime compile` | (none) | the compiled plan |
 | `skills list` | `--json` | schema_version, registry, skills |
 | `skills search` | `--json` | schema_version, query, skills |

@@ -117,12 +117,13 @@ where
 }
 
 #[test]
-fn edit_config_refuses_when_the_link_moves() {
+fn plan_then_apply_refuses_when_the_link_moves() {
     cli_race(|at| {
-        crate::config_persistence::edit_config(&at, CommentLoss::Rewrite, |c| {
+        crate::config_persistence::plan_config(&at, CommentLoss::Rewrite, |c| {
             add_b(c);
-            Ok(())
+            Ok(crate::cli_support::SecretPlan::none())
         })
+        .and_then(crate::config_persistence::ConfigPlan::apply)
         .map(drop)
     });
 }
@@ -137,16 +138,6 @@ fn edit_config_text_refuses_when_the_link_moves() {
             )))
         })
         .map(drop)
-    });
-}
-
-#[test]
-#[allow(deprecated)] // the deprecated whole-config writer still locks
-fn write_config_refuses_when_the_link_moves() {
-    cli_race(|at| {
-        let mut config = Config::load(Some(&at)).expect("config loads");
-        add_b(&mut config);
-        crate::config_persistence::write_config(&at, &config)
     });
 }
 
@@ -235,17 +226,18 @@ async fn a_config_broken_before_the_lock_is_refused_under_it() {
     assert!(l.lock.exists(), "the lock file stays: the GH462 exception");
 }
 
-/// Run a CLI `edit_config` that waits on the held lock, apply `meanwhile`,
+/// Run a CLI plan-then-apply that waits on the held lock, apply `meanwhile`,
 /// release, and return its refusal.
 fn cli_refusal(meanwhile: impl FnOnce(&Linked)) -> (Linked, String) {
     let (l, held) = linked();
     let waiting = crate::config_persistence::when_waiting_for_lock(&l.link);
     let at = l.link.clone();
     let writer = std::thread::spawn(move || {
-        crate::config_persistence::edit_config(&at, CommentLoss::Rewrite, |c| {
+        crate::config_persistence::plan_config(&at, CommentLoss::Rewrite, |c| {
             add_b(c);
-            Ok(())
+            Ok(crate::cli_support::SecretPlan::none())
         })
+        .and_then(crate::config_persistence::ConfigPlan::apply)
     });
     waiting
         .recv_timeout(BOUND)
@@ -313,11 +305,12 @@ fn a_config_deleted_during_the_edit_is_not_recreated() {
     let path = dir.path().join("gateway.yaml");
     write_owner_only(&path, START).expect("write config");
     let at = path.clone();
-    let refused = crate::config_persistence::edit_config(&path, CommentLoss::Rewrite, move |c| {
+    let refused = crate::config_persistence::plan_config(&path, CommentLoss::Rewrite, move |c| {
         std::fs::remove_file(&at).expect("delete");
         add_b(c);
-        Ok(())
+        Ok(crate::cli_support::SecretPlan::none())
     })
+    .and_then(crate::config_persistence::ConfigPlan::apply)
     .expect_err("a deleted config refuses");
     assert!(refused.contains("deleted during the write"), "{refused}");
     assert!(!path.exists(), "the deleted config stays deleted");

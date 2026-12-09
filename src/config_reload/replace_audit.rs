@@ -42,14 +42,14 @@ pub(crate) enum IntentKind {
     },
 }
 
-/// Who asked for a key write and which key: what a key write's intent names
-/// beside its kind, since `Replaced::Discard` keeps no original to diff.
+/// Who asked for a write, and for a key write which key: named on the
+/// intent of a key write or a settings save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeyWriter {
     /// The authenticated request's identity.
     pub(crate) actor: crate::security::audit::AuditWho,
-    /// The key's name, never a value.
-    pub(crate) subject: String,
+    /// A key write's key name, never a value; `None` for a settings save.
+    pub(crate) subject: Option<String>,
 }
 
 /// Which backend route an intent is for.
@@ -176,10 +176,30 @@ impl AuditPosture {
         if let Audit::Required { writer, .. } = &mut audit {
             *writer = Some(KeyWriter {
                 actor,
-                subject: subject.to_owned(),
+                subject: Some(subject.to_owned()),
             });
         }
         Ok(audit)
+    }
+
+    /// A settings save's audit: its intent names the caller `actor` and no
+    /// key (WRITE.2); refused or off exactly as [`Self::audit`] is.
+    pub(crate) fn save_write(
+        self,
+        kind: IntentKind,
+        actor: crate::security::audit::AuditWho,
+    ) -> Result<Audit, ReplaceError> {
+        Ok(match self.audit(kind)? {
+            Audit::Required { sink, kind, .. } => Audit::Required {
+                sink,
+                kind,
+                writer: Some(KeyWriter {
+                    actor,
+                    subject: None,
+                }),
+            },
+            Audit::Off => Audit::Off,
+        })
     }
 }
 
@@ -216,13 +236,19 @@ impl IntentSink for LogSink {
         // gateway, as it always has.
         let envelope = match &intent.writer {
             Some(writer) => {
-                fields.insert("subject".into(), writer.subject.as_str().into());
+                if let Some(subject) = &writer.subject {
+                    fields.insert("subject".into(), subject.as_str().into());
+                }
                 crate::security::audit::AuditEnvelope::ok(writer.actor.clone())
             }
             None => crate::security::audit::AuditEnvelope::gateway(),
         };
         // ponytail: a synced append on the writer's task; spawn_blocking it
         // if a slow disk ever holds the config lock measurably longer.
+        // Stamped before the append, so the time is inside the hash the
+        // append returns as the intent's id; undated and marked on a clock
+        // that cannot be read, never dropped.
+        crate::clock::stamp_audit_row(&mut fields);
         self.0
             .append_event_synced(fields, &envelope)
             .map(IntentId)
@@ -260,6 +286,24 @@ pub(crate) async fn replace_audited(
     source: crate::config_reload::history::Source,
     wait: Duration,
 ) -> Result<ReplaceOutcome, ReplaceError> {
+    replace_traced(ctx, replace, audit, source, wait)
+        .await
+        .map_err(|(error, _)| error)
+}
+
+/// [`replace_audited`] with what the write got to beside an error: the
+/// intent id it appended, whether the new bytes were written, and whether
+/// the original was put back. The one implementation; the wrapper above
+/// drops the trace.
+pub(crate) async fn replace_traced(
+    ctx: Arc<ReloadContext>,
+    replace: Replace,
+    audit: Audit,
+    source: crate::config_reload::history::Source,
+    wait: Duration,
+) -> Result<ReplaceOutcome, (ReplaceError, super::Trace)> {
+    #[cfg(test)]
+    super::order::record(&ctx.trusted_config, "traced");
     super::spawn_locked(ctx, replace, audit, source, wait, None)
         .await
         .map(|(outcome, _)| outcome)
@@ -285,7 +329,9 @@ pub(crate) async fn replace_audited_revoke(
             "revoke requires its audit intent".into(),
         ));
     }
-    let (_, receipt) = super::spawn_locked(ctx, replace, audit, source, wait, Some(check)).await?;
+    let (_, receipt) = super::spawn_locked(ctx, replace, audit, source, wait, Some(check))
+        .await
+        .map_err(|(error, _)| error)?;
     receipt.ok_or_else(|| ReplaceError::Failed("missing revoke receipt".into()))
 }
 
@@ -308,7 +354,7 @@ pub(crate) fn recovery_intent(
     // disk before recovery. The read every loader uses: a file the guard
     // refuses is refused before any intent, and nothing is recovered.
     let on_disk = match crate::config::read_config_text(&locked.target) {
-        Ok(text) => text.map(String::into_bytes).unwrap_or_default(),
+        Ok(text) => text,
         Err(crate::config::UnreadConfig::Refused(why)) => {
             return Err(ReplaceError::ConfigRefused(why));
         }
@@ -323,7 +369,12 @@ pub(crate) fn recovery_intent(
     };
     let intent = Intent {
         kind: IntentKind::Recovery,
-        base: FileRevision::of(&on_disk),
+        // Digested in place: an absent file is the empty revision.
+        base: FileRevision::of(
+            on_disk
+                .as_ref()
+                .map_or(&[][..], |text| text.expose_str().as_bytes()),
+        ),
         outside_change: true,
         recovery_intent_id: None,
         writer: None,

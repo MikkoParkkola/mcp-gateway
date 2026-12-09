@@ -3,10 +3,10 @@
 //! `POST /ui/api/previews`: start a server once to list
 //! its tools before it is added, with nothing secret and nothing persisted.
 //!
-//! A command server runs only inside the ADR-027 sandbox launcher;
-//! until that lands a command preview is refused, so no command ever runs
-//! unsandboxed. A URL server is reached under the SSRF guard with no
-//! credentials of any kind.
+//! A command server runs only inside the ADR-027 preview sandbox (see
+//! `preview_command.rs`); a host that has none refuses with its reason, so
+//! no command ever runs unsandboxed. A URL server is reached under the SSRF
+//! guard with no credentials of any kind.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -77,8 +77,6 @@ pub(super) enum Refusal {
     Unsupported,
     /// The URL carries userinfo or a query string.
     UrlCredentials,
-    /// A command server, while the sandbox launcher is not available.
-    NoSandbox,
 }
 
 impl Refusal {
@@ -93,9 +91,6 @@ impl Refusal {
             Self::UrlCredentials => {
                 "Remove the credentials and query from the URL to preview it. You can still add this server."
             }
-            Self::NoSandbox => {
-                "Command previews run only inside the preview sandbox, which this gateway does not provide yet. You can still add this server."
-            }
         }
     }
 }
@@ -106,7 +101,8 @@ pub(super) fn refusal(backend: &BackendConfig) -> Option<Refusal> {
         return Some(Refusal::Profiled);
     }
     match &backend.transport {
-        TransportConfig::Stdio { .. } => Some(Refusal::NoSandbox),
+        // A command server: the sandbox's own refusals come from `command`.
+        TransportConfig::Stdio { .. } => None,
         TransportConfig::Http { http_url, .. } => {
             url_carries_credentials(http_url).then_some(Refusal::UrlCredentials)
         }
@@ -144,7 +140,10 @@ const RESPONSE_BUDGET: usize = 4 * 1024 * 1024;
 const PREVIEW_BUDGET: usize = 8 * 1024 * 1024;
 
 /// The add body, plus the token from the describe step.
+/// Strict on its own: a flattened struct only claims the keys it knows, so the
+/// add body's attribute never sees a key left over here.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PreviewRequest {
     #[serde(flatten)]
     add: AddBackendRequest,
@@ -161,7 +160,11 @@ struct Busy(usize);
 
 impl Busy {
     fn acquire(state: &Arc<AppState>) -> Option<Self> {
-        let key = Arc::as_ptr(state).addr();
+        Self::for_key(Arc::as_ptr(state).addr())
+    }
+
+    /// The guard for one gateway's key, when no preview holds it.
+    fn for_key(key: usize) -> Option<Self> {
         // The lock is released before any guard exists: a guard built under
         // it (as `then_some` would, even when the insert fails) is dropped
         // under it too, and its `Drop` takes the same lock and deadlocks.
@@ -215,12 +218,15 @@ pub(super) async fn preview_backend(
     if let Err(message) = validate_backend_name(&add.name) {
         return flat_error(StatusCode::UNPROCESSABLE_ENTITY, message).into_response();
     }
+    if let Some(answer) = super::backends::add_checks::request_answer(&add) {
+        return answer;
+    }
     let refused =
         super::backend_ops::credential_refusals(add.command.as_deref(), add.url.as_deref());
     if !refused.is_empty() {
         return super::secret_slots::refused_values(&refused);
     }
-    let resolved = match resolve_backend(
+    let mut resolved = match resolve_backend(
         add.registry.as_deref().unwrap_or(&add.name),
         add.command.as_deref(),
         add.url.as_deref(),
@@ -232,6 +238,9 @@ pub(super) async fn preview_backend(
             return flat_error(StatusCode::UNPROCESSABLE_ENTITY, message).into_response();
         }
     };
+    // The typed headers ride on the backend so the value rule and the scrub
+    // below see them; the override is the add's alone (no credential is sent).
+    super::backends::add_checks::put_headers(&mut resolved.backend, add.headers, None);
     // The add's own value rule, before anything is scrubbed for display: a
     // preview never accepts what the save would refuse.
     let refused = super::backend_ops::literal_refusals(&resolved.backend);
@@ -243,6 +252,10 @@ pub(super) async fn preview_backend(
     if let Some(refusal) = refusal(&backend) {
         return flat_error(StatusCode::UNPROCESSABLE_ENTITY, refusal.reason()).into_response();
     }
+    let command = match command::command_of(&backend).transpose() {
+        Ok(command) => command,
+        Err(refusal) => return command::refused(&refusal),
+    };
     let (transport, url) = transport_label(&backend);
     let described = json!({
         "transport": transport,
@@ -260,19 +273,14 @@ pub(super) async fn preview_backend(
     };
 
     let Some(token) = request.confirm else {
+        // A command preview is offered only when its plan and the host allow one.
+        if let Some((target, _)) = &command
+            && let Err(refusal) = command::admit(target).await
+        {
+            return command::refused(&refusal);
+        }
         let payload = Payload::mint_preview(principal, digest, now);
-        return match state.continuation.keyring().mint(&payload) {
-            Ok(confirm) => (
-                StatusCode::ACCEPTED,
-                Json(json!({"confirm": confirm, "preview": described})),
-            )
-                .into_response(),
-            Err(_) => flat_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cannot issue a confirmation now",
-            )
-            .into_response(),
-        };
+        return described_answer(&state, &payload, &described);
     };
 
     // Busy first, then redeem: a busy answer never spends the token.
@@ -286,9 +294,12 @@ pub(super) async fn preview_backend(
         )
         .into_response();
     }
+    let name = add.name;
+    if let Some(found) = command {
+        return command::run_on(&state, busy, name, found, described).await;
+    }
     // A task, not this request's future: a client that disconnects drops the
     // request, never the teardown, and the guard goes only once that is done.
-    let name = add.name;
     let task = tokio::spawn(async move {
         let response = run_confirmed(&generation, &name, &backend, described).await;
         drop(busy);
@@ -297,6 +308,23 @@ pub(super) async fn preview_backend(
     task.await.unwrap_or_else(|_| {
         flat_error(StatusCode::INTERNAL_SERVER_ERROR, "the preview failed").into_response()
     })
+}
+
+/// The describe step's answer: what a run would do, and the confirmation
+/// token that admits it.
+fn described_answer(state: &AppState, payload: &Payload, described: &Value) -> Response {
+    match state.continuation.keyring().mint(payload) {
+        Ok(confirm) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"confirm": confirm, "preview": described})),
+        )
+            .into_response(),
+        Err(_) => flat_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cannot issue a confirmation now",
+        )
+        .into_response(),
+    }
 }
 
 /// Open, check and spend a preview confirmation in one step.
@@ -334,7 +362,7 @@ async fn run_confirmed(
     else {
         return flat_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Refusal::NoSandbox.reason(),
+            Refusal::Unsupported.reason(),
         )
         .into_response();
     };
@@ -373,11 +401,7 @@ async fn run_confirmed(
     .await;
     let teardown = closing.elapsed();
     match outcome {
-        Err(_) => flat_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "the server did not answer within 30 s",
-        )
-        .into_response(),
+        Err(_) => command::PreviewFailure::Deadline.answer(),
         Ok(Err(error)) => failed(&error),
         Ok(Ok((reported, listing))) => {
             let mut body = listed_body(&listing, described, started.elapsed());
@@ -451,6 +475,9 @@ fn listed_body(listing: &PreviewListing, mut preview: Value, elapsed: Duration) 
             .collect::<Vec<_>>(),
     })
 }
+
+#[path = "preview_command.rs"]
+mod command;
 
 #[cfg(tp3)]
 #[cfg(test)]

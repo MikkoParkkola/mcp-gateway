@@ -8,6 +8,40 @@ use std::path::PathBuf;
 
 use tokio::sync::oneshot;
 
+#[cfg(test)]
+thread_local! {
+    /// The data directory constructions on this thread start with, set by
+    /// [`data_dir_for_constructions`].
+    static CONSTRUCTION_DATA_DIR: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While the returned guard lives, every gateway built on this thread starts
+/// with `dir` as its data directory. Construction resolves the record key
+/// there, so a test that reads the key back from its own folder sets this
+/// before building; `with_data_dir` after the build comes too late for it.
+#[cfg(test)]
+#[must_use = "the folder applies only while the guard lives; bind it with let"]
+pub(super) fn data_dir_for_constructions(dir: PathBuf) -> ConstructionDataDir {
+    let previous = CONSTRUCTION_DATA_DIR.with(|slot| slot.borrow_mut().replace(dir));
+    ConstructionDataDir { previous }
+}
+
+/// Puts back the construction data directory that was set before it, so guards nest and a
+/// later test on the same thread starts from what it found.
+#[cfg(test)]
+pub(super) struct ConstructionDataDir {
+    previous: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl Drop for ConstructionDataDir {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CONSTRUCTION_DATA_DIR.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct TestSeams {
     /// The test's tempdir (`with_data_dir`); `None` is the standard one.
@@ -27,11 +61,18 @@ pub(super) struct TestSeams {
     /// open across the drain (MIK-8156).
     #[cfg(test)]
     inflight: Option<oneshot::Sender<std::sync::Arc<tokio::sync::Semaphore>>>,
-    /// Receives the stdio session's Meta-MCP, so a test can read the
-    /// continuation table that session holds (MIK-8176). A mutex because
+    /// Receives `run`'s audit jobs, so a test can hold one across the drain
+    /// (D2.5).
+    #[cfg(test)]
+    audit_jobs: Option<
+        oneshot::Sender<std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>>,
+    >,
+    /// Receives the serving session's Meta-MCP (stdio or HTTP), so a test can
+    /// read the continuation table that session holds (MIK-8176) or drive its
+    /// reload context. A mutex because
     /// `run_stdio_on` reports it through `&self`.
     #[cfg(test)]
-    stdio_meta_mcp: std::sync::Mutex<
+    meta_mcp: std::sync::Mutex<
         Option<oneshot::Sender<std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>>>,
     >,
     /// The stdio telemetry saver's interval (MIK-8364); `None` is the
@@ -64,6 +105,10 @@ pub(super) struct TestSeams {
     /// after its first directory, so a row can prove the scan's exit guard.
     #[cfg(test)]
     pub(super) capability_scan_panics: std::sync::atomic::AtomicBool,
+    /// `run` starts no config file watcher, so a row's explicit reload is
+    /// the only one.
+    #[cfg(test)]
+    pub(super) no_config_watcher: bool,
 }
 
 impl TestSeams {
@@ -95,6 +140,7 @@ impl TestSeams {
         #[cfg(test)]
         {
             seams.spawner = std::thread::current().name().map(str::to_owned);
+            seams.data_dir = CONSTRUCTION_DATA_DIR.with(|dir| dir.borrow().clone());
         }
         seams
     }
@@ -128,14 +174,14 @@ impl TestSeams {
             .take()
     }
 
-    /// Hand the stdio session's Meta-MCP to the test that asked for it.
+    /// Hand the serving session's Meta-MCP to the test that asked for it.
     #[cfg(test)]
-    pub(super) fn report_stdio_meta_mcp(
+    pub(super) fn report_meta_mcp(
         &self,
         meta_mcp: &std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>,
     ) {
         let sender = self
-            .stdio_meta_mcp
+            .meta_mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
@@ -150,6 +196,86 @@ impl TestSeams {
         if let Some(sender) = self.inflight.take() {
             sender.send(std::sync::Arc::clone(inflight)).ok();
         }
+    }
+
+    /// Hand `run`'s audit jobs to the test that asked for them.
+    #[cfg(test)]
+    pub(super) fn report_audit_jobs(
+        &mut self,
+        jobs: &std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>,
+    ) {
+        if let Some(sender) = self.audit_jobs.take() {
+            sender.send(std::sync::Arc::clone(jobs)).ok();
+        }
+    }
+}
+
+/// A hook a row hands the in-flight drain of one gateway's request gate.
+#[cfg(test)]
+type InflightDrainHook = Box<dyn FnOnce(std::time::Duration) + Send>;
+
+/// The hooks rows set, each by the address of the request gate its drain
+/// waits on (so parallel rows each reach only their own gateway's drain) and
+/// a registration id (so a guard removes only its own entry).
+#[cfg(test)]
+static INFLIGHT_DRAIN_HOOKS: std::sync::Mutex<Vec<(usize, u64, InflightDrainHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Removes its hook when dropped, if the drain has not taken it: a row that
+/// ends before the drain cannot leave a hook for a later gateway whose gate
+/// lands at the same address.
+#[cfg(test)]
+#[must_use = "the hook is removed when the guard drops; bind it for the row's length"]
+pub(super) struct InflightDrainHookGuard(u64);
+
+#[cfg(test)]
+impl Drop for InflightDrainHookGuard {
+    fn drop(&mut self) {
+        INFLIGHT_DRAIN_HOOKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(_, id, _)| *id != self.0);
+    }
+}
+
+/// Run `hook` once, inside the in-flight drain that waits on `gate`, with the
+/// window that drain was given, before it starts to wait; while the returned
+/// guard lives.
+#[cfg(test)]
+pub(super) fn on_inflight_drain_for_test(
+    gate: &std::sync::Arc<tokio::sync::Semaphore>,
+    hook: impl FnOnce(std::time::Duration) + Send + 'static,
+) -> InflightDrainHookGuard {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    INFLIGHT_DRAIN_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((hook_key(gate), id, Box::new(hook)));
+    InflightDrainHookGuard(id)
+}
+
+/// The registry key of `gate`: its address, the same for register and lookup.
+#[cfg(test)]
+fn hook_key(gate: &tokio::sync::Semaphore) -> usize {
+    std::ptr::from_ref(gate) as usize
+}
+
+/// Called by the in-flight drain: run the hook a row set for `gate`, if any.
+#[cfg(test)]
+pub(super) fn run_inflight_drain_hook(gate: &tokio::sync::Semaphore, window: std::time::Duration) {
+    let key = hook_key(gate);
+    let hook = {
+        let mut hooks = INFLIGHT_DRAIN_HOOKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hooks
+            .iter()
+            .position(|(at, _, _)| *at == key)
+            .map(|found| hooks.swap_remove(found).2)
+    };
+    if let Some(hook) = hook {
+        hook(window);
     }
 }
 
@@ -260,15 +386,27 @@ impl super::Gateway {
         receiver
     }
 
-    /// The stdio session's Meta-MCP, sent once `run_stdio_on` builds it.
+    /// `run`'s audit jobs, sent once `run` builds them.
     #[cfg(test)]
-    pub(super) fn stdio_meta_mcp_for_test(
+    pub(super) fn audit_jobs_for_test(
+        &mut self,
+    ) -> oneshot::Receiver<std::sync::Arc<crate::gateway::meta_mcp::invoke::audit_owner::AuditJobs>>
+    {
+        let (sender, receiver) = oneshot::channel();
+        self.test_seams.audit_jobs = Some(sender);
+        receiver
+    }
+
+    /// The serving session's Meta-MCP, sent once `run_stdio_on` or `run`
+    /// builds it.
+    #[cfg(test)]
+    pub(super) fn meta_mcp_for_test(
         &mut self,
     ) -> oneshot::Receiver<std::sync::Arc<crate::gateway::meta_mcp::MetaMcp>> {
         let (sender, receiver) = oneshot::channel();
         *self
             .test_seams
-            .stdio_meta_mcp
+            .meta_mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
         receiver
@@ -304,6 +442,11 @@ impl super::Gateway {
 #[cfg(test)]
 #[path = "shutdown_order_tests.rs"]
 mod shutdown_order_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "audit_jobs_shutdown_tests.rs"]
+mod audit_jobs_shutdown_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

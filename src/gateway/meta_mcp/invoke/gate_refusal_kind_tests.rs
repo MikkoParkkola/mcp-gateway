@@ -14,6 +14,7 @@ fn decides(error: &Error) -> bool {
         Error::Forbidden { .. } => true,
         Error::Config(_)
         | Error::ResponseFirewallRefused
+        | Error::ResponseTooLarge { .. }
         | Error::AuditUnavailable
         | Error::ConfigValidation(_)
         | Error::ConfigWatcher(_)
@@ -61,6 +62,7 @@ fn every_variant() -> Vec<Error> {
             message: s(),
         },
         Error::ResponseFirewallRefused,
+        Error::ResponseTooLarge { limit: 1 },
         Error::AuditUnavailable,
         Error::ConfigValidation(s()),
         Error::ConfigWatcher(s()),
@@ -147,6 +149,7 @@ fn only_an_authorization_refusal_is_recorded_at_dispatch() {
 /// A caller with no signing, nonce or task: the backstop's settle is a no-op.
 fn caller() -> crate::gateway::meta_mcp::MetaMcpCallerContext<'static> {
     crate::gateway::meta_mcp::MetaMcpCallerContext {
+        previous_secret: false,
         signing: None,
         execution: None,
         credential_principal: None,
@@ -227,4 +230,48 @@ async fn an_ambiguous_backend_is_not_recorded_as_a_refusal() {
     }))
     .await;
     assert_eq!(effect, "delivered");
+}
+
+/// R5 (code review r1, improvement 2): a call whose result is the audit log
+/// being unavailable has no outcome class, so `audit_invocation` writes no
+/// record, moves no counter and counts no D4 denial, as before the class was
+/// worked out once ahead of both counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unavailable_audit_log_classes_and_counts_nothing() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (meta, _, path) = super::super::audit_owner::fixture::logged_meta_for_test(
+        dir.path(),
+        "r5-unavailable",
+        crate::security::audit::AuditFailurePolicy::BestEffort,
+    );
+    let store = std::sync::Arc::new(crate::counters::CounterStore::new(
+        crate::clock::unix_secs().expect("a readable clock"),
+    ));
+    meta.set_counters(std::sync::Arc::clone(&store));
+    let args = serde_json::json!({"server": "alpha", "tool": "t", "arguments": {}});
+    let (result, text) = crate::security::metrics_scrape::scrape_if_enabled(meta.audit_invocation(
+        &args,
+        None,
+        &caller(),
+        "trace-r5",
+        Err(Error::AuditUnavailable),
+        super::super::audit::DispatchNotes::default(),
+        None,
+    ));
+    assert!(matches!(result, Err(Error::AuditUnavailable)), "{result:?}");
+    // No file is no record; any other read error must not pass as one.
+    let records = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("the audit log is unreadable: {error}"),
+    };
+    assert!(
+        !records.contains("request_hash"),
+        "no invocation record: {records}"
+    );
+    let d4 = crate::security::metrics_scrape::route_denials(text.as_deref(), "meta");
+    assert_eq!(
+        (crate::counters::test_totals::totals(&store), d4),
+        ([0, 0, 0, 0, 0], crate::security::metrics_scrape::NO_DENIAL)
+    );
 }

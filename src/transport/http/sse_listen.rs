@@ -93,6 +93,8 @@ impl SseListenSession {
             .with_credential(Box::new(move |extra| {
                 Box::pin(async move {
                     merge_extra_headers(&mut headers, &extra);
+                    // Last mutation: a lender's trace header is never sent.
+                    super::trace_forward::clear(&mut headers);
                     build(headers)
                         .send()
                         .await
@@ -230,6 +232,7 @@ impl SseListenSession {
             |data| t.resolve_message_url(data),
             Some(sink),
             t.body_budget.get().cloned(),
+            t.max_response_bytes(),
         )
         .await?;
         *self.channel.lock() = Some(Arc::clone(&channel));

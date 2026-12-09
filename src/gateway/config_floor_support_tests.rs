@@ -131,6 +131,17 @@ pub(crate) fn booted_floor(registry: &BackendRegistry, path: &Path) -> ConfigFlo
     )
 }
 
+/// [`booted_floor`], paused: its gate admits no config change while the row
+/// holds it. For rows outside the gateway, which cannot name the adapter
+/// trait.
+pub(crate) async fn paused_floor(registry: &BackendRegistry, path: &Path) -> ConfigFloor {
+    use crate::gateway::restart_floor::FloorAdapter as _;
+    let mut floor = booted_floor(registry, path);
+    let deadline = tokio::time::Instant::now() + BOUND;
+    floor.pause(deadline).await.expect("pause");
+    floor
+}
+
 /// A Defaults floor whose fallback search reads the temp `candidates`, passed
 /// through the candidate-path override a row owns.
 pub(crate) fn defaults_floor(registry: &BackendRegistry, candidates: &Candidates) -> ConfigFloor {
@@ -248,6 +259,7 @@ pub(crate) async fn write_bytes(
         compute: Box::new(move |_| Ok(crate::config_persistence::keyedit::Template::plain(bytes))),
         replaced: Replaced::Discard,
         secrets: None,
+        status_change: crate::config_reload::StatusChange::Refuse,
     };
     let audit = AuditPosture::of(None, GatewayAuth::Off)
         .audit(IntentKind::Adopt)
@@ -282,7 +294,7 @@ pub(crate) async fn manual_reload(
 }
 
 /// A CLI-style writer running on its own thread: the real
-/// `edit_config` path the CLI writer wraps, setting `environment`.
+/// `plan_config` then `apply` path the CLI writer wraps, setting `environment`.
 pub(crate) struct CliWriter {
     pub(crate) join: std::thread::JoinHandle<Result<(), String>>,
     /// Told once when the writer starts waiting for the config lock.
@@ -290,7 +302,7 @@ pub(crate) struct CliWriter {
 }
 
 /// Start a CLI-style writer for `path`. (`config_write::write` is the
-/// binary's thin wrapper over the `edit_config` it calls.) The lock-wait signal is registered
+/// binary's thin wrapper over the `plan_config(..)?.apply()` it calls.) The lock-wait signal is registered
 /// before the thread starts, so it cannot be missed.
 pub(crate) fn spawn_cli_writer(gate: &ConfigGate, path: &Path, environment: &str) -> CliWriter {
     // The CLI path takes no gate by design: the gateway sees its write only
@@ -299,16 +311,17 @@ pub(crate) fn spawn_cli_writer(gate: &ConfigGate, path: &Path, environment: &str
     let waiting = crate::gateway::test_helpers::when_waiting_for_config_lock(path);
     let (path, value) = (path.to_path_buf(), environment.to_owned());
     let join = std::thread::spawn(move || {
-        crate::config_persistence::edit_config(
+        crate::config_persistence::plan_config(
             &path,
             // The CLI with `--force`: BASE has no `environment` key, and adding one is
             // not an in-place edit, so the refusing mode would write nothing.
             crate::config_persistence::CommentLoss::Rewrite,
             move |config| {
                 config.environment = Some(value);
-                Ok(())
+                Ok(crate::cli_support::SecretPlan::none())
             },
         )
+        .and_then(crate::config_persistence::ConfigPlan::apply)
         .map(drop)
     });
     CliWriter { join, waiting }

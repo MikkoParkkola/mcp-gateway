@@ -24,6 +24,7 @@ use crate::security::firewall::{Firewall, FirewallConfig};
 use crate::security::transparency_log::TransparencyLogConfig;
 
 mod ci_rewrite_record;
+mod drain_bound;
 mod races;
 
 const UPSTREAM_HANDLE: &str = "upstream-job-settlement-record";
@@ -154,16 +155,25 @@ impl Recovery {
         self.release.add_permits(1_000);
     }
 
+    /// Wait for `count` queries within [`ARRIVAL_BOUND`] of runtime time.
     async fn wait_for_queries(&self, count: usize) {
-        let deadline = Instant::now() + ARRIVAL_BOUND;
-        while self.queries() < count {
-            std::assert!(
-                Instant::now() < deadline,
-                "only {} upstream queries in {ARRIVAL_BOUND:?}; {count} expected",
-                self.queries()
-            );
-            tokio::task::yield_now().await;
-        }
+        let recovery = self;
+        let arrived = on_paused_clock(crate::test_wait::wait_until(
+            ARRIVAL_BOUND,
+            move || async move {
+                if recovery.queries() >= count {
+                    std::ops::ControlFlow::Break(())
+                } else {
+                    std::ops::ControlFlow::Continue(String::new())
+                }
+            },
+        ))
+        .await;
+        std::assert!(
+            arrived.is_ok(),
+            "only {} upstream queries in {ARRIVAL_BOUND:?}; {count} expected",
+            self.queries()
+        );
     }
 }
 
@@ -225,6 +235,8 @@ struct Setup {
     envelope_extra: Value,
     /// The record key the gateway keys principals with (MIK-8697 T-eq).
     record_key: &'static str,
+    /// The keys the gateway starts with.
+    auth: crate::config::AuthConfig,
 }
 
 impl Setup {
@@ -235,6 +247,7 @@ impl Setup {
             refusing: false,
             envelope_extra: json!({}),
             record_key: crate::gateway::record_principal::TEST_RECORD_KEY,
+            auth: two_principal_auth(),
         }
     }
 }
@@ -250,7 +263,7 @@ struct Fixture {
 /// The suite's real state with an attributing firewall, a transparency log,
 /// the peer under [`BACKEND`] and the recovery adapter installed.
 async fn fixture(setup: Setup, path: Path) -> Fixture {
-    let (state, store) = fixture_state(&two_principal_auth()).await;
+    let (state, store) = fixture_state(&setup.auth).await;
     let backend = Arc::new(Backend::new(
         BACKEND,
         BackendConfig {
@@ -323,7 +336,7 @@ async fn fixture(setup: Setup, path: Path) -> Fixture {
         app.live_config = std::sync::Arc::new(crate::config_reload::LiveConfig::with_auth(
             (*app.live_config.get()).clone(),
             Arc::new(crate::gateway::auth::ResolvedAuthConfig::from_config(
-                &two_principal_auth(),
+                &setup.auth,
                 setup.record_key,
             )),
         ));
@@ -336,14 +349,6 @@ async fn fixture(setup: Setup, path: Path) -> Fixture {
         log_dir,
         _store: store,
     }
-}
-
-async fn join_workers(state: &Arc<AppState>) {
-    let bound = Duration::from_secs(5);
-    let joined = tokio::time::timeout(bound, state.task_executor.drain(bound))
-        .await
-        .expect("the worker settles within the fixture bound");
-    std::assert!(joined.is_clean(), "the worker must finish: {joined:?}");
 }
 
 impl Fixture {

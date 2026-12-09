@@ -18,7 +18,7 @@ fn warn_alice(meta: MetaMcp) -> MetaMcp {
     use crate::cost_accounting::enforcer::BudgetEnforcer;
     use crate::cost_accounting::registry::CostRegistry;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);
@@ -249,7 +249,7 @@ fn warn_credential_key(meta: MetaMcp) -> MetaMcp {
     use crate::cost_accounting::enforcer::BudgetEnforcer;
     use crate::cost_accounting::registry::CostRegistry;
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 9000.0);

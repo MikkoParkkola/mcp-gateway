@@ -7,7 +7,8 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    AppliedInputs, CapabilityPart, ConsumedInput, ConsumedSource, RawInputs, config_revision,
+    AppliedInputs, CapabilityPart, ConsumedInput, ConsumedSource, RawBytes, RawInputs,
+    config_revision,
 };
 use crate::gateway::record_principal::RecordPrincipalKey;
 
@@ -21,7 +22,7 @@ fn key() -> [u8; 32] {
 
 fn base() -> RawInputs {
     RawInputs {
-        gateway_yaml: b"server:\n  port: 1\n".to_vec(),
+        gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
         ..RawInputs::default()
     }
 }
@@ -30,11 +31,11 @@ fn id(raw: RawInputs) -> String {
     config_revision(&key(), &AppliedInputs::digest(&key(), raw))
 }
 
-fn consumed(name: &str, value: &[u8]) -> ConsumedInput<Vec<u8>> {
+fn consumed(name: &str, value: &[u8]) -> ConsumedInput<RawBytes> {
     ConsumedInput {
         source: ConsumedSource::EnvVar,
         name: name.to_owned(),
-        value: value.to_vec(),
+        value: value.to_vec().into(),
     }
 }
 
@@ -45,7 +46,7 @@ fn api2a_1_golden_values_match_the_shared_encoding() {
         "hmac-sha256:a493c115709164fd2eb0901f2a1e3c3a0975ad978d3b9de23f6ba701747846d0"
     );
     let empty_grants = RawInputs {
-        grants: Some(Vec::new()),
+        grants: Some(RawBytes::default()),
         ..base()
     };
     assert_eq!(
@@ -54,12 +55,12 @@ fn api2a_1_golden_values_match_the_shared_encoding() {
         "no grants file and an empty grants file differ"
     );
     let full = RawInputs {
-        gateway_yaml: b"server:\n  port: 1\n".to_vec(),
-        grants: Some(b"[]\n".to_vec()),
-        env_files: vec![("/e/.env".to_owned(), Some(b"A=1\n".to_vec()))],
+        gateway_yaml: b"server:\n  port: 1\n".to_vec().into(),
+        grants: Some(b"[]\n".to_vec().into()),
+        env_files: vec![("/e/.env".to_owned(), Some(b"A=1\n".to_vec().into()))],
         capabilities: CapabilityPart::Loaded(vec![(
             "caps/a.yaml".to_owned(),
-            b"name: a\n".to_vec(),
+            b"name: a\n".to_vec().into(),
         )]),
         consumed: vec![consumed("A", b"1")],
     };
@@ -80,7 +81,7 @@ fn api2a_1_golden_values_match_the_shared_encoding() {
 #[test]
 fn api2a_1_any_input_byte_changes_the_id_and_order_of_unsorted_lists_does_not() {
     let comment_only = RawInputs {
-        gateway_yaml: b"server:\n  port: 1\n# note\n".to_vec(),
+        gateway_yaml: b"server:\n  port: 1\n# note\n".to_vec().into(),
         ..base()
     };
     assert_ne!(id(base()), id(comment_only));
@@ -88,7 +89,7 @@ fn api2a_1_any_input_byte_changes_the_id_and_order_of_unsorted_lists_does_not() 
         capabilities: CapabilityPart::Loaded(
             order
                 .iter()
-                .map(|p| ((*p).to_owned(), p.as_bytes().to_vec()))
+                .map(|p| ((*p).to_owned(), p.as_bytes().to_vec().into()))
                 .collect(),
         ),
         ..base()
@@ -107,7 +108,7 @@ fn api2a_1_the_id_is_keyed_never_a_plain_hash() {
         .config_revision_key();
     let under_other = config_revision(&other, &AppliedInputs::digest(&other, base()));
     assert_ne!(id(base()), under_other, "rotation gives a new id");
-    let plain = hex::encode(Sha256::digest(&base().gateway_yaml));
+    let plain = hex::encode(Sha256::digest(base().gateway_yaml.expose_bytes()));
     assert!(!id(base()).contains(&plain), "not a plain hash of the file");
     assert!(id(base()).starts_with("hmac-sha256:"));
 }
@@ -115,7 +116,7 @@ fn api2a_1_the_id_is_keyed_never_a_plain_hash() {
 #[test]
 fn api2a_1_a_missing_env_file_differs_from_an_empty_one() {
     let env = |bytes: Option<&[u8]>| RawInputs {
-        env_files: vec![("/e/.env".to_owned(), bytes.map(<[u8]>::to_vec))],
+        env_files: vec![("/e/.env".to_owned(), bytes.map(|b| b.to_vec().into()))],
         ..base()
     };
     assert_ne!(id(env(None)), id(env(Some(b""))));
@@ -133,19 +134,19 @@ fn api2a_1_a_value_resolved_twice_counts_once() {
 #[test]
 fn the_held_digests_are_keyed_not_plain_sha256() {
     let digested = AppliedInputs::digest(&key(), base());
-    let plain: [u8; 32] = Sha256::digest(&base().gateway_yaml).into();
+    let plain: [u8; 32] = Sha256::digest(base().gateway_yaml.expose_bytes()).into();
     assert_ne!(digested.gateway_yaml, plain);
 }
 
 #[test]
 fn debug_never_prints_input_bytes_for_any_input_type() {
     let raw = RawInputs {
-        gateway_yaml: b"token: hunter2-yaml".to_vec(),
-        grants: Some(b"hunter2-grants".to_vec()),
-        env_files: vec![("/e/.env".to_owned(), Some(b"K=hunter2-env".to_vec()))],
+        gateway_yaml: b"token: hunter2-yaml".to_vec().into(),
+        grants: Some(b"hunter2-grants".to_vec().into()),
+        env_files: vec![("/e/.env".to_owned(), Some(b"K=hunter2-env".to_vec().into()))],
         capabilities: CapabilityPart::Loaded(vec![(
             "c/a.yaml".to_owned(),
-            b"hunter2-cap".to_vec(),
+            b"hunter2-cap".to_vec().into(),
         )]),
         consumed: vec![consumed("S", b"hunter2-secret")],
     };
@@ -158,4 +159,16 @@ fn debug_never_prints_input_bytes_for_any_input_type() {
     for byte_hex in [hex::encode(applied.gateway_yaml), hex::encode(b"hunter2")] {
         assert!(!printed.contains(&byte_hex), "{printed}");
     }
+}
+
+/// REV.2: the raw input bytes are the wiping type, so every buffer that holds
+/// them is overwritten when it drops.
+#[test]
+fn the_alias_names_the_wiping_type() {
+    use std::any::TypeId;
+    assert_eq!(
+        TypeId::of::<super::RawBytes>(),
+        TypeId::of::<crate::wiped_bytes::WipedBytes>(),
+        "RawBytes must be WipedBytes"
+    );
 }

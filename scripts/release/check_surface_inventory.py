@@ -9,6 +9,21 @@ inventory lists an item the code no longer has.
 
 Surfaces: config (gateway.yaml keys), env (MCP_GATEWAY_* variables),
 routes (HTTP listener paths), lib (crate-root public items in src/lib.rs).
+Every public item below the crate root is held in docs/design/public-api.txt,
+and any difference from the code fails. To accept an intended API change, run
+`--write-public-api` and commit the file in the same PR. The snapshot is a
+lexical change detector for this repository, not a Rust parser; on 2026-12-08
+it differed from the previous matcher's list by one line (r#override). Limits
+that stand: names only, no signatures; an out-of-line module inside an inline
+module is looked up without the inline module's directory; `extern` blocks
+and macro input are not told apart from module scope; a multiline
+`cfg(test)` can be misread; an explicit re-export plus an overlapping glob
+list one binding twice; one module declared with several `#[path]` variants
+is read once; `pub use{..}` with no space, spaces around `::`, an alias of a
+module alias, and `super::` globs or module re-exports are not followed; a
+glob or alias cycle that leads back to a module under a different path (an
+alias) is cut there, so items reachable only along that path are missed;
+`extract_lib` and the snapshot read use-trees separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
@@ -18,6 +33,7 @@ migration, one row per item, and a defined-at path under src/cli/.
 Usage:
   check_surface_inventory.py            check the doc, exit 1 on any gap
   check_surface_inventory.py --list S   print extracted items of surface S
+  check_surface_inventory.py --write-public-api   rewrite docs/design/public-api.txt from the code
 """
 
 from __future__ import annotations
@@ -557,6 +573,9 @@ ENV_DOC_SKIP = re.compile(r"UPGRADING-|release-notes|CHANGELOG")
 def extract_env() -> list[Entry]:
     out: dict[str, Entry] = {}
     for path in src_files():
+        # doctor's tables list hidden names; the code that reads each lives elsewhere.
+        if path == HIDDEN_TABLE:
+            continue
         code, _ = prod_scan(path)
         for m in ENV_RE.finditer(code):
             name = m.group()
@@ -739,6 +758,236 @@ def lib_documented(path: Path | None = None, keep: frozenset[str] = LIB_KEEP) ->
     return errors
 
 
+# ── Public API snapshot ──────────────────────────────────────────────────────
+# Every public item reachable from the crate root, one sorted line each, kept
+# in PUBLIC_API so a new or removed public item is a deliberate, reviewed edit
+# of that file in the same PR. Lexical, like the rest of this file: names, not
+# signatures; methods, fields and variants follow their type; cfg is ignored on
+# purpose (one list on every OS and feature set), test-only code is skipped.
+
+PUBLIC_API = ROOT / "docs/design/public-api.txt"
+PUBLIC_API_HEADER = (
+    "# Public items of the mcp-gateway library crate, one per line, sorted.\n"
+    "# Checked by scripts/release/check_surface_inventory.py: a PR that adds or\n"
+    "# removes a public item updates this file in the same PR. Regenerate with\n"
+    "#   python3 scripts/release/check_surface_inventory.py --write-public-api\n"
+    "# Names only: methods, fields and variants follow their type; cfg is ignored.\n"
+)
+
+
+# LIB_ITEM_RE, also matching an indented item (the body of an inline module), an
+# item after `;`, `{` or `}` on the same line, and `pub use {..};`.
+PUB_ITEM_RE = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^").replace(r"([^;{(=<]+)", r"([^;{(=<]+|(?=\{))"),
+    re.M,
+)
+
+
+def _depths(mask: str) -> list[int]:
+    """Brace depth before each character of `mask`."""
+    out, d = [], 0
+    for c in mask:
+        out.append(d)
+        d += (c == "{") - (c == "}")
+    return out
+
+
+def _use_leaves(body: str) -> list[tuple[str, str]]:
+    """(source path, exported name) for each leaf of a `use` tree body."""
+    body = " ".join(body.split())
+    if "{" not in body:
+        src, _, alias = body.partition(" as ")
+        src = src.strip()
+        name = alias.strip() or src.rsplit("::", 1)[-1]
+        if name == "self":
+            src = src.rsplit("::", 1)[0]
+            name = src.rsplit("::", 1)[-1]
+        return [(src, name)]
+    head = body[: body.index("{")]
+    inner = body[body.index("{") + 1 : body.rindex("}")]
+    out = []
+    for _, part in split_top(inner, inner):
+        part = part.strip()
+        if part:
+            out += [
+                (head + s if s != "self" else head.rstrip(":"), n if n != "self" else head.rstrip(":").rsplit("::", 1)[-1])
+                for s, n in _use_leaves(part)
+            ]
+    return out
+
+
+NO_PRUNE = 1 << 30  # walk_scope result: no ancestor was pruned
+
+
+def public_api(root: Path | None = None) -> list[str]:
+    """Sorted `path kind` lines for every public item reachable from `root`."""
+    root = root or SRC / "lib.rs"
+    found: set[str] = set()
+
+    def child_file(f: Path, name: str, attrs: str) -> Path | None:
+        name = name.removeprefix("r#")
+        via = re.search(r'path\s*=\s*"([^"]+)"', attrs)
+        if via:
+            return f.parent / via.group(1)
+        base = f.parent if f.name in ("lib.rs", "main.rs", "mod.rs") or f == root else f.parent / f.stem
+        return next((c for c in (base / f"{name}.rs", base / name / "mod.rs") if c.exists()), None)
+
+    scopes: dict[Path, tuple | None] = {}
+    walked: set[tuple] = set()
+    pending: dict[tuple, tuple[int, int]] = {}  # (file, start, path) of a cut-short walk -> (ancestor index, ancestor's walk id)
+    trail: list[str] = []  # path of each `seen` entry, index for index
+    ids: list[int] = []  # walk id of each `seen` entry: a pending entry is reusable only while its ancestor's walk runs
+    waiting: list[list[tuple]] = []  # pending keys waiting on each `seen` entry; settled when that walk ends
+    next_id = [0]
+
+    def file_scope(f: Path) -> tuple | None:
+        if f not in scopes:
+            if f != root and _orphan.file_is_test(f):
+                scopes[f] = None
+            else:
+                code, mask = prod_scan(f)
+                scopes[f] = (f, code, mask, 0, len(code))
+        return scopes[f]
+
+    def find_mod(scope: tuple, name: str) -> tuple | None:
+        """The module `name` declared directly in `scope`, as a scope of its own."""
+        f, code, mask, start, end = scope
+        depth = _depths(mask[start:end])
+        base = depth[0] if depth else 0
+        decl = re.compile(
+            rf"(?:^|(?<=[;{{}}]))[ \t]*({ATTR_RUN})(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?{re.escape(name)}\s*([;{{])", re.M
+        )
+        for m in decl.finditer(code, start, end):
+            at = m.start(2)
+            if mask[at] == " " or depth[at - start] != base or test_gated(m.group(1)):
+                continue
+            if m.group(2) == "{":
+                return (f, code, mask, at + 1, matching_brace(mask, at))
+            child = child_file(f, name, m.group(1))
+            return file_scope(child) if child is not None else None
+        return None
+
+    def resolve(scope: tuple, segs: list[str]) -> tuple | None:
+        for s in segs:
+            scope = find_mod(scope, s) if scope else None
+        return scope
+
+    def walk_scope(scope: tuple, path: str, seen: tuple) -> tuple[int, int]:
+        """Record the public items of `scope` under `path`. Returns two `seen` indexes (NO_PRUNE if none):
+        the shallowest ancestor pruned on the way, and the shallowest pruned under a path other than its own."""
+        f, code, mask, start, end = scope
+        if (f, start) in seen:
+            i = seen.index((f, start))
+            return i, (i if trail[i] != path else NO_PRUNE)  # another path: what this walk misses is lost
+        if (f, start, path) in walked:
+            return NO_PRUNE, NO_PRUNE
+        # Cut short by an ancestor still being walked: that ancestor's walk supplies what this one
+        # missed, so a second visit adds nothing new. Reuse it, or converging branches rescan it once
+        # per route through a glob cycle (exponential in the chain's depth).
+        cut = pending.get((f, start, path))
+        if cut is not None and cut[0] < len(ids) and ids[cut[0]] == cut[1]:
+            return cut[0], NO_PRUNE
+        level = len(seen)
+        low = lost = NO_PRUNE
+        seen += ((f, start),)
+        trail.append(path)
+        ids.append(next_id[0])
+        next_id[0] += 1
+        waiting.append([])
+
+        def into(child: tuple, child_path: str) -> None:
+            nonlocal low, lost
+            child_low, child_lost = walk_scope(child, child_path, seen)
+            low, lost = min(low, child_low), min(lost, child_lost)
+        depth = _depths(mask[start:end])
+        base = depth[0] if depth else 0
+        for m in PUB_ITEM_RE.finditer(code, start, end):
+            if mask[m.start(2)] == " " or depth[m.start(2) - start] != base or test_gated(m.group(1)):
+                continue  # inside a comment or string, nested in a body, or test-only
+            kind = m.group(2).split()[-1]
+            if kind == "use":
+                stop = code.index(";", m.end(2))
+                for src, name in _use_leaves(code[m.end(2) : stop]):
+                    segs = [s.removeprefix("r#") for s in src.split("::") if s and s != "*"]
+                    origin = scope
+                    if segs and segs[0] == "crate":
+                        origin, segs = root_scope, segs[1:]
+                    elif segs and segs[0] == "self":
+                        segs = segs[1:]
+                    target = resolve(origin, segs) if segs and "super" not in segs and not src.startswith("::") else None
+                    if name == "_":
+                        continue  # `as _` binds no name
+                    if name != "*":
+                        found.add(f"{path}::{name} use")
+                        if target is not None:  # a re-exported module: its public items are reachable under the new name
+                            into(target, f"{path}::{name}")
+                    elif target is None:
+                        found.add(f"{path}::* glob {'::'.join(segs)}")  # not resolved: the glob itself is the item
+                    else:
+                        into(target, path)
+                continue
+            name = " ".join(m.group(3).split()).split(" as ")[-1].split(":")[0].removeprefix("mut ").split()[0]
+            if kind == "crate":
+                kind = "extern crate"
+            found.add(f"{path}::{name} {kind}")
+            if kind != "mod":
+                continue
+            opener = re.match(r"\s*([;{])", mask[m.end(3) :])
+            if opener and opener.group(1) == "{":
+                open_at = m.end(3) + opener.start(1)
+                into((f, code, mask, open_at + 1, matching_brace(mask, open_at)), f"{path}::{name}")
+            else:
+                child = child_file(f, name, m.group(1))
+                inner = file_scope(child) if child is not None else None
+                if inner is not None:
+                    into(inner, f"{path}::{name}")
+        # A walk cut short by an ancestor ABOVE it (cycle) misses members, so only a walk whose pruned
+        # ancestors all lie inside itself is final and cacheable.
+        trail.pop()
+        ids.pop()
+        deps = waiting.pop()  # pending walks below that wait on this one
+        key = (f, start, path)
+        if low >= level:
+            # Final, so the walks waiting on it are final too.
+            walked.add(key)
+            walked.update(deps)
+            for k in deps:
+                pending.pop(k, None)
+        elif lost >= level:
+            # Cut only by same-path ancestors: hand this walk and its waiters to the shallowest of them.
+            for k in (*deps, key):
+                pending[k] = (low, ids[low])
+            waiting[low] += [*deps, key]
+        else:
+            # Cut by an ancestor under another path: what it missed is lost, so neither it nor its waiters is final.
+            for k in deps:
+                pending.pop(k, None)
+        return low, lost
+
+    root_scope = file_scope(root)
+    walk_scope(root_scope, "mcp_gateway", ())
+    return sorted(found)
+
+
+def write_public_api(snapshot: Path = PUBLIC_API, root: Path | None = None) -> None:
+    """Accept the code's public API: rewrite the snapshot from public_api()."""
+    snapshot.write_text(PUBLIC_API_HEADER + "".join(f"{x}\n" for x in public_api(root)), encoding="utf-8")
+
+
+def public_api_errors(snapshot: Path = PUBLIC_API, root: Path | None = None) -> list[str]:
+    """Lines public_api() and the checked-in snapshot disagree on."""
+    have = set(public_api(root))
+    try:
+        text = snapshot.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [f"{rel(snapshot)} is missing; create it with `python3 scripts/release/check_surface_inventory.py --write-public-api`"]
+    want = {line for line in text.splitlines() if line.strip() and not line.startswith("#")}
+    hint = f"if intended, run `python3 scripts/release/check_surface_inventory.py --write-public-api` and commit {rel(snapshot)} in this PR"
+    return [f"new public item not in the snapshot: {x}; {hint}" for x in sorted(have - want)] + [
+        f"snapshot lists a public item the code no longer has: {x}; {hint}" for x in sorted(want - have)
+    ]
+
+
 # ── The inventory doc ────────────────────────────────────────────────────────
 
 EXTRACTORS = {
@@ -864,6 +1113,80 @@ def check(doc_text: str, extracted: dict[str, list[Entry]]) -> list[str]:
 # script once parsed the clap derive source by pattern and missed subcommand flags.
 MEMBERSHIP_ELSEWHERE = {"cli": "src/cli/"}
 
+# ── cli cites ────────────────────────────────────────────────────────────────
+# A cli row's "Defined at" line must still declare that row's item: line numbers go stale whenever code above them
+# moves, and nothing else here reads cli lines (membership is the Rust test's). The cited declaration is the cited
+# line plus the attributes and doc comments directly above it; it must name the item (its field, long, short or
+# value name) or the command the item belongs to (the command's variant, or `struct Cli` for the root).
+
+DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*(?::[^:]|[{(])")
+
+
+def declaration(lines: list[str], n: int) -> str:
+    """Line `n` and everything directly above it back to the previous declaration, a brace or a blank line."""
+    out, i = [lines[n - 1]], n - 2
+    while i >= 0:
+        s = lines[i].strip()
+        if not s or s.startswith("}") or s.endswith("{") or (DECL_RE.match(lines[i]) and not s.startswith(("#", "/"))):
+            break
+        out.append(lines[i])
+        i -= 1
+    return "\n".join(out)
+
+
+def camel(word: str) -> str:
+    return "".join(p[:1].upper() + p[1:] for p in re.split(r"[-_]", word))
+
+
+def command_names(words: list[str]) -> list[str]:
+    """How a command's declaration names it: its variant, its explicit name, or `struct Cli` for the root."""
+    cmd = [w for w in words if not w.startswith(("-", "<"))]
+    last = cmd[-1] if cmd else "mcp-gateway"
+    return ["struct Cli"] if last == "mcp-gateway" else [camel(last), f'"{last}"']
+
+
+def item_names(item: str) -> tuple[list[str], str | None]:
+    """The texts one of which a row's declaration must hold, and the short letter a bare `short` may stand for."""
+    words = item.split()
+    last = words[-1]
+    if last in ("--help", "-h", "help"):
+        return command_names(words[:-1]), None
+    if re.fullmatch(r"-[A-Za-z]", last):
+        return [f"short = '{last[1]}'", f"short_alias = '{last[1]}'"] + command_names(words[:-1]), last[1]
+    if last.startswith("--"):
+        return [last[2:].replace("-", "_"), f'"{last[2:]}"'] + command_names(words[:-1]), None
+    if last.startswith("<"):
+        value = last.strip("<>")
+        return [value.lower(), f'"{value}"'] + command_names(words[:-1]), None
+    return command_names(words), None
+
+
+def names_item(decl: str, item: str) -> bool:
+    want, letter = item_names(item)
+    if any(w in decl for w in want):
+        return True
+    # A bare `short` takes the field name's first letter.
+    field = re.search(r"(?m)^\s*(?:pub\s+)?(\w+)\s*:", decl)
+    return bool(letter and field and field.group(1).startswith(letter) and re.search(r"\bshort\b(?!\s*=|_)", decl))
+
+
+def cli_cite_errors(doc_text: str, root: Path = ROOT) -> list[str]:
+    """Every cli row whose cited line no longer declares its item."""
+    errors, files = [], {}
+    for r in parse_doc(doc_text):
+        if r.surface != "cli":
+            continue
+        path, _, n = r.defined.partition(":")
+        if path not in files:
+            p = root / path
+            files[path] = p.read_text(encoding="utf-8").split("\n") if p.is_file() else None
+        lines = files[path]
+        if lines is None or not n.isdigit() or not 1 <= int(n) <= len(lines):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which is no line of a file")
+        elif not names_item(declaration(lines, int(n)), r.id):
+            errors.append(f"line {r.lineno}: cli item {r.id!r} cites {r.defined!r}, which does not declare it")
+    return errors
+
 
 def extract_all() -> dict[str, list[Entry]]:
     return {s: f() for s, f in EXTRACTORS.items()}
@@ -882,7 +1205,52 @@ def check_hidden_table(doc_text: str, table_src: str) -> list[str]:
     errors = [f"hidden-key table lists {k!r} twice" for k in sorted({k for k in table if table.count(k) > 1})]
     errors += [f"hidden-key table misses {k!r} (an INTERNAL or AUTO config row)" for k in sorted(want - set(table))]
     errors += [f"hidden-key table lists {k!r}, which is not an INTERNAL or AUTO config row" for k in sorted(set(table) - want)]
-    return errors
+    return errors + hidden_env_errors(doc_text, table_src)
+
+
+def hidden_env_errors(doc_text: str, table_src: str) -> list[str]:
+    """`doctor`'s variable table must hold exactly the env rows the inventory hides."""
+    found = re.search(r"HIDDEN_ENV_VARS: &\[&str\] = &\[(.*?)\];", table_src, re.S)
+    if found is None:
+        return [f"{rel(HIDDEN_TABLE)}: no HIDDEN_ENV_VARS table"]
+    names = re.findall(r'"([^"]+)"', found.group(1))
+    hidden = {r.id for r in parse_doc(doc_text) if r.surface == "env" and r.cls in {"INTERNAL", "AUTO"}}
+    out = [f"variable table repeats {n!r}" for n in sorted({n for n in names if names.count(n) > 1})]
+    out += [f"variable table lacks {n!r}, a hidden env row" for n in sorted(hidden - set(names))]
+    out += [f"variable table holds {n!r}, not a hidden env row" for n in sorted(set(names) - hidden)]
+    return out + debug_only_errors(doc_text, found.group(1))
+
+
+# The inventory's own words for a hook a debug build reads and a release build compiles out (the row test the
+# release check's suite uses: scripts/release/test_grep_no_test_hook.py, Inventory).
+DEBUG_ONLY_HOOK = "test hook compiled into debug builds only"
+DEBUG_ONLY_CFG = "#[cfg(debug_assertions)]"
+
+
+def debug_only_errors(doc_text: str, table_body: str) -> list[str]:
+    """Each debug-only hook entry has the debug-assertions cfg line directly above it, and no other entry has one,
+    so an entry is in a build exactly when the hook it names is (scripts/release/grep_no_test_hook.sh)."""
+    hooks = {r.id for r in parse_doc(doc_text)
+             if r.surface == "env" and r.cls == "INTERNAL" and r.reason.startswith(DEBUG_ONLY_HOOK)}
+    # Code only: a trailing `//` comment is dropped and a comment line skipped, since a Rust attribute applies to the
+    # next item across comments. The names hold no `//`, so the split cannot cut one.
+    lines = [code for code in (line.split("//", 1)[0].strip() for line in table_body.split("\n")) if code]
+    out = []
+    for i, line in enumerate(lines):
+        # A line holds one or more entries; a cfg line above it gates only the first, as a Rust attribute applies to
+        # the next element.
+        if not re.fullmatch(r'(?:"[^"]+"\s*,?\s*)+', line):
+            if '"' in line:
+                out.append(f"variable table: cannot read the entry line {line!r}; write plain quoted entries")
+            continue
+        gated = i > 0 and lines[i - 1] == DEBUG_ONLY_CFG
+        for j, name in enumerate(re.findall(r'"([^"]+)"', line)):
+            this_gated = gated and j == 0
+            if name in hooks and not this_gated:
+                out.append(f"variable table: {name!r} is a debug-only test hook; put {DEBUG_ONLY_CFG} directly above it")
+            elif this_gated and name not in hooks:
+                out.append(f"variable table: {name!r} is not a debug-only test hook; drop the {DEBUG_ONLY_CFG} above it")
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -890,7 +1258,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", choices=sorted(EXTRACTORS), help="print one surface's extracted items")
     ap.add_argument("--doc", type=Path, default=DOC)
     ap.add_argument("--summary", action="store_true", help="print class counts per surface from the doc")
+    ap.add_argument("--write-public-api", action="store_true", help=f"rewrite {rel(PUBLIC_API)} from the code")
     args = ap.parse_args(argv)
+    if args.write_public_api:
+        write_public_api()
+        return 0
     if args.summary:
         table: dict[str, dict[str, int]] = {}
         for r in parse_doc(args.doc.read_text(encoding="utf-8")):
@@ -908,6 +1280,8 @@ def main(argv: list[str] | None = None) -> int:
     extracted = extract_all()
     errors = check(args.doc.read_text(encoding="utf-8"), extracted)
     errors += lib_documented()
+    errors += public_api_errors()
+    errors += cli_cite_errors(args.doc.read_text(encoding="utf-8"))
     errors += check_hidden_table(args.doc.read_text(encoding="utf-8"), HIDDEN_TABLE.read_text(encoding="utf-8"))
     for line in errors:
         print(line, file=sys.stderr)

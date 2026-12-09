@@ -381,6 +381,7 @@ async fn one_clock_reading_judges_a_key_server_token() {
         ks.store.as_ref(),
         ks.config.token_ttl_secs,
         crate::key_server::TemporaryToken {
+            issuance_row: None,
             jti: "j1".into(),
             token: "mcpgw_t".into(),
             identity: crate::key_server::oidc::VerifiedIdentity::for_test(
@@ -448,6 +449,7 @@ async fn key_server_credentials_are_rechecked_where_they_were_issued() {
         ks.store.as_ref(),
         ks.config.token_ttl_secs,
         crate::key_server::TemporaryToken {
+            issuance_row: None,
             jti: "j1".into(),
             token: "mcpgw_t".into(),
             identity: identity.clone(),
@@ -677,7 +679,7 @@ fn an_event_charge_settles_its_reservation_with_its_spend() {
 
     // GIVEN: room for two charges of 1.0 on `dev`
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     cfg.budgets.per_key.insert("dev".to_owned(), 2.5);
@@ -724,7 +726,7 @@ fn an_event_charge_after_a_lowering_reload_meets_the_new_budget() {
     use crate::cost_accounting::registry::CostRegistry;
 
     let mut cfg = CostGovernanceConfig {
-        enabled: true,
+        enabled: Some(true),
         ..CostGovernanceConfig::default()
     };
     cfg.budgets.per_key.insert("dev".to_owned(), 2.5);

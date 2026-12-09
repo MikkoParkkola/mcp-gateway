@@ -13,51 +13,7 @@
 )]
 use super::*;
 
-/// Run `f` with a recorder scoped to this thread; return its output and the
-/// Prometheus text. A per-test recorder: the global one is shared across
-/// parallel tests and would make every delta flake.
-fn scrape<F: std::future::Future>(f: F) -> (F::Output, String) {
-    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-    let handle = recorder.handle();
-    let out = telemetry_metrics::with_local_recorder(&recorder, || {
-        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
-    });
-    (out, handle.render())
-}
-
-/// Sample lines of `name`: `# HELP`/`# TYPE` lines never start with it.
-fn samples<'a>(rendered: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
-    let prefix = format!("{name}{{");
-    rendered.lines().filter(move |l| l.starts_with(&prefix))
-}
-
-/// A sample's value. The exposition format writes numbers as floats.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn value(line: &str) -> u64 {
-    let v: f64 = line
-        .rsplit(' ')
-        .next()
-        .unwrap_or_default()
-        .parse()
-        .expect("sample value");
-    v as u64
-}
-
-/// The value of the `name` series carrying every `k="v"` pair in `labels`
-/// (comma separated, in any order), 0 when absent.
-fn series(rendered: &str, name: &str, labels: &str) -> u64 {
-    samples(rendered, name)
-        .find(|l| labels.split(',').all(|pair| l.contains(pair)))
-        .map_or(0, value)
-}
-
-/// Sum of every `name` sample whose line contains `needle`.
-fn sum_where(rendered: &str, name: &str, needle: &str) -> u64 {
-    samples(rendered, name)
-        .filter(|l| l.contains(needle))
-        .map(value)
-        .sum()
-}
+use crate::security::metrics_scrape::{samples, scrape, series, sum_where};
 
 const AUTH: &str = "mcp_auth_failures_total";
 const DENY: &str = "mcp_authz_denials_total";
@@ -373,4 +329,222 @@ async fn http_meta_scope_refusal_counted_once() {
     assert_eq!(status, StatusCode::OK, "{text}");
     assert_eq!(sum_where(&text, DENY, r#"route="meta""#), 1, "{text}");
     assert_eq!(sum_where(&text, DENY, ""), 1, "{text}");
+}
+
+/// A whole answer: status, `WWW-Authenticate`, and the body's bytes.
+type Answered = (StatusCode, Option<String>, Vec<u8>);
+
+/// `method uri` carrying `authorization` as its whole `Authorization` value.
+async fn answered(
+    fx: &Fixture,
+    method: &str,
+    uri: &str,
+    authorization: axum::http::HeaderValue,
+) -> Answered {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header("authorization", authorization)
+        .body(axum::body::Body::from(tools_call("t")))
+        .unwrap();
+    let response = fx.router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let challenge = response
+        .headers()
+        .get("www-authenticate")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, challenge, body.to_vec())
+}
+
+fn header(value: &'static str) -> axum::http::HeaderValue {
+    axum::http::HeaderValue::from_static(value)
+}
+
+/// The refusal `bearer_unauthorized_response("Invalid token")` builds, the
+/// protected path's answer to a credential that does not validate.
+fn assert_invalid_token((status, challenge, body): &Answered) {
+    let text = String::from_utf8_lossy(body);
+    assert_eq!(*status, StatusCode::UNAUTHORIZED, "{text}");
+    assert_eq!(challenge.as_deref(), Some("Bearer"), "{text}");
+    let body: Value = serde_json::from_slice(body).expect("a JSON-RPC body");
+    assert_eq!(body["error"]["code"], -32000, "{text}");
+    assert_eq!(body["error"]["message"], "Invalid token", "{text}");
+}
+
+/// The counts of the three kinds a public-path refusal can land in.
+fn kinds(text: &str) -> [u64; 3] {
+    [
+        r#"kind="expired_api_key""#,
+        r#"kind="invalid_credential""#,
+        r#"kind="bootstrap_refused""#,
+    ]
+    .map(|kind| series(text, AUTH, kind))
+}
+
+const EXPIRED: [u64; 3] = [1, 0, 0];
+const INVALID: [u64; 3] = [0, 1, 0];
+
+fn with_public(mut auth: AuthConfig, path: &str) -> AuthConfig {
+    auth.public_paths = vec![path.to_string()];
+    auth
+}
+
+/// Five seconds ago: an expiry already past.
+fn moments_ago() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() - crate::duration_bound::delta!(seconds, 5)
+}
+
+/// `alpha-client` rotated from secret "k" to "k2", then expired five seconds
+/// ago; "k" is the previous secret, accepted until `grace_end`.
+fn rotated_then_expired(grace_end: chrono::DateTime<chrono::Utc>) -> AuthConfig {
+    let mut auth = key_for_alpha(None);
+    let key = &mut auth.api_keys[0];
+    key.key_sha256 = Some(crate::config::api_key_digest_spec(b"k2"));
+    key.previous_key_sha256 = Some(crate::config::api_key_digest_spec(b"k"));
+    key.previous_expires_at = Some(grace_end);
+    key.expires_at = Some(moments_ago());
+    auth
+}
+
+/// R1: on public `/mcp`, an expired configured key, and the previous secret of
+/// a key that rotated and then expired, get the protected path's refusal and
+/// are counted once as expired.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r1_public_mcp_refuses_an_expired_key_and_its_previous_secret() {
+    let in_an_hour = chrono::Utc::now() + crate::duration_bound::delta!(hours, 1);
+    for auth in [
+        expiring_key(Some(moments_ago()), 0),
+        rotated_then_expired(in_an_hour),
+    ] {
+        let fx = fixture(Setup {
+            auth: Some(with_public(auth, "/mcp")),
+            ..Setup::default()
+        })
+        .await;
+        let (answer, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
+        assert_invalid_token(&answer);
+        assert_eq!(kinds(&text), EXPIRED, "{text}");
+    }
+}
+
+/// R16: on a protected path the previous secret of a key that rotated and
+/// then expired is still refused, and is counted as the expired key's, inside
+/// its grace and after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r16_a_protected_path_counts_an_expired_keys_previous_secret_as_expired() {
+    let hour = crate::duration_bound::delta!(hours, 1);
+    for grace_end in [chrono::Utc::now() + hour, chrono::Utc::now() - hour] {
+        let fx = fixture(Setup {
+            auth: Some(rotated_then_expired(grace_end)),
+            ..Setup::default()
+        })
+        .await;
+        let (answer, text) = scrape(answered(&fx, "POST", "/mcp/alpha", header("Bearer k")));
+        assert_invalid_token(&answer);
+        assert_eq!(kinds(&text), EXPIRED, "grace ending {grace_end}: {text}");
+    }
+}
+
+/// R7: on public `/mcp` any `Authorization` header that does not authenticate
+/// is refused, whatever its scheme, with the body `Bearer not-a-token` gets
+/// there, and is counted as an invalid credential. A header that is not
+/// UTF-8 is a header, never an absent one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r7_public_mcp_answers_every_scheme_as_an_invalid_token() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(key_for_alpha(None), "/mcp")),
+        ..Setup::default()
+    })
+    .await;
+    let (twin, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer not-a-token")));
+    assert_invalid_token(&twin);
+    assert_eq!(kinds(&text), INVALID, "{text}");
+    for presented in [
+        header("Basic dXNlcjpwYXNz"),
+        header("Digest x"),
+        header("Bearer"),
+        axum::http::HeaderValue::from_bytes(b"Bearer \xff").expect("a header value"),
+    ] {
+        let (answer, text) = scrape(answered(&fx, "POST", "/mcp", presented.clone()));
+        assert_eq!(
+            answer, twin,
+            "{presented:?} is answered as `Bearer not-a-token`"
+        );
+        assert_eq!(kinds(&text), INVALID, "{presented:?}: {text}");
+    }
+}
+
+/// R9: on a public `/dashboard`, a request that carries the live link and a
+/// bad bearer is refused by the bearer, not by the link code: the link code's
+/// own answer and count are absent, and the link is still unspent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r9_a_refused_public_dashboard_request_leaves_the_link_unspent() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(key_for_alpha(None), "/dashboard")),
+        ..Setup::default()
+    })
+    .await;
+    let link = fx
+        .state
+        .dashboard_bootstrap
+        .peek()
+        .expect("premise: a live link");
+    let uri = format!("/dashboard?bootstrap={link}");
+    let (answer, text) = scrape(answered(&fx, "GET", &uri, header("Bearer not-a-token")));
+    assert_invalid_token(&answer);
+    assert_eq!(kinds(&text), INVALID, "{text}");
+    assert_eq!(
+        fx.state.dashboard_bootstrap.peek(),
+        Some(link),
+        "the link is unspent"
+    );
+}
+
+/// R2 (`/mcp`): the key is served on public `/mcp`, then a reload removes
+/// it: the same bearer is refused and counted as an invalid credential, never
+/// served as the public caller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r2_a_removed_key_is_refused_on_public_mcp() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(key_for_alpha(None), "/mcp")),
+        ..Setup::default()
+    })
+    .await;
+    let (served, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
+    assert_eq!(served.0, StatusCode::OK, "premise: the key is served");
+    assert_eq!(sum_where(&text, AUTH, ""), 0, "premise: {text}");
+    // The fixture seeds its keys into the startup key table, so the reload
+    // states the whole new list: the same client, its secret "k" gone.
+    let mut replaced = key_for_alpha(None);
+    replaced.api_keys[0].key_sha256 = Some(crate::config::api_key_digest_spec(b"k-new"));
+    fx.state
+        .live_config
+        .edit(|config| config.auth.api_keys = replaced.api_keys);
+    let (answer, text) = scrape(answered(&fx, "POST", "/mcp", header("Bearer k")));
+    assert_invalid_token(&answer);
+    assert_eq!(kinds(&text), INVALID, "{text}");
+}
+
+/// R6 (guard): a valid key whose own rate limit is used up is still served on
+/// a public path. The public branch runs no per-client preflight, and this
+/// change adds none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r6_a_rate_limited_key_is_still_served_on_a_public_path() {
+    let fx = fixture(Setup {
+        auth: Some(with_public(expiring_key(None, 1), "/mcp")),
+        ..Setup::default()
+    })
+    .await;
+    for attempt in 0..3 {
+        let (status, _, body) = answered(&fx, "POST", "/mcp", header("Bearer k")).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
 }

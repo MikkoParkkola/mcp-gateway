@@ -58,6 +58,7 @@ pub(crate) use meta_mcp_helpers::did_you_mean;
 /// is what dispatch uses (MIK-8154).
 pub(crate) use meta_mcp_helpers::parse_tool_arguments_cow;
 mod meta_mcp_helpers;
+mod meta_mcp_helpers_init;
 mod meta_mcp_helpers_routing;
 mod meta_mcp_helpers_text;
 mod meta_mcp_search_schema;
@@ -79,6 +80,7 @@ pub(crate) mod syn_scan_support;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) mod egress_fixture;
 mod openwebui_adapter;
+pub(crate) use openwebui_adapter::AssertionChecked;
 pub(crate) mod outbound;
 pub mod proxy;
 #[cfg(tp4)]
@@ -103,6 +105,10 @@ mod restart_status;
 #[cfg(test)]
 mod route_check_matrix_tests;
 mod router;
+pub(crate) use router::SessionConfirmed;
+/// The bind-host classifiers `setup export` shares with the router.
+#[cfg(feature = "config-export")]
+pub(crate) use router::{is_wildcard_bind, strip_brackets};
 pub(crate) mod routes;
 #[cfg(tp4)]
 #[cfg(test)]
@@ -120,8 +126,12 @@ mod stop_budget;
 /// (the reload loop) is what gives it a production caller.
 #[cfg(test)]
 pub(crate) use router::grant_subject_from_verified_identity;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use stop_budget::BACKEND_RESERVE_FOR_TEST;
 pub(crate) mod search_disclosure;
 mod server;
+/// The verified-peer-chain token: the only way to a `CertIdentity`.
+pub(crate) use server::PeerChainVerified;
 /// The one stdio admission identifier, re-exported so a consumer outside
 /// `gateway` can name it WITHOUT `server` itself becoming crate-visible.
 /// It is the stdio caller's audit and display principal only: it decides
@@ -242,6 +252,25 @@ pub mod test_helpers {
         config
     }
 
+    /// What an import says for `name` when its capability file is already
+    /// there, so rows in `tests/` assert the sentence itself. For `tests/`
+    /// only, not a stable API.
+    #[must_use]
+    pub fn name_taken(name: &str) -> String {
+        crate::capability::name_taken(name)
+    }
+
+    /// The `OpenAPI` import's three refusal sentences, so rows in `tests/`
+    /// assert the sentences themselves. For `tests/` only, not a stable API.
+    #[cfg(feature = "webui")]
+    pub const DOCUMENT_CHANGED: &str = super::ui::DOCUMENT_CHANGED;
+    /// See [`DOCUMENT_CHANGED`].
+    #[cfg(feature = "webui")]
+    pub const CAPABILITIES_OFF: &str = super::ui::CAPABILITIES_OFF;
+    /// See [`DOCUMENT_CHANGED`].
+    #[cfg(feature = "webui")]
+    pub const DIGEST_REQUIRED: &str = super::ui::DIGEST_REQUIRED;
+
     /// The OS config directory the gateway resolves, exactly what the crate's
     /// own lookup returns, so an integration test can prove it routes to a
     /// private home before scanning anything under it. For `tests/` only, with
@@ -287,8 +316,9 @@ pub mod test_helpers {
     }
 
     /// Writes a whole `config` to `path` for a test fixture, through the
-    /// deprecated snapshot writer on purpose: a fixture sets up a file, it
-    /// does not race another writer.
+    /// locked plan-then-apply route with `CommentLoss::Rewrite` (it keeps the
+    /// file's text where it can and otherwise rewrites the file): a fixture sets up
+    /// a file, it does not race another writer.
     ///
     /// # Errors
     ///
@@ -297,20 +327,26 @@ pub mod test_helpers {
         path: &std::path::Path,
         config: &crate::config::Config,
     ) -> Result<(), String> {
-        #[allow(deprecated)] // test fixture writes a whole config on purpose
-        crate::config_persistence::write_config(path, config)
+        crate::config_persistence::plan_config(
+            path,
+            crate::config_persistence::CommentLoss::Rewrite,
+            |c| {
+                *c = config.clone();
+                Ok(crate::cli_support::SecretPlan::none())
+            },
+        )
+        .and_then(crate::config_persistence::ConfigPlan::apply)
+        .map(drop)
     }
 
-    /// Writes config `text` to `path` for a test fixture, through the
-    /// deprecated unlocked text writer on purpose (see
-    /// [`write_config_fixture`]).
+    /// Writes config `text` to `path` for a test fixture, through the locked
+    /// text editor (see [`write_config_fixture`]); the text must parse as a config.
     ///
     /// # Errors
     ///
     /// The writer's own error message.
     pub fn write_config_text_fixture(path: &std::path::Path, text: &str) -> Result<(), String> {
-        #[allow(deprecated)] // test fixture writes a whole config on purpose
-        crate::config_persistence::write_config_text(path, text)
+        crate::config_persistence::edit_config_text(path, |_| Ok(Some(text.to_owned()))).map(drop)
     }
 
     /// A receiver told once when a CLI config writer next starts waiting for

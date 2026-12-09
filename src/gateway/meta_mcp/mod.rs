@@ -201,6 +201,10 @@ pub struct MetaMcp {
     /// The web UI's open decisions; set by the HTTP server.
     #[cfg(feature = "webui")]
     pub(super) decisions: std::sync::OnceLock<Arc<crate::decisions::Shared>>,
+    /// The gateway's own health history, read by the web UI's health route;
+    /// set by the HTTP server, unset in every fixture that does not attach one.
+    #[cfg(feature = "webui")]
+    pub(super) health_history: std::sync::OnceLock<Arc<crate::health_history::HealthHistory>>,
     /// The client-config discovery cache the web UI's discovery route, the
     /// radar and the decision set share; set by the HTTP server.
     #[cfg(feature = "webui")]
@@ -428,6 +432,10 @@ pub struct MetaMcp {
     /// `Some` when the audit log (`security.transparency_log`) is on; `None` otherwise.
     /// Zero overhead when `None` — no allocation or I/O on the hot path.
     pub(super) transparency_logger: Option<Arc<crate::security::TransparencyLogger>>,
+
+    /// Record writes handed off a request that no longer awaits them;
+    /// graceful shutdown waits for them (D2.5).
+    pub(crate) audit_jobs: Arc<invoke::audit_owner::AuditJobs>,
 
     /// MIK-7116.MIN.2: auditor of withheld frames, built on first use.
     rejection_audit: std::sync::OnceLock<Arc<crate::gateway::outbound::RejectionAudit>>,
@@ -756,6 +764,9 @@ mod test_callers;
 #[cfg(test)]
 pub(super) use test_callers::{anonymous_caller, callback_capability, identified_caller};
 
+#[cfg(tp2)]
+#[cfg(test)]
+mod admission_deferred_note_tests;
 #[cfg(test)]
 mod boundary_pins;
 #[cfg(tp2)]
@@ -805,6 +816,9 @@ mod legacy_row_planted_tests;
 #[cfg(tp2)]
 #[cfg(test)]
 mod maps_invoke_tests;
+#[cfg(tp2)]
+#[cfg(test)]
+mod missing_target_tests;
 #[cfg(tp2)]
 #[cfg(test)]
 mod oracle_audit_tests;

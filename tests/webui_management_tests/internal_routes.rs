@@ -122,12 +122,23 @@ async fn gateway(fixture: Fixture) -> Gateway {
         }
     }
     register_http_backend(&state, "docs");
-    Gateway {
+    let gw = Gateway {
         router: create_router(state),
         caps,
         _store: store,
-    }
+    };
+    // The shell's assets carry content hashes the gateway computes at startup, so their served names are read
+    // from the served document, once: every gateway built here serves the same one.
+    let shell = Request::get("/ui/overview/status")
+        .body(Body::empty())
+        .expect("a shell request");
+    let (_, _, document) = send(&gw, shell).await;
+    let _ = SERVED_SHELL.set(String::from_utf8(document).expect("the shell document is UTF-8"));
+    gw
 }
+
+/// The served shell document, read by `gateway()` before any row is sent.
+static SERVED_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// A minimal `OpenAPI` document, as in `openapi_import.rs`.
 const OPENAPI_SPEC: &str = r#"
@@ -145,9 +156,9 @@ paths:
           description: User found
 "#;
 
-/// A row's URI that names no fixed asset: the shell's assets carry content
-/// hashes that change with every edit, so this is resolved per run to the
-/// stylesheet the shell document links.
+/// A row's URI that names no fixed asset: the shell's assets are served under
+/// content-hashed names the gateway computes, so this is resolved per run to the
+/// stylesheet the served shell document links.
 const SHELL_STYLESHEET: &str = "/ui/assets/{the shell stylesheet}";
 
 /// The concrete URI to send: the placeholder becomes the linked stylesheet.
@@ -155,7 +166,9 @@ fn concrete_uri(uri: &str) -> String {
     if uri != SHELL_STYLESHEET {
         return uri.to_string();
     }
-    let document = include_str!("../../src/gateway/ui/shell/index.html");
+    let document = SERVED_SHELL
+        .get()
+        .expect("gateway() reads the served shell document before a row is sent");
     // The stylesheet link itself: the document also names screen stylesheets
     // (the screens table), which load only when their screen does.
     let name = document
@@ -248,17 +261,18 @@ fn doc_internal_paths(md: &str) -> BTreeSet<String> {
     paths
 }
 
-/// `/ui/api/costs` is mounted only with `cost-governance`.
+/// `/ui/api/costs` and `/ui/api/costs/settings` are mounted only with `cost-governance`.
 fn mounted(path: &str) -> bool {
     // The `/accounts/v1` mount exists only with hosted accounts and their
     // handles (src/gateway/router/accounts.rs:70-77); these gateways are built
     // by `create_router`, which passes none.
-    (path != "/ui/api/costs" || cfg!(feature = "cost-governance"))
+    (!matches!(path, "/ui/api/costs" | "/ui/api/costs/settings")
+        || cfg!(feature = "cost-governance"))
         && !path.starts_with("/accounts/v1/")
 }
 
 /// Bodies from `src/gateway/ui/control_plane_mutation_tests.rs` (grant-1, pol-1).
-/// `AddBackendRequest` / `UpdateBackendRequest` (src/gateway/ui/backends.rs:48, :67).
+/// `AddBackendRequest` / `UpdateBackendRequest` (src/gateway/ui/backends/requests.rs:13, :45).
 const ADD_BACKEND: &str = r#"{"name":"probe","url":"http://127.0.0.1:9/probe"}"#;
 const UPDATE_BACKEND: &str = r#"{"description":"probe"}"#;
 /// An unconfirmed preview: the admin gets a 202 and a token, and nothing starts.
@@ -369,13 +383,31 @@ const ROWS: &[Row] = &[
         Payload::None,
         [401, 403, 403, 200],
     ),
+    // src/gateway/ui/config_history.rs (history; this gateway has no config
+    // file and so no history, so the admin's answer is no_config_file)
+    row(
+        "/ui/api/config/history",
+        Method::GET,
+        "/ui/api/config/history",
+        Payload::None,
+        [401, 403, 403, 409],
+    ),
+    // src/gateway/ui/config_history.rs (restore; no config file, so the
+    // admin's answer is no_config_file before any read or write)
+    row(
+        "/ui/api/config/restore",
+        Method::POST,
+        "/ui/api/config/restore",
+        Payload::Json("{\"version\": \"rv-table-row\"}"),
+        [401, 403, 403, 409],
+    ),
     // src/gateway/ui/mod.rs:556 (reload; no reload context in the fixture)
     row(
         "/ui/api/reload",
         Method::POST,
         "/ui/api/reload",
         Payload::None,
-        [401, 403, 403, 503],
+        [401, 403, 403, 409],
     ),
     // src/gateway/ui/session.rs:123 (dashboard_link)
     row(
@@ -393,36 +425,22 @@ const ROWS: &[Row] = &[
         Payload::None,
         [401, 401, 401, 200],
     ),
-    // src/gateway/ui/activity/access.rs (resolve: no credential 401, a key
-    // with no Activity role 403); mod.rs (admit: no transparency log 404)
+    // src/gateway/ui/costs_settings.rs (costs_settings; no reload context in the fixture, so the
+    // admin's read answers the settings reads' no-reload 503)
     row(
-        "/ui/api/activity",
+        "/ui/api/costs/settings",
         Method::GET,
-        "/ui/api/activity",
+        "/ui/api/costs/settings",
         Payload::None,
-        [401, 401, 403, 404],
+        [401, 401, 401, 503],
     ),
-    row(
-        "/ui/api/activity/export",
-        Method::GET,
-        "/ui/api/activity/export",
-        Payload::None,
-        [401, 401, 403, 404],
-    ),
-    row(
-        "/ui/api/activity/{id}",
-        Method::GET,
-        "/ui/api/activity/1-0123456789abcdef",
-        Payload::None,
-        [401, 401, 403, 404],
-    ),
-    // src/gateway/ui/backends.rs:184 (add_backend; no config path in the fixture)
+    // src/gateway/ui/backends.rs:132 (add_backend; no config path in the fixture)
     row(
         "/ui/api/backends",
         Method::POST,
         "/ui/api/backends",
         Payload::Json(ADD_BACKEND),
-        [401, 403, 403, 503],
+        [401, 403, 403, 409],
     ),
     // backends.rs:388 (update_backend)
     row(
@@ -430,7 +448,7 @@ const ROWS: &[Row] = &[
         Method::PATCH,
         "/ui/api/backends/docs",
         Payload::Json(UPDATE_BACKEND),
-        [401, 403, 403, 503],
+        [401, 403, 403, 409],
     ),
     // backends.rs:273 (remove_backend)
     row(
@@ -438,7 +456,7 @@ const ROWS: &[Row] = &[
         Method::DELETE,
         "/ui/api/backends/docs",
         Payload::None,
-        [401, 403, 403, 503],
+        [401, 403, 403, 409],
     ),
     // backends.rs:337 (revive_backend)
     row(
@@ -658,7 +676,8 @@ const ROWS: &[Row] = &[
     ),
 ];
 
-const GROUPS: [&[Row]; 5] = [
+const GROUPS: [&[Row]; 6] = [
+    activity::ROWS,
     control_plane::ROWS,
     gateway_rows::ROWS,
     pending::ROWS,
@@ -775,6 +794,8 @@ fn every_doc_internal_route_has_rows_and_no_other() {
     );
 }
 
+#[path = "internal_routes_activity.rs"]
+mod activity;
 #[path = "internal_routes_capabilities.rs"]
 mod capabilities;
 #[path = "internal_routes_control_plane_tests.rs"]

@@ -130,6 +130,7 @@ pub(super) async fn tools_call(
         grant_subject.as_ref(),
         session_id,
         state.live_config.generation().auth().record_key(),
+        Some(&intake.generation),
     );
     if retry.is_malformed() {
         // Neither a usable retry nor a fresh call. Running it as a fresh
@@ -213,11 +214,10 @@ pub(super) async fn tools_call(
         Err(end) => return *end,
     };
     #[cfg(feature = "firewall")]
-    if let Err(refusal) = route.scan_targets(refused, &caller_key).await {
-        return Err(*refusal);
-    }
-    #[cfg(not(feature = "firewall"))]
-    let _ = refused;
+    let refused = match route.scan_targets(refused, &caller_key).await {
+        Ok(kept) => kept,
+        Err(refusal) => return Err(*refusal),
+    };
     // The route stage is done; the window a catalogue change must not reach
     // (MIK-8340, one judgement per request).
     #[cfg(test)]
@@ -461,13 +461,18 @@ pub(super) async fn tools_call(
         )
     {
         delivery_facts::outlet(&error);
-        return Err(build_error_response(
-            Some(id),
-            error.to_rpc_code(),
-            crate::gateway::meta_mcp::signing::wire_error_message(&error),
-            session_id,
-            StatusCode::BAD_REQUEST,
-        ));
+        // Recorded before it is answered, as every pre-admission refusal is.
+        return Err(refused
+            .answer_signing(
+                state,
+                tool_name,
+                (
+                    crate::gateway::router::AnswerId::Present(id.clone()),
+                    crate::gateway::router::SigningSite::Check,
+                ),
+                error,
+            )
+            .await);
     }
     caller.signing = signing_context.as_ref();
     let admission = state.meta_mcp.admit_meta_sync(
@@ -513,6 +518,11 @@ pub(super) async fn tools_call(
         Ok(crate::gateway::meta_mcp::admission::SyncAdmission::Unprotected) => (None, None),
         Err(error) => {
             delivery_facts::outlet(&error);
+            // Written before it is answered; the answer below is today's.
+            let error = match refused.admission(state, tool_name, id.clone(), error).await {
+                std::ops::ControlFlow::Continue(error) => error,
+                std::ops::ControlFlow::Break(unavailable) => return Err(unavailable),
+            };
             let status = match &error {
                 crate::Error::Forbidden { status, .. } => {
                     StatusCode::from_u16(*status).unwrap_or(StatusCode::FORBIDDEN)

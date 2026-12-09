@@ -33,6 +33,10 @@ pub(crate) enum Sent {
     LeaderGone,
     /// SIGTERM not sent this step: the group's ownership was not shown.
     Unproven,
+    /// The descendant sweep's own SIGKILL of the root, before the group kill.
+    SweepKill,
+    /// The descendant sweep began its run (the freeze first), whatever it then killed.
+    SweepRan,
 }
 
 type Log = std::collections::BTreeMap<i32, Vec<Sent>>;
@@ -51,6 +55,10 @@ fn log() -> std::sync::MutexGuard<'static, Log> {
 pub(crate) fn arm(pid: Pid) {
     let raw = pid.as_raw_nonzero().get();
     log().insert(raw, Vec::new());
+    kills_at().remove(&raw);
+    terms_at().remove(&raw);
+    return_kills().remove(&raw);
+    waiting().remove(&raw);
     forget_injection(pid);
     // Read while the leader runs: macOS refuses getpgid once it is exiting.
     if rustix::process::getpgid(Some(pid)) == Ok(pid) {
@@ -78,13 +86,104 @@ fn own_group(pid: Pid) -> bool {
 /// Drop an injection a stale row left for `pid`, or the one a finished row set.
 fn forget_injection(pid: Pid) {
     injections().remove(&pid.as_raw_nonzero().get());
+    probe_errors().remove(&pid.as_raw_nonzero().get());
 }
 
 /// Append `sent` for `pid` when a row armed it; otherwise nothing.
-pub(super) fn record(pid: Pid, sent: Sent) {
+pub(crate) fn record(pid: Pid, sent: Sent) {
     if let Some(entries) = log().get_mut(&pid.as_raw_nonzero().get()) {
         entries.push(sent);
+        if sent == Sent::Term {
+            terms_at()
+                .entry(pid.as_raw_nonzero().get())
+                .or_insert_with(std::time::Instant::now);
+        }
+        if matches!(sent, Sent::Kill | Sent::KillGone | Sent::KillFailed { .. }) {
+            kills_at()
+                .entry(pid.as_raw_nonzero().get())
+                .or_insert_with(std::time::Instant::now);
+        }
     }
+}
+
+/// When the reaper's first kill to each armed pid's group was recorded.
+static KILLS_AT: std::sync::Mutex<std::collections::BTreeMap<i32, std::time::Instant>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// When each armed pid's first SIGTERM was recorded: right after its syscall
+/// returned Ok, read by the record itself, not by the step that sent it.
+static TERMS_AT: std::sync::Mutex<std::collections::BTreeMap<i32, std::time::Instant>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn terms_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>
+{
+    TERMS_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// When the armed `pid`'s first SIGTERM was recorded, if one was.
+pub(crate) fn term_recorded_at(pid: Pid) -> Option<std::time::Instant> {
+    terms_at().get(&pid.as_raw_nonzero().get()).copied()
+}
+
+/// Armed pids whose group kill the stop's return sent (K or its final pass),
+/// beside the record, so a row can tell that sender from the reaper's.
+static RETURN_KILLS: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn return_kills() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<i32>> {
+    RETURN_KILLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The stop's return sent `pid`'s group kill: noted when a row armed `pid`.
+pub(crate) fn record_return_kill(pid: Pid) {
+    if log().contains_key(&pid.as_raw_nonzero().get()) {
+        return_kills().insert(pid.as_raw_nonzero().get());
+    }
+}
+
+/// Whether the stop's return sent the armed `pid`'s group kill.
+pub(crate) fn killed_by_return(pid: Pid) -> bool {
+    return_kills().contains(&pid.as_raw_nonzero().get())
+}
+
+std::thread_local! {
+    /// A row on this thread has the member kills of the stop's return go without a held handle, by pid only.
+    static MEMBER_HANDLES_WITHHELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make this thread's member kills go by pid, with no handle, until the guard drops.
+pub(crate) fn withhold_member_handles() -> impl Drop {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MEMBER_HANDLES_WITHHELD.with(|withheld| withheld.set(false));
+        }
+    }
+    MEMBER_HANDLES_WITHHELD.with(|withheld| withheld.set(true));
+    Restore
+}
+
+/// Whether a row on this thread withheld the member kills' handles.
+pub(crate) fn member_handles_withheld() -> bool {
+    MEMBER_HANDLES_WITHHELD.with(std::cell::Cell::get)
+}
+
+fn kills_at() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, std::time::Instant>>
+{
+    KILLS_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// When the reaper sent its first kill to the armed `pid`'s group, if it did:
+/// a row compares it with marks of its own, since a kill may come before the
+/// plan's instant (a leader already gone is killed at once).
+pub(crate) fn kill_sent_at(pid: Pid) -> Option<std::time::Instant> {
+    kills_at().get(&pid.as_raw_nonzero().get()).copied()
 }
 
 /// How an injected group kill answers ESRCH, as macOS answers a group with no
@@ -97,11 +196,18 @@ pub(crate) enum Esrch {
     /// sweep's kill can land between the check and the group kill; then the
     /// group kill finds no member.
     AfterKillingLeader,
+    /// The group's members have all exited, so the kill finds no process:
+    /// nothing is sent, and the answer waits until the leader is seen a zombie,
+    /// as a backend that exits on SIGTERM leaves its group.
+    AfterExit,
     /// macOS's gap on any host: the leader gets SIGKILL and the group kill
     /// answers ESRCH at once, while the record reads the leader running for
     /// the next `steps` kills (one per reaper step); kills are judged on macOS
     /// rules throughout.
     MacGap { steps: u8 },
+    /// Not an ESRCH: the next group kill alone answers EPERM, as a member
+    /// beyond our reach would, and sends nothing; later kills go out as usual.
+    Perm,
 }
 
 static INJECTED: std::sync::Mutex<std::collections::BTreeMap<i32, Esrch>> =
@@ -123,10 +229,59 @@ pub(super) fn injection(pid: Option<Pid>) -> Option<Esrch> {
     pid.and_then(|pid| injections().get(&pid.as_raw_nonzero().get()).copied())
 }
 
-/// The injected answer: ESRCH, after the leader is killed and seen a zombie
-/// for `Esrch::AfterKillingLeader` (bounded at 30 s; a setup failure panics by
-/// name rather than reading as a classified kill).
+/// Leader probes a row made fail, by pid: each `waitid` probe answers the errno.
+static PROBE_ERRORS: std::sync::Mutex<std::collections::BTreeMap<i32, rustix::io::Errno>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn probe_errors()
+-> std::sync::MutexGuard<'static, std::collections::BTreeMap<i32, rustix::io::Errno>> {
+    PROBE_ERRORS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Pids whose injected answer has begun waiting for the leader's exit.
+static WAITING: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn waiting() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<i32>> {
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Make every leader probe of `pid` fail with `errno`, until the pid is armed
+/// again or taken.
+pub(super) fn inject_probe_error(pid: Pid, errno: rustix::io::Errno) {
+    probe_errors().insert(pid.as_raw_nonzero().get(), errno);
+}
+
+/// The probe error a row injected for `pid`, if any.
+pub(super) fn probe_error(pid: Pid) -> Option<rustix::io::Errno> {
+    probe_errors().get(&pid.as_raw_nonzero().get()).copied()
+}
+
+/// Whether the injected answer for `pid` has begun its wait for the leader's
+/// exit: a row releases a leader it holds only then, so the kill is provably
+/// sent while the leader runs.
+pub(crate) fn waiting_for_exit(pid: Pid) -> bool {
+    waiting().contains(&pid.as_raw_nonzero().get())
+}
+
+/// The injected answer: EPERM once for `Esrch::Perm`; otherwise ESRCH, after
+/// the leader is killed and seen a zombie for `Esrch::AfterKillingLeader`, or
+/// only seen a zombie for `Esrch::AfterExit` (bounded at 30 s; a setup failure
+/// panics by name rather than reading as a classified kill).
 pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
+    if mode == Esrch::Perm {
+        // One-shot: the kill after this one is a real send.
+        if let Some(pid) = pid {
+            forget_injection(pid);
+        }
+        return Err(std::io::Error::from_raw_os_error(
+            rustix::io::Errno::PERM.raw_os_error(),
+        ));
+    }
     if let (Esrch::MacGap { .. }, Some(pid)) = (mode, pid) {
         // No wait for the zombie: the gap is the point.
         match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
@@ -134,15 +289,27 @@ pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
             Err(e) => panic!("the injected gap kills the leader: {e}"),
         }
     }
-    if let (Esrch::AfterKillingLeader, Some(pid)) = (mode, pid) {
+    // One wait for both modes: AfterKillingLeader kills the leader first,
+    // AfterExit sends nothing and waits for the leader's own exit.
+    if let (Esrch::AfterKillingLeader | Esrch::AfterExit, Some(pid)) = (mode, pid) {
         use rustix::process::{WaitId, WaitIdOptions, waitid};
-        // A setup failure is the injection's own, never a classified kill.
-        match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
-            // macOS answers ESRCH for a leader already a zombie, as the
-            // sweep's SIGKILL leaves it just before the group kill.
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(e) => panic!("the injected answer kills the leader: {e}"),
+        // A setup failure is the injection's own, never a classified kill. The
+        // injection is dropped before each panic, so the tree's drop kills for
+        // real instead of waiting again while the row unwinds.
+        if mode == Esrch::AfterKillingLeader {
+            match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
+                // macOS answers ESRCH for a leader already a zombie, as the
+                // sweep's SIGKILL leaves it just before the group kill.
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(e) => {
+                    forget_injection(pid);
+                    panic!("the injected answer kills the leader: {e}")
+                }
+            }
         }
+        // Published before the first probe: a row holding the leader releases
+        // it only once this wait has begun.
+        waiting().insert(pid.as_raw_nonzero().get());
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         let by = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -150,12 +317,15 @@ pub(super) fn answer(mode: Esrch, pid: Option<Pid>) -> std::io::Result<()> {
                 Ok(Some(_)) => break,
                 // EINTR probes again, as the reaper's own leader probe does.
                 Ok(None) | Err(rustix::io::Errno::INTR) => {}
-                Err(e) => panic!("the injected answer waits on the leader: {e}"),
+                Err(e) => {
+                    forget_injection(pid);
+                    panic!("the injected answer waits on the leader: {e}")
+                }
             }
-            assert!(
-                std::time::Instant::now() < by,
-                "the injected answer's leader was not a zombie within 30 s"
-            );
+            if std::time::Instant::now() >= by {
+                forget_injection(pid);
+                panic!("the injected answer's leader was not a zombie within 30 s");
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
@@ -383,16 +553,6 @@ fn judge_term_then_kill(sent: &[Sent]) -> Result<(), String> {
     }
 }
 
-/// The normal path only: one SIGTERM, then the kill, with nothing skipped.
-fn judge_strict(sent: &[Sent]) -> Result<(), String> {
-    no_failed_kill(sent)?;
-    if term_then_kill(sent) && !has_skip(sent) && !sent.contains(&Sent::LeaderGone) {
-        Ok(())
-    } else {
-        Err(format!("not one SIGTERM followed by the kill: {sent:?}"))
-    }
-}
-
 /// The kill with no SIGTERM; a late skip is allowed (these plans leave no
 /// room for one), any other unsent reason is refused.
 fn judge_kill_without_term(sent: &[Sent]) -> Result<(), String> {
@@ -417,14 +577,6 @@ pub(crate) async fn assert_term_then_kill(pid: Pid, what: &str) {
     }
 }
 
-/// See [`judge_strict`]: for a row on the full, uncut plan, which leaves the
-/// reaper seconds of room.
-pub(crate) async fn assert_term_then_kill_strict(pid: Pid, what: &str) {
-    if let Err(why) = judge_strict(&after_the_kill(pid).await) {
-        panic!("{what}: {why}");
-    }
-}
-
 /// See [`judge_kill_without_term`].
 pub(crate) async fn assert_kill_without_term(pid: Pid, what: &str) {
     if let Err(why) = judge_kill_without_term(&after_the_kill(pid).await) {
@@ -432,28 +584,15 @@ pub(crate) async fn assert_kill_without_term(pid: Pid, what: &str) {
     }
 }
 
-/// The rule a gone-kill row's record must also pass.
-#[derive(Clone, Copy)]
-pub(crate) enum Rule {
-    /// [`judge_term_then_kill`].
-    Live,
-    /// [`judge_strict`].
-    Strict,
-}
-
-/// A kill that found the group gone is recorded as such, and `rule` takes it
-/// as the kill.
-pub(crate) async fn assert_gone_kill_counts(pid: Pid, what: &str, rule: Rule) {
+/// A kill that found the group gone is recorded as such, and
+/// [`judge_term_then_kill`] takes it as the kill.
+pub(crate) async fn assert_gone_kill_counts(pid: Pid, what: &str) {
     let sent = after_the_kill(pid).await;
     assert!(
         sent.contains(&Sent::KillGone),
         "{what}: no kill of a group already gone recorded: {sent:?}"
     );
-    let judged = match rule {
-        Rule::Live => judge_term_then_kill(&sent),
-        Rule::Strict => judge_strict(&sent),
-    };
-    if let Err(why) = judged {
+    if let Err(why) = judge_term_then_kill(&sent) {
         panic!("{what}: {why}");
     }
 }

@@ -67,6 +67,10 @@ mod platform;
 #[cfg(windows)]
 #[path = "store_windows.rs"]
 mod platform;
+#[cfg(tp2)]
+#[cfg(all(test, unix))]
+#[path = "store_private_dir_owner_tests.rs"]
+mod private_dir_owner_tests;
 #[path = "store_reads.rs"]
 mod reads;
 #[path = "store_targets.rs"]
@@ -526,9 +530,15 @@ impl Shared {
             if entry.record.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
+            // A row waiting on input never takes a handle too: its parked
+            // requests are served only because it has none, so the two never
+            // sit on one row.
             if matches!(
                 entry.task.status(),
-                TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled
+                TaskStatus::Completed
+                    | TaskStatus::Failed
+                    | TaskStatus::Cancelled
+                    | TaskStatus::InputRequired
             ) {
                 return Err(StoreError::InvalidTransition);
             }

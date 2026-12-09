@@ -316,20 +316,12 @@ impl Services {
             },
             LiveBinding::OidcBearer {
                 issuer,
-                subject,
-                email,
-                groups,
                 issued_at,
                 provider_sha256,
+                ..
             } => credentials.key_server.as_ref().is_some_and(|ks| {
                 // A binding that names no one never stays live (MIK-8286).
-                let Some(identity) = crate::key_server::oidc::VerifiedIdentity::checked(
-                    issuer.clone(),
-                    subject.clone(),
-                    email.clone(),
-                    None,
-                    groups.clone(),
-                ) else {
+                let Some(identity) = binding.oidc_identity() else {
                     return false;
                 };
                 // The provider must still accept what it accepted, and the
@@ -565,39 +557,6 @@ pub(crate) enum AccessVerdict {
     Undated,
 }
 
-/// Test-only: this thread's access checks answer a fixed verdict, so a
-/// caller's handling of each [`AccessVerdict`] is tested on its own.
-#[cfg(test)]
-pub(crate) mod forced_verdict {
-    use std::cell::Cell;
-
-    use super::AccessVerdict;
-
-    thread_local! {
-        static FORCED: Cell<Option<AccessVerdict>> = const { Cell::new(None) };
-    }
-
-    pub(super) fn forced() -> Option<AccessVerdict> {
-        FORCED.with(Cell::get)
-    }
-
-    /// Restores the real check when dropped.
-    #[must_use]
-    pub(crate) struct Forced(());
-
-    impl Drop for Forced {
-        fn drop(&mut self) {
-            FORCED.with(|f| f.set(None));
-        }
-    }
-
-    /// Every access check on this thread answers `verdict` until the guard drops.
-    pub(crate) fn answer(verdict: AccessVerdict) -> Forced {
-        FORCED.with(|f| f.set(Some(verdict)));
-        Forced(())
-    }
-}
-
 pub(crate) struct Attempt<'a> {
     pub subscription_id: &'a str,
     pub event_id: &'a str,
@@ -677,6 +636,8 @@ impl Services {
                 .record_form(key),
                 attempt.api_key_name.or(Some(owner.as_str())),
                 None,
+                // A stored subscriber's delivery: no request matched a secret.
+                false,
             ),
         };
         let (event_id, backend, name, body_hash) = (
@@ -773,6 +734,39 @@ impl Services {
                 tracing::warn!(%error, "events: eviction audit record not written");
             }
         }
+    }
+}
+
+/// Test-only: this thread's access checks answer a fixed verdict, so a
+/// caller's handling of each [`AccessVerdict`] is tested on its own.
+#[cfg(test)]
+pub(crate) mod forced_verdict {
+    use std::cell::Cell;
+
+    use super::AccessVerdict;
+
+    thread_local! {
+        static FORCED: Cell<Option<AccessVerdict>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn forced() -> Option<AccessVerdict> {
+        FORCED.with(Cell::get)
+    }
+
+    /// Restores the real check when dropped.
+    #[must_use]
+    pub(crate) struct Forced(());
+
+    impl Drop for Forced {
+        fn drop(&mut self) {
+            FORCED.with(|f| f.set(None));
+        }
+    }
+
+    /// Every access check on this thread answers `verdict` until the guard drops.
+    pub(crate) fn answer(verdict: AccessVerdict) -> Forced {
+        FORCED.with(|f| f.set(Some(verdict)));
+        Forced(())
     }
 }
 

@@ -113,6 +113,8 @@ impl Gateway {
         // served; it never stops the start.
         let (health, health_saver) =
             health_wiring::start(&data_dir, &counters, shutdown_tx.subscribe());
+        #[cfg(feature = "webui")]
+        meta_mcp.set_health_history(Arc::clone(&health.history));
         // F24: this mode delivers tools/list_changed, so it may advertise it.
         meta_mcp.set_change_feed(crate::gateway::ChangeFeed::Http);
         let (tools_changed_tx, tools_changed_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -264,6 +266,11 @@ impl Gateway {
         let inflight = Arc::new(tokio::sync::Semaphore::new(10_000));
         #[cfg(test)]
         self.test_seams.report_inflight(&inflight);
+        #[cfg(test)]
+        self.test_seams.report_audit_jobs(&meta_mcp.audit_jobs);
+        // After the reload context is installed above.
+        #[cfg(test)]
+        self.test_seams.report_meta_mcp(&meta_mcp);
 
         // Create key server if enabled
         let key_server =
@@ -542,6 +549,7 @@ impl Gateway {
             .map(|enforcer| {
                 persistence::spawn_cost_saver(
                     Arc::clone(enforcer),
+                    meta_mcp_for_shutdown.cost_tracker(),
                     data_dir.clone(),
                     persistence::COST_SAVE_INTERVAL,
                     Some(shutdown_tx.subscribe()),
@@ -583,7 +591,13 @@ impl Gateway {
         let cost_state = meta_mcp_for_shutdown
             .budget_enforcer
             .clone()
-            .map(|enforcer| (enforcer, data_dir.clone()));
+            .map(|enforcer| {
+                (
+                    enforcer,
+                    meta_mcp_for_shutdown.cost_tracker(),
+                    data_dir.clone(),
+                )
+            });
         #[cfg(not(feature = "cost-governance"))]
         let cost_state = None;
         let checkpoints = Arc::new(stop_checkpoints::Checkpoints::new(
@@ -639,7 +653,13 @@ impl Gateway {
         let cost = meta_mcp_for_shutdown
             .budget_enforcer
             .clone()
-            .map(|enforcer| (enforcer, data_dir.clone()));
+            .map(|enforcer| {
+                (
+                    enforcer,
+                    meta_mcp_for_shutdown.cost_tracker(),
+                    data_dir.clone(),
+                )
+            });
         // It ends on the shutdown broadcast; a write in flight finishes or
         // is abandoned on its own thread.
         #[cfg(feature = "cost-governance")]
@@ -674,6 +694,9 @@ impl Gateway {
         // pass's slice; time an earlier stage left over is available to the next.
         let drain_window = || stop_checkpoints::drain_window(&budget, tokio::time::Instant::now());
         Self::drain_inflight(&inflight, drain_window()).await;
+        // After the requests: a request dropped at the listener's deadline
+        // hands its records off as it drops (D2.5).
+        Self::drain_audit_jobs(&meta_mcp_for_shutdown.audit_jobs, drain_window()).await;
         // Every reload entry point has stopped: the listener has returned and
         // the watcher goes now. What they queued is written, or named.
         drop(config_watcher);
