@@ -621,7 +621,7 @@ jobs:
         run: scripts/dev/helm-kind-lifecycle.sh
 
   check:
-    name: Clippy (pedantic)
+    name: "Clippy (pedantic): lint parts"
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
@@ -737,6 +737,31 @@ jobs:
       # sets) matches one of those globs, so no product code leaves the scan.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         run: python3 scripts/ci/check-codeql-ignore.py
+
+  # The verdict over the three jobs above, under the name merge tooling and
+  # branch protection read: it fails unless each succeeded. Their run rule, so
+  # it skips exactly where they do (docs-only, throwaway). A failed `scope`
+  # turns it red too (scope is in needs for that rule): a broken decision is
+  # never a green verdict.
+  clippy-pedantic:
+    name: Clippy (pedantic)
+    needs: [scope, check, check-registry, check-probes]
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every pedantic clippy job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ROLLUP_EXPECTS: scope check check-registry check-probes
+        run: |
+          # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
+          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane

@@ -8,7 +8,7 @@ Three CI jobs lint the library's test target whole, in one rustc:
 
 | Job | Line today | Peak (whole target) |
 |---|---|---|
-| `ci.yml` `check` (Clippy (pedantic)), Linux | ci.yml:632 `cargo clippy --all-targets --all-features -- -D warnings` | 14.04 GiB (Spark, d0015399eb) |
+| `ci.yml` `check` (then Clippy (pedantic); now "Clippy (pedantic): lint parts"), Linux | ci.yml:632 `cargo clippy --all-targets --all-features -- -D warnings` | 14.04 GiB (Spark, d0015399eb) |
 | `ci.yml` `windows-clippy`, windows-2025 | ci.yml:796, same command | not measured natively |
 | `feature-combos.yml` `feature-combos`, 5 shards | feature-combos.yml:192 `cargo clippy --all-targets $combo -- -D warnings` | 13.52 GiB (windows-gnu cross) |
 
@@ -94,39 +94,42 @@ they stay as they are.
   target dir, so a per-part matrix would recompile dependencies on every leg. (Later: the registry ban and clock lint
   moved to two parallel "Clippy (pedantic): ..." jobs with caches of their own, since each recompiled the crate
   anyway; the recursion margin stays in `check`. The clock self-test, in `check-probes`, now lints only part 0 and
-  the unset phase, `lib-parts.sh clippy-floor`; `check`'s per-part lint is the clean control for parts 1..N.)
+  the unset phase, `lib-parts.sh clippy-floor`; `check`'s per-part lint is the clean control for parts 1..N.
+  The name `Clippy (pedantic)`, which merge tooling and branch protection read, is now the `clippy-pedantic`
+  verdict job: it `needs:` `check`, `check-registry` and `check-probes` (and `scope`), runs under their run rule,
+  so it skips exactly where they do, and fails unless each succeeded, through `scripts/ci/check_needs.py`.)
 - Wall time (CI run 47621499305 on a train PR): the lint step takes 4m46 on Linux, 11m03 on Windows, and up to
   23m in the feature-combos shards (cap 45 min). Each part re-lints the shared lib code, so sequential costs
-  roughly 2-3x the step time. Clippy (pedantic) and Windows clippy have no job cap. The feature-combos shards
+  roughly 2-3x the step time. The pedantic lint jobs and Windows clippy have no job cap. The feature-combos shards
   are split to two combinations at most (above).
   **Fail-fast:** if a shard's measured time on this PR's own CI goes over 30 min, split it further. The 45-minute
   cap is not raised.
 
-### 3. The clock-lint self-test (in the same job)
+### 3. The clock-lint self-test (now in `check-probes`)
 
-`scripts/dev/check_clock_lint.sh` (ci.yml:637) runs `${CARGO:-cargo} clippy --lib --tests --all-features
---message-format=json` on a scratch tree (line 202). That is another whole lib test target compile in the
-Clippy (pedantic) job.
+`scripts/dev/check_clock_lint.sh` ran `${CARGO:-cargo} clippy --lib --tests --all-features
+--message-format=json` on a scratch tree. That was another whole lib test target compile in the pedantic
+clippy job.
 
 **What it lints for, and whether test code is in scope:** yes, test code is in scope.
-- The plants (:145-176) are non-test functions in a new module outside every part.
-- The test-scope boundary (:178-184) is a `#[cfg(test)]` module in the plant file, also outside every part.
-- The clean control (:79-80, :95-96) fails on any `clippy::disallowed_methods` hit outside the plant file. With
-  `--tests`, that covers every test module of every part.
+- The plants are non-test functions in a new module outside every part.
+- The test-scope boundary is a `#[cfg(test)]` module in the plant file, also outside every part.
+- The clean control fails on any `clippy::disallowed_methods` hit outside the plant file.
 
-Part 0 would drop parts 1..N's test modules from that control. So the self-test lints **every part through the
-helper's `clippy` mode**, not at part 0. It calls the scratch tree's own `scripts/ci/lib-parts.sh clippy
+The self-test lints the scratch tree through the helper's `clippy-floor` mode: `lib-parts.sh clippy-floor
 --all-features --message-format=json -- -D warnings -W clippy::disallowed_methods --cap-lints warn`, with
-`CARGO` passed through. That is a superset of today's `--lib --tests`.
+`CARGO` passed through. `clippy-floor` runs the `clippy` mode's last two phases only: part 0 `--all-targets`
+(whose lib test target compiles the plant file's test module, since no `#[cfg(tpK)]` gates it), then the
+production code with the part unset. Parts 1..N are not linted again here. Their test code gets its clean
+control from `check`, which lints every part with `-D warnings`: `disallowed_methods` is a warn-level lint no
+crate-level allow lowers, so a raw clock read in any part fails `check`.
 
-Its JSON checker changes with it. Today `finished` keeps only the last `build-finished` line (:63-64), so an
-early part's failed build would be hidden by a later success. It must count exactly N+2 `build-finished`
-records (N from the scratch tree's helper, `lib-parts.sh count`, one per helper phase), every one with
-`success: true`. New proof rows: "two builds, the first failed" fails; "one build fewer than N+2" fails; "N+2 builds,
-all succeeded" passes. Plant hits are pooled across phases. That is fine, because every plant is outside the parts
-and compiled in every phase. The count shows that N+2 builds finished with success. It does not prove which phase
-each build was, so a phase run twice in place of a missing one would pass it; the helper rows (C1, C3) prove the
-phase sequence.
+Its JSON checker counts the `build-finished` records. It must see exactly two, one per `clippy-floor` phase,
+every one with `success: true`; the old checker kept only the last one, so an early failed build could be hidden
+by a later success. Proof rows: "two builds, the first failed" fails; "one build" fails; "two builds, both
+succeeded" passes. Plant hits are pooled across both phases, which is fine because every plant is outside the
+parts and compiled in both. The count shows that two builds finished with success. It does not prove which
+phase each build was; the helper rows (C1, C3) prove the phase sequence.
 
 The helper now sets the variable in this route too, so the census's one-setter rule holds. No `clippy-shared`
 mode is needed.
@@ -214,7 +217,7 @@ Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 1
 | Parts per job vs per-part jobs | AUTOMATE (fixed: sequential) | Memory and slots decide it; no flag |
 | Swap/tripwire on clippy jobs | CUT | Not needed once the per-part peak is measured under the runner's RAM; can be added if it is not |
 | feature-combos shard split | AUTOMATE | At most two combos per shard, enforced by the union check; any shard over 30 min splits further |
-| Clock self-test through the helper | KEEP | Otherwise the job keeps a whole-target compile; all parts, since its clean control covers test code |
+| Clock self-test through the helper | KEEP | Otherwise the job keeps a whole-target compile; `clippy-floor` (part 0, unset), since `check` lints every part and is the clean control for their test code |
 | Refused selectors in FLAGS | KEEP | The helper decides targets; a caller-passed `--all-targets` would undo the split |
 | `CARGO` in the helper | KEEP | The clock self-test's documented Spark route (`CARGO=spark-cargo`) |
 | `LINT_EXPECTED`, `LINT_SCRIPTS` | KEEP | A job or script that starts or stops linting the target is named on purpose |
