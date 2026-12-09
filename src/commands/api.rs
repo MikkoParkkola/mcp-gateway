@@ -113,12 +113,34 @@ where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
-    run_api_redacting(args, base, tls, lookup, stdin, &[], send).await
+    run_api_redacting(
+        args,
+        base,
+        tls,
+        lookup,
+        stdin,
+        &[],
+        NonJsonBody::Noted,
+        send,
+    )
+    .await
+}
+
+/// Whether a success whose body is not JSON says so on stderr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NonJsonBody {
+    /// api's note that the gateway's body is not JSON.
+    Noted,
+    /// The command's declared output is the body as sent (class
+    /// `PASSTHROUGH`): non-JSON is expected, so no note.
+    Expected,
 }
 
 /// [`run_api_with`], with each of `also` redacted, beside the credential,
 /// from every message and note it prints about the gateway's answer: values
 /// the request carries (remote add's env values) that a refusal could echo.
+/// `non_json` says whether a non-JSON success gets api's note.
+#[allow(clippy::too_many_arguments)] // api's inputs plus the two caller choices
 pub(crate) async fn run_api_redacting<F, Fut>(
     args: &ApiArgs,
     base: &str,
@@ -126,6 +148,7 @@ pub(crate) async fn run_api_redacting<F, Fut>(
     lookup: impl Fn(&str) -> Option<String>,
     stdin: impl FnOnce() -> Result<Vec<u8>, String>,
     also: &[&str],
+    non_json: NonJsonBody,
     send: F,
 ) -> CliOutcome
 where
@@ -204,6 +227,7 @@ where
             &origin,
             (&args.path, &method),
             request,
+            non_json,
         ),
         Err(error) => transport_failure(error, request, &token).outcome(args.json, &secrets),
     }
@@ -424,6 +448,38 @@ fn receipt_diagnostic(body: &Value, token: &str) -> Option<String> {
     serde_json::to_string(&receipt).ok()
 }
 
+/// A 422's `errors` (each `{line?, column?, field?, message}`, as the
+/// capability routes send them) on one line, each piece checked as the reason
+/// is; `None` when none can be shown.
+fn field_errors(body: &Value, token: &str) -> Option<String> {
+    let shown: Vec<String> = body["errors"]
+        .as_array()?
+        .iter()
+        .filter_map(|error| {
+            let message = safe_text(error["message"].as_str()?, token)?;
+            let mut at = String::new();
+            if let Some(line) = error["line"].as_u64() {
+                let _ = write!(at, "line {line}");
+                if let Some(column) = error["column"].as_u64() {
+                    let _ = write!(at, ":{column}");
+                }
+            }
+            if let Some(field) = error["field"].as_str().and_then(|f| safe_text(f, token)) {
+                if !at.is_empty() {
+                    at.push(' ');
+                }
+                at.push_str(&field);
+            }
+            Some(if at.is_empty() {
+                message
+            } else {
+                format!("{at}: {message}")
+            })
+        })
+        .collect();
+    (!shown.is_empty()).then(|| shown.join("; "))
+}
+
 fn gateway_failure(
     response: &AdminResponse,
     body: &Value,
@@ -490,6 +546,11 @@ fn gateway_failure(
         && code != failure.message
     {
         let _ = write!(failure.remedy, " Gateway reason: {code}.");
+    }
+    if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        && let Some(errors) = field_errors(body, token)
+    {
+        let _ = write!(failure.remedy, " Errors: {errors}.");
     }
     if failure.kind == CliExit::UncertainOutcome
         && let Some(recovery) = body["recovery"]
@@ -628,7 +689,15 @@ fn render_response(
     target: (&str, &reqwest::Method),
     request: Request,
 ) -> CliOutcome {
-    render_response_redacting(response, &[token], json_output, origin, target, request)
+    render_response_redacting(
+        response,
+        &[token],
+        json_output,
+        origin,
+        target,
+        request,
+        NonJsonBody::Noted,
+    )
 }
 
 /// [`render_response`] with `secrets` (the credential first) redacted from
@@ -641,6 +710,7 @@ fn render_response_redacting(
     origin: &str,
     target: (&str, &reqwest::Method),
     request: Request,
+    non_json: NonJsonBody,
 ) -> CliOutcome {
     let token = secrets.first().copied().unwrap_or_default();
     let mut json = serde_json::from_slice::<Value>(&response.body).ok();
@@ -680,8 +750,11 @@ fn render_response_redacting(
                 .outcome(json_output, secrets);
             }
         };
-        // An empty 204 is a plain success: there is no body to explain.
-        let note = if response.body.is_empty() && response.status == reqwest::StatusCode::NO_CONTENT
+        // An empty 204 is a plain success, and a passthrough command's output
+        // is the body as sent: neither has anything to explain.
+        let note = if (response.body.is_empty()
+            && response.status == reqwest::StatusCode::NO_CONTENT)
+            || non_json == NonJsonBody::Expected
         {
             String::new()
         } else {

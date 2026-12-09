@@ -17,7 +17,7 @@ use mcp_gateway::cli::remote_admin::{
 use serde_json::{Value, json};
 
 use super::add_remove::{EnvRefusal, env_values, read_env_file};
-use super::api::{ApiRequest, run_api_redacting};
+use super::api::{ApiRequest, NonJsonBody, run_api_redacting};
 use super::cli_exit::{CliError, CliExit, CliOutcome};
 use super::dashboard_link::{
     AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, dashboard_link_base,
@@ -34,6 +34,9 @@ pub(crate) enum After {
     Revive,
     /// `config show`: stderr says the body is a sanitized snapshot.
     Snapshot,
+    /// A `PASSTHROUGH` leaf (`cap remote show`): stdout is the gateway's body
+    /// as sent, so a non-JSON body gets no note.
+    Passthrough,
 }
 
 /// The one request a command sends.
@@ -126,9 +129,11 @@ fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
             call(ApiMethod::Get, routes::UI_CAPABILITIES.to_owned(), None),
             remote,
         )),
-        CapRemoteCommand::Show { name, remote } => {
-            one(routes::UI_CAPABILITY, name).map(|path| (call(ApiMethod::Get, path, None), remote))
-        }
+        CapRemoteCommand::Show { name, remote } => one(routes::UI_CAPABILITY, name).map(|path| {
+            let mut call = call(ApiMethod::Get, path, None);
+            call.after = After::Passthrough;
+            (call, remote)
+        }),
         CapRemoteCommand::Create { name, file, remote } => {
             let mut call = call(ApiMethod::Post, routes::UI_CAPABILITIES.to_owned(), None);
             call.yaml = Some(Yaml {
@@ -547,6 +552,11 @@ where
         lookup,
         move || piped.ok_or_else(|| "no stdin".to_owned()),
         &also,
+        if call.after == After::Passthrough {
+            NonJsonBody::Expected
+        } else {
+            NonJsonBody::Noted
+        },
         |request| {
             let reply = send(request);
             async move {
@@ -616,7 +626,7 @@ fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcom
             outcome.amend_success(NOT_REVIVED_NOTE, CliExit::Gateway)
         }
         After::Snapshot => outcome.amend_success(SNAPSHOT_NOTE, CliExit::Ok),
-        After::Plain | After::Revive => outcome,
+        After::Plain | After::Revive | After::Passthrough => outcome,
     }
 }
 

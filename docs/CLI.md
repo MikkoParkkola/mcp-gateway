@@ -115,6 +115,8 @@ Every command is in one class:
 - `JSON_CAPABLE` commands have a JSON form: `--json`, or `--format json`.
 - `JSON_DEFAULT` commands always print JSON:
   stdout is JSON, errors are human text on stderr, and a script reads the exit code.
+- `PASSTHROUGH` commands print the gateway's answer exactly as it was sent, in the route's own form (`cap remote
+  show`: the capability's YAML); errors are human text on stderr.
 - `PENDING_JSON` commands print data with no JSON form yet. None does today; a new one would be listed here.
 - `ACTION` commands change something and print only status.
 - `SCRIPT` commands print a script.
@@ -140,7 +142,7 @@ Every command is in one class:
 | `cap remote create` | `JSON_DEFAULT` |
 | `cap remote list` | `JSON_DEFAULT` |
 | `cap remote remove` | `JSON_DEFAULT` |
-| `cap remote show` | `JSON_DEFAULT` |
+| `cap remote show` | `PASSTHROUGH` |
 | `cap remote update` | `JSON_DEFAULT` |
 | `cap remote validate` | `JSON_DEFAULT` |
 | `cap search` | `JSON_CAPABLE` |
@@ -215,7 +217,6 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `cap remote create` | (none) | the gateway's answer, passed through |
 | `cap remote list` | (none) | the gateway's answer, passed through |
 | `cap remote remove` | (none) | the gateway's answer, passed through |
-| `cap remote show` | (none) | the gateway's answer, passed through |
 | `cap remote update` | (none) | the gateway's answer, passed through |
 | `cap remote validate` | (none) | the gateway's answer, passed through |
 | `cap search` | `--json` | schema_version, query, capabilities |
