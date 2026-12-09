@@ -113,7 +113,7 @@ if failed:
     except OSError:
         pass
     sys.exit(1)
-print(f"check_clock_lint: ok: {len(want)} plants reported at their lines, the test-scope allow holds, no other raw clock read")
+print(f"check_clock_lint: ok: {len(want)} plants reported at their lines, the test-scope allow holds, no other raw clock read at part 0 or in the production code")
 PY
 
 # The checker's own proof, on synthetic diagnostics: a clean run passes, and
