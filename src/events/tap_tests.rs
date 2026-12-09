@@ -161,6 +161,12 @@ impl Fixture {
             .await
             .expect("read")
     }
+    /// `who`'s cursor at the head now: a read without one starts from now.
+    async fn start(&self, who: &Caller) -> String {
+        let page = self.read(who, json!({}), None).await;
+        assert!(page.occurrences.is_empty() && !page.truncated && !page.more);
+        page.cursor
+    }
 }
 
 /// The `tag` of each occurrence on a page.
@@ -178,18 +184,18 @@ fn alice() -> Caller {
     caller("alice", &["b"])
 }
 
-// TAP.1a/b: an occurrence no subscription matched is read, then only what
-// came after the cursor.
+// TAP.1a/b: a read without a cursor starts from now; an occurrence no
+// subscription matched is then read after that cursor, and only it.
 #[tokio::test]
 async fn an_unsubscribed_occurrence_is_read_after_the_cursor() {
     let f = fixture();
     f.put_tag("e1").await;
-    let first = f.read(&alice(), json!({}), None).await;
-    assert_eq!(tags(&first), ["e1"]);
-    assert!(!first.truncated);
+    let c0 = f.start(&alice()).await;
+    assert!(!c0.is_empty(), "a sealed cursor at the head");
     f.put_tag("e2").await;
-    let second = f.read(&alice(), json!({}), Some(&first.cursor)).await;
-    assert_eq!(tags(&second), ["e2"], "only what came after the cursor");
+    let page = f.read(&alice(), json!({}), Some(&c0)).await;
+    assert_eq!(tags(&page), ["e2"], "only what came after the cursor");
+    assert!(!page.truncated);
 }
 
 // TAP.1c: a live reader is woken by an insert.
@@ -205,9 +211,12 @@ async fn an_insert_changes_the_head() {
 #[tokio::test]
 async fn a_caller_without_the_backend_reads_nothing() {
     let f = fixture();
+    let eve = caller("eve", &[]);
+    let (mine, hers) = (f.start(&alice()).await, f.start(&eve).await);
     f.put_tag("e1").await;
-    assert_eq!(tags(&f.read(&alice(), json!({}), None).await), ["e1"], "control");
-    let page = f.read(&caller("eve", &[]), json!({}), None).await;
+    let control = f.read(&alice(), json!({}), Some(&mine)).await;
+    assert_eq!(tags(&control), ["e1"], "control");
+    let page = f.read(&eve, json!({}), Some(&hers)).await;
     assert!(page.occurrences.is_empty());
 }
 
@@ -247,15 +256,27 @@ async fn a_key_the_live_config_dropped_reads_nothing() {
         principal: bare,
         digest_tag: Some(crate::gateway::auth::secret_tag(secret)),
     });
+    let start = f.start(&holder).await;
     f.put_tag("e1").await;
-    let held = f.read(&holder, json!({}), None).await;
+    let held = f.read(&holder, json!({}), Some(&start)).await;
     assert_eq!(tags(&held), ["e1"], "read while the key is live");
     live.set(keyed(Vec::new()));
+    f.put_tag("e2").await;
     let dropped = f.read(&holder, json!({}), Some(&held.cursor)).await;
     assert!(dropped.occurrences.is_empty());
     assert_eq!(dropped.cursor, held.cursor, "the denied echo");
-    let again = f.read(&holder, json!({}), None).await;
+    let again = f.read(&holder, json!({}), Some(&start)).await;
     assert!(again.occurrences.is_empty(), "nothing from the start either");
+}
+
+/// What `alice` and `bob`, both holding the backend, read of `event`.
+async fn read_by_both(f: &Fixture, event: SourceEvent) -> (Vec<String>, Vec<String>) {
+    let bob = caller("bob", &["b"]);
+    let (a, b) = (f.start(&alice()).await, f.start(&bob).await);
+    f.put(event).await;
+    let seen_by_alice = tags(&f.read(&alice(), json!({}), Some(&a)).await);
+    let seen_by_bob = tags(&f.read(&bob, json!({}), Some(&b)).await);
+    (seen_by_alice, seen_by_bob)
 }
 
 // TAP.2d: a keyed occurrence reaches only a reader whose key matches.
@@ -264,10 +285,9 @@ async fn a_keyed_occurrence_reaches_only_its_key() {
     let f = fixture();
     let mut keyed = occurrence(NAME, "k1", json!({}));
     keyed.lifecycle_key = Some(json!(["alice", NAME, {}]).to_string());
-    f.put(keyed).await;
-    assert_eq!(tags(&f.read(&alice(), json!({}), None).await), ["k1"]);
-    let bob = caller("bob", &["b"]);
-    assert!(f.read(&bob, json!({}), None).await.occurrences.is_empty());
+    let (alice_reads, bob_reads) = read_by_both(&f, keyed).await;
+    assert_eq!(alice_reads, ["k1"]);
+    assert!(bob_reads.is_empty());
 }
 
 // TAP.2e: an owned occurrence reaches only its owner.
@@ -276,21 +296,22 @@ async fn an_owned_occurrence_reaches_only_its_owner() {
     let f = fixture();
     let mut owned = occurrence(NAME, "o1", json!({}));
     owned.owner = Some("alice".into());
-    f.put(owned).await;
-    assert_eq!(tags(&f.read(&alice(), json!({}), None).await), ["o1"]);
-    let bob = caller("bob", &["b"]);
-    assert!(f.read(&bob, json!({}), None).await.occurrences.is_empty());
+    let (alice_reads, bob_reads) = read_by_both(&f, owned).await;
+    assert_eq!(alice_reads, ["o1"]);
+    assert!(bob_reads.is_empty());
 }
 
 // TAP.2f: a fenced occurrence is never tapped.
 #[tokio::test]
 async fn a_fenced_occurrence_is_never_read() {
     let f = fixture();
+    let start = f.start(&alice()).await;
     let mut fenced = occurrence(NAME, "f1", json!({}));
     fenced.fence = Some("grant".into());
     f.put(fenced).await;
     f.put_tag("e1").await;
-    assert_eq!(tags(&f.read(&alice(), json!({}), None).await), ["e1"]);
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    assert_eq!(tags(&page), ["e1"]);
 }
 
 // DEN.1: a denied caller gets its own cursor back, whatever happened.
@@ -394,13 +415,15 @@ fn padded(tag: &str, pad: usize) -> SourceEvent {
 #[tokio::test]
 async fn a_ring_stays_inside_its_byte_budget() {
     let f = fixture();
+    let start = f.start(&alice()).await;
     for i in 0..20 {
         f.put(padded(&format!("e{i}"), 250_000)).await;
     }
     let (entries, bytes) = f.hub.tap_retained(NAME).expect("ring");
     assert!(bytes <= super::tap::NAME_BYTES, "{bytes}");
     assert!(entries < 20);
-    let page = f.read(&alice(), json!({}), None).await;
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    assert!(page.truncated, "the start was evicted");
     assert_ne!(tags(&page).first().map(String::as_str), Some("e0"));
 }
 
@@ -478,10 +501,11 @@ async fn a_late_insert_after_withdraw_makes_no_ring() {
 #[tokio::test]
 async fn a_page_is_bounded_in_bytes() {
     let f = fixture();
+    let start = f.start(&alice()).await;
     for i in 0..8 {
         f.put(padded(&format!("e{i}"), 200_000)).await;
     }
-    let first = f.read(&alice(), json!({}), None).await;
+    let first = f.read(&alice(), json!({}), Some(&start)).await;
     let size: usize = first.occurrences.iter().map(Vec::len).sum();
     assert!(size <= super::tap::PAGE_BYTES, "{size}");
     let n = first.occurrences.len();
@@ -495,21 +519,22 @@ async fn a_page_is_bounded_in_bytes() {
 #[tokio::test]
 async fn a_page_cut_at_max_says_there_is_more() {
     let f = fixture();
+    let start = f.start(&alice()).await;
     for tag in ["e0", "e1", "e2"] {
         f.put_tag(tag).await;
     }
-    let read = |after: Option<String>| {
+    let read = |after: String| {
         let hub = Arc::clone(&f.hub);
         async move {
-            hub.read_after(&alice(), NAME, &json!({}), after.as_deref(), 2)
+            hub.read_after(&alice(), NAME, &json!({}), Some(&after), 2)
                 .await
                 .expect("read")
         }
     };
-    let first = read(None).await;
+    let first = read(start).await;
     assert_eq!(tags(&first), ["e0", "e1"]);
     assert!(first.more);
-    let last = read(Some(first.cursor)).await;
+    let last = read(first.cursor).await;
     assert_eq!(tags(&last), ["e2"]);
     assert!(!last.more, "nothing after it");
 }
@@ -519,11 +544,13 @@ async fn a_page_cut_at_max_says_there_is_more() {
 #[tokio::test]
 async fn an_unsendable_occurrence_is_omitted() {
     let f = fixture();
+    let start = f.start(&alice()).await;
     f.put_tag("a").await;
     f.put(padded("huge", super::fanout::MAX_BODY - 60)).await;
     f.put_tag("c").await;
     assert_eq!(f.hub.tap_retained(NAME).map(|(n, _)| n), Some(3), "all tapped");
-    assert_eq!(tags(&f.read(&alice(), json!({}), None).await), ["a", "c"]);
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    assert_eq!(tags(&page), ["a", "c"]);
 }
 
 // FW.2: a firewall-blocked occurrence is omitted without failing the read,
