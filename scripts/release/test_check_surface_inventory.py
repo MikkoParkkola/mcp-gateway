@@ -801,10 +801,12 @@ def test_public_api_scans_a_converging_glob_cycle_linearly() -> None:
 
 def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
     # `s` globs `a`, and `a` aliases `s`: reached through `a`, the walk of `s` under `alias` is cut by the
-    # ancestor `a`, so it must not hide `alias::a_own` from the direct `pub use s as alias` route.
+    # ancestor `a`, so it must not hide `alias::a_own` from the direct `pub use s as alias` route. `s` is a
+    # hidden public module (a private one cannot be re-exported publicly, E0365), declared after the two
+    # `use` lines so each order reaches `s` through the route under test first.
     files = {"a.rs": "pub fn a_own() {}\npub use crate::s as alias;\n", "s.rs": "pub use crate::a::*;\n"}
     for order in ("pub use a::*;\npub use s as alias;\n", "pub use s as alias;\npub use a::*;\n"):
-        found = _api_of({"lib.rs": "mod a;\nmod s;\n" + order, **files})
+        found = _api_of({"lib.rs": order + "mod a;\n#[doc(hidden)]\npub mod s;\n", **files})
         assert "mcp_gateway::alias::a_own fn" in found, (order, found)
 
 
