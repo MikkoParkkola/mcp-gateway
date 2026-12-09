@@ -30,8 +30,8 @@ pub(super) const PAGE_BYTES: usize = 1024 * 1024;
 /// One page of a type's occurrences.
 #[derive(Debug)]
 pub(crate) struct TapPage {
-    /// Each occurrence's delivery body, as a webhook would receive it.
-    pub occurrences: Vec<Vec<u8>>,
+    /// Each occurrence as this reader may receive it.
+    pub occurrences: Vec<Tapped>,
     /// Where the next read starts; opaque.
     pub cursor: String,
     /// Occurrences after the given cursor were lost before this read:
@@ -40,6 +40,18 @@ pub(crate) struct TapPage {
     /// The read stopped at `max` or the page byte bound with occurrences
     /// still after the returned cursor.
     pub more: bool,
+}
+
+/// One occurrence as one reader receives it.
+#[derive(Debug)]
+pub(crate) struct Tapped {
+    /// The delivery body, scanned for this reader, as a webhook receives it.
+    pub(super) body: Vec<u8>,
+    /// What the data named before redaction, as fan-out takes it; for the
+    /// answer path's tenant read verdict.
+    pub(super) attribution: Option<crate::security::tenant_reads::ReadAttribution>,
+    /// The `arg_keys` that attribution was taken under.
+    pub(super) attribution_keys: Vec<String>,
 }
 
 /// What a read answers: a page, or a refusal the reader must report as one.
@@ -417,6 +429,9 @@ impl EventsHub {
             }
             let id = event_id(event.kind, &event.upstream_id, &handle);
             let mut data = event.data.clone();
+            // Attribution before redaction, wrapped as the envelope carries
+            // it, as fan-out takes it.
+            let attribution = services.attribute(&serde_json::json!({ "data": &data }));
             let (scan, body) = rendered(&services, event, &id, principal, &mut data, now);
             // Refused by the firewall, or too large to send: left out.
             if scan == Scan::Block || body.len() > MAX_BODY {
@@ -428,7 +443,11 @@ impl EventsHub {
                 break;
             }
             bytes += body.len();
-            occurrences.push(body);
+            occurrences.push(Tapped {
+                body,
+                attribution,
+                attribution_keys: services.attribution_keys(),
+            });
             last = entry.seq;
         }
         let cursor = if occurrences.is_empty() && !truncated {

@@ -179,8 +179,8 @@ impl Fixture {
 fn tags(page: &super::tap::TapPage) -> Vec<String> {
     page.occurrences
         .iter()
-        .map(|body| {
-            let body: Value = serde_json::from_slice(body).expect("json");
+        .map(|tapped| {
+            let body: Value = serde_json::from_slice(&tapped.body).expect("json");
             body["data"]["tag"].as_str().expect("tag").to_owned()
         })
         .collect()
@@ -521,7 +521,7 @@ async fn a_page_is_bounded_in_bytes() {
         f.put(padded(&format!("e{i}"), 200_000)).await;
     }
     let first = f.read(&alice(), json!({}), Some(&start)).await;
-    let size: usize = first.occurrences.iter().map(Vec::len).sum();
+    let size: usize = first.occurrences.iter().map(|t| t.body.len()).sum();
     assert!(size <= super::tap::PAGE_BYTES, "{size}");
     let n = first.occurrences.len();
     assert!((1..8).contains(&n), "{n}");
