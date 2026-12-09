@@ -472,6 +472,43 @@ async fn a_lost_reply_to_validate_is_a_lost_read() {
     assert_eq!(outcome.exit(), CliExit::Network);
 }
 
+/// Invalid YAML: validate's 422 names each problem, and the author sees them.
+#[tokio::test]
+async fn validate_shows_what_the_gateway_found_wrong() {
+    let (_dir, file) = yaml_file();
+    let argv = [
+        "cap",
+        "remote",
+        "validate",
+        "w",
+        "--file",
+        &file,
+        "--gateway",
+        GW,
+    ];
+    let (sent_, outcome) = drive(&argv, b"", || {
+        Ok(AdminResponse {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            headers: HeaderMap::new(),
+            body: json!({
+                "error": "invalid",
+                "message": "Capability 'w' would not load",
+                "errors": [{"line": 4, "field": "tools", "message": "no tools"}],
+            })
+            .to_string()
+            .into_bytes(),
+        })
+    })
+    .await;
+    assert_eq!(sent_.len(), 1);
+    assert_eq!(outcome.exit(), CliExit::Gateway);
+    assert!(
+        outcome.stderr().contains("Errors: line 4 tools: no tools."),
+        "{}",
+        outcome.stderr()
+    );
+}
+
 /// `show`'s answer as the UI's route sends it (raw YAML and an ETag), handed
 /// to `update --file -` with the revision `show` printed: the update sends
 /// those bytes and that revision, once.
@@ -494,6 +531,12 @@ async fn show_hands_its_yaml_and_revision_to_update() {
     assert_eq!(show_sent.len(), 1);
     assert_eq!(shown.exit(), CliExit::Ok);
     assert_eq!(shown.stdout(), YAML.as_bytes(), "show prints the YAML as sent");
+    // show's class is PASSTHROUGH: the YAML is expected, so stderr is only the
+    // revision line an operator copies into --if-match.
+    assert_eq!(
+        shown.stderr(),
+        "api: revision \"rev-7\"; to change this resource, send it with --if-match.\n"
+    );
     let revision = shown
         .stderr()
         .lines()
