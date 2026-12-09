@@ -454,11 +454,12 @@ impl EventsHub {
         all
     }
 
-    /// The `capabilities.events` value, or `None` when no source offers an
-    /// event type (design §6.1). `listChanged` is false: nothing pushes a
+    /// Whether some source offers an event type now (design §6.1): the hub's
+    /// half of the Events extension offer. Advertised with an empty settings
+    /// object, which SEP-3415 reads as `listChanged` false: nothing pushes a
     /// catalogue change, so a client re-reads `events/list` (MIK-7803).
-    pub(crate) fn capability(&self) -> Option<serde_json::Value> {
-        (!self.catalogue().is_empty()).then(|| serde_json::json!({ "listChanged": false }))
+    pub(crate) fn offers_events(&self) -> bool {
+        !self.catalogue().is_empty()
     }
 }
 
