@@ -34,6 +34,10 @@ pub(crate) struct TapPage {
     pub occurrences: Vec<Tapped>,
     /// Where the next read starts; opaque.
     pub cursor: String,
+    /// Resumes before the first occurrence this page owes: the given
+    /// position, the head for a read without one, or the oldest retained
+    /// when truncated.
+    pub start: String,
     /// Occurrences after the given cursor were lost before this read:
     /// evicted, from before a restart or a reload, or below the time floor.
     pub truncated: bool,
@@ -47,6 +51,10 @@ pub(crate) struct TapPage {
 pub(crate) struct Tapped {
     /// The delivery body, scanned for this reader, as a webhook receives it.
     pub(super) body: Vec<u8>,
+    /// Resumes right after this occurrence.
+    pub(super) cursor: String,
+    /// When it occurred: the instant the body renders.
+    pub(super) timestamp: DateTime<Utc>,
     /// What the data named before redaction, as fan-out takes it; for the
     /// answer path's tenant read verdict.
     pub(super) attribution: Option<crate::security::tenant_reads::ReadAttribution>,
@@ -259,7 +267,7 @@ impl Tap {
 }
 
 /// What keeping `event` costs, approximately: its strings and its data as
-/// serialized. ponytail: no allocator overhead counted; NAME_BYTES has room.
+/// serialized. ponytail: no allocator overhead counted; `NAME_BYTES` has room.
 fn retained_size(event: &SourceEvent) -> usize {
     let optional = |s: &Option<String>| s.as_ref().map_or(0, String::len);
     let data = serde_json::to_vec(&event.data).map_or(usize::MAX, |b| b.len());
@@ -345,8 +353,8 @@ impl EventsHub {
     /// it is never an error. The cursor moves only when the page has
     /// occurrences or the reader's place was lost.
     ///
-    /// Returns scanned, per-reader bodies; the tenant read verdict (read_key)
-    /// is applied by the answer path: outbound::answer for poll, StreamJudge
+    /// Returns scanned, per-reader bodies; the tenant read verdict (`read_key`)
+    /// is applied by the answer path: `outbound::answer` for poll, `StreamJudge`
     /// per frame for stream.
     ///
     /// Re-checked on every read: the type's scope, and an API key against
@@ -389,6 +397,7 @@ impl EventsHub {
         let empty = |cursor: String, truncated, more| {
             TapRead::Page(TapPage {
                 occurrences: Vec::new(),
+                start: cursor.clone(),
                 cursor,
                 truncated,
                 more,
@@ -445,6 +454,8 @@ impl EventsHub {
             bytes += body.len();
             occurrences.push(Tapped {
                 body,
+                cursor: seal(entry.seq),
+                timestamp: event.occurred_at,
                 attribution,
                 attribution_keys: services.attribution_keys(),
             });
@@ -458,6 +469,7 @@ impl EventsHub {
         TapRead::Page(TapPage {
             occurrences,
             cursor,
+            start: seal(from),
             truncated,
             more,
         })

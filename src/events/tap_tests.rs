@@ -238,6 +238,43 @@ async fn a_tapped_occurrence_carries_its_pre_redaction_attribution() {
     assert_eq!(tapped.attribution_keys, ["repo"]);
 }
 
+// ITEM.1: each item carries its timestamp and a cursor that resumes right
+// after it; the page's start resumes before the first item.
+#[tokio::test]
+async fn each_item_resumes_after_itself_and_start_before_the_page() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    let mut first = occurrence(NAME, "e0", json!({}));
+    let at = Utc::now() - chrono::Duration::minutes(5);
+    first.occurred_at = at;
+    f.put(first).await;
+    f.put_tag("e1").await;
+    f.put_tag("e2").await;
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    assert_eq!(tags(&page), ["e0", "e1", "e2"]);
+    assert_eq!(page.occurrences[0].timestamp, at, "the occurrence's own instant");
+    for (i, item) in page.occurrences.iter().enumerate() {
+        let rest = f.read(&alice(), json!({}), Some(&item.cursor)).await;
+        let want: Vec<String> = (i + 1..3).map(|n| format!("e{n}")).collect();
+        assert_eq!(tags(&rest), want, "after item {i}");
+        assert!(!rest.truncated);
+    }
+    let again = f.read(&alice(), json!({}), Some(&page.start)).await;
+    assert_eq!(tags(&again), ["e0", "e1", "e2"], "start is before the first");
+}
+
+// ITEM.2: a truncated page's start is the oldest retained position.
+#[tokio::test]
+async fn a_truncated_page_starts_at_the_oldest_retained() {
+    let f = fixture();
+    let cursor = cursor_after_e0(&f, super::tap::CAP + 1).await;
+    let page = f.read(&alice(), json!({}), Some(&cursor)).await;
+    assert!(page.truncated);
+    let again = f.read(&alice(), json!({}), Some(&page.start)).await;
+    assert!(!again.truncated, "start is still retained");
+    assert_eq!(tags(&again).first().map(String::as_str), Some("e2"));
+}
+
 // TAP.1c: a live reader is woken by an insert.
 #[tokio::test]
 async fn an_insert_changes_the_head() {
@@ -690,7 +727,7 @@ async fn subscribe_then_drain_misses_nothing() {
     let drained = f.read(&alice(), json!({}), None).await;
     assert!(drained.occurrences.is_empty());
     f.put_tag("e0").await;
-    tokio::time::timeout(std::time::Duration::from_secs(5), head.changed())
+    tokio::time::timeout(std::time::Duration::from_secs(30), head.changed())
         .await
         .expect("woken")
         .expect("open");

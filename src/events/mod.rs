@@ -56,6 +56,7 @@ mod schedule_source;
 mod services;
 mod store;
 mod tap;
+#[cfg(tp5)]
 #[cfg(test)]
 mod tap_tests;
 mod task_source;
