@@ -46,12 +46,8 @@ async fn refused_answer(fx: &Fixture, body: &str, caller: &Caller, want: Answer)
 
 /// [`refused_answer`], then the one invocation record's decision.
 async fn refused_once(fx: &Fixture, body: &str, caller: &Caller, want: Answer) -> Value {
-    let answer = refused_answer(fx, body, caller, want).await;
-    let all = invocations(fx);
-    let [record] = all.as_slice() else {
-        panic!("one invocation record: {all:?}; answer {answer}");
-    };
-    record["decision"].clone()
+    refused_answer(fx, body, caller, want).await;
+    only_invocation(fx)["decision"].clone()
 }
 
 /// A guard: [`refused_answer`], and no invocation record at all.
@@ -221,15 +217,7 @@ async fn s16b_direct_required_nonce_omitted() {
         ..Setup::default()
     })
     .await;
-    let mut call: Value = serde_json::from_str(&super::signing_records::signed(
-        &tools_call("t"),
-        1,
-        &Value::Null,
-    ))
-    .expect("the call parses");
-    if let Some(meta) = call["params"]["_meta"].as_object_mut() {
-        meta.remove(crate::gateway::meta_mcp::signing::NONCE_META);
-    }
+    let call = super::signing_records::unsigned(&tools_call("t"), 1);
     let want = (
         StatusCode::BAD_REQUEST,
         -32001,
