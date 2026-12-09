@@ -1935,6 +1935,7 @@ dependencies = [
  "glob",
  "governor",
  "granit-parser",
+ "h2",
  "hex",
  "hkdf",
  "hmac",

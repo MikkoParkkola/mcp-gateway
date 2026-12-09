@@ -55,6 +55,19 @@ mod runtime;
 mod schedule_source;
 mod services;
 mod store;
+mod stream;
+pub(crate) use stream::{Item as StreamItem, Judged, Opened, StreamGate, StreamOpen};
+#[cfg(test)]
+mod stream_test_support;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_socket_fixture;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_socket_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_socket_h2_tests;
 mod tap;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -132,6 +145,8 @@ pub(crate) struct EventsHub {
     receipts: tokio::sync::Mutex<()>,
     /// Recent occurrences per event type, for poll and stream readers.
     tap: tap::Tap,
+    /// The open `events/stream` readers: their caps and counts.
+    streams: stream::Streams,
     /// Test-only: one subscribe pauses between its commit and its audit.
     #[cfg(test)]
     after_commit: crate::test_pause::Slot,
@@ -375,6 +390,7 @@ impl EventsHub {
             webhook_registry: std::sync::OnceLock::new(),
             receipts: tokio::sync::Mutex::new(()),
             tap,
+            streams: stream::Streams::default(),
             #[cfg(test)]
             after_commit: crate::test_pause::Slot::default(),
             #[cfg(test)]
