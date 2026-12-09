@@ -201,6 +201,8 @@ impl HttpTransport {
         if let Some(lent) = lent {
             super::extra_headers::merge_extra_headers(&mut headers, &lent);
         }
+        // Last mutation: no configured or lent trace header survives the build.
+        super::trace_forward::clear(&mut headers);
 
         Ok(headers)
     }
@@ -345,6 +347,10 @@ impl HttpTransport {
         identity_key: Option<&str>,
         era: Option<PeerEra>,
     ) -> Result<JsonRpcResponse> {
+        // Per attempt, from the caller's original params: a resend of the same
+        // `request` gets its own span id (the copy is never written back).
+        let (attempt, onward) = super::trace_forward::attempt(request);
+        let request = attempt.as_ref().unwrap_or(request);
         // SSE mode: the request takes its place on the live stream before its
         // POST, and is sent to that stream's own endpoint (design B16, B18).
         let mut channel = self.live_sse_channel(extra_headers).await?;
@@ -384,6 +390,8 @@ impl HttpTransport {
         if era == Some(PeerEra::Modern) {
             finalise_modern_headers(&mut headers, &request.method, request.params.as_ref())?;
         }
+        // The very last writer, in every era: this attempt's pair only.
+        super::trace_forward::install(&mut headers, onward.as_ref());
 
         // Armed before the POST, disarmed with no await between the read and
         // the disarm: a drop in between is a drop before the reply was read.
@@ -713,6 +721,9 @@ impl HttpTransport {
         era: Option<PeerEra>,
     ) -> Result<()> {
         let message_url = self.get_message_url();
+        // Sent once, so derived once (a notification is never resent).
+        let (stripped, onward) = crate::protocol::trace::onward_for_attempt(params.as_ref());
+        let params = stripped.or(params);
         let params = if era == Some(PeerEra::Modern) {
             with_modern_meta(method, params)?
         } else {
@@ -733,6 +744,7 @@ impl HttpTransport {
         if era == Some(PeerEra::Modern) {
             finalise_modern_headers(&mut headers, method, notification.params.as_ref())?;
         }
+        super::trace_forward::install(&mut headers, onward.as_ref());
 
         let response = self
             .client

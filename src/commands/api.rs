@@ -120,6 +120,25 @@ where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
+    run_api_redacting(args, base, tls, lookup, stdin, &[], send).await
+}
+
+/// [`run_api_with`], with each of `also` redacted, beside the credential,
+/// from every message and note it prints about the gateway's answer: values
+/// the request carries (remote add's env values) that a refusal could echo.
+pub(crate) async fn run_api_redacting<F, Fut>(
+    args: &ApiArgs,
+    base: &str,
+    tls: &LinkTls,
+    lookup: impl Fn(&str) -> Option<String>,
+    stdin: impl FnOnce() -> Result<Vec<u8>, String>,
+    also: &[&str],
+    send: F,
+) -> CliOutcome
+where
+    F: FnOnce(ApiRequest) -> Fut,
+    Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
+{
     let credential = read_token(lookup);
     let redaction = credential.as_deref().unwrap_or_default();
     let method = match method(&args.method, redaction) {
@@ -166,6 +185,10 @@ where
     } else {
         Request::Mutation
     };
+    // The credential first: render_response's token is `secrets[0]`.
+    let secrets: Vec<&str> = std::iter::once(token.as_str())
+        .chain(also.iter().copied().filter(|value| !value.is_empty()))
+        .collect();
     match send(ApiRequest {
         method: method.clone(),
         url,
@@ -176,17 +199,15 @@ where
     })
     .await
     {
-        Ok(response) => render_response(
+        Ok(response) => render_response_redacting(
             &response,
-            &token,
+            &secrets,
             args.json,
             &origin,
             (&args.path, &method),
             request,
         ),
-        Err(error) => {
-            transport_failure(error, request, &token).outcome(args.json, &[token.as_str()])
-        }
+        Err(error) => transport_failure(error, request, &token).outcome(args.json, &secrets),
     }
 }
 
@@ -598,6 +619,21 @@ fn render_response(
     target: (&str, &reqwest::Method),
     request: Request,
 ) -> CliOutcome {
+    render_response_redacting(response, &[token], json_output, origin, target, request)
+}
+
+/// [`render_response`] with `secrets` (the credential first) redacted from
+/// every message and note; the body printed on a success is checked against
+/// the credential only, as the route's answer.
+fn render_response_redacting(
+    response: &AdminResponse,
+    secrets: &[&str],
+    json_output: bool,
+    origin: &str,
+    target: (&str, &reqwest::Method),
+    request: Request,
+) -> CliOutcome {
+    let token = secrets.first().copied().unwrap_or_default();
     let mut json = serde_json::from_slice::<Value>(&response.body).ok();
     if let Some(error) = gateway_failure(
         response,
@@ -607,7 +643,7 @@ fn render_response(
         target,
         request,
     ) {
-        return error.outcome(json_output, &[token]);
+        return error.outcome(json_output, secrets);
     }
     let (stdout, mut note) = if let Some(body) = &mut json {
         if !super::dashboard_link::redact_body(body, token) {
@@ -616,7 +652,7 @@ fn render_response(
                 UNSAFE_BODY_MESSAGE,
                 UNSAFE_BODY_REMEDY,
             )
-            .outcome(json_output, &[token]);
+            .outcome(json_output, secrets);
         }
         let mut stdout = serde_json::to_vec_pretty(body).unwrap_or_default();
         stdout.push(b'\n');
@@ -632,7 +668,7 @@ fn render_response(
                     UNSAFE_BODY_MESSAGE,
                     UNSAFE_BODY_REMEDY,
                 )
-                .outcome(json_output, &[token]);
+                .outcome(json_output, secrets);
             }
         };
         // An empty 204 is a plain success: there is no body to explain.
@@ -664,7 +700,7 @@ fn render_response(
         stdout,
         &note,
         json_output,
-        &[token],
+        secrets,
         StdoutRule::RedactedJsonBody,
     )
 }

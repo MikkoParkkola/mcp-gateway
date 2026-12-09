@@ -11,7 +11,19 @@ Surfaces: config (gateway.yaml keys), env (MCP_GATEWAY_* variables),
 routes (HTTP listener paths), lib (crate-root public items in src/lib.rs).
 Every public item below the crate root is held in docs/design/public-api.txt,
 and any difference from the code fails. To accept an intended API change, run
-`--write-public-api` and commit the file in the same PR.
+`--write-public-api` and commit the file in the same PR. The snapshot is a
+lexical change detector for this repository, not a Rust parser; on 2026-12-08
+it differed from the previous matcher's list by one line (r#override). Limits
+that stand: names only, no signatures; an out-of-line module inside an inline
+module is looked up without the inline module's directory; `extern` blocks
+and macro input are not told apart from module scope; a multiline
+`cfg(test)` can be misread; an explicit re-export plus an overlapping glob
+list one binding twice; one module declared with several `#[path]` variants
+is read once; `pub use{..}` with no space, spaces around `::`, an alias of a
+module alias, and `super::` globs or module re-exports are not followed; a
+glob or alias cycle that leads back to a module under a different path (an
+alias) is cut there, so items reachable only along that path are missed;
+`extract_lib` and the snapshot read use-trees separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
 only, which walks clap's built Command; this script has no cli extractor.
@@ -763,8 +775,12 @@ PUBLIC_API_HEADER = (
 )
 
 
-# LIB_ITEM_RE, also matching an indented item (the body of an inline module).
-PUB_ITEM_RE = re.compile(r"^[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^"), re.M)
+# LIB_ITEM_RE, also matching an indented item (the body of an inline module), an
+# item after `;`, `{` or `}` on the same line, and `pub use {..};`.
+PUB_ITEM_RE = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*" + LIB_ITEM_RE.pattern.removeprefix("^").replace(r"([^;{(=<]+)", r"([^;{(=<]+|(?=\{))"),
+    re.M,
+)
 
 
 def _depths(mask: str) -> list[int]:
@@ -793,8 +809,14 @@ def _use_leaves(body: str) -> list[tuple[str, str]]:
     for _, part in split_top(inner, inner):
         part = part.strip()
         if part:
-            out += [(head + s if s != "self" else head.rstrip(":"), n) for s, n in _use_leaves(part)]
+            out += [
+                (head + s if s != "self" else head.rstrip(":"), n if n != "self" else head.rstrip(":").rsplit("::", 1)[-1])
+                for s, n in _use_leaves(part)
+            ]
     return out
+
+
+NO_PRUNE = 1 << 30  # walk_scope result: no ancestor was pruned
 
 
 def public_api(root: Path | None = None) -> list[str]:
@@ -803,19 +825,80 @@ def public_api(root: Path | None = None) -> list[str]:
     found: set[str] = set()
 
     def child_file(f: Path, name: str, attrs: str) -> Path | None:
+        name = name.removeprefix("r#")
         via = re.search(r'path\s*=\s*"([^"]+)"', attrs)
         if via:
             return f.parent / via.group(1)
         base = f.parent if f.name in ("lib.rs", "main.rs", "mod.rs") or f == root else f.parent / f.stem
         return next((c for c in (base / f"{name}.rs", base / name / "mod.rs") if c.exists()), None)
 
-    def walk_file(f: Path, path: str, seen: tuple[Path, ...]) -> None:
-        if f in seen or (f != root and _orphan.file_is_test(f)):
-            return
-        code, mask = prod_scan(f)
-        walk_scope(f, code, mask, 0, len(code), path, seen + (f,))
+    scopes: dict[Path, tuple | None] = {}
+    walked: set[tuple] = set()
+    pending: dict[tuple, tuple[int, int]] = {}  # (file, start, path) of a cut-short walk -> (ancestor index, ancestor's walk id)
+    trail: list[str] = []  # path of each `seen` entry, index for index
+    ids: list[int] = []  # walk id of each `seen` entry: a pending entry is reusable only while its ancestor's walk runs
+    waiting: list[list[tuple]] = []  # pending keys waiting on each `seen` entry; settled when that walk ends
+    next_id = [0]
 
-    def walk_scope(f: Path, code: str, mask: str, start: int, end: int, path: str, seen) -> None:
+    def file_scope(f: Path) -> tuple | None:
+        if f not in scopes:
+            if f != root and _orphan.file_is_test(f):
+                scopes[f] = None
+            else:
+                code, mask = prod_scan(f)
+                scopes[f] = (f, code, mask, 0, len(code))
+        return scopes[f]
+
+    def find_mod(scope: tuple, name: str) -> tuple | None:
+        """The module `name` declared directly in `scope`, as a scope of its own."""
+        f, code, mask, start, end = scope
+        depth = _depths(mask[start:end])
+        base = depth[0] if depth else 0
+        decl = re.compile(
+            rf"(?:^|(?<=[;{{}}]))[ \t]*({ATTR_RUN})(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?{re.escape(name)}\s*([;{{])", re.M
+        )
+        for m in decl.finditer(code, start, end):
+            at = m.start(2)
+            if mask[at] == " " or depth[at - start] != base or test_gated(m.group(1)):
+                continue
+            if m.group(2) == "{":
+                return (f, code, mask, at + 1, matching_brace(mask, at))
+            child = child_file(f, name, m.group(1))
+            return file_scope(child) if child is not None else None
+        return None
+
+    def resolve(scope: tuple, segs: list[str]) -> tuple | None:
+        for s in segs:
+            scope = find_mod(scope, s) if scope else None
+        return scope
+
+    def walk_scope(scope: tuple, path: str, seen: tuple) -> tuple[int, int]:
+        """Record the public items of `scope` under `path`. Returns two `seen` indexes (NO_PRUNE if none):
+        the shallowest ancestor pruned on the way, and the shallowest pruned under a path other than its own."""
+        f, code, mask, start, end = scope
+        if (f, start) in seen:
+            i = seen.index((f, start))
+            return i, (i if trail[i] != path else NO_PRUNE)  # another path: what this walk misses is lost
+        if (f, start, path) in walked:
+            return NO_PRUNE, NO_PRUNE
+        # Cut short by an ancestor still being walked: that ancestor's walk supplies what this one
+        # missed, so a second visit adds nothing new. Reuse it, or converging branches rescan it once
+        # per route through a glob cycle (exponential in the chain's depth).
+        cut = pending.get((f, start, path))
+        if cut is not None and cut[0] < len(ids) and ids[cut[0]] == cut[1]:
+            return cut[0], NO_PRUNE
+        level = len(seen)
+        low = lost = NO_PRUNE
+        seen += ((f, start),)
+        trail.append(path)
+        ids.append(next_id[0])
+        next_id[0] += 1
+        waiting.append([])
+
+        def into(child: tuple, child_path: str) -> None:
+            nonlocal low, lost
+            child_low, child_lost = walk_scope(child, child_path, seen)
+            low, lost = min(low, child_low), min(lost, child_lost)
         depth = _depths(mask[start:end])
         base = depth[0] if depth else 0
         for m in PUB_ITEM_RE.finditer(code, start, end):
@@ -825,15 +908,23 @@ def public_api(root: Path | None = None) -> list[str]:
             if kind == "use":
                 stop = code.index(";", m.end(2))
                 for src, name in _use_leaves(code[m.end(2) : stop]):
+                    segs = [s.removeprefix("r#") for s in src.split("::") if s and s != "*"]
+                    origin = scope
+                    if segs and segs[0] == "crate":
+                        origin, segs = root_scope, segs[1:]
+                    elif segs and segs[0] == "self":
+                        segs = segs[1:]
+                    target = resolve(origin, segs) if segs and "super" not in segs and not src.startswith("::") else None
+                    if name == "_":
+                        continue  # `as _` binds no name
                     if name != "*":
                         found.add(f"{path}::{name} use")
-                        continue
-                    target = src.removesuffix("::*").removeprefix("self::")
-                    child = child_file(f, target, "") if re.fullmatch(r"\w+", target) else None
-                    if child is None:
-                        found.add(f"{path}::* glob {target}")  # not resolved: the glob itself is the item
+                        if target is not None:  # a re-exported module: its public items are reachable under the new name
+                            into(target, f"{path}::{name}")
+                    elif target is None:
+                        found.add(f"{path}::* glob {'::'.join(segs)}")  # not resolved: the glob itself is the item
                     else:
-                        walk_file(child, path, seen)
+                        into(target, path)
                 continue
             name = " ".join(m.group(3).split()).split(" as ")[-1].split(":")[0].removeprefix("mut ").split()[0]
             if kind == "crate":
@@ -844,13 +935,37 @@ def public_api(root: Path | None = None) -> list[str]:
             opener = re.match(r"\s*([;{])", mask[m.end(3) :])
             if opener and opener.group(1) == "{":
                 open_at = m.end(3) + opener.start(1)
-                walk_scope(f, code, mask, open_at + 1, matching_brace(mask, open_at), f"{path}::{name}", seen)
+                into((f, code, mask, open_at + 1, matching_brace(mask, open_at)), f"{path}::{name}")
             else:
                 child = child_file(f, name, m.group(1))
-                if child is not None:
-                    walk_file(child, f"{path}::{name}", seen)
+                inner = file_scope(child) if child is not None else None
+                if inner is not None:
+                    into(inner, f"{path}::{name}")
+        # A walk cut short by an ancestor ABOVE it (cycle) misses members, so only a walk whose pruned
+        # ancestors all lie inside itself is final and cacheable.
+        trail.pop()
+        ids.pop()
+        deps = waiting.pop()  # pending walks below that wait on this one
+        key = (f, start, path)
+        if low >= level:
+            # Final, so the walks waiting on it are final too.
+            walked.add(key)
+            walked.update(deps)
+            for k in deps:
+                pending.pop(k, None)
+        elif lost >= level:
+            # Cut only by same-path ancestors: hand this walk and its waiters to the shallowest of them.
+            for k in (*deps, key):
+                pending[k] = (low, ids[low])
+            waiting[low] += [*deps, key]
+        else:
+            # Cut by an ancestor under another path: what it missed is lost, so neither it nor its waiters is final.
+            for k in deps:
+                pending.pop(k, None)
+        return low, lost
 
-    walk_file(root, "mcp_gateway", ())
+    root_scope = file_scope(root)
+    walk_scope(root_scope, "mcp_gateway", ())
     return sorted(found)
 
 
@@ -865,9 +980,9 @@ def public_api_errors(snapshot: Path = PUBLIC_API, root: Path | None = None) -> 
     try:
         text = snapshot.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return [f"{rel(snapshot)} is missing; create it with --write-public-api"]
+        return [f"{rel(snapshot)} is missing; create it with `python3 scripts/release/check_surface_inventory.py --write-public-api`"]
     want = {line for line in text.splitlines() if line.strip() and not line.startswith("#")}
-    hint = f"if intended, run --write-public-api and commit {rel(snapshot)} in this PR"
+    hint = f"if intended, run `python3 scripts/release/check_surface_inventory.py --write-public-api` and commit {rel(snapshot)} in this PR"
     return [f"new public item not in the snapshot: {x}; {hint}" for x in sorted(have - want)] + [
         f"snapshot lists a public item the code no longer has: {x}; {hint}" for x in sorted(want - have)
     ]

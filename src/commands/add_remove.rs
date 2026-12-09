@@ -77,9 +77,14 @@ pub async fn run_add_command(
         mode: write,
     } = target;
     // ── Build env map ──────────────────────────────────────────────────────
-    let env_file = match values.env_file.map(read_env_file).transpose() {
-        Ok(bytes) => bytes,
-        Err(msg) => {
+    let env = match env_values(
+        values.env_vars,
+        values.env_file,
+        |name| std::env::var(name).ok(),
+        read_env_file,
+    ) {
+        Ok(e) => e.into_iter().collect::<std::collections::HashMap<_, _>>(),
+        Err(EnvRefusal::Unread(msg)) => {
             let file = values.env_file.unwrap_or(Path::new("-"));
             return fail(
                 CliExit::Usage,
@@ -90,13 +95,8 @@ pub async fn run_add_command(
                 ),
             );
         }
-    };
-    let env = match env_inputs(values.env_vars, env_file.as_deref(), |name| {
-        std::env::var(name).ok()
-    }) {
-        Ok(e) => e.into_iter().collect::<std::collections::HashMap<_, _>>(),
         // A usage error, before any side effect.
-        Err(msg) => {
+        Err(EnvRefusal::Refused(msg)) => {
             return usage("add", &msg);
         }
     };
@@ -493,7 +493,7 @@ impl<'de> serde::Deserialize<'de> for EnvFile {
 
 /// `--env-file`'s bytes, from the file or (`-`) stdin, read at most one
 /// byte past the bound so an oversized input is refused, not truncated.
-fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let limit = u64::try_from(ENV_FILE_MAX_BYTES).unwrap_or(u64::MAX) + 1;
     let mut bytes = Vec::new();
@@ -508,6 +508,38 @@ fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
 
 /// The largest `--env-file` accepted, as `hash-key` bounds its input.
 pub(crate) const ENV_FILE_MAX_BYTES: usize = 64 * 1024;
+
+/// Why [`env_values`] refused, never holding a value.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EnvRefusal {
+    /// The `--env-file` could not be read.
+    Unread(String),
+    /// An input broke one of [`env_inputs`]'s rules.
+    Refused(String),
+}
+
+impl EnvRefusal {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Unread(message) | Self::Refused(message) => message,
+        }
+    }
+}
+
+/// The env values `add` writes or sends, local or remote: `-e NAME`s are
+/// checked first, so a value on the command line is refused before any file
+/// or stdin is read (a refused command never waits on stdin); then the
+/// `--env-file` bytes `read` gives (`-` is stdin), under [`env_inputs`].
+pub(crate) fn env_values(
+    names: &[String],
+    file: Option<&Path>,
+    lookup: impl Fn(&str) -> Option<String>,
+    read: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<std::collections::BTreeMap<String, String>, EnvRefusal> {
+    env_inputs(names, None, &lookup).map_err(EnvRefusal::Refused)?;
+    let bytes = file.map(read).transpose().map_err(EnvRefusal::Unread)?;
+    env_inputs(names, bytes.as_deref(), lookup).map_err(EnvRefusal::Refused)
+}
 
 /// The env values `add` writes, from `-e NAME` (each looked up with
 /// `lookup`, the CLI's own environment in production) and `--env-file`'s

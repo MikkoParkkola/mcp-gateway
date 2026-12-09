@@ -173,6 +173,34 @@ fn prepare_tool_metadata_drops_a_crlf_injection_attempt() {
 }
 
 #[test]
+fn prepare_tool_metadata_drops_a_nested_duplicate_annotation() {
+    // GIVEN a nested property that reuses a top-level header name, case aside
+    let mut tools = vec![tool_with_schema(
+        "dup",
+        json!({"type": "object", "properties": {
+            "tenant": {"type": "string", "x-mcp-header": "Tenant"},
+            "filter": {"type": "object", "properties": {
+                "tenant": {"type": "string", "x-mcp-header": "tenant"}
+            }}
+        }}),
+    )];
+
+    // WHEN the list goes through the tool-metadata path
+    prepare_tool_metadata(
+        "beeper",
+        &std::collections::BTreeMap::new(),
+        crate::backend::Judging::Judge,
+        &mut tools,
+    );
+
+    // THEN the repeat one level down excludes the tool, like a top-level repeat
+    assert!(
+        tools.is_empty(),
+        "a header name repeated across schema levels must exclude the tool"
+    );
+}
+
+#[test]
 fn prepare_tool_metadata_leaves_unannotated_tools_untouched() {
     let mut tools = vec![sample_tool("plain"), sample_tool("also_plain")];
 

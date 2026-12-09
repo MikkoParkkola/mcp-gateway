@@ -132,7 +132,7 @@ pub(super) fn judge_owner(uid: u32, euid: u32, what: &str) -> Result<(), String>
 /// The account a private directory must belong to: this process's effective
 /// user, or the one a test names.
 #[cfg(unix)]
-pub(super) fn expected_owner() -> u32 {
+pub(crate) fn expected_owner() -> u32 {
     #[cfg(test)]
     if let Some(uid) = TEST_OWNER.with(std::cell::Cell::get) {
         return uid;
@@ -144,7 +144,7 @@ pub(super) fn expected_owner() -> u32 {
 thread_local! {
     /// A test's stand-in for the expected owner, so a row can show another
     /// account's directory refused without making one as root.
-    pub(super) static TEST_OWNER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_OWNER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// Windows: made private from the start; an existing one has its access list

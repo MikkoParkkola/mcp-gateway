@@ -29,6 +29,10 @@ mod session_expiry;
 /// Unix only: the row holds its port with `SO_REUSEPORT`.
 #[cfg(unix)]
 mod session_expiry_resend;
+/// The W3C trace pair each HTTP send attempt carries (uses the resend row's
+/// request reader, so Unix only as that row is).
+#[cfg(unix)]
+mod trace_forward;
 
 /// An unpinned flavour connects as a Streamable pin does (MIK-8044).
 mod unpinned_flavour;

@@ -417,16 +417,64 @@ pub(crate) fn verified_file(principal: &str, url: &str) -> String {
     std::format!("{digest}.json")
 }
 
-/// Create `dir` (and parents) owner-only.
+/// Create `dir` (and parents) owner-only. Unix: mkdir only creates; the
+/// directory is then opened without following a link and its owner judged
+/// through that handle before anything changes, so another account's
+/// directory is refused with its mode untouched. Only this account's own is
+/// made 0700, through the same handle.
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        std::fs::DirBuilder::new()
+        use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::DirBuilderExt as _;
+
+        use crate::held_dir::{HeldDir, Refused, repair_unreadable};
+        let refusal = |why: Refused, shown: &dyn std::fmt::Display| match why {
+            Refused::ForeignOwner => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!(
+                    "{shown} belongs to another account; refusing to use it as a private directory"
+                ),
+            ),
+            Refused::NotDir => Error::new(
+                ErrorKind::PermissionDenied,
+                std::format!("{shown} is not a directory (a link is not followed)"),
+            ),
+            Refused::Io(e) => e,
+        };
+        // A file already at the path falls through to the judge, which
+        // refuses it as not a directory.
+        match std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .create(dir)
+        {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        let shown = dir.display();
+        let owner = crate::secret_store::expected_owner();
+        let opened = match HeldDir::open_owned(dir, owner) {
+            // Its owner cannot read it: repaired through a handle that needs
+            // no read permission, where the platform has one.
+            Err(Refused::Io(e)) if e.kind() == ErrorKind::PermissionDenied => {
+                if !repair_unreadable(dir, owner, 0o700).map_err(|why| refusal(why, &shown))? {
+                    return Err(Error::new(
+                        ErrorKind::PermissionDenied,
+                        std::format!("{shown} is not readable by its owner; chmod u+rwx it"),
+                    ));
+                }
+                HeldDir::open_owned(dir, owner)
+            }
+            other => other,
+        };
+        let held = opened.map_err(|why| refusal(why, &shown))?.ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                std::format!("{shown} vanished as it was made"),
+            )
+        })?;
+        held.set_mode(0o700)
     }
     #[cfg(windows)]
     {
@@ -439,6 +487,8 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         }
     }
 }
+
+pub(crate) use super::deferred_warn::{Deferred, usable_dir};
 
 /// Where a write left its record.
 #[derive(Debug)]
@@ -558,14 +608,7 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         let parsed =
             crate::config::read_checked_bytes(&path, crate::config::CheckedFile::EventsRecord)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|v| {
-                    v.get("v")
-                        .and_then(Value::as_u64)
-                        // No build wrote a version 0.
-                        .is_some_and(|v| (1..=u64::from(MAX_LOADABLE_VERSION)).contains(&v))
-                })
-                .and_then(|v| serde_json::from_value::<T>(v).ok());
+                .and_then(|bytes| parse_record::<T>(&bytes));
         if let Some(record) = parsed {
             records.push((path, record));
         } else {
@@ -575,6 +618,17 @@ pub(crate) fn load_records<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<(Pat
         }
     }
     records
+}
+
+/// One record's bytes as `T`, if its stored version is one this build loads
+/// (1 up to `MAX_LOADABLE_VERSION`; none was ever written as 0).
+fn parse_record<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let version = value.get("v")?.as_u64()?;
+    if version == 0 || version > u64::from(MAX_LOADABLE_VERSION) {
+        return None;
+    }
+    serde_json::from_value(value).ok()
 }
 
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -672,3 +726,9 @@ pub(crate) mod sync_fault {
 #[cfg(test)]
 #[path = "stored_identity_pin_tests.rs"]
 mod stored_identity_pin_tests;
+
+/// Another account's private directory is refused before its mode is touched.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "private_dir_owner_tests.rs"]
+mod private_dir_owner_tests;

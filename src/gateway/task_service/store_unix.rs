@@ -44,33 +44,54 @@ pub(super) fn open_record(path: &Path) -> Result<fs::File, StoreError> {
         })
 }
 
+/// Mode and owner, both judged on one handle opened without following a link.
 #[cfg(unix)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "unix judges by mode; nothing to hold"
-)]
-pub(super) fn judge_store_dir(_dir: &Path) -> Result<DirPin, StoreError> {
-    Ok(DirPin())
+pub(super) fn judge_store_dir(dir: &Path) -> Result<(DirPin, Option<DirId>), StoreError> {
+    use crate::held_dir::{HeldDir, Refused};
+    let shown_path = dir.display();
+    let held = match HeldDir::open_owned(dir, crate::secret_store::expected_owner()) {
+        Ok(Some(held)) => held,
+        Ok(None) | Err(Refused::NotDir | Refused::ForeignOwner) => {
+            tracing::warn!(path = %shown_path, "task store directory is not this account's own directory");
+            return Err(StoreError::UnsafeStore);
+        }
+        Err(Refused::Io(error)) => {
+            tracing::warn!(%error, path = %shown_path, "task store directory unreadable");
+            return Err(StoreError::Uninspectable);
+        }
+    };
+    // One fstat of the judged handle: its mode, and the identity the caller
+    // checks the path against once the rows are loaded.
+    let Ok(stat) = held.stat() else {
+        return Err(StoreError::Uninspectable);
+    };
+    if !mode_is(stat.mode, STORE_MODE) {
+        tracing::warn!(path = %shown_path, mode = stat.mode & 0o7777, "task store directory mode is not 0700 on the judged handle");
+        return Err(StoreError::UnsafeStore);
+    }
+    Ok((DirPin(), Some(stat.id)))
 }
 
 #[cfg(unix)]
 pub(super) fn has_mode(meta: &fs::Metadata, expected: u32) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    meta.mode() & 0o7777 == expected
+    mode_is(meta.mode(), expected)
 }
 
+/// Whether permission bits `mode` are exactly `expected` (file type bits
+/// ignored): the one mode predicate for paths and handles alike.
+#[cfg(unix)]
+fn mode_is(mode: u32, expected: u32) -> bool {
+    mode & 0o7777 == expected
+}
+
+/// The shared private-directory helper: owner judged before any chmod.
 #[cfg(unix)]
 pub(super) fn create_private_dir(dir: &Path) -> Result<(), StoreError> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(STORE_MODE)
-        .create(dir)
-        .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(STORE_MODE)))
-        .map_err(|error| {
-            tracing::warn!(%error, path = %dir.display(), "task store directory not created");
-            StoreError::Unavailable
-        })
+    crate::events::create_private_dir(dir).map_err(|error| {
+        tracing::warn!(%error, path = %dir.display(), "task store directory not created");
+        StoreError::Unavailable
+    })
 }
 
 /// A scratch record: `mode` is masked by the process umask, so the record is

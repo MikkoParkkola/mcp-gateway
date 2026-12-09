@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::fanout::SourceEvent;
+use super::records::Deferred;
 use super::types::{EventDescriptor, RpcError, SourceKind, Visibility};
 use super::{EventSource, EventsHub};
 use crate::scheduler::CronExpression;
@@ -217,8 +218,18 @@ pub(crate) struct ScheduleSource {
     max_timers: usize,
     max_per_principal: usize,
     timers: parking_lot::Mutex<HashMap<String, Timer>>,
-    /// Last emitted tick per timer key, read from `dir` once.
-    last: parking_lot::Mutex<Option<HashMap<String, DateTime<Utc>>>>,
+    /// Tick state and how it stands against `dir`, under one lock.
+    state: parking_lot::Mutex<TickState>,
+}
+
+/// The last emitted tick per timer key, merged from `dir` before the first
+/// write.
+#[derive(Default)]
+struct TickState {
+    last: HashMap<String, DateTime<Utc>>,
+    loaded: bool,
+    /// Whether the last check of `dir` failed (the warn is not repeated).
+    failing: bool,
 }
 
 impl ScheduleSource {
@@ -229,18 +240,38 @@ impl ScheduleSource {
             max_timers: hub.config.schedule.max_timers,
             max_per_principal: hub.config.schedule.max_timers_per_principal,
             timers: parking_lot::Mutex::new(HashMap::new()),
-            last: parking_lot::Mutex::new(None),
+            state: parking_lot::Mutex::new(TickState::default()),
         }
     }
 
-    fn load(dir: &Path) -> HashMap<String, DateTime<Utc>> {
-        if let Err(error) = super::records::create_private_dir(dir) {
-            tracing::warn!(%error, "events: schedule state directory not created");
+    /// Whether this call may write `dir`: checked anew, and with `dir`'s
+    /// ticks merged in first if they are not yet; a stored tick is taken back
+    /// unless memory holds a later one (the floors' maximum). Without `dir`,
+    /// no tick is recorded and, by the floor's rule, none is sent. Warnings
+    /// go into `later`, logged once the caller has released the lock.
+    fn ready(&self, state: &mut TickState, later: &mut Vec<Deferred>) -> bool {
+        let lost = "scheduled ticks are not sent";
+        if !super::records::usable_dir(&self.dir, &mut state.failing, lost, later) {
+            return false;
         }
-        super::records::load_records::<Fired>(dir)
-            .into_iter()
-            .map(|(_, fired)| (fired.key, fired.last))
-            .collect()
+        if !state.loaded {
+            for (_, fired) in super::records::load_records::<Fired>(&self.dir) {
+                let held = state.last.entry(fired.key).or_insert(fired.last);
+                *held = (*held).max(fired.last);
+            }
+            state.loaded = true;
+        }
+        true
+    }
+
+    /// A warning about `dir`, to log once the lock is released.
+    fn deferred(&self, what: &'static str, error: std::io::Error) -> Deferred {
+        Deferred {
+            what,
+            lost: "scheduled ticks are not sent",
+            error,
+            path: self.dir.clone(),
+        }
     }
 
     /// Fire every timer whose expression matches the minute of `now` and
@@ -260,9 +291,12 @@ impl ScheduleSource {
             .filter(|(_, timer)| due(timer, minute))
             .map(|(key, timer)| (key.clone(), timer.label.clone()))
             .collect();
-        let mut guard = self.last.lock();
-        let last = guard.get_or_insert_with(|| Self::load(&self.dir));
-        self.prune(last, minute);
+        let mut guard = self.state.lock();
+        // Logged once `guard` is released.
+        let mut later = Vec::new();
+        let persist = self.ready(&mut guard, &mut later);
+        let last = &mut guard.last;
+        self.prune(last, minute, persist, &mut later);
         // Logged once `guard` is released.
         let mut unpersisted = Vec::new();
         for (key, label) in firing {
@@ -278,6 +312,12 @@ impl ScheduleSource {
             }) {
                 continue;
             }
+            // Not durable, not sent: an unrecorded tick could repeat after a
+            // restart and break the floor. Without `dir`, memory gets no
+            // floor either, so it never holds one `dir` lacks.
+            if !persist {
+                continue;
+            }
             last.insert(key.clone(), minute);
             // Written before the emit: a restart in this minute reads it back.
             let fired = Fired {
@@ -285,8 +325,6 @@ impl ScheduleSource {
                 key: key.clone(),
                 last: minute,
             };
-            // Not durable, not sent: an unrecorded tick could repeat after a
-            // restart and break the floor.
             if let Err(error) = super::records::write_record(&self.dir, &fired_file(&key), &fired)
                 .and_then(super::records::Placed::durable)
             {
@@ -308,6 +346,9 @@ impl ScheduleSource {
             });
         }
         drop(guard);
+        for warning in later {
+            warning.log("schedule");
+        }
         for error in unpersisted {
             tracing::warn!(%error, "events: schedule tick not persisted, so not sent");
         }
@@ -317,7 +358,13 @@ impl ScheduleSource {
     /// whose subscriptions ended while the gateway was down never see
     /// `on_last_subscriber`. A day, not at once: at startup the timers are
     /// restarted after the first tick may already have run.
-    fn prune(&self, last: &mut HashMap<String, DateTime<Utc>>, now: DateTime<Utc>) {
+    fn prune(
+        &self,
+        last: &mut HashMap<String, DateTime<Utc>>,
+        now: DateTime<Utc>,
+        persist: bool,
+        later: &mut Vec<Deferred>,
+    ) {
         let timers = self.timers.lock();
         let stale: Vec<String> = last
             .iter()
@@ -329,8 +376,11 @@ impl ScheduleSource {
         drop(timers);
         for key in stale {
             last.remove(&key);
+            if !persist {
+                continue;
+            }
             if let Err(error) = super::records::remove_record(&self.dir, &fired_file(&key)) {
-                tracing::warn!(%error, "events: stale schedule tick state not removed");
+                later.push(self.deferred("events: stale schedule tick state not removed", error));
             }
         }
     }
@@ -537,11 +587,21 @@ impl EventSource for ScheduleSource {
     }
 
     /// The timer stops and its last-tick state goes with it, so timer churn
-    /// leaves nothing behind.
+    /// leaves nothing behind. Without `dir`, only memory forgets it; the
+    /// stored tick is removed after the lock is released, and a failed
+    /// removal is warned about.
     async fn on_last_subscriber(&self, key: &str) {
         self.timers.lock().remove(key);
-        if let Some(last) = self.last.lock().as_mut() {
-            last.remove(key);
+        let mut later = Vec::new();
+        let mut state = self.state.lock();
+        let persist = self.ready(&mut state, &mut later);
+        state.last.remove(key);
+        drop(state);
+        for warning in later {
+            warning.log("schedule");
+        }
+        if !persist {
+            return;
         }
         if let Err(error) = super::records::remove_record(&self.dir, &fired_file(key)) {
             tracing::warn!(%error, "events: schedule tick state not removed");
@@ -598,3 +658,9 @@ impl EventsHub {
 #[cfg(test)]
 #[path = "schedule_source_tests.rs"]
 mod tests;
+
+/// Warnings written after the tick-state lock is released.
+#[cfg(tp5)]
+#[cfg(all(test, unix))]
+#[path = "schedule_merge_tests.rs"]
+mod merge_tests;

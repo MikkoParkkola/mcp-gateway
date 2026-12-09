@@ -67,6 +67,10 @@ mod platform;
 #[cfg(windows)]
 #[path = "store_windows.rs"]
 mod platform;
+#[cfg(tp2)]
+#[cfg(all(test, unix))]
+#[path = "store_private_dir_owner_tests.rs"]
+mod private_dir_owner_tests;
 #[path = "store_reads.rs"]
 mod reads;
 #[path = "store_targets.rs"]

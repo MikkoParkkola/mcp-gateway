@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/commands/remote_admin.rs	add_route	env=	1	not-written	the remote add's request body only; the gateway stores each value through its own slotting, and the CLI host writes nothing

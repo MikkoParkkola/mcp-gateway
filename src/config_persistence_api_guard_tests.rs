@@ -64,9 +64,10 @@ impl<'ast> Visit<'ast> for Public {
 /// re-exported from a private inline module. A source-text guard cannot match
 /// the compiler's export resolution. The public-API snapshot
 /// (docs/design/public-api.txt, checked by
-/// `scripts/release/check_surface_inventory.py`) also fails if either name comes
-/// back as a module-level public item or re-export, a glob from a child module
-/// included; it lists no methods, so this walk stays.
+/// `scripts/release/check_surface_inventory.py`) is a lexical change detector:
+/// it lists the public items it can find, so a reviewer may see either name
+/// as a diff, but it can miss a re-export and is no proof; it lists no
+/// methods, so this walk stays.
 #[test]
 fn the_snapshot_writers_stay_removed_from_the_public_api() {
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];

@@ -101,8 +101,8 @@ pub(crate) async fn settle(transport: &dyn Transport) -> Result<()> {
 /// `configured`, else the latest revision this gateway speaks, then settles.
 /// Returns the revision agreed.
 #[cfg_attr(
-    not(all(test, unix)),
-    expect(dead_code, reason = "the preview route calls it")
+    not(any(feature = "webui", all(test, unix))),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 pub(crate) async fn preview_handshake(
     transport: &dyn Transport,
