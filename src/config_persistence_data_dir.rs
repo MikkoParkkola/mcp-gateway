@@ -75,6 +75,23 @@ mod tests {
         );
     }
 
+    /// An override set to "" resolves exactly as an unset one, with or without
+    /// a home; a non-empty override is the positive control.
+    #[test]
+    fn an_empty_override_resolves_as_unset() {
+        for home in [Some(PathBuf::from("operator-home")), None] {
+            assert_eq!(
+                super::resolve_gateway_data_dir(Some("".into()), home.clone()),
+                super::resolve_gateway_data_dir(None, home.clone()),
+                "{home:?}"
+            );
+            assert_eq!(
+                super::resolve_gateway_data_dir(Some("isolated-state".into()), home),
+                PathBuf::from("isolated-state")
+            );
+        }
+    }
+
     #[test]
     fn a_relative_path_is_made_absolute() {
         assert!(super::absolutize(PathBuf::from("isolated-state")).is_absolute());
