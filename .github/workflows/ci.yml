@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.5.2
       - name: Install syft (SBOM)
@@ -153,7 +153,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.5.2
       - name: Install syft (SBOM)
@@ -171,7 +171,7 @@ jobs:
       - name: Validate kind rollback smoke script
         run: bash -n deploy/kubernetes/enterprise-alpha/scripts/kind-rollback-smoke.sh
       - name: Create kind cluster
-        uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: mcp-gateway-rollback-smoke
       - name: Apply, upgrade, and roll back on the real cluster
@@ -572,7 +572,9 @@ jobs:
           exit-code: "1"
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          trivyignores: .trivyignore
+          # Path-scoped YAML exceptions for npm's bundled tar. The action takes
+          # one YAML file or plain files, never both; .trivyignore has no entries.
+          trivyignores: .github/trivyignore-full.yaml
 
       - name: Smoke test the full variant (it must spawn npx and uvx)
         env:
@@ -711,7 +713,7 @@ jobs:
 
       - name: Install cosign
         # cosign-release is pinned so flag behavior can't drift under a v3 default.
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v2.5.2
 

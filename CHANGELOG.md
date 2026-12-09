@@ -61,6 +61,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP clients can complete `server/discover`.** Discovery responses now carry
   the required cache hints, with a zero TTL so clients do not cache them.
 
+- **OAuth discovery finds servers that publish path-aware metadata, such as
+  Google's hosted Workspace MCP servers.** The gateway read protected-resource
+  metadata only at the origin, got a 404 from servers that publish it at
+  `/.well-known/oauth-protected-resource/<path>` (RFC 9728), and could not
+  find their authorization server. It now tries the path-aware URL first,
+  refuses a document that names some other resource, and accepts an
+  `oauth.issuer` pin for providers whose metadata documents spell the issuer
+  differently (Google). `docs/REMOTE_BACKENDS.md` documents the Google setup.
+
+- **OAuth backends no longer lose their session after the second token
+  expiry.** A refresh response without a new refresh token overwrote the
+  stored one with nothing, so the following expiry forced interactive
+  authorization. The gateway now keeps the refresh token it just used unless
+  the provider issues a replacement.
+
 - **`x-mcp-header` mirroring covers nested properties and encoded values.**
   `mirror_headers` walked only `inputSchema.properties`, so an annotation on a
   property inside a nested object (`filter.repo`) was silently left out of the
@@ -259,6 +274,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reaching these six until the corresponding feature is configured.
 
 ### Security
+
+- **The key server no longer recommends ES256 (P-256) for OIDC tokens.** The
+  module guidance now points operators who run their own identity provider at
+  ES384, or RS256 with a key of 3072 bits or more, and drops the claim that
+  P-256 is a post-quantum interim step. ES256 ID tokens still validate, but the
+  first verified one from each issuer logs a deprecation warning naming ES384,
+  once per issuer for the life of the key server's verifier.
 
 - **A crafted `costs.json` can no longer reset an exhausted daily budget.**
   Restoring the saved totals skipped a valid per-tool total when it would

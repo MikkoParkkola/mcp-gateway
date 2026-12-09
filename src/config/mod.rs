@@ -38,10 +38,11 @@ pub use features::{
     CodeModeConfig, ContextIntegrityConfig, ContextIntegrityPresetConfig, DEFAULT_MAX_WORKERS,
     ErrorBudgetSection, FailsafeConfig, HealthCheckConfig, IdempotencyConfig,
     IdempotencyReadOnlyTool, IdentityGrantsConfig, KeyServerConfig, KeyServerOidcConfig,
-    KeyServerPolicyConfig, KeyServerProviderConfig, PlaybooksConfig, PolicyMatchConfig,
-    PolicyScopesConfig, RateLimitConfig, RemoteServerSigningConfig, ResponseContractConfig,
-    RetryConfig, RuntimeAvailabilityConfig, RuntimeConfig, RuntimeProfileConfig, SecurityConfig,
-    StreamingConfig, TasksConfig, ToolContractConfig, WebhookConfig,
+    KeyServerPolicyConfig, KeyServerProviderConfig, OAuthConfig, PlaybooksConfig,
+    PolicyMatchConfig, PolicyScopesConfig, RateLimitConfig, RemoteServerSigningConfig,
+    ResponseContractConfig, RetryConfig, RuntimeAvailabilityConfig, RuntimeConfig,
+    RuntimeProfileConfig, SecurityConfig, StreamingConfig, TasksConfig, ToolContractConfig,
+    WebhookConfig,
 };
 
 // Personal-account custody DTO only — not the rest of `personal_accounts`.
@@ -718,6 +719,11 @@ impl Config {
         if let Some(token) = self.key_server.admin_token.as_mut() {
             subst(token);
         }
+        for oauth in self.backends.values_mut().filter_map(|b| b.oauth.as_mut()) {
+            for slot in [oauth.client_id.as_mut(), oauth.client_secret.as_mut()] {
+                slot.map(&mut subst);
+            }
+        }
         // Record names only. Leave `env:` spellings in place so a rewrite cannot
         // persist decoded account key material.
         if let Some(accounts) = &self.accounts {
@@ -1218,6 +1224,20 @@ impl Config {
             Self::validate_env_reference("key_server.admin_token", token, overlay)?;
         }
 
+        for (name, backend) in self.backends.iter().filter(|(_, b)| b.enabled) {
+            let Some(oauth) = backend.oauth.as_ref().filter(|o| o.enabled) else {
+                continue;
+            };
+            if let Some(id) = oauth.client_id.as_deref() {
+                let field = format!("backends.{name}.oauth.client_id");
+                Self::validate_env_reference(&field, id, overlay)?;
+            }
+            if let Some(secret) = oauth.client_secret.as_deref() {
+                let field = format!("backends.{name}.oauth.client_secret");
+                Self::validate_env_reference(&field, secret, overlay)?;
+            }
+        }
+
         Ok(())
     }
 
@@ -1665,83 +1685,6 @@ impl Default for BackendConfig {
     }
 }
 
-/// OAuth configuration for a backend.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct OAuthConfig {
-    /// Enable OAuth for this backend.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// OAuth scopes to request (if empty, uses server's supported scopes).
-    #[serde(default)]
-    pub scopes: Vec<String>,
-    /// Client ID (optional — uses dynamic registration or generates one if not set).
-    #[serde(default)]
-    pub client_id: Option<String>,
-    /// Client secret for providers that issue fixed credentials (e.g. Slack, Figma).
-    /// When set, sent as `client_secret` in the token-exchange request.
-    #[serde(default)]
-    pub client_secret: Option<String>,
-    /// Hostname for the local OAuth callback server (default: `"localhost"`).
-    ///
-    /// When set to `"localhost"` (the default) the server dual-binds both
-    /// `127.0.0.1` and `[::1]` so the redirect works regardless of how the
-    /// browser resolves `localhost`.  Set to `"127.0.0.1"` to force IPv4-only.
-    #[serde(default)]
-    pub callback_host: Option<String>,
-    /// Fixed port for the OAuth callback server (default: OS-assigned ephemeral port).
-    ///
-    /// Use a fixed port (e.g. `8085`) when the OAuth app in the provider dashboard
-    /// requires an exact redirect URI (Slack, Figma, etc.).
-    #[serde(default)]
-    pub callback_port: Option<u16>,
-    /// URL path for the OAuth callback endpoint (default: `"/oauth/callback"`).
-    ///
-    /// Override when a provider requires a specific redirect URI path.
-    #[serde(default)]
-    pub callback_path: Option<String>,
-    /// Seconds before expiry to proactively refresh the token (default: 300).
-    #[serde(default = "default_token_refresh_buffer")]
-    pub token_refresh_buffer_secs: u64,
-    /// Explicitly bless this gateway-held OAuth token for shared use across
-    /// every caller on a multi-user gateway (ADR-008 INV-2).
-    ///
-    /// Default `false` = fail-closed: a multi-user gateway refuses to serve one
-    /// stored token to different users, because the token is held per-backend
-    /// (not per-user) and would otherwise let user A act as user B. Set `true`
-    /// only for a genuinely shared service account (a team bot, a read-only
-    /// public API login); every such dispatch is logged. A single-user gateway
-    /// ignores this flag — the sole caller always owns the token.
-    #[serde(default)]
-    pub shared_account: bool,
-}
-
-// Manual `Debug` that redacts the fixed OAuth client secret (CWE-532, mirrors
-// PR #323). A derived `Debug` would print `client_secret` verbatim into any
-// trace or error context; only its presence is surfaced.
-impl std::fmt::Debug for OAuthConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let redact_opt = |v: &Option<String>| if v.is_some() { "<redacted>" } else { "None" };
-        f.debug_struct("OAuthConfig")
-            .field("enabled", &self.enabled)
-            .field("scopes", &self.scopes)
-            .field("client_id", &self.client_id)
-            .field("client_secret", &redact_opt(&self.client_secret))
-            .field("callback_host", &self.callback_host)
-            .field("callback_port", &self.callback_port)
-            .field("callback_path", &self.callback_path)
-            .field("token_refresh_buffer_secs", &self.token_refresh_buffer_secs)
-            .field("shared_account", &self.shared_account)
-            .finish()
-    }
-}
-
-fn default_token_refresh_buffer() -> u64 {
-    300
-}
-fn default_true() -> bool {
-    true
-}
-
 // ── Transport ─────────────────────────────────────────────────────────────────
 
 /// Transport configuration.
@@ -2002,15 +1945,10 @@ mod cwe532_debug_redaction {
     #[test]
     fn oauth_config_debug_redacts_client_secret() {
         let cfg = OAuthConfig {
-            enabled: true,
             scopes: vec!["read".to_string()],
             client_id: Some("client-123".to_string()),
             client_secret: Some(SENTINEL.to_string()),
-            callback_host: None,
-            callback_port: None,
-            callback_path: None,
-            token_refresh_buffer_secs: 300,
-            shared_account: false,
+            ..Default::default()
         };
         let dbg = format!("{cfg:?}");
         assert!(!dbg.contains(SENTINEL), "leaked client_secret: {dbg}");
@@ -2022,6 +1960,53 @@ mod cwe532_debug_redaction {
             dbg.contains("client-123"),
             "client_id should stay visible: {dbg}"
         );
+    }
+}
+
+#[cfg(test)]
+mod backend_oauth_env_refs {
+    use super::*;
+
+    fn config_with(client_id: &str, client_secret: &str) -> Config {
+        let backend = BackendConfig {
+            oauth: Some(OAuthConfig {
+                client_id: Some(client_id.to_string()),
+                client_secret: Some(client_secret.to_string()),
+                ..Default::default()
+            }),
+            ..BackendConfig::default()
+        };
+        let mut config = Config::default();
+        config.backends.insert("google_drive".to_string(), backend);
+        config
+    }
+
+    fn overlay(contents: &str) -> (tempfile::TempDir, EnvOverlay) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("oauth.env");
+        std::fs::write(&path, contents).unwrap();
+        let overlay = EnvOverlay::from_paths(std::slice::from_ref(&path));
+        (dir, overlay)
+    }
+
+    #[test]
+    fn env_references_in_backend_oauth_credentials_are_resolved() {
+        let (_dir, env) = overlay("G_ID=cid-1\nG_SECRET=s3cr3t\n");
+        let mut config = config_with("env:G_ID", "env:G_SECRET");
+        config.resolve_secret_refs(&env);
+        let oauth = config.backends["google_drive"].oauth.as_ref().unwrap();
+        assert_eq!(oauth.client_id.as_deref(), Some("cid-1"));
+        assert_eq!(oauth.client_secret.as_deref(), Some("s3cr3t"));
+        config.validate_required_env_references(&env).unwrap();
+    }
+
+    #[test]
+    fn an_unresolvable_backend_oauth_reference_is_refused() {
+        let (_dir, env) = overlay("OTHER=x\n");
+        let mut config = config_with("plain-client-id", "env:MISSING_SECRET");
+        config.resolve_secret_refs(&env);
+        let e = config.validate_required_env_references(&env).unwrap_err();
+        assert!(e.to_string().contains("client_secret"), "{e}");
     }
 }
 
@@ -2048,17 +2033,7 @@ mod cleartext_credential_guard {
     }
 
     fn with_oauth(mut backend: BackendConfig) -> BackendConfig {
-        backend.oauth = Some(OAuthConfig {
-            enabled: true,
-            scopes: Vec::new(),
-            client_id: None,
-            client_secret: None,
-            callback_host: None,
-            callback_port: None,
-            callback_path: None,
-            token_refresh_buffer_secs: 300,
-            shared_account: false,
-        });
+        backend.oauth = Some(OAuthConfig::default());
         backend
     }
 

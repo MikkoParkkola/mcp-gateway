@@ -3959,14 +3959,8 @@ mod tests {
         BackendConfig {
             oauth: Some(crate::config::OAuthConfig {
                 enabled,
-                scopes: vec![],
-                client_id: None,
-                client_secret: None,
-                callback_host: None,
-                callback_port: None,
-                callback_path: None,
-                token_refresh_buffer_secs: 300,
                 shared_account: shared,
+                ..Default::default()
             }),
             ..BackendConfig::default()
         }
