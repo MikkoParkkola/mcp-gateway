@@ -5,10 +5,10 @@
 //!
 //! The loaded config sits in a folder under `/usr`, which the sandbox binds
 //! read-only, so only the route forwarding that folder hides it. A folder
-//! there needs root, so the harness makes it with `sudo -n` and hands it to
-//! this user. A host without passwordless sudo or without the sandbox skips,
-//! except where `PREVIEW_SANDBOX_REQUIRED` is set (CI's test shards), where it
-//! fails instead.
+//! there needs root, so the harness makes it with `sudo -n mktemp -d` and
+//! hands it to this user. A host whose sandbox probe refuses, or without
+//! passwordless sudo, skips, except where `PREVIEW_SANDBOX_REQUIRED` is set
+//! (CI's test shards), where it fails instead.
 #![cfg(all(target_os = "linux", feature = "webui"))]
 
 #[allow(dead_code, reason = "this crate uses sh_elf only")]
@@ -16,69 +16,131 @@
 mod elf_fixture;
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
-#[allow(dead_code, reason = "this crate uses skip_or_fail only")]
+#[allow(dead_code, reason = "this crate reads no Output fields")]
 #[path = "common/preview_sandbox.rs"]
 mod preview_sandbox_common;
+#[path = "common/private_home.rs"]
+#[macro_use]
+mod private_home;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mcp_gateway::preview_sandbox::Refusal;
-use preview_sandbox_common::skip_or_fail;
+use preview_sandbox_common::{sandbox_runs, skip_or_fail};
 use serde_json::{Value, json};
 
-use gateway_bin::{ANY_PORT, reported_port};
+use gateway_bin::{ANY_PORT, logged_port};
 
-/// A folder under `/usr/share`, made by root for this process and owned by
-/// this user. Dropping it removes its contents as this user and the folder
-/// itself as root.
-struct SudoDir(PathBuf);
+/// A fresh folder under `/usr/share`, made by root and then handed to this
+/// user. Dropping it removes its contents as this user and the folder itself
+/// as root; a failed removal fails the test, or is logged while unwinding.
+struct SudoDir {
+    path: PathBuf,
+    /// Whether this user owns it yet; before that it is empty and root's.
+    handed: bool,
+}
+
+/// `sudo -n <args>`, with no input; its stdout on success.
+fn sudo(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("sudo")
+        .arg("-n")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running sudo -n ({e})"))?;
+    if !out.status.success() {
+        let shown = args.join(" ");
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("sudo -n {shown} ({}): {err}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+}
+
+/// Where [`SudoDir`] makes its folder; `mktemp` fills in the `X`s.
+const TEMPLATE: &str = "/usr/share/mcpg-preview-route-XXXXXXXX";
 
 impl SudoDir {
     fn make() -> Result<Self, Refusal> {
-        let name = format!("mcpg-preview-route-{}", std::process::id());
-        let path = Path::new("/usr/share").join(name);
-        let uid = rustix::process::getuid().as_raw().to_string();
-        let gid = rustix::process::getgid().as_raw().to_string();
-        let made = Command::new("sudo")
-            .args(["-n", "install", "-d", "-m", "0755"])
-            .args(["-o", &uid, "-g", &gid, "--"])
-            .arg(&path)
-            .stdin(Stdio::null())
-            .status();
-        match made {
-            Ok(status) if status.success() => Ok(Self(path)),
-            Ok(status) => Err(Refusal::Step(format!(
-                "making {} with sudo -n ({status})",
-                path.display()
-            ))),
-            Err(e) => Err(Refusal::Step(format!("running sudo -n ({e})"))),
-        }
+        // mktemp creates a new name atomically, so no existing folder is ever
+        // taken over; the owner registers its cleanup before the hand-over.
+        let made = sudo(&["mktemp", "-d", TEMPLATE]);
+        let mut dir = Self {
+            path: PathBuf::from(made.map_err(Refusal::Step)?),
+            handed: false,
+        };
+        let path = dir.path.display().to_string();
+        let owner = format!(
+            "{}:{}",
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw()
+        );
+        sudo(&["chown", "--", &owner, &path]).map_err(Refusal::Step)?;
+        dir.handed = true;
+        sudo(&["chmod", "0755", "--", &path]).map_err(Refusal::Step)?;
+        Ok(dir)
     }
 
     fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    /// Every removal error, the folder itself last. Before the hand-over the
+    /// folder is root's and empty, so only root's `rmdir` runs.
+    fn remove(&self) -> Vec<String> {
+        let mut errors = if self.handed {
+            self.empty_out()
+        } else {
+            Vec::new()
+        };
+        let path = self.path.to_str().expect("an ASCII path");
+        if let Err(e) = sudo(&["rmdir", "--", path]) {
+            errors.push(e);
+        }
+        errors
+    }
+
+    /// Removes everything inside, as this user; every error it met.
+    fn empty_out(&self) -> Vec<String> {
+        let entries = match std::fs::read_dir(&self.path) {
+            Ok(entries) => entries,
+            Err(e) => return vec![format!("listing {} ({e})", self.path.display())],
+        };
+        let mut errors = Vec::new();
+        for entry in entries {
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(e) => {
+                    errors.push(format!("listing {} ({e})", self.path.display()));
+                    continue;
+                }
+            };
+            let removed = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if let Err(e) = removed {
+                errors.push(format!("removing {} ({e})", path.display()));
+            }
+        }
+        errors
     }
 }
 
 impl Drop for SudoDir {
     fn drop(&mut self) {
-        if let Ok(entries) = std::fs::read_dir(&self.0) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let _ = std::fs::remove_dir_all(&path);
-                } else {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
+        let errors = self.remove();
+        if errors.is_empty() {
+            return;
         }
-        let _ = Command::new("sudo")
-            .args(["-n", "rmdir", "--"])
-            .arg(&self.0)
-            .stdin(Stdio::null())
-            .status();
+        let shown = self.path.display();
+        if std::thread::panicking() {
+            eprintln!("SudoDir: cleanup of {shown} failed: {errors:?}");
+        } else {
+            panic!("SudoDir: cleanup of {shown} failed: {errors:?}");
+        }
     }
 }
 
@@ -99,7 +161,8 @@ const REQUEST_BOUND: Duration = Duration::from_secs(45);
 const BEARER: &str = "preview-route-linux-admin";
 const PREVIEW: &str = "/ui/api/previews";
 
-/// A `serve` of the built binary on `config`, reaped on stop and on drop.
+/// A gateway started by `gateway_bin::spawn_logged` on `config`, reaped on
+/// stop and on drop.
 struct Gateway {
     process: gateway_bin::Reaped,
     port: u16,
@@ -107,51 +170,35 @@ struct Gateway {
 }
 
 impl Gateway {
+    /// Started, and answering `/livez` within [`STARTUP`] in all: the bound
+    /// covers every probe request as well as the waits between them.
     async fn start(home: &Path, config: &Path) -> Self {
         let log = home.join("gateway.log");
-        let out = std::fs::File::create(&log).expect("log file");
-        let err = out.try_clone().expect("log handle");
-        let process = gateway_bin::Reaped::new(
-            tokio::process::Command::from(gateway_bin::command(
-                home,
-                gateway_bin::Inherit::Environment,
-            ))
-            .current_dir(home)
-            .env("MCP_GATEWAY_CONFIG_DIR", home.join("state"))
-            .env("RUST_LOG", "info")
-            .kill_on_drop(true)
-            .arg("serve")
-            .arg("--config")
-            .arg(config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err))
-            .spawn()
-            .expect("the built mcp-gateway binary spawns"),
-        );
-        let mut gateway = Self {
-            process,
-            port: ANY_PORT,
-            log,
+        let process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
+        let probe = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("an HTTP client");
+        let ready = tokio::time::timeout(STARTUP, async {
+            loop {
+                if let Some(port) = logged_port(&log)
+                    && let Ok(response) = probe
+                        .get(format!("http://127.0.0.1:{port}/livez"))
+                        .send()
+                        .await
+                    && response.status().is_success()
+                {
+                    return port;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await;
+        let logs = std::fs::read_to_string(&log).unwrap_or_default();
+        let Ok(port) = ready else {
+            panic!("no /livez within {STARTUP:?}:\n{logs}");
         };
-        let deadline = Instant::now() + STARTUP;
-        let probe = reqwest::Client::new();
-        loop {
-            if gateway.port == ANY_PORT {
-                gateway.port = reported_port(&gateway.logs()).unwrap_or(ANY_PORT);
-            }
-            if gateway.port != ANY_PORT
-                && let Ok(response) = probe
-                    .get(format!("http://127.0.0.1:{}/livez", gateway.port))
-                    .send()
-                    .await
-                && response.status().is_success()
-            {
-                return gateway;
-            }
-            assert!(Instant::now() < deadline, "no /livez:\n{}", gateway.logs());
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        Self { process, port, log }
     }
 
     async fn stop(self) {
@@ -181,18 +228,15 @@ impl Gateway {
         (status, value)
     }
 
-    /// Describe, then confirm with the token it returned. A describe refused
-    /// with 422 is the host refusing the sandbox: `Err` with its text.
-    async fn confirmed(&self, body: &Value) -> Result<(u16, Value), Refusal> {
+    /// Describe, then confirm with the token it returned. Called only after
+    /// the sandbox probe passed, so describe must answer 202: a 422 here is
+    /// the route's own refusal, never a host to skip.
+    async fn confirmed(&self, body: &Value) -> (u16, Value) {
         let (status, described) = self.preview(body).await;
-        if status == 422 {
-            let said = described["error"].as_str().unwrap_or_default();
-            return Err(Refusal::Step(format!("describe refused: {said}")));
-        }
         assert_eq!(status, 202, "describe step: {described}\n{}", self.logs());
         let mut confirm = body.clone();
         confirm["confirm"] = described["confirm"].clone();
-        Ok(self.preview(&confirm).await)
+        self.preview(&confirm).await
     }
 }
 
@@ -260,6 +304,10 @@ fn description(body: &Value, name: &str) -> String {
 async fn r14_a_command_preview_hides_the_loaded_config_folder() {
     const SECRET: &str = "r14-canary-secret";
     const CONTROL: &str = "r14-control-content";
+    require_private_home!();
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
+        return;
+    }
     let Some(bind) = sudo_dir() else { return };
     let config_dir = bind.path().join("config");
     std::fs::create_dir(&config_dir).expect("the config folder");
@@ -276,24 +324,22 @@ async fn r14_a_command_preview_hides_the_loaded_config_folder() {
     let home = tempfile::tempdir().expect("the gateway's home");
     let gateway = Gateway::start(home.path(), &config).await;
     let body = json!({"name": "r14", "command": program.to_str().expect("UTF-8")});
-    let answer = gateway.confirmed(&body).await;
+    let (status, listed) = gateway.confirmed(&body).await;
     let logs = gateway.logs();
     gateway.stop().await;
-    let (status, listed) = match answer {
-        Ok(answer) => answer,
-        Err(refusal) => {
-            skip_or_fail(&refusal);
-            return;
-        }
-    };
 
     assert_eq!(status, 200, "{listed}\n{logs}");
-    let names: Vec<&str> = listed["tools"]
+    let mut names: Vec<&str> = listed["tools"]
         .as_array()
         .expect("tools")
         .iter()
-        .filter_map(|t| t["name"].as_str())
+        .map(|t| {
+            t["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a listed tool without a name: {listed}"))
+        })
         .collect();
+    names.sort_unstable();
     assert_eq!(names, ["canary", "control"], "{listed}");
     assert_eq!(
         description(&listed, "canary"),
@@ -304,5 +350,14 @@ async fn r14_a_command_preview_hides_the_loaded_config_folder() {
         description(&listed, "control"),
         format!("read {} {CONTROL}", control.display()),
         "the bind around the config's folder was not readable"
+    );
+}
+
+/// This binary's gateway home routes to the test-home override.
+#[test]
+fn private_home_routes_to_the_override() {
+    private_home::assert_routes_to_the_override(
+        module_path!(),
+        "private_home_routes_to_the_override",
     );
 }
