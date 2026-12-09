@@ -21,7 +21,7 @@ Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gatewa
 
 ![demo](demo.gif)
 
-Personal and noncommercial use is free, including running the full gateway. Running it commercially needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
+Permitted noncommercial and nonprofit use is free, including running the full gateway. Commercial use outside these free permissions needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
 
 ## The problem this removes
 
@@ -560,7 +560,7 @@ It keeps backend tool definitions out of the client's tool list, so the context 
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).
 
 **Is it free?**
-Free for personal and noncommercial use under PolyForm Noncommercial 1.0.0. Commercial use needs a commercial license; see [License](#license).
+Free for permitted noncommercial and nonprofit use under PolyForm Noncommercial 1.0.0. Commercial use outside these free permissions needs a commercial license; see [License](#license).
 
 ## Documentation
 
@@ -674,8 +674,8 @@ second license and no allowlist.
 
 What this means:
 
-- **Personal and noncommercial use is free**, including running the whole gateway.
-- **Running the gateway commercially requires a commercial license.** This covers
+- **Permitted noncommercial and nonprofit use is free**, including running the whole gateway. See the [free-use permissions](COMMERCIAL.md#free-use-and-optional-support).
+- **Commercial use outside those free permissions requires a commercial license.** This covers
   the whole project — dispatch, transport, backend management, identity,
   security, governance — including the generic building blocks that earlier 3.x
   releases shipped under MIT headers. See [COMMERCIAL.md](COMMERCIAL.md).

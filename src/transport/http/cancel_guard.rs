@@ -46,10 +46,13 @@ impl CancelOnDrop {
         if era == Some(PeerEra::Modern) || request.method == "initialize" {
             return Self(None);
         }
+        // The cancel is not part of the attempt's span, so it sends no pair.
+        let mut headers = headers.clone();
+        super::trace_forward::clear(&mut headers);
         Self(Some(CancelPost {
             client: client.clone(),
             url: url.to_string(),
-            headers: headers.clone(),
+            headers,
             body: JsonRpcNotification {
                 jsonrpc: "2.0".to_string(),
                 method: "notifications/cancelled".to_string(),

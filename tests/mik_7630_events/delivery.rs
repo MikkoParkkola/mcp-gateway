@@ -122,6 +122,8 @@ pub async fn subscribe(
             params(url, secret, arguments),
         )
         .await;
+    // A 2026-07-28 result names its type; every subscribe through here pins it.
+    assert_eq!(answer["result"]["resultType"], "complete", "{answer}");
     answer["result"]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("subscribe answers an id: {answer}"))
@@ -137,6 +139,9 @@ pub async fn unsubscribe(gw: &Gateway, key: &str, url: &str, arguments: Value) -
             json!({"name": EVENT, "arguments": arguments, "delivery": {"url": url}}),
         )
         .await;
+    if answer.get("result").is_some() {
+        assert_eq!(answer["result"]["resultType"], "complete", "{answer}");
+    }
     bare(&answer)
 }
 

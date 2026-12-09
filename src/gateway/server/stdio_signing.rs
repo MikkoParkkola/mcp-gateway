@@ -30,11 +30,12 @@ pub(super) async fn early_refusal(
 }
 
 /// Record the signing check's refusal of a call by the writer `/mcp` uses,
-/// naming the revision of `line`'s pinned generation, then answer it.
-/// `request` is the call's arguments, tool name and session.
+/// naming the revision of the line's pinned `generation` (the one the caller
+/// already read for the call, never a fresh read), then answer it. `request`
+/// is the call's arguments, tool name and session.
 pub(super) async fn checked_refusal(
     meta: &MetaMcp,
-    (line, caller): (&dyn StdioLine, &MetaMcpCallerContext<'_>),
+    (generation, caller): (&crate::config_reload::Generation, &MetaMcpCallerContext<'_>),
     request: (&serde_json::Value, &str, &str),
     (id, error): (crate::protocol::RequestId, crate::Error),
 ) -> crate::protocol::JsonRpcResponse {
@@ -42,7 +43,7 @@ pub(super) async fn checked_refusal(
     let site = (AnswerId::Present(id), SigningSite::Check);
     crate::gateway::router::answer_stdio_signing_refusal(
         meta,
-        (who, line.generation()),
+        (who, generation),
         request,
         site,
         error,

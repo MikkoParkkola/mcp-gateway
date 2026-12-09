@@ -30,7 +30,7 @@ backend" and "fails a capability file" first.**
 | 2 | A malformed `env_files` line fails startup | Fix the line the error names |
 | 3 | Protocol `2024-10-07` is no longer advertised | None for conforming clients — see below |
 | 4 | Rate-limited responses no longer trip the breaker | None — this removes a failure mode |
-| 5 | One license across the repository | Commercial users need a commercial license |
+| 5 | One license across the repository | Commercial use outside the [free permissions](../COMMERCIAL.md#free-use-and-optional-support) needs a commercial license |
 | 6 | Caching requires an identifiable protocol revision | Send the version header, or `initialize` the session |
 | 7 | An OAuth backend must be on TLS or loopback | Put TLS in front of it, or move it to `127.0.0.1` — no opt-out |
 | 8 | A credential-bearing backend on plain `http://` is refused at load | Use TLS, or set `allow_cleartext_credentials: true` on that backend |
@@ -291,7 +291,8 @@ throttle carries a `429` or a rate-limit phrase (`too many requests`, `rate limi
 in this repository is now under the **PolyForm Noncommercial License 1.0.0**
 ([ADR-013](adr/ADR-013-single-noncommercial-license.md), [LICENSES.md](../LICENSES.md)).
 
-Noncommercial use is unaffected. Commercial use requires a commercial license — see
+Permitted noncommercial and nonprofit use remains free. Commercial use outside
+those free permissions requires a commercial license — see
 [COMMERCIAL.md](../COMMERCIAL.md). If you adopted the gateway under the previous MIT core, this
 is the change to route past whoever approves your licensing, not a runtime concern.
 
@@ -2415,7 +2416,7 @@ In 4.0 the stdio gateway saves the file as the HTTP gateway does:
 - every 5 minutes while it runs.
 
 A gateway stopped any other way (killed, or its task cancelled when embedded) loses at most the
-last 5 minutes of spend. The file is per process: two gateways sharing one data directory
+last 5 minutes of spend. The file is per state directory, not per process: two gateways sharing one data directory
 (`MCP_GATEWAY_CONFIG_DIR`, default `~/.mcp-gateway`) each enforce their own budget, and the file
 holds whichever saved last.
 
@@ -4740,7 +4741,8 @@ precautions it does not exercise.
 7. Optional: `server.modern_protocol: false` turns off the 2026-07-28 protocol revision, and an
    `initialize` for it is then refused [PHASE3.MODERN_OFF_INITIALIZE_REFUSED].
 
-To go back, follow [Rolling back](#rolling-back): restore the config copy from step 1 and start
+To go back, follow [Rolling back](#rolling-back): stop 4.0 and let it exit, restore the config
+copy from step 1 and start
 3.5.x. It warns "Downgrade detected", leaves the stamp alone and serves the same caller
 [PHASE4.DOWNGRADE_WARNING_LOGGED, PHASE4.STAMP_UNCHANGED, PHASE4.ACTIVE_CALLER_POST_ROLLBACK].
 
@@ -4756,9 +4758,16 @@ To go back, follow [Rolling back](#rolling-back): restore the config copy from s
 These need no action and have no startup notice.
 
 - **Cost budgets survive a restart.** Today's cost-governance spend is reloaded from
-  `costs.json` at startup, so a restart no longer resets the daily budgets. A budget that
-  has blocked stays blocked until UTC midnight. Each process keeps its own `costs.json`.
-  Item 74 covers stdio.
+  `costs.json` at startup, so a restart no longer resets the daily budgets. Spend that was
+  saved still counts after the restart, so a budget it had exhausted stays exhausted; spend
+  recorded after the last save is lost if the gateway stops before saving again. A snapshot
+  saved by 4.0 resets at the host's local midnight (see the item "Daily budgets count the
+  host's local days"), except one saved while a legacy UTC day is still open,
+  which counts that UTC day; a `costs.json` from 3.x has no day basis and counts the
+  UTC day it was saved on. Processes that share one state directory share one
+  `costs.json`, and the last save wins. Item 74 covers stdio. A `costs.json` from 3.x
+  holds the spend of the UTC day it was saved, so today's spend carries over on an in-place
+  upgrade; leave the file where it is.
 - **Default capability directories are `capabilities` only.** A 3.x gateway also loaded
   a private capability checkout under `$HOME/github` if it existed. If you relied on that,
   add the directory to `capabilities.directories`.
@@ -4773,6 +4782,17 @@ These need no action and have no startup notice.
 - **Capability hot-reload heals a silent file watcher.** Every 60 s (the gateway's own interval, not a setting; MIK-8782) the gateway re-checks the watched trees and reloads on drift; a slow reload and a lost event source now warn instead of hanging silently.
 
 ## Rolling back
+
+Stop 4.0 and let it exit before you start 3.x, so its final save is written first.
+
+Only 3.5.2 and later restore `costs.json`; with cost governance on, 3.5.0 and 3.5.1 read the file at start but restore
+nothing. With cost governance on in the 3.x config and 3.x reading the directory where 4.0
+saved `costs.json`, 3.5.2 and later restore that file when `saved_at` is the current UTC day,
+so no swap of the file is needed. Leave it in place. Three more limits: 3.x checks only the UTC
+date of `saved_at` and ignores `day_basis`, so a 4.0 file saved on a local day that crosses UTC
+midnight can count prior-day spend, or miss current-day spend, in 3.x; 3.x restores the
+per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not restored; and
+if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
 4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
@@ -4878,8 +4898,8 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 |---|---|---|---|
 | `/accounts/v1/{*rest}`, `/dashboard/logout`, `/ui/classic`, `/ui/signin`, `/ui/{*path}` | hidden | still served unchanged; left out of the route reference; UPGRADING names it |  |
 | `/sse` | hidden | unchanged; listed as a deprecation helper |  |
-| `/ui/api/activity` | hidden | the Activity list: admin, a mapped auditor, or a mapped developer's own calls; any other credential 403 (UPGRADING 176); each answer names the access it applied (`access`: all, own or scoped); documented as the bundled UI's private API, not an integration surface |  |
-| `/ui/api/activity/counts` | hidden | the Activity Outcome group's counts (all, ok, failed, blocked, cleaned; blocked is a call a rule refused, an invalid call is failed, UPGRADING 5476) over the list's own filters and a required `from`/`to` window, numbers only, same access as the list; a query that does not parse is refused with 400 before access is decided; for an admitted caller, `outcome`, `cursor`, `limit` and any other parameter are refused with 400 before a permit or a read |  |
+| `/ui/api/activity` | hidden | the Activity list: admin, a mapped auditor, or a mapped developer's own calls; any other credential 403 (upgrading.d/8855.md, "Activity: who can read it, and checking an export offline"); each answer names the access it applied (`access`: all, own or scoped); documented as the bundled UI's private API, not an integration surface |  |
+| `/ui/api/activity/counts` | hidden | the Activity Outcome group's counts (all, ok, failed, blocked, cleaned; blocked is a call a rule refused, an invalid call is failed, upgrading.d/5476.md, "Activity: invalid calls move from blocked to failed") over the list's own filters and a required `from`/`to` window, numbers only, same access as the list; a query that does not parse is refused with 400 before access is decided; for an admitted caller, `outcome`, `cursor`, `limit` and any other parameter are refused with 400 before a permit or a read |  |
 | `/ui/api/activity/export` | hidden | the Activity export: signed NDJSON (409 without a provenance key) or CSV, same access as the list; checked offline by `audit verify --export` |  |
 | `/ui/api/activity/{id}` | hidden | one Activity row's receipt, same access as the list; 404 for a row the caller may not read |  |
 | `/ui/api/backends`, `/ui/api/backends/{name}`, `/ui/api/backends/{name}/revive`, `/ui/api/capabilities`, `/ui/api/capabilities/{name}`, `/ui/api/capabilities/{name}/validate`, `/ui/api/control-plane`, `/ui/api/control-plane/decisions`, `/ui/api/control-plane/export-status`, `/ui/api/control-plane/grants`, `/ui/api/control-plane/policies`, `/ui/api/costs`, `/ui/api/dashboard-link`, `/ui/api/events/dead-letters/replay`, `/ui/api/events/dead-letters/{id}/replay`, `/ui/api/import/openapi`, `/ui/api/import/openapi/preview`, `/ui/api/overview`, `/ui/api/registry`, `/ui/api/registry/search`, `/ui/api/reload`, `/ui/api/tools` | hidden | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface |  |

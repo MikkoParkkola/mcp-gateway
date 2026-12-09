@@ -4,6 +4,8 @@
 //! one request the web UI sends for it, once; a lost answer to a change is
 //! exit 8 with no second send; root list and get refuse a destination.
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
 
 use clap::Parser;
@@ -11,9 +13,10 @@ use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
+use super::add_remove::{EnvRefusal, env_values};
 use super::cli_exit::{CliExit, CliOutcome};
 use super::dashboard_link::{AdminBody, AdminCallError, AdminFailureKind, AdminResponse, LinkTls};
-use super::remote_admin::{Route, run_with};
+use super::remote_admin::{EnvInputs, Route, run_with};
 use crate::cli::Cli;
 
 const GW: &str = "http://127.0.0.1:9";
@@ -31,6 +34,24 @@ async fn drive(
     argv: &[&str],
     reply: impl Fn() -> Result<AdminResponse, AdminCallError>,
 ) -> (Sent, CliOutcome) {
+    drive_with(argv, GW, no_env, reply).await
+}
+
+/// What a resolver gives: the values, or why not.
+type Values = Result<BTreeMap<String, String>, EnvRefusal>;
+
+/// The env values of a command given none: a row that reaches this fails.
+fn no_env(inputs: &EnvInputs) -> Values {
+    panic!("no env inputs were given, yet {inputs:?} was resolved")
+}
+
+/// [`drive`] against `base`, resolving env inputs with `values`.
+async fn drive_with(
+    argv: &[&str],
+    base: &str,
+    values: impl FnOnce(&EnvInputs) -> Values,
+    reply: impl Fn() -> Result<AdminResponse, AdminCallError>,
+) -> (Sent, CliOutcome) {
     let cli = parse(argv);
     let Route::Remote(call, _) = super::remote_admin::route(cli.command.as_ref()) else {
         panic!("{argv:?}: must go to the gateway");
@@ -38,9 +59,10 @@ async fn drive(
     let sent = Mutex::new(Vec::new());
     let outcome = run_with(
         &call,
-        GW,
+        base,
         &LinkTls::default(),
         |name| (name == super::dashboard_link::TOKEN_ENV).then(|| "row-credential".to_owned()),
+        values,
         |request| {
             let body = request.body.as_ref().map(|body| match body {
                 AdminBody::Json(value) => value.clone(),
@@ -554,8 +576,6 @@ fn refusals_come_before_any_read_or_request() {
         vec!["list", "--gateway", GW],
         vec!["list", "--json", "--gateway", GW],
         vec!["get", "tavily", "--gateway", GW],
-        vec!["add", "a", "-e", "TOKEN", "--gateway", GW],
-        vec!["add", "a", "--env-file", "x.json", "--gateway", GW],
         vec!["add", "a", "--keep-as-text", "K", "--gateway", GW],
         vec!["add", "a", "--force", "--gateway", GW],
         vec!["remove", "a", "--force", "--gateway", GW],
@@ -592,5 +612,186 @@ fn local_is_hidden_from_help() {
             .to_string();
         assert!(!help.contains("--local"), "{leaf}: --local shows in help");
         assert!(help.contains("--gateway"), "premise: {leaf} help renders");
+    }
+}
+
+/// A value only the env rows hold: it reaches the body and nothing shown.
+const VALUE: &str = "remote-env-row-value-5d1a";
+
+/// A fake file system: the bytes at a path (`-` is stdin), or why not.
+type Read = Box<dyn Fn(&Path) -> Result<Vec<u8>, String>>;
+
+/// `inputs` resolved as production does, `API_TOKEN` set, over `read`.
+fn values_from(read: Read) -> impl FnOnce(&EnvInputs) -> Values {
+    move |inputs| {
+        env_values(
+            &inputs.names,
+            inputs.file.as_deref(),
+            |name| (name == "API_TOKEN").then(|| VALUE.to_owned()),
+            read,
+        )
+    }
+}
+
+/// A file system with one JSON env file at `at` (`-` is stdin).
+fn one_file(at: &'static str) -> Read {
+    Box::new(move |path| {
+        assert_eq!(path, Path::new(at), "the file read");
+        Ok(json!({ "API_TOKEN": VALUE }).to_string().into_bytes())
+    })
+}
+
+/// A file system that holds no file.
+fn no_file() -> Read {
+    Box::new(|path| panic!("no file is given, yet {} was read", path.display()))
+}
+
+/// The value appears in neither stream of `outcome`.
+fn assert_unshown(outcome: &CliOutcome, argv: &[&str]) {
+    let shown = String::from_utf8_lossy(outcome.stdout()) + outcome.stderr();
+    assert!(!shown.contains(VALUE), "{argv:?}: shown: {shown}");
+}
+
+/// CLIREMOTE.16: `-e NAME`, `--env-file FILE` and `--env-file -` each put the
+/// value in the add request's `env`, the field the UI sends it in.
+#[tokio::test]
+async fn a_remote_add_sends_env_values_by_name_or_file() {
+    let url = "https://upstream.invalid/mcp";
+    let want = json!({"name": "a", "url": url, "env": {"API_TOKEN": VALUE}});
+    let rows: [(Vec<&str>, Read); 3] = [
+        (vec!["-e", "API_TOKEN"], no_file()),
+        (vec!["--env-file", "vals.json"], one_file("vals.json")),
+        (vec!["--env-file", "-"], one_file("-")),
+    ];
+    for (given, read) in rows {
+        let mut argv = vec!["add", "a", "--url", url];
+        argv.extend(given);
+        argv.extend(["--gateway", GW]);
+        let created = || Ok(answer(StatusCode::CREATED, &json!({"name": "a"})));
+        let (sent, outcome) = drive_with(&argv, GW, values_from(read), created).await;
+        assert_eq!(
+            sent,
+            vec![(
+                "POST".to_owned(),
+                "/ui/api/backends".to_owned(),
+                Some(want.clone())
+            )],
+            "{argv:?}: the one request"
+        );
+        assert_eq!(
+            outcome.exit(),
+            CliExit::Ok,
+            "{argv:?}: {}",
+            outcome.stderr()
+        );
+    }
+}
+
+/// CLIREMOTE.16: a value on the command line (refused before `--env-file -`
+/// is read, so a refused command never waits on stdin), a name the
+/// environment lacks, or an env file that cannot be read or is not a JSON
+/// object is a usage error before any request, and no output shows the value.
+#[tokio::test]
+async fn a_bad_env_input_is_refused_before_any_send() {
+    let on_argv = format!("API_TOKEN={VALUE}");
+    let unreadable: Read = Box::new(|_| Err("--env-file vals.json: permission denied".to_owned()));
+    let not_json: Read = Box::new(|_| Ok(format!("API_TOKEN={VALUE}").into_bytes()));
+    let rows: [(Vec<&str>, Read); 5] = [
+        (vec!["-e", on_argv.as_str()], no_file()),
+        (vec!["-e", on_argv.as_str(), "--env-file", "-"], no_file()),
+        (vec!["-e", "UNSET_NAME"], no_file()),
+        (vec!["--env-file", "vals.json"], unreadable),
+        (vec!["--env-file", "vals.json"], not_json),
+    ];
+    for (given, read) in rows {
+        let mut argv = vec!["add", "a"];
+        argv.extend(given);
+        argv.extend(["--gateway", GW]);
+        let (sent, outcome) = drive_with(&argv, GW, values_from(read), || {
+            panic!("a refused env input sends nothing")
+        })
+        .await;
+        assert!(sent.is_empty(), "{argv:?}: sent {sent:?}");
+        assert_eq!(
+            outcome.exit(),
+            CliExit::Usage,
+            "{argv:?}: {}",
+            outcome.stderr()
+        );
+        assert!(
+            !outcome.stderr().is_empty(),
+            "{argv:?}: the refusal says why"
+        );
+        assert_unshown(&outcome, &argv);
+    }
+}
+
+/// A gateway refusal that echoes a submitted env value prints its reason
+/// with the value redacted.
+#[tokio::test]
+async fn a_refusal_echoing_an_env_value_does_not_show_it() {
+    let argv = ["add", "a", "-e", "API_TOKEN", "--gateway", GW];
+    let echo = || {
+        Ok(answer(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({ "error": format!("env.API_TOKEN: {VALUE} is refused") }),
+        ))
+    };
+    let (sent, outcome) = drive_with(&argv, GW, values_from(no_file()), echo).await;
+    assert_eq!(sent.len(), 1, "premise: the request went out once");
+    assert_ne!(outcome.exit(), CliExit::Ok, "{}", outcome.stderr());
+    assert!(
+        outcome.stderr().contains("is refused"),
+        "the gateway's reason is kept: {}",
+        outcome.stderr()
+    );
+    assert_unshown(&outcome, &argv);
+}
+
+/// Env values never go to a gateway over plain http on another host: the
+/// check that keeps the bearer off the network refuses the send.
+#[tokio::test]
+async fn env_values_never_reach_a_cleartext_gateway() {
+    let cleartext = "http://10.0.0.9:9";
+    let argv = ["add", "a", "-e", "API_TOKEN", "--gateway", cleartext];
+    let (sent, outcome) = drive_with(&argv, cleartext, values_from(no_file()), || {
+        panic!("nothing is sent over cleartext")
+    })
+    .await;
+    assert!(sent.is_empty(), "sent {sent:?}");
+    assert_ne!(outcome.exit(), CliExit::Ok, "{}", outcome.stderr());
+    assert_unshown(&outcome, &argv);
+}
+
+/// CLIREMOTE.17: every method and path these commands send is listed in
+/// docs/api/stable-ui-routes.md (a `{segment}` there matches one segment).
+#[test]
+fn every_route_the_commands_use_is_stable() {
+    let doc = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/api/stable-ui-routes.md"),
+    )
+    .expect("the stable route list reads");
+    let listed: Vec<(&str, Vec<&str>)> = doc
+        .lines()
+        .filter_map(|line| {
+            let (route, _) = line.split_once(" — ")?;
+            let (method, path) = route.split_once(' ')?;
+            Some((method, path.split('/').collect()))
+        })
+        .collect();
+    for (argv, method, path, _) in rows() {
+        let sent: Vec<&str> = path.split('?').next().unwrap_or(path).split('/').collect();
+        let stable = listed.iter().any(|(m, template)| {
+            *m == method
+                && template.len() == sent.len()
+                && template
+                    .iter()
+                    .zip(&sent)
+                    .all(|(t, s)| t == s || (t.starts_with('{') && t.ends_with('}')))
+        });
+        assert!(
+            stable,
+            "{argv:?}: {method} {path} is not in the stable route list"
+        );
     }
 }

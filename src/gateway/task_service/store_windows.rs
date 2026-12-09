@@ -33,8 +33,11 @@ pub(super) fn has_mode(_meta: &fs::Metadata, _expected: u32) -> bool {
 
 /// T1: judge the store directory on an open handle (DACL, reparse, locality,
 /// final path), the Windows side of the unix `0700` check.
-/// Returns the judged handle, which the caller holds for the custody lifetime.
-pub(super) fn judge_store_dir(dir: &Path) -> Result<crate::fs_lock::DirPin, StoreError> {
+/// Returns the judged handle, which the caller holds for the custody lifetime,
+/// and the directory's identity (the pinned handle keeps it in place).
+pub(super) fn judge_store_dir(
+    dir: &Path,
+) -> Result<(crate::fs_lock::DirPin, Option<DirId>), StoreError> {
     private_fs::after_path_walk(dir);
     let handle = private_fs::open_dir(dir).map_err(|_| StoreError::UnsafeStore)?;
     private_fs::judge_dir(&handle, dir).map_err(|reason| {
@@ -42,7 +45,7 @@ pub(super) fn judge_store_dir(dir: &Path) -> Result<crate::fs_lock::DirPin, Stor
         tracing::warn!(?reason, path = %shown_path, "task store directory is not private");
         StoreError::UnsafeStore
     })?;
-    Ok(crate::fs_lock::DirPin(handle))
+    Ok((crate::fs_lock::DirPin(handle), dir_identity(dir)))
 }
 
 /// T5: create the store directory, and each missing ancestor, private from its

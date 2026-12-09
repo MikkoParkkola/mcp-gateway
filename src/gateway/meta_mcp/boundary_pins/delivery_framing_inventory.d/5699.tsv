@@ -1,0 +1,2 @@
+# file	fn	needle	count (generated; see delivery_framing.rs)
+src/gateway/router/handlers/events.rs	serve	JsonRpcResponse::error	1
