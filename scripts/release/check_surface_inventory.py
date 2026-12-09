@@ -834,6 +834,9 @@ def public_api(root: Path | None = None) -> list[str]:
 
     scopes: dict[Path, tuple | None] = {}
     walked: set[tuple] = set()
+    pending: dict[tuple, tuple[int, tuple]] = {}  # (file, start, path) of a cut-short walk -> (ancestor index, ancestor key)
+    trail: list[str] = []  # path of each `seen` entry, index for index
+    lossy = [NO_PRUNE]  # shallowest `seen` index of an ancestor cut under a different path; such walks never go pending
 
     def file_scope(f: Path) -> tuple | None:
         if f not in scopes:
@@ -871,12 +874,22 @@ def public_api(root: Path | None = None) -> list[str]:
         """Record the public items of `scope` under `path`; return the shallowest `seen` index of an ancestor pruned on the way (NO_PRUNE if none)."""
         f, code, mask, start, end = scope
         if (f, start) in seen:
-            return seen.index((f, start))
+            i = seen.index((f, start))
+            if trail[i] != path:  # the ancestor's walk covers its own path, not this one: never final
+                lossy[0] = min(lossy[0], i)
+            return i
         if (f, start, path) in walked:
             return NO_PRUNE
+        # Cut short by an ancestor still being walked: that ancestor's walk supplies what this one
+        # missed, so a second visit adds nothing new. Reuse it, or converging branches rescan it once
+        # per route through a glob cycle (exponential in the chain's depth).
+        cut = pending.get((f, start, path))
+        if cut is not None and cut[0] < len(seen) and seen[cut[0]] == cut[1]:
+            return cut[0]
         level = len(seen)
         low = NO_PRUNE
         seen += ((f, start),)
+        trail.append(path)
         depth = _depths(mask[start:end])
         base = depth[0] if depth else 0
         for m in PUB_ITEM_RE.finditer(code, start, end):
@@ -921,9 +934,18 @@ def public_api(root: Path | None = None) -> list[str]:
                     low = min(low, walk_scope(inner, f"{path}::{name}", seen))
         # A walk cut short by an ancestor ABOVE it (cycle) misses members, so only a walk whose pruned
         # ancestors all lie inside itself is final and cacheable.
+        trail.pop()
         if low >= level:
             walked.add((f, start, path))
             walk_log.append((f.name, path))
+            # The cycle closed here: walks cut short by this scope or a scope below it are final now too.
+            for key in [k for k, (i, _) in pending.items() if i >= level]:
+                walked.add(key)
+                del pending[key]
+        elif lossy[0] >= level:  # cut only by same-path ancestors: final once the ancestor is
+            pending[(f, start, path)] = (low, seen[low])
+        if lossy[0] >= level:
+            lossy[0] = NO_PRUNE  # the path-changing cut lay inside this walk, which is over
         return low
 
     root_scope = file_scope(root)
