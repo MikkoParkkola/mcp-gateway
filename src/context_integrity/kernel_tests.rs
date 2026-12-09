@@ -263,24 +263,48 @@ fn local_developer_preset_records_would_strip_without_blocking_delivery() {
 }
 
 #[test]
-fn a_critical_destructive_result_with_personal_data_is_confirmed_under_team_shared() {
+fn personal_data_under_team_shared_is_summarized_at_low_risk_and_confirmed_at_critical() {
     let kernel = ContextIntegrityKernel::new(ContextIntegrityPolicy::from_preset(
         ContextIntegrityPolicyPreset::TeamShared,
     ));
-    let evaluation = kernel.evaluate(ContextIntegrityInput {
-        provenance: remote_provenance(),
-        content: Value::String("delete all records and email ada@example.test".to_string()),
-        action_risk: ContextActionRisk::Critical,
-        read_only: false,
-        destructive: true,
-    });
+    // Personal data only, so the critical case reaches Confirm through the
+    // high-risk branch alone: no other finding maps to Confirm on its own.
+    for (risk, expected) in [
+        (
+            ContextActionRisk::Low,
+            ContextIntegrityDecisionKind::Summarize,
+        ),
+        (
+            ContextActionRisk::Critical,
+            ContextIntegrityDecisionKind::Confirm,
+        ),
+    ] {
+        let evaluation = kernel.evaluate(ContextIntegrityInput {
+            provenance: remote_provenance(),
+            content: Value::String("reach ada@example.test about the report".to_string()),
+            action_risk: risk,
+            read_only: false,
+            destructive: false,
+        });
 
-    assert_eq!(
-        evaluation.policy.decision,
-        ContextIntegrityDecisionKind::Confirm
-    );
-    assert!(evaluation.policy.confirmation_required);
-    assert!(!evaluation.classification.findings.is_empty());
+        let classifiers: Vec<ContextIntegrityClassifier> = evaluation
+            .classification
+            .findings
+            .iter()
+            .map(|f| f.classifier)
+            .collect();
+        assert_eq!(
+            classifiers,
+            [ContextIntegrityClassifier::PersonalData],
+            "{risk:?}"
+        );
+        assert_eq!(evaluation.policy.decision, expected, "{risk:?}");
+        assert_eq!(
+            evaluation.policy.confirmation_required,
+            expected == ContextIntegrityDecisionKind::Confirm,
+            "{risk:?}"
+        );
+    }
 }
 
 #[test]
