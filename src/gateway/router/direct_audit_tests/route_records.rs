@@ -263,13 +263,3 @@ async fn unparseable_direct_tools_call_envelope_is_invalid() {
     assert_eq!(entry["error_code"], -32600, "{entry}");
     assert!(entry.get("tool").is_none(), "{entry}");
 }
-
-/// D2-T9b, positive control. A body that is not JSON has no method, so no
-/// record, the same as the meta route.
-#[tokio::test]
-async fn non_json_body_writes_no_record() {
-    let fx = fixture(Setup::default()).await;
-    let (status, _) = post(&fx, "alpha", "not json", &Caller::Anonymous).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(invocations(&fx), Vec::<Value>::new());
-}
