@@ -1,9 +1,9 @@
 # Sources that still carry expect(dead_code): <path><TAB><the part that wires it up>. Covers src/preview_sandbox, and the preview's two transport files if their exemptions return (the ratchet checks them).
-# The ratchet row in staged_tests.rs keeps this list exact; the sandbox ticket closes when it is empty.
-src/preview_sandbox/control.rs	only the Linux fetch step drives it; off Linux (macOS, Windows) nothing calls it until the macOS sandbox's fetch phase
-src/preview_sandbox/control_msg.rs	only the Linux fetch step drives it; off Linux (macOS, Windows) nothing calls it until the macOS sandbox's fetch phase
-src/preview_sandbox/fetch.rs	only the Linux fetch step drives it; off Linux (macOS, Windows) nothing calls it until the macOS sandbox's fetch phase
-src/preview_sandbox/fetch_output.rs	only the Linux fetch step drives it; off Linux (macOS, Windows) nothing calls it until the macOS sandbox's fetch phase
-src/preview_sandbox/mod.rs	only the web UI's preview route (and Linux unit tests) calls start_preview, and only the route calls availability, so they are dead without the webui feature; off Linux the StartFailed fields are read only by the route, tests and fixtures
-src/preview_sandbox/install.rs	only the Linux fetch step calls these; off Linux (macOS, Windows) nothing does until the macOS sandbox's fetch phase
-src/preview_sandbox/proxy.rs	Credential::basic is unused everywhere outside tests (a fetch client that sends the header is a later part); off Linux the whole proxy is, since only the Linux launcher calls it, until the macOS sandbox's fetch phase
+# Which targets and features each applies to is in the expect attributes themselves, which the compiler checks; this list does not restate it.
+src/preview_sandbox/control.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/control_msg.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/fetch.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/fetch_output.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/mod.rs	the web UI's preview route calls availability and start_preview; conditions: see the expects in the file
+src/preview_sandbox/install.rs	the macOS sandbox's fetch phase; per-target conditions: see the expect in the file
+src/preview_sandbox/proxy.rs	a fetch client that sends the proxy header, and the macOS sandbox's fetch phase; conditions: see the expects in the file

@@ -8,7 +8,7 @@
     all(not(test), not(target_os = "linux")),
     expect(
         dead_code,
-        reason = "only the Linux launcher calls the proxy; the macOS sandbox's fetch phase is a later part"
+        reason = "only the Linux launcher calls the proxy; see staged_dark.tsv"
     )
 )]
 
@@ -93,7 +93,7 @@ impl Credential {
         not(test),
         expect(
             dead_code,
-            reason = "only tests build the header so far; a fetch client that sends it to the proxy is a later part"
+            reason = "only tests build the header; the caller is staged, see staged_dark.tsv"
         )
     )]
     pub(crate) fn basic(&self) -> String {
