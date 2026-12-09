@@ -631,6 +631,7 @@ src/gateway/router/handlers.rs	refusal_status	http_invoke_tiny	read on every HTT
 src/gateway/router/handlers/dispatch_intake.rs	degraded_session_tool_refusal	http_invoke_tiny	read per HTTP tools/call: one flag check unless the request was served without a session at the cap (MIK-8533)
 src/gateway/router/handlers/dispatch_intake.rs	external_tool	http_invoke_tiny	the tool name the response policy keys on, read per HTTP request
 src/gateway/router/handlers/dispatch_intake.rs	mcp_cancel_key	http_invoke_tiny	registered for every HTTP tools/call so its caller can cancel it
+src/gateway/router/handlers/dispatch_intake.rs	notification_answer	-	on-path, untimed: HTTP notifications only; the timed rows carry none
 src/gateway/router/handlers/dispatch_intake.rs	params	http_invoke_tiny	the request params accessor
 src/gateway/router/handlers/dispatch_intake_run.rs	answer_intake	-	on-path, untimed: refused /mcp intakes only; the timed rows are admitted
 src/gateway/router/handlers/dispatch_intake_run.rs	intake	http_invoke_tiny	the HTTP request prelude
@@ -651,6 +652,7 @@ src/gateway/router/handlers/events.rs	capture	http_invoke_tiny	captured at intak
 src/gateway/router/handlers/events.rs	credential	-	events/* subscription credentials only, not the tools/call path
 src/gateway/router/handlers/events.rs	digests_for_test	-	test-only helper (cfg(test))
 src/gateway/router/handlers/events.rs	principal	-	events/* methods only, not the tools/call path
+src/gateway/router/handlers/events.rs	serve	-	events/list, events/subscribe and events/unsubscribe only, not the tools/call path
 src/gateway/router/handlers/events.rs	static_bearer_binding	-	events/* subscription credentials only, not the tools/call path
 src/gateway/router/handlers/health.rs	backends_overall_healthy	-	GET /health only, not the tools/call path
 src/gateway/router/handlers/health.rs	health_handler	-	GET /health only, not the tools/call path

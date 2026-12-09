@@ -14,6 +14,10 @@
 
 use serde_json::{Value, json};
 
+#[path = "trace_onward.rs"]
+mod onward;
+pub(crate) use onward::{OWNED, Onward, onward_for_attempt};
+
 /// A `traceparent`, and whatever vendor state travelled with it.
 ///
 /// Every field is independently optional because the three are governed by two
@@ -47,32 +51,7 @@ impl Parent {
     /// parser to read the first four and ignore the rest rather than reject the
     /// whole context — so this splits without requiring an exact count.
     fn parse(raw: &str) -> Option<Self> {
-        let mut parts = raw.split('-');
-        let version = parts.next()?;
-        let trace_id = parts.next()?;
-        let span_id = parts.next()?;
-        let flags = parts.next()?;
-
-        // Lowercase only. `is_ascii_hexdigit` would accept uppercase, which the
-        // grammar does not, and a gateway that normalised it would be repairing
-        // a field this module is required to forward unchanged.
-        let hex = |s: &str, len: usize| {
-            s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        };
-        if !hex(version, 2) || !hex(trace_id, 32) || !hex(span_id, 16) || !hex(flags, 2) {
-            return None;
-        }
-        // `ff` is reserved by the spec and is never a valid version.
-        if version == "ff" {
-            return None;
-        }
-        // All-zero is the W3C "invalid" value for both ids. Accepting either as
-        // a correlation key would collapse every such call into one group.
-        let all_zero = |s: &str| s.bytes().all(|b| b == b'0');
-        if all_zero(trace_id) || all_zero(span_id) {
-            return None;
-        }
-
+        let (trace_id, _) = read_fields(raw)?;
         Some(Self {
             raw: raw.to_string(),
             trace_id: trace_id.to_string(),
@@ -80,16 +59,38 @@ impl Parent {
     }
 }
 
-/// Printable US-ASCII — the intersection of what the `tracestate` and `baggage`
-/// grammars permit.
-///
-/// Deliberately weaker than either grammar. This gateway does not parse the
-/// list structure of those fields, so it does not enforce the delimiter rules
-/// that structure implies; being a subset of both, it cannot reject a value
-/// either spec calls valid. What it does enforce is the part that matters when
-/// relaying a caller's bytes onward: no control characters, no CR or LF, and
-/// nothing outside ASCII, so a field can never carry a header break or a
-/// smuggled line into a downstream request.
+/// The trace id and flags of `raw`'s first four `-`-separated fields, all four
+/// checked against the W3C `traceparent` grammar; later fields unread.
+/// The one home of these rules: the HTTP hop's strict read calls it too.
+fn read_fields(raw: &str) -> Option<(&str, &str)> {
+    let mut parts = raw.split('-');
+    let version = parts.next()?;
+    let trace_id = parts.next()?;
+    let span_id = parts.next()?;
+    let flags = parts.next()?;
+
+    // Lowercase only. `is_ascii_hexdigit` would accept uppercase, which the
+    // grammar does not, and a gateway that normalised it would be repairing
+    // a field this module is required to forward unchanged.
+    let hex = |s: &str, len: usize| {
+        s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !hex(version, 2) || !hex(trace_id, 32) || !hex(span_id, 16) || !hex(flags, 2) {
+        return None;
+    }
+    // `ff` is reserved by the spec and is never a valid version.
+    if version == "ff" {
+        return None;
+    }
+    // All-zero is the W3C "invalid" value for both ids. Accepting either as
+    // a correlation key would collapse every such call into one group.
+    let all_zero = |s: &str| s.bytes().all(|b| b == b'0');
+    if all_zero(trace_id) || all_zero(span_id) {
+        return None;
+    }
+    Some((trace_id, flags))
+}
+
 /// Longest `tracestate` this gateway relays, in bytes.
 ///
 /// W3C Trace Context §3.3.1.5 (*tracestate Limits*): "Vendors SHOULD propagate
@@ -115,6 +116,14 @@ const MAX_TRACESTATE_MEMBERS: usize = 32;
 /// so it is the largest worth carrying.
 const MAX_BAGGAGE_LEN: usize = 8192;
 
+/// Printable US-ASCII (0x20-0x7e): no tab, no control character, nothing
+/// outside ASCII.
+///
+/// A floor, not a grammar: it rejects control characters, CR, LF and anything
+/// outside ASCII, so a relayed field can never carry a header break or a
+/// smuggled line downstream. It is stricter than W3C OWS, which allows a tab;
+/// this route keeps that rule unchanged. The HTTP hop's `tracestate` list
+/// rules are [`onward::valid_tracestate`]'s and are not applied here.
 fn is_printable_ascii(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
@@ -173,6 +182,10 @@ impl TraceContext {
     /// later version appended: the parse reads the first four, the emit is
     /// byte-for-byte, and truncating to four would silently delete valid
     /// future context.
+    ///
+    /// This contract holds for stdio backends and the audit record. An HTTP
+    /// send rewrites the pair per attempt; its rules are on
+    /// [`onward_for_attempt`].
     #[must_use]
     pub fn to_meta(&self) -> Value {
         let mut meta = serde_json::Map::new();
@@ -369,5 +382,34 @@ mod tests {
     fn parent_of(traceparent: &str) -> Option<String> {
         TraceContext::from_meta(&json!({ "traceparent": traceparent }))
             .and_then(|tc| tc.trace_id().map(str::to_string))
+    }
+
+    #[test]
+    fn a_tab_in_tracestate_is_dropped_on_the_meta_route() {
+        // The stdio and audit route keeps its own rule: printable ASCII only,
+        // so a tab is refused here even though W3C OWS allows it. The HTTP
+        // hop's list validator is not consulted on this route.
+        let onward = TraceContext::from_meta(&json!({
+            "traceparent": TRACEPARENT,
+            "tracestate": "a=1,\tb=2",
+        }))
+        .expect("the traceparent is valid")
+        .to_meta();
+        assert!(onward.get("tracestate").is_none(), "got {onward}");
+        assert_eq!(onward["traceparent"], json!(TRACEPARENT));
+    }
+
+    #[test]
+    fn a_tracestate_over_32_members_counting_empties_is_dropped() {
+        // 30 real members and 3 empty ones: 33 comma-separated slots, over
+        // the stdio and audit route's cap of 32, which counts empty slots.
+        let real: Vec<String> = (0..30).map(|i| format!("k{i}=v")).collect();
+        let onward = TraceContext::from_meta(&json!({
+            "traceparent": TRACEPARENT,
+            "tracestate": format!("{},,,", real.join(",")),
+        }))
+        .expect("the traceparent is valid")
+        .to_meta();
+        assert!(onward.get("tracestate").is_none(), "got {onward}");
     }
 }

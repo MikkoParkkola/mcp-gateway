@@ -65,3 +65,40 @@ fn ac_ext_1_e5b_a_non_object_settings_value_declares_nothing() {
         );
     }
 }
+
+/// What a request negotiates: the gateway's declaration for `offer`
+/// intersected with what the request declared. The computation the events
+/// dispatch records for every `events/*` request.
+fn negotiated(
+    offer: crate::protocol::extensions::EventsOffer,
+    capabilities: &Value,
+) -> crate::protocol::extensions::ExtensionSet {
+    crate::protocol::extensions::ExtensionSet::gateway_declares(offer)
+        .negotiate(&declaring(capabilities))
+}
+
+#[test]
+fn a_client_declaring_events_negotiates_it_when_events_is_offered() {
+    use crate::protocol::extensions::EventsOffer;
+    let declares = json!({ "extensions": { Extension::Events.id(): {} } });
+    assert!(negotiated(EventsOffer::Offered, &declares).contains(Extension::Events));
+}
+
+#[test]
+fn a_client_not_declaring_events_does_not_negotiate_it() {
+    use crate::protocol::extensions::EventsOffer;
+    let silent = json!({ "extensions": { Extension::Tasks.id(): {} } });
+    let set = negotiated(EventsOffer::Offered, &silent);
+    assert!(!set.contains(Extension::Events), "{set:?}");
+    assert!(
+        set.contains(Extension::Tasks),
+        "premise: Tasks still negotiates"
+    );
+}
+
+#[test]
+fn a_declaring_client_does_not_negotiate_events_the_gateway_does_not_offer() {
+    use crate::protocol::extensions::EventsOffer;
+    let declares = json!({ "extensions": { Extension::Events.id(): {} } });
+    assert!(!negotiated(EventsOffer::NotOffered, &declares).contains(Extension::Events));
+}
