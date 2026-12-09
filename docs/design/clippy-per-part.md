@@ -126,8 +126,9 @@ crate-level allow lowers, so a raw clock read in any part fails `check`.
 
 Its JSON checker counts the `build-finished` records. It must see exactly two, one per `clippy-floor` phase,
 every one with `success: true`; the old checker kept only the last one, so an early failed build could be hidden
-by a later success. Proof rows: "two builds, the first failed" fails; "one build" fails; "two builds, both
-succeeded" passes. Plant hits are pooled across both phases, which is fine because every plant is outside the
+by a later success. Proof rows, at the production count of two builds: `first_of_two_builds_failed` (two
+builds, the first failed) fails; `one_build_fewer` (one completion) fails; `every_build_succeeded` (two
+completions, both succeeded) passes. Plant hits are pooled across both phases, which is fine because every plant is outside the
 parts and compiled in both. The count shows that two builds finished with success. It does not prove which
 phase each build was; the helper rows (C1, C3) prove the phase sequence.
 
@@ -223,7 +224,7 @@ Windows clippy passing. **Fail-fast:** a phase whose peak is not clearly below 1
 | `LINT_EXPECTED`, `LINT_SCRIPTS` | KEEP | A job or script that starts or stops linting the target is named on purpose |
 | Per-phase peak line | AUTOMATE | On when GNU time exists, log-only; no flag |
 | GNU time lookup | AUTOMATE | The first `time` on PATH that answers `-V`; the rows stub PATH, so no seam variable exists |
-| `lib-parts.sh count` | KEEP | The clock self-test counts its builds with the helper's own N check |
+| Fixed build count in the clock self-test | KEEP | `builds=2`, one per `clippy-floor` phase (part 0, unset); the part count N does not enter it |
 
 ## Follow-ups
 

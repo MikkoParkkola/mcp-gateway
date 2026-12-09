@@ -22,8 +22,8 @@
 # selectors in CARGO_FLAGS are refused. Every phase runs even after one fails; the exit status is 1 when any failed.
 #
 # lib-parts.sh clippy-floor [CARGO_FLAGS...] -- [CLIPPY_ARGS...]: clippy's last two phases only (part 0, then unset).
-# They compile every line no #[cfg(tpK)] gates, test-scope modules included, for a lint self-test whose plants sit
-# outside every part; the full lint is still `clippy`.
+# Only part 0 (every target) compiles the #[cfg(test)] modules no #[cfg(tpK)] gates; the unset phase is the production
+# lib and binaries only. For a lint self-test whose plants sit outside every part; the full lint is still `clippy`.
 #
 # The one place MCP_GATEWAY_TEST_PART is set: only as a prefix on the command that compiles part K, never exported
 # to the caller (workflow lines may not name it; scripts/release/test_grep_no_test_hook.py), and removed from the

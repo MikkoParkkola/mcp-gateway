@@ -146,8 +146,8 @@ proof plant_as_error fail 0 1 "${hit/\"level\":\"warning\"/\"level\":\"error\"}"
 # The lint runs once per helper phase, each ending in its own build-finished: every one must succeed, and none may
 # be missing, so a failed or skipped part cannot hide behind a later phase's success.
 proof first_of_two_builds_failed fail 0 2 "$hit" "$bad_end" "$ok_end"
-proof one_build_fewer fail 0 3 "$hit" "$ok_end" "$ok_end"
-proof every_build_succeeded pass 0 3 "$hit" "$ok_end" "$ok_end" "$ok_end"
+proof one_build_fewer fail 0 2 "$hit" "$ok_end"
+proof every_build_succeeded pass 0 2 "$hit" "$ok_end" "$ok_end"
 echo "check_clock_lint: checker proven on 9 synthetic runs"
 
 # A detached worktree, not a tar copy: `CARGO=spark-cargo` needs a git tree.
