@@ -64,19 +64,25 @@ async fn r8b_an_overrunning_start_is_answered_at_the_deadline() {
 }
 
 /// R9: while the first run reaps, a second finds Busy taken; the first
-/// answers only once reaped.
+/// answers only once reaped. The gated reap pauses tokio's clock, so the
+/// handler's 5 s teardown cap cannot pass while the row holds the gate; the
+/// row's own waits are bounded on the wall clock instead.
 #[tokio::test(flavor = "current_thread")]
 async fn r9_busy_until_the_reap_then_the_answer() {
     let (_server, started) = f1(&[("TOOLS", &two_tools())]);
     seam::script(Scripted::started(started));
     seam::gate_reap();
     let key = fresh_key();
-    let first = tokio::spawn(confirmed(key, None));
-    // Synchronised on the seam, not on a clock: the first run is now inside
-    // its reap, held at the gate. The wait is bounded, so a run that never
-    // reaches the gate fails here instead of hanging.
-    let began = std::time::Instant::now();
-    while !seam::reap_waiting() && began.elapsed() < crate::test_wait::HANG_BOUND {
+    // The reap count is read inside the task the moment the run answers, so
+    // an answer given before the reap is caught whenever it came.
+    let first = tokio::spawn(async move {
+        let response = confirmed(key, None).await;
+        (seam::reaps(), response)
+    });
+    // Synchronised on the seam, not on a clock; a run that never reaches the
+    // gate, or never answers once it opens, fails at the watchdog.
+    let watchdog = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+    while !seam::reap_waiting() && std::time::Instant::now() < watchdog {
         tokio::task::yield_now().await;
     }
     assert!(seam::reap_waiting(), "the first run entered its reap");
@@ -84,17 +90,15 @@ async fn r9_busy_until_the_reap_then_the_answer() {
         Busy::for_key(key).is_none(),
         "a second run finds Busy taken"
     );
-    // The handler owns the reaper: with the gate closed it cannot answer, so
-    // a handler that detached the reaper would have finished by now.
-    for _ in 0..50 {
+    seam::open_gate();
+    while !first.is_finished() && std::time::Instant::now() < watchdog {
         tokio::task::yield_now().await;
     }
-    assert!(!first.is_finished(), "no answer before the reap");
-    assert!(Busy::for_key(key).is_none(), "Busy held at the gate");
-    seam::open_gate();
-    let (status, _) = opened(first.await.expect("run task")).await;
+    assert!(first.is_finished(), "the first run answered after the gate");
+    let (reaps_at_answer, response) = first.await.expect("run task");
+    assert_eq!(reaps_at_answer, 1, "reaped before the answer");
+    let (status, _) = opened(response).await;
     assert_eq!(status, 200);
-    assert_eq!(seam::reaps(), 1, "reaped before the answer");
     assert!(Busy::for_key(key).is_some(), "free once answered");
 }
 

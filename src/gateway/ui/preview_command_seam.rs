@@ -99,7 +99,8 @@ pub(crate) fn delay_reap_paused(delay: Duration) {
     STATE.with_borrow_mut(|state| state.hold = Some(Hold::Paused(delay)));
 }
 
-/// The next reap waits, once started, until the row calls [`open_gate`].
+/// The next reap, once its real wait returns, pauses tokio's clock and holds
+/// its answer until the row calls [`open_gate`].
 pub(crate) fn gate_reap() {
     STATE.with_borrow_mut(|state| {
         state.hold = Some(Hold::Gated);
@@ -196,8 +197,9 @@ pub(super) fn start(target: &Target, protected: &[PathBuf]) -> Option<StartFutur
     }))
 }
 
-/// The row's hold and the real wait, then the count. A gated hold comes
-/// first and the wait follows it; the other holds run around the wait.
+/// The row's hold and the real wait, then the count. A gated hold waits
+/// first and is held after, with tokio's clock paused; the other holds run
+/// around the wait.
 /// Whether the wait confirmed the reap: a failing hold says no and counts
 /// nothing. A hold serves one reap only, so none is left for a later row on
 /// this thread.
@@ -214,12 +216,18 @@ pub(super) async fn reap(mut child: tokio::process::Child) -> bool {
             tokio::time::sleep(delay).await;
             waited
         }
+        // The real wait first, then tokio's clock paused before the hold: the
+        // gate spins on yields, so the runtime is never idle and the paused
+        // clock never advances, and the handler's teardown cap cannot pass
+        // however long the row holds the gate in wall time.
         Some(Hold::Gated) => {
+            let waited = child.wait().await;
+            tokio::time::pause();
             STATE.with_borrow_mut(|state| state.reap_waiting = true);
             while !STATE.with_borrow(|state| state.gate_open) {
                 tokio::task::yield_now().await;
             }
-            child.wait().await
+            waited
         }
         Some(Hold::Fails) => return false,
         Some(Hold::Panics) => panic!("the row's reaper panics before it waits"),
