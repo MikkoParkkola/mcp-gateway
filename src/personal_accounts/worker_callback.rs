@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::CustodyHandle;
 use crate::personal_accounts::config::{AccessType, AccountDescriptor};
+use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
     Clock, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource, TokenTypeHint,
 };
@@ -64,6 +65,15 @@ enum Mark {
     AlreadyRecorded,
 }
 
+/// What an abort does with the fresh tokens. Revoking one token at Google
+/// revokes the user's whole grant to the project, the connection they already
+/// had included, so only a disconnect of this account revokes.
+#[derive(Clone, Copy)]
+enum Fresh {
+    Revoke,
+    Drop,
+}
+
 /// Every step either continues or ends the callback with its outcome.
 type Step<T> = Result<T, CallbackOutcome>;
 
@@ -90,6 +100,15 @@ fn reason_text(reason: JourneyReason) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default()
+}
+
+/// The page for a sign-in that ended without saving anything: the account
+/// keeps whatever connection it already had.
+fn not_saved(reason: JourneyReason) -> String {
+    format!(
+        "{}; new sign-in not saved, existing connection unchanged",
+        reason_text(reason)
+    )
 }
 
 fn plain_page(journey_id: &str, message: &str) -> CallbackOutcome {
@@ -338,13 +357,27 @@ where
                 } else {
                     JourneyReason::ProviderUnavailable
                 };
-                return Ok(self.finish(&journey, JourneyStatus::Failed, reason).await);
+                // Tokens may have been issued before the failure (a clock lost
+                // while mapping the response): they are dropped like any other
+                // unsaved sign-in, and the existing connection stays. A store
+                // that could not record the failure still answers unavailable.
+                return Ok(
+                    match self.finish(&journey, JourneyStatus::Failed, reason).await {
+                        CallbackOutcome::Unavailable => CallbackOutcome::Unavailable,
+                        _ => journey.page(not_saved(reason)),
+                    },
+                );
             }
         };
-        let abort =
-            |reason, mark| self.abort_after_exchange(&provider, &journey, reason, mark, &tokens);
-        // An unreadable clock cannot tell whether the journey lapsed during
-        // the exchange: nothing is committed and the new grant is revoked.
+        let abort = |reason, mark| {
+            self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Drop, &tokens)
+        };
+        let revoke = |reason| {
+            let mark = Mark::AlreadyRecorded;
+            self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Revoke, &tokens)
+        };
+        // Without a clock we can't know if the journey expired mid-exchange,
+        // so the new tokens are discarded and nothing is saved.
         if after.is_err() {
             return Ok(abort(JourneyReason::ProviderUnavailable, Mark::Record).await);
         }
@@ -372,7 +405,11 @@ where
         let message = match committed {
             Ok(JourneyCommit::Committed) => "connected",
             Ok(JourneyCommit::CommittedStatusUnavailable) => "connected; status unavailable",
-            Ok(JourneyCommit::Fenced) => {
+            Ok(JourneyCommit::Fenced(FenceCause::Disconnected)) => {
+                let _ = audit("account_grant_fenced").await;
+                return Ok(revoke(JourneyReason::SupersededGrant).await);
+            }
+            Ok(JourneyCommit::Fenced(FenceCause::Changed)) => {
                 let _ = audit("account_grant_fenced").await;
                 return Ok(abort(JourneyReason::SupersededGrant, Mark::AlreadyRecorded).await);
             }
@@ -411,21 +448,28 @@ where
         }
     }
 
-    /// The ONE exit after a successful exchange that commits nothing (H2):
-    /// record the reason if the store has not, revoke the fresh tokens at the
-    /// provider (the refresh token if present, else the access token), and
-    /// report both on the page. The tokens are dropped with the caller.
+    /// The single path out when the exchange worked but nothing gets saved
+    /// (H2). It records the reason unless the store already did. Any failure
+    /// leaves the user's existing connection alone and just discards the new
+    /// tokens, because revoking at Google would kill that connection too.
+    /// The one exception is a fence caused by a disconnect: the account is
+    /// already gone, so the new tokens are revoked (refresh token if there is
+    /// one, else the access token) and the outcome shown on the page.
     async fn abort_after_exchange(
         &self,
         provider: &Provider<H, C, S>,
         journey: &Journey,
         reason: JourneyReason,
         mark: Mark,
+        fresh: Fresh,
         tokens: &TokenRefresh,
     ) -> CallbackOutcome {
         if let Mark::Record = mark {
             // Best effort: the page reports the reason even if the write fails.
             let _ = self.finish(journey, JourneyStatus::Failed, reason).await;
+        }
+        if let Fresh::Drop = fresh {
+            return journey.page(not_saved(reason));
         }
         let account = journey.admitted.account_id.as_str();
         let (token, hint) = tokens.refresh_token.as_ref().map_or(

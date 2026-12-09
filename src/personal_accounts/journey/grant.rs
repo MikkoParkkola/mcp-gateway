@@ -11,7 +11,7 @@ use super::{
     AccountKey, DigestKind, JourneyError, JourneyLimits, JourneyRecord, JourneyStatus,
     digests_equal,
 };
-use crate::personal_accounts::consent::{GuardedCommit, commit_if_unchanged_locked};
+use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
 use crate::personal_accounts::service::ConsentExpectation;
 use crate::personal_accounts::{
     AccountError, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
@@ -27,7 +27,7 @@ pub(crate) enum JourneyCommit {
     /// failed, so only the journey slot is stale (review R2-1).
     CommittedStatusUnavailable,
     /// The generation fence refused; journey `Failed/superseded_grant`.
-    Fenced,
+    Fenced(FenceCause),
     /// No committable journey (swept, superseded, not consumed, another
     /// owner): nothing written, and the journey is not touched.
     JourneyGone,
@@ -83,10 +83,10 @@ fn settle(
             journey.terminate(JourneyStatus::Connected, None, now);
             Ok(JourneyCommit::Committed)
         }
-        Ok(GuardedCommit::Fenced) => {
+        Ok(GuardedCommit::Fenced(cause)) => {
             let reason = Some(JourneyReason::SupersededGrant);
             journey.terminate(JourneyStatus::Failed, reason, now);
-            Ok(JourneyCommit::Fenced)
+            Ok(JourneyCommit::Fenced(cause))
         }
         Err(error) => {
             let reason = Some(JourneyReason::StorageUnavailable);

@@ -32,7 +32,11 @@ async fn connected(gw: &Gateway, subject: &str, token: &str, account: &str) {
 /// nothing was sent to the provider's `/revoke`.
 async fn assert_kept(gw: &Gateway, subject: &str, account: &str, token: &str) {
     let key = key_of(gw, subject, account);
-    assert_eq!(gw.fixture.state(&key).await, "connected", "{subject}/{account}");
+    assert_eq!(
+        gw.fixture.state(&key).await,
+        "connected",
+        "{subject}/{account}"
+    );
     assert_eq!(
         gw.fixture.access_token(&key).await.as_deref(),
         Some(token),
@@ -111,8 +115,14 @@ async fn t_c05c_invalid_grants_are_refused_and_dropped() {
     connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
     let cases = [
         (scripted("other.scope", "Bearer", true), "scope_missing"),
-        (scripted("fixture.read", "mac", true), "unexpected_token_form"),
-        (scripted("fixture.read", "Bearer", false), "no_refresh_token"),
+        (
+            scripted("fixture.read", "mac", true),
+            "unexpected_token_form",
+        ),
+        (
+            scripted("fixture.read", "Bearer", false),
+            "no_refresh_token",
+        ),
     ];
     for (response, reason) in cases {
         let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
@@ -319,7 +329,10 @@ async fn a_clock_lost_during_the_exchange_drops_and_keeps_the_connection() {
     drop(forced.take());
     // THEN
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!("provider_unavailable; {KEPT}")), "{body}");
+    assert!(
+        body.contains(&format!("provider_unavailable; {KEPT}")),
+        "{body}"
+    );
     assert_eq!(gw.fixture.exchanges().len(), 2, "the exchange completed");
     assert_kept(&gw, ALICE, WORK, &access(1)).await;
 }
@@ -343,7 +356,10 @@ async fn a_refresh_racing_the_exchange_fences_without_revoking() {
     .await;
     // THEN
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!("superseded_grant; {KEPT}")), "{body}");
+    assert!(
+        body.contains(&format!("superseded_grant; {KEPT}")),
+        "{body}"
+    );
     assert_eq!(
         journey_status(&gw, ALICE, &flow.id).await["reason"],
         "superseded_grant"
