@@ -1010,6 +1010,62 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway cap registry-list -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:224 |
 | `mcp-gateway cap registry-list --capabilities` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:224 |
 | `mcp-gateway cap registry-list -C` | KEEP | short alias of `--capabilities` | - | src/cli/subcommands.rs:224 |
+| `mcp-gateway cap remote` | KEEP | edits a running gateway's capabilities: the web UI's capability requests | - | src/cli/subcommands.rs:25 |
+| `mcp-gateway cap remote --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:25 |
+| `mcp-gateway cap remote -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:25 |
+| `mcp-gateway cap remote help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/subcommands.rs:25 |
+| `mcp-gateway cap remote list` | KEEP | lists a running gateway's capabilities (GET /ui/api/capabilities) | - | src/cli/remote_admin.rs:162 |
+| `mcp-gateway cap remote list --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:162 |
+| `mcp-gateway cap remote list -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:162 |
+| `mcp-gateway cap remote list --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote list --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote list --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote list --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway cap remote show` | KEEP | prints one capability and its revision (GET /ui/api/capabilities/{name}) | - | src/cli/remote_admin.rs:169 |
+| `mcp-gateway cap remote show <NAME>` | KEEP | the capability to show | - | src/cli/remote_admin.rs:171 |
+| `mcp-gateway cap remote show --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:169 |
+| `mcp-gateway cap remote show -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:169 |
+| `mcp-gateway cap remote show --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote show --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote show --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote show --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway cap remote create` | KEEP | creates a capability from YAML (POST /ui/api/capabilities with {name,yaml}) | - | src/cli/remote_admin.rs:178 |
+| `mcp-gateway cap remote create <NAME>` | KEEP | the capability to create | - | src/cli/remote_admin.rs:180 |
+| `mcp-gateway cap remote create --file` | KEEP | the YAML to send; `-` reads standard input | - | src/cli/remote_admin.rs:183 |
+| `mcp-gateway cap remote create --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:178 |
+| `mcp-gateway cap remote create -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:178 |
+| `mcp-gateway cap remote create --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote create --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote create --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote create --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway cap remote update` | KEEP | replaces a capability's YAML against a revision (PUT /ui/api/capabilities/{name} with If-Match) | - | src/cli/remote_admin.rs:192 |
+| `mcp-gateway cap remote update <NAME>` | KEEP | the capability to replace | - | src/cli/remote_admin.rs:194 |
+| `mcp-gateway cap remote update --file` | KEEP | the YAML to send; `-` reads standard input | - | src/cli/remote_admin.rs:197 |
+| `mcp-gateway cap remote update --if-match` | KEEP | the revision `cap remote show` printed, sent as given; never fetched by the command | - | src/cli/remote_admin.rs:200 |
+| `mcp-gateway cap remote update --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:192 |
+| `mcp-gateway cap remote update -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:192 |
+| `mcp-gateway cap remote update --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote update --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote update --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote update --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway cap remote remove` | KEEP | deletes a capability against a revision (DELETE /ui/api/capabilities/{name} with If-Match) | - | src/cli/remote_admin.rs:209 |
+| `mcp-gateway cap remote remove <NAME>` | KEEP | the capability to remove | - | src/cli/remote_admin.rs:211 |
+| `mcp-gateway cap remote remove --if-match` | KEEP | the revision `cap remote show` printed, sent as given; never fetched by the command | - | src/cli/remote_admin.rs:214 |
+| `mcp-gateway cap remote remove --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:209 |
+| `mcp-gateway cap remote remove -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:209 |
+| `mcp-gateway cap remote remove --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote remove --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote remove --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote remove --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
+| `mcp-gateway cap remote validate` | KEEP | checks YAML on a running gateway without saving (POST /ui/api/capabilities/{name}/validate) | - | src/cli/remote_admin.rs:223 |
+| `mcp-gateway cap remote validate <NAME>` | KEEP | the capability the YAML is for | - | src/cli/remote_admin.rs:225 |
+| `mcp-gateway cap remote validate --file` | KEEP | the YAML to check; `-` reads standard input | - | src/cli/remote_admin.rs:228 |
+| `mcp-gateway cap remote validate --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/remote_admin.rs:223 |
+| `mcp-gateway cap remote validate -h` | KEEP | short alias of `--help` | - | src/cli/remote_admin.rs:223 |
+| `mcp-gateway cap remote validate --gateway` | KEEP | the running gateway to send the request to (env MCP_GATEWAY_URL; no `--url` alias) | - | src/cli/remote_admin.rs:22 |
+| `mcp-gateway cap remote validate --client-cert` | KEEP | the shared TLS identity for an mTLS gateway (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
+| `mcp-gateway cap remote validate --client-key` | KEEP | path to that identity's key (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
+| `mcp-gateway cap remote validate --ca-cert` | KEEP | the CA the gateway's certificate must chain to (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway cap search` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands.rs:206 |
 | `mcp-gateway cap search --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands.rs:206 |
 | `mcp-gateway cap search -h` | KEEP | short alias of `--help` | - | src/cli/subcommands.rs:206 |

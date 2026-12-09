@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "guidelines_naming_rows.rs"]
 mod rows;
+#[path = "guidelines_naming_cap_remote.rs"]
+mod cap_remote;
 
 /// The ruled table (N1). Each entry: the flag, its one meaning sentence, its signature; exceptions per leaf with
 /// the ticket that ends them; and each leaf's literal default.

@@ -178,7 +178,7 @@ pub(crate) enum CapRemoteCommand {
     Create {
         /// Capability name
         name: String,
-        /// The capability YAML; `-` reads standard input
+        /// Capability YAML to send; `-` reads standard input
         #[arg(long, value_name = "FILE")]
         file: String,
         /// Where to send the request.
@@ -192,7 +192,7 @@ pub(crate) enum CapRemoteCommand {
     Update {
         /// Capability name
         name: String,
-        /// The new capability YAML; `-` reads standard input
+        /// Capability YAML to send; `-` reads standard input
         #[arg(long, value_name = "FILE")]
         file: String,
         /// The revision `cap remote show` printed, unchanged
@@ -223,7 +223,7 @@ pub(crate) enum CapRemoteCommand {
     Validate {
         /// Capability name
         name: String,
-        /// The capability YAML to check; `-` reads standard input
+        /// Capability YAML to send; `-` reads standard input
         #[arg(long, value_name = "FILE")]
         file: String,
         /// Where to send the request.
