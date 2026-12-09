@@ -71,6 +71,9 @@ mod stream_test_support;
 mod stream_caps_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_catalogue_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_close_tests;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -81,6 +84,9 @@ mod stream_gap_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_heartbeat_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_max_age_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_open_tests;
