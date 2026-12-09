@@ -45,7 +45,11 @@ pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str
             rows.push((flag, leaf, None));
         }
     }
-    for leaf in ["cap remote create", "cap remote update", "cap remote validate"] {
+    for leaf in [
+        "cap remote create",
+        "cap remote update",
+        "cap remote validate",
+    ] {
         rows.push(("--file", leaf, None));
     }
     for leaf in ["cap remote update", "cap remote remove"] {

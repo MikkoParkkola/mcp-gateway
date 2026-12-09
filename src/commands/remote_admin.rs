@@ -112,7 +112,8 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
 /// fetches one.
 fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
     let one = |route: &str, name: &str| {
-        named(route, name).ok_or_else(|| format!("{name:?} is not a capability name that can be sent"))
+        named(route, name)
+            .ok_or_else(|| format!("{name:?} is not a capability name that can be sent"))
     };
     let raw = |file: &String| {
         Some(Yaml {
@@ -125,8 +126,9 @@ fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
             call(ApiMethod::Get, routes::UI_CAPABILITIES.to_owned(), None),
             remote,
         )),
-        CapRemoteCommand::Show { name, remote } => one(routes::UI_CAPABILITY, name)
-            .map(|path| (call(ApiMethod::Get, path, None), remote)),
+        CapRemoteCommand::Show { name, remote } => {
+            one(routes::UI_CAPABILITY, name).map(|path| (call(ApiMethod::Get, path, None), remote))
+        }
         CapRemoteCommand::Create { name, file, remote } => {
             let mut call = call(ApiMethod::Post, routes::UI_CAPABILITIES.to_owned(), None);
             call.yaml = Some(Yaml {
@@ -589,7 +591,9 @@ fn yaml_bytes(
             "Save the file as UTF-8, then retry.",
         )
     })?;
-    Ok(json!({ "name": name, "yaml": text }).to_string().into_bytes())
+    Ok(json!({ "name": name, "yaml": text })
+        .to_string()
+        .into_bytes())
 }
 
 /// `outcome` with `after`'s check applied to the body of a success.

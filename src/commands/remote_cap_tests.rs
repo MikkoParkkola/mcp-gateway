@@ -120,7 +120,10 @@ fn sent(method: &str, path: &str, body: Option<Body>, if_match: Option<&str>) ->
 #[tokio::test]
 async fn cap_remote_list_and_show_send_one_get() {
     for (argv, path) in [
-        (vec!["cap", "remote", "list", "--gateway", GW], "/ui/api/capabilities"),
+        (
+            vec!["cap", "remote", "list", "--gateway", GW],
+            "/ui/api/capabilities",
+        ),
         (
             vec!["cap", "remote", "show", "weather", "--gateway", GW],
             "/ui/api/capabilities/weather",
@@ -143,13 +146,19 @@ async fn cap_remote_show_prints_the_revision_it_read() {
             Ok(AdminResponse {
                 status: StatusCode::OK,
                 headers,
-                body: json!({"name": "weather", "yaml": YAML}).to_string().into_bytes(),
+                body: json!({"name": "weather", "yaml": YAML})
+                    .to_string()
+                    .into_bytes(),
             })
         },
     )
     .await;
     assert_eq!(outcome.exit(), CliExit::Ok);
-    assert!(outcome.stderr().contains("\"rev-1\""), "{}", outcome.stderr());
+    assert!(
+        outcome.stderr().contains("\"rev-1\""),
+        "{}",
+        outcome.stderr()
+    );
 }
 
 #[tokio::test]
@@ -166,14 +175,27 @@ async fn cap_remote_create_wraps_the_file_as_name_and_yaml() {
 async fn cap_remote_update_sends_raw_yaml_with_the_given_if_match() {
     let (_dir, file) = yaml_file();
     let argv = [
-        "cap", "remote", "update", "weather", "--file", &file, "--if-match", "\"rev-1\"",
-        "--gateway", GW,
+        "cap",
+        "remote",
+        "update",
+        "weather",
+        "--file",
+        &file,
+        "--if-match",
+        "\"rev-1\"",
+        "--gateway",
+        GW,
     ];
     let (sent_, outcome) = drive(&argv, b"", ok).await;
     let body = Body::Yaml(YAML.as_bytes().to_vec());
     assert_eq!(
         sent_,
-        [sent("PUT", "/ui/api/capabilities/weather", Some(body), Some("\"rev-1\""))]
+        [sent(
+            "PUT",
+            "/ui/api/capabilities/weather",
+            Some(body),
+            Some("\"rev-1\"")
+        )]
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
 }
@@ -181,12 +203,24 @@ async fn cap_remote_update_sends_raw_yaml_with_the_given_if_match() {
 #[tokio::test]
 async fn cap_remote_remove_sends_delete_with_the_given_if_match_only() {
     let argv = [
-        "cap", "remote", "remove", "weather", "--if-match", "\"rev-1\"", "--gateway", GW,
+        "cap",
+        "remote",
+        "remove",
+        "weather",
+        "--if-match",
+        "\"rev-1\"",
+        "--gateway",
+        GW,
     ];
     let (sent_, outcome) = drive(&argv, b"", ok).await;
     assert_eq!(
         sent_,
-        [sent("DELETE", "/ui/api/capabilities/weather", None, Some("\"rev-1\""))]
+        [sent(
+            "DELETE",
+            "/ui/api/capabilities/weather",
+            None,
+            Some("\"rev-1\"")
+        )]
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
 }
@@ -194,7 +228,16 @@ async fn cap_remote_remove_sends_delete_with_the_given_if_match_only() {
 #[tokio::test]
 async fn cap_remote_validate_sends_raw_yaml_without_if_match() {
     let (_dir, file) = yaml_file();
-    let argv = ["cap", "remote", "validate", "weather", "--file", &file, "--gateway", GW];
+    let argv = [
+        "cap",
+        "remote",
+        "validate",
+        "weather",
+        "--file",
+        &file,
+        "--gateway",
+        GW,
+    ];
     let (sent_, outcome) = drive(&argv, b"", ok).await;
     let body = Body::Yaml(YAML.as_bytes().to_vec());
     assert_eq!(

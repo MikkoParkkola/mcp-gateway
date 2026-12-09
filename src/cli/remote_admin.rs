@@ -174,7 +174,9 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
     /// Create a capability from YAML
-    #[command(after_help = "Examples:\n  mcp-gateway cap remote create weather --file weather.yaml\n")]
+    #[command(
+        after_help = "Examples:\n  mcp-gateway cap remote create weather --file weather.yaml\n"
+    )]
     Create {
         /// Capability name
         name: String,
