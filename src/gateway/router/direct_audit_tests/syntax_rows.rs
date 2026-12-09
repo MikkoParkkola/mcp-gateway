@@ -58,7 +58,10 @@ async fn refused_once(fx: &Fixture, body: &str, caller: &Caller, want: Answer) -
 async fn refused_unrecorded(fx: &Fixture, body: &str, want: Answer) {
     let answer = refused_answer(fx, body, &Caller::Anonymous, want).await;
     let all = invocations(fx);
-    assert!(all.is_empty(), "no invocation record: {all:?}; answer {answer}");
+    assert!(
+        all.is_empty(),
+        "no invocation record: {all:?}; answer {answer}"
+    );
 }
 
 /// G1: a body that is not JSON. `read_envelope` refuses it before the
@@ -91,7 +94,11 @@ async fn s12_direct_arguments_not_an_object() {
 #[tokio::test]
 async fn s5_direct_tools_call_with_no_name() {
     let fx = fixture(Setup::default()).await;
-    let want = (StatusCode::BAD_REQUEST, -32602, "tools/call requires params.name");
+    let want = (
+        StatusCode::BAD_REQUEST,
+        -32602,
+        "tools/call requires params.name",
+    );
     let decision = refused_once(&fx, &nameless_tools_call(), &Caller::Anonymous, want).await;
     assert_row(&decision, &syntax("s5_direct_tools_call_with_no_name"));
 }
@@ -101,7 +108,11 @@ async fn s5_direct_tools_call_with_no_name() {
 #[tokio::test]
 async fn s6_direct_invalid_tool_name() {
     let fx = fixture(Setup::default()).await;
-    let want = (StatusCode::FORBIDDEN, -32600, "Tool name 'read.v2' contains");
+    let want = (
+        StatusCode::FORBIDDEN,
+        -32600,
+        "Tool name 'read.v2' contains",
+    );
     let decision = refused_once(&fx, &tools_call("read.v2"), &Caller::Anonymous, want).await;
     assert_row(&decision, &syntax("s6_direct_invalid_tool_name"));
 }
@@ -128,7 +139,11 @@ async fn s8_direct_malformed_request_shape() {
     let body = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
         "name": "t", "arguments": {},
         "_meta": {"io.modelcontextprotocol/clientInfo": {"name": "s8", "version": "1"}}}});
-    let want = (StatusCode::BAD_REQUEST, -32602, "missing required request metadata:");
+    let want = (
+        StatusCode::BAD_REQUEST,
+        -32602,
+        "missing required request metadata:",
+    );
     let decision = refused_once(&fx, &body.to_string(), &Caller::Anonymous, want).await;
     assert_row(&decision, &syntax("s8_direct_malformed_request_shape"));
 }
@@ -206,9 +221,12 @@ async fn s16b_direct_required_nonce_omitted() {
         ..Setup::default()
     })
     .await;
-    let mut call: Value =
-        serde_json::from_str(&super::signing_records::signed(&tools_call("t"), 1, &Value::Null))
-            .expect("the call parses");
+    let mut call: Value = serde_json::from_str(&super::signing_records::signed(
+        &tools_call("t"),
+        1,
+        &Value::Null,
+    ))
+    .expect("the call parses");
     if let Some(meta) = call["params"]["_meta"].as_object_mut() {
         meta.remove(crate::gateway::meta_mcp::signing::NONCE_META);
     }
@@ -228,6 +246,10 @@ async fn g2_direct_task_method_leaves_no_record() {
     let fx = fixture(Setup::default()).await;
     let body = json!({"jsonrpc": "2.0", "id": 5, "method": "tasks/get",
                       "params": {"taskId": "g2"}});
-    let want = (StatusCode::OK, -32601, "tasks/get is not served on /mcp/{name}");
+    let want = (
+        StatusCode::OK,
+        -32601,
+        "tasks/get is not served on /mcp/{name}",
+    );
     refused_unrecorded(&fx, &body.to_string(), want).await;
 }
