@@ -487,7 +487,7 @@ async fn a_notification_carries_the_onward_pair_and_no_baggage() {
 #[test]
 fn every_http_post_is_classified() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport");
-    let mut expected = vec![
+    let mut expected = [
         // Derive the pair from the caller's own `_meta`, per attempt.
         ("http/requests.rs", "post_and_read"), // via send_request_with_headers
         ("http/requests.rs", "send_notification"),
@@ -529,9 +529,9 @@ fn every_http_post_is_classified() {
                     continue;
                 }
                 if let Some(at) = format!(" {code}").find(" fn ") {
-                    let rest = &code[at + 3..];
-                    let end = rest.find(['(', '<']).unwrap_or(rest.len());
-                    enclosing = rest[..end].trim().to_owned();
+                    let after_marker = &code[at + 3..];
+                    let end = after_marker.find(['(', '<']).unwrap_or(after_marker.len());
+                    enclosing = after_marker[..end].trim().to_owned();
                 }
                 if [".post(", "Method::POST", "::post("]
                     .iter()
