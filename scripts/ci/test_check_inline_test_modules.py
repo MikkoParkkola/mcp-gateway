@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Rows for check-inline-test-modules.py: test code CodeQL scans because its file
+name is a product name. Each row builds a small git tree in a tempdir with the
+repository's own codeql.yml, so the globs are the real ones."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+SCRIPT = HERE / "check-inline-test-modules.py"
+WORKFLOW = ".github/" + "workflows/codeql.yml"
+ALLOWLIST = "scripts/ci/inline-test-modules.txt"
+
+
+class InlineTestModules(unittest.TestCase):
+    def tree(self, files: dict[str, str], allowlist: str = "") -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / WORKFLOW).parent.mkdir(parents=True)
+        shutil.copy(REPO / WORKFLOW, root / WORKFLOW)
+        (root / ALLOWLIST).parent.mkdir(parents=True)
+        (root / ALLOWLIST).write_text(allowlist)
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        return root
+
+    def run_check(self, root: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root, capture_output=True, text=True)
+
+    def test_a_new_inline_cfg_test_mod_is_refused(self):
+        run = self.run_check(self.tree({"src/a.rs": "fn f() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n"}))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("src/a.rs", run.stdout)
+        self.assertIn("move the tests to a_tests.rs", run.stdout)
+
+    def test_an_allowlisted_inline_mod_passes(self):
+        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n"}, allowlist="src/a.rs\n")
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_stale_allowlist_entry_is_refused(self):
+        root = self.tree({"src/a.rs": "fn f() {}\n"}, allowlist="src/a.rs\n")
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("drop it from the list", run.stdout)
+
+    def test_a_cfg_test_mod_loading_tests_rs_passes(self):
+        root = self.tree({"src/a/mod.rs": "#[cfg(test)]\nmod tests;\n", "src/a/tests.rs": "#[test]\nfn t() {}\n"})
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_cfg_test_file_mod_with_a_product_name_is_refused(self):
+        root = self.tree({"src/a/mod.rs": "#[cfg(test)]\nmod foo;\n", "src/a/foo.rs": "#[test]\nfn t() {}\n"})
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("src/a/mod.rs:foo", run.stdout)
+        self.assertIn("move the tests to foo_tests.rs", run.stdout)
+
+    def test_a_cfg_test_file_mod_loading_a_tests_file_passes(self):
+        root = self.tree({
+            "src/a/mod.rs": '#[cfg(tp5)]\n#[cfg(test)]\n#[path = "foo_tests.rs"]\nmod foo;\n',
+            "src/a/foo_tests.rs": "#[test]\nfn t() {}\n",
+        })
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_a_non_test_inline_mod_passes(self):
+        root = self.tree({"src/a.rs": "#[cfg(feature = \"x\")]\nmod inner {\n    fn f() {}\n}\n#[cfg(test)]\nfn helper() {}\nmod other {}\n"})
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_write_records_findings_sorted(self):
+        root = self.tree({
+            "src/b.rs": "#[cfg(test)]\nmod tests {}\n",
+            "src/a/mod.rs": "#[cfg(test)]\nmod foo;\n",
+            "src/a/foo.rs": "",
+        })
+        run = self.run_check(root, "--write")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual((root / ALLOWLIST).read_text(), "src/a/mod.rs:foo\nsrc/b.rs\n")
+        self.assertEqual(self.run_check(root).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
