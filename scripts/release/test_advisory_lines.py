@@ -1,0 +1,191 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""Each advisory's affected ranges name the release lines that need a fix.
+
+Every advisory here is made up; no real advisory data belongs in this file.
+"""
+
+import base64
+import contextlib
+import importlib.util
+import io
+import pathlib
+import sys
+import traceback
+
+_spec = importlib.util.spec_from_file_location(
+    "advisory_lines",
+    pathlib.Path(__file__).with_name("advisory_lines.py"),
+)
+check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check)
+
+TABLE_PATH = pathlib.Path(__file__).resolve().parents[2] / "docs" / "release" / "release-lines.tsv"
+L35 = "release/3.5.x"
+L40 = "docs/ranking-1-release-line"
+MAIN = "main"
+
+# (range, main's version, lines that need a fix)
+CASES = [
+    (">= 3.5.0, < 3.5.4", "4.0.0", {L35}),
+    ("= 3.5.2", "4.0.0", {L35}),
+    # A 4.0 pre-release range that ends before main's version leaves main out.
+    (">= 4.0.0-beta.1, < 4.0.0-beta.4", "4.0.0", {L40}),
+    # One that reaches main's version includes main.
+    (">= 4.0.0-beta.1, <= 4.0.0", "4.0.0", {L40, MAIN}),
+    # A range spanning two lines.
+    (">= 3.5.0, < 4.0.0-beta.2", "4.0.0", {L35, L40}),
+    (">= 3.0.0", "4.0.0", {L35, L40, MAIN}),
+    (">= 4.1.0", "4.0.0", {MAIN}),
+    # main's range follows its version: the same range drops main once main moves on.
+    (">= 4.0.0, < 4.0.3", "4.0.0", {L40, MAIN}),
+    (">= 4.0.0, < 4.0.3", "4.1.0", {L40}),
+]
+
+
+def table(main_version):
+    return check.with_main(check.load_table(TABLE_PATH.read_text(encoding="utf-8")), main_version)
+
+
+def test_each_range_names_its_lines():
+    for rng, main_version, want in CASES:
+        got = set(check.lines_for([rng], table(main_version)))
+        assert got == want, (rng, main_version, got, want)
+
+
+def test_every_table_row_is_covered_by_a_case():
+    rows = {line for line, _, _ in check.load_table(TABLE_PATH.read_text(encoding="utf-8"))}
+    covered = set().union(*(want for _, _, want in CASES))
+    assert rows | {MAIN} <= covered, rows | {MAIN} - covered
+
+
+def test_prerelease_ordering():
+    k = check.version_key
+    assert k("4.0.0-beta.9") < k("4.0.0") < k("4.0.1")
+    assert k("4.0.0-beta.9") < k("4.0.0-beta.10")
+    assert k("4.0.0-0") < k("4.0.0-beta.1")
+    assert k("3.5.3") < k("4.0.0-beta.1")
+
+
+def test_entries_are_unioned():
+    got = set(check.lines_for([">= 3.5.0, < 3.5.4", ">= 4.0.0-beta.1, < 4.0.0-beta.3"], table("4.0.0")))
+    assert got == {L35, L40}, got
+
+
+def test_range_matching_no_line_fails_closed():
+    try:
+        check.lines_for(["< 3.0.0"], table("4.0.0"))
+    except ValueError:
+        return
+    raise AssertionError("a range matching no live line passed")
+
+
+def test_unparseable_range_fails_closed():
+    for bad in ["~> 4.0", ">= 4.0.0 < 4.1.0", "", ">= banana"]:
+        try:
+            check.lines_for([bad], table("4.0.0"))
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_main_version_read_from_cargo_toml():
+    text = '[package]\nname = "mcp-gateway"\nversion = "4.1.0-alpha.1"\n\n[dependencies]\nx = { version = "9" }\n'
+    assert check.main_version_from(text) == "4.1.0-alpha.1"
+
+
+SECRET = "SECRET-ADVISORY-TEXT"
+ID = "GHSA-test-0000-0001"
+FORK = "owner/repo-ghsa-test-0000-0001"
+
+
+def advisory(ranges, fork=FORK):
+    return {
+        "ghsa_id": ID,
+        "summary": SECRET + " summary",
+        "description": SECRET + " description",
+        "cve_id": "CVE-0000-00000",
+        "private_fork": {"full_name": fork} if fork else None,
+        "vulnerabilities": [
+            {"package": {"ecosystem": "rust", "name": SECRET}, "vulnerable_version_range": r, "patched_versions": SECRET}
+            for r in ranges
+        ],
+    }
+
+
+def fake_api(advisories, pulls, main_version="4.0.0"):
+    cargo = base64.b64encode(f'[package]\nversion = "{main_version}"\n'.encode()).decode()
+
+    def api(path):
+        if "/security-advisories" in path:
+            return advisories
+        if "/contents/Cargo.toml" in path:
+            return {"content": cargo, "encoding": "base64"}
+        if path.startswith(f"repos/{FORK}/pulls"):
+            return pulls
+        raise AssertionError(f"unexpected call {path}")
+
+    return api
+
+
+def run(advisories, pulls, *args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = check.main(list(args), api=fake_api(advisories, pulls))
+    return code, out.getvalue(), err.getvalue()
+
+
+def pr(base, state="closed", merged=True):
+    return {"base": {"ref": base}, "state": state, "merged_at": "2026-01-01T00:00:00Z" if merged else None}
+
+
+def test_missing_fix_exits_1():
+    code, out, _ = run([advisory([">= 3.5.0, < 4.0.0-beta.2"])], [pr(L35)])
+    assert code == 1, code
+    assert f"{ID}\t{L35}\tfix" in out, out
+    assert f"{ID}\t{L40}\tMISSING" in out, out
+
+
+def test_every_line_fixed_exits_0():
+    code, out, _ = run([advisory([">= 3.5.0, < 4.0.0-beta.2"])], [pr(L35, "open", False), pr(L40)])
+    assert code == 0, (code, out)
+
+
+def test_unmerged_closed_pr_is_not_a_fix():
+    code, out, _ = run([advisory([">= 3.5.0, < 3.5.4"])], [pr(L35, "closed", False)])
+    assert code == 1 and f"{L35}\tMISSING" in out, (code, out)
+
+
+def test_no_private_fork_means_missing():
+    code, out, _ = run([advisory([">= 4.1.0"], fork=None)], [])
+    assert code == 1 and f"{ID}\t{MAIN}\tMISSING" in out, (code, out)
+
+
+def test_bad_range_exits_2_without_echoing_it():
+    code, out, err = run([advisory([">= 3.5.0, < 3.5.4", "~> BADRANGE"])], [])
+    assert code == 2, code
+    assert ID in out + err
+    assert "BADRANGE" not in out + err
+
+
+def test_output_names_only_ids_and_lines():
+    for ranges in ([">= 3.0.0"], ["< 3.0.0"], ["junk"]):
+        _, out, err = run([advisory(ranges)], [pr(L35)])
+        text = out + err
+        assert SECRET not in text and "CVE-0000" not in text, text
+        for r in ranges:
+            assert r not in text, text
+
+
+if __name__ == "__main__":
+    failed = 0
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
+    for name, fn in tests:
+        try:
+            fn()
+        except Exception:
+            failed += 1
+            print(f"FAIL {name}")
+            traceback.print_exc()
+    print(f"{failed} failed of {len(tests)}")
+    sys.exit(1 if failed else 0)

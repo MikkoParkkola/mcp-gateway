@@ -1,0 +1,8 @@
+# The versions each live release line ships, so an advisory's affected ranges
+# name the lines that need a fix (scripts/release/advisory_lines.py). A row is
+# from (inclusive) to (exclusive), semver order: 4.0.0-0 sorts below every 4.0
+# pre-release. main is not listed: its range starts at the version in main's
+# Cargo.toml, read at run time, and is open-ended.
+line	from	to
+release/3.5.x	3.5.0	3.6.0
+docs/ranking-1-release-line	4.0.0-0	4.1.0
