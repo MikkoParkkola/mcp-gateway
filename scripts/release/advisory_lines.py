@@ -136,8 +136,9 @@ def main_version_from(cargo_text):
     version = data.get("package", {}).get("version")
     if isinstance(version, str):
         return version
-    # Only `version.workspace = true` inherits [workspace.package]'s version.
-    if version == {"workspace": True}:
+    # Only `version.workspace = true` inherits [workspace.package]'s version;
+    # `is True` because Python also compares 1 and 1.0 equal to True.
+    if isinstance(version, dict) and version.keys() == {"workspace"} and version["workspace"] is True:
         return data["workspace"]["package"]["version"]
     raise ValueError("Cargo.toml has no readable package version")
 
