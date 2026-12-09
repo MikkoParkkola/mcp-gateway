@@ -7,6 +7,7 @@ use super::session_expiry_resend::{read_request, respond};
 use super::*;
 use crate::protocol::JsonRpcRequest;
 use crate::protocol::era::PeerEra;
+use crate::transport::upstream_tap::{CredentialSource, CredentialedSend, ListenerCredential};
 use serde_json::{Value, json};
 
 const TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -358,10 +359,10 @@ async fn a_per_call_trace_header_never_overrides_the_derived_one() {
 /// Lends a credential that carries a trace pair and baggage of its own.
 struct TracingLender;
 
-impl crate::transport::upstream_tap::CredentialSource for TracingLender {
+impl CredentialSource for TracingLender {
     fn with_credential<'a>(
         &'a self,
-        send: crate::transport::upstream_tap::CredentialedSend<'a>,
+        send: CredentialedSend<'a>,
     ) -> futures::future::BoxFuture<'a, crate::Result<reqwest::Response>> {
         let lent = vec![
             (
@@ -391,9 +392,8 @@ async fn a_listener_post_with_a_lent_or_configured_traceparent_sends_none() {
     let (url, seen, _backend) = capturing_server(false);
     let transport = transport_at(&url, &configured);
     transport.set_detected(Some(true));
-    let source: Arc<dyn crate::transport::upstream_tap::CredentialSource> =
-        Arc::new(TracingLender);
-    let credential = crate::transport::upstream_tap::ListenerCredential {
+    let source: Arc<dyn CredentialSource> = Arc::new(TracingLender);
+    let credential = ListenerCredential {
         identity_key: Some("idp:trace".to_owned()),
         source: Some(source),
     };
@@ -437,7 +437,7 @@ async fn a_cancel_post_carries_no_trace_context() {
     let (attempt, onward) = super::super::trace_forward::attempt(&request);
     let mut headers = reqwest::header::HeaderMap::new();
     super::super::trace_forward::install(&mut headers, onward.as_ref());
-    assert!(headers.contains_key("traceparent"), "premise: a pair installed");
+    assert!(headers.contains_key("traceparent"), "premise: installed");
     let sent = attempt.as_ref().unwrap_or(&request);
     drop(super::super::cancel_guard::CancelOnDrop::arm(
         &transport.client,
@@ -474,7 +474,7 @@ async fn a_notification_carries_the_onward_pair_and_no_baggage() {
         let note = sent.last().expect("the notification reached the backend");
         assert_onward(note);
         let state = "congo=t61rcWkgMzE";
-        assert_eq!(note.header("tracestate").as_deref(), Some(state), "{era:?}");
+        assert_eq!(note.header("tracestate").as_deref(), Some(state));
         assert_eq!(note.meta("tracestate"), Some(json!(state)), "{era:?}");
         assert_eq!(note.header("baggage"), None, "{era:?}");
         assert_eq!(note.meta("baggage"), None, "{era:?}");
@@ -517,7 +517,11 @@ fn every_http_post_is_classified() {
             if !rust || name.ends_with("tests.rs") {
                 continue;
             }
-            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let source = std::fs::read_to_string(&path).expect("readable");
             let mut enclosing = String::new();
             for line in source.lines() {

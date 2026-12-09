@@ -194,7 +194,7 @@ fn empty_members_count_toward_the_32_member_limit() {
     let over = format!("{},,,", real.join(","));
     assert!(!valid_tracestate(&over), "33 members with empties relayed");
     let at_limit = format!("{},,", real.join(","));
-    assert!(valid_tracestate(&at_limit), "32 members with empties refused");
+    assert!(valid_tracestate(&at_limit), "32 with empties refused");
 }
 
 #[test]
