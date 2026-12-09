@@ -67,8 +67,10 @@ pub struct Target {
 }
 
 /// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout, and reads a refusal from stderr. Dropping `child` ends
-/// the sandbox and everything in it.
+/// stdin and stdout. Its stderr belongs to the previewed package as much as
+/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. Dropping `child` ends the
+/// sandbox and everything in it.
 #[derive(Debug)]
 pub struct Started {
     pub child: tokio::process::Child,
@@ -207,14 +209,26 @@ pub(crate) struct StartFailed {
     // Read by the Linux start and probe, and by the helper-taking start that
     // only tests and fixtures build; off Linux nothing else reads it.
     #[cfg_attr(
-        not(any(target_os = "linux", test, feature = "sandbox-fixtures")),
-        expect(dead_code, reason = "only the Linux sandbox and the fixtures read it")
+        not(any(
+            target_os = "linux",
+            test,
+            feature = "sandbox-fixtures",
+            feature = "webui"
+        )),
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox, the fixtures and the preview route read it"
+        )
     )]
     pub(crate) refusal: Refusal,
-    // Read by the Linux probe, which reaps it; off Linux no start spawns one.
+    // Read by the Linux probe and the preview route, which reap it; off Linux
+    // without the web UI nothing reads it.
     #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only the Linux sandbox spawns a process")
+        not(any(target_os = "linux", feature = "webui")),
+        expect(
+            dead_code,
+            reason = "only the Linux sandbox and the preview route read it"
+        )
     )]
     pub(crate) unreaped: Option<tokio::process::Child>,
 }
@@ -234,10 +248,11 @@ fn gateway() -> Result<PathBuf, Refusal> {
 /// deadline is refused when it returns, and a refused launch first gives its
 /// killed `unshare` up to `TEARDOWN_CAP` to be reaped. A refusal after
 /// `unshare` existed carries the killed process when it was not reaped.
-// Its one test caller is the Linux tp4 uv row.
+// The web UI's preview route calls it; its one other caller is the Linux
+// tp4 uv row.
 #[cfg_attr(
-    not(all(test, target_os = "linux")),
-    expect(dead_code, reason = "the preview route calls it")
+    not(any(feature = "webui", all(test, target_os = "linux"))),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 pub(crate) async fn start_preview(
     target: &Target,
@@ -420,9 +435,12 @@ impl Availability {
 
 static AVAILABILITY: Availability = Availability::new();
 
-/// The host's answer: see [`Availability`]. Its rows ask [`ask`] on their
-/// own instances, so nothing calls this until the preview route does.
-#[expect(dead_code, reason = "the preview route calls it")]
+/// The host's answer: see [`Availability`]. The web UI's preview route asks
+/// it before each describe; its rows ask [`ask`] on their own instances.
+#[cfg_attr(
+    not(feature = "webui"),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
+)]
 pub(crate) async fn availability() -> Result<(), Refusal> {
     ask(&AVAILABILITY, gateway).await
 }
@@ -456,6 +474,52 @@ mod seam_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod staged_tests;
+
+/// The one place each refusal's user-facing text is pinned as a literal; the
+/// route's rows compare against these values, not a second copy.
+#[cfg(tp1)]
+#[cfg(test)]
+#[test]
+fn every_refusal_reads_its_pinned_text() {
+    let addable = "; the server can still be added without a preview";
+    let table = [
+        (
+            Refusal::AppArmorRestricted,
+            "command previews need unprivileged user namespaces, which this host's AppArmor \
+             restricts (kernel.apparmor_restrict_unprivileged_userns = 1); the one-time fix, \
+             as root, is the AppArmor profile in SECURITY.md, loaded with apparmor_parser -r",
+        ),
+        (
+            Refusal::UserNamespacesDisabled,
+            "command previews need user namespaces, which this host's hardening turns off \
+             (user.max_user_namespaces = 0)",
+        ),
+        (
+            Refusal::Container,
+            "command previews cannot nest their sandbox inside a container; preview from a \
+             host install",
+        ),
+        (
+            Refusal::MissingTool("util-linux unshare"),
+            "command previews need util-linux unshare, which is not installed",
+        ),
+        (
+            Refusal::Unsupported,
+            "command previews need a sandbox this platform does not have in 4.0.0",
+        ),
+        (
+            Refusal::Step("binding".to_owned()),
+            "the command preview sandbox failed at binding",
+        ),
+        (
+            Refusal::Command("its quoting does not parse".to_owned()),
+            "this command cannot be previewed: its quoting does not parse",
+        ),
+    ];
+    for (refusal, text) in table {
+        assert_eq!(refusal.to_string(), format!("{text}{addable}"));
+    }
+}
 
 /// Off Linux every preview is refused as unsupported, fetching or not (the
 /// non-Linux `os` stub).
