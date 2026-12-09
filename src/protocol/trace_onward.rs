@@ -11,7 +11,8 @@
 //! - flags keep the sampled bit only (W3C 3.2.2.5.2); version emitted as `00`
 //!   (W3C 3.2.4); a version-`00` value with extra fields is malformed;
 //! - `tracestate` relayed only when it is a valid list (W3C 3.3.1.3-3.3.1.4)
-//!   of at most 512 bytes, else dropped whole, never truncated;
+//!   of at most 512 bytes, else dropped whole, never truncated; outer OWS is
+//!   trimmed so header and `_meta` carry one string;
 //! - `baggage` never relayed;
 //! - nothing minted: no valid parent, no pair.
 
@@ -77,9 +78,11 @@ pub(crate) fn onward_with(
             };
             Onward {
                 traceparent: format!("00-{trace_id}-{span_id}-{:02x}", flags & 0x01),
+                // Trimmed once, here: a header value loses its outer OWS on
+                // the wire, so `_meta` carries the string the header does.
                 tracestate: field("tracestate")
                     .filter(|state| valid_tracestate(state))
-                    .map(str::to_owned),
+                    .map(|state| state.trim_matches([' ', '\t']).to_owned()),
             }
         });
 

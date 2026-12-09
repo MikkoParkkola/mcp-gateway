@@ -445,9 +445,9 @@ async fn stdio_followup_policy_error_does_not_consume_nonce() {
 }
 
 /// What an HTTP backend sees of the winning `_meta`: every non-trace key equal
-/// (no `tracestate` was sent, so none may appear), and a `traceparent` with the
-/// parent's version, trace id and flags but a fresh span id (the HTTP hop
-/// rewrites the span per attempt).
+/// (no `tracestate` was sent, so none may appear), and the HTTP hop's rewrite
+/// of the parent: version `00`, the same trace id, a fresh span id per attempt,
+/// and flags keeping only the sampled bit.
 fn assert_onward_meta(meta: &Value, parent: &str, cache_key: &str) {
     let mut rest = meta.clone();
     let seen = rest
@@ -461,8 +461,12 @@ fn assert_onward_meta(meta: &Value, parent: &str, cache_key: &str) {
         .split('-')
         .collect();
     let want: Vec<&str> = parent.split('-').collect();
+    let sampled = u8::from_str_radix(want[3], 16).expect("hex flags") & 0x01;
     assert_eq!(seen.len(), 4, "traceparent shape: {seen:?}");
-    assert_eq!((seen[0], seen[1], seen[3]), (want[0], want[1], want[3]));
+    assert_eq!(
+        (seen[0], seen[1], seen[3]),
+        ("00", want[1], format!("{sampled:02x}").as_str())
+    );
     let span = seen[2];
     assert!(
         span.len() == 16 && span.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),

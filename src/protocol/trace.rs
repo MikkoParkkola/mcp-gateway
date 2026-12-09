@@ -116,13 +116,14 @@ const MAX_TRACESTATE_MEMBERS: usize = 32;
 /// so it is the largest worth carrying.
 const MAX_BAGGAGE_LEN: usize = 8192;
 
-/// Printable US-ASCII: the intersection of what the `tracestate` and `baggage`
-/// grammars permit, and all this check claims.
+/// Printable US-ASCII (0x20-0x7e): no tab, no control character, nothing
+/// outside ASCII.
 ///
 /// A floor, not a grammar: it rejects control characters, CR, LF and anything
 /// outside ASCII, so a relayed field can never carry a header break or a
-/// smuggled line downstream. The `tracestate` list rules (members, keys,
-/// values, the 32-member limit) are [`onward::valid_tracestate`]'s.
+/// smuggled line downstream. It is stricter than W3C OWS, which allows a tab;
+/// this route keeps that rule unchanged. The HTTP hop's `tracestate` list
+/// rules are [`onward::valid_tracestate`]'s and are not applied here.
 fn is_printable_ascii(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
@@ -141,18 +142,13 @@ impl TraceContext {
 
         let parent = field("traceparent").and_then(Parent::parse);
         // Dropped with the parent it annotates: vendor state relayed without
-        // one reaches a backend with nothing to correlate it to. A list the
-        // HTTP hop's W3C validator accepts (its OWS may be a tab) is kept, so
-        // the meta route never drops state that hop would relay.
+        // one reaches a backend with nothing to correlate it to.
         let tracestate = parent
             .as_ref()
             .and_then(|_| field("tracestate"))
-            .filter(|value| {
-                onward::valid_tracestate(value)
-                    || (is_printable_ascii(value)
-                        && value.len() <= MAX_TRACESTATE_LEN
-                        && value.split(',').count() <= MAX_TRACESTATE_MEMBERS)
-            })
+            .filter(|value| is_printable_ascii(value))
+            .filter(|value| value.len() <= MAX_TRACESTATE_LEN)
+            .filter(|value| value.split(',').count() <= MAX_TRACESTATE_MEMBERS)
             .map(str::to_string);
         // Independent of the parent, by its own specification.
         let baggage = field("baggage")

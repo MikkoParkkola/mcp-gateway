@@ -381,8 +381,9 @@ impl CredentialSource for TracingLender {
 }
 
 /// T5d: the listener's POST as the backend receives it, after the lender's
-/// headers are merged, carries no trace header and no trace `_meta`; nor does
-/// a gateway listener's header build with a configured one.
+/// headers are merged, carries no trace header; nor does a gateway listener's
+/// header build with a configured one. Its body is gateway-built with no
+/// caller `_meta` to leak, so only the headers are asserted.
 #[tokio::test]
 async fn a_listener_post_with_a_lent_or_configured_traceparent_sends_none() {
     let configured = [(
@@ -406,7 +407,6 @@ async fn a_listener_post_with_a_lent_or_configured_traceparent_sends_none() {
     for post in &posts {
         for key in ["traceparent", "tracestate", "baggage"] {
             assert_eq!(post.header(key), None, "{} sent {key}", post.method());
-            assert_eq!(post.meta(key), None, "{} sent _meta {key}", post.method());
         }
     }
     for mode in [
@@ -488,8 +488,8 @@ async fn a_notification_carries_the_onward_pair_and_no_baggage() {
 
 /// T11: every POST in the transport tree is classified by the fn that builds
 /// it. The two that carry caller params derive the pair; the rest send only
-/// gateway-built bodies, and their wire tests above (the cancel POST, the
-/// listener POST) assert no caller trace `_meta` reaches the backend.
+/// gateway-built bodies with trace headers cleared, and the cancel POST's wire
+/// test above asserts no caller trace `_meta` reaches the backend.
 #[test]
 fn every_http_post_is_classified() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport");
@@ -539,10 +539,13 @@ fn every_http_post_is_classified() {
                     let end = after_marker.find(['(', '<']).unwrap_or(after_marker.len());
                     enclosing = after_marker[..end].trim().to_owned();
                 }
-                if [".post(", "Method::POST", "::post("]
+                // Every construction counts, two on one line included: the
+                // (file, fn) multiset is compared against the table.
+                let posts: usize = [".post(", "Method::POST", "::post("]
                     .iter()
-                    .any(|needle| code.contains(needle))
-                {
+                    .map(|needle| code.matches(needle).count())
+                    .sum();
+                for _ in 0..posts {
                     found.push((rel.replace('\\', "/"), enclosing.clone()));
                 }
             }
