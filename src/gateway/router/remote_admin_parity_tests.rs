@@ -25,6 +25,12 @@ use crate::security::TransparencyLogger;
 const BEARER: &str = "remote-admin-parity-key-4f1c";
 /// A key that is not an admin.
 const VIEWER: &str = "remote-admin-parity-viewer-9b2e";
+/// An admin key scoped to one backend no step touches, so not a gateway admin.
+const SCOPED: &str = "remote-admin-parity-scoped-3a7d";
+/// An admin key whose expiry has passed.
+const EXPIRED: &str = "remote-admin-parity-expired-6e0b";
+/// A key no longer in the key list: what a revoke leaves behind.
+const REVOKED: &str = "remote-admin-parity-revoked-1c48";
 /// The starting `gateway.yaml`, with backend `a` at `url`.
 fn start(url: &str) -> String {
     format!(
@@ -127,6 +133,19 @@ impl Gw {
             api_keys: vec![
                 key(BEARER, "parity-admin", true),
                 key(VIEWER, "parity-viewer", false),
+                ApiKeyConfig {
+                    backends: vec!["untouched".to_string()],
+                    ..key(SCOPED, "parity-scoped-admin", true)
+                },
+                ApiKeyConfig {
+                    // A fixed past instant: both gateways hold the same key.
+                    expires_at: Some(
+                        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                            .expect("a fixed instant")
+                            .with_timezone(&chrono::Utc),
+                    ),
+                    ..key(EXPIRED, "parity-expired-admin", true)
+                },
             ],
             ..Default::default()
         };
@@ -349,6 +368,49 @@ fn masked(body: &Value, side: &str) -> Value {
     body
 }
 
+/// The secret references `body` says it stored, each checked to name its
+/// field's slot: they hold a per-gateway path, time and random part.
+fn references(body: &Value, side: &str) -> Vec<String> {
+    let Some(stored) = body["secrets_stored"].as_array() else {
+        return Vec::new();
+    };
+    stored
+        .iter()
+        .map(|entry| {
+            let field = entry["field"].as_str().expect("a stored field");
+            let reference = entry["reference"].as_str().expect("a stored reference");
+            let slot = field.replace(['.', '_'], "-");
+            assert!(
+                reference.contains(&slot),
+                "{side}: the reference {reference:?} names {field}'s slot"
+            );
+            reference.to_owned()
+        })
+        .collect()
+}
+
+/// `text` with each reference, raw or with JSON/YAML-escaped backslashes (a
+/// Windows path), replaced by one placeholder.
+fn unreferenced(text: &str, references: &[String]) -> String {
+    references.iter().fold(text.to_owned(), |text, r| {
+        text.replace(&r.replace('\\', "\\\\"), "<reference>")
+            .replace(r.as_str(), "<reference>")
+    })
+}
+
+/// Two gateway.yaml texts agree parsed (`env` keys come in per-process map
+/// order) and as lines in any order, so a lost comment still shows.
+fn assert_same_yaml(cli: &str, ui: &str, argv: &[&str]) {
+    let parsed = |text: &str| crate::yaml::from_str::<Value>(text).expect("gateway.yaml parses");
+    assert_eq!(parsed(cli), parsed(ui), "{argv:?}: the same gateway.yaml");
+    let lines = |text: &str| {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    assert_eq!(lines(cli), lines(ui), "{argv:?}: gateway.yaml lines");
+}
+
 /// One step under the admin key: see [`same_as`].
 async fn same(
     pair: (&Gw, &Gw),
@@ -393,9 +455,18 @@ fn agree(
     let cli_side = format!("CLI {argv:?}");
     assert_eq!(ran.raw.0, *status, "{argv:?}: the same status");
     let answered = json_of(&ran.raw.1, &cli_side);
+    let ui_answer = json_of(body, &ui_side);
+    let (cli_refs, ui_refs) = (
+        references(&answered, &cli_side),
+        references(&ui_answer, &ui_side),
+    );
+    let mask = |value: &Value, refs: &[String], side: &str| -> Value {
+        let text = unreferenced(&masked(value, side).to_string(), refs);
+        serde_json::from_str(&text).expect("a masked body is JSON")
+    };
     assert_eq!(
-        masked(&answered, &cli_side),
-        masked(&json_of(body, &ui_side), &ui_side),
+        mask(&answered, &cli_refs, &cli_side),
+        mask(&ui_answer, &ui_refs, &ui_side),
         "{argv:?}: the same body"
     );
     assert_eq!(
@@ -412,8 +483,12 @@ fn agree(
             "{argv:?}: stdout is the gateway's body"
         );
     } else {
-        let reason = answered["error"]
+        // A UI refusal's `error` is its text; the auth layer's 401 is a
+        // JSON-RPC error whose text is `error.message`.
+        let error = &answered["error"];
+        let reason = error
             .as_str()
+            .or_else(|| error["message"].as_str())
             .unwrap_or_else(|| panic!("{argv:?}: a refusal names its error: {answered}"));
         assert!(
             ran.stderr.contains(reason),
@@ -421,14 +496,15 @@ fn agree(
             ran.stderr
         );
     }
-    assert_eq!(
-        cli_gw.yaml(),
-        ui_gw.yaml(),
-        "{argv:?}: the same gateway.yaml"
+    assert_same_yaml(
+        &unreferenced(&cli_gw.yaml(), &cli_refs),
+        &unreferenced(&ui_gw.yaml(), &ui_refs),
+        argv,
     );
+    let events = |gw: &Gw, refs: &[String]| unreferenced(&format!("{:?}", gw.events()), refs);
     assert_eq!(
-        cli_gw.events(),
-        ui_gw.events(),
+        events(cli_gw, &cli_refs),
+        events(ui_gw, &ui_refs),
         "{argv:?}: the same audit record"
     );
 }
@@ -612,4 +688,111 @@ async fn each_command_matches_the_ui_on_a_served_gateway() {
         ui_gw.events()
     );
     assert!(ui_gw.yaml().contains("found"), "premise: the adopt landed");
+}
+
+/// CLIREMOTE.16: env values from `--env-file` reach the gateway in the add
+/// request's `env`, as the UI sends them: the same answer, the same
+/// gateway.yaml (the secret value as a store reference, never as text, and an
+/// ordinary value as typed) and the same audit record.
+#[tokio::test]
+async fn a_remote_add_with_env_values_matches_the_ui() {
+    const SECRET: &str = "parity-env-secret-value-0f3e9a71c2";
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let env = json!({"API_TOKEN": SECRET, "LOG_LEVEL": "debug"});
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let file = dir.path().join("env.json");
+    std::fs::write(&file, env.to_string()).expect("the env file writes");
+    let file = file.to_str().expect("a UTF-8 temp path");
+    same(
+        (&ui_gw, &cli_gw),
+        (201, CliExit::Ok),
+        (
+            reqwest::Method::POST,
+            "/ui/api/backends",
+            Some(json!({"name": "envy", "url": "http://127.0.0.1:9/mcp", "env": env})),
+        ),
+        &[
+            "add",
+            "envy",
+            "--url",
+            "http://127.0.0.1:9/mcp",
+            "--env-file",
+            file,
+        ],
+    )
+    .await;
+    let yaml = cli_gw.yaml();
+    assert!(
+        !yaml.contains(SECRET),
+        "the secret is in gateway.yaml: {yaml}"
+    );
+    assert!(
+        yaml.contains("API_TOKEN"),
+        "premise: the env key landed: {yaml}"
+    );
+    assert!(
+        yaml.contains("LOG_LEVEL: debug"),
+        "an ordinary value stays as typed: {yaml}"
+    );
+}
+
+/// Each step's UI request and command, for a caller refused before any read.
+fn refused_steps() -> Vec<(reqwest::Method, String, Option<Value>, Vec<&'static str>)> {
+    use reqwest::Method;
+    let mut steps: Vec<_> = first_steps()
+        .into_iter()
+        .map(|(_, method, path, body, argv)| (method, path.to_owned(), body, argv.to_vec()))
+        .collect();
+    steps.extend([
+        (
+            Method::GET,
+            "/ui/api/discovery".to_owned(),
+            None,
+            vec!["discovery", "list", "--source", "gateway"],
+        ),
+        (
+            Method::POST,
+            "/ui/api/discovery/adopt".to_owned(),
+            Some(json!({"find_id": "f", "revision": "r"})),
+            vec![
+                "discovery",
+                "adopt",
+                "f",
+                "--source",
+                "gateway",
+                "--revision",
+                "r",
+            ],
+        ),
+        (
+            Method::DELETE,
+            "/ui/api/backends/a".to_owned(),
+            None,
+            vec!["remove", "a", "--yes"],
+        ),
+    ]);
+    steps
+}
+
+/// CLIREMOTE.17: a non-admin, a scoped admin, a revoked and an expired key
+/// each get the UI's refusal through every command: the same status and
+/// body, its reason verbatim, exit 3, nothing written or audited apart.
+#[tokio::test]
+async fn each_refused_credential_gets_the_ui_refusal() {
+    let url = upstream().await;
+    let (ui_gw, cli_gw) = (Gw::new(&url).await, Gw::new(&url).await);
+    let before = ui_gw.yaml();
+    for (bearer, want) in [(VIEWER, 403), (SCOPED, 403), (REVOKED, 401), (EXPIRED, 401)] {
+        for (method, path, body, argv) in refused_steps() {
+            same_as(
+                (&ui_gw, &cli_gw),
+                (bearer, (want, CliExit::AuthRefused)),
+                (method, path.as_str(), body),
+                &argv,
+            )
+            .await;
+        }
+    }
+    assert_eq!(ui_gw.yaml(), before, "premise: no refused step wrote");
 }
