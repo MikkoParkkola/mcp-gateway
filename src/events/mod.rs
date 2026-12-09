@@ -353,6 +353,8 @@ impl EventsHub {
             .map_err(|e| {
                 crate::Error::Config(format!("events store {}: {e}", store_dir.display()))
             })?;
+        let tap = tap::Tap::new()
+            .ok_or_else(|| crate::Error::Config("events tap: no randomness for its key".into()))?;
         Ok(Arc::new_cyclic(|me| Self {
             me: me.clone(),
             config: config.clone(),
@@ -371,7 +373,7 @@ impl EventsHub {
             catalogue_gate: parking_lot::Mutex::new(()),
             webhook_registry: std::sync::OnceLock::new(),
             receipts: tokio::sync::Mutex::new(()),
-            tap: tap::Tap::default(),
+            tap,
             #[cfg(test)]
             after_commit: crate::test_pause::Slot::default(),
             #[cfg(test)]
