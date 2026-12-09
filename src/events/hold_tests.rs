@@ -200,7 +200,7 @@ async fn the_cap_refusal_names_held_rows() {
         .await
         .expect_err("at the per-principal cap");
     let refused = format!("{refused:?}");
-    assert!(refused.contains("-32013"), "{refused}");
+    assert!(refused.contains("-32025"), "{refused}");
     assert!(
         refused.contains(TYPE),
         "the refusal names the held type: {refused}"

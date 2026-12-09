@@ -121,7 +121,7 @@ async fn the_hubs_refusals_answer_the_caller_and_never_forward() {
     assert_eq!(body["error"]["data"]["field"], "subscription", "{body}");
     assert_eq!(reached, 0, "never forwarded");
     let (_, body, reached) = lease(json!({"subscription": "not-a-handle"}), true).await;
-    assert_eq!(body["error"]["code"], -32012, "{body}");
+    assert_eq!(body["error"]["code"], -32024, "{body}");
     assert!(body["error"].get("data").is_none(), "{body}");
     assert_eq!(reached, 0, "never forwarded");
 }

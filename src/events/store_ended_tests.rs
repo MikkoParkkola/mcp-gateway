@@ -10,7 +10,7 @@ use crate::events::outbox::{EndedRow, EndedStamp};
 fn stamp(now: DateTime<Utc>, event_id: &str) -> EndedStamp {
     EndedStamp {
         at: now,
-        code: -32012,
+        code: -32024,
         event_id: event_id.into(),
     }
 }
@@ -89,7 +89,7 @@ fn an_ended_row_leaves_every_live_reader_and_lives_only_under_ended() {
             ended[0].row.incarnation,
             ended[0].ended.code
         ),
-        ("s1", incarnation, -32012)
+        ("s1", incarnation, -32024)
     );
     assert_eq!(ended[0].ended.event_id, "evt_n1");
     assert!(names(store.subs_dir()).is_empty(), "no live file");
@@ -220,7 +220,7 @@ fn a_notice_claims_and_signs_with_its_ended_row() {
         serde_json::from_slice(&claimed.record.body().expect("body")).expect("json");
     assert_eq!(body["name"], "subscription.ended");
     assert_eq!(body["eventId"], "evt_n1");
-    assert_eq!(body["data"]["code"], -32012);
+    assert_eq!(body["data"]["code"], -32024);
     assert_eq!(body["data"]["message"], "Forbidden");
     let mut keys: Vec<&String> = body.as_object().expect("object").keys().collect();
     keys.sort();

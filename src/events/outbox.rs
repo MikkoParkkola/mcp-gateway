@@ -220,8 +220,8 @@ impl EndedRow {
         expect(dead_code, reason = "the revoke paths, a later step, call it")
     )]
     pub(crate) fn notice_body(&self) -> Vec<u8> {
-        let message = match self.ended.code {
-            -32011 => "NotFound",
+        let message = match i32::try_from(self.ended.code) {
+            Ok(super::types::NOT_FOUND) => "NotFound",
             _ => "Forbidden",
         };
         let at = self

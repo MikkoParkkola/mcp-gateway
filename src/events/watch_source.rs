@@ -220,11 +220,11 @@ impl EventSource for WatchSource {
             // it, and this occurrence is skipped.
             return Err(RpcError::not_found());
         };
-        // Refused at subscribe; at fan-out any code but -32012 only skips the
+        // Refused at subscribe; at fan-out any code but FORBIDDEN only skips the
         // occurrence, so this never revokes (MIK-8122).
         if target.credential == CredentialUse::Account {
             return Err(RpcError {
-                code: -32014,
+                code: super::types::UNSUPPORTED,
                 message: "Unsupported",
                 data: Some(json!({"feature": "watch", "reason": "account_credential"})),
             });
