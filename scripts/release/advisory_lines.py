@@ -27,7 +27,13 @@ import tomllib
 REPO = "MikkoParkkola/mcp-gateway"
 TABLE = pathlib.Path(__file__).resolve().parents[2] / "docs" / "release" / "release-lines.tsv"
 GHSA = re.compile(r"GHSA(-[0-9a-z]{4}){3}")
-VERSION = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+# SemVer 2.0.0: no leading zeros in numbers, no empty pre-release identifiers.
+# Minor and patch may be left out (`>= 3.5` means 3.5.0), as GitHub ranges allow.
+_NUM = r"(0|[1-9]\d*)"
+_PRE_ID = r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(
+    rf"{_NUM}(?:\.{_NUM})?(?:\.{_NUM})?(?:-({_PRE_ID}(?:\.{_PRE_ID})*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
 CONSTRAINT = re.compile(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*")
 
 
@@ -39,6 +45,14 @@ def version_key(text):
     major, minor, patch, pre = m.groups()
     ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split(".")) if pre else ()
     return (int(major), int(minor or 0), int(patch or 0), 0 if pre else 1, ids)
+
+
+def _successor(key):
+    """The smallest version above `key`: X.Y.(Z+1)-0 after a release, `<pre>.0` after a pre-release."""
+    major, minor, patch, release, ids = key
+    if release:
+        return (major, minor, patch + 1, 0, ((0, 0, ""),))
+    return (major, minor, patch, 0, (*ids, (0, 0, "")))
 
 
 def parse_range(text):
@@ -54,6 +68,10 @@ def parse_range(text):
             lower = _tighter(lower, (key, op != ">"), max)
         if op in ("<=", "<", "="):
             upper = _tighter(upper, (key, op != "<"), min)
+    # Versions are discrete: `> v` starts at v's successor, so a range like
+    # `> 4.0.0, < 4.0.1-0`, which holds no version, overlaps nothing.
+    if lower and not lower[1]:
+        lower = (_successor(lower[0]), True)
     return lower, upper
 
 
@@ -86,12 +104,16 @@ def with_main(table, main_version):
 
 
 def lines_for(ranges, table):
-    """The lines any of `ranges` touches; ValueError when one is unreadable or none matches."""
+    """The lines `ranges` touch; ValueError when one is unreadable or any one matches no line."""
     spans = [((version_key(lo), True), (version_key(hi), False) if hi else None) for _, lo, hi in table]
     hit = set()
     for text in ranges:
         rng = parse_range(text or "")
-        hit |= {table[i][0] for i, span in enumerate(spans) if _overlaps(rng, span)}
+        matched = {table[i][0] for i, span in enumerate(spans) if _overlaps(rng, span)}
+        # Each entry must map on its own: a mapped entry must not hide an unmapped one.
+        if not matched:
+            raise ValueError("an affected range matches no live release line")
+        hit |= matched
     if not hit:
         raise ValueError("matches no live release line")
     # main's version is the next unreleased one, so a draft range ends below it
@@ -105,15 +127,23 @@ def lines_for(ranges, table):
 
 def main_version_from(cargo_text):
     data = tomllib.loads(cargo_text)
-    return data.get("package", {}).get("version") or data["workspace"]["package"]["version"]
+    version = data.get("package", {}).get("version")
+    # `version.workspace = true` inherits [workspace.package]'s version.
+    return version if isinstance(version, str) else data["workspace"]["package"]["version"]
 
 
 def gh_api(path):
-    out = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
+    try:
+        out = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
+    except OSError:
+        raise RuntimeError("gh could not start") from None
     if out.returncode:
         # gh's own error, never the response body.
         raise RuntimeError(f"gh api failed ({out.returncode})")
-    pages = json.loads(out.stdout)
+    try:
+        pages = json.loads(out.stdout)
+    except ValueError:
+        raise RuntimeError("gh returned unreadable output") from None
     return [x for page in pages for x in page] if all(isinstance(p, list) for p in pages) else pages[0]
 
 
@@ -127,16 +157,28 @@ def fixed_lines(api, advisory):
 
 def main(argv=None, api=gh_api):
     ids = sys.argv[1:] if argv is None else argv
+    bad = [str(n) for n, i in enumerate(ids, 1) if not GHSA.fullmatch(i)]
+    if bad:
+        # By position only: the argument text may be private.
+        print(f"error: argument {', '.join(bad)} is not an advisory id", file=sys.stderr)
+        return 2
+    try:
+        return _check(ids, api)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # The kind only: a message could quote a response.
+        print(f"error: unexpected {type(exc).__name__}", file=sys.stderr)
+    return 2
+
+
+def _check(ids, api):
     cargo = api(f"repos/{REPO}/contents/Cargo.toml?ref=main")
     table = with_main(
         load_table(TABLE.read_text(encoding="utf-8")),
         main_version_from(base64.b64decode(cargo["content"]).decode()),
     )
     if ids:
-        bad = [i for i in ids if not GHSA.fullmatch(i)]
-        if bad:
-            print(f"error: not an advisory id: {' '.join(bad)}", file=sys.stderr)
-            return 2
         advisories = [api(f"repos/{REPO}/security-advisories/{i}") for i in ids]
     else:
         advisories = api(f"repos/{REPO}/security-advisories?state=draft&per_page=100")
@@ -151,7 +193,7 @@ def main(argv=None, api=gh_api):
             lines = lines_for([e.get("vulnerable_version_range") for e in entries], table)
         except ValueError as exc:
             # The message names the failure kind only; the range text stays private.
-            print(f"{gid}\terror: {exc}")
+            print(f"{gid}\terror: {exc}", file=sys.stderr)
             worst = 2
             continue
         fixed = fixed_lines(api, adv)
@@ -165,8 +207,4 @@ def main(argv=None, api=gh_api):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(2)
+    sys.exit(main())
