@@ -237,15 +237,27 @@ async fn prepared_with(
     fx
 }
 
+/// The runtime every row here measures on: one blocking-pool thread, kept
+/// alive for the row's length. Custody runs in `spawn_blocking` and the meter
+/// counts every thread, so a pool thread started inside a reading would land
+/// in it. A stock pool starts one whenever none is idle at that instant (the
+/// last task's thread not parked yet on a loaded runner, or retired after its
+/// 10 s keep-alive); here the call queues for the one warm thread instead.
+fn metered_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .thread_keep_alive(std::time::Duration::from_secs(3_600))
+        .build()
+        .expect("runtime")
+}
+
 /// ALLOC.1 + ALLOC.2 for one refusal kind: at 1 and 3 MiB the refusal's
 /// error is pinned, the verdict is shown to run on the per-user target and
 /// not on the plain one, and its share is within the cap and the same at
 /// both sizes.
 fn verdict_share_is_capped(kind: &str, nonce: impl Fn(&str) -> Option<Value>, expected: &str) {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let rt = metered_runtime();
     rt.block_on(async {
         let fx = prepared(kind, &nonce).await;
         let (empty_reply, empty) = refused(&fx, None, nonce(&format!("{kind}-0-0")), 0).await;
@@ -299,13 +311,17 @@ fn verdict_share_is_capped(kind: &str, nonce: impl Fn(&str) -> Option<Value>, ex
                 );
             }
             // One tagged line per reading (forwarded by the isolated child): the
-            // per-user extra the ceiling is set from, and its parts.
+            // per-user extra the ceiling is set from, its parts, and both raw
+            // readings, so a one-off shows which target paid it.
             println!(
-                "\n{TAG}ALLOC.2 {kind} size={size} extra={} large={} large_bytes={} small_bytes={}",
+                "\n{TAG}ALLOC.2 {kind} size={size} extra={} large={} large_bytes={} small_bytes={} \
+                 per_user=[{}] plain=[{}]",
                 share.large_bytes + share.small_bytes,
                 share.large,
                 share.large_bytes,
-                share.small_bytes
+                share.small_bytes,
+                readings[0],
+                readings[1]
             );
             shares.push(share);
         }
@@ -370,10 +386,7 @@ fn the_meter_sees_this_payload() {
     if isolate(&test_path("the_meter_sees_this_payload")) {
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let rt = metered_runtime();
     rt.block_on(async {
         let payload = nested(1 << 20);
         let (copy, measured) = measure_async(|| async {
@@ -415,6 +428,52 @@ fn the_meter_sees_this_payload() {
             "the blocking pool's allocation is seen: {one}"
         );
         drop(block);
+    });
+}
+
+/// A measured blocking call never starts a pool thread on [`metered_runtime`]:
+/// with the one warm thread held busy, the call queues for it and costs what
+/// it costs with that thread idle. On a stock runtime the busy reading also
+/// pays a new thread's start, the one-off the pin keeps out of every row here.
+#[test]
+fn a_measured_blocking_call_never_starts_a_pool_thread() {
+    if isolate(&test_path(
+        "a_measured_blocking_call_never_starts_a_pool_thread",
+    )) {
+        return;
+    }
+    metered_runtime().block_on(async {
+        // Start the pool's one thread unmetered.
+        tokio::task::spawn_blocking(|| ())
+            .await
+            .expect("the blocking pool starts");
+        let ((), idle) = measure_async_process_wide(|| async {
+            tokio::task::spawn_blocking(|| ())
+                .await
+                .expect("the blocking task");
+        })
+        .await;
+        // The holder takes the idle thread as it is spawned, and keeps it
+        // until the measured call has been handed to the pool.
+        let held = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let holder = {
+            let held = std::sync::Arc::clone(&held);
+            tokio::task::spawn_blocking(move || {
+                held.wait();
+            })
+        };
+        let ((), busy) = measure_async_process_wide(|| async {
+            let call = tokio::task::spawn_blocking(|| ());
+            held.wait();
+            call.await.expect("the blocking task");
+        })
+        .await;
+        holder.await.expect("the holder");
+        assert_eq!(
+            (busy.calls, busy.bytes),
+            (idle.calls, idle.bytes),
+            "a call made with the pool's thread busy allocated more: busy {busy}, idle {idle}"
+        );
     });
 }
 
@@ -466,10 +525,7 @@ fn a_refused_meta_call_costs_its_parse_plus_a_fixed_cap() {
     )) {
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let rt = metered_runtime();
     rt.block_on(async {
         let fx = prepared("missing", &|_| None).await;
         let plain = Some(("plain", "echo"));
@@ -578,10 +634,7 @@ fn a_refused_call_pays_no_payload_term_for_the_sanitizer() {
     )) {
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let rt = metered_runtime();
     rt.block_on(async {
         let plain = Some(("plain", "echo"));
         let mut cost = std::collections::HashMap::new();
@@ -639,10 +692,7 @@ fn a_dirty_argument_key_buys_no_copy_of_the_payload() {
     )) {
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let rt = metered_runtime();
     rt.block_on(async {
         let plain = Some(("plain", "echo"));
         let mut cost = std::collections::HashMap::new();
