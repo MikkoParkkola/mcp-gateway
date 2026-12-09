@@ -89,13 +89,27 @@ fn google_descriptor(client_id: &str, scope: &str) -> Value {
     })
 }
 
-fn two_google_descriptors() -> Value {
+/// The same descriptor pointed at a non-Google issuer and endpoints. The
+/// `provider` label stays `google`: the label alone never makes a descriptor
+/// Google's, the issuer does.
+fn non_google_descriptor(client_id: &str, scope: &str) -> Value {
+    let mut descriptor = google_descriptor(client_id, scope);
+    descriptor["issuer"] = json!("https://login.example.com");
+    descriptor["authorization_endpoint"] = json!("https://login.example.com/authorize");
+    descriptor["token_endpoint"] = json!("https://login.example.com/token");
+    descriptor["revocation_endpoint"] = json!("https://login.example.com/revoke");
+    descriptor
+}
+
+/// Two descriptors sharing the provider label, only one of them Google's:
+/// startup allows one Google descriptor, so a second one cannot anchor this.
+fn two_descriptors_one_google() -> Value {
     json!({
         "gmail-personal": google_descriptor(
             "1000.apps.googleusercontent.com",
             "https://www.googleapis.com/auth/gmail.readonly"
         ),
-        "calendar-personal": google_descriptor(
+        "calendar-personal": non_google_descriptor(
             "2000.apps.googleusercontent.com",
             "https://www.googleapis.com/auth/calendar.readonly"
         ),
@@ -105,7 +119,7 @@ fn two_google_descriptors() -> Value {
 #[test]
 fn configured_personal_managed_descriptors_roundtrip_without_custody_or_secret_resolution() {
     let root = tempfile::TempDir::new().unwrap();
-    let fx = fixture(root.path(), true, Some(&two_google_descriptors()));
+    let fx = fixture(root.path(), true, Some(&two_descriptors_one_google()));
 
     let evaluated =
         Config::load_evaluated(Some(&fx.config)).expect("valid descriptor config must evaluate");
@@ -352,4 +366,57 @@ fn managed_descriptor_requires_accounts_enabled_while_disabled_store_only_stays_
         dumped["accounts"].get("descriptors"),
         Some(value) if !value.is_null()
     ));
+}
+
+/// Google's revoke removes the user's grant for every client in the Cloud
+/// project, so disconnecting one Google descriptor would silently disconnect
+/// any other. Startup allows exactly one `personal_managed` descriptor whose
+/// issuer is Google's, whatever its client id.
+#[test]
+fn a_second_google_descriptor_is_refused_at_startup() {
+    const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
+    const CALENDAR: &str = "https://www.googleapis.com/auth/calendar.readonly";
+    const FIRST: &str = "1000.apps.googleusercontent.com";
+    let root = tempfile::TempDir::new().unwrap();
+
+    // Distinct clients, and one client shared by two descriptors: both refused,
+    // naming the second account id in map order.
+    for (dir, second_client) in [
+        ("distinct", "2000.apps.googleusercontent.com"),
+        ("shared", FIRST),
+    ] {
+        let fx = fixture(
+            &root.path().join(dir),
+            true,
+            Some(&json!({
+                "a-gmail": google_descriptor(FIRST, GMAIL),
+                "b-calendar": google_descriptor(second_client, CALENDAR),
+            })),
+        );
+        let err = Config::load_evaluated(Some(&fx.config))
+            .expect_err("a second Google descriptor must be refused");
+        let text = err.to_string();
+        assert!(
+            text.contains("b-calendar")
+                && text.contains("only one personal_managed Google descriptor"),
+            "{dir}: {text}"
+        );
+    }
+
+    // ANCHOR: one Google descriptor loads.
+    let one = fixture(
+        &root.path().join("one-google"),
+        true,
+        Some(&json!({ "a-gmail": google_descriptor(FIRST, GMAIL) })),
+    );
+    Config::load_evaluated(Some(&one.config)).expect("one Google descriptor must be accepted");
+
+    // ANCHOR: a non-Google second descriptor is unaffected.
+    let mixed = fixture(
+        &root.path().join("one-google-one-other"),
+        true,
+        Some(&two_descriptors_one_google()),
+    );
+    Config::load_evaluated(Some(&mixed.config))
+        .expect("one Google plus one non-Google descriptor must be accepted");
 }
