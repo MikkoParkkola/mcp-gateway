@@ -20,7 +20,9 @@ and macro input are not told apart from module scope; a multiline
 `cfg(test)` can be misread; an explicit re-export plus an overlapping glob
 list one binding twice; one module declared with several `#[path]` variants
 is read once; `pub use{..}` with no space, spaces around `::`, an alias of a
-module alias, and `super::` globs or module re-exports are not followed;
+module alias, and `super::` globs or module re-exports are not followed; a
+glob or alias cycle that leads back to a module under a different path (an
+alias) is cut there, so items reachable only along that path are missed;
 `extract_lib` and the snapshot read use-trees separately.
 
 cli (subcommands and flags): membership is tests/cli_surface_inventory.rs
