@@ -60,7 +60,7 @@ pub(crate) struct EnvInputs {
 }
 
 /// The values `inputs` name, as the local add resolves them.
-type EnvValues = Result<std::collections::BTreeMap<String, String>, EnvRefusal>;
+pub(crate) type EnvValues = Result<std::collections::BTreeMap<String, String>, EnvRefusal>;
 
 /// Where a parsed command runs.
 #[derive(Debug)]
@@ -394,12 +394,14 @@ pub(crate) const SNAPSHOT_NOTE: &str =
 /// Send `call` through api's validation and `send`, once, and apply its check.
 /// `values` resolves the call's env inputs, if any, before anything is sent;
 /// each resolved value is then redacted from what api prints of the answer.
+/// `stdin` is standard input, read only for a `--file -`.
 pub(crate) async fn run_with<F, Fut>(
     call: &Call,
     base: &str,
     tls: &LinkTls,
     lookup: impl Fn(&str) -> Option<String>,
     values: impl FnOnce(&EnvInputs) -> EnvValues,
+    stdin: impl FnOnce() -> Result<Vec<u8>, String>,
     send: F,
 ) -> CliOutcome
 where
@@ -450,7 +452,7 @@ where
         base,
         tls,
         lookup,
-        || Err("no stdin".to_owned()),
+        stdin,
         &also,
         |request| {
             let reply = send(request);
@@ -534,6 +536,7 @@ pub(crate) async fn run_for_tests(
                 read_env_file,
             )
         },
+        || Err("a parity row has no stdin".to_owned()),
         |request| async move {
             let reply = admin_call_url(
                 request.method,
@@ -592,6 +595,7 @@ pub(crate) async fn run(
                         read_env_file,
                     )
                 },
+                super::api::read_stdin,
                 |request| async move {
                     admin_call_url(
                         request.method,

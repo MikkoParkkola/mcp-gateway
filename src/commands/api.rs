@@ -74,14 +74,7 @@ pub async fn run_api_command(
                             None
                         }
                     },
-                    || {
-                        let mut input = Vec::new();
-                        std::io::stdin()
-                            .take(BODY_LIMIT + 1)
-                            .read_to_end(&mut input)
-                            .map_err(|e| e.to_string())?;
-                        Ok(input)
-                    },
+                    read_stdin,
                     |request| async move {
                         admin_call_url(
                             request.method,
@@ -344,9 +337,20 @@ fn body_of(
         })
 }
 
+/// Standard input, read to one byte past the body bound so an oversize body
+/// is refused by [`read_data`], never truncated.
+pub(super) fn read_stdin() -> Result<Vec<u8>, String> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .take(BODY_LIMIT + 1)
+        .read_to_end(&mut input)
+        .map_err(|e| e.to_string())?;
+    Ok(input)
+}
+
 /// The `--data` bytes from stdin (`-`), a file (`@path`) or the argument
 /// itself, refused above 16 MiB.
-fn read_data(
+pub(super) fn read_data(
     data: Option<&str>,
     stdin: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<Option<Vec<u8>>, CliError> {

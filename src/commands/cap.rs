@@ -29,8 +29,10 @@ use server_scan::cap_discover;
 
 /// Run a `cap` subcommand (validate, list, import, test, discover, install, search, ...).
 #[allow(clippy::too_many_lines)]
-pub async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
+pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
     match cmd {
+        // `remote_admin::route` sends these to the gateway before local dispatch.
+        CapCommand::Remote(_) => unreachable!("cap remote is routed to the gateway"),
         CapCommand::Validate { file, json } => {
             cap_validate(file, Render::from_json_flag(json)).await
         }
