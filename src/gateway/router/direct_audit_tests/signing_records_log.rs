@@ -157,7 +157,7 @@ async fn w1_a_refused_replay_delivery_joins_its_record() {
     let refusal = all.last().expect("the refusal's record");
     let delivered: Vec<Value> = log_text(&fx)
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect();
     let last = delivered.last().expect("the refusal's delivery record");
