@@ -132,6 +132,14 @@ def table_problems(st) -> list[str]:
     out = []
     for os_kind, shards in st.SHARDS.items():
         lib_filters, globs, kinds, bins = [], [], set(), 0
+        interleaved = set(getattr(st, "INTERLEAVED", {}).get(os_kind, ()))
+        lib_legs = {name for name, steps in shards.items() if any("--lib" in a for _, a, _, _ in steps)}
+        # Interleaved legs split every part binary's sorted list by position (shard_tests' leg_names, which holds
+        # each test once by construction): they carry no filter, there are two or more, and then every lib leg is one.
+        if interleaved and (len(interleaved) < 2 or interleaved != lib_legs
+                            or any(t for leg in interleaved for _, _, t, _ in shards.get(leg, []))):
+            out.append(f"{os_kind}: interleaved legs {sorted(interleaved)} must be all of its lib legs "
+                       f"{sorted(lib_legs)}, at least two, with no test args")
         for name, steps in shards.items():
             for step, args, test_args, floor in steps:
                 if floor <= 0:
@@ -139,7 +147,7 @@ def table_problems(st) -> list[str]:
                 if "--lib" in args:
                     kinds.add("lib")
                     # Part legs split the lib by part, not by filter: test_macos_parts.py holds their partition.
-                    if step != "parts":
+                    if step != "parts" and name not in interleaved:
                         lib_filters.append(tuple(test_args))
                 if "--doc" in args:
                     kinds.add("doc")
@@ -395,6 +403,12 @@ def self_test(jobs: dict, st) -> None:
         assert table_problems(st), "a lib split that is not a complement passed"
     finally:
         st.SHARDS["linux"]["lib-b"] = saved
+    # A filtered lib leg beside the interleaved ones would run its tests twice.
+    st.SHARDS["linux"]["lib-x"] = [("suite", ["--lib"], [st.LIB_SPLIT], 1)]
+    try:
+        assert [p for p in table_problems(st) if "interleaved legs" in p], "a filtered leg beside interleaved passed"
+    finally:
+        del st.SHARDS["linux"]["lib-x"]
     # The library whole, in one unfiltered shard, is complete too; a second
     # lib shard beside it, filtered or not, would run some tests twice.
     linux = st.SHARDS["linux"]

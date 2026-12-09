@@ -261,18 +261,17 @@ def _shard(leg: str) -> list[tuple[str, list[str], list[str], int]]:
 
 
 def lib_listing(leg: str, lib_bin: str) -> set[str]:
-    """Ask the fetched part binaries which tests this leg runs, through shard_tests' own checks and filters, so
+    """Ask the fetched part binaries which tests this leg runs, through shard_tests' own checks and leg_names, so
     the names match what the shard step will run."""
     binaries, problems = shard_tests.part_binaries(lib_bin)
     if problems or not binaries:
         raise Full("listing unread")
     names: set[str] = set()
     for binary in binaries.values():
-        for _step, _cargo, test_args, _floor in _shard(leg):
-            try:
-                names |= shard_tests.listed(binary, test_args, "linux")
-            except (OSError, RuntimeError):
-                raise Full("listing unread") from None
+        try:
+            names |= set(shard_tests.leg_names(binary, "linux", leg))
+        except (OSError, RuntimeError):
+            raise Full("listing unread") from None
     if not names:
         raise Full("listing unread")
     return names

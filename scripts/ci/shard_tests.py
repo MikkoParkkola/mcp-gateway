@@ -7,8 +7,9 @@ The Tests, Windows check and macOS check suites run as shards. Each shard is
 a plain `cargo test` over a subset of test targets. The shards of one OS are
 exact complements of the command that job ran before sharding:
 
-- the library is split by a libtest filter and the matching `--skip` (Windows
-  cuts it by module filters into four lib legs, each skipping the filters of
+- the library is split by position (Linux: each INTERLEAVED leg runs every other name of each part binary's
+  sorted list, by exact name, and its libtest logfile must report exactly those names), by a libtest filter and
+  the matching `--skip` (Windows cuts it by module filters into four lib legs, each skipping the filters of
   the legs before it), or run whole in one shard (macOS). Filters match substrings of
   the test path, so a module filter also takes its nested paths;
 - the integration targets are split by `--test` glob classes `[a-l]*` and
@@ -67,8 +68,15 @@ BASE = ["test", "--all-features", "--no-fail-fast"]
 
 # (step, cargo args after `cargo test --all-features --no-fail-fast`,
 #  libtest args before the OS skips, floor of selected tests)
-_LIB_A = ("suite", ["--lib"], [LIB_SPLIT])
-_LIB_B = ("suite", ["--lib"], ["--skip", LIB_SPLIT])
+# Linux's lib legs split by position, not by filter: a filter split tracks module names, and the modules' run times
+# drift apart (gateway:: alone ran 25 min against 16 for the rest). Each INTERLEAVED leg takes every k-th name of a
+# part binary's sorted list (leg_names), so every module, slow or fast, lands about evenly in each leg, with no list
+# to retune; together the legs take each listed test exactly once by construction.
+INTERLEAVED = {"linux": ("lib-a", "lib-b")}
+# The bytes of exact names one leg passes to one part binary. Linux's ARG_MAX is 2 MiB. Every test line in the two
+# former legs' logs (jobs 148523854852, 148523854833) adds up to 2.07 MB of names, longest 188 bytes: one leg's share
+# of one of five parts is a fraction of that. This stops a leg loudly long before exec would refuse it.
+ARG_BUDGET = 1 << 20
 # Windows runs its library from one shared exe in four legs, so a leg costs setup only, not a
 # compile. gateway:: is cut in two (router and server first, then the rest of it), security::
 # runs on its own, and lib-b takes whatever is left. Each leg skips the filters of the legs
@@ -88,8 +96,10 @@ _WIN_LIB_B = ("suite", ["--lib"], [*_WIN_SKIP_FIRST, "--skip", LIB_SPLIT, "--ski
 SHARDS: dict[str, dict[str, list[tuple[str, list[str], list[str], int]]]] = {
     # Floors: the selections measured by the MIK-8482 probe (run 39135535466).
     "linux": {
-        "lib-a": [(*_LIB_A, 5353)],
-        "lib-b": [(*_LIB_B, 6941)],
+        # INTERLEAVED legs: no filter; each takes its share of every part binary's sorted list. Floors: half the
+        # former gateway:: / rest floors' sum (5353 + 6941), since each leg now takes half of every module.
+        "lib-a": [("suite", ["--lib"], [], 6147)],
+        "lib-b": [("suite", ["--lib"], [], 6147)],
         "int-a": [("suite", ["--bins", "--test", GLOB_A], [], 365)],
         "int-b": [("suite", ["--test", GLOB_B], [], 1371), ("doc", ["--doc"], [], 55)],
     },
@@ -412,6 +422,9 @@ def run_steps(os_kind: str, shard: str, program: tuple[str, ...] = ("cargo",)) -
     if any(step == "parts" for step, _, _, _ in SHARDS[os_kind][shard]):
         # Never a whole `cargo test --lib`: the leg's parts are built one at a time.
         return [f"{shard} builds lib test parts; run it with run-prebuilt-parts {os_kind} {shard} --build <dir>"]
+    if shard in INTERLEAVED.get(os_kind, ()):
+        # Its share is a list of exact names per part binary, which a `cargo test` filter cannot express.
+        return [f"{shard} runs its share of the part binaries by name; run it with run-prebuilt-parts {os_kind} {shard} <dir>"]
     failed = []
     tmp = tempfile.mkdtemp(prefix="shard-tmp-") if os_kind in TMP_GUARDED else None
     runner = runner_config(write_runner(tmp)) if tmp else []
@@ -531,7 +544,7 @@ def self_test() -> int:
     ))
     os.environ["PLANT_LEAK"] = "1"
     try:
-        planted = run_steps("linux", "lib-a", fake)
+        planted = run_steps("linux", "int-a",fake)
     finally:
         del os.environ["PLANT_LEAK"]
     assert planted == ["left in TMPDIR: .tmpAbC123.hwm (0B)"], planted
@@ -547,12 +560,12 @@ def self_test() -> int:
         # A failing entry lists every file, so the last one can name the writer.
         assert contents(leftover, None).endswith(
             f"{os.path.join('tasks', 'task-d.json')} 2B"), contents(leftover, None)
-    assert run_steps("linux", "lib-a", fake) == [], "the control run must stay green"
+    assert run_steps("linux", "int-a",fake) == [], "the control run must stay green"
     # K6 on a cargo shard's run path: a report a test printed (raw stderr, merged into the step's
     # output) fails the shard once, by its test, beside the control run above that stays green.
     os.environ["PLANT_UNKEPT"] = "1"
     try:
-        reported = run_steps("linux", "lib-a", fake)
+        reported = run_steps("linux", "int-a",fake)
     finally:
         del os.environ["PLANT_UNKEPT"]
     assert reported == ["unkept temp dir: shutdown save at /tmp/.tmpZz9Yy8/s.json; created by a::b::row"], \
@@ -619,7 +632,7 @@ def self_test() -> int:
     assert fake_dir != fake, "the planted folder must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        planted = run_steps("linux", "lib-a", fake_dir)
+        planted = run_steps("linux", "int-a",fake_dir)
     finally:
         del os.environ["PLANT_LEAK"]
     # Every file is named, the fourth too: no "+1 more" hides the writer.
@@ -635,7 +648,7 @@ def self_test() -> int:
     assert fake_home != fake, "the planted home must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        home_run = run_steps("linux", "lib-a", fake_home)
+        home_run = run_steps("linux", "int-a",fake_home)
     finally:
         del os.environ["PLANT_LEAK"]
     assert home_run == ["left in TMPDIR: .tmpHoMe12 (tasks/stdio/store.lease 0B)"], home_run
@@ -647,7 +660,7 @@ def self_test() -> int:
     assert fake_known != fake, "the planted former known source must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        known_run = run_steps("linux", "lib-a", fake_known)
+        known_run = run_steps("linux", "int-a",fake_known)
     finally:
         del os.environ["PLANT_LEAK"]
     assert known_run == ["left in TMPDIR: .tmpKnoWn1 (audit.jsonl.hwm 0B)"], known_run
@@ -672,6 +685,7 @@ def self_test() -> int:
         assert unexpected(found, synthetic) == [".tmpLink01", ".tmpStray1"], found
     per_binary_rows()
     prebuilt_rows()
+    interleave_rows()
     unkept_rows()
     logfile_rows()
     built_parts_rows()
@@ -724,7 +738,7 @@ def self_test() -> int:
             assert not os.path.exists(home_given(os_kind)), (os_kind, "the shard removes its home")
         os.environ["RECORD_RC"] = "1"
         try:
-            failed = run_steps("linux", "lib-a", recorder)
+            failed = run_steps("linux", "int-a",recorder)
         finally:
             del os.environ["RECORD_RC"]
         assert any("cargo exited 1" in f for f in failed), failed
@@ -732,7 +746,7 @@ def self_test() -> int:
         # C2: an ambient TESTS_REQUIRE_ALL=0 survives, so a developer can opt out locally; the shard only fills in an unset one.
         os.environ["TESTS_REQUIRE_ALL"] = "0"
         try:
-            assert run_steps("linux", "lib-a", recorder) == [], "the opt-out run"
+            assert run_steps("linux", "int-a",recorder) == [], "the opt-out run"
         finally:
             del os.environ["TESTS_REQUIRE_ALL"]
         assert json.load(open(record, encoding="utf-8"))["TESTS_REQUIRE_ALL"] == "0", "an ambient 0 survives"
@@ -742,7 +756,9 @@ def self_test() -> int:
                 f.write(f"#!{sys.executable}\n{recorder_src}")
             with open(binary + ".root", "w", encoding="utf-8") as f:  # as export-lib leaves it
                 f.write(ROOT + "\n")
-            single = next(name for name, steps in SHARDS["linux"].items() if len(steps) == 1)
+            # A single-step leg the recorder can stand in for whole: an INTERLEAVED leg would run only listed names.
+            single = "int-a"
+            assert len(SHARDS["linux"][single]) == 1 and single not in INTERLEAVED["linux"], single
             assert run_prebuilt("linux", single, binary) == 0, "the prebuilt control run"
             assert not os.path.exists(home_given("linux")), "a prebuilt shard removes its home"
     finally:
@@ -761,11 +777,11 @@ def self_test() -> int:
     ))
     os.environ["PLANT_FORGOTTEN"] = "1"
     try:
-        forgot = run_steps("linux", "lib-a", forgetful)
+        forgot = run_steps("linux", "int-a",forgetful)
     finally:
         del os.environ["PLANT_FORGOTTEN"]
     assert len(forgot) == 1 and forgot[0].startswith("left in TMPDIR: mcp-gateway-test-home-"), forgot
-    assert run_steps("linux", "lib-a", forgetful) == [], "given the shard's home, no fallback is built"
+    assert run_steps("linux", "int-a",forgetful) == [], "given the shard's home, no fallback is built"
     parts_rows()
     with_home_rows()
     export_home_rows()
@@ -1153,6 +1169,7 @@ def built_parts_root_rows() -> None:
 def prebuilt_rows() -> None:
     """The lib test binary is found in cargo's JSON and exported, and a shared-build leg run from it counts its
     selection against its floor, fails on a red binary and keeps the TMPDIR guard."""
+    global ARG_BUDGET
     art = {"reason": "compiler-artifact", "target": {"kind": ["lib"], "name": "mcp_gateway"},
            "profile": {"test": True}, "executable": "/t/deps/mcp_gateway-1"}
     other = [json.dumps({**art, "target": {"kind": ["bin"]}}), json.dumps({**art, "profile": {"test": False}}),
@@ -1162,16 +1179,22 @@ def prebuilt_rows() -> None:
     with tempfile.TemporaryDirectory() as root:
         fake = os.path.join(root, "fake-tests")
 
-        # `--list`: the whole set is gateway::a, gateway::b and other::c; each half lists its own
-        # unless LIST says otherwise (overlap: the skip half lists gateway::a too; gap: it drops c).
-        def binary(body: str, lists: str = "ok") -> None:
-            skip_half = {"ok": "other::c", "overlap": "gateway::a other::c", "gap": ""}[lists]
+        # `--list`: the whole set, LIST or gateway::a gateway::b other::c. A run writes `ok <name>` to its --logfile
+        # for each name it is given (BEHAVE: short drops the first, extra adds other::z, nolog writes no file) and
+        # touches RAN when that is set.
+        def binary(body: str) -> None:
             with open(fake, "w") as f:
                 f.write("#!/bin/sh\n"
-                        'if [ "$1" = --list ]; then shift 3\n'
-                        '  case "$1 $2" in "gateway:: "*) n="gateway::a gateway::b";; "--skip gateway::") n="' + skip_half + '";;'
-                        ' *) n="gateway::a gateway::b other::c";; esac\n'
-                        '  for t in $n; do echo "$t: test"; done; exit 0; fi\n'
+                        'if [ "$1" = --list ]; then\n'
+                        '  for t in ${LIST:-gateway::a gateway::b other::c}; do echo "$t: test"; done; exit 0; fi\n'
+                        '[ -n "${RAN:-}" ] && touch "$RAN"\n'
+                        'b=${BEHAVE:-ok}; lf=; p=; for a; do [ "$p" = --logfile ] && lf=$a; p=$a; done\n'
+                        'if [ -n "$lf" ] && [ "$b" != nolog ]; then s=\n'
+                        '  for a; do [ "$a" = --exact ] && break\n'
+                        '    [ "$b" = short ] && [ -z "$s" ] && { s=1; continue; }\n'
+                        '    echo "ok $a" >> "$lf"; done\n'
+                        '  [ "$b" = extra ] && echo "ok other::z" >> "$lf"\n'
+                        'fi\n'
                         f"{body}\n")
             os.chmod(fake, 0o644)  # run_prebuilt restores the exec bit an artifact drops
             with open(fake + ".root", "w") as f:  # export-lib's record of where it built
@@ -1203,6 +1226,32 @@ def prebuilt_rows() -> None:
         said = out.buffer.getvalue().decode()
         want = "::error::linux lib-a unkept temp dir: shutdown save at /tmp/.tmpPb4Qr5/s.json; created by gateway::a"
         assert rc == 1 and want in said, f"a prebuilt leg whose test printed an unkept report passed: rc {rc}"
+        # The interleaved legs' guards, beside the clean runs above: a binary that ran one assigned test fewer, one
+        # more, or wrote no logfile fails the leg; an empty share and an over-budget share run nothing.
+        binary(lok)
+        quiet = lambda: contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+        for behave in ("short", "extra", "nolog"):
+            os.environ["BEHAVE"] = behave
+            try:
+                with quiet():
+                    rc = run_prebuilt("linux", "lib-a", fake)
+            finally:
+                del os.environ["BEHAVE"]
+            assert rc == 1, f"a leg whose binary's logfile was {behave} passed"
+        ran = os.path.join(root, "ran")
+        os.environ.update(RAN=ran, LIST="gateway::a")
+        saved_budget = ARG_BUDGET
+        try:
+            with quiet():
+                got = _run_binary("linux", "lib-b", fake)
+            assert got == (0, []) and not os.path.exists(ran), f"an empty share ran the binary: {got}"
+            ARG_BUDGET = len("gateway::a")  # one byte short of the name and its separator
+            with quiet():
+                n, failed = _run_binary("linux", "lib-a", fake)
+            assert n == 0 and len(failed) == 1 and "argument budget" in failed[0] and not os.path.exists(ran), failed
+        finally:
+            ARG_BUDGET = saved_budget
+            del os.environ["RAN"], os.environ["LIST"]
         # Only the shared-build legs run from the binary on Linux: an integration shard compiles its own.
         assert main(["shard_tests.py", "run-prebuilt", "linux", "int-a", fake]) == 2, "int-a ran prebuilt"
         # export-lib copies the executable cargo names, and fails when cargo names none.
@@ -1221,6 +1270,29 @@ def prebuilt_rows() -> None:
             f.write("#!/bin/sh\necho '   Compiling x'\n")
         os.chmod(cargo_none, 0o755)
         assert export_lib(os.path.join(root, "out2"), (cargo_none,)) == 1
+
+
+def interleave_rows() -> None:
+    """The INTERLEAVED split on a fake list: the legs are disjoint, their union is the whole list (with the OS skips
+    applied while listing), their sizes differ by at most one, and so do each module's counts."""
+    whole = {f"{m}::t{i:02d}" for m, k in (("a", 7), ("b::c", 4), ("d", 1), ("e", 10)) for i in range(k)}
+    saved = globals()["listed"]
+    seen: list[list[str]] = []
+    try:
+        globals()["listed"] = lambda _b, args, _o: seen.append(list(args)) or set(whole)
+        legs = {leg: leg_names("fake", "linux", leg) for leg in INTERLEAVED["linux"]}
+    finally:
+        globals()["listed"] = saved
+    assert seen == [[]] * len(legs), f"a leg's share was listed through a filter: {seen}"
+    a, b = (set(v) for v in legs.values())
+    assert not a & b and a | b == whole, (sorted(a & b), sorted(whole - (a | b)))
+    assert abs(len(a) - len(b)) <= 1, (len(a), len(b))
+    for module in {n.rsplit("::", 1)[0] for n in whole}:
+        counts = [sum(n.rsplit("::", 1)[0] == module for n in leg) for leg in (a, b)]
+        assert abs(counts[0] - counts[1]) <= 1, (module, counts)
+    # Every OS's lib legs are all interleaved or all filtered, and an interleaved leg carries no filter.
+    for os_kind, legs_of_os in INTERLEAVED.items():
+        assert all(SHARDS[os_kind][leg][0][2] == [] for leg in legs_of_os), os_kind
 
 
 def windows_shared_rows() -> None:
@@ -1378,12 +1450,10 @@ def parts_rows() -> None:
             names = f"gateway::g{k} other::o{k}"
             with open(exe, "w") as f:
                 f.write("#!/bin/sh\n"
-                        'if [ "$1" = --list ]; then shift; [ "$1" = --format ] && shift 2\n'
-                        '  case "$1 $2" in\n'
-                        f'    "gateway:: "*) for t in {names}; do case $t in gateway::*) echo "$t: test";; esac; done;;\n'
-                        f'    "--skip gateway::") for t in {names}; do case $t in gateway::*) ;; *) echo "$t: test";; esac; done;;\n'
-                        f'    *) for t in {names}; do echo "$t: test"; done;;\n'
-                        '  esac; exit 0; fi\n'
+                        f'if [ "$1" = --list ]; then for t in {names}; do echo "$t: test"; done; exit 0; fi\n'
+                        # `ok <name>` in its --logfile for each exact name it is given.
+                        'lf=/dev/null; p=; for a; do [ "$p" = --logfile ] && lf=$a; p=$a; done\n'
+                        'for a; do [ "$a" = --exact ] && break; echo "ok $a" >> "$lf"; done\n'
                         + ('touch "$TMPDIR/leftover"\n' if residue else "")
                         + f'echo "running {count} tests"; echo "test result: ok. {count} passed; 0 failed; 0 ignored"\n')
             os.chmod(exe, 0o755)
@@ -1454,7 +1524,7 @@ def per_binary_rows() -> None:
         def run(plant: str) -> list[str]:
             os.environ["PLANT"] = plant
             try:
-                return run_steps("linux", "lib-a", fake_cargo)
+                return run_steps("linux", "int-a",fake_cargo)
             finally:
                 del os.environ["PLANT"]
         # A task record each binary leaves is named under its own binary, the same entry name in both.
@@ -1519,14 +1589,23 @@ def listed(binary: str, test_args: list[str], os_kind: str) -> set[str]:
     return {line[: -len(": test")] for line in out.stdout.splitlines() if line.endswith(": test")}
 
 
+def leg_names(binary: str, os_kind: str, shard: str) -> list[str]:
+    """The names SHARD runs on BINARY, sorted: an INTERLEAVED leg's share of the binary's sorted list (the OS skips
+    applied while listing, since exact names cannot be skipped by substring), else its filter's selection. The run,
+    the union check and affected_select.py all read a leg through this, so they see what the job runs."""
+    legs = INTERLEAVED.get(os_kind, ())
+    if shard in legs:
+        return sorted(listed(binary, [], os_kind))[legs.index(shard)::len(legs)]
+    return sorted(listed(binary, SHARDS[os_kind][shard][0][2], os_kind))
+
+
 def union_problems(binary: str, os_kind: str) -> list[str]:
     """Problems with this OS's lib halves on `binary`: a test both select, or one neither does.
-    The halves' filters come from the table, so this checks exactly what the jobs run."""
-    halves = {name: steps[0][2] for name, steps in SHARDS[os_kind].items()
-              if any("--lib" in args for _, args, _, _ in steps)}
+    The halves come from leg_names, so this checks exactly what the jobs run."""
+    halves = [name for name, steps in SHARDS[os_kind].items() if any("--lib" in args for _, args, _, _ in steps)]
     try:
         whole = listed(binary, [], os_kind)
-        sets = {name: listed(binary, args, os_kind) for name, args in halves.items()}
+        sets = {name: set(leg_names(binary, os_kind, name)) for name in halves}
     except RuntimeError as error:
         return [f"lib union: {error}"]
     names = sorted(sets)
@@ -1556,6 +1635,25 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
     if union:
         # The legs do not partition this binary, so no count it gives could be trusted: run nothing.
         return 0, union
+    # An INTERLEAVED leg runs its share by exact name, and its logfile must report exactly those names.
+    names: list[str] | None = None
+    logfile = binary + f".{shard}.results.log"  # beside the binary, never in the guarded TMPDIR
+    if shard in INTERLEAVED.get(os_kind, ()):
+        try:
+            names = leg_names(binary, os_kind, shard)
+        except RuntimeError as error:
+            return 0, [f"{step}: listing {os.path.basename(binary)}: {error}"]
+        if not names:
+            # No names would run the whole binary: run nothing, and say so.
+            print(f"::notice::{os_kind} {shard}: no test of {os.path.basename(binary)} is this leg's; not run")
+            return 0, []
+        size = sum(len(n.encode()) + 1 for n in names)
+        if size > ARG_BUDGET:
+            return 0, [f"{step}: {len(names)} names of {os.path.basename(binary)} take {size} bytes, over the "
+                       f"{ARG_BUDGET}-byte argument budget; nothing ran"]
+        test_args = [*names, "--exact", "--logfile", logfile]
+        with contextlib.suppress(OSError):
+            os.remove(logfile)
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     tmp = tempfile.mkdtemp(prefix="shard-tmp-") if os_kind in TMP_GUARDED else None
     if tmp:
@@ -1564,7 +1662,9 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         os.makedirs(env["TMPDIR"])
     lines = []
     with private_home(env, tmp) as home_env:
-        p = subprocess.Popen([binary, *test_args, *OUTPUT.get(os_kind, []), *SKIPS[os_kind]],
+        # The skips were applied while listing an INTERLEAVED leg's names; --exact would make them exact too.
+        skips = [] if names is not None else SKIPS[os_kind]
+        p = subprocess.Popen([binary, *test_args, *OUTPUT.get(os_kind, []), *skips],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
         assert p.stdout is not None
         for raw in p.stdout:
@@ -1576,6 +1676,14 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
     n = selected(["     Running unittests src/lib.rs (prebuilt)", *lines])
     failed = [f"{step}: test binary {os.path.basename(binary)} exited {rc}"] * (rc != 0)
     failed += union
+    if names is not None:
+        ran = set(logfile_results(logfile))
+        with contextlib.suppress(OSError):
+            os.remove(logfile)
+        print(f"::notice::{os_kind} {shard} {os.path.basename(binary)}: assigned {len(names)}, ran {len(ran)}")
+        if ran != set(names):
+            failed.append(f"{step}: {os.path.basename(binary)} ran {len(ran)} of its {len(names)} assigned tests "
+                          f"(missing e.g. {sorted(set(names) - ran)[:3]}, extra e.g. {sorted(ran - set(names))[:3]})")
     failed += unkept(lines)
     if tmp:
         failed += tmp_problems(os_kind, shard, tmp)
