@@ -164,10 +164,22 @@ async fn cap_remote_show_prints_the_revision_it_read() {
 #[tokio::test]
 async fn cap_remote_create_wraps_the_file_as_name_and_yaml() {
     let (_dir, file) = yaml_file();
-    let argv = ["cap", "remote", "create", "weather", "--file", &file, "--gateway", GW];
+    let argv = [
+        "cap",
+        "remote",
+        "create",
+        "weather",
+        "--file",
+        &file,
+        "--gateway",
+        GW,
+    ];
     let (sent_, outcome) = drive(&argv, b"", ok).await;
     let body = Body::Json(json!({"name": "weather", "yaml": YAML}));
-    assert_eq!(sent_, [sent("POST", "/ui/api/capabilities", Some(body), None)]);
+    assert_eq!(
+        sent_,
+        [sent("POST", "/ui/api/capabilities", Some(body), None)]
+    );
     assert_eq!(outcome.exit(), CliExit::Ok);
 }
 
@@ -242,19 +254,45 @@ async fn cap_remote_validate_sends_raw_yaml_without_if_match() {
     let body = Body::Yaml(YAML.as_bytes().to_vec());
     assert_eq!(
         sent_,
-        [sent("POST", "/ui/api/capabilities/weather/validate", Some(body), None)]
+        [sent(
+            "POST",
+            "/ui/api/capabilities/weather/validate",
+            Some(body),
+            None
+        )]
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
 }
 
 #[tokio::test]
 async fn cap_remote_reads_yaml_from_stdin_with_dash() {
-    let argv = ["cap", "remote", "create", "weather", "--file", "-", "--gateway", GW];
+    let argv = [
+        "cap",
+        "remote",
+        "create",
+        "weather",
+        "--file",
+        "-",
+        "--gateway",
+        GW,
+    ];
     let (sent_, _) = drive(&argv, YAML.as_bytes(), ok).await;
     let body = Body::Json(json!({"name": "weather", "yaml": YAML}));
-    assert_eq!(sent_, [sent("POST", "/ui/api/capabilities", Some(body), None)]);
+    assert_eq!(
+        sent_,
+        [sent("POST", "/ui/api/capabilities", Some(body), None)]
+    );
     let argv = [
-        "cap", "remote", "update", "weather", "--file", "-", "--if-match", "r", "--gateway", GW,
+        "cap",
+        "remote",
+        "update",
+        "weather",
+        "--file",
+        "-",
+        "--if-match",
+        "r",
+        "--gateway",
+        GW,
     ];
     let (sent_, _) = drive(&argv, YAML.as_bytes(), ok).await;
     assert_eq!(sent_[0].body, Some(Body::Yaml(YAML.as_bytes().to_vec())));
@@ -263,8 +301,26 @@ async fn cap_remote_reads_yaml_from_stdin_with_dash() {
 #[test]
 fn update_and_remove_need_if_match_before_anything_is_sent() {
     for argv in [
-        vec!["mcp-gateway", "cap", "remote", "update", "w", "--file", "-", "--gateway", GW],
-        vec!["mcp-gateway", "cap", "remote", "remove", "w", "--gateway", GW],
+        vec![
+            "mcp-gateway",
+            "cap",
+            "remote",
+            "update",
+            "w",
+            "--file",
+            "-",
+            "--gateway",
+            GW,
+        ],
+        vec![
+            "mcp-gateway",
+            "cap",
+            "remote",
+            "remove",
+            "w",
+            "--gateway",
+            GW,
+        ],
     ] {
         let error = Cli::try_parse_from(&argv).expect_err("--if-match is required");
         assert_eq!(
@@ -279,13 +335,22 @@ fn update_and_remove_need_if_match_before_anything_is_sent() {
 async fn a_stale_revision_is_shown_once_never_refetched() {
     for status in [StatusCode::CONFLICT, StatusCode::PRECONDITION_REQUIRED] {
         let argv = [
-            "cap", "remote", "remove", "weather", "--if-match", "old", "--gateway", GW,
+            "cap",
+            "remote",
+            "remove",
+            "weather",
+            "--if-match",
+            "old",
+            "--gateway",
+            GW,
         ];
         let (sent_, outcome) = drive(&argv, b"", || {
             Ok(AdminResponse {
                 status,
                 headers: HeaderMap::new(),
-                body: json!({"error": "revision changed"}).to_string().into_bytes(),
+                body: json!({"error": "revision changed"})
+                    .to_string()
+                    .into_bytes(),
             })
         })
         .await;
@@ -298,11 +363,38 @@ async fn a_stale_revision_is_shown_once_never_refetched() {
 async fn a_lost_reply_to_a_cap_change_is_uncertain_and_never_resent() {
     let (_dir, file) = yaml_file();
     for argv in [
-        vec!["cap", "remote", "create", "w", "--file", &file, "--gateway", GW],
         vec![
-            "cap", "remote", "update", "w", "--file", &file, "--if-match", "r", "--gateway", GW,
+            "cap",
+            "remote",
+            "create",
+            "w",
+            "--file",
+            &file,
+            "--gateway",
+            GW,
         ],
-        vec!["cap", "remote", "remove", "w", "--if-match", "r", "--gateway", GW],
+        vec![
+            "cap",
+            "remote",
+            "update",
+            "w",
+            "--file",
+            &file,
+            "--if-match",
+            "r",
+            "--gateway",
+            GW,
+        ],
+        vec![
+            "cap",
+            "remote",
+            "remove",
+            "w",
+            "--if-match",
+            "r",
+            "--gateway",
+            GW,
+        ],
     ] {
         let (sent_, outcome) = drive(&argv, b"", lost).await;
         assert_eq!(sent_.len(), 1, "{argv:?}: one send, no retry");
@@ -321,7 +413,14 @@ async fn a_path_shaped_cap_name_is_refused_before_sending() {
 #[tokio::test]
 async fn an_unreadable_file_is_refused_before_sending() {
     let argv = [
-        "cap", "remote", "create", "w", "--file", "/nonexistent/cap.yaml", "--gateway", GW,
+        "cap",
+        "remote",
+        "create",
+        "w",
+        "--file",
+        "/nonexistent/cap.yaml",
+        "--gateway",
+        GW,
     ];
     let (sent_, outcome) = drive(&argv, b"", ok).await;
     assert!(sent_.is_empty(), "nothing is sent: {sent_:?}");
