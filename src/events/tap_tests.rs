@@ -556,6 +556,29 @@ async fn hidden_occurrences_leave_the_cursor_unchanged() {
     assert_eq!(tags(&unfiltered), ["a"], "the place did not move past it");
 }
 
+// CLK.1: an unreadable clock is never a refusal: an empty page, a freshly
+// sealed cursor at the same place (sealing needs no clock), and `more` so
+// the reader comes back.
+#[tokio::test]
+async fn an_unreadable_clock_keeps_the_place_and_reseals() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    let unreadable = crate::clock::test_clock::before_epoch();
+    let read = f
+        .hub
+        .read_after(&alice(), NAME, &json!({}), Some(&start), 0)
+        .await;
+    drop(unreadable);
+    let TapRead::Page(page) = read else {
+        panic!("a clock failure is not a refusal: {read:?}")
+    };
+    assert!(page.occurrences.is_empty() && page.more && !page.truncated);
+    assert_ne!(page.cursor, start, "resealed");
+    f.put_tag("e0").await;
+    let next = f.read(&alice(), json!({}), Some(&page.cursor)).await;
+    assert_eq!(tags(&next), ["e0"], "the place did not move");
+}
+
 // HB.1: two reads of an idle ring give different bytes that resume alike.
 #[tokio::test]
 async fn an_idle_read_reseals_its_cursor() {
