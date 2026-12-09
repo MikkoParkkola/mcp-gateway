@@ -156,7 +156,7 @@ def test_undecodable_cargo_exits_2():
 
 def test_wrong_shape_draft_list_fails_closed():
     # A response that is not a list of advisories must never read as "no drafts".
-    for shape in ({"message": "Not Found"}, [None], ["text"], [[]]):
+    for shape in ({"message": "Not Found"}, {}, [None], ["text"], [[]]):
         code, out, err = run(shape, [])
         assert code == 2 and not out, (shape, code, out, err)
 
@@ -181,7 +181,7 @@ def test_non_ascii_digits_are_rejected():
 
 
 def test_only_workspace_true_inherits_the_version():
-    for value in ["5", "{ workspace = false }", '{ path = "x" }']:
+    for value in ["5", "{ workspace = false }", '{ path = "x" }', "{ workspace = 1 }", "{ workspace = 1.0 }"]:
         text = f'[workspace.package]\nversion = "4.2.0"\n\n[package]\nversion = {value}\n'
         try:
             check.main_version_from(text)
