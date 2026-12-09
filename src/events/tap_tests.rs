@@ -204,24 +204,38 @@ async fn an_unsubscribed_occurrence_is_read_after_the_cursor() {
     assert!(!page.truncated);
 }
 
-// ATTR.1: each occurrence carries the attribution fan-out would take from
-// its unredacted data, and the keys it was taken under.
+// ATTR.1: under a tenant guard, each occurrence carries the attribution
+// fan-out takes from its unredacted data, and the keys it was taken under
+// (guard as services_audit_tests.rs:106-116).
+#[cfg(feature = "firewall")]
 #[tokio::test]
 async fn a_tapped_occurrence_carries_its_pre_redaction_attribution() {
-    let f = fixture();
+    use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+    use crate::security::firewall::{Firewall, FirewallConfig};
+    let guard = FirewallConfig {
+        tenant_guard: TenantGuardConfig {
+            arg_keys: vec!["repo".to_owned()],
+            cross_tenant_reads: CrossTenantReads::Observe,
+            ..TenantGuardConfig::default()
+        },
+        ..FirewallConfig::default()
+    };
+    let mut guarded = services(crate::config::Config::default());
+    guarded.firewall = Some(Arc::new(Firewall::from_config(guard, None)));
+    let f = fixture_with(guarded);
     let start = f.start(&alice()).await;
-    let data = json!({"tenant": "acme"});
-    f.put(occurrence(NAME, "t1", data.clone())).await;
+    f.put(occurrence(NAME, "t1", json!({"repo": "acme"}))).await;
     let page = f.read(&alice(), json!({}), Some(&start)).await;
     let services = f.hub.runtime.services.get().expect("services");
-    let mut unredacted = data;
-    unredacted["tag"] = json!("t1");
-    let want = services.attribute(&json!({ "data": unredacted }));
+    let unredacted = json!({ "data": {"repo": "acme", "tag": "t1"} });
+    let want = services.attribute(&unredacted).expect("judged");
+    assert!(!want.tenants.is_empty(), "control: the data names a tenant");
     let [tapped] = page.occurrences.as_slice() else {
         panic!("one occurrence")
     };
-    assert_eq!(format!("{:?}", tapped.attribution), format!("{want:?}"));
-    assert_eq!(tapped.attribution_keys, services.attribution_keys());
+    let got = tapped.attribution.as_ref().expect("attributed");
+    assert_eq!(got.tenants, want.tenants);
+    assert_eq!(tapped.attribution_keys, ["repo"]);
 }
 
 // TAP.1c: a live reader is woken by an insert.
