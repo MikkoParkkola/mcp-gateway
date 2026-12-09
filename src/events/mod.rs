@@ -21,6 +21,7 @@ mod backend_source;
 mod client;
 mod dedupe;
 mod deferred_warn;
+mod delivery;
 mod fanout;
 mod governance;
 pub(crate) mod lease;

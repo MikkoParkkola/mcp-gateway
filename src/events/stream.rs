@@ -211,17 +211,9 @@ impl Drop for Pending {
     }
 }
 
+#[cfg(test)]
 impl EventsHub {
-    /// Whether `descriptor`'s type is delivered by push.
-    // Placeholder until the predicate shared with `events/poll` lands: it
-    // decides both modes from one function.
-    pub(super) fn offers_push(&self, descriptor: &super::types::EventDescriptor) -> bool {
-        let _ = (self, descriptor);
-        true
-    }
-
-    /// Test-only: a forced abort, and how long after the last frame.
-    #[cfg(test)]
+    /// A forced abort, and how long after the last frame.
     pub(super) fn note_abort(&self, since_last_send: std::time::Duration) {
         self.streams.aborted_pending.lock().push(since_last_send);
     }

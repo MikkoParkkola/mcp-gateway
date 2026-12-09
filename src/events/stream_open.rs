@@ -28,7 +28,6 @@ struct Params {
     arguments: Option<Value>,
     cursor: Option<String>,
     heartbeat_ms: Option<u64>,
-    max_age: bool,
 }
 
 /// An optional non-negative integer field.
@@ -56,12 +55,14 @@ fn parse(params: Option<&Value>) -> Result<Params, RpcError> {
         Some(Value::String(cursor)) => Some(cursor.clone()),
         Some(_) => return Err(RpcError::invalid("cursor")),
     };
+    // Type-checked here, with the other fields; what it asks is the shared
+    // rule's to say, once the type is known.
+    millis(params, "maxAgeMs")?;
     Ok(Params {
         name,
         arguments,
         cursor,
         heartbeat_ms: millis(params, "heartbeatMs")?,
-        max_age: millis(params, "maxAgeMs")?.is_some(),
     })
 }
 
@@ -137,9 +138,10 @@ impl EventsHub {
         let no_arguments = serde_json::json!({});
         let raw = params.arguments.as_ref().unwrap_or(&no_arguments);
         param_headers_match(&descriptor.input_schema, raw, &open.param_headers)?;
-        if !self.offers_push(&descriptor) {
-            return Err(RpcError::unsupported_mode(&serde_json::json!("push")));
-        }
+        // The one predicate poll uses: a type the tap does not deliver has
+        // no push either.
+        super::delivery::tap_delivery(&descriptor)
+            .map_err(|why| RpcError::unsupported_delivery("push", why))?;
         let arguments = super::rpc::checked_arguments(&descriptor, params.arguments.as_ref())?;
         // Taken before the first read, so no insert falls between them.
         let head = self.tap_head(&params.name).ok_or_else(RpcError::not_found)?;
@@ -178,7 +180,8 @@ impl EventsHub {
         let principal = task.caller.principal.clone().unwrap_or_default();
         let per_principal = self.config.max_subscriptions_per_principal;
         let slot = self.streams.admit(self, &principal, per_principal)?;
-        let truncated = self.first_position(&mut task, params.cursor.as_deref(), params.max_age);
+        let cursor = params.cursor.as_deref();
+        let truncated = self.first_position(&mut task, cursor, open.params.as_ref());
         let truncated = truncated.await?;
         let first = self.first_frame(&task, truncated).await?;
         tokio::spawn(async move {
@@ -209,27 +212,27 @@ impl EventsHub {
 
     /// Set where `task` starts reading; whether the reader's place was lost.
     /// From now without a cursor. With one, from it, or from the oldest
-    /// occurrence retained when the ring evicted past it.
+    /// occurrence retained when the ring evicted past it. A cursor sent with
+    /// `maxAgeMs` restarts from now: the rule poll shares.
     async fn first_position(
         &self,
         task: &mut Task,
         cursor: Option<&str>,
-        max_age: bool,
+        params: Option<&Value>,
     ) -> Result<bool, RpcError> {
-        // `max = 0` renders nothing: it places the reader and says what is owed.
-        let read = self
-            .read_after(&task.caller, &task.name, &task.arguments, cursor, 0)
-            .await;
+        let (caller, name, arguments) = (&task.caller, &task.name, &task.arguments);
+        let restarted = match params {
+            Some(params) => self.read_max_age(caller, name, arguments, params).await?,
+            None => None,
+        };
+        let read = match restarted {
+            Some(read) => read,
+            // `max = 0` renders nothing: it only places the reader.
+            None => self.read_after(caller, name, arguments, cursor, 0).await,
+        };
         let TapRead::Page(page) = read else {
             return Err(RpcError::forbidden());
         };
-        if cursor.is_some() && max_age {
-            // Time-bounded replay is not implemented: a cursor sent with
-            // `maxAgeMs` restarts from now, and says so when that skipped
-            // anything. Head and verdict come from the one read.
-            task.position = page.head;
-            return Ok(page.more || page.truncated);
-        }
         task.position = page.start;
         Ok(page.truncated)
     }

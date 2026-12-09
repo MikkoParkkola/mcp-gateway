@@ -76,6 +76,20 @@ impl RpcError {
         )
     }
 
+    /// [`UNSUPPORTED`]: delivery mode `mode` is not offered for this type,
+    /// and why.
+    pub(crate) fn unsupported_delivery(mode: &str, why: super::delivery::NoTap) -> Self {
+        let reason = match why {
+            super::delivery::NoTap::OwnerScoped => "owner_scoped",
+            super::delivery::NoTap::DemandDriven => "demand_driven",
+        };
+        Self::new(
+            UNSUPPORTED,
+            "Unsupported",
+            Some(json!({ "feature": "deliveryMode", "value": mode, "reason": reason })),
+        )
+    }
+
     /// [`UNSUPPORTED`] ending a stream whose type's schema (`feature`:
     /// `inputSchema` or `payloadSchema`) changed in place (SEP-3415).
     pub(crate) fn schema_changed(feature: &str) -> Self {
@@ -261,7 +275,7 @@ impl EventDescriptor {
         json!({
             "name": self.name,
             "description": self.description,
-            "delivery": ["webhook"],
+            "delivery": super::delivery::delivery_modes(self),
             "inputSchema": self.input_schema,
             "payloadSchema": self.payload_schema,
         })
