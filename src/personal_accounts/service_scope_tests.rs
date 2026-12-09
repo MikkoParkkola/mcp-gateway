@@ -42,36 +42,61 @@ type Refreshed = (
     AccountLookup,
 );
 
+/// The service entry that asks the provider.
+#[derive(Clone, Copy)]
+enum Entry {
+    /// `refresh_if_expired` on an expired grant.
+    Expired,
+    /// `refresh_after_rejection` after a backend 401.
+    Rejected,
+}
+
 /// One expired grant holding `stored`, refreshed once against a descriptor
 /// configured with `configured`, the provider answering `answered`.
 fn refresh_once(stored: &[&str], configured: &[&str], answered: Option<&[&str]>) -> Refreshed {
+    let answer = Ok(rotation(
+        "synthetic-alice-access-scope-rule-private-material-5b7e",
+        answered.map(owned),
+    ));
+    refresh_with(stored, configured, answer, Entry::Expired).0
+}
+
+/// One grant holding `stored`, refreshed once through `entry` against a
+/// descriptor configured with `configured`, the provider answering `answer`.
+/// Also returns how many times the provider was asked.
+fn refresh_with(
+    stored: &[&str],
+    configured: &[&str],
+    answer: Result<TokenRefresh, ProviderRefreshError>,
+    entry: Entry,
+) -> (Refreshed, usize) {
     block_on(async {
         let mut record = grant();
         record.scopes = owned(stored);
         record.scopes.sort();
         let (_tmp, store) = seed(&[(&alice(), record.clone())]);
         let scripted = ScriptedProvider::new();
-        let calls = scripted.ready(
-            &alice(),
-            Ok(rotation(
-                "synthetic-alice-access-scope-rule-private-material-5b7e",
-                answered.map(owned),
-            )),
-        );
+        let calls = scripted.ready(&alice(), answer);
         let provider = Google {
             scripted,
             configured: owned(configured),
         };
         let (observer, _observer_calls) = counting_observer();
         let service = AccountService::new(store, provider, observer);
-        let refreshed =
-            refuse_scaffold(service.refresh_if_expired(&alice()).await, "google refresh");
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "one provider round trip");
+        let refreshed = match entry {
+            Entry::Expired => service.refresh_if_expired(&alice()).await,
+            Entry::Rejected => {
+                let lease = service.resolve(&alice()).expect("a connected grant leases");
+                let rejected = service.refresh_after_rejection(&lease).await;
+                rejected.map(|_| lease)
+            }
+        };
+        let refreshed = refuse_scaffold(refreshed, "google refresh");
         let durable = service
             .store()
             .lookup(&alice())
             .expect("lookup after refresh");
-        (record, refreshed, durable)
+        ((record, refreshed, durable), calls.load(Ordering::SeqCst))
     })
 }
 
@@ -135,4 +160,17 @@ fn refresh_alias_only_difference_commits_without_fence() {
 #[test]
 fn refresh_unmapped_google_scope_fences() {
     assert_fenced(refresh_once(&[DRIVE], &[DRIVE], Some(&[DRIVE, "drive"])));
+}
+
+/// A held set that has drifted from the descriptor is known before any
+/// provider answer, so an unavailable provider must not keep it connected.
+#[test]
+fn refresh_held_drift_fences_before_asking_an_unavailable_provider() {
+    let configured = [DRIVE, "https://www.googleapis.com/auth/gmail.readonly"];
+    for entry in [Entry::Expired, Entry::Rejected] {
+        let unavailable = Err(ProviderRefreshError::Unavailable);
+        let (case, calls) = refresh_with(&[DRIVE], &configured, unavailable, entry);
+        assert_eq!(calls, 0, "fenced before the provider is asked");
+        assert_fenced(case);
+    }
 }

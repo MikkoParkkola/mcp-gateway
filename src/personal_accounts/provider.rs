@@ -57,6 +57,9 @@ mod provider_accept_tests;
 mod provider_bound_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod provider_scope_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod provider_tests;
 #[cfg(tp5)]
 #[cfg(test)]
