@@ -162,13 +162,13 @@ impl EventsHub {
         match self.source_offering(&sub.name) {
             Some(source) => match source.authorize_row(sub).await {
                 Ok(()) => Verdict::Admits,
-                Err(e) if e.code == -32012 => Verdict::Refuses,
+                Err(e) if e.code == super::types::FORBIDDEN => Verdict::Refuses,
                 // The source could not judge on this clock: neither an
                 // admission nor a refusal (MIK-8202).
                 Err(e) if e.is_clock_unreadable() => Verdict::Undated,
                 // Not found now (a catalogue that could not read the type,
                 // MIK-8037): held like a type no source offers.
-                Err(e) if e.code == -32011 => Verdict::Unoffered,
+                Err(e) if e.code == super::types::NOT_FOUND => Verdict::Unoffered,
                 // Any other answer (a store the source could not read) is no
                 // verdict: never an admission (MIK-8202).
                 Err(_) => Verdict::Unavailable,
