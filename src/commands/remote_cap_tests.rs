@@ -82,12 +82,12 @@ async fn drive(
     (sent.into_inner().expect("sent"), outcome)
 }
 
-fn ok() -> Result<AdminResponse, AdminCallError> {
-    Ok(AdminResponse {
+fn ok() -> AdminResponse {
+    AdminResponse {
         status: StatusCode::OK,
         headers: HeaderMap::new(),
         body: b"{}".to_vec(),
-    })
+    }
 }
 
 fn lost() -> Result<AdminResponse, AdminCallError> {
@@ -129,7 +129,7 @@ async fn cap_remote_list_and_show_send_one_get() {
             "/ui/api/capabilities/weather",
         ),
     ] {
-        let (sent_, outcome) = drive(&argv, b"", ok).await;
+        let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
         assert_eq!(sent_, [sent("GET", path, None, None)], "{argv:?}");
         assert_eq!(outcome.exit(), CliExit::Ok, "{argv:?}");
     }
@@ -174,7 +174,7 @@ async fn cap_remote_create_wraps_the_file_as_name_and_yaml() {
         "--gateway",
         GW,
     ];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     let body = Body::Json(json!({"name": "weather", "yaml": YAML}));
     assert_eq!(
         sent_,
@@ -198,7 +198,7 @@ async fn cap_remote_update_sends_raw_yaml_with_the_given_if_match() {
         "--gateway",
         GW,
     ];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     let body = Body::Yaml(YAML.as_bytes().to_vec());
     assert_eq!(
         sent_,
@@ -224,7 +224,7 @@ async fn cap_remote_remove_sends_delete_with_the_given_if_match_only() {
         "--gateway",
         GW,
     ];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     assert_eq!(
         sent_,
         [sent(
@@ -250,7 +250,7 @@ async fn cap_remote_validate_sends_raw_yaml_without_if_match() {
         "--gateway",
         GW,
     ];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     let body = Body::Yaml(YAML.as_bytes().to_vec());
     assert_eq!(
         sent_,
@@ -276,7 +276,7 @@ async fn cap_remote_reads_yaml_from_stdin_with_dash() {
         "--gateway",
         GW,
     ];
-    let (sent_, _) = drive(&argv, YAML.as_bytes(), ok).await;
+    let (sent_, _) = drive(&argv, YAML.as_bytes(), || Ok(ok())).await;
     let body = Body::Json(json!({"name": "weather", "yaml": YAML}));
     assert_eq!(
         sent_,
@@ -294,7 +294,7 @@ async fn cap_remote_reads_yaml_from_stdin_with_dash() {
         "--gateway",
         GW,
     ];
-    let (sent_, _) = drive(&argv, YAML.as_bytes(), ok).await;
+    let (sent_, _) = drive(&argv, YAML.as_bytes(), || Ok(ok())).await;
     assert_eq!(sent_[0].body, Some(Body::Yaml(YAML.as_bytes().to_vec())));
 }
 
@@ -405,7 +405,7 @@ async fn a_lost_reply_to_a_cap_change_is_uncertain_and_never_resent() {
 #[tokio::test]
 async fn a_path_shaped_cap_name_is_refused_before_sending() {
     let argv = ["cap", "remote", "show", "a/../../keys", "--gateway", GW];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     assert!(sent_.is_empty(), "nothing is sent: {sent_:?}");
     assert_eq!(outcome.exit(), CliExit::Usage);
 }
@@ -422,7 +422,7 @@ async fn an_unreadable_file_is_refused_before_sending() {
         "--gateway",
         GW,
     ];
-    let (sent_, outcome) = drive(&argv, b"", ok).await;
+    let (sent_, outcome) = drive(&argv, b"", || Ok(ok())).await;
     assert!(sent_.is_empty(), "nothing is sent: {sent_:?}");
     assert_ne!(outcome.exit(), CliExit::Ok);
 }
