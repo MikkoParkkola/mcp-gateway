@@ -313,13 +313,16 @@ def inline_errors(jobs: dict) -> list[str]:
             errors.append(f"{job}: the docs decision does not run {INLINE_DECISION}")
         elif "changed-scope.sh --self-test" not in run.split(INLINE_DECISION)[0]:
             errors.append(f"{job}: the docs decision does not self-test the classifier first")
-        # `||` could mask a failed self-test or classifier into a docs-only answer; the output must be published.
-        if "||" in run or 'tee -a "$GITHUB_OUTPUT"' not in run:
-            errors.append(f"{job}: the docs decision masks a failure (||) or publishes no output")
+        # `||` or `set +e` could mask a failed self-test or classifier into a docs-only answer; errexit must hold
+        # from the first line, and the output must be published.
+        if ("||" in run or "set +" in run or not run.lstrip().startswith("set -euo pipefail\n")
+                or 'tee -a "$GITHUB_OUTPUT"' not in run):
+            errors.append(f"{job}: the docs decision masks a failure (||, set +e, no errexit) or publishes no output")
         scope_env = next((st.get("env") or {} for st in jobs.get("scope", {}).get("steps") or [] if st.get("id") == "decide"), {})
         for var in ("MERGE_SHA", "HEAD_SHA", "PR_NUMBER", "REPO_URL"):
-            if (decision.get("env") or {}).get(var) != scope_env.get(var):
-                errors.append(f"{job}: the docs decision's {var} differs from scope's")
+            mine = (decision.get("env") or {}).get(var)
+            if not mine or mine != scope_env.get(var):
+                errors.append(f"{job}: the docs decision's {var} is missing or differs from scope's")
         line_push = dict(ctx("push", "success", "false"))
         line_push["github"] = dict(line_push["github"], **POST_MERGE_PUSH)
         if step_runs(decision, line_push):
@@ -339,7 +342,7 @@ def inline_errors(jobs: dict) -> list[str]:
     return errors
 
 
-AGGREGATES =("test", "windows-check", "macos-check", HEAVY_GATE)
+AGGREGATES = ("test", "windows-check", "macos-check", "macos-lib-union", HEAVY_GATE)
 
 
 def aggregate_cancel_errors(jobs: dict) -> list[str]:
@@ -718,7 +721,15 @@ def main() -> int:
             "check: the docs decision masks a failure"),
         "the decision reads another PR head": (
             lambda j: [st["env"].update({"HEAD_SHA": "${{ github.sha }}"}) for st in j["check"]["steps"] if st.get("id") == "docs"],
-            "check: the docs decision's HEAD_SHA differs from scope's"),
+            "check: the docs decision's HEAD_SHA is missing or differs from scope's"),
+        "errexit is turned off": (
+            lambda j: [st.update({"run": str(st["run"]).replace("set -euo pipefail\n", "set -euo pipefail\nset +e\n")})
+                       for st in j["check"]["steps"] if st.get("id") == "docs"],
+            "check: the docs decision masks a failure"),
+        "an input is dropped from both decisions": (
+            lambda j: [st["env"].pop("PR_NUMBER") for job in ("check", "scope") for st in j[job]["steps"]
+                       if st.get("id") in ("docs", "decide")],
+            "check: the docs decision's PR_NUMBER is missing"),
         "a work step is PR-only": (lambda j: j["check"]["steps"][-1].update({"if": "github.event_name == 'pull_request'"}),
                                    "check: a release-line push skips"),
         "the decision trusts an untested classifier": (

@@ -1550,7 +1550,7 @@ class WorkflowWiring(unittest.TestCase):
         # deepens a future never does (scripts/ci/test_docs_only_gating.py inline_errors proves that per outcome).
         guard = "        if: *not-docs-only\n"
         self.assertIn(guard, margin[0] + "\n", "the margin step lost Clippy's docs-only guard")
-        self.assertNotRegex(margin[0].replace(guard.rstrip("\n"), "", 1), r"(?m)continue-on-error:\s*true|^\s+if:",
+        self.assertNotRegex(margin[0].replace(guard.rstrip("\n"), "", 1), r"(?m)continue-on-error:|^\s+if:",
                             "the margin check must be unconditional (but for the docs-only guard) and fatal")
         script = (pathlib.Path(__file__).parents[2] / "scripts" / "ci" / "check-recursion-margin.sh").read_text(encoding="utf-8")
         self.assertRegex(script, r"(?m)^LIMIT=\d+$")
