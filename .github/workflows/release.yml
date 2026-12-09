@@ -31,6 +31,13 @@ jobs:
   resolve:
     name: Refuse a dispatch away from the tag
     runs-on: ubuntu-latest
+    # The one publish decision: `1` when this run is authorized to publish.
+    # The build job's official-release marker and every publishing job's `if:`
+    # read this same value, so only builds intended for release are marked
+    # official. A run that fails before `release` can still leave marked build
+    # artifacts that were never published.
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
     steps:
       - env:
           TAG: ${{ inputs.tag }}
@@ -41,6 +48,10 @@ jobs:
             exit 1
           fi
           echo "release commit: $GITHUB_SHA"
+      # Past the refusal every run is at a release tag: a v* tag push or a
+      # dispatch at the tag it names. Both publish.
+      - id: decide
+        run: echo "publish=1" >> "$GITHUB_OUTPUT"
 
   # Release backstop for the dependency-vulnerability gate. ci.yml runs
   # `cargo audit` on every PR/push (RustSec advisories); this re-scans the
@@ -254,7 +265,7 @@ jobs:
         run: scripts/ci/memory-tripwire.sh 2048 "$RUNNER_TEMP/memory-trend.txt"
 
   build:
-    needs: verify
+    needs: [resolve, verify]
     strategy:
       fail-fast: false
       matrix:
@@ -286,10 +297,12 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
-    # Marks these binaries as official release builds, the only builds that
-    # send the daily heartbeat (scripts/dev/official-build.rs).
+    # Marks these binaries as official release builds when this run is
+    # authorized to publish (resolve's decision), so their daily heartbeat reports the
+    # version as published; any other build reports it with +source
+    # (scripts/dev/official-build.rs).
     env:
-      MCP_GATEWAY_OFFICIAL_RELEASE: "1"
+      MCP_GATEWAY_OFFICIAL_RELEASE: ${{ needs.resolve.outputs.publish }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,7 +364,8 @@ jobs:
           retention-days: 90
 
   release:
-    needs: [build, verify, packaged-suite]
+    needs: [resolve, build, verify, packaged-suite]
+    if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
     # One release job per tag at a time, and never cancelled mid-publish: two
     # runs racing on one draft could each verify a set the other replaced.
@@ -401,12 +415,12 @@ jobs:
           python3 scripts/release/check_man_page.py release/mcp-gateway.1 release/mcp-gateway-linux-x86_64
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
           cosign-release: v2.6.5
 
       - name: Install syft (SBOM)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
       # SBOM per binary, SHA256SUMS.txt over binaries, SBOMs and the man page, a
       # signature bundle for each, all verified before any release exists.
@@ -429,7 +443,7 @@ jobs:
         run: scripts/release/refuse-published-release.sh "$GITHUB_REPOSITORY" "$TAG"
 
       - name: Create Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: MCP Gateway ${{ needs.verify.outputs.tag }}
@@ -523,7 +537,8 @@ jobs:
           scripts/release/verify-release-assets.sh published-final "$VERSION" --doc mcp-gateway.1 $BINARIES
 
   publish:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
+    if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
 
     steps:
@@ -545,7 +560,8 @@ jobs:
           CARGO_REGISTRIES_CRATES_IO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   npm-publish:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
+    if: needs.resolve.outputs.publish == '1'
     # Must stay GitHub-hosted. npm rejects a provenance bundle signed on a
     # self-hosted runner ("Unsupported GitHub Actions runner environment:
     # self-hosted"), so a third-party runner costs the build attestation.
@@ -606,12 +622,12 @@ jobs:
         run: npm publish --access public --provenance --tag "${DIST_TAG}" --registry https://registry.npmjs.org
 
   homebrew-update:
-    needs: [release, verify]
+    needs: [resolve, release, verify]
     # Skipped on a prerelease. The tap carries one stable formula, so bumping it
     # to an rc pushes the candidate to every `brew upgrade` — the ungraded
     # exposure this channel exists to prevent. Nothing depends on this job, so a
     # skip does not read as a failure.
-    if: needs.verify.outputs.is_prerelease != 'true'
+    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'
     runs-on: ubuntu-latest
 
     steps:

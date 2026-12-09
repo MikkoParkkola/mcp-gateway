@@ -388,8 +388,12 @@ impl UpgradeContext<'_> {
 
         for m in &migrations {
             if !self.quiet {
-                let prefix = if self.dry_run { "[dry-run] " } else { "" };
-                println!("  {prefix}Applying: {}", m.description);
+                let verb = if self.dry_run {
+                    "would apply"
+                } else {
+                    "Applying"
+                };
+                println!("  {verb}: {}", m.description);
             }
             if !self.dry_run {
                 (m.apply)(self.data_dir)?;
@@ -489,7 +493,23 @@ pub fn run_upgrade_command(dry_run: bool, quiet: bool, config_dir: Option<&Path>
     let current_str = env!("CARGO_PKG_VERSION");
     let current = SemVer::parse(current_str).expect("CARGO_PKG_VERSION is always valid semver");
 
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    // A link to nothing, at the data folder or any folder above it, is refused in both modes before either touches
+    // it: the real run cannot create a folder through it, and a dry run must not read it as a fresh install.
+    if let Some(link) = dir.ancestors().find(|p| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) && !p.exists()
+    }) {
+        return super::fail(
+            super::CliExit::LocalFailure,
+            &format!(
+                "data directory {}: {} is a symlink to a path that does not exist.",
+                dir.display(),
+                link.display()
+            ),
+            "Point the link at a folder, or pass another --data-dir.",
+        );
+    }
+    // Created only by a run that writes: a dry run reads the stamp, and a missing folder reads as a fresh install.
+    if !dry_run && let Err(e) = std::fs::create_dir_all(&dir) {
         return super::fail(
             super::CliExit::LocalFailure,
             &format!("cannot create data directory {}: {e}", dir.display()),
@@ -589,8 +609,11 @@ fn print_upgrade_summary(
     if quiet {
         return;
     }
-    let prefix = if dry_run { "[dry-run] " } else { "" };
-    println!("{prefix}mcp-gateway upgraded v{old} \u{2192} v{new}");
+    if dry_run {
+        println!("  would upgrade v{old} \u{2192} v{new}");
+    } else {
+        println!("mcp-gateway upgraded v{old} \u{2192} v{new}");
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

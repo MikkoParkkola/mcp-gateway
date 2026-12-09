@@ -16,7 +16,7 @@ P	src/commands/upgrade.rs	migrate_3_0_0_multi_user_notice	eprintln!("{NOTICE_MUL
 P	src/commands/upgrade.rs	migrate_4_0_0_release_notice	eprintln!("v4.0.0: {} changes need your attention. No config was changed automatically.\n{body}" , NOTICE_4_0_0_ITEMS . len ())	serve path: a migration notice of fixed text
 P	src/commands/upgrade.rs	print_whats_new	println!("  - {item}")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/commands/upgrade.rs	print_whats_new	println!("What's new in v{current}:")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
-P	src/commands/upgrade.rs	UpgradeContext::run	println!("  {prefix}Applying: {}" , m . description)	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
+P	src/commands/upgrade.rs	UpgradeContext::run	println!("  {verb}: {}" , m . description)	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/gateway/server/stdio_single.rs	Gateway::run_stdio	tokio::io::stdout()	the stdio transport JSON-RPC stream: serde_json frames escape control characters
 P	src/oauth/client/browser.rs	announce_on_stderr	std::io::stderr()	the OAuth link: a serialized url::Url carries no control characters
 P	src/preview_sandbox/linux/drop.rs	run	eprintln!("preview-sandbox: refused at {step}")	the sandbox child refusal line: a fixed step name or an OS error
@@ -34,7 +34,7 @@ T	src/bin/provenance-eval.rs	print_report	-	the provenance-eval tool (its own bi
 T	src/capability/pin_file.rs	pin_file_until	-	only production caller is commands/cap.rs:171 (the cap subcommand)
 T	src/cli/entry.rs	resolve_stats_url	-	the stats subcommand
 T	src/cli/entry.rs	run_runtime_command	-	the runtime subcommand
-T	src/cli/entry.rs	write_discovered_to_config	-	the discover subcommand write report
+T	src/cli/entry_discovered_write.rs	write_discovered_to_config	-	the discover subcommand write report
 T	src/cli/output.rs	print_document	-	CLI output helpers
 T	src/cli/output.rs	print_header	-	CLI output helpers
 T	src/cli/output.rs	print_json	-	CLI output helpers
@@ -65,15 +65,18 @@ T	src/commands/cap.rs	cap_registry_list	-	CLI subcommand output (cap.rs)
 T	src/commands/cap.rs	cap_search	-	CLI subcommand output (cap.rs)
 T	src/commands/cap.rs	cap_test	-	CLI subcommand output (cap.rs)
 T	src/commands/cap.rs	cap_validate	-	CLI subcommand output (cap.rs)
+T	src/commands/cap/server_scan.rs	adopt_shadow_servers	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	cap_discover	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	cap_discover_shadow	-	CLI subcommand output (cap/server_scan.rs)
+T	src/commands/cap/server_scan.rs	preview_shadow_adoption	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	print_discovered_servers	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	print_server_entry	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	print_shadow_report	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cli_exit.rs	emit	-	CLI subcommand output (cli_exit.rs)
 T	src/commands/color.rs	for_stdout	-	CLI subcommand output (color.rs)
-T	src/commands/config_export/mod.rs	merge_into_config	-	CLI subcommand output (config_export/mod.rs)
+T	src/commands/config_export/mod.rs	export_config	-	CLI subcommand output (config_export/mod.rs)
 T	src/commands/config_export/mod.rs	run_config_export	-	CLI subcommand output (config_export/mod.rs)
+T	src/commands/config_export/mod.rs	write_doc	-	CLI subcommand output (config_export/mod.rs)
 T	src/commands/config_export/watch.rs	run_watch_loop	-	CLI subcommand output (config_export/watch.rs)
 T	src/commands/config_write.rs	write	-	CLI subcommand output (config_write.rs)
 T	src/commands/dashboard_link.rs	run_dashboard_link_args	-	CLI subcommand output (dashboard_link.rs)
@@ -90,8 +93,8 @@ T	src/commands/kubernetes.rs	print_cluster_execution_report	-	CLI subcommand out
 T	src/commands/kubernetes.rs	print_controller_report	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	print_plan	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	run_controller_command	-	CLI subcommand output (kubernetes.rs)
+T	src/commands/mod.rs	init_inputs	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	print_init_success	-	CLI subcommand output (mod.rs)
-T	src/commands/mod.rs	run_init_command	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_init_ca	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_issue_client	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_issue_server	-	CLI subcommand output (mod.rs)
@@ -105,7 +108,9 @@ T	src/commands/setup.rs	bootstrap_local_profile	-	CLI subcommand output (setup.r
 T	src/commands/setup.rs	discover_all_servers	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	handle_empty_discovery	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	interactive_select	-	CLI subcommand output (setup.rs)
-T	src/commands/setup.rs	merge_servers_into_config	-	CLI subcommand output (setup.rs)
+T	src/commands/setup.rs	Merged::print_after_write	-	CLI subcommand output (setup.rs)
+T	src/commands/setup.rs	preview_existing	-	CLI subcommand output (setup.rs)
+T	src/commands/setup.rs	preview_import	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	print_discovery_summary	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	print_next_steps	-	CLI subcommand output (setup.rs)
 T	src/commands/setup.rs	run_setup_command	-	CLI subcommand output (setup.rs)
@@ -132,6 +137,7 @@ T	src/commands/trust/output.rs	print_lab_evaluations	-	CLI subcommand output (tr
 T	src/commands/trust/output.rs	print_lab_table	-	CLI subcommand output (trust/output.rs)
 T	src/commands/trust/output.rs	print_validation_report	-	CLI subcommand output (trust/output.rs)
 T	src/commands/upgrade_url_keys.rs	run_upgrade_with_config	-	CLI subcommand output (upgrade_url_keys.rs)
+T	src/commands/upgrade_url_keys.rs	upgrade_with_config	-	CLI subcommand output (upgrade_url_keys.rs)
 T	src/commands/upgrade.rs	print_upgrade_summary	-	CLI subcommand output (upgrade.rs)
 T	src/commands/upgrade.rs	run_upgrade_command	-	CLI subcommand output (upgrade.rs)
 T	src/config_persistence.rs	say_waiting	-	reached only through cli_lock, a CLI config write

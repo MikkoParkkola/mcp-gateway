@@ -41,6 +41,13 @@ pub enum SetupCommand {
         /// (comments and layout are lost); without it such a write is refused.
         #[arg(long)]
         force: bool,
+
+        /// Show what would change without writing anything
+        #[arg(
+            long,
+            long_help = super::dry_run_long_help!("Show what would change and write nothing")
+        )]
+        dry_run: bool,
     },
 
     /// Generate client-specific MCP config files from gateway.yaml
@@ -84,7 +91,7 @@ pub enum SetupCommand {
         watch: bool,
 
         /// Show what would change without writing anything
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["rollback", "watch"])]
         dry_run: bool,
 
         /// Restore a client config from a backup created by this command

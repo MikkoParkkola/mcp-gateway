@@ -187,11 +187,21 @@ impl DiscoveryEngine {
         &self,
         base_url: &str,
     ) -> crate::Result<Vec<crate::capability::GeneratedCapability>> {
+        // The URL as given can carry a credential (userinfo, a token query): the messages below name its origin
+        // only, and the logs name none of it. The address check quotes a URL it cannot parse, or one with no host,
+        // whole.
+        let shown = crate::security::sanitize::redact_url_for_diagnostics(base_url);
         // 1. SSRF gate on base URL
-        validate_url_not_ssrf(base_url)
-            .map_err(|e| crate::Error::Protocol(format!("SSRF check failed for base URL: {e}")))?;
+        validate_url_not_ssrf(base_url).map_err(|e| {
+            let why = if url::Url::parse(base_url).is_ok_and(|u| u.host_str().is_some()) {
+                e.to_string()
+            } else {
+                format!("{shown} is not an absolute URL with a host")
+            };
+            crate::Error::Protocol(format!("SSRF check failed for base URL: {why}"))
+        })?;
 
-        info!(url = %base_url, "Starting capability discovery");
+        info!("Starting capability discovery");
 
         // 2. Parallel probe chain
         let chain = DiscoveryChain::new(&self.client, self.options.auth.as_deref());
@@ -203,15 +213,11 @@ impl DiscoveryEngine {
                 )));
             }
             return Err(crate::Error::Config(format!(
-                "No API spec found at {base_url} — tried well-known paths, HTML scanning"
+                "No API spec found at {shown} — tried well-known paths, HTML scanning"
             )));
         };
 
-        info!(
-            spec_url = %result.spec_url,
-            format = %result.format,
-            "Discovered API spec"
-        );
+        info!(format = %result.format, "Discovered API spec");
 
         // 3. Verify format with SpecDetector (double-check chain's quick sniff)
         let confirmed_format = SpecDetector::detect(&result.spec_content).unwrap_or(result.format);

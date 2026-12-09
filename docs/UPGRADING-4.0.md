@@ -30,7 +30,7 @@ backend" and "fails a capability file" first.**
 | 2 | A malformed `env_files` line fails startup | Fix the line the error names |
 | 3 | Protocol `2024-10-07` is no longer advertised | None for conforming clients — see below |
 | 4 | Rate-limited responses no longer trip the breaker | None — this removes a failure mode |
-| 5 | One license across the repository | Commercial users need a commercial license |
+| 5 | One license across the repository | Commercial use outside the [free permissions](../COMMERCIAL.md#free-use-and-optional-support) needs a commercial license |
 | 6 | Caching requires an identifiable protocol revision | Send the version header, or `initialize` the session |
 | 7 | An OAuth backend must be on TLS or loopback | Put TLS in front of it, or move it to `127.0.0.1` — no opt-out |
 | 8 | A credential-bearing backend on plain `http://` is refused at load | Use TLS, or set `allow_cleartext_credentials: true` on that backend |
@@ -291,7 +291,8 @@ throttle carries a `429` or a rate-limit phrase (`too many requests`, `rate limi
 in this repository is now under the **PolyForm Noncommercial License 1.0.0**
 ([ADR-013](adr/ADR-013-single-noncommercial-license.md), [LICENSES.md](../LICENSES.md)).
 
-Noncommercial use is unaffected. Commercial use requires a commercial license — see
+Permitted noncommercial and nonprofit use remains free. Commercial use outside
+those free permissions requires a commercial license — see
 [COMMERCIAL.md](../COMMERCIAL.md). If you adopted the gateway under the previous MIT core, this
 is the change to route past whoever approves your licensing, not a runtime concern.
 
@@ -4870,7 +4871,7 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | `MCP_GATEWAY_AUTH__ENABLED`, `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK`, `MCP_GATEWAY_HOST`, `MCP_GATEWAY_SECRETS__STORE`, `MCP_GATEWAY_SERVER__PUBLIC_URL` | hidden | hidden variable: still read and applied; left out of the docs; UPGRADING names it |  |
 | `MCP_GATEWAY_KIND_CLUSTER`, `MCP_GATEWAY_KIND_KEEP`, `MCP_GATEWAY_KIND_NAMESPACE`, `MCP_GATEWAY_ROLLOUT_TIMEOUT`, `MCP_GATEWAY_RUNTIME_DOCKER_IMAGE`, `MCP_GATEWAY_RUNTIME_DOCKER_RESTART_IMAGE`, `MCP_GATEWAY_RUNTIME_DOCKER_SMOKE` | hidden | test-only; docs say so |  |
 | `MCP_GATEWAY_MUTANT`, `MCP_GATEWAY_MUTANT_CHILD`, `MCP_GATEWAY_TEST_CLOCK`, `MCP_GATEWAY_TEST_ERA_PROBE_CAP_MS`, `MCP_GATEWAY_TEST_HOLD_CAPABILITY_SCAN`, `MCP_GATEWAY_TEST_HOME_DIR`, `MCP_GATEWAY_TEST_PAUSE_AT_PUBLISHED`, `MCP_GATEWAY_TEST_SANDBOX_FAULT`, `MCP_GATEWAY_TEST_TRUST_CA` | hidden | test-only |  |
-| `MCP_GATEWAY_OFFICIAL_RELEASE` | hidden | unset: the build is unofficial and sends no heartbeat (a packaged .crate build is official without it) |  |
+| `MCP_GATEWAY_OFFICIAL_RELEASE` | hidden | unset: the build is unofficial and its heartbeat reports the version with +source (a build of an unpacked .crate, with `.cargo_vcs_info.json` and no `.git`, is official without it) |  |
 | `MCP_GATEWAY_PROTOCOL_REVISION_WINDOW` | hidden | replaces `server.protocol_revision_window`; see upgrading.d/8783.md |  |
 ### HTTP routes
 

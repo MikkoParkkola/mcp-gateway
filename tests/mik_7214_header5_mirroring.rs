@@ -361,6 +361,45 @@ fn an_annotation_below_the_depth_bound_is_not_mirrored() {
     }
 }
 
+/// Pins the depth bound to exactly 32 levels under the root. A declaration at
+/// 32 is validated and mirrored; one at 33 is neither, and a valid root-level
+/// declaration beside it still mirrors unless something inside the bound is
+/// invalid. Depths 2 and 40 above cannot catch an off-by-one; this can.
+#[test]
+fn the_depth_bound_is_thirty_two_levels_below_the_root() {
+    // `tenant` sits `depth` levels down; `owner` sits at the root.
+    fn chain(depth: usize, header: &str) -> (Value, Value) {
+        let mut schema = json!({"type": "object", "properties": {
+            "tenant": {"type": "string", "x-mcp-header": header}
+        }});
+        let mut arguments = json!({"tenant": "t"});
+        for _ in 0..depth {
+            schema = json!({"type": "object", "properties": {"nested": schema}});
+            arguments = json!({"nested": arguments});
+        }
+        schema["properties"]["owner"] = json!({"type": "string", "x-mcp-header": "Owner"});
+        arguments["owner"] = json!("o");
+        (schema, arguments)
+    }
+    let owner = ("Mcp-Param-Owner".to_string(), "o".to_string());
+    let tenant = ("Mcp-Param-Tenant".to_string(), "t".to_string());
+    for (depth, header, want) in [
+        (32, "Tenant", vec![owner.clone(), tenant.clone()]),
+        (33, "Tenant", vec![owner.clone()]),
+        // A bad name inside the bound drops every header for the tool...
+        (32, "bad name", vec![]),
+        // ...while one past the bound is never looked at.
+        (33, "bad name", vec![owner.clone()]),
+    ] {
+        let (schema, arguments) = chain(depth, header);
+        assert_eq!(
+            mirror_headers(&schema, &arguments),
+            want,
+            "depth {depth}, header {header:?}"
+        );
+    }
+}
+
 #[test]
 fn nested_annotated_property_is_mirrored_and_spaced_value_is_encoded() {
     let schema = json!({

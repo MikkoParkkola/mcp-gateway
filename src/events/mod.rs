@@ -20,6 +20,7 @@ mod admin;
 mod backend_source;
 mod client;
 mod dedupe;
+mod deferred_warn;
 mod fanout;
 mod governance;
 pub(crate) mod lease;
@@ -80,12 +81,11 @@ pub(crate) use records::{ApiKeyRef, Credential, LiveBinding};
 // Owner-only directory creation and directory sync, shared with the secret
 // files store (ADR-028).
 pub(crate) use records::sync_dir;
-// Path-based private directory creation: the non-unix secret files store
-// and the CLI credential store. The unix secret files store holds its
-// directory instead.
+// Path-based private directory creation: the Windows secret files store's
+// probe (a create only) and the CLI credential store. The unix secret files
+// store holds its directory instead.
 pub(crate) use records::create_private_dir;
-// The files store's handle sync, unix only.
-#[cfg(unix)]
+// The files store's sync through its held directory handle.
 pub(crate) use records::sync_with;
 // Test seam only: the secret store's unix settle rows count its folder syncs.
 #[cfg(all(test, unix))]

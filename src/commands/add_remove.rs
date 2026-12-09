@@ -13,7 +13,7 @@ use crate::cli::stdout::println;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::config_write::CommentLoss;
+use super::config_write::{CommentLoss, ConfigWrite, RewriteMode};
 use super::confirm::{Consent, confirm};
 
 use super::{CliExit, check_config_command, fail, usage, write_remedy};
@@ -62,20 +62,29 @@ fn keep_field(given: &str) -> String {
 /// * `url` – explicit HTTP URL (overrides registry)
 /// * `desc` – description (overrides registry)
 /// * `values` – `KEY=VALUE` env strings, and the fields to keep as text
-/// * `config` – path to the gateway config file
+/// * `target` – the config file, what a write that cannot be made in place does, and whether to write at all
 pub async fn run_add_command(
     name: &str,
     cmd: Option<&str>,
     url: Option<&str>,
     desc: Option<&str>,
     values: AddValues<'_>,
-    config: &Path,
-    mode: CommentLoss,
+    target: ConfigWrite<'_>,
 ) -> ExitCode {
+    let ConfigWrite {
+        path: config,
+        loss: mode,
+        mode: write,
+    } = target;
     // ── Build env map ──────────────────────────────────────────────────────
-    let env_file = match values.env_file.map(read_env_file).transpose() {
-        Ok(bytes) => bytes,
-        Err(msg) => {
+    let env = match env_values(
+        values.env_vars,
+        values.env_file,
+        |name| std::env::var(name).ok(),
+        read_env_file,
+    ) {
+        Ok(e) => e.into_iter().collect::<std::collections::HashMap<_, _>>(),
+        Err(EnvRefusal::Unread(msg)) => {
             let file = values.env_file.unwrap_or(Path::new("-"));
             return fail(
                 CliExit::Usage,
@@ -86,13 +95,8 @@ pub async fn run_add_command(
                 ),
             );
         }
-    };
-    let env = match env_inputs(values.env_vars, env_file.as_deref(), |name| {
-        std::env::var(name).ok()
-    }) {
-        Ok(e) => e.into_iter().collect::<std::collections::HashMap<_, _>>(),
         // A usage error, before any side effect.
-        Err(msg) => {
+        Err(EnvRefusal::Refused(msg)) => {
             return usage("add", &msg);
         }
     };
@@ -131,11 +135,19 @@ pub async fn run_add_command(
     // to the secret store by `apply`, under the same hold.
     let keep: Vec<String> = values.keep_as_text.iter().map(|k| keep_field(k)).collect();
     let mut notes = Vec::new();
-    let written = super::config_write::write(config, mode, |gateway_config| {
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
         notes = add_backend(gateway_config, name, resolved)
             .map_err(|msg| format!("{msg} (in {})", config.display()))?;
         plan_backend_literals(gateway_config, &[name], &keep)
-    });
+    };
+    if write == RewriteMode::DryRun {
+        // The plan is printed and dropped: nothing is written, and no result line is printed.
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
+    }
+    let written = super::config_write::write(config, mode, edit);
     let stored = match written {
         Ok(applied) => applied.stored,
         Err(e) => return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
@@ -202,26 +214,37 @@ pub(crate) fn remove_edit(
 }
 
 /// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
-/// check (another writer) is refused under the lock rather than removed unasked.
+/// check (another writer) is refused under the lock rather than removed unasked. A dry run settles consent the same
+/// way but asks nothing, since it writes nothing: a removal the check finds is previewed as consented.
 pub fn run_remove_command(
     name: &str,
     config: &Path,
     mode: CommentLoss,
     consent: Consent,
+    write: RewriteMode,
 ) -> ExitCode {
     let settled = match consent {
         Consent::Given => Consent::Given,
         Consent::Ask if remove_would_succeed(name, config) => {
-            if let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent) {
+            if write == RewriteMode::Apply
+                && let Some(stop) = confirm(&format!("Remove backend '{name}'?"), consent)
+            {
                 return stop;
             }
             Consent::Given
         }
         Consent::Ask => Consent::Ask,
     };
-    let written = super::config_write::write(config, mode, |gateway_config| {
+    let edit = |gateway_config: &mut mcp_gateway::config::Config| {
         remove_edit(gateway_config, name, config, settled).map(|()| SecretPlan::none())
-    });
+    };
+    if write == RewriteMode::DryRun {
+        return match super::config_write::preview(config, mode, edit, &mut std::io::stdout()) {
+            Ok(_plan) => ExitCode::SUCCESS,
+            Err(e) => fail(CliExit::LocalFailure, &e, &write_remedy(Some(config))),
+        };
+    }
+    let written = super::config_write::write(config, mode, edit);
     if let Err(e) = written {
         return fail(CliExit::LocalFailure, &e, &write_remedy(Some(config)));
     }
@@ -470,7 +493,7 @@ impl<'de> serde::Deserialize<'de> for EnvFile {
 
 /// `--env-file`'s bytes, from the file or (`-`) stdin, read at most one
 /// byte past the bound so an oversized input is refused, not truncated.
-fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let limit = u64::try_from(ENV_FILE_MAX_BYTES).unwrap_or(u64::MAX) + 1;
     let mut bytes = Vec::new();
@@ -485,6 +508,38 @@ fn read_env_file(path: &Path) -> Result<Vec<u8>, String> {
 
 /// The largest `--env-file` accepted, as `hash-key` bounds its input.
 pub(crate) const ENV_FILE_MAX_BYTES: usize = 64 * 1024;
+
+/// Why [`env_values`] refused, never holding a value.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EnvRefusal {
+    /// The `--env-file` could not be read.
+    Unread(String),
+    /// An input broke one of [`env_inputs`]'s rules.
+    Refused(String),
+}
+
+impl EnvRefusal {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Unread(message) | Self::Refused(message) => message,
+        }
+    }
+}
+
+/// The env values `add` writes or sends, local or remote: `-e NAME`s are
+/// checked first, so a value on the command line is refused before any file
+/// or stdin is read (a refused command never waits on stdin); then the
+/// `--env-file` bytes `read` gives (`-` is stdin), under [`env_inputs`].
+pub(crate) fn env_values(
+    names: &[String],
+    file: Option<&Path>,
+    lookup: impl Fn(&str) -> Option<String>,
+    read: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<std::collections::BTreeMap<String, String>, EnvRefusal> {
+    env_inputs(names, None, &lookup).map_err(EnvRefusal::Refused)?;
+    let bytes = file.map(read).transpose().map_err(EnvRefusal::Unread)?;
+    env_inputs(names, bytes.as_deref(), lookup).map_err(EnvRefusal::Refused)
+}
 
 /// The env values `add` writes, from `-e NAME` (each looked up with
 /// `lookup`, the CLI's own environment in production) and `--env-file`'s

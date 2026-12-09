@@ -21,7 +21,7 @@ Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gatewa
 
 ![demo](demo.gif)
 
-Personal and noncommercial use is free, including running the full gateway. Running it commercially needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
+Permitted noncommercial and nonprofit use is free, including running the full gateway. Commercial use outside these free permissions needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
 
 ## The problem this removes
 
@@ -392,7 +392,7 @@ mcp-gateway puts every backend tool description behind one audit surface and def
 Full walkthrough, PoC snippets, and roadmap: [docs/blog/security-aware-mcp-gateway.md](docs/blog/security-aware-mcp-gateway.md).
 
 - **OWASP Agentic AI Top 10 (self-assessed).** Controls are mapped across all 10 ASI risks at the gateway boundary in-tree. That is not a certification. Hardening follow-ups are tracked separately for SBOMs, release signing, live remote attestation discovery, multi-gateway signing, SQL-sink defaults, and collusion detection. See [docs/OWASP_AGENTIC_AI_COMPLIANCE.md](docs/OWASP_AGENTIC_AI_COMPLIANCE.md).
-- **Privacy.** No analytics, crash reports or update checks. A released server sends one small anonymous heartbeat a day (five fields, no hostname or configuration), off with `DO_NOT_TRACK=1`. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Privacy.** No analytics, crash reports or update checks. A release build of the server sends one small anonymous heartbeat a day (at most six fields, no hostname or configuration), off with `DO_NOT_TRACK=1`; debug builds send none. Official releases (release binaries, images, crates.io) report the version as published; a release build you compile yourself reports it with `+source`. `install_date` is the first UTC day a check that was not skipped recorded it. Every place the gateway can connect to, and where it keeps secrets, is listed in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ### Recent additions
 
@@ -560,7 +560,7 @@ It keeps backend tool definitions out of the client's tool list, so the context 
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).
 
 **Is it free?**
-Free for personal and noncommercial use under PolyForm Noncommercial 1.0.0. Commercial use needs a commercial license; see [License](#license).
+Free for permitted noncommercial and nonprofit use under PolyForm Noncommercial 1.0.0. Commercial use outside these free permissions needs a commercial license; see [License](#license).
 
 ## Documentation
 
@@ -674,8 +674,8 @@ second license and no allowlist.
 
 What this means:
 
-- **Personal and noncommercial use is free**, including running the whole gateway.
-- **Running the gateway commercially requires a commercial license.** This covers
+- **Permitted noncommercial and nonprofit use is free**, including running the whole gateway. See the [free-use permissions](COMMERCIAL.md#free-use-and-optional-support).
+- **Commercial use outside those free permissions requires a commercial license.** This covers
   the whole project — dispatch, transport, backend management, identity,
   security, governance — including the generic building blocks that earlier 3.x
   releases shipped under MIT headers. See [COMMERCIAL.md](COMMERCIAL.md).

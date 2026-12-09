@@ -15,7 +15,8 @@ use mcp_gateway::cli::remote_admin::{
 };
 use serde_json::{Value, json};
 
-use super::api::{ApiRequest, run_api_with};
+use super::add_remove::{EnvRefusal, env_values, read_env_file};
+use super::api::{ApiRequest, run_api_redacting};
 use super::cli_exit::{CliError, CliExit, CliOutcome};
 use super::dashboard_link::{
     AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, dashboard_link_base,
@@ -45,7 +46,21 @@ pub(crate) struct Call {
     pub(crate) json: bool,
     /// The question `remove` asks before sending, as it does locally.
     pub(crate) ask: Option<String>,
+    /// `add`'s env inputs, resolved into the body's `env` just before the send.
+    pub(crate) env: Option<EnvInputs>,
 }
+
+/// `add`'s `-e NAME`s and `--env-file` path, as given: their values are read
+/// only when the command runs ([`super::add_remove::env_values`]), never
+/// while routing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EnvInputs {
+    pub(crate) names: Vec<String>,
+    pub(crate) file: Option<std::path::PathBuf>,
+}
+
+/// The values `inputs` name, as the local add resolves them.
+type EnvValues = Result<std::collections::BTreeMap<String, String>, EnvRefusal>;
 
 /// Where a parsed command runs.
 #[derive(Debug)]
@@ -100,6 +115,7 @@ fn add_route(cmd: &Command) -> Route<'_> {
         env_file,
         keep_as_text,
         force,
+        dry_run,
         trailing_command,
         remote,
         local,
@@ -110,12 +126,18 @@ fn add_route(cmd: &Command) -> Route<'_> {
     if !remote_of(remote, *local) {
         return Route::Local;
     }
-    if !env_vars.is_empty() || env_file.is_some() || !keep_as_text.is_empty() || *force {
+    // A preview the gateway cannot make: sending would make the change. Refused before anything is sent.
+    if *dry_run {
         return Route::Refused(
             "add",
-            "with a gateway destination, add takes no -e, --env-file, --keep-as-text \
-             and no --force"
+            "with a gateway destination, add takes no --dry-run; pass --local to preview the local config"
                 .to_owned(),
+        );
+    }
+    if !keep_as_text.is_empty() || *force {
+        return Route::Refused(
+            "add",
+            "with a gateway destination, add takes no --keep-as-text and no --force".to_owned(),
         );
     }
     let command = if trailing_command.is_empty() {
@@ -145,10 +167,13 @@ fn add_route(cmd: &Command) -> Route<'_> {
         "description",
         description.clone().map(Value::from),
     );
-    Route::Remote(
-        call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body)),
-        remote,
-    )
+    let mut call = call(ApiMethod::Post, routes::UI_BACKENDS.to_owned(), Some(body));
+    // The values are read when the command runs: routing reads nothing.
+    call.env = (!env_vars.is_empty() || env_file.is_some()).then(|| EnvInputs {
+        names: env_vars.clone(),
+        file: env_file.clone(),
+    });
+    Route::Remote(call, remote)
 }
 
 /// `remove`, `list` and `get`: the UI's request, a refusal, or the local path.
@@ -158,11 +183,20 @@ fn local_route(cmd: &Command) -> Route<'_> {
             name,
             force,
             yes,
+            dry_run,
             remote,
             local,
         } => {
             if !remote_of(remote, *local) {
                 return Route::Local;
+            }
+            // As for add: a preview the gateway cannot make, refused before anything is sent.
+            if *dry_run {
+                return Route::Refused(
+                    "remove",
+                    "with a gateway destination, remove takes no --dry-run; pass --local to preview the local config"
+                        .to_owned(),
+                );
             }
             if *force {
                 return Route::Refused(
@@ -323,6 +357,7 @@ fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
         after: After::Plain,
         json: false,
         ask: None,
+        env: None,
     }
 }
 
@@ -357,21 +392,49 @@ pub(crate) const SNAPSHOT_NOTE: &str =
     "config show: a sanitized snapshot of the running gateway's config, not gateway.yaml text.\n";
 
 /// Send `call` through api's validation and `send`, once, and apply its check.
+/// `values` resolves the call's env inputs, if any, before anything is sent;
+/// each resolved value is then redacted from what api prints of the answer.
 pub(crate) async fn run_with<F, Fut>(
     call: &Call,
     base: &str,
     tls: &LinkTls,
     lookup: impl Fn(&str) -> Option<String>,
+    values: impl FnOnce(&EnvInputs) -> EnvValues,
     send: F,
 ) -> CliOutcome
 where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
+    let mut body = call.body.clone();
+    let mut submitted = Vec::new();
+    if let Some(inputs) = &call.env {
+        // Before api runs: a refused input sends nothing, and its message
+        // names the problem, never a value.
+        match values(inputs) {
+            Ok(env) => {
+                submitted = env.values().cloned().collect();
+                put(
+                    body.get_or_insert_with(|| json!({})),
+                    "env",
+                    Some(json!(env)),
+                );
+            }
+            Err(refusal) => {
+                return CliError::new(
+                    CliExit::Usage,
+                    refusal.message(),
+                    "Run 'mcp-gateway add --help' for how env values are given.",
+                )
+                .outcome(call.json, &[]);
+            }
+        }
+    }
+    let also: Vec<&str> = submitted.iter().map(String::as_str).collect();
     let args = ApiArgs {
         method: call.method.clone(),
         path: call.path.clone(),
-        data: call.body.as_ref().map(Value::to_string),
+        data: body.as_ref().map(Value::to_string),
         if_match: None,
         limit: None,
         gateway: GatewayArg::default(),
@@ -382,12 +445,13 @@ where
     let seen_ref = &seen;
     // Only the revive check reads the body; api renders it either way.
     let keep_body = call.after == After::Revive;
-    let outcome = run_api_with(
+    let outcome = run_api_redacting(
         &args,
         base,
         tls,
         lookup,
         || Err("no stdin".to_owned()),
+        &also,
         |request| {
             let reply = send(request);
             async move {
@@ -461,6 +525,15 @@ pub(crate) async fn run_for_tests(
         &base,
         &tls,
         |name| (name == TOKEN_ENV).then(|| bearer.to_owned()),
+        // A row's env values come from its --env-file only.
+        |inputs| {
+            env_values(
+                &inputs.names,
+                inputs.file.as_deref(),
+                |_| None,
+                read_env_file,
+            )
+        },
         |request| async move {
             let reply = admin_call_url(
                 request.method,
@@ -511,6 +584,14 @@ pub(crate) async fn run(
                 &base,
                 &tls,
                 |name| (name == TOKEN_ENV).then(|| token.clone()).flatten(),
+                |inputs| {
+                    env_values(
+                        &inputs.names,
+                        inputs.file.as_deref(),
+                        |name| std::env::var(name).ok(),
+                        read_env_file,
+                    )
+                },
                 |request| async move {
                     admin_call_url(
                         request.method,
