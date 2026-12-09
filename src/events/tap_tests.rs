@@ -204,6 +204,26 @@ async fn an_unsubscribed_occurrence_is_read_after_the_cursor() {
     assert!(!page.truncated);
 }
 
+// ATTR.1: each occurrence carries the attribution fan-out would take from
+// its unredacted data, and the keys it was taken under.
+#[tokio::test]
+async fn a_tapped_occurrence_carries_its_pre_redaction_attribution() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    let data = json!({"tenant": "acme"});
+    f.put(occurrence(NAME, "t1", data.clone())).await;
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    let services = f.hub.runtime.services.get().expect("services");
+    let mut unredacted = data;
+    unredacted["tag"] = json!("t1");
+    let want = services.attribute(&json!({ "data": unredacted }));
+    let [tapped] = page.occurrences.as_slice() else {
+        panic!("one occurrence")
+    };
+    assert_eq!(format!("{:?}", tapped.attribution), format!("{want:?}"));
+    assert_eq!(tapped.attribution_keys, services.attribution_keys());
+}
+
 // TAP.1c: a live reader is woken by an insert.
 #[tokio::test]
 async fn an_insert_changes_the_head() {
