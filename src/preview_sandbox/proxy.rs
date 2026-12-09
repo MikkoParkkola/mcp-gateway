@@ -4,10 +4,6 @@
 //! allowlist proxy"): an HTTP CONNECT proxy that serves one Unix socket in a
 //! fresh owner-only directory, one proxy per preview, and admits only the
 //! package registries, behind a fresh credential per fetch.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the fetch session, a later part, calls the proxy")
-)]
 
 use std::collections::HashMap;
 use std::io;
@@ -86,6 +82,13 @@ impl Credential {
     /// The `Proxy-Authorization` header value for this credential: `Basic `
     /// plus standard base64 of `x:<secret>` (user `x`, the secret as the
     /// password).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only tests build the header so far; a fetch client that sends it to the proxy is a later part"
+        )
+    )]
     pub(crate) fn basic(&self) -> String {
         use base64::Engine as _;
         let raw = format!("x:{}", self.secret);

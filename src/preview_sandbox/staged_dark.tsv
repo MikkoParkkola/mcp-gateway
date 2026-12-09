@@ -6,4 +6,4 @@ src/preview_sandbox/fetch.rs	the macOS preview sandbox's fetch phase (live on Li
 src/preview_sandbox/fetch_output.rs	the macOS preview sandbox's fetch phase (live on Linux since the npm fetch)
 src/preview_sandbox/mod.rs	only the web UI's preview route calls availability and start_preview, so they are dead in builds without the webui feature on every OS (gating them would cascade through the sandbox start path); off Linux the StartFailed fields are likewise read only by that route
 src/preview_sandbox/install.rs	the macOS preview sandbox's fetch phase (live on Linux since the uv fetch)
-src/preview_sandbox/proxy.rs	the fetch session, a later part, calls the proxy (outside tests nothing else does)
+src/preview_sandbox/proxy.rs	only Credential::basic is unused: only tests build the Proxy-Authorization header so far; a fetch client that sends it to the proxy is a later part
