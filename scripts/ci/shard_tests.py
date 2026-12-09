@@ -34,6 +34,7 @@ were deleted is lowered in the same diff, where review sees it.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import io
 import glob
@@ -70,8 +71,9 @@ BASE = ["test", "--all-features", "--no-fail-fast"]
 #  libtest args before the OS skips, floor of selected tests)
 # Linux's lib legs split by position, not by filter: a filter split tracks module names, and the modules' run times
 # drift apart (gateway:: alone ran 25 min against 16 for the rest). Each INTERLEAVED leg takes every k-th name of a
-# part binary's sorted list (leg_names), so every module, slow or fast, lands about evenly in each leg, with no list
-# to retune; together the legs take each listed test exactly once by construction.
+# part binary's sorted list (leg_names). A module with its nested modules is one contiguous run of that list, so each
+# such subtree, slow or fast, splits within one test between the legs, with no list to retune; together the legs take
+# each listed test exactly once by construction.
 INTERLEAVED = {"linux": ("lib-a", "lib-b")}
 # The bytes of exact names one leg passes to one part binary. Linux's ARG_MAX is 2 MiB. Every test line in the two
 # former legs' logs (jobs 148523854852, 148523854833) adds up to 2.07 MB of names, longest 188 bytes: one leg's share
@@ -544,7 +546,7 @@ def self_test() -> int:
     ))
     os.environ["PLANT_LEAK"] = "1"
     try:
-        planted = run_steps("linux", "int-a",fake)
+        planted = run_steps("linux", "int-a", fake)
     finally:
         del os.environ["PLANT_LEAK"]
     assert planted == ["left in TMPDIR: .tmpAbC123.hwm (0B)"], planted
@@ -560,12 +562,12 @@ def self_test() -> int:
         # A failing entry lists every file, so the last one can name the writer.
         assert contents(leftover, None).endswith(
             f"{os.path.join('tasks', 'task-d.json')} 2B"), contents(leftover, None)
-    assert run_steps("linux", "int-a",fake) == [], "the control run must stay green"
+    assert run_steps("linux", "int-a", fake) == [], "the control run must stay green"
     # K6 on a cargo shard's run path: a report a test printed (raw stderr, merged into the step's
     # output) fails the shard once, by its test, beside the control run above that stays green.
     os.environ["PLANT_UNKEPT"] = "1"
     try:
-        reported = run_steps("linux", "int-a",fake)
+        reported = run_steps("linux", "int-a", fake)
     finally:
         del os.environ["PLANT_UNKEPT"]
     assert reported == ["unkept temp dir: shutdown save at /tmp/.tmpZz9Yy8/s.json; created by a::b::row"], \
@@ -632,7 +634,7 @@ def self_test() -> int:
     assert fake_dir != fake, "the planted folder must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        planted = run_steps("linux", "int-a",fake_dir)
+        planted = run_steps("linux", "int-a", fake_dir)
     finally:
         del os.environ["PLANT_LEAK"]
     # Every file is named, the fourth too: no "+1 more" hides the writer.
@@ -648,7 +650,7 @@ def self_test() -> int:
     assert fake_home != fake, "the planted home must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        home_run = run_steps("linux", "int-a",fake_home)
+        home_run = run_steps("linux", "int-a", fake_home)
     finally:
         del os.environ["PLANT_LEAK"]
     assert home_run == ["left in TMPDIR: .tmpHoMe12 (tasks/stdio/store.lease 0B)"], home_run
@@ -660,7 +662,7 @@ def self_test() -> int:
     assert fake_known != fake, "the planted former known source must replace the planted file"
     os.environ["PLANT_LEAK"] = "1"
     try:
-        known_run = run_steps("linux", "int-a",fake_known)
+        known_run = run_steps("linux", "int-a", fake_known)
     finally:
         del os.environ["PLANT_LEAK"]
     assert known_run == ["left in TMPDIR: .tmpKnoWn1 (audit.jsonl.hwm 0B)"], known_run
@@ -986,6 +988,7 @@ def built_parts_rows() -> None:
                     ' *) echo "test m$k::b ... ok" ;; esac\n'
                     'case "\\$b" in short|diag) ;; *) echo "ok m$k::b" >> "\\$lf" ;; esac\n'
                     '[ "\\$b" = extra ] && { echo "test m$k::z ... ok"; echo "ok m$k::z" >> "\\$lf"; }\n'
+                    '[ "\\$b" = dup ] && echo "ok m$k::a" >> "\\$lf"\n'
                     '[ "\\$b" = red ] && exit 101\nexit 0\nEOF\n'
                     '[ "$(eval echo \\${FAIL_LIST_$k:-})" = 1 ] && { rm "$d/p$k/list.txt"; exit 6; }\nexit 0\n')
         os.chmod(fake, 0o755)
@@ -1017,6 +1020,8 @@ def built_parts_rows() -> None:
             # R2: a part that ran a listed test less, or a test it does not list, fails the leg.
             assert leg_run("lib-b", 8, BEHAVE_2="short")[0] == 1, "a part that ran one test fewer passed"
             assert leg_run("lib-b", 8, BEHAVE_3="extra")[0] == 1, "a part that ran an unlisted test passed"
+            # Each test runs exactly once: a logfile reporting a listed test twice fails the part.
+            assert leg_run("lib-b", 8, BEHAVE_2="dup")[0] == 1, "a part whose logfile reported a test twice passed"
             # R3: the SDK name each part lists is skipped (libtest's substring rule) and not expected to run.
             # R4: a failed build or a red binary fails the leg, and every later part still runs; the floor holds.
             rc, steps = leg_run("lib-b", 6, FAIL_BUILD_2="1")
@@ -1180,8 +1185,8 @@ def prebuilt_rows() -> None:
         fake = os.path.join(root, "fake-tests")
 
         # `--list`: the whole set, LIST or gateway::a gateway::b other::c. A run writes `ok <name>` to its --logfile
-        # for each name it is given (BEHAVE: short drops the first, extra adds other::z, nolog writes no file) and
-        # touches RAN when that is set.
+        # for each name it is given (BEHAVE: short drops the first, extra adds other::z, dup reports the first twice,
+        # nolog writes no file) and touches RAN when that is set.
         def binary(body: str) -> None:
             with open(fake, "w") as f:
                 f.write("#!/bin/sh\n"
@@ -1194,11 +1199,16 @@ def prebuilt_rows() -> None:
                         '    [ "$b" = short ] && [ -z "$s" ] && { s=1; continue; }\n'
                         '    echo "ok $a" >> "$lf"; done\n'
                         '  [ "$b" = extra ] && echo "ok other::z" >> "$lf"\n'
+                        '  [ "$b" = dup ] && echo "ok $1" >> "$lf"\n'
                         'fi\n'
                         f"{body}\n")
             os.chmod(fake, 0o644)  # run_prebuilt restores the exec bit an artifact drops
             with open(fake + ".root", "w") as f:  # export-lib's record of where it built
                 f.write(ROOT + "\n")
+        # An interleaved leg's floor counts its logfile's records, not the binary's `running N`: lib-a's share of the
+        # default list is two names and lib-b's one, so the floors here are those, restored at the end.
+        saved_floors = {leg: SHARDS["linux"][leg] for leg in INTERLEAVED["linux"]}
+        SHARDS["linux"].update({"lib-a": [("suite", ["--lib"], [], 2)], "lib-b": [("suite", ["--lib"], [], 1)]})
         # Linux: a shared-build leg runs under the TMPDIR guard a cargo shard has. The binary sees its own
         # BY_BINARY folder as TMPDIR, and a test that leaves a file there fails the leg.
         lfloor = max(SHARDS["linux"][leg][0][3] for leg in SHARED_BUILD["linux"])
@@ -1230,7 +1240,7 @@ def prebuilt_rows() -> None:
         # more, or wrote no logfile fails the leg; an empty share and an over-budget share run nothing.
         binary(lok)
         quiet = lambda: contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
-        for behave in ("short", "extra", "nolog"):
+        for behave in ("short", "extra", "dup", "nolog"):
             os.environ["BEHAVE"] = behave
             try:
                 with quiet():
@@ -1238,6 +1248,33 @@ def prebuilt_rows() -> None:
             finally:
                 del os.environ["BEHAVE"]
             assert rc == 1, f"a leg whose binary's logfile was {behave} passed"
+        # The floor reads the verified records: a binary claiming `running 3` with two records is under a floor of 3.
+        SHARDS["linux"]["lib-a"] = [("suite", ["--lib"], [], 3)]
+        binary('echo "running 3 tests"; echo "test result: ok. 3 passed; 0 failed; 0 ignored"')
+        with quiet():
+            rc = run_prebuilt("linux", "lib-a", fake)
+        SHARDS["linux"]["lib-a"] = [("suite", ["--lib"], [], 2)]
+        assert rc == 1, "a leg whose stdout count cleared the floor its logfile records did not passed"
+        # A complete logfile an earlier run left, beside the binary in a folder this run cannot delete from, is never
+        # credited to a run that writes none.
+        stale_dir = os.path.join(root, "stale")
+        os.mkdir(stale_dir)
+        stale_bin = os.path.join(stale_dir, "fake-tests")
+        binary(lok)
+        shutil.copy(fake, stale_bin)
+        for suffix in (".lib-a.results.log", ".results.log"):
+            with open(stale_bin + suffix, "w") as f:
+                f.write("ok gateway::a\nok other::c\n")
+        os.chmod(stale_bin, 0o755)
+        os.chmod(stale_dir, 0o555)
+        os.environ["BEHAVE"] = "nolog"
+        try:
+            with quiet():
+                _n, failed = _run_binary("linux", "lib-a", stale_bin)
+        finally:
+            del os.environ["BEHAVE"]
+            os.chmod(stale_dir, 0o755)
+        assert any("assigned" in f for f in failed), f"an old logfile was credited to a run that wrote none: {failed}"
         ran = os.path.join(root, "ran")
         os.environ.update(RAN=ran, LIST="gateway::a")
         saved_budget = ARG_BUDGET
@@ -1252,6 +1289,7 @@ def prebuilt_rows() -> None:
         finally:
             ARG_BUDGET = saved_budget
             del os.environ["RAN"], os.environ["LIST"]
+        SHARDS["linux"].update(saved_floors)
         # Only the shared-build legs run from the binary on Linux: an integration shard compiles its own.
         assert main(["shard_tests.py", "run-prebuilt", "linux", "int-a", fake]) == 2, "int-a ran prebuilt"
         # export-lib copies the executable cargo names, and fails when cargo names none.
@@ -1275,7 +1313,8 @@ def prebuilt_rows() -> None:
 def interleave_rows() -> None:
     """The INTERLEAVED split on a fake list: the legs are disjoint, their union is the whole list (with the OS skips
     applied while listing), their sizes differ by at most one, and so do each module's counts."""
-    whole = {f"{m}::t{i:02d}" for m, k in (("a", 7), ("b::c", 4), ("d", 1), ("e", 10)) for i in range(k)}
+    whole = {*(f"{m}::t{i:02d}" for m, k in (("a", 7), ("a::x", 3), ("b::c", 4), ("d", 1), ("e", 10))
+               for i in range(k)), "a::z"}
     saved = globals()["listed"]
     seen: list[list[str]] = []
     try:
@@ -1287,12 +1326,36 @@ def interleave_rows() -> None:
     a, b = (set(v) for v in legs.values())
     assert not a & b and a | b == whole, (sorted(a & b), sorted(whole - (a | b)))
     assert abs(len(a) - len(b)) <= 1, (len(a), len(b))
-    for module in {n.rsplit("::", 1)[0] for n in whole}:
-        counts = [sum(n.rsplit("::", 1)[0] == module for n in leg) for leg in (a, b)]
-        assert abs(counts[0] - counts[1]) <= 1, (module, counts)
+    subtrees = {"::".join(n.split("::")[:i]) + "::" for n in whole for i in range(1, n.count("::") + 1)}
+    assert {"a::", "a::x::", "b::", "b::c::"} <= subtrees, subtrees
+    for prefix in subtrees:
+        counts = [sum(n.startswith(prefix) for n in leg) for leg in (a, b)]
+        assert abs(counts[0] - counts[1]) <= 1, (prefix, counts)
+    # The OS skips through the real `listed`, on a stand-in binary that honours --skip as libtest does (substring).
+    if os.name == "posix":
+        kept = {"m::one", "m::two", "n::three"}
+        skipped = {f"x::{SDK}", f"y::{BURST}_case"}
+        with tempfile.TemporaryDirectory() as d:
+            stand_in = os.path.join(d, "fake-tests")
+            with open(stand_in, "w") as f:
+                f.write(f"#!{sys.executable}\nimport sys\na = sys.argv[1:]\n"
+                        "skips = [a[i + 1] for i, x in enumerate(a) if x == '--skip']\n"
+                        f"for t in {sorted(kept | skipped)!r}:\n"
+                        "    if not any(s in t for s in skips):\n"
+                        "        print(t + ': test')\n")
+            os.chmod(stand_in, 0o755)
+            real = [set(leg_names(stand_in, "linux", leg)) for leg in INTERLEAVED["linux"]]
+        assert set().union(*real) == kept and not real[0] & real[1], real
     # Every OS's lib legs are all interleaved or all filtered, and an interleaved leg carries no filter.
     for os_kind, legs_of_os in INTERLEAVED.items():
         assert all(SHARDS[os_kind][leg][0][2] == [] for leg in legs_of_os), os_kind
+        # `run` refuses an interleaved leg without starting cargo: run there, it would run the whole lib.
+        with tempfile.TemporaryDirectory() as d:
+            started = os.path.join(d, "started")
+            program = (sys.executable, "-c", f"open({started!r}, 'w').close()")
+            for leg in legs_of_os:
+                refused = run_steps(os_kind, leg, program)
+                assert len(refused) == 1 and "by name" in refused[0] and not os.path.exists(started), (leg, refused)
 
 
 def windows_shared_rows() -> None:
@@ -1466,13 +1529,20 @@ def parts_rows() -> None:
             for k in range(1, n + 1):
                 shard_part(k, count, residue=k == residue_part)
 
-        big = max(SHARDS["linux"][leg][0][3] for leg in SHARED_BUILD["linux"])
-        shards(big // n + 1)
-        assert run_prebuilt_parts("linux", "lib-a", d) == 0
-        shards(1)
-        assert run_prebuilt_parts("linux", "lib-a", d) == 1, "a sum under the floor passed"
-        shards(big // n + 1, residue_part=3)
-        assert run_prebuilt_parts("linux", "lib-b", d) == 1, "a leftover from the middle part passed"
+        # Each part's share is one name per leg, so the legs' floors (logfile records, summed over the parts) are n
+        # here; one more is a sum under the floor whatever the binaries print. Restored below.
+        saved_floors = {leg: SHARDS["linux"][leg] for leg in INTERLEAVED["linux"]}
+        try:
+            for floor in (n, n + 1):
+                SHARDS["linux"].update({leg: [("suite", ["--lib"], [], floor)] for leg in INTERLEAVED["linux"]})
+                shards(99999)
+                want = 0 if floor == n else 1
+                assert run_prebuilt_parts("linux", "lib-a", d) == want, f"floor {floor} over {n} records"
+            SHARDS["linux"].update({leg: [("suite", ["--lib"], [], n)] for leg in INTERLEAVED["linux"]})
+            shards(99999, residue_part=3)
+            assert run_prebuilt_parts("linux", "lib-b", d) == 1, "a leftover from the middle part passed"
+        finally:
+            SHARDS["linux"].update(saved_floors)
 
 
 def per_binary_rows() -> None:
@@ -1524,7 +1594,7 @@ def per_binary_rows() -> None:
         def run(plant: str) -> list[str]:
             os.environ["PLANT"] = plant
             try:
-                return run_steps("linux", "int-a",fake_cargo)
+                return run_steps("linux", "int-a", fake_cargo)
             finally:
                 del os.environ["PLANT"]
         # A task record each binary leaves is named under its own binary, the same entry name in both.
@@ -1637,7 +1707,7 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         return 0, union
     # An INTERLEAVED leg runs its share by exact name, and its logfile must report exactly those names.
     names: list[str] | None = None
-    logfile = binary + f".{shard}.results.log"  # beside the binary, never in the guarded TMPDIR
+    logfile = ""
     if shard in INTERLEAVED.get(os_kind, ()):
         try:
             names = leg_names(binary, os_kind, shard)
@@ -1651,9 +1721,9 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         if size > ARG_BUDGET:
             return 0, [f"{step}: {len(names)} names of {os.path.basename(binary)} take {size} bytes, over the "
                        f"{ARG_BUDGET}-byte argument budget; nothing ran"]
+        # A fresh folder per run, outside the guarded TMPDIR: no earlier run's logfile can be read as this one's.
+        logfile = os.path.join(tempfile.mkdtemp(prefix="shard-log-"), "results.log")
         test_args = [*names, "--exact", "--logfile", logfile]
-        with contextlib.suppress(OSError):
-            os.remove(logfile)
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     tmp = tempfile.mkdtemp(prefix="shard-tmp-") if os_kind in TMP_GUARDED else None
     if tmp:
@@ -1678,12 +1748,17 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
     failed += union
     if names is not None:
         ran = set(logfile_results(logfile))
-        with contextlib.suppress(OSError):
-            os.remove(logfile)
+        twice = logfile_twice(logfile)
+        shutil.rmtree(os.path.dirname(logfile), ignore_errors=True)
+        # The floor counts the verified records, not the binary's own `running N`.
+        n = len(ran)
         print(f"::notice::{os_kind} {shard} {os.path.basename(binary)}: assigned {len(names)}, ran {len(ran)}")
         if ran != set(names):
             failed.append(f"{step}: {os.path.basename(binary)} ran {len(ran)} of its {len(names)} assigned tests "
                           f"(missing e.g. {sorted(set(names) - ran)[:3]}, extra e.g. {sorted(ran - set(names))[:3]})")
+        if twice:
+            failed.append(f"{step}: {os.path.basename(binary)} reported {len(twice)} test(s) more than once, "
+                          f"e.g. {twice[:3]}")
     failed += unkept(lines)
     if tmp:
         failed += tmp_problems(os_kind, shard, tmp)
@@ -1768,11 +1843,23 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
 def logfile_results(path: str) -> dict[str, str]:
-    """Test name -> result, from libtest's --logfile: one `<result> <name>` line per test (`ok`, `failed`, `ignored`,
-    or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not from the test
-    binary's output, because a test that writes to the terminal directly can split libtest's `test <name> ... ok` line
-    there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that is
-    missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
+    """Test name -> result (logfile_records as a mapping; a name reported twice keeps its last result, so the
+    exactly-once checks read logfile_twice too)."""
+    return dict(logfile_records(path))
+
+
+def logfile_twice(path: str) -> list[str]:
+    """The names libtest's logfile reports more than once: each test runs exactly once, so any is a failure."""
+    counts = collections.Counter(name for name, _ in logfile_records(path))
+    return sorted(name for name, n in counts.items() if n > 1)
+
+
+def logfile_records(path: str) -> list[tuple[str, str]]:
+    """(test name, result) per record, in order, from libtest's --logfile: one `<result> <name>` line per test (`ok`,
+    `failed`, `ignored`, or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not
+    from the test binary's output, because a test that writes to the terminal directly can split libtest's `test <name>
+    ... ok` line there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that
+    is missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
     try:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
@@ -1788,7 +1875,7 @@ def logfile_results(path: str) -> dict[str, str]:
             records.append(words)
         elif records:
             records[-1] += words
-    return {w[-1]: w[0].rstrip(":") for w in records if len(w) >= 2}
+    return [(w[-1], w[0].rstrip(":")) for w in records if len(w) >= 2]
 
 
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
@@ -1864,6 +1951,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                     part_lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
                 prc = p.wait()
             reported = logfile_results(results)
+            twice = logfile_twice(results)
             # The writer's root rows, which the run above reports as ignored: once more as root, from this binary
             # before it goes. Only a part whose own list holds them; no other part calls the prefix.
             roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
@@ -1879,6 +1967,8 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
         if prc != 0:
             failed.append(f"part {k}: test binary exited {prc}")
         failed += [f"part {k}: {u}" for u in unkept(part_lines)]
+        if twice:
+            failed.append(f"part {k}: {len(twice)} test(s) reported more than once, e.g. {twice[:3]}")
         if set(reported) != want:
             failed.append(f"part {k}: ran {len(reported)} tests, its list less the skips is {len(want)} "
                           f"(missing e.g. {sorted(want - set(reported))[:3]}, extra e.g. {sorted(set(reported) - want)[:3]})")

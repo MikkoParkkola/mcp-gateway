@@ -8,6 +8,8 @@ Static checks on ci.yml and scripts/ci/shard_tests.py:
 - every OS's shards are exact complements: the whole lib unfiltered, or a
   cascade of lib filters (each shard skips every earlier shard's filters, one
   catch-all skips them all), and integration globs that are `*` alone or a class and its negation;
+- an OS may instead name its lib legs in shard_tests' INTERLEAVED (Linux does): those legs carry no filter and
+  divide each part binary's sorted test list by position, so the cascade rule skips them;
 - together they cover the targets the unsharded command ran (Linux, macOS:
   lib, bins, tests, doctests; Windows: `--tests`, which is lib, bins, tests);
 - each shard matrix in ci.yml lists exactly that OS's shards;
@@ -413,15 +415,18 @@ def self_test(jobs: dict, st) -> None:
     # lib shard beside it, filtered or not, would run some tests twice.
     linux = st.SHARDS["linux"]
     whole = [("suite", ["--lib"], [], 1)]
+    interleaved = st.INTERLEAVED
     try:
+        st.INTERLEAVED = {}
         st.SHARDS["linux"] = {k: v for k, v in linux.items() if k not in ("lib-a", "lib-b")} | {"lib": whole}
-        assert not [p for p in table_problems(st) if "lib shards" in p], "one unfiltered lib shard refused"
+        assert not table_problems(st), f"one unfiltered lib shard refused: {table_problems(st)}"
         for extra in (whole, [("suite", ["--lib"], [st.LIB_SPLIT], 1)]):
             st.SHARDS["linux"] = {**st.SHARDS["linux"], "lib-x": extra}
             assert [p for p in table_problems(st) if "lib shards" in p], f"a whole lib plus {extra} passed"
             del st.SHARDS["linux"]["lib-x"]
     finally:
         st.SHARDS["linux"] = linux
+        st.INTERLEAVED = interleaved
 
 
 def cascade_rows() -> None:

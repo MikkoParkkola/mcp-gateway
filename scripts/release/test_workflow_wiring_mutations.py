@@ -256,14 +256,15 @@ def _parallel_rows():
             clashes.extend([copy] * (copy in held))
             held.add(copy)
             peak[0] = max(peak[0], len(held))
-        time.sleep(0.02)
+        # Later cases finish first, so a result reported against the wrong case shows as a mismatch.
+        time.sleep(0.004 * (20 - int(after[1:])) if after.startswith("v") else 0.02)
         with lock:
             held.discard(copy)
         if after == "raise":
             raise RuntimeError("stub worker failed")
         return after, ""
 
-    cases = [(f"c{i}", "w.yml", "x", v, v) for i, v in enumerate([CAUGHT, TOLERATED] * 8)]
+    cases = [(f"c{i}", "w.yml", "x", f"v{i}", f"v{i}") for i in range(16)]
 
     def run(corpus):
         buf = io.StringIO()
@@ -276,7 +277,7 @@ def _parallel_rows():
     rc, said = run(cases)
     if (rc, said) != (0, [c[0] for c in cases]):
         out.append(f"P1: got exit {rc} and labels {said}, want 0 and each label once in case order")
-    wrong = [*cases[:5], ("c-wrong", "w.yml", "x", CAUGHT, TOLERATED), *cases[5:]]
+    wrong = [*cases[:5], ("c-wrong", "w.yml", "x", "v5", "v6"), *cases[5:]]
     if run(wrong)[0] != 1:
         out.append("P2: a case whose expected verdict is wrong did not exit 1")
     raised = []
