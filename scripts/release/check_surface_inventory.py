@@ -815,13 +815,11 @@ def _use_leaves(body: str) -> list[tuple[str, str]]:
 
 
 NO_PRUNE = 1 << 30  # walk_scope result: no ancestor was pruned
-walk_log: list[tuple[str, str]] = []  # (file name, path) of each completed scope walk in the last public_api(); tests count it
 
 
 def public_api(root: Path | None = None) -> list[str]:
     """Sorted `path kind` lines for every public item reachable from `root`."""
     root = root or SRC / "lib.rs"
-    walk_log.clear()
     found: set[str] = set()
 
     def child_file(f: Path, name: str, attrs: str) -> Path | None:
@@ -937,7 +935,6 @@ def public_api(root: Path | None = None) -> list[str]:
         trail.pop()
         if low >= level:
             walked.add((f, start, path))
-            walk_log.append((f.name, path))
             # The cycle closed here: walks cut short by this scope or a scope below it are final now too.
             for key in [k for k, (i, _) in pending.items() if i >= level]:
                 walked.add(key)

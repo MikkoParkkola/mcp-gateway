@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -752,51 +753,53 @@ def test_public_api_mismatch_names_the_full_regeneration_command() -> None:
     assert missing and cmd in missing[0], missing
 
 
-def test_public_api_walks_converging_globs_once() -> None:
-    levels = 17
-    files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
-    for i in range(levels):
-        files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
-        for side in ("p", "q"):
-            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
-    files[f"l{levels}.rs"] = "pub fn leaf() {}\n"
-    found = _api_of(files)
-    assert "mcp_gateway::leaf fn" in found, found
-    leaf_walks = [w for w in inv.walk_log if w[0] == f"l{levels}.rs"]
-    assert leaf_walks == [(f"l{levels}.rs", "mcp_gateway")], leaf_walks
-
-
 class _CountingRe:
-    """Stands in for PUB_ITEM_RE and counts every scope scan, pruned or not, by (file name, start)."""
+    """Stands in for PUB_ITEM_RE and records every scope scan, cut short or not, by scope: (file text id, start)."""
 
     def __init__(self, real) -> None:
         self.real, self.scans = real, []
 
     def finditer(self, code, start, end):
-        self.scans.append(start)
+        self.scans.append((id(code), start))  # each file's text is read once per public_api(), so its id names the file
         return self.real.finditer(code, start, end)
 
 
-def test_public_api_scans_a_converging_glob_cycle_linearly() -> None:
-    # The converging chain of the test above, plus one glob back edge from the leaf to the top: every
-    # branch now meets a pruned ancestor, so no walk completes, yet each scope must still be scanned
-    # a bounded number of times rather than once per path through the chain.
-    levels = 12
+def _scan_converging_chain(levels: int, back_edge: bool) -> tuple[list[str], list[tuple[int, int]]]:
+    """public_api() of a chain where each level globs two modules that both glob the next level, with every scope scan."""
     files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
     for i in range(levels):
         files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
         for side in ("p", "q"):
             files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
-    files[f"l{levels}.rs"] = "pub fn leaf() {}\npub use crate::l0::*;\n"
+    files[f"l{levels}.rs"] = "pub fn leaf() {}\n" + ("pub use crate::l0::*;\n" if back_edge else "")
     counter = _CountingRe(inv.PUB_ITEM_RE)
     inv.PUB_ITEM_RE = counter
     try:
         found = _api_of(files)
     finally:
         inv.PUB_ITEM_RE = counter.real
+    return found, counter.scans
+
+
+def _assert_each_scope_scanned_once(levels: int, scans: list[tuple[int, int]]) -> None:
+    scopes = 1 + (levels + 1) + 2 * levels  # lib.rs, l0..lN, and each p/q
+    repeats = [n for n in Counter(scans).values() if n > 1]
+    assert len(scans) == scopes and not repeats, f"{len(scans)} scope scans for {scopes} scopes; rescans {repeats[:5]}"
+
+
+def test_public_api_walks_converging_globs_once() -> None:
+    found, scans = _scan_converging_chain(17, back_edge=False)
     assert "mcp_gateway::leaf fn" in found, found
-    scopes = 1 + (levels + 1) + 2 * levels  # lib.rs, l0..l12, and each p/q
-    assert len(counter.scans) <= 3 * scopes, f"{len(counter.scans)} scope scans for {scopes} scopes"
+    _assert_each_scope_scanned_once(17, scans)
+
+
+def test_public_api_scans_a_converging_glob_cycle_linearly() -> None:
+    # With a glob back edge from the leaf to the top, every branch meets an ancestor still being
+    # walked, so no walk below the top completes; each scope must still be scanned once, not once
+    # per route through the chain.
+    found, scans = _scan_converging_chain(12, back_edge=True)
+    assert "mcp_gateway::leaf fn" in found, found
+    _assert_each_scope_scanned_once(12, scans)
 
 
 def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
