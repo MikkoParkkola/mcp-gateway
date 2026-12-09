@@ -1,0 +1,366 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The saved login: sent only to the origin it was saved for, never over a set
+//! or blank `MCP_GATEWAY_TOKEN`, refused when it cannot be read, and never
+//! printed.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use mcp_gateway::cli::api::{ApiArgs, ApiMethod};
+use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
+
+use super::super::api::{ApiRequest, run_api_with};
+use super::super::dashboard_link::{LinkTls, TOKEN_ENV, admin_call_url};
+use super::CliOutcome;
+use super::saved_login::fixture::{echoing, files_profile, no_config, private_dir};
+use super::saved_login::{Installed, PROFILE};
+use crate::cli::credential::{Profile, write_profile};
+use crate::config::keychain::{KeychainError, KeychainRead};
+use crate::secret_store::StoreKind;
+use crate::wiped_bytes::WipedBytes;
+
+/// Two loopback origins: nothing listens on either, so a send fails fast.
+const A: &str = "http://127.0.0.1:1";
+const B: &str = "http://127.0.0.1:2";
+const SAVED: &str = "saved-profile-secret-7f3a";
+const ENV: &str = "env-token-91c2";
+const NO_CREDENTIAL: &str =
+    "error: No gateway credential is available.\nSet MCP_GATEWAY_TOKEN to a valid token for";
+
+/// A keychain holding one answer for every entry, counting its reads.
+struct Keys {
+    answer: Result<Vec<u8>, KeychainError>,
+    reads: AtomicUsize,
+}
+
+impl KeychainRead for Keys {
+    fn read(&self, _name: &str) -> Result<WipedBytes, KeychainError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.answer.clone().map(WipedBytes::new)
+    }
+}
+
+fn keys(answer: Result<Vec<u8>, KeychainError>) -> Arc<Keys> {
+    Arc::new(Keys {
+        answer,
+        reads: AtomicUsize::new(0),
+    })
+}
+
+/// Saves profile `default` for `origin` with its key in the keychain.
+fn keychain_profile(root: &Path, origin: &str) {
+    let profile = Profile {
+        origin: origin.to_owned(),
+        entry: "row.default.entry".to_owned(),
+        backend: StoreKind::Keychain,
+    };
+    write_profile(root, PROFILE, &profile).expect("profile");
+}
+
+fn args() -> ApiArgs {
+    ApiArgs {
+        method: ApiMethod::Get,
+        path: "/ui/api/status".to_owned(),
+        data: None,
+        if_match: None,
+        limit: None,
+        json: false,
+        gateway: mcp_gateway::cli::dashboard_link::GatewayArg::default(),
+        tls: DashboardLinkTls::default(),
+    }
+}
+
+/// `api GET /ui/api/status` at `base` with `env` as `MCP_GATEWAY_TOKEN`: the
+/// outcome, and the bearer of each request the command sent.
+async fn api(base: &str, env: Option<&str>) -> (CliOutcome, Vec<String>) {
+    let sent = std::sync::Mutex::new(Vec::new());
+    let out = run_api_with(
+        &args(),
+        base,
+        &LinkTls::default(),
+        |name| (name == TOKEN_ENV).then(|| env.map(str::to_owned)).flatten(),
+        || panic!("no stdin"),
+        |request: ApiRequest| {
+            sent.lock().unwrap().push(request.token.clone());
+            // The future owns the request: the call borrows from it.
+            async move {
+                admin_call_url(
+                    request.method,
+                    request.url,
+                    &request.token,
+                    &request.tls,
+                    None,
+                    None,
+                )
+                .await
+            }
+        },
+    )
+    .await;
+    (out, sent.into_inner().unwrap())
+}
+
+fn code(out: &CliOutcome) -> u8 {
+    out.exit().code()
+}
+
+/// The AC row: a profile saved for A, a command aimed at B. Refused before any
+/// request, the key never read, and the refusal names both origins.
+#[tokio::test]
+async fn r1_two_origins_profile_for_a_aimed_at_b_refuses_and_sends_nothing() {
+    let dir = private_dir();
+    keychain_profile(dir.path(), A);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let (out, sent) = api(B, None).await;
+    assert!(sent.is_empty(), "a request went out: {sent:?}");
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    assert_eq!(code(&out), 3, "{}", out.stderr());
+    assert_eq!(
+        out.stderr(),
+        format!(
+            "error: The saved login is for {A}, not {B}.\nSet MCP_GATEWAY_TOKEN to a valid token for {B}, then retry.\n"
+        )
+    );
+}
+
+/// The saved key goes to the origin it was saved for, from either store.
+#[tokio::test]
+async fn r2_matching_origin_sends_the_profile_secret() {
+    let dir = private_dir();
+    keychain_profile(dir.path(), A);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let (_, sent) = api(A, None).await;
+    assert_eq!(sent, [SAVED], "keychain profile");
+    drop(saved);
+
+    let dir = private_dir();
+    files_profile(dir.path(), A, SAVED.as_bytes());
+    let _saved = Installed::new(dir.path().to_path_buf(), keys(Err(KeychainError::Missing)));
+    let (_, sent) = api(A, None).await;
+    assert_eq!(sent, [SAVED], "files profile");
+}
+
+/// A set token wins: the profile is never consulted.
+#[tokio::test]
+async fn r3_env_token_wins_over_a_profile() {
+    let dir = private_dir();
+    keychain_profile(dir.path(), A);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let (_, sent) = api(A, Some(ENV)).await;
+    assert_eq!(sent, [ENV]);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0);
+}
+
+/// A blank token refuses even with a matching profile.
+#[tokio::test]
+async fn r4_blank_env_token_with_a_profile_refuses_and_sends_nothing() {
+    let dir = private_dir();
+    keychain_profile(dir.path(), A);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    for blank in ["", "  "] {
+        let (out, sent) = api(A, Some(blank)).await;
+        assert!(sent.is_empty(), "{blank:?}: sent {sent:?}");
+        assert_eq!(code(&out), 2, "{blank:?}: {}", out.stderr());
+    }
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0);
+}
+
+/// No root, and a root without a profile: today's refusal, unchanged.
+#[tokio::test]
+async fn r7_no_profile_keeps_the_pinned_no_credential_refusal() {
+    let dir = private_dir();
+    for root in [dir.path().join("absent"), dir.path().to_path_buf()] {
+        let _saved = Installed::new(root.clone(), keys(Ok(SAVED.as_bytes().to_vec())));
+        let (out, sent) = api(A, None).await;
+        assert!(sent.is_empty(), "{}: sent {sent:?}", root.display());
+        assert_eq!(code(&out), 3);
+        assert!(out.stderr().starts_with(NO_CREDENTIAL), "{}", out.stderr());
+    }
+}
+
+/// A profile that cannot be read refuses locally (exit 1), nothing sent.
+#[tokio::test]
+async fn r5_unreadable_profile_refuses_and_sends_nothing() {
+    let dir = private_dir();
+    files_profile(dir.path(), A, SAVED.as_bytes());
+    let profile = dir.path().join("profiles").join("default.json");
+    std::fs::write(&profile, b"{ not a profile").expect("corrupt the profile");
+    let _saved = Installed::new(dir.path().to_path_buf(), keys(Err(KeychainError::Missing)));
+    let (out, sent) = api(A, None).await;
+    assert!(sent.is_empty(), "corrupt: sent {sent:?}");
+    assert_eq!(code(&out), 1, "corrupt: {}", out.stderr());
+
+    for failure in [KeychainError::Locked, KeychainError::Timeout] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), A);
+        let _saved = Installed::new(dir.path().to_path_buf(), keys(Err(failure.clone())));
+        let (out, sent) = api(A, None).await;
+        assert!(sent.is_empty(), "{failure:?}: sent {sent:?}");
+        assert_eq!(code(&out), 1, "{failure:?}: {}", out.stderr());
+    }
+}
+
+/// A saved key that is empty, blank, not UTF-8 or holds a control character
+/// refuses before dispatch, and its bytes never reach stderr. Valid keys are
+/// never trimmed (r2 sends the exact bytes).
+#[tokio::test]
+async fn r6_bad_saved_secrets_refuse_and_send_nothing() {
+    for bad in [&b""[..], b"   ", b"zq\xff\xfezq", b"zq\x07zq", b"zq\nzq"] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), A);
+        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(bad.to_vec())));
+        let (out, sent) = api(A, None).await;
+        assert!(sent.is_empty(), "{bad:?}: sent {sent:?}");
+        assert_eq!(code(&out), 1, "{bad:?}: {}", out.stderr());
+        assert!(!out.stderr().contains("zq"), "{bad:?}: {}", out.stderr());
+        assert!(
+            !out.stderr().contains("MCP_GATEWAY_TOKEN holds"),
+            "{bad:?}: blames the token: {}",
+            out.stderr()
+        );
+    }
+}
+
+/// A stored value that is not a tuple origin never matches, and the refusal
+/// does not echo it.
+#[tokio::test]
+async fn r9_a_non_tuple_origin_never_matches() {
+    for stored in ["null", "the configured gateway", "data:text/plain,zq"] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), stored);
+        let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+        let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+        let (out, sent) = api(A, None).await;
+        assert!(sent.is_empty(), "{stored}: sent {sent:?}");
+        assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "{stored}");
+        assert_eq!(code(&out), 1, "{stored}: {}", out.stderr());
+        assert!(!out.stderr().contains(stored), "{stored}: {}", out.stderr());
+    }
+}
+
+/// Origins compare as origins: host case and an explicit default port are the
+/// same origin; another scheme or port is not.
+#[tokio::test]
+async fn origins_compare_by_scheme_host_and_port() {
+    for (stored, aimed, same) in [
+        ("HTTPS://GW.INVALID:443", "https://gw.invalid", true),
+        ("https://gw.invalid", "https://GW.invalid:443/ui", true),
+        ("http://gw.invalid", "https://gw.invalid", false),
+        ("https://gw.invalid:8443", "https://gw.invalid", false),
+    ] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), stored);
+        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(SAVED.as_bytes().to_vec())));
+        let (out, sent) = api(aimed, None).await;
+        if same {
+            assert_eq!(sent, [SAVED], "{stored} -> {aimed}: {}", out.stderr());
+        } else {
+            assert!(sent.is_empty(), "{stored} -> {aimed}: sent {sent:?}");
+            assert_eq!(code(&out), 3, "{stored} -> {aimed}: {}", out.stderr());
+        }
+    }
+}
+
+/// A token set to a value that is not Unicode refuses (exit 1); it is never
+/// read as unset, so the saved login is never consulted for it.
+#[cfg(unix)]
+#[test]
+fn non_unicode_env_token_refuses_and_never_reads_the_profile() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let got = super::saved_login::env_token_from(|name| {
+        (name == TOKEN_ENV).then(|| std::ffi::OsString::from_vec(vec![b'a', 0xff]))
+    });
+    match got {
+        Err(error) => assert_eq!(error.kind.code(), 1),
+        Ok(token) => panic!("a non-Unicode token was read as {token:?}"),
+    }
+}
+
+/// The root is `<home>/.config/mcp-gateway` for an absolute home only.
+#[test]
+fn profile_root_is_under_an_absolute_home_only() {
+    use super::saved_login::profile_root_from;
+    let home = std::env::temp_dir();
+    assert_eq!(
+        profile_root_from(Some(home.clone())),
+        Some(home.join(".config").join("mcp-gateway"))
+    );
+    assert_eq!(profile_root_from(Some("relative/home".into())), None);
+    assert_eq!(profile_root_from(None), None);
+}
+
+/// Each command, through its own entry, sends the saved key to a gateway that
+/// echoes it on success and on refusal; neither stream prints it.
+#[tokio::test]
+async fn r8_profile_secret_never_printed() {
+    use super::super::dashboard_link::{TokenError, dashboard_link_outcome, events_outcome};
+    use mcp_gateway::cli::dashboard_link::{DashboardLinkArgs, GatewayArg};
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    for status in [200, 401] {
+        let (base, seen, server) = echoing(status).await;
+        let dir = private_dir();
+        keychain_profile(dir.path(), &base);
+        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(SAVED.as_bytes().to_vec())));
+        let gateway = || GatewayArg {
+            url: Some(base.clone()),
+        };
+        let mut outcomes = vec![("api", api(&base, None).await.0)];
+        let link = DashboardLinkArgs {
+            gateway: gateway(),
+            ..DashboardLinkArgs::default()
+        };
+        outcomes.push((
+            "dashboard-link",
+            dashboard_link_outcome(link, no_config, None, None, Err(TokenError::Missing)).await,
+        ));
+        let events = DeadLettersArgs {
+            action: DeadLetterAction::List,
+            id: None,
+            all: false,
+            subscription: None,
+            reason: None,
+            gateway: gateway(),
+            tls: DashboardLinkTls::default(),
+        };
+        outcomes.push((
+            "events",
+            events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await,
+        ));
+        let lookup = mcp_gateway::cli::audit_lookup::LookupEmailArgs {
+            email_stdin: true,
+            cursor_stdin: false,
+            gateway: gateway(),
+            limit: None,
+            from: None,
+            to: None,
+            tls: DashboardLinkTls::default(),
+        };
+        outcomes.push((
+            "audit lookup-email",
+            super::super::audit_lookup::lookup_outcome(
+                lookup,
+                no_config,
+                None,
+                None,
+                &b"row@example.test\n"[..],
+                |_| None,
+            )
+            .await,
+        ));
+        server.abort();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), outcomes.len(), "{status}: requests {seen:?}");
+        assert!(seen.iter().all(|bearer| bearer == SAVED), "{status}: {seen:?}");
+        for (command, out) in &outcomes {
+            let stdout = String::from_utf8_lossy(out.stdout());
+            assert!(!stdout.contains(SAVED), "{command} {status} stdout: {stdout}");
+            assert!(!out.stderr().contains(SAVED), "{command} {status} stderr: {}", out.stderr());
+        }
+    }
+}

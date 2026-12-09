@@ -581,3 +581,13 @@ impl crate::cli::output::Printed {
 #[cfg(test)]
 #[path = "cli_exit_tests.rs"]
 mod tests;
+
+/// The saved login [`resolve_token`] falls back to.
+#[cfg(feature = "webui")]
+#[path = "saved_login.rs"]
+pub(crate) mod saved_login;
+
+#[cfg(tp2)]
+#[cfg(all(test, feature = "webui"))]
+#[path = "saved_login_tests.rs"]
+mod saved_login_tests;
