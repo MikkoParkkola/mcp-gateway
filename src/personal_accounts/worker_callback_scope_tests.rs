@@ -90,7 +90,8 @@ fn consent_unmapped_scope_refused() {
 #[test]
 fn non_google_consent_keeps_the_requested_subset_rule() {
     let other = descriptor("example", &[DRIVE]);
-    assert_eq!(invalid_grant(&other, &exchanged(Some(&[DRIVE, GMAIL]))), None);
+    let wider = exchanged(Some(&[DRIVE, GMAIL]));
+    assert_eq!(invalid_grant(&other, &wider), None);
     assert_eq!(
         invalid_grant(&other, &exchanged(Some(&[GMAIL]))),
         Some(JourneyReason::ScopeMissing)

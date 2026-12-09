@@ -35,13 +35,12 @@ fn owned(scopes: &[&str]) -> Vec<String> {
     scopes.iter().map(|scope| (*scope).to_owned()).collect()
 }
 
+/// What one refresh left: the seeded grant, the answer and the durable state.
+type Refreshed = (GrantRecord, Result<CredentialLease, AccountServiceError>, AccountLookup);
+
 /// One expired grant holding `stored`, refreshed once against a descriptor
 /// configured with `configured`, the provider answering `answered`.
-fn refresh_once(
-    stored: &[&str],
-    configured: &[&str],
-    answered: Option<&[&str]>,
-) -> (GrantRecord, Result<CredentialLease, AccountServiceError>, AccountLookup) {
+fn refresh_once(stored: &[&str], configured: &[&str], answered: Option<&[&str]>) -> Refreshed {
     block_on(async {
         let mut record = grant();
         record.scopes = owned(stored);
@@ -61,10 +60,8 @@ fn refresh_once(
         };
         let (observer, _observer_calls) = counting_observer();
         let service = AccountService::new(store, provider, observer);
-        let refreshed = refuse_scaffold(
-            service.refresh_if_expired(&alice()).await,
-            "google refresh",
-        );
+        let refreshed =
+            refuse_scaffold(service.refresh_if_expired(&alice()).await, "google refresh");
         assert_eq!(calls.load(Ordering::SeqCst), 1, "one provider round trip");
         let durable = service.store().lookup(&alice()).expect("lookup after refresh");
         (record, refreshed, durable)
@@ -72,7 +69,7 @@ fn refresh_once(
 }
 
 #[track_caller]
-fn assert_fenced(case: (GrantRecord, Result<CredentialLease, AccountServiceError>, AccountLookup)) {
+fn assert_fenced(case: Refreshed) {
     let (record, refreshed, durable) = case;
     assert_eq!(
         refreshed.err(),

@@ -496,10 +496,9 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             // both match the CURRENT descriptor. Anything else needs a new
             // consent, so the grant is fenced the way a rejected one is.
             Some(configured) => {
-                let matches = |held: &[String]| {
-                    compare_google(held, &configured) == ScopeComparison::Equal
-                };
-                if !(matches(&current.scopes) && matches(&scopes)) {
+                let compared = |held: &[String]| compare_google(held, &configured);
+                let equal = ScopeComparison::Equal;
+                if compared(&current.scopes) != equal || compared(&scopes) != equal {
                     tracing::warn!("refresh scopes differ from the account descriptor; fencing");
                     return self.fence_after_invalid_grant(account, expected);
                 }

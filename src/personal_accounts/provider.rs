@@ -454,8 +454,8 @@ where
     /// which a configuration reload replaces with a new provider.
     fn google_scopes(&self, account: &AccountKey) -> Option<Vec<String>> {
         let descriptor = self.descriptors.get(&account.backend_id)?;
-        super::scope::is_google(descriptor)
-            .then(|| descriptor.scopes.clone().unwrap_or_default())
+        let configured = || descriptor.scopes.clone().unwrap_or_default();
+        super::scope::is_google(descriptor).then(configured)
     }
 }
 

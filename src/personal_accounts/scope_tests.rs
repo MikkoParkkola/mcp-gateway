@@ -20,30 +20,37 @@ fn identity_scopes_in_any_spelling_do_not_count() {
         "https://www.googleapis.com/auth/userinfo.profile",
         DRIVE,
     ]);
-    assert_eq!(compare_google(&granted, &configured), ScopeComparison::Equal);
-    assert_eq!(compare_google(&set(&[DRIVE]), &configured), ScopeComparison::Equal);
+    let equal = ScopeComparison::Equal;
+    assert_eq!(compare_google(&granted, &configured), equal);
+    assert_eq!(compare_google(&set(&[DRIVE]), &configured), equal);
 }
 
 #[test]
 fn a_missing_api_scope_is_short_even_with_an_extra_one() {
     let configured = set(&[DRIVE, GMAIL]);
-    assert_eq!(compare_google(&set(&[DRIVE]), &configured), ScopeComparison::Short);
+    let short = ScopeComparison::Short;
+    assert_eq!(compare_google(&set(&[DRIVE]), &configured), short);
     let swapped = set(&[DRIVE, "https://www.googleapis.com/auth/calendar"]);
-    assert_eq!(compare_google(&swapped, &configured), ScopeComparison::Short);
+    assert_eq!(compare_google(&swapped, &configured), short);
 }
 
 #[test]
 fn an_api_scope_beyond_the_configured_set_is_extra() {
     let granted = set(&[DRIVE, GMAIL, "openid"]);
-    assert_eq!(compare_google(&granted, &set(&[DRIVE])), ScopeComparison::Extra);
+    let configured = set(&[DRIVE]);
+    assert_eq!(
+        compare_google(&granted, &configured),
+        ScopeComparison::Extra
+    );
 }
 
 #[test]
 fn a_scope_that_maps_to_no_api_scope_is_refused_on_either_side() {
     let configured = set(&[DRIVE]);
     let bare = set(&[DRIVE, "drive"]);
-    assert_eq!(compare_google(&bare, &configured), ScopeComparison::Unmapped);
-    assert_eq!(compare_google(&configured, &bare), ScopeComparison::Unmapped);
+    let unmapped = ScopeComparison::Unmapped;
+    assert_eq!(compare_google(&bare, &configured), unmapped);
+    assert_eq!(compare_google(&configured, &bare), unmapped);
     let plain_http = set(&["http://www.googleapis.com/auth/drive.readonly"]);
-    assert_eq!(compare_google(&plain_http, &configured), ScopeComparison::Unmapped);
+    assert_eq!(compare_google(&plain_http, &configured), unmapped);
 }

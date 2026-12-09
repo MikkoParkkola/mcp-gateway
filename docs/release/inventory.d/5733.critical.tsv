@@ -1,0 +1,6 @@
+src/personal_accounts/scope.rs	compare_google	1	critical	d	compare_google	Decides whether a Google grant's scopes equal the configured set, identity aliases aside; Short, Extra or Unmapped refuses the consent or fences the refreshed grant
+src/personal_accounts/scope.rs	normalised	1	critical	d	normalised	Drops only the identity scopes and refuses any scope that is not an https URL, so an unmappable scope is refused rather than guessed at
+src/personal_accounts/scope.rs	is_google	1	standard	borderline	is_google	Selects which descriptors follow the Google scope rule; a mistake would silently skip the descriptor check or apply it to another provider
+src/personal_accounts/worker_callback.rs	scope_refusal	1	critical	d	scope_refusal	Refuses a consent whose granted scopes do not match the live descriptor (scope_missing or scope_mismatch), so no grant with drifted scopes is stored
+src/personal_accounts/service.rs	neutral_epoch	1	critical	d	neutral_epoch	Refuses a non-Google refresh that widens the granted scopes and moves the authorization epoch when it narrows them
+src/personal_accounts/provider.rs	google_scopes	1	standard	borderline	PersonalOAuthRefresh::google_scopes	Hands the refresh service the current descriptor's configured scopes for a Google account; a mistake would silently disable the refresh scope fence
