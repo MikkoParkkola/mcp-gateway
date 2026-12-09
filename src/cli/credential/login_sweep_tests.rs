@@ -443,3 +443,27 @@ fn a_corrupt_record_is_skipped_and_the_rest_are_swept() {
         vec![format!("{corrupt}.json")]
     );
 }
+
+/// A record of profile `p.b` starts with profile `p`'s prefix but is not in
+/// its namespace: a sweep of `p` leaves that item byte-identical and its
+/// record in place, and the sweep of `p.b` itself deletes it.
+#[test]
+fn a_dotted_profile_record_is_never_swept_by_its_prefix_profile() {
+    let root = private_tempdir().unwrap();
+    let vault = TestVault::working();
+    let other = format!("{NAME}.b");
+    vault.fail_creates_timed_out();
+    let got = login_as(root.path(), chain(&vault), &other, b"late");
+    assert_eq!(got, Err(CredentialError::Store(StoreError::TimedOut)));
+    vault.allow_creates();
+    let records = listed(root.path(), "sweeps");
+    assert_eq!(records.len(), 1, "one record: {records:?}");
+    let entry = records[0].strip_suffix(".json").unwrap().to_owned();
+    assert!(sweep_at(root.path(), &vault, Duration::ZERO).is_empty());
+    let kept = super::read_secret(chain(&vault), &entry).unwrap();
+    assert_eq!(kept.expose_bytes(), b"late");
+    assert_eq!(listed(root.path(), "sweeps").len(), 1, "record kept");
+    let got = sweep(root.path(), chain(&vault), &other, now(), soon()).unwrap();
+    assert_eq!(got, vec![(entry, Swept::Deleted)]);
+    assert!(vault.names().is_empty());
+}
