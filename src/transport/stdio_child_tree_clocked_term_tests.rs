@@ -22,6 +22,7 @@ async fn a_backend_saves_on_its_sigterm_before_the_kill_on_a_chosen_clock() {
     let (kill_at, _) = kill_and_margin(t0);
     let term_at = t0 + Duration::from_secs(1);
     with_tree(&t, |tree| {
+        // limit-under-test (injected-clock): the row supplies this step's instant
         tree.reap_step(before(term_at, Duration::from_millis(1)));
         assert_eq!(tree.term_signals_sent, 0, "no SIGTERM before its instant");
         tree.reap_step(term_at);
@@ -34,6 +35,7 @@ async fn a_backend_saves_on_its_sigterm_before_the_kill_on_a_chosen_clock() {
     })
     .await;
     with_tree(&t, |tree| {
+        // limit-under-test (injected-clock): the row supplies this step's instant
         tree.reap_step(before(kill_at, Duration::from_millis(1)));
         assert_eq!(tree.group_signals_sent, 0, "no kill before its instant");
         tree.reap_step(kill_at);
