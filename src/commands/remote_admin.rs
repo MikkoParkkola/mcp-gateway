@@ -11,7 +11,8 @@ use std::process::ExitCode;
 use mcp_gateway::cli::api::{ApiArgs, ApiMethod};
 use mcp_gateway::cli::dashboard_link::GatewayArg;
 use mcp_gateway::cli::remote_admin::{
-    BackendsCommand, ConfigCommand, DiscoveryCommand, RegistryCommand, RemoteArgs, UnsetField,
+    BackendsCommand, CapRemoteCommand, ConfigCommand, DiscoveryCommand, RegistryCommand,
+    RemoteArgs, UnsetField,
 };
 use serde_json::{Value, json};
 
@@ -21,7 +22,7 @@ use super::cli_exit::{CliError, CliExit, CliOutcome};
 use super::dashboard_link::{
     AdminCallError, AdminResponse, LinkTls, TOKEN_ENV, admin_call_url, dashboard_link_base,
 };
-use crate::cli::Command;
+use crate::cli::{CapCommand, Command};
 use crate::gateway::routes;
 
 /// What a command checks in a success the gateway sent, beyond api's own rules.
@@ -48,6 +49,21 @@ pub(crate) struct Call {
     pub(crate) ask: Option<String>,
     /// `add`'s env inputs, resolved into the body's `env` just before the send.
     pub(crate) env: Option<EnvInputs>,
+    /// `cap remote`'s YAML input, read just before the send.
+    pub(crate) yaml: Option<Yaml>,
+    /// The revision a conditional write is sent against, as given: never
+    /// fetched here, so a stale one is the gateway's refusal to show.
+    pub(crate) if_match: Option<String>,
+}
+
+/// `cap remote`'s YAML: where it is read from, and how it is sent.
+#[derive(Debug)]
+pub(crate) struct Yaml {
+    /// `--file`: a path, or `-` for standard input.
+    pub(crate) file: String,
+    /// Create's capability name: the text goes as `{name,yaml}`. `None`
+    /// sends the bytes raw (update and validate).
+    pub(crate) wrap_as: Option<String>,
 }
 
 /// `add`'s `-e NAME`s and `--env-file` path, as given: their values are read
@@ -86,7 +102,70 @@ pub(crate) fn route(command: Option<&Command>) -> Route<'_> {
         Command::Remove { .. } | Command::List { .. } | Command::Get { .. } => local_route(command),
         Command::Backends(backends) => backends_route(backends),
         Command::Registry(_) | Command::Discovery(_) | Command::Config(_) => read_route(command),
+        Command::Cap(CapCommand::Remote(cap)) => cap_route(cap),
         _ => Route::Local,
+    }
+}
+
+/// `cap remote`: always the gateway, the UI's capability requests (design
+/// rows A20-A25). Update and remove carry the revision given; nothing here
+/// fetches one.
+fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
+    let one = |route: &str, name: &str| {
+        named(route, name).ok_or_else(|| format!("{name:?} is not a capability name that can be sent"))
+    };
+    let raw = |file: &String| {
+        Some(Yaml {
+            file: file.clone(),
+            wrap_as: None,
+        })
+    };
+    let built = match cmd {
+        CapRemoteCommand::List { remote } => Ok((
+            call(ApiMethod::Get, routes::UI_CAPABILITIES.to_owned(), None),
+            remote,
+        )),
+        CapRemoteCommand::Show { name, remote } => one(routes::UI_CAPABILITY, name)
+            .map(|path| (call(ApiMethod::Get, path, None), remote)),
+        CapRemoteCommand::Create { name, file, remote } => {
+            let mut call = call(ApiMethod::Post, routes::UI_CAPABILITIES.to_owned(), None);
+            call.yaml = Some(Yaml {
+                file: file.clone(),
+                wrap_as: Some(name.clone()),
+            });
+            Ok((call, remote))
+        }
+        CapRemoteCommand::Update {
+            name,
+            file,
+            if_match,
+            remote,
+        } => one(routes::UI_CAPABILITY, name).map(|path| {
+            let mut call = call(ApiMethod::Put, path, None);
+            call.yaml = raw(file);
+            call.if_match = Some(if_match.clone());
+            (call, remote)
+        }),
+        CapRemoteCommand::Remove {
+            name,
+            if_match,
+            remote,
+        } => one(routes::UI_CAPABILITY, name).map(|path| {
+            let mut call = call(ApiMethod::Delete, path, None);
+            call.if_match = Some(if_match.clone());
+            (call, remote)
+        }),
+        CapRemoteCommand::Validate { name, file, remote } => {
+            one(routes::UI_CAPABILITY_VALIDATE, name).map(|path| {
+                let mut call = call(ApiMethod::Post, path, None);
+                call.yaml = raw(file);
+                (call, remote)
+            })
+        }
+    };
+    match built {
+        Ok((call, remote)) => Route::Remote(call, remote),
+        Err(message) => Route::Refused("cap remote", message),
     }
 }
 
@@ -358,6 +437,8 @@ fn call(method: ApiMethod, path: String, body: Option<Value>) -> Call {
         json: false,
         ask: None,
         env: None,
+        yaml: None,
+        if_match: None,
     }
 }
 
@@ -433,11 +514,21 @@ where
         }
     }
     let also: Vec<&str> = submitted.iter().map(String::as_str).collect();
+    // The YAML is read before api runs: an unreadable file sends nothing. Its
+    // bytes then reach api as its `--data -`, so api's own body rules apply
+    // (raw on the YAML routes, JSON elsewhere).
+    let (data, piped) = match &call.yaml {
+        None => (body.as_ref().map(Value::to_string), None),
+        Some(yaml) => match yaml_bytes(yaml, stdin) {
+            Ok(bytes) => (Some("-".to_owned()), Some(bytes)),
+            Err(error) => return error.outcome(call.json, &[]),
+        },
+    };
     let args = ApiArgs {
         method: call.method.clone(),
         path: call.path.clone(),
-        data: body.as_ref().map(Value::to_string),
-        if_match: None,
+        data,
+        if_match: call.if_match.clone(),
         limit: None,
         gateway: GatewayArg::default(),
         json: call.json,
@@ -452,7 +543,7 @@ where
         base,
         tls,
         lookup,
-        stdin,
+        move || piped.ok_or_else(|| "no stdin".to_owned()),
         &also,
         |request| {
             let reply = send(request);
@@ -473,6 +564,32 @@ where
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     checked(outcome, call.after, body.as_ref())
+}
+
+/// `yaml`'s request bytes: read from its file or standard input under api's
+/// 16 MiB bound, then sent raw or wrapped as create's `{name,yaml}`.
+fn yaml_bytes(
+    yaml: &Yaml,
+    stdin: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, CliError> {
+    // api's `--data` spelling: `-` is stdin, `@path` a file.
+    let spec = if yaml.file == "-" {
+        "-".to_owned()
+    } else {
+        format!("@{}", yaml.file)
+    };
+    let bytes = super::api::read_data(Some(&spec), stdin)?.unwrap_or_default();
+    let Some(name) = &yaml.wrap_as else {
+        return Ok(bytes);
+    };
+    let text = String::from_utf8(bytes).map_err(|_| {
+        CliError::new(
+            CliExit::Usage,
+            "The capability YAML is not UTF-8 text.",
+            "Save the file as UTF-8, then retry.",
+        )
+    })?;
+    Ok(json!({ "name": name, "yaml": text }).to_string().into_bytes())
 }
 
 /// `outcome` with `after`'s check applied to the body of a success.
