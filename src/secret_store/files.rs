@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use super::{SecretStore, StoreError, StoreKind, failed};
 
-// Unix holds the directory by handle for each call; elsewhere entries are
-// reached by path. One small API on both, so no path join compiles on unix.
+// Each call holds the directory by handle and reaches entries through it:
+// unix by openat and friends, Windows by handle-relative NtCreateFile. One
+// small API on both, so no entry path is joined on either.
 #[cfg(unix)]
 #[path = "files_unix.rs"]
 mod sys;
@@ -56,14 +57,20 @@ impl FilesStore {
 /// skipped the name check cannot reach outside the directory: not with a
 /// separator, a `.` or `..`, nor (on Windows) a drive prefix such as `C:x`,
 /// which a path join would follow; `:` is refused everywhere so the rule is
-/// one rule. (`settle_absent` names no entry; it uses the directory alone.)
+/// one rule. A trailing `.` or space is refused too (everywhere, the same
+/// way): Windows path opens strip it and the handle-relative create keeps it,
+/// so the entry and its `file:` reference would name different files. So is
+/// a Windows device name, which a `file:` reference by path would open as
+/// the device ([`device_name`]).
+/// (`settle_absent` names no entry; it uses the directory alone.)
 fn entry(name: &str) -> Result<&str, StoreError> {
     let mut parts = Path::new(name).components();
     let plain = matches!(
         (parts.next(), parts.next()),
         (Some(std::path::Component::Normal(part)), None) if part == name
     );
-    if !plain || name.contains([':', '\\', '\0']) {
+    if !plain || name.contains([':', '\\', '\0']) || name.ends_with(['.', ' ']) || device_name(name)
+    {
         return Err(StoreError::Failed(
             "a secret entry name is not a file name".into(),
         ));
@@ -71,10 +78,50 @@ fn entry(name: &str) -> Result<&str, StoreError> {
     Ok(name)
 }
 
+/// A Windows reserved device name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
+/// `CONOUT$`, `COM1`-`COM9` or `LPT1`-`LPT9` (also with a superscript 1-3),
+/// in any case, alone or before any extension, trailing spaces ignored as
+/// Win32 ignores them. Refused on every platform, like `:`, so the rule is one
+/// rule; store-made names never match.
+fn device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let upper = base.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let numbered = upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"));
+    matches!(
+        numbered,
+        Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}")
+    )
+}
+
 /// No directory where one must be: the same error an operation on its path
 /// would have met.
 fn no_dir(what: &str) -> StoreError {
     failed(what, &std::io::ErrorKind::NotFound.into())
+}
+
+/// A pinned store found another directory, or none, at its path.
+fn changed() -> StoreError {
+    StoreError::Failed("the secrets directory changed since this store first opened it".into())
+}
+
+/// What an unlink left behind.
+enum Unlinked {
+    /// The name is gone.
+    Gone,
+    /// Windows: the post-delete check could not establish absence (another
+    /// holder keeps the delete pending, or the look failed), so the outcome
+    /// is open.
+    // Only the non-unix side (`files_other.rs`) can leave a name behind.
+    #[cfg(not(unix))]
+    Unconfirmed,
 }
 
 impl SecretStore for FilesStore {
@@ -136,10 +183,10 @@ impl SecretStore for FilesStore {
         // still name the directory the entry went into, or it would resolve
         // elsewhere. Whoever reads the `file:` reference later resolves it by
         // path again; only a pinned store open checks it (a stated limit).
-        // Unix only (elsewhere `open` always finds the directory): if the
-        // check fails, the create is refused and tries to take its entry
-        // back through the handle, in two steps (compare its identity, then
-        // unlink by name); the error says if an entry was left or may remain.
+        // If the check fails, the create is refused and takes its entry back
+        // through the handle (unix: compare its identity, then unlink by name;
+        // Windows: delete through the entry's own unshared handle); the error
+        // says if an entry was left or may remain.
         let still = self.open();
         if !matches!(still, Ok(Some(_))) {
             #[cfg(unix)]
@@ -148,8 +195,10 @@ impl SecretStore for FilesStore {
                 Err(e) => e.reason(),
                 Ok(_) => "it is gone".to_owned(),
             };
+            // The take-back owns the creating handle and closes it before the
+            // sync (on Windows a classic delete lands only at the last close).
             let taken = dir
-                .take_back(name, &file)
+                .take_back(name, file)
                 .and_then(|taken| dir.sync(&self.dir).map(|()| taken));
             let left = match taken {
                 Ok(true) => String::new(),
@@ -172,8 +221,13 @@ impl SecretStore for FilesStore {
         };
         match dir.unlink(name) {
             // Gone already (a delete that landed first): the same absence.
-            Ok(()) => {}
+            Ok(Unlinked::Gone) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Not confirmed gone: another holder may keep the delete pending,
+            // and a crash before it closes would leave the file. An open
+            // outcome, so the mark stays for the listing's probe to settle.
+            #[cfg(not(unix))]
+            Ok(Unlinked::Unconfirmed) => return Err(StoreError::TimedOut),
             Err(e) => return Err(failed("cannot remove a secret file", &e)),
         }
         // Durable before the index marks it removed, or a crash could bring

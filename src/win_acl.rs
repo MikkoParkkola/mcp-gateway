@@ -29,12 +29,12 @@ use windows_sys::Win32::Security::{
     SetSecurityDescriptorOwner, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ALL_ACCESS, FILE_DISPOSITION_INFO,
+    CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ALL_ACCESS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileDispositionInfo, FileIdInfo,
-    GetDriveTypeW, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileIdInfo, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
     GetVolumeInformationByHandleW, GetVolumePathNameW, MOVEFILE_REPLACE_EXISTING,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL, SetFileInformationByHandle, VOLUME_NAME_DOS,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -702,23 +702,6 @@ pub(crate) fn volume_is_local(dir: &File) -> io::Result<bool> {
     volume_keeps_acls(dir)
 }
 
-/// Set the delete disposition on `file`, opened with `DELETE`.
-fn mark_deleted(file: &File) -> io::Result<()> {
-    let mark = FILE_DISPOSITION_INFO { DeleteFile: true };
-    let size = u32::try_from(std::mem::size_of::<FILE_DISPOSITION_INFO>()).unwrap_or(u32::MAX);
-    // SAFETY: contract 1/6 — a live handle; `mark` outlives the call and its
-    // exact size is passed; BOOL checked.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileDispositionInfo,
-            (&raw const mark).cast(),
-            size,
-        )
-    };
-    if ok == 0 { Err(last()) } else { Ok(()) }
-}
-
 /// True when the open `handle` is a disk object (a file or directory), not a
 /// pipe, console or other device.
 pub(crate) fn is_disk_object(handle: &File) -> bool {
@@ -778,6 +761,13 @@ pub(crate) fn file_identity(file: &File) -> io::Result<(u64, u128)> {
 mod shapes;
 pub(crate) use shapes::{Ace, CopySource, CopyWith, Inspection, ObjectKind, Share, Sid};
 use shapes::{aligned, wide};
+
+// Opens and deletes relative to a held directory handle.
+mod relative;
+#[cfg(test)]
+pub(crate) use relative::classic_delete_only;
+use relative::mark_deleted;
+pub(crate) use relative::{Relative, delete_now, open_in};
 
 #[cfg(tp3)]
 #[cfg(test)]
