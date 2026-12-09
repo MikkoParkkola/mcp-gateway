@@ -77,7 +77,12 @@ async fn s12_direct_arguments_not_an_object() {
     let fx = fixture(Setup::default()).await;
     let body = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
                       "params": {"name": "t", "arguments": 5}});
-    let want = (StatusCode::BAD_REQUEST, -32602, "");
+    // The answer carries the error's `Display`, code first.
+    let want = (
+        StatusCode::BAD_REQUEST,
+        -32602,
+        "JSON-RPC error -32602: Invalid 'arguments': expected object",
+    );
     let decision = refused_once(&fx, &body.to_string(), &Caller::Anonymous, want).await;
     assert_row(&decision, &syntax("s12_direct_arguments_not_an_object"));
 }
@@ -153,7 +158,12 @@ async fn s10_direct_sanitize_refuses_the_input() {
     .await;
     let body = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
                       "params": {"name": "t", "arguments": {"q": "a\u{0}b"}}});
-    let want = (StatusCode::BAD_REQUEST, -32602, "");
+    // `sanitize_string` refuses a NUL as `Error::Protocol`: -32600.
+    let want = (
+        StatusCode::BAD_REQUEST,
+        -32600,
+        "Protocol error: Input contains null bytes",
+    );
     let decision = refused_once(&fx, &body.to_string(), &Caller::Anonymous, want).await;
     assert_row(&decision, &syntax("s10_direct_sanitize_refuses_the_input"));
 }
