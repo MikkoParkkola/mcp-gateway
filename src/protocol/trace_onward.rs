@@ -25,13 +25,16 @@ pub(crate) struct Onward {
     pub(crate) tracestate: Option<String>,
 }
 
-/// The keys the HTTP hop owns in `_meta`: stripped, then the pair rewritten.
-const OWNED: [&str; 3] = ["traceparent", "tracestate", "baggage"];
+/// The keys the HTTP hop owns, lowercase so one list serves both `_meta` keys
+/// and header names: stripped, then the pair rewritten.
+pub(crate) const OWNED: [&str; 3] = ["traceparent", "tracestate", "baggage"];
 
-/// Gateway policy, not a W3C ceiling: W3C 3.3.1.5 obliges a vendor to carry
-/// AT LEAST 512 characters. Relaying more buys a backend nothing it is owed
-/// and widens the caller-controlled bytes crossing the hop; a valid list above
-/// it is dropped whole, because cutting at a member boundary is a repair.
+/// Gateway policy, not a W3C ceiling: W3C 3.3.1.5 recommends (SHOULD) that a
+/// vendor propagate AT LEAST 512 characters, so 512 is the size every
+/// conforming peer is expected to carry. Relaying more widens the
+/// caller-controlled bytes crossing the hop for no interoperability gain; a
+/// valid list above it is dropped whole, because cutting at a member boundary
+/// is a repair.
 const MAX_TRACESTATE_LEN: usize = 512;
 
 /// W3C 3.3.1.3: "a maximum of 32 list-members".

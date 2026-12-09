@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 #[path = "trace_onward.rs"]
 mod onward;
-pub(crate) use onward::{Onward, onward_for_attempt};
+pub(crate) use onward::{OWNED, Onward, onward_for_attempt};
 
 /// A `traceparent`, and whatever vendor state travelled with it.
 ///

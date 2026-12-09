@@ -7,16 +7,13 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 
 use crate::protocol::JsonRpcRequest;
-use crate::protocol::trace::{Onward, onward_for_attempt};
-
-/// The trace headers this gateway owns on the wire.
-const TRACE_HEADERS: [&str; 3] = ["traceparent", "tracestate", "baggage"];
+use crate::protocol::trace::{OWNED, Onward, onward_for_attempt};
 
 /// Remove every trace header, whoever set it: an operator's static header, a
 /// call's own, or a lender's. The last mutation of every header build, so a
 /// configured value never reaches a backend on an untraced call.
 pub(super) fn clear(headers: &mut HeaderMap) {
-    for name in TRACE_HEADERS {
+    for name in OWNED {
         headers.remove(name);
     }
 }

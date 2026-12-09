@@ -486,6 +486,24 @@ async fn a_notification_carries_the_onward_pair_and_no_baggage() {
     }
 }
 
+/// The header `install` writes is the trimmed `tracestate` that `_meta` carries.
+#[test]
+fn install_writes_the_trimmed_tracestate_header() {
+    for (state, sent) in [("a=1, ", "a=1,"), ("\t,a=1, \t", ",a=1,")] {
+        let (_, onward) = crate::protocol::trace::onward_for_attempt(Some(&json!({
+            "_meta": { "traceparent": inbound_parent(), "tracestate": state }
+        })));
+        let mut headers = reqwest::header::HeaderMap::new();
+        super::super::trace_forward::install(&mut headers, onward.as_ref());
+        assert_eq!(
+            headers.get("tracestate").and_then(|v| v.to_str().ok()),
+            Some(sent),
+            "{state:?}"
+        );
+        assert_eq!(onward.and_then(|o| o.tracestate).as_deref(), Some(sent));
+    }
+}
+
 /// T11: every POST in the transport tree is classified by the fn that builds
 /// it. The two that carry caller params derive the pair; the rest send only
 /// gateway-built bodies with trace headers cleared, and the cancel POST's wire
