@@ -449,6 +449,14 @@ where
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send {
         self.refresh_inner(account, current)
     }
+
+    /// The configured scopes of the descriptor this provider was built with,
+    /// which a configuration reload replaces with a new provider.
+    fn google_scopes(&self, account: &AccountKey) -> Option<Vec<String>> {
+        let descriptor = self.descriptors.get(&account.backend_id)?;
+        super::scope::is_google(descriptor)
+            .then(|| descriptor.scopes.clone().unwrap_or_default())
+    }
 }
 
 /// Discover and accept one descriptor's issuer metadata, or refuse.

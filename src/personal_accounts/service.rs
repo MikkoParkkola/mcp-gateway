@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use super::consent::{GuardedCommit, GuardedCommitError};
 use super::revoke::RevocationMaterial;
+use super::scope::{ScopeComparison, compare_google};
 use super::{
     AccountError, AccountKey, AccountLookup, FenceOutcome, ForceClaim, GrantRecord, GrantVersion,
     PersonalAccountStore, RefreshOutcome,
@@ -238,6 +239,26 @@ fn version_of(record: &GrantRecord) -> GrantVersion {
 fn expired(record: &GrantRecord) -> bool {
     let now = crate::clock::unix_secs().unwrap_or(u64::MAX);
     record.expires_at <= now
+}
+
+/// The provider-neutral refresh rule, for descriptors the Google rule does
+/// not cover: the authorization epoch the refreshed grant carries.
+fn neutral_epoch(current: &GrantRecord, scopes: &[String]) -> Result<u64, AccountServiceError> {
+    if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
+        // A refresh may narrow what the user granted. It may never widen
+        // it: that is a new consent, and the user has not given it.
+        return Err(AccountServiceError::ScopeBroadeningRefused);
+    }
+    // Narrower is a DIFFERENT authorization, so the epoch moves and every
+    // lease issued under the old one is retired by that alone.
+    if scopes.len() < current.scopes.len() {
+        Ok(current
+            .authorization_epoch
+            .checked_add(1)
+            .ok_or(AccountError::StorageUnavailable)?)
+    } else {
+        Ok(current.authorization_epoch)
+    }
 }
 
 /// In-process layer between the durable store and crate-internal callers.
@@ -470,21 +491,21 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         let mut scopes = rotated.scopes.unwrap_or_else(|| current.scopes.clone());
         scopes.sort();
         scopes.dedup();
-        if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
-            // A refresh may narrow what the user granted. It may never widen
-            // it: that is a new consent, and the user has not given it.
-            return Err(AccountServiceError::ScopeBroadeningRefused);
-        }
-        // Narrower is a DIFFERENT authorization, so the epoch moves and every
-        // lease issued under the old one is retired by that alone.
-        let narrowed = scopes.len() < current.scopes.len();
-        let authorization_epoch = if narrowed {
-            current
-                .authorization_epoch
-                .checked_add(1)
-                .ok_or(AccountError::StorageUnavailable)?
-        } else {
-            current.authorization_epoch
+        let authorization_epoch = match self.provider.google_scopes(account) {
+            // The Google rule (`scope.rs`): the held set and the new one must
+            // both match the CURRENT descriptor. Anything else needs a new
+            // consent, so the grant is fenced the way a rejected one is.
+            Some(configured) => {
+                let matches = |held: &[String]| {
+                    compare_google(held, &configured) == ScopeComparison::Equal
+                };
+                if !(matches(&current.scopes) && matches(&scopes)) {
+                    tracing::warn!("refresh scopes differ from the account descriptor; fencing");
+                    return self.fence_after_invalid_grant(account, expected);
+                }
+                current.authorization_epoch
+            }
+            None => neutral_epoch(current, &scopes)?,
         };
         let next = GrantRecord {
             token_revision: current
