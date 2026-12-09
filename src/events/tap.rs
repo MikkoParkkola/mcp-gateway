@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "events/poll and events/stream, the next steps, read it")
+)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
