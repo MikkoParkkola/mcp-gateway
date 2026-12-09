@@ -37,14 +37,12 @@ struct SudoDir(PathBuf);
 
 impl SudoDir {
     fn make() -> Result<Self, Refusal> {
-        let path = PathBuf::from(format!(
-            "/usr/share/mcpg-preview-route-{}",
-            std::process::id()
-        ));
+        let path = PathBuf::from(format!("/usr/share/mcpg-preview-route-{}", std::process::id()));
         let uid = rustix::process::getuid().as_raw().to_string();
         let gid = rustix::process::getgid().as_raw().to_string();
         let made = Command::new("sudo")
-            .args(["-n", "install", "-d", "-m", "0755", "-o", &uid, "-g", &gid, "--"])
+            .args(["-n", "install", "-d", "-m", "0755"])
+            .args(["-o", &uid, "-g", &gid, "--"])
             .arg(&path)
             .stdin(Stdio::null())
             .status();
@@ -259,6 +257,7 @@ fn description(body: &Value, name: &str) -> String {
 /// (positive control). Both files are readable outside the sandbox.
 #[tokio::test]
 async fn r14_a_command_preview_hides_the_loaded_config_folder() {
+    const SECRET: &str = "r14-canary-secret";
     const CONTROL: &str = "r14-control-content";
     let Some(bind) = sudo_dir() else { return };
     let config_dir = bind.path().join("config");
@@ -266,10 +265,10 @@ async fn r14_a_command_preview_hides_the_loaded_config_folder() {
     let config = config_dir.join("gateway.yaml");
     write_config(&config);
     let canary = config_dir.join("canary");
-    std::fs::write(&canary, "r14-canary-secret").expect("the canary");
+    std::fs::write(&canary, SECRET).expect("the canary");
     let control = bind.path().join("control");
     std::fs::write(&control, CONTROL).expect("the control file");
-    assert_eq!(std::fs::read_to_string(&canary).unwrap(), "r14-canary-secret");
+    assert_eq!(std::fs::read_to_string(&canary).unwrap(), SECRET);
     assert_eq!(std::fs::read_to_string(&control).unwrap(), CONTROL);
     let program = fixture(&bind.path().join("bin"), &canary, &control);
 
