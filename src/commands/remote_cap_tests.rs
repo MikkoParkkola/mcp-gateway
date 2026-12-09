@@ -426,3 +426,101 @@ async fn an_unreadable_file_is_refused_before_sending() {
     assert!(sent_.is_empty(), "nothing is sent: {sent_:?}");
     assert_ne!(outcome.exit(), CliExit::Ok);
 }
+
+/// An empty create would get the route's template back as a success while
+/// creating nothing, so it is refused before anything is sent.
+#[tokio::test]
+async fn an_empty_create_is_refused_before_sending() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("empty.yaml");
+    std::fs::write(&path, "").expect("write");
+    let empty = path.to_str().expect("utf-8 path").to_owned();
+    for (file, stdin) in [(empty.as_str(), &b""[..]), ("-", &b" \n\t\n"[..])] {
+        let argv = [
+            "cap",
+            "remote",
+            "create",
+            "w",
+            "--file",
+            file,
+            "--gateway",
+            GW,
+        ];
+        let (sent_, outcome) = drive(&argv, stdin, || Ok(ok())).await;
+        assert!(sent_.is_empty(), "{file}: nothing is sent: {sent_:?}");
+        assert_eq!(outcome.exit(), CliExit::Usage, "{file}");
+    }
+}
+
+/// Validate checks YAML and saves nothing: a lost answer is a lost read
+/// (exit 5), never "the gateway may have applied this change".
+#[tokio::test]
+async fn a_lost_reply_to_validate_is_a_lost_read() {
+    let (_dir, file) = yaml_file();
+    let argv = [
+        "cap",
+        "remote",
+        "validate",
+        "w",
+        "--file",
+        &file,
+        "--gateway",
+        GW,
+    ];
+    let (sent_, outcome) = drive(&argv, b"", lost).await;
+    assert_eq!(sent_.len(), 1, "one send, no retry");
+    assert_eq!(outcome.exit(), CliExit::Network);
+}
+
+/// `show`'s answer as the UI's route sends it (raw YAML and an ETag), handed
+/// to `update --file -` with the revision `show` printed: the update sends
+/// those bytes and that revision, once.
+#[tokio::test]
+async fn show_hands_its_yaml_and_revision_to_update() {
+    let (show_sent, shown) = drive(
+        &["cap", "remote", "show", "weather", "--gateway", GW],
+        b"",
+        || {
+            let mut headers = HeaderMap::new();
+            headers.insert(ETAG, HeaderValue::from_static("\"rev-7\""));
+            Ok(AdminResponse {
+                status: StatusCode::OK,
+                headers,
+                body: YAML.as_bytes().to_vec(),
+            })
+        },
+    )
+    .await;
+    assert_eq!(show_sent.len(), 1);
+    assert_eq!(shown.exit(), CliExit::Ok);
+    assert_eq!(shown.stdout(), YAML.as_bytes(), "show prints the YAML as sent");
+    let revision = shown
+        .stderr()
+        .lines()
+        .find_map(|line| line.strip_prefix("api: revision ")?.split(';').next())
+        .unwrap_or_else(|| panic!("no revision line: {}", shown.stderr()))
+        .to_owned();
+    let argv = [
+        "cap",
+        "remote",
+        "update",
+        "weather",
+        "--file",
+        "-",
+        "--if-match",
+        &revision,
+        "--gateway",
+        GW,
+    ];
+    let (sent_, outcome) = drive(&argv, shown.stdout(), || Ok(ok())).await;
+    assert_eq!(
+        sent_,
+        [sent(
+            "PUT",
+            "/ui/api/capabilities/weather",
+            Some(Body::Yaml(YAML.as_bytes().to_vec())),
+            Some("\"rev-7\"")
+        )]
+    );
+    assert_eq!(outcome.exit(), CliExit::Ok);
+}
