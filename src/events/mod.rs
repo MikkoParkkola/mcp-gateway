@@ -55,6 +55,9 @@ mod runtime;
 mod schedule_source;
 mod services;
 mod store;
+mod tap;
+#[cfg(test)]
+mod tap_tests;
 mod task_source;
 mod types;
 mod upstream;
@@ -126,6 +129,8 @@ pub(crate) struct EventsHub {
     /// its last receipt, so a burial's receipt comes before any eviction of
     /// it. Taken before the store's own lock, and never with `lifecycle`.
     receipts: tokio::sync::Mutex<()>,
+    /// Recent occurrences per event type, for poll and stream readers.
+    tap: tap::Tap,
     /// Test-only: one subscribe pauses between its commit and its audit.
     #[cfg(test)]
     after_commit: crate::test_pause::Slot,
@@ -366,6 +371,7 @@ impl EventsHub {
             catalogue_gate: parking_lot::Mutex::new(()),
             webhook_registry: std::sync::OnceLock::new(),
             receipts: tokio::sync::Mutex::new(()),
+            tap: tap::Tap::default(),
             #[cfg(test)]
             after_commit: crate::test_pause::Slot::default(),
             #[cfg(test)]
