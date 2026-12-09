@@ -120,6 +120,53 @@ def _asserts(code: str) -> list[tuple[int, int, str]]:
     return found
 
 
+def _skip_space_back(code: str, j: int) -> int:
+    while j and code[j - 1].isspace():
+        j -= 1
+    return j
+
+
+def _ident_back(code: str, j: int) -> int:
+    """Where the identifier ending at `j` starts (`j` itself when there is none)."""
+    while j and (code[j - 1].isalnum() or code[j - 1] == "_"):
+        j -= 1
+    return j
+
+
+def _callee_start(code: str, i: int) -> int | None:
+    """Where the callee ending just before offset `i` starts: a name, a path with turbofish segments
+    (`Store::<T>::open`) or a macro (`factory!`); None when there is no name (a bare `(x)`).
+    A single backwards walk: a regex reading the same paths backtracked exponentially on a long run of `::<`."""
+    j = _skip_space_back(code, i)
+    if j and code[j - 1] == "!":
+        j = _skip_space_back(code, j - 1)
+    start = _ident_back(code, j)
+    if start == j:
+        return None
+    while True:
+        k = _skip_space_back(code, start)
+        if k < 2 or code[k - 2 : k] != "::":
+            return start
+        k = _skip_space_back(code, k - 2)
+        if k and code[k - 1] == ">":
+            depth = 0
+            while True:
+                if not k or code[k - 1] in ";{}()":
+                    return start
+                k -= 1
+                depth += {">": 1, "<": -1}.get(code[k], 0)
+                if depth == 0:
+                    break
+            k = _skip_space_back(code, k)
+            if k < 2 or code[k - 2 : k] != "::":
+                return start
+            k = _skip_space_back(code, k - 2)
+        name = _ident_back(code, k)
+        if name == k:
+            return start
+        start = name
+
+
 def _receiver_start(code: str, at: int) -> int:
     """Where the receiver of a method call named at `at` starts (`self.store.get(k).lock(`), or `at`
     for a plain call, so that an assert or a `let` over the whole chain is read as over the call."""
@@ -140,13 +187,13 @@ def _receiver_start(code: str, at: int) -> int:
                     break
         # The group's callee or the indexed value: a name, a path with its turbofish (`Store::<T>::open`) or a macro
         # (`factory!()`); none for a bare `(x)`.
-        name = re.search(r"(?:\w+\s*(?:::\s*<[^;{}()]*?>\s*)?::\s*)*\w+\s*(?:!\s*)?$", code[:i])
+        name = _callee_start(code, i)
         if name is None:
             if not grouped:
                 return start
             start = i
             continue
-        start = name.start()
+        start = name
 
 
 def _asserted_at(code: str, call_text: str, start: int, end: int, asserts, fn_end: int) -> int | None:
