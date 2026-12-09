@@ -410,13 +410,15 @@ impl EventsHub {
         let Ok(now) = crate::clock::utc_now() else {
             return empty(given.to_owned(), false, true);
         };
+        // `from` is exclusive: what this read owes starts after it. A place
+        // the ring evicted past restarts just before the oldest retained.
         let (from, mut truncated) = match opened {
             Some((incarnation, seq)) if incarnation == snap.incarnation => {
-                (seq, seq < snap.evicted_through)
+                (seq.max(snap.evicted_through), seq < snap.evicted_through)
             }
             // Taken before this type's ring existed: nothing was lost
             // unless the ring has since evicted.
-            Some((0, _)) => (0, snap.evicted_through > 0),
+            Some((0, _)) => (snap.evicted_through, snap.evicted_through > 0),
             _ => (snap.evicted_through, true),
         };
         let handle = services.alias(principal);

@@ -263,16 +263,48 @@ async fn each_item_resumes_after_itself_and_start_before_the_page() {
     assert_eq!(tags(&again), ["e0", "e1", "e2"], "start is before the first");
 }
 
-// ITEM.2: a truncated page's start is the oldest retained position.
+// ITEM.2: a truncated page's start sits just before the oldest retained:
+// reading from it repeats the page's first item, skips nothing, and is not
+// truncated.
 #[tokio::test]
-async fn a_truncated_page_starts_at_the_oldest_retained() {
+async fn truncated_start_is_exclusive_before_the_oldest_retained() {
     let f = fixture();
     let cursor = cursor_after_e0(&f, super::tap::CAP + 1).await;
     let page = f.read(&alice(), json!({}), Some(&cursor)).await;
     assert!(page.truncated);
     let again = f.read(&alice(), json!({}), Some(&page.start)).await;
     assert!(!again.truncated, "start is still retained");
+    assert_eq!(tags(&again), tags(&page), "the same items, from the same first");
     assert_eq!(tags(&again).first().map(String::as_str), Some("e2"));
+}
+
+// BEHIND.1: a read of at most nothing says, without rendering, whether an
+// item this caller may see is owed after the cursor.
+#[tokio::test]
+async fn a_zero_read_says_whether_anything_is_owed() {
+    let f = fixture();
+    let only = json!({"only": "x"});
+    let start = f.start(&alice()).await;
+    let probe = |arguments: Value, after: String| {
+        let hub = Arc::clone(&f.hub);
+        async move {
+            match hub
+                .read_after(&alice(), NAME, &arguments, Some(&after), 0, None)
+                .await
+            {
+                TapRead::Page(page) => page,
+                TapRead::Denied { .. } => panic!("denied"),
+            }
+        }
+    };
+    let quiet = probe(json!({}), start.clone()).await;
+    assert!(!quiet.more && !quiet.truncated, "nothing owed");
+    f.put_tag("a").await;
+    let hidden = probe(only, start.clone()).await;
+    assert!(!hidden.more && !hidden.truncated, "hidden only: not behind");
+    let owed = probe(json!({}), start).await;
+    assert!(owed.more, "a visible item is owed");
+    assert!(owed.occurrences.is_empty(), "and none rendered");
 }
 
 // TAP.1c: a live reader is woken by an insert.
