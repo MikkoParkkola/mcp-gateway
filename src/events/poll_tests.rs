@@ -396,6 +396,28 @@ async fn rate_limit_after_gate_is_32025() {
     assert_eq!(code(p.call(&alice(), hidden).await), NOT_FOUND, "gate first");
 }
 
+// Idle poll-rate buckets do not pile up: past the bound, a poll drops the
+// full ones; a bucket still in use is kept.
+#[test]
+fn idle_rate_buckets_are_dropped_past_the_bound() {
+    let rates = crate::events::rate::RateLimits::new(&crate::config::EventsRateLimit {
+        per_minute: 600,
+        burst: 256,
+    });
+    let t0 = std::time::Instant::now();
+    for n in 0..8 {
+        rates.take_bounded(&format!("p{n}"), t0, 4).expect("a token");
+    }
+    for _ in 0..255 {
+        let _ = rates.take_bounded("busy", t0, usize::MAX);
+    }
+    assert_eq!(rates.len(), 9);
+    // A second later the eight idle ones are full again; "busy" is not.
+    let later = t0 + std::time::Duration::from_secs(1);
+    rates.take_bounded("new", later, 4).expect("a token");
+    assert_eq!(rates.len(), 2, "busy and new remain");
+}
+
 /// A poller under a blocking cross-tenant verdict on `repo`, auditing
 /// fail-closed to `dir`.
 #[cfg(feature = "firewall")]

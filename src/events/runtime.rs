@@ -42,9 +42,8 @@ pub(crate) struct Runtime {
     pub seen: Seen,
     pub rates: RateLimits,
     /// `events/poll` per principal: burst 256, 10 a second. Fixed, so a
-    /// poller cannot drain the subscription pacing above. ponytail: never
-    /// pruned, one bucket per principal that ever polled; prune on reload
-    /// if principals churn.
+    /// poller cannot drain the subscription pacing above. Idle buckets are
+    /// dropped past a bound (`RateLimits::take_bounded`).
     pub poll_rates: RateLimits,
     pub failures: FailureWindows,
     /// Subscriptions with an attempt between its claim and its settlement.

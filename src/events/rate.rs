@@ -58,6 +58,28 @@ impl RateLimits {
         }
     }
 
+    /// [`Self::take`] for a keyspace with no `retain` of its own: once more
+    /// than `keep` buckets exist, full ones are dropped first. A full bucket
+    /// is idle and holds nothing a fresh one would not.
+    pub(crate) fn take_bounded(&self, id: &str, now: Instant, keep: usize) -> Result<(), Duration> {
+        {
+            let mut buckets = self.buckets.lock();
+            if buckets.len() > keep {
+                buckets.retain(|_, b| {
+                    let elapsed = now.saturating_duration_since(b.at).as_secs_f64();
+                    b.tokens + elapsed * self.per_second < self.capacity
+                });
+            }
+        }
+        self.take(id, now)
+    }
+
+    /// Test-only: how many buckets exist.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.buckets.lock().len()
+    }
+
     /// Whether `id`'s bucket holds less than one token at `now`. With a
     /// delivery due, that is a throttled subscription, whether or not an
     /// attempt is on the wire (the caller knows what is due).

@@ -18,6 +18,8 @@ use crate::gateway::outbound::{self, Admission, CallbackSend};
 pub(crate) const MAX_EVENTS: usize = 128;
 /// The `nextPollMs` every page suggests.
 pub(crate) const NEXT_POLL_MS: u64 = 5000;
+/// Poll-rate buckets kept before idle (full) ones are dropped.
+pub(crate) const RATE_BUCKETS: usize = 1024;
 
 impl EventsHub {
     /// `events/poll`: refusals cheapest first, the rate after the access
@@ -57,7 +59,7 @@ impl EventsHub {
         }
         self.runtime
             .poll_rates
-            .take(principal, Instant::now())
+            .take_bounded(principal, Instant::now(), RATE_BUCKETS)
             .map_err(|_| RpcError::exhausted("pollRate", None))?;
         let read = match self.read_max_age(caller, name, &arguments, &params).await? {
             Some(read) => read,
