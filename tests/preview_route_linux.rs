@@ -37,7 +37,8 @@ struct SudoDir(PathBuf);
 
 impl SudoDir {
     fn make() -> Result<Self, Refusal> {
-        let path = PathBuf::from(format!("/usr/share/mcpg-preview-route-{}", std::process::id()));
+        let name = format!("mcpg-preview-route-{}", std::process::id());
+        let path = Path::new("/usr/share").join(name);
         let uid = rustix::process::getuid().as_raw().to_string();
         let gid = rustix::process::getgid().as_raw().to_string();
         let made = Command::new("sudo")
