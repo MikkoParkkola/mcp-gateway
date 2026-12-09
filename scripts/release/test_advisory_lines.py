@@ -29,17 +29,18 @@ MAIN = "main"
 CASES = [
     (">= 3.5.0, < 3.5.4", "4.0.0", {L35}),
     ("= 3.5.2", "4.0.0", {L35}),
-    # A 4.0 pre-release range that ends before main's version leaves main out.
-    (">= 4.0.0-beta.1, < 4.0.0-beta.4", "4.0.0", {L40}),
-    # One that reaches main's version includes main.
+    # main's Cargo version (4.0.0) is unreleased and lies in the 4.0 line, so main
+    # still carries every 4.0 flaw: a range ending below main's version lists main.
+    (">= 4.0.0-beta.1, < 4.0.0-beta.4", "4.0.0", {L40, MAIN}),
     (">= 4.0.0-beta.1, <= 4.0.0", "4.0.0", {L40, MAIN}),
     # A range spanning two lines.
-    (">= 3.5.0, < 4.0.0-beta.2", "4.0.0", {L35, L40}),
+    (">= 3.5.0, < 4.0.0-beta.2", "4.0.0", {L35, L40, MAIN}),
     (">= 3.0.0", "4.0.0", {L35, L40, MAIN}),
     (">= 4.1.0", "4.0.0", {MAIN}),
-    # main's range follows its version: the same range drops main once main moves on.
+    # Once main's version moves past the 4.0 line, a 4.0-only range drops main.
     (">= 4.0.0, < 4.0.3", "4.0.0", {L40, MAIN}),
     (">= 4.0.0, < 4.0.3", "4.1.0", {L40}),
+    (">= 4.1.0-alpha.1", "4.1.0", {MAIN}),
 ]
 
 
@@ -69,7 +70,7 @@ def test_prerelease_ordering():
 
 def test_entries_are_unioned():
     got = set(check.lines_for([">= 3.5.0, < 3.5.4", ">= 4.0.0-beta.1, < 4.0.0-beta.3"], table("4.0.0")))
-    assert got == {L35, L40}, got
+    assert got == {L35, L40, MAIN}, got
 
 
 def test_range_matching_no_line_fails_closed():
@@ -149,7 +150,8 @@ def test_missing_fix_exits_1():
 
 
 def test_every_line_fixed_exits_0():
-    code, out, _ = run([advisory([">= 3.5.0, < 4.0.0-beta.2"])], [pr(L35, "open", False), pr(L40)])
+    fixes = [pr(L35, "open", False), pr(L40), pr(MAIN, "open", False)]
+    code, out, _ = run([advisory([">= 3.5.0, < 4.0.0-beta.2"])], fixes)
     assert code == 0, (code, out)
 
 
