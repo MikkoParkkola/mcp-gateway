@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! SEP-3415: a modern `events/subscribe` or `events/unsubscribe` carries
 //! `Mcp-Name` = `params.name`. A header that disagrees with the body, or is
-//! missing, is refused 400 HeaderMismatch (-32020) before the hub reads the
+//! missing, is refused 400 `HeaderMismatch` (-32020) before the hub reads the
 //! request; a matching one reaches the hub.
 use super::super::super::*;
 use super::super::support::*;

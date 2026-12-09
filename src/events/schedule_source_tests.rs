@@ -583,6 +583,7 @@ async fn timers_past_the_cap_are_refused_at_fan_out() {
     ];
     for (n, arguments) in timers.iter().enumerate() {
         admit(&hub, &format!("sub_{n}"), "p", arguments);
+        // timing: fixture
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     source

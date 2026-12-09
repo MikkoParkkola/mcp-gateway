@@ -196,6 +196,7 @@ async fn revoked_access_stops_delivery_at_the_next_attempt() {
     })
     .await;
     assert!(gone, "subscription deleted and its pending retry cancelled");
+    // timing: absence
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(
         rx.events().len(),
