@@ -444,6 +444,34 @@ async fn stdio_followup_policy_error_does_not_consume_nonce() {
     gateway.finish().await;
 }
 
+/// What an HTTP backend sees of the winning `_meta`: every non-trace key equal
+/// (no `tracestate` was sent, so none may appear), and a `traceparent` with the
+/// parent's version, trace id and flags but a fresh span id (the HTTP hop
+/// rewrites the span per attempt).
+fn assert_onward_meta(meta: &Value, parent: &str, cache_key: &str) {
+    let mut rest = meta.clone();
+    let seen = rest
+        .as_object_mut()
+        .and_then(|m| m.remove("traceparent"))
+        .expect("traceparent present");
+    assert_eq!(rest, json!({"prompt_cache_key": cache_key}));
+    let seen: Vec<&str> = seen
+        .as_str()
+        .expect("traceparent is a string")
+        .split('-')
+        .collect();
+    let want: Vec<&str> = parent.split('-').collect();
+    assert_eq!(seen.len(), 4, "traceparent shape: {seen:?}");
+    assert_eq!((seen[0], seen[1], seen[3]), (want[0], want[1], want[3]));
+    let span = seen[2];
+    assert!(
+        span.len() == 16 && span.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "span id not 16 lowercase hex: {span}"
+    );
+    assert_ne!(span, "0000000000000000");
+    assert_ne!(span, want[2], "span id must be rewritten");
+}
+
 #[tokio::test]
 async fn stdio_followup_client_meta_precedence_is_visible_at_backend() {
     let backend = BackendFixture::start_uncacheable(backend_result()).await;
@@ -472,9 +500,10 @@ async fn stdio_followup_client_meta_precedence_is_visible_at_backend() {
     )
     .await;
     assert_eq!(backend.calls().len(), 1);
-    assert_eq!(
-        backend.calls()[0]["params"]["_meta"],
-        json!({"traceparent": trace_a, "prompt_cache_key": "outer-signing-meta"})
+    assert_onward_meta(
+        &backend.calls()[0]["params"]["_meta"],
+        trace_a,
+        "outer-signing-meta",
     );
     assert_eq!(backend.calls()[0]["params"]["arguments"], payload);
 
@@ -498,9 +527,10 @@ async fn stdio_followup_client_meta_precedence_is_visible_at_backend() {
     )
     .await;
     assert_eq!(backend.calls().len(), 2);
-    assert_eq!(
-        backend.calls()[1]["params"]["_meta"],
-        json!({"traceparent": trace_b, "prompt_cache_key": "inner-signing-meta"})
+    assert_onward_meta(
+        &backend.calls()[1]["params"]["_meta"],
+        trace_b,
+        "inner-signing-meta",
     );
     assert_eq!(backend.calls()[1]["params"]["arguments"], payload);
 
