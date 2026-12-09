@@ -149,9 +149,7 @@ fn message(body: &Value) -> &str {
 /// `idp_mint` rows in the fixture's transparency log: an identity mint for
 /// the call (propagation) leaves one.
 fn mint_rows(fx: &Fixture) -> usize {
-    log_text(fx)
-        .matches("\"idp_mint\"")
-        .count()
+    log_text(fx).matches("\"idp_mint\"").count()
 }
 
 fn sanitizing() -> Setup {
