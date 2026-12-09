@@ -11,11 +11,13 @@
 //! closed kind, so a caller can say what went wrong without repeating
 //! anything the server wrote.
 #![cfg_attr(
-    not(all(test, unix)),
-    expect(dead_code, reason = "the preview route calls it")
+    not(any(feature = "webui", all(test, unix))),
+    expect(dead_code, reason = "only the web UI's preview route calls it")
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(all(test, unix))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -74,7 +76,13 @@ struct Wire {
 pub(crate) struct PreviewPipe {
     wire: tokio::sync::Mutex<Wire>,
     failure: parking_lot::Mutex<Option<PipeFailure>>,
+    /// The method and code of the last answer to this pipe's own request,
+    /// when that answer was a JSON-RPC error:
+    /// this pipe's own method name and a number, never the server's text.
+    #[cfg(feature = "webui")]
+    error_answer: parking_lot::Mutex<Option<(String, i32)>>,
     closed: AtomicBool,
+    #[cfg(all(test, unix))]
     refused: AtomicU64,
 }
 
@@ -90,7 +98,10 @@ impl PreviewPipe {
                 frame: Vec::new(),
             }),
             failure: parking_lot::Mutex::new(None),
+            #[cfg(feature = "webui")]
+            error_answer: parking_lot::Mutex::new(None),
             closed: AtomicBool::new(false),
+            #[cfg(all(test, unix))]
             refused: AtomicU64::new(0),
         }
     }
@@ -100,7 +111,18 @@ impl PreviewPipe {
         *self.failure.lock()
     }
 
-    /// How many of the server's own requests got the fixed refusal.
+    /// The method and code of the most recent answer to this pipe's own
+    /// request, when that answer was an error: any later successful answer
+    /// clears it. Read only by the web UI's preview route, so built only
+    /// with it.
+    #[cfg(feature = "webui")]
+    pub(crate) fn error_answer(&self) -> Option<(String, i32)> {
+        self.error_answer.lock().clone()
+    }
+
+    /// How many of the server's own requests got the fixed refusal. Read
+    /// only by the pipe's rows.
+    #[cfg(all(test, unix))]
     pub(crate) fn client_requests_refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
     }
@@ -199,6 +221,7 @@ impl PreviewPipe {
                 if let Some(their_id) = value.get("id") {
                     let line = refusal_line(their_id);
                     self.write_line(&mut wire, line).await?;
+                    #[cfg(all(test, unix))]
                     self.refused.fetch_add(1, Ordering::Relaxed);
                 }
                 continue;
@@ -207,6 +230,15 @@ impl PreviewPipe {
                 serde_json::from_value(value).map_err(|_| self.fail(PipeFailure::NotJsonRpc))?;
             // An answer to an id this pipe never sent is dropped.
             if answer.id == Some(RequestId::Number(id)) {
+                // Each own answer replaces the note: an error retried away
+                // (a refused revision, then a good initialize) leaves none.
+                #[cfg(feature = "webui")]
+                {
+                    *self.error_answer.lock() = answer
+                        .error
+                        .as_ref()
+                        .map(|error| (method.to_owned(), error.code));
+                }
                 return Ok(answer);
             }
         }
