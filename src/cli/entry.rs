@@ -78,7 +78,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         commands::remote_admin::Route::Remote(call, remote) => {
             let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
             return commands::remote_admin::run(
-                call,
+                *call,
                 remote,
                 load,
                 port_override,

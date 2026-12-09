@@ -84,7 +84,7 @@ pub(crate) enum Route<'a> {
     /// Today's local behaviour, unchanged.
     Local,
     /// One request to the gateway `remote` names.
-    Remote(Call, &'a RemoteArgs),
+    Remote(Box<Call>, &'a RemoteArgs),
     /// Refused before any read, write or request: the command's leaf path
     /// (for its `--help` remedy) and the message.
     Refused(&'static str, String),
@@ -166,7 +166,7 @@ fn cap_route(cmd: &CapRemoteCommand) -> Route<'_> {
         }
     };
     match built {
-        Ok((call, remote)) => Route::Remote(call, remote),
+        Ok((call, remote)) => Route::Remote(Box::new(call), remote),
         Err(message) => Route::Refused("cap remote", message),
     }
 }
@@ -254,7 +254,7 @@ fn add_route(cmd: &Command) -> Route<'_> {
         names: env_vars.clone(),
         file: env_file.clone(),
     });
-    Route::Remote(call, remote)
+    Route::Remote(Box::new(call), remote)
 }
 
 /// `remove`, `list` and `get`: the UI's request, a refusal, or the local path.
@@ -316,7 +316,7 @@ fn local_route(cmd: &Command) -> Route<'_> {
         }
         _ => return Route::Local,
     };
-    Route::Remote(call, remote)
+    Route::Remote(Box::new(call), remote)
 }
 
 /// `backends update` and `backends revive`: always the gateway.
@@ -375,7 +375,7 @@ fn backends_route(cmd: &BackendsCommand) -> Route<'_> {
             (call, remote)
         }
     };
-    Route::Remote(call, remote)
+    Route::Remote(Box::new(call), remote)
 }
 
 /// `registry`, `discovery` and `config`: always the gateway.
@@ -423,7 +423,7 @@ fn read_route(cmd: &Command) -> Route<'_> {
         ),
         _ => return Route::Local,
     };
-    Route::Remote(call, remote)
+    Route::Remote(Box::new(call), remote)
 }
 
 /// The refusal of a local-only read given a gateway destination.
