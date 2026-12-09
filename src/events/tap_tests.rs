@@ -602,7 +602,11 @@ async fn a_time_floor_past_the_cursor_truncates() {
     stale.occurred_at = Utc::now() - chrono::Duration::hours(2);
     f.put(stale).await;
     let floor = |hours| Some(Utc::now() - chrono::Duration::hours(hours));
-    let read = |not_before| f.hub.read_after(&alice(), NAME, &json!({}), Some(&start), 10, not_before);
+    let (reader, arguments) = (alice(), json!({}));
+    let read = |not_before| {
+        f.hub
+            .read_after(&reader, NAME, &arguments, Some(&start), 10, not_before)
+    };
     let TapRead::Page(cut) = read(floor(1)).await else {
         panic!("denied")
     };
