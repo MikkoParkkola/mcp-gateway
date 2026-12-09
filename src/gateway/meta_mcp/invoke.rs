@@ -1899,7 +1899,7 @@ impl MetaMcp {
         // structured tracing field so audit tooling can correlate invocations
         // back to the calling agent without post-processing.
         let agent_label = agent_id.unwrap_or("anonymous");
-        trace::log_tool_invoked(&trace_id, agent_label, server, tool, session_id);
+        trace::log_tool_invoked(trace_id, agent_label, server, tool, session_id);
         // ADR-014 §3: the audit line, on the stream of the request that asked
         // for it. Same fields as the `tracing` call above, deliberately -- a
         // caller correlating its own invocations should not have to map one
