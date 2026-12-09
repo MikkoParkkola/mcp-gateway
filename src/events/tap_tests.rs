@@ -540,7 +540,8 @@ async fn a_cursor_is_sealed_and_bound_to_its_caller() {
     assert!(page.truncated, "alice's cursor does not open for bob");
 }
 
-// CUR.4: occurrences the reader's arguments hide leave its cursor still.
+// CUR.4: occurrences the reader's arguments hide leave its place still; the
+// cursor is resealed, so its bytes say nothing either way.
 #[tokio::test]
 async fn hidden_occurrences_leave_the_cursor_unchanged() {
     let f = fixture();
@@ -549,8 +550,37 @@ async fn hidden_occurrences_leave_the_cursor_unchanged() {
     f.put_tag("a").await;
     let page = f.read(&alice(), only, Some(&start)).await;
     assert!(page.occurrences.is_empty());
-    assert_eq!(page.cursor, start, "nothing visible moved it");
     assert!(!page.truncated);
+    assert_ne!(page.cursor, start, "resealed");
+    let unfiltered = f.read(&alice(), json!({}), Some(&page.cursor)).await;
+    assert_eq!(tags(&unfiltered), ["a"], "the place did not move past it");
+}
+
+// HB.1: two reads of an idle ring give different bytes that resume alike.
+#[tokio::test]
+async fn an_idle_read_reseals_its_cursor() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    let one = f.read(&alice(), json!({}), Some(&start)).await.cursor;
+    let two = f.read(&alice(), json!({}), Some(&one)).await.cursor;
+    assert!(start != one && one != two, "fresh bytes every read");
+    f.put_tag("e0").await;
+    for cursor in [&start, &one, &two] {
+        assert_eq!(tags(&f.read(&alice(), json!({}), Some(cursor)).await), ["e0"]);
+    }
+}
+
+// HEAD.1: a page's head is the head its read judged on: an insert after the
+// read lies after it.
+#[tokio::test]
+async fn a_pages_head_is_the_head_it_judged_on() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    f.put_tag("e0").await;
+    let page = f.read(&alice(), json!({}), Some(&start)).await;
+    f.put_tag("e1").await;
+    let after_head = f.read(&alice(), json!({}), Some(&page.head)).await;
+    assert_eq!(tags(&after_head), ["e1"], "e0 was at or before the head");
 }
 
 fn padded(tag: &str, pad: usize) -> SourceEvent {
@@ -741,7 +771,7 @@ async fn a_blocked_occurrence_is_omitted_and_passed() {
     let page = f.read(&alice(), json!({}), Some(&start)).await;
     assert!(page.occurrences.is_empty());
     let again = f.read(&alice(), json!({}), Some(&page.cursor)).await;
-    assert_eq!(again.cursor, page.cursor, "nothing left to rescan");
+    assert!(again.occurrences.is_empty() && !again.more && !again.truncated);
 }
 
 // WAKE.1: an insert wakes its own type's readers only.

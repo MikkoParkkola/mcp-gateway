@@ -38,6 +38,8 @@ pub(crate) struct TapPage {
     /// position, the head for a read without one, or the oldest retained
     /// when truncated.
     pub start: String,
+    /// The head as of this read: what it judged `more` and `truncated` on.
+    pub head: String,
     /// Occurrences after the given cursor were lost before this read:
     /// evicted, or from before a restart or a reload.
     pub truncated: bool,
@@ -399,22 +401,21 @@ impl EventsHub {
                 .seal(name, principal, snap.incarnation, seq)
                 .unwrap_or_default()
         };
+        // Judged on this one snapshot, like `more` and `truncated`.
+        let head = seal(snap.head);
         let empty = |cursor: String, truncated, more| {
             TapRead::Page(TapPage {
                 occurrences: Vec::new(),
                 start: cursor.clone(),
                 cursor,
+                head: head.clone(),
                 truncated,
                 more,
             })
         };
-        let Some(given) = after else {
+        if after.is_none() {
             return empty(seal(snap.head), false, false);
-        };
-        // An unreadable clock dates nothing: come back.
-        let Ok(now) = crate::clock::utc_now() else {
-            return empty(given.to_owned(), false, true);
-        };
+        }
         // `from` is exclusive: what this read owes starts after it. A place
         // the ring evicted past restarts just before the oldest retained.
         let (from, truncated) = match opened {
@@ -425,6 +426,10 @@ impl EventsHub {
             // unless the ring has since evicted.
             Some((0, _)) => (snap.evicted_through, snap.evicted_through > 0),
             _ => (snap.evicted_through, true),
+        };
+        // An unreadable clock dates nothing: come back.
+        let Ok(now) = crate::clock::utc_now() else {
+            return empty(seal(from), truncated, true);
         };
         let handle = services.alias(principal);
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
@@ -462,14 +467,17 @@ impl EventsHub {
             });
             last = entry.seq;
         }
-        let cursor = if occurrences.is_empty() && !truncated {
-            given.to_owned()
+        // Sealed afresh on every read, so a reader whose place did not move
+        // cannot tell a quiet interval from activity hidden from it.
+        let cursor = seal(if occurrences.is_empty() && !truncated {
+            from
         } else {
-            seal(last)
-        };
+            last
+        });
         TapRead::Page(TapPage {
             occurrences,
             cursor,
+            head,
             start: seal(from),
             truncated,
             more,
