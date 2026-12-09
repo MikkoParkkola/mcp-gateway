@@ -17,7 +17,10 @@ fn passthrough_routes_match_the_class_table() {
         ("cap remote list", &[][..]),
         ("cap remote show", &["w"][..]),
         ("cap remote create", &["w", "--file", "-"][..]),
-        ("cap remote update", &["w", "--file", "-", "--if-match", "r"][..]),
+        (
+            "cap remote update",
+            &["w", "--file", "-", "--if-match", "r"][..],
+        ),
         ("cap remote remove", &["w", "--if-match", "r"][..]),
         ("cap remote validate", &["w", "--file", "-"][..]),
         ("config reload", &[][..]),

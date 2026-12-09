@@ -530,7 +530,11 @@ async fn show_hands_its_yaml_and_revision_to_update() {
     .await;
     assert_eq!(show_sent.len(), 1);
     assert_eq!(shown.exit(), CliExit::Ok);
-    assert_eq!(shown.stdout(), YAML.as_bytes(), "show prints the YAML as sent");
+    assert_eq!(
+        shown.stdout(),
+        YAML.as_bytes(),
+        "show prints the YAML as sent"
+    );
     // show's class is PASSTHROUGH: the YAML is expected, so stderr is only the
     // revision line an operator copies into --if-match.
     assert_eq!(
