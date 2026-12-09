@@ -438,6 +438,12 @@ async fn a_cancel_post_carries_no_trace_context() {
     let mut headers = reqwest::header::HeaderMap::new();
     super::super::trace_forward::install(&mut headers, onward.as_ref());
     assert!(headers.contains_key("traceparent"), "premise: installed");
+    // `install` never sets baggage, so put it on the map by hand: the cancel's
+    // own clear must remove it too.
+    headers.insert(
+        "baggage",
+        reqwest::header::HeaderValue::from_static("userId=alice"),
+    );
     let sent = attempt.as_ref().unwrap_or(&request);
     drop(super::super::cancel_guard::CancelOnDrop::arm(
         &transport.client,

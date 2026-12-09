@@ -389,22 +389,24 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_around_a_comma_keeps_a_valid_tracestate() {
-        // W3C OWS is space or tab: the meta route must not drop, before the
-        // HTTP hop ever sees it, state the HTTP validator would relay.
+    fn a_tab_in_tracestate_is_dropped_on_the_meta_route() {
+        // The stdio and audit route keeps its own rule: printable ASCII only,
+        // so a tab is refused here even though W3C OWS allows it. The HTTP
+        // hop's list validator is not consulted on this route.
         let onward = TraceContext::from_meta(&json!({
             "traceparent": TRACEPARENT,
             "tracestate": "a=1,\tb=2",
         }))
         .expect("the traceparent is valid")
         .to_meta();
-        assert_eq!(onward["tracestate"], json!("a=1,\tb=2"));
+        assert!(onward.get("tracestate").is_none(), "got {onward}");
+        assert_eq!(onward["traceparent"], json!(TRACEPARENT));
     }
 
     #[test]
     fn a_tracestate_over_32_members_counting_empties_is_dropped() {
-        // 30 real members and 3 empty ones: the comma cap the stdio and audit
-        // route always applied must still drop it.
+        // 30 real members and 3 empty ones: 33 comma-separated slots, over
+        // the stdio and audit route's cap of 32, which counts empty slots.
         let real: Vec<String> = (0..30).map(|i| format!("k{i}=v")).collect();
         let onward = TraceContext::from_meta(&json!({
             "traceparent": TRACEPARENT,

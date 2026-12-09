@@ -160,6 +160,27 @@ fn an_invalid_tracestate_is_dropped_and_the_parent_kept() {
 }
 
 #[test]
+fn ows_only_end_members_are_trimmed_once_for_header_and_meta() {
+    // An HTTP header value loses its leading and trailing OWS on the wire, so
+    // `_meta` must carry the same trimmed string the header does.
+    for (state, sent) in [
+        ("a=1, ", "a=1,"),
+        ("a=1,\t", "a=1,"),
+        (" ,a=1", ",a=1"),
+        ("\t,a=1, \t", ",a=1,"),
+    ] {
+        let (meta, pair) = run(json!({ "traceparent": traceparent("01"), "tracestate": state }));
+        let pair = pair.expect("the parent survives");
+        assert_eq!(pair.tracestate.as_deref(), Some(sent), "{state:?}");
+        assert_eq!(
+            meta.expect("rewritten")["_meta"]["tracestate"],
+            json!(sent),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
 fn tracestate_grammar_accepts_ows_tenants_and_empty_members() {
     for state in [
         "a=1",
