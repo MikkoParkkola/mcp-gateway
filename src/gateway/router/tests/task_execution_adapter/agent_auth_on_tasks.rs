@@ -206,9 +206,9 @@ async fn subscribe_unknown(
 }
 
 /// N8 (K6): an agent-only caller still has no events principal, so its
-/// `events/subscribe` is refused at the principal gate (`-32012`). Twin: a
+/// `events/subscribe` is refused at the principal gate (`-32024`). Twin: a
 /// gateway key caller with the same params passes that gate and is refused
-/// later, for the unknown event (`-32011`), so the agent's refusal is the
+/// later, for the unknown event (`-32023`), so the agent's refusal is the
 /// principal and not the params.
 #[tokio::test]
 async fn an_agent_only_caller_has_no_events_principal() {
@@ -217,7 +217,7 @@ async fn an_agent_only_caller_has_no_events_principal() {
     let agent = subscribe_unknown(&agents, &token_a, &agents_store).await;
     std::assert_eq!(
         error_code(&agent, "the agent-only subscribe"),
-        -32012,
+        -32024,
         "{agent}"
     );
 
@@ -225,7 +225,7 @@ async fn an_agent_only_caller_has_no_events_principal() {
     let key = subscribe_unknown(&keyed, "key-a", &keyed_store).await;
     std::assert_eq!(
         error_code(&key, "the key caller's subscribe"),
-        -32011,
+        -32023,
         "{key}"
     );
 }

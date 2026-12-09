@@ -11,7 +11,7 @@
 //! identity-propagating backend is observed per subscriber, so it is offered.
 //! The SSE-handshake HTTP transport offers the events since MIK-8835. An unset key
 //! is judged at connect, so an unreachable one answers the backend error. The refusal is
-//! `-32014` with `data.feature = "backendEvents"` and `data.reason`; it is
+//! `-32026` with `data.feature = "backendEvents"` and `data.reason`; it is
 //! answered only to a caller who may reach the backend, so it cannot be used
 //! to probe the config, and before any callback traffic.
 
@@ -24,7 +24,7 @@ use std::path::Path;
 use gateway::{ALICE, CAROL, Gateway, config, error};
 use serde_json::{Value, json};
 
-/// Nothing listens here: a callback POST would fail with `-32015`, so a row
+/// Nothing listens here: a callback POST would fail with `-32027`, so a row
 /// that reaches the callback cannot pass by accident.
 const CALLBACK: &str = "https://127.0.0.1:9/hook";
 const SECRET: &str = "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
@@ -102,7 +102,7 @@ async fn ineligible_backends_refuse_upstream_events_with_the_reason() {
             let name = format!("backend.{backend}.{kind}");
             let answer = subscribe(&gw, ALICE, &name).await;
             let err = error(&answer);
-            assert_eq!(err["code"], -32014, "{name}: typed refusal, got {answer}");
+            assert_eq!(err["code"], -32026, "{name}: typed refusal, got {answer}");
             assert_eq!(
                 err["data"],
                 json!({"feature": "backendEvents", "value": name, "reason": reason}),
@@ -117,7 +117,7 @@ async fn ineligible_backends_refuse_upstream_events_with_the_reason() {
         let answer = subscribe(&gw, ALICE, &name).await;
         assert_ne!(
             error(&answer)["code"],
-            -32014,
+            -32026,
             "{name}: not refused, got {answer}"
         );
     }
@@ -140,16 +140,16 @@ async fn the_refusal_is_not_a_probe() {
     let gw = Gateway::start(dir.path(), refusal_config(dir.path())).await;
     // carol may not reach `sse`: the same answer as an unknown name.
     let answer = subscribe(&gw, CAROL, "backend.sse.resources_changed").await;
-    assert_eq!(error(&answer)["code"], -32011, "invisible: {answer}");
+    assert_eq!(error(&answer)["code"], -32023, "invisible: {answer}");
     let unknown = subscribe(&gw, ALICE, "backend.nosuch.resources_changed").await;
-    assert_eq!(error(&unknown)["code"], -32011, "unknown: {unknown}");
+    assert_eq!(error(&unknown)["code"], -32023, "unknown: {unknown}");
     // An eligible backend is never refused for a reason it does not have.
     let fine = subscribe(&gw, ALICE, "backend.fine.resources_changed").await;
-    assert_ne!(error(&fine)["code"], -32014, "eligible: {fine}");
+    assert_ne!(error(&fine)["code"], -32026, "eligible: {fine}");
     // A disabled backend is absent, whatever it would be refused for.
     let off = subscribe(&gw, ALICE, "backend.off.resources_changed").await;
-    assert_eq!(error(&off)["code"], -32011, "disabled: {off}");
+    assert_eq!(error(&off)["code"], -32023, "disabled: {off}");
     // Some other suffix on an ineligible backend is not one of the three.
     let other = subscribe(&gw, ALICE, "backend.sse.something_else").await;
-    assert_eq!(error(&other)["code"], -32011, "other suffix: {other}");
+    assert_eq!(error(&other)["code"], -32023, "other suffix: {other}");
 }
