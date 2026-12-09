@@ -1,0 +1,475 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! `events/poll`: paging, cursors, access parity, delivery refusals, the
+//! poll rate, and the per-occurrence tenant verdict.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use chrono::Utc;
+use serde_json::{Value, json};
+
+use crate::events::fanout::SourceEvent;
+use crate::events::records::Credential;
+use crate::events::rpc::Caller;
+use crate::events::types::{
+    EventDescriptor, FORBIDDEN, NOT_FOUND, RESOURCE_EXHAUSTED, RpcError, SourceKind, UNSUPPORTED,
+    Visibility,
+};
+use crate::events::{EventSource, EventsHub, LiveCredentials, Services};
+
+/// Served to poll: a webhook type of backend `b`.
+const HOOK: &str = "hook.push";
+/// Refused: owner-scoped.
+const MINE: &str = "hook.mine";
+/// Refused: an upstream backend notification.
+const UPSTREAM: &str = "hook.upstream";
+
+/// A webhook source of the three types; `refuse` makes it refuse callers.
+struct Hooks {
+    refuse: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl EventSource for Hooks {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Webhook
+    }
+    fn descriptors(&self) -> Vec<EventDescriptor> {
+        let b = || Visibility::Backend("b".into());
+        [
+            (HOOK, SourceKind::Webhook, b()),
+            (MINE, SourceKind::Webhook, Visibility::Owner),
+            (UPSTREAM, SourceKind::BackendNotification, b()),
+        ]
+        .into_iter()
+        .map(|(name, kind, scope)| EventDescriptor {
+            name: name.into(),
+            description: "hook".into(),
+            input_schema: json!({"type": "object", "properties": {"repo": {"type": "string"}}}),
+            payload_schema: json!({"type": "object"}),
+            scope,
+            kind,
+        })
+        .collect()
+    }
+    async fn authorize(&self, _: &str, _: &str, _: &Value) -> Result<(), RpcError> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(RpcError::forbidden());
+        }
+        Ok(())
+    }
+    fn matches(&self, _: &str, _: &Value, _: &SourceEvent, _: chrono::DateTime<Utc>) -> bool {
+        true
+    }
+}
+
+/// The hub's services: an optional guard (firewall) and audit log.
+fn controls(
+    #[cfg(feature = "firewall")] firewall: Option<Arc<crate::security::firewall::Firewall>>,
+    audit: Option<Arc<crate::security::TransparencyLogger>>,
+) -> Services {
+    Services {
+        audit,
+        #[cfg(feature = "firewall")]
+        firewall,
+        credentials: LiveCredentials::default(),
+        live: Arc::new(crate::config_reload::LiveConfig::new(
+            crate::config::Config::default(),
+        )),
+        record_key: Some(crate::gateway::record_principal::test_key_arc()),
+        provenance: None,
+        public_provenance: None,
+        #[cfg(feature = "cost-governance")]
+        budget: None,
+    }
+}
+
+struct Poller {
+    _dir: tempfile::TempDir,
+    hub: Arc<EventsHub>,
+    hooks: Arc<Hooks>,
+}
+
+fn poller_with(services: Services) -> Poller {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = EventsHub::open(&crate::config::EventsConfig::default(), dir.path()).expect("hub");
+    let hooks = Arc::new(Hooks {
+        refuse: AtomicBool::new(false),
+    });
+    hub.register_source(Arc::clone(&hooks) as Arc<dyn EventSource>);
+    assert!(hub.runtime.services.set(Arc::new(services)).is_ok());
+    Poller {
+        _dir: dir,
+        hub,
+        hooks,
+    }
+}
+
+fn poller() -> Poller {
+    #[cfg(feature = "firewall")]
+    return poller_with(controls(None, None));
+    #[cfg(not(feature = "firewall"))]
+    poller_with(controls(None))
+}
+
+/// An authenticated caller seeing `backends`, judged under key `k`.
+fn who(principal: &str, backends: &[&str]) -> Caller {
+    Caller {
+        principal: Some(principal.to_owned()),
+        identity: None,
+        read_key: Some(format!("k-{principal}")),
+        credential: Credential {
+            kind: crate::security::audit::CredentialKind::None,
+            principal: String::new(),
+            api_key: None,
+            expires_at: None,
+            binding: None,
+        },
+        visible_backends: backends.iter().map(|b| (*b).to_owned()).collect(),
+        admin: false,
+        previous_secret: false,
+    }
+}
+
+fn alice() -> Caller {
+    who("alice", &["b"])
+}
+
+impl Poller {
+    /// One occurrence of `name` with `data`, through fan-out.
+    async fn emit(&self, name: &str, data: Value) {
+        let services = Arc::clone(self.hub.runtime.services.get().expect("services"));
+        let event = SourceEvent {
+            kind: SourceKind::Webhook,
+            name: name.into(),
+            backend: "b".into(),
+            scope: Visibility::Backend("b".into()),
+            owner: None,
+            upstream_id: crate::ids::new_v4().to_string(),
+            occurred_at: Utc::now(),
+            data,
+            lifecycle_key: None,
+            fence: None,
+        };
+        self.hub.fan_out(&services, &event).await;
+    }
+    async fn call(&self, caller: &Caller, params: Value) -> Result<Value, RpcError> {
+        self.hub.poll(caller, Some(&params)).await
+    }
+    async fn ok(&self, caller: &Caller, params: Value) -> Value {
+        self.call(caller, params).await.expect("a page")
+    }
+    /// `caller`'s cursor at the head of [`HOOK`].
+    async fn start(&self, caller: &Caller) -> String {
+        let page = self.ok(caller, json!({"name": HOOK, "cursor": null})).await;
+        page["cursor"].as_str().expect("cursor").to_owned()
+    }
+}
+
+/// The `data.n` of each event on a page.
+fn ns(page: &Value) -> Vec<i64> {
+    page["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|e| e["data"]["n"].as_i64().expect("n"))
+        .collect()
+}
+
+fn code(answer: Result<Value, RpcError>) -> i32 {
+    answer.expect_err("an error").code
+}
+
+// POLL.1: a null cursor gives no events and a fresh cursor.
+#[tokio::test]
+async fn null_cursor_gives_empty_and_fresh_cursor() {
+    let p = poller();
+    p.emit(HOOK, json!({"n": 0})).await;
+    let page = p.ok(&alice(), json!({"name": HOOK, "cursor": null})).await;
+    assert_eq!(page["events"], json!([]));
+    assert!(page["cursor"].as_str().is_some_and(|c| !c.is_empty()));
+    assert_eq!(page["hasMore"], json!(false));
+    assert_eq!(page["truncated"], json!(false));
+}
+
+// POLL.1: 3 events, maxEvents 2: two with hasMore, then the last one
+// without, nextPollMs > 0 and resultType "complete".
+#[tokio::test]
+async fn three_events_max_two_has_more_then_last_one() {
+    let p = poller();
+    let start = p.start(&alice()).await;
+    for n in 0..3 {
+        p.emit(HOOK, json!({"n": n})).await;
+    }
+    let params = |cursor: &str| json!({"name": HOOK, "cursor": cursor, "maxEvents": 2});
+    let first = p.ok(&alice(), params(&start)).await;
+    assert_eq!(ns(&first), [0, 1]);
+    assert_eq!(first["hasMore"], json!(true));
+    let next = first["cursor"].as_str().expect("cursor");
+    let last = p.ok(&alice(), params(next)).await;
+    assert_eq!(ns(&last), [2]);
+    assert_eq!(last["hasMore"], json!(false));
+    assert!(last["nextPollMs"].as_u64().is_some_and(|ms| ms > 0));
+    assert_eq!(last["resultType"], json!("complete"));
+}
+
+// maxEvents is capped at 128; a non-integer is invalid.
+#[tokio::test]
+async fn max_events_capped_at_128() {
+    let p = poller();
+    let start = p.start(&alice()).await;
+    for n in 0..130 {
+        p.emit(HOOK, json!({"n": n})).await;
+    }
+    let page = p
+        .ok(&alice(), json!({"name": HOOK, "cursor": start, "maxEvents": 1000}))
+        .await;
+    assert_eq!(ns(&page).len(), 128);
+    let bad = json!({"name": HOOK, "cursor": null, "maxEvents": "2"});
+    assert_eq!(code(p.call(&alice(), bad).await), -32602);
+}
+
+// An event is {eventId, name, timestamp, data, _meta}: no cursor key.
+#[tokio::test]
+async fn projection_has_no_cursor_key() {
+    let p = poller();
+    let start = p.start(&alice()).await;
+    p.emit(HOOK, json!({"n": 7})).await;
+    let page = p.ok(&alice(), json!({"name": HOOK, "cursor": start})).await;
+    let event = page["events"][0].as_object().expect("an event");
+    let mut keys: Vec<&str> = event.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["_meta", "data", "eventId", "name", "timestamp"]);
+    assert_eq!(event["name"], json!(HOOK));
+}
+
+// POLL.2: an unreadable (foreign-shaped) cursor is truncated, not an error.
+#[tokio::test]
+async fn stale_cursor_is_truncated_not_error() {
+    let p = poller();
+    p.emit(HOOK, json!({"n": 0})).await;
+    let page = p
+        .ok(&alice(), json!({"name": HOOK, "cursor": "not-a-cursor"}))
+        .await;
+    assert_eq!(page["truncated"], json!(true));
+    assert_eq!(ns(&page), [0], "restarts from the oldest retained");
+}
+
+// POLL.2: a cursor behind the head with maxAgeMs restarts from now,
+// truncated; a current one is not truncated.
+#[tokio::test]
+async fn max_age_floor_restarts_at_head_truncated() {
+    let p = poller();
+    let start = p.start(&alice()).await;
+    p.emit(HOOK, json!({"n": 0})).await;
+    let aged = |cursor: &str| json!({"name": HOOK, "cursor": cursor, "maxAgeMs": 1000});
+    let behind = p.ok(&alice(), aged(&start)).await;
+    assert_eq!(behind["events"], json!([]));
+    assert_eq!(behind["truncated"], json!(true));
+    let head = behind["cursor"].as_str().expect("cursor").to_owned();
+    let current = p.ok(&alice(), aged(&head)).await;
+    assert_eq!(current["truncated"], json!(false));
+    p.emit(HOOK, json!({"n": 1})).await;
+    let after = p.ok(&alice(), json!({"name": HOOK, "cursor": head})).await;
+    assert_eq!(ns(&after), [1], "the head was after n=0");
+    let bad = json!({"name": HOOK, "cursor": null, "maxAgeMs": -1});
+    assert_eq!(code(p.call(&alice(), bad).await), -32602);
+}
+
+// POLL.3: a name that does not exist, or the caller cannot see, is
+// NotFound; so is an unauthenticated caller's poll Forbidden.
+#[tokio::test]
+async fn unlisted_name_is_not_found() {
+    let p = poller();
+    let missing = json!({"name": "no.such", "cursor": null});
+    assert_eq!(code(p.call(&alice(), missing).await), NOT_FOUND);
+    let blind = who("carol", &[]);
+    let hidden = json!({"name": HOOK, "cursor": null});
+    assert_eq!(code(p.call(&blind, hidden.clone()).await), NOT_FOUND);
+    let mut anonymous = alice();
+    anonymous.principal = None;
+    assert_eq!(code(p.call(&anonymous, hidden).await), FORBIDDEN);
+}
+
+// POLL.3: another caller's cursor, presented by one who cannot see the
+// type, is the uniform NotFound (no probing).
+#[tokio::test]
+async fn foreign_cursor_is_not_found() {
+    let p = poller();
+    let bobs = p.start(&who("bob", &["b"])).await;
+    let blind = who("carol", &[]);
+    let params = json!({"name": HOOK, "cursor": bobs});
+    assert_eq!(code(p.call(&blind, params).await), NOT_FOUND);
+}
+
+// POLL.3: a principal whose access is revoked between polls gets
+// Forbidden on its next poll with its own cursor.
+#[tokio::test]
+async fn own_cursor_after_revoke_is_forbidden() {
+    let p = poller();
+    let cursor = p.start(&alice()).await;
+    let revoked = who("alice", &[]);
+    let params = json!({"name": HOOK, "cursor": cursor});
+    assert_eq!(code(p.call(&revoked, params).await), FORBIDDEN);
+}
+
+// POLL.3: the source refusing the principal is Forbidden.
+#[tokio::test]
+async fn source_refusal_is_forbidden() {
+    let p = poller();
+    p.hooks.refuse.store(true, Ordering::SeqCst);
+    let params = json!({"name": HOOK, "cursor": null});
+    assert_eq!(code(p.call(&alice(), params).await), FORBIDDEN);
+}
+
+fn unsupported(answer: Result<Value, RpcError>, reason: &str) {
+    let e = answer.expect_err("refused");
+    assert_eq!(e.code, UNSUPPORTED);
+    let want = json!({"feature": "deliveryMode", "value": "poll", "reason": reason});
+    assert_eq!(e.data, Some(want));
+}
+
+// Owner-scoped types are not served to poll.
+#[tokio::test]
+async fn owner_scoped_type_is_unsupported() {
+    let p = poller();
+    let params = json!({"name": MINE, "cursor": null});
+    unsupported(p.call(&alice(), params).await, "ownerScoped");
+}
+
+// FEN.2: an upstream backend type, which a per-subscriber listener fences,
+// is a named refusal, never an empty success.
+#[tokio::test]
+async fn per_subscriber_backend_poll_is_unsupported_named_reason() {
+    let p = poller();
+    let params = json!({"name": UPSTREAM, "cursor": null});
+    unsupported(p.call(&alice(), params).await, "demandDriven");
+}
+
+// The refusal is only for callers who see the type: else NotFound.
+#[tokio::test]
+async fn unsupported_is_not_a_probe() {
+    let p = poller();
+    let params = json!({"name": UPSTREAM, "cursor": null});
+    assert_eq!(code(p.call(&who("carol", &[]), params).await), NOT_FOUND);
+}
+
+// events/list advertises poll for the served type only.
+#[tokio::test]
+async fn events_list_advertises_poll_where_served() {
+    let p = poller();
+    let list = p.hub.list(&alice(), None).expect("list");
+    let delivery = |name: &str| {
+        list["events"]
+            .as_array()
+            .and_then(|events| events.iter().find(|e| e["name"] == name))
+            .map(|e| e["delivery"].clone())
+    };
+    assert_eq!(delivery(HOOK), Some(json!(["webhook", "poll"])));
+    assert_eq!(delivery(MINE), Some(json!(["webhook"])));
+    assert_eq!(delivery(UPSTREAM), Some(json!(["webhook"])));
+}
+
+// The poll rate: 256 at once per principal, then -32025 pollRate; another
+// principal is not charged.
+#[tokio::test]
+async fn rate_limit_after_gate_is_32025() {
+    let p = poller();
+    let params = json!({"name": HOOK, "cursor": null});
+    for _ in 0..256 {
+        p.call(&alice(), params.clone()).await.expect("inside the burst");
+    }
+    let over = p.call(&alice(), params.clone()).await.expect_err("over");
+    assert_eq!(over.code, RESOURCE_EXHAUSTED);
+    assert_eq!(over.data, Some(json!({"limit": "pollRate"})));
+    p.call(&who("bob", &["b"]), params).await.expect("a bucket per principal");
+    let hidden = json!({"name": "no.such", "cursor": null});
+    assert_eq!(code(p.call(&alice(), hidden).await), NOT_FOUND, "gate first");
+}
+
+/// A poller under a blocking cross-tenant verdict on `repo`, auditing
+/// fail-closed to `dir`.
+#[cfg(feature = "firewall")]
+fn guarded(dir: &std::path::Path) -> (Poller, Arc<crate::security::TransparencyLogger>) {
+    use crate::security::audit::AuditFailurePolicy;
+    use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+    use crate::security::firewall::{Firewall, FirewallConfig};
+    let config = crate::security::TransparencyLogConfig {
+        enabled: true,
+        path: dir.join("audit.jsonl").to_string_lossy().into_owned(),
+        ..crate::security::TransparencyLogConfig::default()
+    };
+    let log = crate::security::TransparencyLogger::open(Arc::new(config)).expect("log");
+    let log = Arc::new(log.with_failure_policy(AuditFailurePolicy::FailClosed));
+    let verdict = TenantGuardConfig {
+        arg_keys: vec!["repo".into()],
+        cross_tenant_reads: CrossTenantReads::Block,
+        ..TenantGuardConfig::default()
+    };
+    let firewall = FirewallConfig {
+        tenant_guard: verdict,
+        ..FirewallConfig::default()
+    };
+    let firewall = Arc::new(Firewall::from_config(firewall, None));
+    let p = poller_with(controls(Some(firewall), Some(Arc::clone(&log))));
+    (p, log)
+}
+
+/// Tenant `acme`, then a second tenant, then `acme` again: n = 0, 1, 2.
+#[cfg(feature = "firewall")]
+async fn crossing(p: &Poller) {
+    for (n, repo) in [(0, "acme"), (1, "other"), (2, "acme")] {
+        p.emit(HOOK, json!({"n": n, "repo": repo})).await;
+    }
+}
+
+// A page never serves a caller an occurrence that crosses tenants: it is
+// left out and its refusal audited.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn crossing_occurrence_is_omitted_and_audited() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (p, _log) = guarded(dir.path());
+    let start = p.start(&alice()).await;
+    crossing(&p).await;
+    let page = p.ok(&alice(), json!({"name": HOOK, "cursor": start})).await;
+    assert_eq!(ns(&page), [0, 2]);
+    let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
+    assert!(audit.contains("cross_tenant_read"), "{audit}");
+}
+
+// No wedge: the poll that met the blocked occurrence moves past it, and
+// the next poll returns the later allowed one.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn next_poll_after_a_blocked_occurrence_returns_later_allowed_ones() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (p, _log) = guarded(dir.path());
+    let mut cursor = p.start(&alice()).await;
+    crossing(&p).await;
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let params = json!({"name": HOOK, "cursor": cursor, "maxEvents": 1});
+        let page = p.ok(&alice(), params).await;
+        seen.extend(ns(&page));
+        cursor = page["cursor"].as_str().expect("cursor").to_owned();
+    }
+    assert_eq!(seen, [0, 2]);
+}
+
+// Fail-closed audit outage: no page and no cursor move; the same cursor
+// reads the occurrence once the log is back.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn audit_outage_no_page_no_cursor_move() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (p, log) = guarded(dir.path());
+    let start = p.start(&alice()).await;
+    p.emit(HOOK, json!({"n": 0, "repo": "acme"})).await;
+    let params = json!({"name": HOOK, "cursor": start});
+    log.set_append_failure_for_test(true);
+    assert!(p.call(&alice(), params.clone()).await.is_err());
+    log.set_append_failure_for_test(false);
+    assert_eq!(ns(&p.ok(&alice(), params).await), [0]);
+}
