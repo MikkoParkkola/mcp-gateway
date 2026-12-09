@@ -140,9 +140,7 @@ pub(in crate::gateway::router) fn request_check_refusal(
             && state.meta_mcp.events().is_some()
             && let Err(mismatch) = crate::protocol::headers::check_mcp_name(
                 header_name,
-                params
-                    .and_then(|p| p.get("name"))
-                    .and_then(Value::as_str),
+                params.and_then(|p| p.get("name")).and_then(Value::as_str),
             )
         {
             return Some((

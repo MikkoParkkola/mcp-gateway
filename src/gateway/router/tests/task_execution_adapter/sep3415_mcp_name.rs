@@ -25,7 +25,11 @@ async fn with_events() -> (Arc<AppState>, crate::gateway::router::tests::Fixture
 
 /// A modern `method` call naming [`EVENT`], sent as `key-a` with `Mcp-Name`
 /// set to `mcp_name`, or with no `Mcp-Name` at all.
-async fn send(state: &Arc<AppState>, method: &str, mcp_name: Option<&str>) -> (StatusCode, Value) {
+async fn send(
+    state: &Arc<AppState>,
+    method: &str,
+    mcp_name: Option<&str>,
+) -> (StatusCode, Value) {
     let body = task_method(
         80601,
         method,
