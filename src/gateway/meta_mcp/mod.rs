@@ -1515,6 +1515,8 @@ impl MetaMcp {
             "resultType": "complete",
             "supportedVersions": versions,
             "capabilities": capabilities,
+            "ttlMs": 0,
+            "cacheScope": "private",
             "_meta": {
                 "io.modelcontextprotocol/serverInfo": handshake.server_info,
             },

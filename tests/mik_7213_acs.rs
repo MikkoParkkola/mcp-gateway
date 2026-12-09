@@ -375,13 +375,29 @@ mod http {
 
     #[tokio::test]
     async fn ac_cache_1_a_non_cacheable_result_carries_no_cache_fields() {
-        // The fields belong to five results. Putting them on everything would
-        // tell a client it may cache a tool call.
-        let (_, body) = post_modern("server/discover", 4).await;
-        assert!(
-            body["result"].get("ttlMs").is_none(),
-            "discovery's cache scope is decided with its own document, not here: {body}"
-        );
+        let mut request = modern("tools/call", 4);
+        request["params"]["name"] = json!("gateway_list_servers");
+        let (status, body) = post(
+            request,
+            &[
+                ("mcp-protocol-version", "2026-07-28"),
+                ("mcp-method", "tools/call"),
+                ("mcp-name", "gateway_list_servers"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete", "{body}");
+        assert!(body["result"].get("ttlMs").is_none(), "{body}");
+        assert!(body["result"].get("cacheScope").is_none(), "{body}");
+    }
+
+    #[tokio::test]
+    async fn discovery_carries_private_zero_ttl_cache_hints() {
+        let (status, body) = post_modern("server/discover", 4).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["ttlMs"], 0, "{body}");
+        assert_eq!(body["result"]["cacheScope"], "private", "{body}");
     }
 
     #[tokio::test]

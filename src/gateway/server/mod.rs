@@ -4432,6 +4432,11 @@ mod tests {
             "server/discover must not error on stdio: {response}"
         );
         let result = &response["result"];
+        assert_eq!(result["ttlMs"], 0, "discovery must declare a TTL");
+        assert_eq!(
+            result["cacheScope"], "private",
+            "discovery must declare a cache scope"
+        );
         assert!(
             result.get("supportedVersions").is_some(),
             "discovery must advertise supportedVersions: {response}"
