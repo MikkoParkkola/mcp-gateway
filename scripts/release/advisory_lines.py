@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""List the release lines each draft security advisory needs a fix on.
+
+Reads each draft advisory's affected version ranges (private: needs the
+owner's gh token), maps them to release lines with docs/release/release-lines.tsv
+plus main (from the version in main's Cargo.toml up), and checks the advisory's
+private fork for a merged or open PR into each line.
+
+Prints only `<advisory id>\\t<line>\\tfix|MISSING` rows: never advisory text,
+because the advisories are private until published. Local only, never CI.
+
+Exit 0: every affected line has a fix. 1: a line is MISSING (do not publish).
+2: a range could not be read or matches no live line (fails closed).
+
+    python3 scripts/release/advisory_lines.py [GHSA-ID ...]
+"""
+
+import base64
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tomllib
+
+REPO = "MikkoParkkola/mcp-gateway"
+TABLE = pathlib.Path(__file__).resolve().parents[2] / "docs" / "release" / "release-lines.tsv"
+GHSA = re.compile(r"GHSA(-[0-9a-z]{4}){3}")
+VERSION = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?")
+CONSTRAINT = re.compile(r"\s*(>=|<=|>|<|=)\s*(\S+)\s*")
+
+
+def version_key(text):
+    """Semver order: a pre-release sorts below its release; numeric ids below alphanumeric ones."""
+    m = VERSION.fullmatch(text.strip())
+    if not m:
+        raise ValueError("not a version")
+    major, minor, patch, pre = m.groups()
+    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split(".")) if pre else ()
+    return (int(major), int(minor or 0), int(patch or 0), 0 if pre else 1, ids)
+
+
+def parse_range(text):
+    """GitHub's `>= a, < b` grammar to (lower, upper) bounds; each is (key, inclusive) or None."""
+    lower = upper = None
+    parts = text.split(",")
+    for part in parts:
+        m = CONSTRAINT.fullmatch(part)
+        if not m:
+            raise ValueError("not a range")
+        op, key = m.group(1), version_key(m.group(2))
+        if op in (">=", ">", "="):
+            lower = _tighter(lower, (key, op != ">"), max)
+        if op in ("<=", "<", "="):
+            upper = _tighter(upper, (key, op != "<"), min)
+    return lower, upper
+
+
+def _tighter(old, new, pick):
+    # At an equal version the exclusive bound is the tighter one.
+    if old is None:
+        return new
+    if old[0] != new[0]:
+        return pick(old, new)
+    return (old[0], old[1] and new[1])
+
+
+def _overlaps(a, b):
+    lower = max((x for x in (a[0], b[0]) if x), default=None, key=lambda x: (x[0], not x[1]))
+    upper = min((x for x in (a[1], b[1]) if x), default=None, key=lambda x: (x[0], x[1]))
+    if lower is None or upper is None:
+        return True
+    return lower[0] < upper[0] or (lower[0] == upper[0] and lower[1] and upper[1])
+
+
+def load_table(text):
+    rows = [line.split("\t") for line in text.splitlines() if line and not line.startswith("#")]
+    if rows[0] != ["line", "from", "to"]:
+        raise ValueError("release-lines.tsv header changed")
+    return [(line, lo, hi) for line, lo, hi in rows[1:]]
+
+
+def with_main(table, main_version):
+    return [*table, ("main", main_version, None)]
+
+
+def lines_for(ranges, table):
+    """The lines any of `ranges` touches; ValueError when one is unreadable or none matches."""
+    spans = [((version_key(lo), True), (version_key(hi), False) if hi else None) for _, lo, hi in table]
+    hit = set()
+    for text in ranges:
+        rng = parse_range(text or "")
+        hit |= {table[i][0] for i, span in enumerate(spans) if _overlaps(rng, span)}
+    if not hit:
+        raise ValueError("matches no live release line")
+    return [line for line, _, _ in table if line in hit]
+
+
+def main_version_from(cargo_text):
+    data = tomllib.loads(cargo_text)
+    return data.get("package", {}).get("version") or data["workspace"]["package"]["version"]
+
+
+def gh_api(path):
+    out = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
+    if out.returncode:
+        # gh's own error, never the response body.
+        raise RuntimeError(f"gh api failed ({out.returncode})")
+    pages = json.loads(out.stdout)
+    return [x for page in pages for x in page] if all(isinstance(p, list) for p in pages) else pages[0]
+
+
+def fixed_lines(api, advisory):
+    fork = (advisory.get("private_fork") or {}).get("full_name")
+    if not fork:
+        return set()
+    pulls = api(f"repos/{fork}/pulls?state=all&per_page=100")
+    return {p["base"]["ref"] for p in pulls if p.get("merged_at") or p.get("state") == "open"}
+
+
+def main(argv=None, api=gh_api):
+    ids = sys.argv[1:] if argv is None else argv
+    cargo = api(f"repos/{REPO}/contents/Cargo.toml?ref=main")
+    table = with_main(
+        load_table(TABLE.read_text(encoding="utf-8")),
+        main_version_from(base64.b64decode(cargo["content"]).decode()),
+    )
+    if ids:
+        advisories = [api(f"repos/{REPO}/security-advisories/{i}") for i in ids]
+    else:
+        advisories = api(f"repos/{REPO}/security-advisories?state=draft&per_page=100")
+    worst = 0
+    for adv in advisories:
+        gid = adv.get("ghsa_id", "")
+        gid = gid if GHSA.fullmatch(gid) else "<unrecognised id>"
+        entries = adv.get("vulnerabilities") or []
+        try:
+            if not entries:
+                raise ValueError("no affected ranges")
+            lines = lines_for([e.get("vulnerable_version_range") for e in entries], table)
+        except ValueError as exc:
+            # The message names the failure kind only; the range text stays private.
+            print(f"{gid}\terror: {exc}")
+            worst = 2
+            continue
+        fixed = fixed_lines(api, adv)
+        for line in lines:
+            print(f"{gid}\t{line}\t{'fix' if line in fixed else 'MISSING'}")
+            if line not in fixed:
+                worst = max(worst, 1)
+    if not advisories:
+        print("no draft advisories")
+    return worst
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
