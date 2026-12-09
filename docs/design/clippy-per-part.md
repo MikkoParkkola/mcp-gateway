@@ -128,7 +128,8 @@ Its JSON checker counts the `build-finished` records. It must see exactly two, o
 every one with `success: true`; the old checker kept only the last one, so an early failed build could be hidden
 by a later success. Proof rows, at the production count of two builds: `first_of_two_builds_failed` (two
 builds, the first failed) fails; `one_build_fewer` (one completion) fails; `every_build_succeeded` (two
-completions, both succeeded) passes. Plant hits are pooled across both phases, which is fine because every plant is outside the
+completions, both succeeded) passes; `one_build_too_many` (three completions) fails, so a build counted twice
+cannot pass. Plant hits are pooled across both phases, which is fine because every plant is outside the
 parts and compiled in both. The count shows that two builds finished with success. It does not prove which
 phase each build was; the helper rows (C1, C3) prove the phase sequence.
 

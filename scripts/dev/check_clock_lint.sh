@@ -148,7 +148,9 @@ proof plant_as_error fail 0 1 "${hit/\"level\":\"warning\"/\"level\":\"error\"}"
 proof first_of_two_builds_failed fail 0 2 "$hit" "$bad_end" "$ok_end"
 proof one_build_fewer fail 0 2 "$hit" "$ok_end"
 proof every_build_succeeded pass 0 2 "$hit" "$ok_end" "$ok_end"
-echo "check_clock_lint: checker proven on 9 synthetic runs"
+# A build counted twice must not pass as the expected two.
+proof one_build_too_many fail 0 2 "$hit" "$ok_end" "$ok_end" "$ok_end"
+echo "check_clock_lint: checker proven on 10 synthetic runs"
 
 # A detached worktree, not a tar copy: `CARGO=spark-cargo` needs a git tree.
 git -C "$root" worktree add --quiet --detach "$scratch" HEAD
