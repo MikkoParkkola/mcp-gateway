@@ -23,6 +23,11 @@ use crate::personal_accounts::storage::journey::{
 use crate::personal_accounts::{AccountKey, GrantRecord, PersonalAccountStore};
 use crate::security::TransparencyLogger;
 
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "worker_callback_scope_tests.rs"]
+mod scope_tests;
+
 /// A minted state or binding is 43 characters (mirrors the store's own cap,
 /// which a binding for another journey never reaches).
 const CALLBACK_SECRET_MAX: usize = 64;

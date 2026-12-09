@@ -68,6 +68,13 @@ pub(crate) trait RefreshProvider: Send + Sync {
         account: &AccountKey,
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send;
+
+    /// The scopes the account's CURRENT descriptor configures, when that
+    /// descriptor follows the Google scope rule (`scope.rs`). `None` keeps the
+    /// provider-neutral refresh rule.
+    fn google_scopes(&self, _account: &AccountKey) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// Lets custody and the consent journey share ONE provider, so a code exchange
@@ -79,6 +86,10 @@ impl<T: RefreshProvider> RefreshProvider for Arc<T> {
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send {
         T::refresh(self, account, current)
+    }
+
+    fn google_scopes(&self, account: &AccountKey) -> Option<Vec<String>> {
+        T::google_scopes(self, account)
     }
 }
 
