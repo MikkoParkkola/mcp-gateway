@@ -154,6 +154,74 @@ def test_undecodable_cargo_exits_2():
         assert check.main([], api=api) == 2
 
 
+def test_wrong_shape_draft_list_fails_closed():
+    # A response that is not a list of advisories must never read as "no drafts".
+    for shape in ({"message": "Not Found"}, [None], ["text"], [[]]):
+        code, out, err = run(shape, [])
+        assert code == 2 and not out, (shape, code, out, err)
+
+
+def test_wrong_shape_named_advisory_fails_closed():
+    def api(path):
+        if "Cargo.toml" in path:
+            return {"content": base64.b64encode(b'[package]\nversion = "4.0.0"\n').decode()}
+        return []
+
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert check.main([ID], api=api) == 2
+
+
+def test_non_ascii_digits_are_rejected():
+    for bad in ["4.0.1٢", "٤.0.0", "4.0.0-beta.١"]:
+        try:
+            check.version_key(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_only_workspace_true_inherits_the_version():
+    for value in ["5", "{ workspace = false }", '{ path = "x" }']:
+        text = f'[workspace.package]\nversion = "4.2.0"\n\n[package]\nversion = {value}\n'
+        try:
+            check.main_version_from(text)
+        except ValueError:
+            continue
+        raise AssertionError(f"inherited for {value}")
+
+
+def test_empty_release_table_is_refused():
+    for text in ["", "# only a comment\n", "line\tfrom\tto\n"]:
+        try:
+            check.load_table(text)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {text!r}")
+
+
+def test_non_string_range_exits_2():
+    code, out, err = run([advisory([5])], [])
+    assert code == 2 and "Traceback" not in err, (code, out, err)
+
+
+def test_empty_draft_list_writes_nothing_to_stdout():
+    code, out, _ = run([], [])
+    assert code == 0 and out == "", (code, out)
+
+
+def test_prerelease_successor_boundary():
+    # Nothing lies strictly between beta.3 and its successor beta.3.0 ...
+    try:
+        check.lines_for(["> 4.0.0-beta.3, < 4.0.0-beta.3.0"], table("4.0.0"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an empty pre-release range matched a line")
+    # ... and the successor itself is the first version above it.
+    got = set(check.lines_for(["> 4.0.0-beta.3, <= 4.0.0-beta.3.0"], table("4.0.0")))
+    assert got == {L40, MAIN}, got
+
+
 def test_gh_api_launch_failure_is_a_runtime_error():
     real = check.subprocess.run
 
