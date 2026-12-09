@@ -58,6 +58,7 @@ pub(crate) use meta_mcp_helpers::did_you_mean;
 /// is what dispatch uses (MIK-8154).
 pub(crate) use meta_mcp_helpers::parse_tool_arguments_cow;
 mod meta_mcp_helpers;
+mod meta_mcp_helpers_init;
 mod meta_mcp_helpers_routing;
 mod meta_mcp_helpers_text;
 mod meta_mcp_search_schema;
