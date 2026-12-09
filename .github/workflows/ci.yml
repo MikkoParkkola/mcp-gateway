@@ -701,6 +701,12 @@ jobs:
       # sets) matches one of those globs, so no product code leaves the scan.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         run: python3 scripts/ci/check-codeql-ignore.py
+      # The other side: test code inside a product-named file is scanned and raises alerts on
+      # fixtures. Today's cases are listed in scripts/ci/inline-test-modules.txt, which may only shrink.
+      - name: No new test module under a product file name
+        run: |
+          python3 scripts/ci/test_check_inline_test_modules.py
+          python3 scripts/ci/check-inline-test-modules.py
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane

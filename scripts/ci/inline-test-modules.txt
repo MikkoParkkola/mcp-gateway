@@ -47,7 +47,6 @@ src/clock.rs
 src/commands/api_key_rewrite.rs
 src/commands/capability_dirs.rs
 src/commands/color.rs
-src/commands/config_write.rs
 src/commands/confirm.rs
 src/commands/discover.rs
 src/commands/doctor/health.rs
@@ -246,7 +245,6 @@ src/gateway/task_service/store_disk.rs
 src/gateway/task_service/store_gate.rs
 src/gateway/task_service/store_targets.rs
 src/gateway/trace.rs
-src/gateway/ui/activity/cursor.rs
 src/gateway/ui/backends.rs
 src/gateway/ui/backends/signin.rs:fixture
 src/gateway/ui/guard.rs
