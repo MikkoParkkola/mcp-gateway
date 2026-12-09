@@ -428,8 +428,10 @@ async fn an_oversize_occurrence_is_fanned_out_but_not_tapped() {
     f.put(padded("big", super::fanout::MAX_BODY + 1)).await;
     let tapped = f.hub.tap_retained(NAME).map_or(0, |(n, _)| n);
     assert_eq!(tapped, 0, "not tapped");
-    let records = super::records::committed_records(&f.dir.path().join("outbox"));
-    assert_eq!(records.len(), 1, "still fanned out");
+    // Too large to deliver, so fan-out buries it (fanout.rs MAX_BODY): the
+    // subscription still got its record.
+    let buried = std::fs::read_dir(f.dir.path().join("dead")).map_or(0, Iterator::count);
+    assert_eq!(buried, 1, "still fanned out");
 }
 
 // BUD.3: one type's traffic never evicts another's history.
