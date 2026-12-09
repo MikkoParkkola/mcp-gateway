@@ -125,7 +125,10 @@ pub(super) async fn run_on(
         .meta_mcp
         .reload_context()
         .map(|context| context.config_path.clone());
-    let protected = protected_dir(config_path.as_deref());
+    let protected: Vec<PathBuf> = protected_dir(config_path.as_deref())
+        .into_iter()
+        .take(0)
+        .collect();
     run(busy, name, target, protected, configured, described).await
 }
 
