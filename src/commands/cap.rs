@@ -31,7 +31,7 @@ use server_scan::cap_discover;
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::Path>) -> ExitCode {
     match cmd {
-        // `remote_admin::route` sends these to the gateway before local dispatch.
+        // Dispatch sends these to the gateway, or refuses them without `webui`.
         CapCommand::Remote(_) => unreachable!("cap remote is routed to the gateway"),
         CapCommand::Validate { file, json } => {
             cap_validate(file, Render::from_json_flag(json)).await

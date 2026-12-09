@@ -5,7 +5,7 @@
 use std::{path::Path, process::ExitCode};
 
 use crate::{
-    cli::{Cli, Command, SetupCommand, SkillsCommand},
+    cli::{CapCommand, Cli, Command, SetupCommand, SkillsCommand},
     commands::{self, CliExit, fail},
     config::{Config, EnvOverlay},
     gateway::Gateway,
@@ -94,7 +94,8 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
             Command::Backends(_)
             | Command::Registry(_)
             | Command::Discovery(_)
-            | Command::Config(_),
+            | Command::Config(_)
+            | Command::Cap(CapCommand::Remote(_)),
         ) => {
             #[cfg(feature = "webui")]
             {

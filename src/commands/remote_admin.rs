@@ -591,6 +591,15 @@ fn yaml_bytes(
             "Save the file as UTF-8, then retry.",
         )
     })?;
+    // The create route answers an empty capability with its template, as a
+    // success that creates nothing: refused here, before any send.
+    if text.trim().is_empty() {
+        return Err(CliError::new(
+            CliExit::Usage,
+            "The capability YAML is empty.",
+            "Give --file a capability definition, then retry.",
+        ));
+    }
     Ok(json!({ "name": name, "yaml": text })
         .to_string()
         .into_bytes())

@@ -173,7 +173,12 @@ where
         Ok(body) => body,
         Err(error) => return error.outcome(args.json, &[token.as_str()]),
     };
-    let request = if method == reqwest::Method::GET {
+    // A capability validate checks YAML and saves nothing, so a lost or failed
+    // answer to it is a read's, never "may have applied this change".
+    let request = if method == reqwest::Method::GET
+        || (method == reqwest::Method::POST
+            && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path()))
+    {
         Request::Read
     } else {
         Request::Mutation
