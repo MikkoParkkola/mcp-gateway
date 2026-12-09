@@ -111,36 +111,20 @@ pub(crate) fn onward_with(
 
 /// A strict `traceparent` read: the trace id and flags, or `None`.
 ///
-/// Version `00` has exactly four fields; a higher version (never `ff`) is
-/// read by its four-field prefix, each later field behind a `-` (W3C 3.2.4).
+/// Version `00` is exactly 55 bytes; a higher version (never `ff`) is read by
+/// its 55-byte prefix, each later field behind a `-` (W3C 3.2.4). Length is
+/// checked before any split; the field rules are [`super::read_fields`]'s.
 fn parse_strict(raw: &str) -> Option<(&str, u8)> {
-    let version = raw.get(..2)?;
-    let body = if version == "00" { raw } else { raw.get(..55)? };
-    if version != "00" && !(raw.len() == 55 || raw[55..].starts_with('-')) {
-        return None;
-    }
-    let parts: Vec<&str> = body.split('-').collect();
-    let [v, trace_id, span_id, flags] = parts[..] else {
-        return None;
+    let sized = if raw.get(..2)? == "00" {
+        raw.len() == 55
+    } else {
+        raw.len() == 55 || raw.get(55..)?.starts_with('-')
     };
-    let hex_of = |s: &str, len: usize| s.len() == len && s.bytes().all(is_lower_hex);
-    let well_formed = hex_of(v, 2)
-        && v != "ff"
-        && hex_of(trace_id, 32)
-        && hex_of(span_id, 16)
-        && hex_of(flags, 2);
-    if !well_formed {
+    if !sized {
         return None;
     }
-    let zero = |s: &str| s.bytes().all(|b| b == b'0');
-    if zero(trace_id) || zero(span_id) {
-        return None;
-    }
+    let (trace_id, flags) = super::read_fields(&raw[..55])?;
     Some((trace_id, u8::from_str_radix(flags, 16).ok()?))
-}
-
-fn is_lower_hex(b: u8) -> bool {
-    matches!(b, b'0'..=b'9' | b'a'..=b'f')
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -155,13 +139,17 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Whether `value` is a `tracestate` this gateway relays: the W3C list grammar
 /// (3.3.1.3), unique keys (3.3.1.4), at most 32 members and 512 bytes.
+/// Every comma-separated member counts toward the 32, empty ones included.
 #[must_use]
 pub(crate) fn valid_tracestate(value: &str) -> bool {
     if value.is_empty() || value.len() > MAX_TRACESTATE_LEN {
         return false;
     }
-    let mut keys = Vec::new();
     let last = value.split(',').count() - 1;
+    if last >= MAX_TRACESTATE_MEMBERS {
+        return false;
+    }
+    let mut keys = Vec::new();
     for (at, member) in value.split(',').enumerate() {
         // OWS only beside a comma: the list itself starts and ends on a member.
         let ows = [' ', '\t'];
@@ -186,7 +174,7 @@ pub(crate) fn valid_tracestate(value: &str) -> bool {
         }
         keys.push(key);
     }
-    !keys.is_empty() && keys.len() <= MAX_TRACESTATE_MEMBERS
+    !keys.is_empty()
 }
 
 fn key_char(b: u8) -> bool {

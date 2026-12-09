@@ -51,32 +51,7 @@ impl Parent {
     /// parser to read the first four and ignore the rest rather than reject the
     /// whole context — so this splits without requiring an exact count.
     fn parse(raw: &str) -> Option<Self> {
-        let mut parts = raw.split('-');
-        let version = parts.next()?;
-        let trace_id = parts.next()?;
-        let span_id = parts.next()?;
-        let flags = parts.next()?;
-
-        // Lowercase only. `is_ascii_hexdigit` would accept uppercase, which the
-        // grammar does not, and a gateway that normalised it would be repairing
-        // a field this module is required to forward unchanged.
-        let hex = |s: &str, len: usize| {
-            s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        };
-        if !hex(version, 2) || !hex(trace_id, 32) || !hex(span_id, 16) || !hex(flags, 2) {
-            return None;
-        }
-        // `ff` is reserved by the spec and is never a valid version.
-        if version == "ff" {
-            return None;
-        }
-        // All-zero is the W3C "invalid" value for both ids. Accepting either as
-        // a correlation key would collapse every such call into one group.
-        let all_zero = |s: &str| s.bytes().all(|b| b == b'0');
-        if all_zero(trace_id) || all_zero(span_id) {
-            return None;
-        }
-
+        let (trace_id, _) = read_fields(raw)?;
         Some(Self {
             raw: raw.to_string(),
             trace_id: trace_id.to_string(),
@@ -84,16 +59,38 @@ impl Parent {
     }
 }
 
-/// Printable US-ASCII — the intersection of what the `tracestate` and `baggage`
-/// grammars permit.
-///
-/// Deliberately weaker than either grammar. This gateway does not parse the
-/// list structure of those fields, so it does not enforce the delimiter rules
-/// that structure implies; being a subset of both, it cannot reject a value
-/// either spec calls valid. What it does enforce is the part that matters when
-/// relaying a caller's bytes onward: no control characters, no CR or LF, and
-/// nothing outside ASCII, so a field can never carry a header break or a
-/// smuggled line into a downstream request.
+/// The trace id and flags of `raw`'s first four `-`-separated fields, all four
+/// checked against the W3C `traceparent` grammar; later fields unread.
+/// The one home of these rules: the HTTP hop's strict read calls it too.
+fn read_fields(raw: &str) -> Option<(&str, &str)> {
+    let mut parts = raw.split('-');
+    let version = parts.next()?;
+    let trace_id = parts.next()?;
+    let span_id = parts.next()?;
+    let flags = parts.next()?;
+
+    // Lowercase only. `is_ascii_hexdigit` would accept uppercase, which the
+    // grammar does not, and a gateway that normalised it would be repairing
+    // a field this module is required to forward unchanged.
+    let hex = |s: &str, len: usize| {
+        s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !hex(version, 2) || !hex(trace_id, 32) || !hex(span_id, 16) || !hex(flags, 2) {
+        return None;
+    }
+    // `ff` is reserved by the spec and is never a valid version.
+    if version == "ff" {
+        return None;
+    }
+    // All-zero is the W3C "invalid" value for both ids. Accepting either as
+    // a correlation key would collapse every such call into one group.
+    let all_zero = |s: &str| s.bytes().all(|b| b == b'0');
+    if all_zero(trace_id) || all_zero(span_id) {
+        return None;
+    }
+    Some((trace_id, flags))
+}
+
 /// Longest `tracestate` this gateway relays, in bytes.
 ///
 /// W3C Trace Context §3.3.1.5 (*tracestate Limits*): "Vendors SHOULD propagate
@@ -119,6 +116,13 @@ const MAX_TRACESTATE_MEMBERS: usize = 32;
 /// so it is the largest worth carrying.
 const MAX_BAGGAGE_LEN: usize = 8192;
 
+/// Printable US-ASCII: the intersection of what the `tracestate` and `baggage`
+/// grammars permit, and all this check claims.
+///
+/// A floor, not a grammar: it rejects control characters, CR, LF and anything
+/// outside ASCII, so a relayed field can never carry a header break or a
+/// smuggled line downstream. The `tracestate` list rules (members, keys,
+/// values, the 32-member limit) are [`onward::valid_tracestate`]'s.
 fn is_printable_ascii(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
