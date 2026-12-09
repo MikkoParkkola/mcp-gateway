@@ -21,13 +21,19 @@ A static read of shell inside YAML cannot bound that, and the meta-protection
 cannot exceed the review that guards it.
 """
 
+import contextlib
+import io
 import os
 import re
 import pathlib
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve()
 WORKFLOWS = HERE.parents[2] / ".github" / "workflows"
@@ -234,6 +240,60 @@ def _self_test():
         got = verdict(pathlib.Path(directory), "w.yml", "a\n", "b\n" + STALE)
         if got != (None, "") or probe.read_text(encoding="utf-8") != "a\n":
             out.append(f"V1: got {got[0]!r}, want None and the file unchanged")
+    return out + _parallel_rows()
+
+
+def _parallel_rows():
+    """P1-P4, the parallel runner on a stub corpus whose stub verdict is each case's `after`: every label is reported
+    once, in case order; a wrong expected verdict exits 1; a worker's exception reaches the caller with no hang; and
+    no two running cases ever hold the same copy, while some do run at once."""
+    out = []
+    lock = threading.Lock()
+    held, clashes, peak = set(), [], [0]
+
+    def stub(copy, _workflow, _before, after):
+        with lock:
+            clashes.extend([copy] * (copy in held))
+            held.add(copy)
+            peak[0] = max(peak[0], len(held))
+        time.sleep(0.02)
+        with lock:
+            held.discard(copy)
+        if after == "raise":
+            raise RuntimeError("stub worker failed")
+        return after, ""
+
+    cases = [(f"c{i}", "w.yml", "x", v, v) for i, v in enumerate([CAUGHT, TOLERATED] * 8)]
+
+    def run(corpus):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = report(corpus, judged(corpus, stub, 4))
+        said = [line.split()[1].rstrip(":") for line in buf.getvalue().splitlines()
+                if line.startswith(("ok ", "FAIL ", "STALE "))]
+        return rc, said
+
+    rc, said = run(cases)
+    if (rc, said) != (0, [c[0] for c in cases]):
+        out.append(f"P1: got exit {rc} and labels {said}, want 0 and each label once in case order")
+    wrong = [*cases[:5], ("c-wrong", "w.yml", "x", CAUGHT, TOLERATED), *cases[5:]]
+    if run(wrong)[0] != 1:
+        out.append("P2: a case whose expected verdict is wrong did not exit 1")
+    raised = []
+
+    def raising():
+        try:
+            judged([*cases, ("c-raise", "w.yml", "x", "raise", CAUGHT), *cases], stub, 4)
+        except RuntimeError as error:
+            raised.append(str(error))
+
+    worker = threading.Thread(target=raising, daemon=True)
+    worker.start()
+    worker.join(60)
+    if worker.is_alive() or raised != ["stub worker failed"]:
+        out.append(f"P3: a worker's exception gave {raised} (still running: {worker.is_alive()})")
+    if clashes or peak[0] < 2:
+        out.append(f"P4: copies held twice {clashes}, at most {peak[0]} cases at once (want 2 or more)")
     return out
 # docker.yml's smoke step and the push step it guards, verbatim. Held apart so
 # the reordering case can swap them whole: deleting the gate and moving it
@@ -2095,7 +2155,68 @@ def verdict(directory, workflow, before, after):
     return CAUGHT, output
 
 
-def main():
+def workers():
+    """The CPUs this process may run on (the runner's vCPUs), or the CPU count where affinity is unknown (macOS)."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def judged(cases, judge, n):
+    """(verdict, output) per case, in case order, from `n` workers. Each case runs on a copy of the workflows that
+    no other running case holds: `judge` writes its mutation into that copy and restores it before the copy is
+    handed back. A worker's exception reaches the caller, and the cases not yet started are dropped."""
+    with tempfile.TemporaryDirectory() as directory:
+        free = queue.Queue()
+        for i in range(n):
+            copy = pathlib.Path(directory, f"w{i}")
+            shutil.copytree(WORKFLOWS, copy)
+            free.put(copy)
+
+        def one(case):
+            _label, workflow, before, after, _expected = case
+            copy = free.get()
+            try:
+                return judge(copy, workflow, before, after)
+            finally:
+                free.put(copy)
+
+        pool = ThreadPoolExecutor(n)
+        try:
+            return list(pool.map(one, cases))
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
+def report(cases, results):
+    """Print one line per case, in case order, then the verdict; 1 when any case is stale or disagrees."""
+    failures = []
+    for (label, workflow, _before, _after, expected), (got, output) in zip(cases, results, strict=True):
+        if got is None:
+            failures.append(f"{label}: its anchor is no longer in {workflow}")
+            print(f"STALE {label}")
+            continue
+        if got != expected:
+            failures.append(f"{label}: expected {expected}, got {got}")
+            # The suite's own output is the only diagnostic there is:
+            # which assertion fired, or which exception replaced one.
+            print(f"FAIL {label}: {got}")
+            print("\n".join(f"    | {line}" for line in output.splitlines()))
+            continue
+        print(f"ok   {label}: {got}")
+    print()
+    if failures:
+        print(f"{len(failures)} of {len(cases)} mutation cases disagree with the suite:")
+        for line in failures:
+            print(" -", line)
+        return 1
+    print(f"{len(cases)} mutation cases agree with the suite")
+    return 0
+
+
+def main(n=None):
+    """`n` workers (for a local serial run, 1); by default one per CPU this process may use."""
     # The cases' anchors come from the span helpers, so a wrong helper aims every case
     # at the wrong text: its rows run first and stop the run.
     helper_failures = _self_test()
@@ -2104,32 +2225,9 @@ def main():
             print("SELF-TEST FAIL", line)
         print(f"\n{len(helper_failures)} span helper rows fail; no mutation case was run")
         return 1
-    failures = []
-    with tempfile.TemporaryDirectory() as directory:
-        copy = pathlib.Path(directory)
-        shutil.copytree(WORKFLOWS, copy, dirs_exist_ok=True)
-        for label, workflow, before, after, expected in CASES:
-            got, output = verdict(copy, workflow, before, after)
-            if got is None:
-                failures.append(f"{label}: its anchor is no longer in {workflow}")
-                print(f"STALE {label}")
-                continue
-            if got != expected:
-                failures.append(f"{label}: expected {expected}, got {got}")
-                # The suite's own output is the only diagnostic there is:
-                # which assertion fired, or which exception replaced one.
-                print(f"FAIL {label}: {got}")
-                print("\n".join(f"    | {line}" for line in output.splitlines()))
-                continue
-            print(f"ok   {label}: {got}")
-    print()
-    if failures:
-        print(f"{len(failures)} of {len(CASES)} mutation cases disagree with the suite:")
-        for line in failures:
-            print(" -", line)
-        return 1
-    print(f"{len(CASES)} mutation cases agree with the suite")
-    return 0
+    n = n or workers()
+    print(f"{len(CASES)} mutation cases on {n} workers, each with its own copy of the workflows", flush=True)
+    return report(CASES, judged(CASES, verdict, n))
 
 
 if __name__ == "__main__":

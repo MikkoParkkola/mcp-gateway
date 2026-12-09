@@ -61,6 +61,8 @@ FORCE_FULL = frozenset({
 # read a guide built in $RUNNER_TEMP, and int-a's #[ignore] rows hit a gateway started only by that leg.
 # For a lib leg, an entry is a module prefix ("::" at the end) matched against the leg's listing.
 ALWAYS = {
+    # The interleaved lib split puts about half of this module in each lib leg.
+    "lib-a": ("commands::upgrade::upgrade_notice_tests::",),
     "lib-b": ("commands::upgrade::upgrade_notice_tests::",),
     "int-b": ("test:upgrading_summary_rows",),
     "int-a": ("test:integration_tests",),
