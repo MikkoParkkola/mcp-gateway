@@ -57,8 +57,8 @@ fn install_from(config: &Config, dir: Arc<tempfile::TempDir>) -> Wired {
 }
 
 /// Loads `events_section` (`{store}` is a kept store directory, `{vars}` an env file holding `vars`) through the real
-/// loader and hands the config to the server's events wiring; answers whether the service was installed, whether it
-/// advertises the events capability a client's initialize sees, and the store directory.
+/// loader and hands the config to the server's events wiring; answers whether the service was installed, whether its
+/// catalogue offers an event type (the hub's half of the Events offer on `server/discover`), and the store directory.
 fn wired_by(events_section: &str, vars: &str) -> (bool, bool, std::path::PathBuf) {
     let dir = crate::test_dir_keep::kept_tempdir();
     let files = tempfile::tempdir().expect("a config dir");
@@ -85,7 +85,7 @@ fn wired_by(events_section: &str, vars: &str) -> (bool, bool, std::path::PathBuf
     let wired = runtime.block_on(async {
         let (meta, registry, store, dir, webhooks) = install_from(&config, dir);
         let wired = meta.events().is_some();
-        let advertised = meta.events().and_then(|hub| hub.capability()).is_some();
+        let advertised = meta.events().is_some_and(|hub| hub.offers_events());
         let path = dir.path().to_path_buf();
         webhooks.write().clear_events();
         drop((meta, registry, store, dir, webhooks));
@@ -97,7 +97,7 @@ fn wired_by(events_section: &str, vars: &str) -> (bool, bool, std::path::PathBuf
 
 /// AUTO.5 end to end, for the riskiest reader: a file giving events only a store, and no `enabled`, runs them; the
 /// loader turns the switch on and the wiring installs the events service. Events have no tools: a client reaches them
-/// through the `events/*` methods and the initialize capability.
+/// through the `events/*` methods and the Events extension on `server/discover`.
 #[test]
 fn events_configured_by_a_store_alone_are_wired() {
     let (on, advertised, path) = wired_by("events:\n  store_dir: \"{store}\"\n", "");
