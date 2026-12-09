@@ -95,6 +95,81 @@ def test_main_version_read_from_cargo_toml():
     assert check.main_version_from(text) == "4.1.0-alpha.1"
 
 
+def test_workspace_inherited_main_version_is_resolved():
+    text = '[workspace.package]\nversion = "4.2.0"\n\n[package]\nname = "x"\nversion.workspace = true\n'
+    assert check.main_version_from(text) == "4.2.0"
+
+
+def test_unmapped_entry_is_not_hidden_by_a_mapped_one():
+    try:
+        check.lines_for([">= 3.5.0, < 3.5.4", "< 3.0.0"], table("4.0.0"))
+    except ValueError:
+        return
+    raise AssertionError("an entry matching no live line was dropped")
+
+
+def test_unmapped_entry_exits_2():
+    code, out, err = run([advisory([">= 3.5.0, < 3.5.4", "< 3.0.0"])], [pr(L35)])
+    assert code == 2, (code, out, err)
+
+
+def test_malformed_semver_is_rejected():
+    for bad in ["4.0.0-01", "4.0.0-alpha..1", "4.0.0-", "04.0.0", "4.0.0-beta.01"]:
+        try:
+            check.version_key(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_range_holding_no_version_touches_no_line():
+    # Nothing lies strictly between 4.0.0 and 4.0.1-0.
+    try:
+        check.lines_for(["> 4.0.0, < 4.0.1-0"], table("4.0.0"))
+    except ValueError:
+        return
+    raise AssertionError("an empty range matched a line")
+
+
+def test_exclusive_lower_bound_still_matches_what_follows():
+    assert set(check.lines_for(["> 4.0.0, < 4.0.1"], table("4.1.0"))) == {L40}
+
+
+def test_gh_failure_exits_2_in_one_line():
+    def broken(_path):
+        raise FileNotFoundError("gh")
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = check.main([], api=broken)
+    assert code == 2 and "Traceback" not in err.getvalue(), (code, err.getvalue())
+    assert len(err.getvalue().strip().splitlines()) == 1, err.getvalue()
+
+
+def test_undecodable_cargo_exits_2():
+    def api(path):
+        return {"content": "!!not base64!!"} if "Cargo.toml" in path else []
+
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert check.main([], api=api) == 2
+
+
+def test_gh_api_launch_failure_is_a_runtime_error():
+    real = check.subprocess.run
+
+    def missing(*_a, **_k):
+        raise FileNotFoundError("gh")
+
+    check.subprocess.run = missing
+    try:
+        check.gh_api("repos/x/y")
+    except RuntimeError:
+        return
+    finally:
+        check.subprocess.run = real
+    raise AssertionError("launch failure escaped")
+
+
 SECRET = "SECRET-ADVISORY-TEXT"
 ID = "GHSA-test-0000-0001"
 FORK = "owner/repo-ghsa-test-0000-0001"
@@ -178,8 +253,14 @@ def test_named_advisory_is_checked_alone():
 
 
 def test_argument_that_is_not_an_advisory_id_exits_2():
-    code, out, err = run([], [], "../../user")
+    code, out, err = run([], [], "../../PRIVATE-TEXT")
     assert code == 2 and not out and "not an advisory id" in err, (code, out, err)
+    assert "PRIVATE-TEXT" not in err, err
+
+
+def test_range_errors_go_to_stderr():
+    _, out, err = run([advisory(["junk"])], [])
+    assert "error" not in out and "error" in err, (out, err)
 
 
 def test_output_names_only_ids_and_lines():
