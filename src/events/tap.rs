@@ -3,12 +3,12 @@
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
 
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokio::sync::watch;
 
 use super::EventsHub;
 use super::rpc::Caller;
-use super::types::RpcError;
 
 /// Entries one ring keeps.
 pub(super) const CAP: usize = 128;
@@ -31,6 +31,15 @@ pub(crate) struct TapPage {
     pub more: bool,
 }
 
+/// What a read answers: a page, or a refusal the reader must report as one.
+#[derive(Debug)]
+pub(super) enum TapRead {
+    Page(TapPage),
+    /// The caller may not read the type now; `cursor_was_ours` when the
+    /// given cursor unsealed for this caller and type.
+    Denied { cursor_was_ours: bool },
+}
+
 /// The rings of every offered type.
 #[derive(Default)]
 pub(super) struct Tap;
@@ -48,20 +57,19 @@ impl EventsHub {
         let _ = (source, event, &self.tap);
     }
 
-    /// Up to `max` occurrences of `name` after `after`, as `caller` may see them.
-    ///
-    /// # Errors
-    /// A cursor that is not one this tap could have issued.
-    pub(crate) async fn read_after(
+    /// Up to `max` occurrences of `name` after `after`, as `caller` may see
+    /// them, none older than `not_before`.
+    pub(super) async fn read_after(
         &self,
         caller: &Caller,
         name: &str,
         arguments: &Value,
         after: Option<&str>,
         max: usize,
-    ) -> Result<TapPage, RpcError> {
-        let _ = (caller, name, arguments, after, max, &self.tap);
-        Ok(TapPage {
+        not_before: Option<DateTime<Utc>>,
+    ) -> TapRead {
+        let _ = (caller, name, arguments, after, max, not_before, &self.tap);
+        TapRead::Page(TapPage {
             occurrences: Vec::new(),
             cursor: String::new(),
             truncated: false,

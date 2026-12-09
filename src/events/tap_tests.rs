@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::fanout::SourceEvent;
 use super::records::Credential;
 use super::rpc::Caller;
+use super::tap::TapRead;
 use super::types::{EventDescriptor, SourceKind, Visibility};
 use super::{EventSource, EventsHub, LiveCredentials, Services};
 
@@ -156,10 +157,15 @@ impl Fixture {
         arguments: Value,
         after: Option<&str>,
     ) -> super::tap::TapPage {
+        match self.verdict(who, arguments, after).await {
+            TapRead::Page(page) => page,
+            TapRead::Denied { .. } => panic!("denied"),
+        }
+    }
+    async fn verdict(&self, who: &Caller, arguments: Value, after: Option<&str>) -> TapRead {
         self.hub
-            .read_after(who, NAME, &arguments, after, 1000)
+            .read_after(who, NAME, &arguments, after, 1000, None)
             .await
-            .expect("read")
     }
     /// `who`'s cursor at the head now: a read without one starts from now.
     async fn start(&self, who: &Caller) -> String {
@@ -212,12 +218,15 @@ async fn an_insert_changes_the_head() {
 async fn a_caller_without_the_backend_reads_nothing() {
     let f = fixture();
     let eve = caller("eve", &[]);
-    let (mine, hers) = (f.start(&alice()).await, f.start(&eve).await);
+    let mine = f.start(&alice()).await;
     f.put_tag("e1").await;
     let control = f.read(&alice(), json!({}), Some(&mine)).await;
     assert_eq!(tags(&control), ["e1"], "control");
-    let page = f.read(&eve, json!({}), Some(&hers)).await;
-    assert!(page.occurrences.is_empty());
+    let refused = f.verdict(&eve, json!({}), Some(&mine)).await;
+    assert!(
+        matches!(refused, TapRead::Denied { cursor_was_ours: false }),
+        "{refused:?}"
+    );
 }
 
 // TAP.2c: the grant is re-read live at each read. One API-key caller reads
@@ -262,11 +271,13 @@ async fn a_key_the_live_config_dropped_reads_nothing() {
     assert_eq!(tags(&held), ["e1"], "read while the key is live");
     live.set(keyed(Vec::new()));
     f.put_tag("e2").await;
-    let dropped = f.read(&holder, json!({}), Some(&held.cursor)).await;
-    assert!(dropped.occurrences.is_empty());
-    assert_eq!(dropped.cursor, held.cursor, "the denied echo");
-    let again = f.read(&holder, json!({}), Some(&start)).await;
-    assert!(again.occurrences.is_empty(), "nothing from the start either");
+    for after in [&held.cursor, &start] {
+        let refused = f.verdict(&holder, json!({}), Some(after)).await;
+        assert!(
+            matches!(refused, TapRead::Denied { cursor_was_ours: true }),
+            "a revoked holder is refused, not answered empty: {refused:?}"
+        );
+    }
 }
 
 /// What `alice` and `bob`, both holding the backend, read of `event`.
@@ -314,18 +325,22 @@ async fn a_fenced_occurrence_is_never_read() {
     assert_eq!(tags(&page), ["e1"]);
 }
 
-// DEN.1: a denied caller gets its own cursor back, whatever happened.
+// DEN.1: a caller without the backend is refused, the same way whatever
+// happened on the type, and learns nothing else.
 #[tokio::test]
-async fn a_denied_caller_gets_its_cursor_back_unchanged() {
+async fn a_denied_caller_is_refused_alike() {
     let f = fixture();
     let eve = caller("eve", &[]);
-    let before = f.read(&eve, json!({}), Some("opaque-input")).await;
+    let alices = f.start(&alice()).await;
+    let before = f.verdict(&eve, json!({}), Some("opaque-input")).await;
     f.put_tag("e1").await;
-    let after = f.read(&eve, json!({}), Some("opaque-input")).await;
-    for page in [&before, &after] {
-        assert_eq!(page.cursor, "opaque-input");
-        assert!(!page.truncated);
-        assert!(page.occurrences.is_empty());
+    let after = f.verdict(&eve, json!({}), Some("opaque-input")).await;
+    let stolen = f.verdict(&eve, json!({}), Some(&alices)).await;
+    for refused in [before, after, stolen] {
+        assert!(
+            matches!(refused, TapRead::Denied { cursor_was_ours: false }),
+            "{refused:?}"
+        );
     }
 }
 
@@ -526,9 +541,13 @@ async fn a_page_cut_at_max_says_there_is_more() {
     let read = |after: String| {
         let hub = Arc::clone(&f.hub);
         async move {
-            hub.read_after(&alice(), NAME, &json!({}), Some(&after), 2)
+            match hub
+                .read_after(&alice(), NAME, &json!({}), Some(&after), 2, None)
                 .await
-                .expect("read")
+            {
+                TapRead::Page(page) => page,
+                TapRead::Denied { .. } => panic!("denied"),
+            }
         }
     };
     let first = read(start).await;
@@ -537,6 +556,30 @@ async fn a_page_cut_at_max_says_there_is_more() {
     let last = read(first.cursor).await;
     assert_eq!(tags(&last), ["e2"]);
     assert!(!last.more, "nothing after it");
+}
+
+// NB.1: a time floor past every occurrence after the cursor leaves an empty,
+// truncated page with nothing more; one before them keeps them all.
+#[tokio::test]
+async fn a_time_floor_past_the_cursor_truncates() {
+    let f = fixture();
+    let start = f.start(&alice()).await;
+    let mut stale = occurrence(NAME, "old", json!({}));
+    stale.occurred_at = Utc::now() - chrono::Duration::hours(2);
+    f.put(stale).await;
+    let floor = |hours| Some(Utc::now() - chrono::Duration::hours(hours));
+    let read = |not_before| f.hub.read_after(&alice(), NAME, &json!({}), Some(&start), 10, not_before);
+    let TapRead::Page(cut) = read(floor(1)).await else {
+        panic!("denied")
+    };
+    assert!(cut.occurrences.is_empty());
+    assert!(!cut.more);
+    assert!(cut.truncated, "the floor passed the cursor");
+    let TapRead::Page(kept) = read(floor(3)).await else {
+        panic!("denied")
+    };
+    assert_eq!(tags(&kept), ["old"]);
+    assert!(!kept.truncated);
 }
 
 // FW.1: an occurrence whose delivery body cannot be sent is left out of the
