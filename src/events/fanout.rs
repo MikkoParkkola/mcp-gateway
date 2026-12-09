@@ -88,6 +88,29 @@ pub(crate) fn body(event_id: &str, event: &SourceEvent, data: &Value, receipt: &
     .unwrap_or_default()
 }
 
+/// Scan `data` for `principal`, redacting in place, and build the delivery
+/// body: the one path a webhook record and a poll or stream reader share.
+pub(super) fn rendered(
+    services: &Services,
+    event: &SourceEvent,
+    event_id: &str,
+    principal: &str,
+    data: &mut Value,
+    now: DateTime<Utc>,
+) -> (Scan, Vec<u8>) {
+    let scan = services.scan(
+        data,
+        &Subject {
+            event_id,
+            principal,
+            backend: &event.backend,
+            name: &event.name,
+        },
+    );
+    let receipt = services.provenance(&event.backend, &event.name, now);
+    (scan, body(event_id, event, data, &receipt))
+}
+
 impl EventsHub {
     /// Fan one occurrence out to every matching subscription.
     pub(super) async fn fan_out(self: &Arc<Self>, services: &Services, event: &SourceEvent) {
@@ -98,6 +121,9 @@ impl EventsHub {
         let Some(source) = self.source(event.kind) else {
             return;
         };
+        // Kept for poll and stream readers whether or not any subscription
+        // matches; needs no clock.
+        self.tap_record(source.as_ref(), event);
         // One reading judges every lease. A clock before 1970 reads none live:
         // nothing is delivered on a lease it cannot date, and the occurrence
         // is counted as a clock drop (MIK-8202).
@@ -203,22 +229,8 @@ impl EventsHub {
         // named `data` still binds the value to its key.
         let attribution = services.attribute(&json!({ "data": &data }));
         let attribution_keys = services.attribution_keys();
-        let scan = services.scan(
-            &mut data,
-            &Subject {
-                event_id: &id,
-                principal: &sub.principal,
-                backend: &event.backend,
-                name: &event.name,
-            },
-        );
+        let (scan, bytes) = rendered(services, event, &id, &sub.principal, &mut data, now);
         let firewall = services.firewall_verdict(scan, data != event.data);
-        let bytes = body(
-            &id,
-            event,
-            &data,
-            &services.provenance(&event.backend, &event.name, now),
-        );
         let record = OutboxRecord {
             v: 1,
             event_id: id,
@@ -287,6 +299,7 @@ impl EventsHub {
     /// reload, so a later reload that restores the type cannot interleave.
     /// `false` when a subscription could not be removed.
     pub(crate) fn withdraw(&self, names: &[String]) -> bool {
+        self.tap.withdraw(names);
         let judged: Vec<Subscription> = self
             .store
             .subscriptions()

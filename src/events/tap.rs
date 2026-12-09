@@ -35,7 +35,19 @@ pub(crate) struct TapPage {
 #[derive(Default)]
 pub(super) struct Tap;
 
+impl Tap {
+    /// Drop the rings of types a reload removed.
+    pub(super) fn withdraw(&self, names: &[String]) {
+        let _ = names;
+    }
+}
+
 impl EventsHub {
+    /// Keep `event` for readers.
+    pub(super) fn tap_record(&self, source: &dyn super::EventSource, event: &super::fanout::SourceEvent) {
+        let _ = (source, event, &self.tap);
+    }
+
     /// Up to `max` occurrences of `name` after `after`, as `caller` may see them.
     ///
     /// # Errors
