@@ -117,6 +117,8 @@ def fake_api(advisories, pulls, main_version="4.0.0"):
     cargo = base64.b64encode(f'[package]\nversion = "{main_version}"\n'.encode()).decode()
 
     def api(path):
+        if "/security-advisories/" in path:
+            return next(a for a in advisories if path.endswith("/" + a["ghsa_id"]))
         if "/security-advisories" in path:
             return advisories
         if "/contents/Cargo.toml" in path:
@@ -166,6 +168,16 @@ def test_bad_range_exits_2_without_echoing_it():
     assert code == 2, code
     assert ID in out + err
     assert "BADRANGE" not in out + err
+
+
+def test_named_advisory_is_checked_alone():
+    code, out, _ = run([advisory([">= 3.5.0, < 3.5.4"])], [pr(L35)], ID)
+    assert code == 0 and out == f"{ID}\t{L35}\tfix\n", (code, out)
+
+
+def test_argument_that_is_not_an_advisory_id_exits_2():
+    code, out, err = run([], [], "../../user")
+    assert code == 2 and not out and "not an advisory id" in err, (code, out, err)
 
 
 def test_output_names_only_ids_and_lines():

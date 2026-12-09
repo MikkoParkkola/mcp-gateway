@@ -127,6 +127,10 @@ def main(argv=None, api=gh_api):
         main_version_from(base64.b64decode(cargo["content"]).decode()),
     )
     if ids:
+        bad = [i for i in ids if not GHSA.fullmatch(i)]
+        if bad:
+            print(f"error: not an advisory id: {' '.join(bad)}", file=sys.stderr)
+            return 2
         advisories = [api(f"repos/{REPO}/security-advisories/{i}") for i in ids]
     else:
         advisories = api(f"repos/{REPO}/security-advisories?state=draft&per_page=100")
