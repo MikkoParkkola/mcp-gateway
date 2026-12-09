@@ -1,15 +1,48 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Post-exchange aborts (design §6.2 steps 9-11, §6.3; rows T-C05a, T-C05c,
-//! T-ABORT, T-R2-1, T-R2-2): nothing is committed, and the fresh tokens are
-//! revoked at the provider exactly once through `abort_after_exchange`.
+//! T-ABORT, T-R2-1, T-R2-2): nothing is committed. The fresh tokens are
+//! revoked at the provider only when a disconnect of the same account fenced
+//! the commit; every other failure drops them without telling the provider,
+//! because a provider such as Google revokes the user's whole grant to the
+//! project, including the connection they already have.
 
 use std::time::Duration;
 
 use super::*;
 
+/// The page's word on a dropped consent.
+const KEPT: &str = "new sign-in not saved, existing connection unchanged";
+
 fn refresh(n: u32) -> String {
     format!("fresh-refresh-{n}-5c1d")
+}
+
+fn access(n: u32) -> String {
+    format!("fresh-access-{n}-9e4a")
+}
+
+/// Connects `account` for `subject` with a first, successful journey.
+async fn connected(gw: &Gateway, subject: &str, token: &str, account: &str) {
+    let flow = begin(gw, subject, token, account).await;
+    assert_outcome(&complete(gw, &flow).await, "connected");
+}
+
+/// The connection `subject` had before is still in place and usable, and
+/// nothing was sent to the provider's `/revoke`.
+async fn assert_kept(gw: &Gateway, subject: &str, account: &str, token: &str) {
+    let key = key_of(gw, subject, account);
+    assert_eq!(gw.fixture.state(&key).await, "connected", "{subject}/{account}");
+    assert_eq!(
+        gw.fixture.access_token(&key).await.as_deref(),
+        Some(token),
+        "{subject}/{account} keeps its working grant"
+    );
+    assert!(
+        gw.fixture.received().is_empty(),
+        "nothing revoked: {:?}",
+        gw.fixture.received()
+    );
 }
 
 /// How many times the fake `/revoke` received `token`.
@@ -70,46 +103,30 @@ async fn t_c05a_callback_after_revoke_is_fenced_and_revokes_fresh_tokens() {
 
 /// T-C05c, T-ABORT (validation arms): a narrower scope, a non-Bearer token
 /// and a missing refresh token under `access_type=offline` each commit
-/// nothing and revoke the fresh token once.
+/// nothing, revoke nothing, and leave the user's working connection alone.
 #[tokio::test(flavor = "multi_thread")]
-async fn t_c05c_invalid_grants_are_refused_and_revoked() {
+async fn t_c05c_invalid_grants_are_refused_and_dropped() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
     let cases = [
-        (
-            scripted("other.scope", "Bearer", true),
-            "scope_missing",
-            "scripted-refresh-6f0a",
-            1,
-        ),
-        (
-            scripted("fixture.read", "mac", true),
-            "unexpected_token_form",
-            "scripted-refresh-6f0a",
-            2,
-        ),
-        (
-            scripted("fixture.read", "Bearer", false),
-            "no_refresh_token",
-            "scripted-access-3e8b",
-            1,
-        ),
+        (scripted("other.scope", "Bearer", true), "scope_missing"),
+        (scripted("fixture.read", "mac", true), "unexpected_token_form"),
+        (scripted("fixture.read", "Bearer", false), "no_refresh_token"),
     ];
-    // The two refresh-token cases share one token, so its count accumulates.
-    for (response, reason, token, count) in cases {
+    for (response, reason) in cases {
         let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
         gw.fixture.token.queue(200, response);
         // WHEN
         let outcome = complete(&gw, &flow).await;
         // THEN
-        assert_outcome(&outcome, &format!("{reason}; provider_revoked"));
+        assert_outcome(&outcome, &format!("{reason}; {KEPT}"));
         let status = journey_status(&gw, ALICE, &flow.id).await;
         assert_eq!(status["status"], "failed");
         assert_eq!(status["reason"], reason);
-        assert_eq!(revoked(&gw, token), count, "{reason}");
-        assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
+        assert_kept(&gw, ALICE, WORK, &access(1)).await;
     }
-    assert_eq!(gw.fixture.exchanges().len(), 3);
+    assert_eq!(gw.fixture.exchanges().len(), 4);
 }
 
 /// The code exchange itself refused: `invalid_grant` is the provider's
@@ -142,49 +159,37 @@ async fn t_exchange_refusal_maps_to_a_closed_reason_and_commits_nothing() {
     assert!(gw.fixture.received().is_empty(), "no token was ever issued");
 }
 
-/// T-ABORT (store and audit arms, revocation outcomes): a failed pre-commit
-/// audit write and a failed commit abort like any other; a 503 at `/revoke`
-/// is reported as failed.
+/// T-ABORT (store and audit arms): a failed pre-commit audit write and a
+/// failed commit abort like any other: the fresh tokens are dropped, not
+/// revoked, and each user's existing connection keeps working.
 #[tokio::test(flavor = "multi_thread")]
-async fn t_abort_audit_and_storage_failures_revoke_and_report_the_outcome() {
+async fn t_abort_audit_and_storage_failures_drop_and_keep_the_connection() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    connected(&gw, ALICE, ALICE_TOKEN, HOME).await;
     let audit = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
     let storage = begin(&gw, ALICE, ALICE_TOKEN, HOME).await;
-    let refused = begin(&gw, BOB, BOB_TOKEN, WORK).await;
     // WHEN
     let log = gw.state.transparency_log.as_ref().unwrap();
     log.fail_next_append_for_test();
     let audit_out = complete(&gw, &audit).await;
     gw.fixture.fail_next_commit();
     let storage_out = complete(&gw, &storage).await;
-    gw.fixture.answer(503);
-    gw.fixture
-        .token
-        .queue(200, scripted("other.scope", "Bearer", true));
-    let refused_out = complete(&gw, &refused).await;
     // THEN
-    assert_outcome(&audit_out, "audit_unavailable; provider_revoked");
-    assert_outcome(&storage_out, "storage_unavailable; provider_revoked");
-    assert_outcome(&refused_out, "scope_missing; provider_revoke_failed");
-    assert_eq!(revoked(&gw, "scripted-refresh-6f0a"), 1);
-    assert_eq!(gw.fixture.state(&key_of(&gw, BOB, WORK)).await, "absent");
-    for (subject, account, n) in [(ALICE, WORK, 1), (ALICE, HOME, 2)] {
-        assert_eq!(revoked(&gw, &refresh(n)), 1, "{subject}/{account}");
-        assert_eq!(
-            gw.fixture.state(&key_of(&gw, subject, account)).await,
-            "absent"
-        );
-    }
+    assert_outcome(&audit_out, &format!("audit_unavailable; {KEPT}"));
+    assert_outcome(&storage_out, &format!("storage_unavailable; {KEPT}"));
+    assert_kept(&gw, ALICE, WORK, &access(1)).await;
+    assert_kept(&gw, ALICE, HOME, &access(2)).await;
     let status = journey_status(&gw, ALICE, &storage.id).await;
     assert_eq!(status["status"], "failed");
     assert_eq!(status["reason"], "storage_unavailable");
 }
 
-/// T-ABORT (no revocation endpoint configured): the abort still happens, and
-/// the page says the provider could not be told.
+/// T-ABORT (no revocation endpoint configured): the abort still happens, the
+/// provider is never contacted, and the page says the connection is kept.
 #[tokio::test(flavor = "multi_thread")]
-async fn t_abort_without_a_revocation_endpoint_reports_unsupported() {
+async fn t_abort_without_a_revocation_endpoint_keeps_the_connection() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Absent).await;
     let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
@@ -194,7 +199,7 @@ async fn t_abort_without_a_revocation_endpoint_reports_unsupported() {
     // WHEN
     let outcome = complete(&gw, &flow).await;
     // THEN
-    assert_outcome(&outcome, "scope_missing; provider_revoke_unsupported");
+    assert_outcome(&outcome, &format!("scope_missing; {KEPT}"));
     assert!(gw.fixture.received().is_empty());
 }
 
@@ -263,11 +268,14 @@ async fn held_callback(
 }
 
 /// T-R2-2: a journey swept (a) or superseded (b) during the exchange window
-/// is never resurrected; the fresh tokens are revoked.
+/// is never resurrected; the fresh tokens are dropped, and the connection
+/// each user already had keeps working.
 #[tokio::test(flavor = "multi_thread")]
 async fn t_r2_2_journey_gone_during_exchange_commits_nothing() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    connected(&gw, BOB, BOB_TOKEN, WORK).await;
     let swept = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
     let superseded = begin(&gw, BOB, BOB_TOKEN, WORK).await;
     // WHEN: (b) first, since (a)'s clock jump would also expire (b)
@@ -283,17 +291,62 @@ async fn t_r2_2_journey_gone_during_exchange_commits_nothing() {
     // THEN
     for (status, body) in [(a_status, &a_body), (b_status, &b_body)] {
         assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(body.contains("journey_gone; provider_revoked"), "{body}");
+        assert!(body.contains(&format!("journey_gone; {KEPT}")), "{body}");
     }
-    for (subject, flow, n) in [(ALICE, &swept, 2), (BOB, &superseded, 1)] {
+    for (subject, flow, n) in [(ALICE, &swept, 1), (BOB, &superseded, 2)] {
         assert_eq!(
             journey_status(&gw, subject, &flow.id).await["status"],
             "expired"
         );
-        assert_eq!(
-            gw.fixture.state(&key_of(&gw, subject, WORK)).await,
-            "absent"
-        );
-        assert_eq!(revoked(&gw, &refresh(n)), 1);
+        assert_kept(&gw, subject, WORK, &access(n)).await;
     }
+}
+
+/// R1: the clock cannot be read once the exchange returns. Nothing is
+/// committed, the fresh tokens are dropped, and the connection stays.
+#[tokio::test]
+async fn a_clock_lost_during_the_exchange_drops_and_keeps_the_connection() {
+    // GIVEN: one thread, so the forced clock is the callback's clock too
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let forced = std::cell::RefCell::new(None);
+    // WHEN
+    let (status, body) = held_callback(&gw, &flow, async {
+        *forced.borrow_mut() = Some(crate::clock::test_clock::before_epoch());
+    })
+    .await;
+    drop(forced.take());
+    // THEN
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("provider_unavailable; {KEPT}")), "{body}");
+    assert_eq!(gw.fixture.exchanges().len(), 2, "the exchange completed");
+    assert_kept(&gw, ALICE, WORK, &access(1)).await;
+}
+
+/// R5: the user's own refresh lands while they are at the provider. The
+/// commit is fenced by a changed grant, not a disconnect: the fresh tokens
+/// are dropped, and the refreshed connection keeps working.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_racing_the_exchange_fences_without_revoking() {
+    // GIVEN: an expired grant, so the next use refreshes it
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    gw.fixture.token.queue(200, expired_grant(7));
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let key = key_of(&gw, ALICE, WORK);
+    // WHEN: the refresh passes the held exchange and takes minted grant 1
+    let (status, body) = held_callback(&gw, &flow, async {
+        let refreshed = gw.fixture.refreshed_token(&key).await;
+        assert_eq!(refreshed.as_deref(), Some(access(1).as_str()));
+    })
+    .await;
+    // THEN
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("superseded_grant; {KEPT}")), "{body}");
+    assert_eq!(
+        journey_status(&gw, ALICE, &flow.id).await["reason"],
+        "superseded_grant"
+    );
+    assert_kept(&gw, ALICE, WORK, &access(1)).await;
 }
