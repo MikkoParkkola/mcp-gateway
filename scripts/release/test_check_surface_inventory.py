@@ -764,9 +764,16 @@ class _CountingRe:
         return self.real.finditer(code, start, end)
 
 
-def _scan_converging_chain(levels: int, back_edge: bool) -> tuple[list[str], list[tuple[int, int]]]:
-    """public_api() of a chain where each level globs two modules that both glob the next level, with every scope scan."""
+def _scan_converging_chain(levels: int, back_edge: bool, alias_cut_above: bool = False) -> tuple[list[str], list[tuple[int, int]]]:
+    """public_api() of a chain where each level globs two modules that both glob the next level, with every scope scan.
+    With `alias_cut_above`, the chain hangs below `h`, which first aliases `k`, and `k` globs `h` back: an alias cut
+    of `h` that lies outside the chain."""
     files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
+    if alias_cut_above:
+        files["lib.rs"] = files["lib.rs"].replace("pub use l0::*;\n", "mod h;\nmod hid;\npub use h::*;\n")
+        files["h.rs"] = "pub use crate::hid::k as ak;\npub use crate::l0::*;\n"
+        files["hid.rs"] = "pub mod k;\n"  # public inside a private module: re-exportable, walked only as `ak`
+        files["hid/k.rs"] = "pub use crate::h::*;\n"
     for i in range(levels):
         files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
         for side in ("p", "q"):
@@ -781,8 +788,8 @@ def _scan_converging_chain(levels: int, back_edge: bool) -> tuple[list[str], lis
     return found, counter.scans
 
 
-def _assert_each_scope_scanned_once(levels: int, scans: list[tuple[int, int]]) -> None:
-    scopes = 1 + (levels + 1) + 2 * levels  # lib.rs, l0..lN, and each p/q
+def _assert_each_scope_scanned_once(levels: int, scans: list[tuple[int, int]], extra: int = 0) -> None:
+    scopes = 1 + (levels + 1) + 2 * levels + extra  # lib.rs, l0..lN, each p/q, and `extra` other scopes
     repeats = [n for n in Counter(scans).values() if n > 1]
     assert len(scans) == scopes and not repeats, f"{len(scans)} scope scans for {scopes} scopes; rescans {repeats[:5]}"
 
@@ -811,6 +818,28 @@ def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
     for order in ("pub use a::*;\npub use s as alias;\n", "pub use s as alias;\npub use a::*;\n"):
         found = _api_of({"lib.rs": order + "mod a;\n#[doc(hidden)]\npub mod s;\n", **files})
         assert "mcp_gateway::alias::a_own fn" in found, (order, found)
+
+
+def test_public_api_alias_cut_does_not_hide_a_pending_glob_walk() -> None:
+    # `y` globs its ancestor `x` (a same-path cut, so `y` waits on `x`); `x` then globs `r`, which is above
+    # it under another path (an alias cut). `y`'s walk is not final, so the later `pub use y as alias` must
+    # walk it again and reach `alias::r_own` through `x` and `r`. This crate type-checks with rustc.
+    found = _api_of(
+        {
+            "lib.rs": "pub use r::*;\npub use y as alias;\n#[doc(hidden)]\npub mod r;\n#[doc(hidden)]\npub mod x;\n#[doc(hidden)]\npub mod y;\n",
+            "r.rs": "pub fn r_own() {}\npub use crate::x as alias;\n",
+            "x.rs": "pub fn x_own() {}\npub use crate::y::*;\npub use crate::r::*;\n",
+            "y.rs": "pub fn y_own() {}\npub use crate::x::*;\n",
+        }
+    )
+    assert "mcp_gateway::alias::r_own fn" in found, found
+
+
+def test_public_api_alias_cut_elsewhere_keeps_a_cycle_linear() -> None:
+    # An alias cut of `h` outside the chain must not stop the chain's same-path cycle walks from being reused.
+    found, scans = _scan_converging_chain(12, back_edge=True, alias_cut_above=True)
+    assert "mcp_gateway::leaf fn" in found, found
+    _assert_each_scope_scanned_once(12, scans, extra=2)  # h, k
 
 
 def test_public_api_leading_colons_name_an_external_path() -> None:
