@@ -73,8 +73,9 @@ jobs:
   # scripts/ci/changed-scope.sh). A docs-only PR skips the build, lint, feature,
   # Helm/kind and smoke jobs, and still runs every test that reads documentation
   # (the full `Tests` job), plus hygiene, secret scans, public claims, the
-  # release ledger and file-size checks. Pushes and tags never skip anything,
-  # with one exception: line_push_docs_only, below, read only by the macOS jobs.
+  # release ledger and file-size checks. Pushes and tags never skip anything.
+  # Clippy (`check`) does not wait for this job: it runs the same decision in a
+  # step of its own (see there), as it is on the run's longest chain.
   #
   # Fail-open: a skippable job runs unless this job SUCCEEDED and said
   # docs_only=true. A failed or cancelled decision therefore runs everything;
@@ -87,9 +88,6 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
-      # A release-line push whose commits change docs only (same classifier, --range over the push).
-      # Only the macOS jobs read it: they are the one heavy set that runs on a line push.
-      line_push_docs_only: ${{ steps.decide.outputs.line_push_docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,20 +100,11 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          LINE_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           bash scripts/ci/changed-scope.sh --self-test
           if [ "$EVENT" != pull_request ]; then
             echo "docs_only=false" | tee -a "$GITHUB_OUTPUT"
-            if [ "${LINE_PUSH:-}" = true ]; then
-              # The tip this push replaced. Unfetchable (a new branch, a force-push): --range fails
-              # and prints false, so macOS runs.
-              git fetch -q --depth=1 origin "$BEFORE" || true
-              bash scripts/ci/changed-scope.sh --range "$BEFORE" "$MERGE_SHA" > "$RUNNER_TEMP/line-scope.out"
-              sed -n 's/^docs_only=/line_push_docs_only=/p' "$RUNNER_TEMP/line-scope.out" | tee -a "$GITHUB_OUTPUT"
-            fi
           else
             # One canonical command per line (pre-push's drift check reads no .sh in a pipeline).
             bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
@@ -620,14 +609,33 @@ jobs:
           MCP_GATEWAY_KIND_KEEP: "1"
         run: scripts/dev/helm-kind-lifecycle.sh
 
+  # On the run's longest chain, so it does not wait for `scope` (a dependent is created only once scope has had
+  # a runner, then queues again: 22 + 18 min on a busy train). It decides docs-only itself, in its `docs` step,
+  # with scope's classifier; on a docs-only pull request every later step skips and the check reports success.
+  # Fail-open as scope: a later step skips only when that step SUCCEEDED and said docs_only=true.
   check:
     name: Clippy (pedantic)
-    needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Decide whether the change is docs-only
+        id: docs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          MERGE_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A broken classifier fails this step, so every later step runs.
+          bash scripts/ci/changed-scope.sh --self-test
+          bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        if: &not-docs-only ${{ !(steps.docs.outcome == 'success' && steps.docs.outputs.docs_only == 'true') }}
         with:
           toolchain: 1.99.1
           components: clippy
@@ -639,15 +647,18 @@ jobs:
       # else can read (33 such caches held the repository at its 10 GB limit, where eviction can push
       # out the line's own cache).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: *not-docs-only
         with:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       # The lib test target one part at a time (one rustc of it whole peaked at 14.04 GiB on a 16 GB runner), then
       # every other target, then the production code with the part unset (scripts/ci/lib-parts.sh clippy).
       - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+        if: *not-docs-only
       # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
       # ignores a disallowed path it cannot resolve, so each clippy.toml clock
       # entry is proven to still bite by planting a read in a scratch copy.
       - name: The clock lint still bites (MIK-8202)
+        if: *not-docs-only
         run: scripts/dev/check_clock_lint.sh --self-test
       # MIK-8387: production code reaches the backend registry only through
       # Registry or a classed statement-level allow. Non-test targets only,
@@ -656,6 +667,7 @@ jobs:
       # passes never compile. The self-test proves each config entry still
       # resolves and bites, in both profiles.
       - name: Registry ban (MIK-8387)
+        if: *not-docs-only
         env:
           CLIPPY_CONF_DIR: ${{ github.workspace }}/scripts/lint/registry-ban
         run: |
@@ -668,12 +680,14 @@ jobs:
           cargo clippy --release --lib --bins --features "$feats" -- -D warnings
           cargo clippy --release --lib --bins --no-default-features -- -D warnings
       - name: The registry lint still bites (MIK-8387)
+        if: *not-docs-only
         run: scripts/dev/check_registry_lint.sh --self-test
       # Only the judge can build the read token that Firewall::reads and
       # ReadHistory::reserve take. The probe build must fail with exactly the
       # pinned error in each forgery and nowhere else, so a widened token, a
       # loosened signature or a leaked test constructor turns the job red.
       - name: Only the judge can build a read token
+        if: *not-docs-only
         run: |
           python3 scripts/ci/check-reads-token.py --self-test
           python3 scripts/ci/check-reads-token.py
@@ -681,6 +695,7 @@ jobs:
       # without debug assertions. This build must fail, and on the guard's
       # own message, so deleting or breaking the guard turns the job red.
       - name: A release build refuses the test-only feature
+        if: *not-docs-only
         run: |
           if cargo check --release --lib --features sandbox-fixtures 2> "$RUNNER_TEMP/fixtures.log"; then
             echo "::error::a release build compiled the test-only sandbox-fixtures feature"
@@ -695,11 +710,13 @@ jobs:
       # margin below rustc's recursion limit, which Windows and Kani exceed
       # first (MIK-7678).
       - name: Trait-recursion margin
+        if: *not-docs-only
         run: scripts/ci/check-recursion-margin.sh
       # MIK-8490: codeql.yml skips test-only paths by name. Fail if a file the
       # product build compiles (rustc dep-info, lib and bins, three feature
       # sets) matches one of those globs, so no product code leaves the scan.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
+        if: *not-docs-only
         run: python3 scripts/ci/check-codeql-ignore.py
 
   # Feature combinations run on every release-line push (feature-combos.yml)
@@ -910,13 +927,13 @@ jobs:
   # - Every release-line push, so the line tip always has a macOS result, and
   #   a red one blocks the release tag (the tag gate in
   #   docs/release/v4.0.0-gate-day-procedure.md). A push that changes docs only
-  #   (scope's line_push_docs_only, the PR classifier over the push) skips it;
-  #   a failed decision runs it. A newer push cancels the older tip's run.
+  #   runs it too: such pushes are rare (code lands through trains), and waiting
+  #   for scope's answer delayed every train's macOS legs by scope's own queue
+  #   (22 min on a busy train). A newer push cancels the older tip's run.
   # - Every other non-PR event: tags, main, dispatches.
   macos-shards:
     name: macOS shard ${{ matrix.shard }}
-    needs: scope
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: macos-latest
     # Each leg builds lib test parts, never the whole lib test binary (it
     # swapped this 3-core, 7 GB runner: 19 to 86 min of build): lib-b builds
@@ -1081,8 +1098,8 @@ jobs:
   # train, never skipped.
   macos-lib-union:
     name: macOS lib union
-    needs: [macos-shards, scope]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
+    needs: macos-shards
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -1125,8 +1142,8 @@ jobs:
   # creates no aggregate (see windows-check).
   macos-check:
     name: macOS check
-    needs: [macos-shards, macos-lib-union, scope]
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line' && needs.scope.result == 'success' && needs.scope.outputs.line_push_docs_only == 'true') && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
+    needs: [macos-shards, macos-lib-union]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && contains(github.event.pull_request.labels.*.name, 'os-sensitive'))) && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     # Read this run's job timings for the limit watch below.
     permissions:

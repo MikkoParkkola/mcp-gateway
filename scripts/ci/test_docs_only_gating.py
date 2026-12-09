@@ -26,7 +26,7 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 
 SKIPPED = {
-    "check", "kani", "fmt", "audit",
+    "kani", "fmt", "audit",
     "helm-chart-smoke", "helm-oci-roundtrip", "helm-supply-chain", "helm-airgap",
     "k8s-kind-rollback", "upgrade-rehearsal", "service-template-smoke",
     "usability-smoke",
@@ -37,6 +37,12 @@ SKIPPED = {
     # One keychain test against a real Secret Service; no docs file is read.
     "linux-keychain",
 }
+# On the run's longest chain, so they do not wait for scope (a `needs: scope` job is created only once scope
+# has had a runner, then queues again: Clippy 22 + 18 min on train run 48357638139). The job always runs and
+# decides docs-only in its own `docs` step; on a docs-only PR every later step skips, so the check reports
+# success, not skipped. A failed, cancelled or silent decision runs every step. Checked by inline_errors.
+INLINE = {"check"}
+INLINE_DECISION = 'bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA"'
 # Workflows with no pull_request trigger: they cannot run on a docs-only PR, so
 # they need no gate. Gaining a pull_request trigger fails main() until gated.
 PUSH_ONLY_WORKFLOWS = ("affected-map.yml", "codeql.yml", "feature-combos.yml", "mingw-debs.yml", "packaged-suite.yml")
@@ -75,9 +81,9 @@ NOT_ON_PRS = {"test-throwaway-hosted", "test-trusted", "docker-build", "docker-m
 RELEASE_PRS = {"feature-combos-pr"}
 # On a pull request, macOS runs only for a merge train (a `train/` branch in
 # this repository), docs-only or not, into any base; every non-PR event runs it,
-# the release-line push included, unless that push changes docs only (scope's
-# line_push_docs_only; a failed decision runs it). Checked by its own cases
-# below, so it is in neither SKIPPED nor KEPT.
+# every release-line push included (docs-only too: rare, and a skipped macOS leg
+# reads distinctly to the train tooling). None of them needs scope, so they are
+# created at the run's start. Checked by its own cases below, so it is in neither SKIPPED nor KEPT.
 MACOS_TRAIN = {"macos-shards", "macos-check", "macos-lib-union"}
 # Lane pull requests into the release line only (never a train, a throwaway, a fork or another base), and no push:
 # the os-int label's check, and the macOS int shard that label turns on. Checked by lane_label_errors below, so they
@@ -204,20 +210,19 @@ def release_pr_errors(jobs: dict) -> list[str]:
 
 def macos_train_errors(jobs: dict) -> list[str]:
     """Each MACOS_TRAIN job runs on a train pull request and on non-PR events,
-    and on no other pull request; its aggregate follows its shards.
-
-    Evaluated with each case's own scope result, not simulate()'s, so the
-    docs-only and scope-failed trains pin that the macOS jobs never come to
-    depend on the docs-only decision (the self-test in main() proves both)."""
+    and on no other pull request; its aggregate follows its shards. None needs
+    scope: the docs-only and scope-failed rows below pin that a scope result never
+    changes where macOS runs."""
     def event(name: str, ref: str) -> dict:
         c = ctx(name, "success", "false")
         c["github"]["ref"] = ref
         return c
 
-    def line_push(result: str, line_docs_only: str | None) -> dict:
+    def line_push(result: str, docs_only: str | None) -> dict:
         c = event("push", f"refs/heads/{RELEASE_LINE}")
-        c["needs"]["scope"] = {"result": result,
-                               "outputs": {} if line_docs_only is None else {"line_push_docs_only": line_docs_only}}
+        # Both outputs scope has ever offered for a push: neither may skip macOS.
+        out = {} if docs_only is None else {"docs_only": docs_only, "line_push_docs_only": docs_only}
+        c["needs"]["scope"] = {"result": result, "outputs": out}
         return c
     cases = {
         "code PR": (ctx("pull_request", "success", "false"), False),
@@ -233,14 +238,17 @@ def macos_train_errors(jobs: dict) -> list[str]:
         "release tag": (event("push", "refs/tags/v4.0.0"), True),
         "workflow dispatch": (event("workflow_dispatch", "refs/heads/main"), True),
         "release-line push": (line_push("success", "false"), True),
-        "docs-only release-line push": (line_push("success", "true"), False),
-        "scope failed on a docs-only release-line push": (line_push("failure", "true"), True),
-        "scope gave no output on a release-line push": (line_push("success", None), True),
+        "docs-only release-line push": (line_push("success", "true"), True),
+        "scope failed on a release-line push": (line_push("failure", None), True),
     }
     cases["a train into main"][0]["github"]["base_ref"] = "main"
     errors = [f"MACOS_TRAIN names a job ci.yml lacks: {j}" for j in sorted(MACOS_TRAIN - set(jobs))]
     if errors:
         return errors
+    for job in sorted(MACOS_TRAIN):
+        needs = jobs[job].get("needs") or []
+        if "scope" in ([needs] if isinstance(needs, str) else needs):
+            errors.append(f"{job}: needs scope, so it is created only after scope has had a runner")
     shards, check, union = jobs["macos-shards"], jobs["macos-check"], jobs["macos-lib-union"]
     # On a same-repo train into the release line the aggregate skips: merge-train judges its shards itself
     # from the base rules (rollups_ok). Its shards still run there.
@@ -268,7 +276,53 @@ def macos_train_errors(jobs: dict) -> list[str]:
     return errors
 
 
-AGGREGATES = ("test", "windows-check", "macos-check", HEAVY_GATE)
+def inline_errors(jobs: dict) -> list[str]:
+    """Each INLINE job is created at the run's start (no `needs: scope`) on every pull request but a throwaway.
+    Right after checkout its `docs` step runs the PR classifier, continue-on-error; every later step skips only
+    when that step SUCCEEDED and said docs_only=true (fail-open, as scope's own rule)."""
+    errors = [f"INLINE names a job ci.yml lacks: {j}" for j in sorted(INLINE - set(jobs))]
+    pr = ctx("pull_request", "success", "false")
+    # (decision outcome, its docs_only output, whether every later step runs)
+    rows = [("success", "true", False), ("success", "false", True), ("success", None, True),
+            ("failure", "true", True), ("failure", None, True), ("cancelled", "true", True), ("skipped", None, True)]
+    for job in sorted(INLINE & set(jobs)):
+        j = jobs[job]
+        needs = j.get("needs") or []
+        if "scope" in ([needs] if isinstance(needs, str) else needs):
+            errors.append(f"{job}: needs scope, so it is created only after scope has had a runner")
+        if not runs(j, ctx("pull_request", "success", "true")):
+            errors.append(f"{job}: a docs-only PR skips the job itself; its steps must decide")
+        if runs(j, as_train(ctx("pull_request", "success", "false"), head="throwaway/x")):
+            errors.append(f"{job}: a same-repo throwaway PR runs it")
+        steps = j.get("steps") or []
+        ids = [st.get("id") for st in steps]
+        if "docs" not in ids:
+            errors.append(f"{job}: no `docs` decision step")
+            continue
+        i = ids.index("docs")
+        decision = steps[i]
+        if any(not str(st.get("uses", "")).startswith("actions/checkout@") for st in steps[:i]):
+            errors.append(f"{job}: a step other than checkout runs before the docs decision")
+        if decision.get("continue-on-error") is not True:
+            errors.append(f"{job}: the docs decision is not continue-on-error, so a failed decision fails the job")
+        run = str(decision.get("run", ""))
+        if INLINE_DECISION not in run:
+            errors.append(f"{job}: the docs decision does not run {INLINE_DECISION}")
+        elif "changed-scope.sh --self-test" not in run.split(INLINE_DECISION)[0]:
+            errors.append(f"{job}: the docs decision does not self-test the classifier first")
+        if not step_runs(decision, pr):
+            errors.append(f"{job}: the docs decision does not run on a pull request")
+        for outcome, docs_only, want in rows:
+            out = {} if docs_only is None else {"docs_only": docs_only}
+            c = dict(pr, steps={"docs": {"outcome": outcome, "outputs": out}})
+            for st in steps[i + 1:]:
+                if step_runs(st, c) != want:
+                    errors.append(f"{job}: decision {outcome}+{docs_only} {'skips' if want else 'runs'} "
+                                  f"'{st.get('name') or st.get('uses') or st.get('run')}'")
+    return errors
+
+
+AGGREGATES =("test", "windows-check", "macos-check", HEAVY_GATE)
 
 
 def aggregate_cancel_errors(jobs: dict) -> list[str]:
@@ -351,7 +405,7 @@ def post_merge_errors(jobs: dict) -> list[str]:
     c = ctx("push", "success", "false")
     c["github"].update(POST_MERGE_PUSH)
     ran = simulate(jobs, c) - NOT_ON_PRS - LANE_LABEL
-    want = ((SKIPPED | KEPT) - POST_MERGE_SKIPPED) | MACOS_TRAIN
+    want = ((SKIPPED | KEPT | INLINE) - POST_MERGE_SKIPPED) | MACOS_TRAIN
     if ran != want:
         errors.append(f"release-line push: unexpected runs {sorted(ran - want)}, unexpected skips {sorted(want - ran)}")
     return errors
@@ -527,7 +581,7 @@ def ui_tests_apt_errors() -> list[str]:
 def main() -> int:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     errors = []
-    unclassified = set(jobs) - SKIPPED - KEPT - NOT_ON_PRS - RELEASE_PRS - MACOS_TRAIN - LANE_LABEL - {HEAVY_GATE}
+    unclassified = set(jobs) - SKIPPED - KEPT - INLINE - NOT_ON_PRS - RELEASE_PRS - MACOS_TRAIN - LANE_LABEL - {HEAVY_GATE}
     if unclassified:
         errors.append(f"jobs not classified for docs-only gating: {sorted(unclassified)}")
     for wf in PUSH_ONLY_WORKFLOWS:
@@ -565,7 +619,8 @@ def main() -> int:
         # A lane pull request runs every heavy job by the same docs-only rule (none is train-only).
         left_out = NOT_ON_PRS | RELEASE_PRS | MACOS_TRAIN | LANE_LABEL | {HEAVY_GATE}
         ran = {k for k, j in jobs.items() if k not in left_out and runs(j, c)}
-        want = (SKIPPED | KEPT) - (SKIPPED if name == "docs-only PR" else set())
+        # INLINE jobs run at job level on every outcome; inline_errors checks their steps.
+        want = (SKIPPED | KEPT | INLINE) - (SKIPPED if name == "docs-only PR" else set())
         if ran != want:
             errors.append(f"{name}: unexpected runs {sorted(ran - want)}, unexpected skips {sorted(want - ran)}")
         steps = {st.get("name"): st for st in jobs["capability-pins"]["steps"]}
@@ -592,12 +647,10 @@ def main() -> int:
     def ungate(j: dict, job: str) -> None:
         j[job]["if"] = str(j[job]["if"]).replace(gate, "")
     def waits_on_scope(j: dict) -> None:
-        # Needing scope without a status function: a failed decision would skip macOS.
-        j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace("${{ !cancelled() && ", "${{ ")
-    line_docs = (" && needs.scope.result == 'success'"
-                 " && needs.scope.outputs.line_push_docs_only == 'true')")
-    def line_push_skip(j: dict, new: str) -> None:
-        j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace(line_docs, new)
+        j["macos-shards"]["needs"] = "scope"
+    def line_push_skip(j: dict, clause: str) -> None:
+        j["macos-shards"]["needs"] = "scope"
+        j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace(" }}", f" && {clause} }}}}")
     def skips_docs_only(j: dict) -> None:
         j["macos-shards"]["needs"] = "scope"
         j["macos-shards"]["if"] = str(j["macos-shards"]["if"]).replace(
@@ -611,23 +664,47 @@ def main() -> int:
     macos_mutants = {
         "macos-shards loses its train gate": (lambda j: ungate(j, "macos-shards"), "macos-shards: code PR runs"),
         "macos-check loses its train gate": (lambda j: ungate(j, "macos-check"), "macos-check: code PR runs"),
-        "macOS waits on the scope job": (waits_on_scope, "macos-shards: scope failed on a train skips"),
+        "macOS waits on the scope job": (
+            waits_on_scope, "macos-shards: needs scope, so it is created only after scope has had a runner"),
         "macOS skips a docs-only change": (skips_docs_only, "macos-shards: docs-only train skips"),
         "a fork's train branch gets macOS": (fork_trains_too, "macos-shards: train branch from a fork runs"),
         "macos-check loses !cancelled()": (check_loses_always, "macos-check: a train with a failure shard skips"),
         "macOS skips every release-line push again": (
-            lambda j: line_push_skip(j, ")"), "macos-shards: release-line push skips"),
-        "macOS runs a docs-only release-line push": (
-            lambda j: line_push_skip(j, " && false)"), "macos-shards: docs-only release-line push runs"),
-        "the line-push skip trusts a failed decision": (
-            lambda j: line_push_skip(j, " && needs.scope.outputs.line_push_docs_only == 'true')"),
-            "macos-shards: scope failed on a docs-only release-line push skips"),
+            lambda j: line_push_skip(j, "!(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line')"),
+            "macos-shards: release-line push skips"),
+        "macOS skips a docs-only release-line push again": (
+            lambda j: line_push_skip(j, "!(github.event_name == 'push' && needs.scope.outputs.docs_only == 'true')"),
+            "macos-shards: docs-only release-line push skips"),
     }
     for label, (mutate, expected) in macos_mutants.items():
         mutated = copy.deepcopy(jobs)
         mutate(mutated)
         if expected not in macos_train_errors(mutated):
             errors.append(f"macOS self-test: '{label}' was not caught by: {expected}")
+    errors += inline_errors(jobs)
+    # The inline decision must be able to fail: each mutant is caught by the row named beside it.
+    def unguard_outcome(j: dict) -> None:
+        for st in j["check"]["steps"]:
+            if "if" in st:
+                st["if"] = str(st["if"]).replace("steps.docs.outcome == 'success' && ", "")
+    inline_mutants = {
+        "the guard trusts a failed decision": (unguard_outcome, "check: decision failure+true skips"),
+        "a work step loses its guard": (lambda j: j["check"]["steps"][-1].pop("if", None),
+                                        "check: decision success+true runs"),
+        "the decision loses continue-on-error": (
+            lambda j: [st.pop("continue-on-error", None) for st in j["check"]["steps"]],
+            "check: the docs decision is not continue-on-error"),
+        "Clippy waits on the scope job again": (lambda j: j["check"].update({"needs": "scope"}), "check: needs scope"),
+        "the decision trusts an untested classifier": (
+            lambda j: [st.update({"run": str(st["run"]).replace("bash scripts/ci/changed-scope.sh --self-test\n", "")})
+                       for st in j["check"]["steps"] if st.get("id") == "docs"],
+            "check: the docs decision does not self-test the classifier first"),
+    }
+    for label, (mutate, expected) in inline_mutants.items():
+        mutated = copy.deepcopy(jobs)
+        mutate(mutated)
+        if not any(e.startswith(expected) for e in inline_errors(mutated)):
+            errors.append(f"inline self-test: '{label}' was not caught by: {expected}")
     errors += aggregate_cancel_errors(jobs)
     # The cancel rows must be able to fail: always() back on any one aggregate is caught.
     for job in AGGREGATES:
