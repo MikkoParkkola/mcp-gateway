@@ -124,7 +124,7 @@ fn fenced_audit(gw: &Gateway) -> Vec<String> {
         let own = object.get("reason").and_then(Value::as_str);
         own.or_else(|| object.values().find_map(reason))
     }
-    let log = std::fs::read_to_string(gw._dir.path().join("audit.ndjson")).unwrap();
+    let log = std::fs::read_to_string(gw.dir.path().join("audit.ndjson")).unwrap();
     log.lines()
         .filter(|line| line.contains("account_grant_fenced"))
         .map(|line| {

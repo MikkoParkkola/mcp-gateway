@@ -1,0 +1,1 @@
+src/personal_accounts/worker_callback.rs	turn	1	critical	d	CallbackSerial::turn	Gives one consent callback per account at a time, from the code exchange through any revoke, so a disconnect-fenced callback's revoke cannot end the grant a newer sign-in for the same account just saved.

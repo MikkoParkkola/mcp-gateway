@@ -28,6 +28,9 @@ pub(crate) enum JourneyCommit {
     CommittedStatusUnavailable,
     /// The generation fence refused; journey `Failed/superseded_grant`.
     Fenced(FenceCause),
+    /// The fence refused, but the `journeys.json` write that records it
+    /// failed. The fence and its cause still stand: nothing was published.
+    FencedStatusUnavailable(FenceCause),
     /// No committable journey (swept, superseded, not consumed, another
     /// owner): nothing written, and the journey is not touched.
     JourneyGone,
@@ -117,18 +120,21 @@ impl PersonalAccountStore {
             expected,
             record,
         };
-        let mut published = false;
+        let mut settled = None;
         let result = self.journey_transition_with_authority(now, limits, |tx, authority| {
             let outcome = settle(&self.config, tx, authority, &grant, journey_id, now);
-            published = outcome == Ok(JourneyCommit::Committed);
+            settled = outcome.as_ref().ok().copied();
             Ok(outcome)
         });
-        match result {
-            Ok(outcome) => outcome.map_err(JourneyError::Storage),
-            Err(JourneyError::Storage(_)) if published => {
+        match (result, settled) {
+            (Ok(outcome), _) => outcome.map_err(JourneyError::Storage),
+            (Err(JourneyError::Storage(_)), Some(JourneyCommit::Committed)) => {
                 Ok(JourneyCommit::CommittedStatusUnavailable)
             }
-            Err(error) => Err(error),
+            (Err(JourneyError::Storage(_)), Some(JourneyCommit::Fenced(cause))) => {
+                Ok(JourneyCommit::FencedStatusUnavailable(cause))
+            }
+            (Err(error), _) => Err(error),
         }
     }
 }

@@ -107,6 +107,8 @@ pub(crate) struct CustodyHandle<P, O> {
     #[cfg(test)]
     fail_next_spawn: AtomicBool,
     capacity: usize,
+    /// One consent callback per account at a time (see `CallbackSerial`).
+    callbacks: callback::CallbackSerial,
 }
 
 /// What the handle holds, all behind one mutex: one transition at a time.
@@ -205,6 +207,7 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             #[cfg(test)]
             fail_next_spawn: AtomicBool::new(false),
             capacity,
+            callbacks: callback::CallbackSerial::default(),
         })
     }
 

@@ -123,7 +123,7 @@ struct Gateway {
     config: crate::config::Config,
     state: Arc<super::super::super::AppState>,
     fixture: RevokeFixture,
-    _dir: std::sync::Arc<tempfile::TempDir>,
+    dir: std::sync::Arc<tempfile::TempDir>,
 }
 
 async fn gateway(owui: &FakeOwui, starts: u32) -> Gateway {
@@ -175,7 +175,7 @@ async fn gateway_on(owui: &FakeOwui, starts: u32, fixture: RevokeFixture) -> Gat
         config,
         state,
         fixture,
-        _dir: dir,
+        dir,
     }
 }
 
