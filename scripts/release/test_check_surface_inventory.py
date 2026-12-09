@@ -766,6 +766,39 @@ def test_public_api_walks_converging_globs_once() -> None:
     assert leaf_walks == [(f"l{levels}.rs", "mcp_gateway")], leaf_walks
 
 
+class _CountingRe:
+    """Stands in for PUB_ITEM_RE and counts every scope scan, pruned or not, by (file name, start)."""
+
+    def __init__(self, real) -> None:
+        self.real, self.scans = real, []
+
+    def finditer(self, code, start, end):
+        self.scans.append(start)
+        return self.real.finditer(code, start, end)
+
+
+def test_public_api_scans_a_converging_glob_cycle_linearly() -> None:
+    # The converging chain of the test above, plus one glob back edge from the leaf to the top: every
+    # branch now meets a pruned ancestor, so no walk completes, yet each scope must still be scanned
+    # a bounded number of times rather than once per path through the chain.
+    levels = 12
+    files = {"lib.rs": "".join(f"mod l{i};\n" for i in range(levels + 1)) + "pub use l0::*;\n"}
+    for i in range(levels):
+        files[f"l{i}.rs"] = "mod p;\nmod q;\npub use p::*;\npub use q::*;\n"
+        for side in ("p", "q"):
+            files[f"l{i}/{side}.rs"] = f"pub use crate::l{i + 1}::*;\n"
+    files[f"l{levels}.rs"] = "pub fn leaf() {}\npub use crate::l0::*;\n"
+    counter = _CountingRe(inv.PUB_ITEM_RE)
+    inv.PUB_ITEM_RE = counter
+    try:
+        found = _api_of(files)
+    finally:
+        inv.PUB_ITEM_RE = counter.real
+    assert "mcp_gateway::leaf fn" in found, found
+    scopes = 1 + (levels + 1) + 2 * levels  # lib.rs, l0..l12, and each p/q
+    assert len(counter.scans) <= 3 * scopes, f"{len(counter.scans)} scope scans for {scopes} scopes"
+
+
 def test_public_api_cycle_pruned_walk_is_not_cached() -> None:
     # `s` globs `a`, and `a` aliases `s`: reached through `a`, the walk of `s` under `alias` is cut by the
     # ancestor `a`, so it must not hide `alias::a_own` from the direct `pub use s as alias` route.
