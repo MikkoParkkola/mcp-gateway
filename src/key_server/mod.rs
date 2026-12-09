@@ -76,6 +76,10 @@ mod piilog_capture_tests;
 #[cfg(test)]
 mod piilog_docs_tests;
 pub mod policy;
+/// Scope resolution never grants beyond the policy or the request.
+#[cfg(tp5)]
+#[cfg(test)]
+mod scope_invariant_tests;
 pub mod store;
 
 use std::sync::Arc;
