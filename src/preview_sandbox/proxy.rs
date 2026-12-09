@@ -4,6 +4,13 @@
 //! allowlist proxy"): an HTTP CONNECT proxy that serves one Unix socket in a
 //! fresh owner-only directory, one proxy per preview, and admits only the
 //! package registries, behind a fresh credential per fetch.
+#![cfg_attr(
+    all(not(test), not(target_os = "linux")),
+    expect(
+        dead_code,
+        reason = "only the Linux launcher calls the proxy; the macOS sandbox's fetch phase is a later part"
+    )
+)]
 
 use std::collections::HashMap;
 use std::io;
