@@ -89,3 +89,16 @@ async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
         std::assert_ne!(body.pointer("/error/code"), Some(&json!(-32020)), "{method}: {body}");
     }
 }
+
+/// With events off (no hub, the default) the events methods are not served
+/// here: a mismatched `Mcp-Name` keeps today's method-not-found answer and
+/// is never refused 400.
+#[tokio::test]
+async fn sep3415_with_events_off_a_mismatched_mcp_name_is_still_method_not_found() {
+    let (state, _store) = fixture_state(&two_principal_auth()).await;
+    for method in ["events/subscribe", "events/unsubscribe"] {
+        let (status, body) = send(&state, method, Some("other.event")).await;
+        std::assert_ne!(status, StatusCode::BAD_REQUEST, "{method}: {body}");
+        std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32601)), "{method}: {body}");
+    }
+}
