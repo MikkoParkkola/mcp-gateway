@@ -402,7 +402,7 @@ async fn a_listener_post_with_a_lent_or_configured_traceparent_sends_none() {
         .await
         .expect("an own session");
     let posts: Vec<Seen> = seen.try_iter().collect();
-    assert!(!posts.is_empty(), "premise: the probe POST reached the backend");
+    assert!(!posts.is_empty(), "premise: the probe was sent");
     for post in &posts {
         for key in ["traceparent", "tracestate", "baggage"] {
             assert_eq!(post.header(key), None, "{} sent {key}", post.method());
@@ -446,12 +446,11 @@ async fn a_cancel_post_carries_no_trace_context() {
         sent,
         None,
     ));
-    let cancel = tokio::task::spawn_blocking(move || {
-        seen.recv_timeout(std::time::Duration::from_secs(5))
-    })
-    .await
-    .expect("joined")
-    .expect("the cancel POST reached the backend");
+    let wait = std::time::Duration::from_secs(5);
+    let cancel = tokio::task::spawn_blocking(move || seen.recv_timeout(wait))
+        .await
+        .expect("joined")
+        .expect("the cancel POST reached the backend");
     assert_eq!(cancel.method(), "notifications/cancelled");
     for key in ["traceparent", "tracestate", "baggage"] {
         assert_eq!(cancel.header(key), None, "cancel sent {key}");
