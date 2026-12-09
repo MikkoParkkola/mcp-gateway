@@ -475,7 +475,33 @@ pub(crate) fn validate_descriptors(
             DescriptorMode::Shared => forbid_external_strategy(account_id, descriptor)?,
         }
     }
-    Ok(())
+    forbid_second_google(descriptors)
+}
+
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+
+/// Google's revoke removes the user's grant for every OAuth client in the
+/// Cloud project, so disconnecting one Google account would silently
+/// disconnect any other. At most one `personal_managed` descriptor may carry
+/// Google's issuer: the issuer, not the free `provider` label, makes a
+/// descriptor Google's, and one descriptor means one Google client.
+fn forbid_second_google(
+    descriptors: &BTreeMap<String, AccountDescriptor>,
+) -> Result<(), AccountsConfigError> {
+    let second = descriptors
+        .iter()
+        .filter(|(_, descriptor)| {
+            descriptor.mode == DescriptorMode::PersonalManaged
+                && descriptor.issuer.as_deref() == Some(GOOGLE_ISSUER)
+        })
+        .nth(1);
+    match second {
+        Some((account_id, _)) => Err(AccountsConfigError::Descriptor {
+            account_id: account_id.clone(),
+            problem: "only one personal_managed Google descriptor (issuer https://accounts.google.com) is allowed: Google's revoke removes the user's grant for every client in the Cloud project; put all scopes in one descriptor",
+        }),
+        None => Ok(()),
+    }
 }
 
 /// `external` mode carries the EXISTING `IdentityPropagationConfig`, and only
