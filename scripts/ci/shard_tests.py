@@ -1240,14 +1240,17 @@ def prebuilt_rows() -> None:
         # more, or wrote no logfile fails the leg; an empty share and an over-budget share run nothing.
         binary(lok)
         quiet = lambda: contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
-        for behave in ("short", "extra", "dup", "nolog"):
+        for behave, says in (("short", "assigned tests"), ("extra", "assigned tests"), ("dup", "more than once"),
+                             ("nolog", "assigned tests")):
             os.environ["BEHAVE"] = behave
+            out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
             try:
-                with quiet():
+                with contextlib.redirect_stdout(out):
                     rc = run_prebuilt("linux", "lib-a", fake)
             finally:
                 del os.environ["BEHAVE"]
-            assert rc == 1, f"a leg whose binary's logfile was {behave} passed"
+            out.flush()
+            assert rc == 1 and says in out.buffer.getvalue().decode(), f"a {behave} logfile did not fail on {says!r}"
         # The floor reads the verified records: a binary claiming `running 3` with two records is under a floor of 3.
         SHARDS["linux"]["lib-a"] = [("suite", ["--lib"], [], 3)]
         binary('echo "running 3 tests"; echo "test result: ok. 3 passed; 0 failed; 0 ignored"')
@@ -1275,6 +1278,8 @@ def prebuilt_rows() -> None:
             del os.environ["BEHAVE"]
             os.chmod(stale_dir, 0o755)
         assert any("assigned" in f for f in failed), f"an old logfile was credited to a run that wrote none: {failed}"
+        assert all(os.path.exists(stale_bin + s) for s in (".lib-a.results.log", ".results.log")), \
+            "the stale logfiles were removed, so the row did not test crediting one"
         ran = os.path.join(root, "ran")
         os.environ.update(RAN=ran, LIST="gateway::a")
         saved_budget = ARG_BUDGET
@@ -1707,7 +1712,6 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         return 0, union
     # An INTERLEAVED leg runs its share by exact name, and its logfile must report exactly those names.
     names: list[str] | None = None
-    logfile = ""
     if shard in INTERLEAVED.get(os_kind, ()):
         try:
             names = leg_names(binary, os_kind, shard)
@@ -1721,9 +1725,6 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         if size > ARG_BUDGET:
             return 0, [f"{step}: {len(names)} names of {os.path.basename(binary)} take {size} bytes, over the "
                        f"{ARG_BUDGET}-byte argument budget; nothing ran"]
-        # A fresh folder per run, outside the guarded TMPDIR: no earlier run's logfile can be read as this one's.
-        logfile = os.path.join(tempfile.mkdtemp(prefix="shard-log-"), "results.log")
-        test_args = [*names, "--exact", "--logfile", logfile]
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     tmp = tempfile.mkdtemp(prefix="shard-tmp-") if os_kind in TMP_GUARDED else None
     if tmp:
@@ -1731,7 +1732,13 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
         env["TMPDIR"] = os.path.join(tmp, BY_BINARY, LIB_TARGET)
         os.makedirs(env["TMPDIR"])
     lines = []
-    with private_home(env, tmp) as home_env:
+    records: list[tuple[str, str]] = []
+    # A fresh logfile folder per run, outside the guarded TMPDIR and removed whatever happens: no earlier run's
+    # logfile can be read as this one's.
+    with private_home(env, tmp) as home_env, tempfile.TemporaryDirectory(prefix="shard-log-") as logdir:
+        logfile = os.path.join(logdir, "results.log")
+        if names is not None:
+            test_args = [*names, "--exact", "--logfile", logfile]
         # The skips were applied while listing an INTERLEAVED leg's names; --exact would make them exact too.
         skips = [] if names is not None else SKIPS[os_kind]
         p = subprocess.Popen([binary, *test_args, *OUTPUT.get(os_kind, []), *skips],
@@ -1742,14 +1749,17 @@ def _run_binary(os_kind: str, shard: str, binary: str) -> tuple[int, list[str]]:
             sys.stdout.buffer.flush()
             lines.append(ANSI.sub("", raw.decode("utf-8", "replace").rstrip("\r\n")))
         rc = p.wait()
+        if names is not None:
+            records = logfile_records(logfile)
     # The binary prints no cargo `Running` header: arm the count as cargo's would.
     n = selected(["     Running unittests src/lib.rs (prebuilt)", *lines])
     failed = [f"{step}: test binary {os.path.basename(binary)} exited {rc}"] * (rc != 0)
     failed += union
     if names is not None:
-        ran = set(logfile_results(logfile))
-        twice = logfile_twice(logfile)
-        shutil.rmtree(os.path.dirname(logfile), ignore_errors=True)
+        # One read of the logfile feeds both checks.
+        ran = {name for name, _ in records}
+        counts = collections.Counter(name for name, _ in records)
+        twice = sorted(name for name, k in counts.items() if k > 1)
         # The floor counts the verified records, not the binary's own `running N`.
         n = len(ran)
         print(f"::notice::{os_kind} {shard} {os.path.basename(binary)}: assigned {len(names)}, ran {len(ran)}")
@@ -1863,7 +1873,7 @@ def logfile_records(path: str) -> list[tuple[str, str]]:
     try:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except OSError:
-        return {}
+        return []
     # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
     # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
     # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
