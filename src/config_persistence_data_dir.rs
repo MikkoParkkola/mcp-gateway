@@ -44,7 +44,8 @@ fn resolve_gateway_data_dir(
     configured: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> PathBuf {
-    configured.map_or_else(
+    // Empty counts as unset: "" would put the state files in the working dir.
+    configured.filter(|dir| !dir.is_empty()).map_or_else(
         || {
             home.unwrap_or_else(|| PathBuf::from("."))
                 .join(".mcp-gateway")
