@@ -76,6 +76,16 @@ impl RpcError {
         )
     }
 
+    /// [`UNSUPPORTED`]: delivery `mode` (`poll`, `push`) of a type the tap
+    /// does not serve, naming why.
+    pub(crate) fn unsupported_delivery(mode: &str, why: super::delivery::NoTap) -> Self {
+        Self::new(
+            UNSUPPORTED,
+            "Unsupported",
+            Some(json!({ "feature": "deliveryMode", "value": mode, "reason": why.as_str() })),
+        )
+    }
+
     /// `-32000`: the backend could not be started to learn its transport, the
     /// code `tools/call` answers a backend failure with (MIK-7969).
     pub(crate) fn backend_unavailable() -> Self {
@@ -241,7 +251,7 @@ impl EventDescriptor {
         json!({
             "name": self.name,
             "description": self.description,
-            "delivery": ["webhook"],
+            "delivery": super::delivery::delivery_modes(self),
             "inputSchema": self.input_schema,
             "payloadSchema": self.payload_schema,
         })

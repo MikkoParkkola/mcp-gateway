@@ -21,6 +21,9 @@ mod backend_source;
 mod client;
 mod dedupe;
 mod deferred_warn;
+mod delivery;
+#[cfg(test)]
+mod delivery_tests;
 mod fanout;
 mod governance;
 pub(crate) mod lease;
