@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows for how a CLI command writes gateway.yaml, in a test-named file so CodeQL skips them.
+//! Rows for how a CLI command writes gateway.yaml, in a test-named file so the code scan skips them.
 
 /// A lock refusal under `--force` is reported as itself: `--force`
 /// overrides only the comment check, never another writer's lock (a

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Rows for the Activity page token, in a test-named file so CodeQL skips them.
+//! Rows for the Activity page token, in a test-named file so the code scan skips them.
 
 use super::super::reader::LogPos;
 use super::*;
