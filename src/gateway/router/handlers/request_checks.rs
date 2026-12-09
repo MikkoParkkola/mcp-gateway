@@ -136,7 +136,7 @@ pub(in crate::gateway::router) fn request_check_refusal(
         // off they are no methods here and keep the answer they had, which is
         // why they are not in the unconditional table `validate` reads. The
         // guard is the one the dispatcher's events arm uses.
-        if matches!(method, "events/subscribe" | "events/unsubscribe")
+        if matches!(method, "events/subscribe" | "events/unsubscribe" | "events/poll")
             && state.meta_mcp.events().is_some()
             && let Err(mismatch) = crate::protocol::headers::check_mcp_name(
                 header_name,
