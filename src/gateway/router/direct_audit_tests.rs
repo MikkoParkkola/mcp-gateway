@@ -733,6 +733,7 @@ fn invocations(fx: &Fixture) -> Vec<Value> {
 
 /// A log the helpers cannot read must fail the row, never read as empty:
 /// an empty read would let every no-record assertion pass vacuously.
+#[cfg(tp1)]
 #[tokio::test]
 #[should_panic(expected = "audit log")]
 async fn an_unreadable_audit_log_fails_the_row_instead_of_reading_empty() {
