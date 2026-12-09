@@ -66,7 +66,9 @@ pub(super) enum TapRead {
     Page(TapPage),
     /// The caller may not read the type now; `cursor_was_ours` when the
     /// given cursor unsealed for this caller and type.
-    Denied { cursor_was_ours: bool },
+    Denied {
+        cursor_was_ours: bool,
+    },
 }
 
 struct Entry {
@@ -269,10 +271,14 @@ impl Tap {
 fn retained_size(event: &SourceEvent) -> usize {
     let optional = |s: &Option<String>| s.as_ref().map_or(0, String::len);
     let data = serde_json::to_vec(&event.data).map_or(usize::MAX, |b| b.len());
-    [event.name.len(), event.upstream_id.len(), event.backend.len()]
-        .into_iter()
-        .chain([optional(&event.owner), optional(&event.lifecycle_key)])
-        .fold(data, usize::saturating_add)
+    [
+        event.name.len(),
+        event.upstream_id.len(),
+        event.backend.len(),
+    ]
+    .into_iter()
+    .chain([optional(&event.owner), optional(&event.lifecycle_key)])
+    .fold(data, usize::saturating_add)
 }
 
 impl EventsHub {
@@ -328,9 +334,10 @@ impl EventsHub {
             return false;
         };
         // A keyed occurrence belongs to its key's holders alone.
-        let keyed = event.lifecycle_key.as_deref().is_none_or(|key| {
-            source.lifecycle_key(principal, &event.name, arguments, now) == key
-        });
+        let keyed = event
+            .lifecycle_key
+            .as_deref()
+            .is_none_or(|key| source.lifecycle_key(principal, &event.name, arguments, now) == key);
         if !keyed || !source.matches(principal, arguments, event, now) {
             return false;
         }

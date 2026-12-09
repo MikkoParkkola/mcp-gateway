@@ -57,7 +57,11 @@ impl EventSource for Probe {
             .get("only")
             .and_then(Value::as_str)
             .is_none_or(|only| event.data["tag"] == only);
-        tag_ok && event.owner.as_deref().is_none_or(|owner| owner == principal)
+        tag_ok
+            && event
+                .owner
+                .as_deref()
+                .is_none_or(|owner| owner == principal)
     }
     fn lifecycle_key(
         &self,
@@ -93,8 +97,7 @@ struct Fixture {
 
 fn fixture_with(services: Services) -> Fixture {
     let dir = tempfile::tempdir().expect("dir");
-    let hub =
-        EventsHub::open(&crate::config::EventsConfig::default(), dir.path()).expect("hub");
+    let hub = EventsHub::open(&crate::config::EventsConfig::default(), dir.path()).expect("hub");
     let probe = Arc::new(Probe {
         offered: AtomicBool::new(true),
     });
@@ -256,7 +259,11 @@ async fn each_item_resumes_after_itself_and_start_before_the_page() {
         assert!(!rest.truncated);
     }
     let again = f.read(&alice(), json!({}), Some(&page.start)).await;
-    assert_eq!(tags(&again), ["e0", "e1", "e2"], "start is before the first");
+    assert_eq!(
+        tags(&again),
+        ["e0", "e1", "e2"],
+        "start is before the first"
+    );
 }
 
 // ITEM.2: a truncated page's start sits just before the oldest retained:
@@ -270,7 +277,11 @@ async fn truncated_start_is_exclusive_before_the_oldest_retained() {
     assert!(page.truncated);
     let again = f.read(&alice(), json!({}), Some(&page.start)).await;
     assert!(!again.truncated, "start is still retained");
-    assert_eq!(tags(&again), tags(&page), "the same items, from the same first");
+    assert_eq!(
+        tags(&again),
+        tags(&page),
+        "the same items, from the same first"
+    );
     assert_eq!(tags(&again).first().map(String::as_str), Some("e2"));
 }
 
@@ -309,7 +320,10 @@ async fn an_insert_changes_the_head() {
     let f = fixture();
     let head = f.hub.tap_head(NAME).expect("an offered type has a head");
     f.put_tag("e1").await;
-    assert!(head.has_changed().expect("open"), "the insert wakes the reader");
+    assert!(
+        head.has_changed().expect("open"),
+        "the insert wakes the reader"
+    );
 }
 
 // TAP.2b: a caller without the backend grant reads nothing.
@@ -323,7 +337,12 @@ async fn a_caller_without_the_backend_reads_nothing() {
     assert_eq!(tags(&control), ["e1"], "control");
     let refused = f.verdict(&eve, json!({}), Some(&mine)).await;
     assert!(
-        matches!(refused, TapRead::Denied { cursor_was_ours: false }),
+        matches!(
+            refused,
+            TapRead::Denied {
+                cursor_was_ours: false
+            }
+        ),
         "{refused:?}"
     );
 }
@@ -373,7 +392,12 @@ async fn a_key_the_live_config_dropped_reads_nothing() {
     for after in [&held.cursor, &start] {
         let refused = f.verdict(&holder, json!({}), Some(after)).await;
         assert!(
-            matches!(refused, TapRead::Denied { cursor_was_ours: true }),
+            matches!(
+                refused,
+                TapRead::Denied {
+                    cursor_was_ours: true
+                }
+            ),
             "a revoked holder is refused, not answered empty: {refused:?}"
         );
     }
@@ -437,7 +461,12 @@ async fn a_denied_caller_is_refused_alike() {
     let stolen = f.verdict(&eve, json!({}), Some(&alices)).await;
     for refused in [before, after, stolen] {
         assert!(
-            matches!(refused, TapRead::Denied { cursor_was_ours: false }),
+            matches!(
+                refused,
+                TapRead::Denied {
+                    cursor_was_ours: false
+                }
+            ),
             "{refused:?}"
         );
     }
@@ -491,7 +520,10 @@ async fn a_cursor_that_does_not_unseal_is_a_truncated_page() {
         let page = f.read(&alice(), json!({}), Some(bad)).await;
         assert!(page.truncated, "{bad:?}");
         assert_eq!(tags(&page), ["e0", "e1"], "from the oldest retained");
-        assert!(!page.cursor.is_empty() && page.cursor != bad, "a fresh cursor");
+        assert!(
+            !page.cursor.is_empty() && page.cursor != bad,
+            "a fresh cursor"
+        );
     }
 }
 
@@ -666,7 +698,11 @@ async fn an_unsendable_occurrence_is_omitted() {
     f.put_tag("a").await;
     f.put(padded("huge", super::fanout::MAX_BODY - 60)).await;
     f.put_tag("c").await;
-    assert_eq!(f.hub.tap_retained(NAME).map(|(n, _)| n), Some(3), "all tapped");
+    assert_eq!(
+        f.hub.tap_retained(NAME).map(|(n, _)| n),
+        Some(3),
+        "all tapped"
+    );
     let page = f.read(&alice(), json!({}), Some(&start)).await;
     assert_eq!(tags(&page), ["a", "c"]);
 }
