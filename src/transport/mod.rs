@@ -10,6 +10,8 @@ pub(crate) use http::start_hook;
 mod lender;
 pub(crate) mod notification_sink;
 pub(crate) mod notify_ingress;
+// Also built for unix tests, whose rows drive the pipe directly; the
+// re-exports below are the route's and so webui-only.
 #[cfg(any(feature = "webui", all(test, unix)))]
 mod preview_pipe;
 mod stdio;
