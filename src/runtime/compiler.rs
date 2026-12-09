@@ -258,9 +258,9 @@ pub struct AppleVmSpec {
     #[serde(default)]
     pub attestation: Option<super::descriptor::AttestationConfig>,
 
-    /// Hebb bridge config (from descriptor).
+    /// Memory bridge config (from descriptor).
     #[serde(default)]
-    pub hebb_bridge: Option<super::descriptor::HebbBridgeConfig>,
+    pub hebb_bridge: Option<super::descriptor::MemoryBridgeConfig>,
 
     /// Checkpoint policy (from descriptor).
     #[serde(default)]
