@@ -16,8 +16,7 @@ const PROSE: &str = "The orchard ledger for the north slope records seven rows o
 
 /// The delivery records in the log.
 fn attempts(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    log_text(fx)
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .filter(|entry| entry["event"] == "response_delivery_attempt")

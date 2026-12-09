@@ -50,8 +50,7 @@ async fn r_recjudge_direct_verdict_rides_the_delivery_record() {
         StatusCode::OK,
         "R-RECJUDGE Direct: observe never withholds: {body}"
     );
-    let records: Vec<Value> = std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    let records: Vec<Value> = log_text(&fx)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|record| record["event"] == "response_delivery_attempt")

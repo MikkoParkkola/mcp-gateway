@@ -715,10 +715,16 @@ pub(super) async fn activity_rows(router: axum::Router, admin: &str, query: &str
     page["rows"].as_array().cloned().unwrap_or_default()
 }
 
+/// The fixture's whole audit log. Every reader goes through here so a log
+/// that cannot be read fails the row instead of reading as empty.
+fn log_text(fx: &Fixture) -> String {
+    std::fs::read_to_string(&fx.path)
+        .unwrap_or_else(|e| panic!("audit log {} unreadable: {e}", fx.path.display()))
+}
+
 /// Every invocation record in the log (entries that carry a `request_hash`).
 fn invocations(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    log_text(fx)
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .filter(|entry| entry.get("request_hash").is_some())

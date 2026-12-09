@@ -10,8 +10,7 @@ use super::*;
 
 /// The last delivery record, which is the composite's.
 pub(super) fn last_delivery(fx: &Fixture) -> Value {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    log_text(fx)
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .rfind(|entry| entry["event"] == "response_delivery_attempt")

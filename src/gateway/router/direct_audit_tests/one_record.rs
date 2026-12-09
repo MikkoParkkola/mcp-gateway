@@ -11,10 +11,7 @@ use super::*;
 /// How many `transport_finalized` records each trace holds.
 fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    for line in std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-    {
+    for line in log_text(fx).lines() {
         let entry: Value = serde_json::from_str(line).expect("log line is JSON");
         if entry["event"] == "response_delivery_attempt"
             && entry["response_stage"] == "transport_finalized"

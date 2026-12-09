@@ -8,8 +8,7 @@ use super::*;
 
 /// Every delivery-attempt record in the log.
 fn delivery_attempts(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    log_text(fx)
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .filter(|entry| entry["event"] == "response_delivery_attempt")

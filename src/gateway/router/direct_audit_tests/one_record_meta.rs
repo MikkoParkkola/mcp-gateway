@@ -26,8 +26,7 @@ pub(super) fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
 
 /// Every row of the log, in order.
 pub(super) fn rows(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
+    log_text(fx)
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
         .collect()
