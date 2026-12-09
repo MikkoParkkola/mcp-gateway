@@ -211,20 +211,51 @@ async fn a_caller_without_the_backend_reads_nothing() {
     assert!(page.occurrences.is_empty());
 }
 
-// TAP.2c: the grant is re-read live at the read: an API key the live config
-// no longer holds reads nothing although its transport saw the backend.
+// TAP.2c: the grant is re-read live at each read. One API-key caller reads
+// while the live config holds its key, and nothing once a swap drops it.
 #[tokio::test]
 async fn a_key_the_live_config_dropped_reads_nothing() {
-    let f = fixture();
-    f.put_tag("e1").await;
-    let mut gone = alice();
-    gone.credential.kind = crate::security::audit::CredentialKind::ApiKey;
-    gone.credential.api_key = Some(crate::events::ApiKeyRef {
-        name: "removed".into(),
-        principal: "alice".into(),
-        digest_tag: Some("tag".into()),
+    use crate::config::{ApiKeyConfig, Config, api_key_digest_spec};
+    let secret = "s-alice";
+    let keyed = |keys: Vec<ApiKeyConfig>| {
+        let mut config = Config::default();
+        config.auth.api_keys = keys;
+        config
+    };
+    let key = ApiKeyConfig {
+        key_sha256: Some(api_key_digest_spec(secret.as_bytes())),
+        name: "alice".into(),
+        backends: vec!["*".into()],
+        ..Default::default()
+    };
+    let with_key = services(keyed(vec![key]));
+    let live = Arc::clone(&with_key.live);
+    let f = fixture_with(with_key);
+    // As the transport presents it (operational_source_tests.rs:67-79).
+    let bare = crate::gateway::auth::principal_of(secret)
+        .storage_form()
+        .to_owned();
+    let mut holder = caller(
+        &crate::gateway::auth::credential_owner_key(
+            &crate::gateway::record_principal::InternalPrincipal::new(bare.clone()),
+        ),
+        &["b"],
+    );
+    holder.credential.kind = crate::security::audit::CredentialKind::ApiKey;
+    holder.credential.api_key = Some(crate::events::ApiKeyRef {
+        name: "alice".into(),
+        principal: bare,
+        digest_tag: Some(crate::gateway::auth::secret_tag(secret)),
     });
-    assert!(f.read(&gone, json!({}), None).await.occurrences.is_empty());
+    f.put_tag("e1").await;
+    let held = f.read(&holder, json!({}), None).await;
+    assert_eq!(tags(&held), ["e1"], "read while the key is live");
+    live.set(keyed(Vec::new()));
+    let dropped = f.read(&holder, json!({}), Some(&held.cursor)).await;
+    assert!(dropped.occurrences.is_empty());
+    assert_eq!(dropped.cursor, held.cursor, "the denied echo");
+    let again = f.read(&holder, json!({}), None).await;
+    assert!(again.occurrences.is_empty(), "nothing from the start either");
 }
 
 // TAP.2d: a keyed occurrence reaches only a reader whose key matches.
