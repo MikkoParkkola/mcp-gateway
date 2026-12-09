@@ -309,10 +309,13 @@ nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
     "Win32_System_Threading",
 ] }
 
@@ -331,7 +334,7 @@ serde_urlencoded = "0.7"
 # MIK-8512: a compressed-body row for the doctor npm lookup (already in Cargo.lock).
 flate2 = "1.1"
 criterion = { version = "0.8", features = ["html_reports"] }
-jsonschema = { version = "0.60.0", default-features = false }
+jsonschema = { version = "0.61.2", default-features = false }
 # MIK-8387 boundary pins: parse the crate's own source (already in Cargo.lock).
 syn = { version = "2.0.119", features = ["full", "visit"] }
 # The mutant-site scan (src/mutant_scan.rs) walks raw token trees (already in Cargo.lock).

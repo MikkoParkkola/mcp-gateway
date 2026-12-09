@@ -1,0 +1,2 @@
+# PR 5699: the stdio advertisement stripper, generalised from Tasks to any extension.
+src/gateway/server/stdio_tasks.rs	strip_extension	1	Recursively removes one extension id from a JSON advertisement; formatting, the serving decisions are made by the tasks Option in serve and by stdio answering events/* -32601.

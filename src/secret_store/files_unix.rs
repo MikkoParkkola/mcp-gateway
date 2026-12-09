@@ -11,6 +11,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use super::{Unlinked, changed};
 use crate::held_dir::{HeldDir, Refused};
 use crate::secret_store::inflight::{expected_owner, judge_owner_only};
 use crate::secret_store::{StoreError, failed};
@@ -23,10 +24,6 @@ pub(super) type Pin = OnceLock<Pinned>;
 pub(super) struct Pinned {
     _held: HeldDir,
     id: (u64, u64),
-}
-
-fn changed() -> StoreError {
-    StoreError::Failed("the secrets directory changed since this store first opened it".into())
 }
 
 /// The secrets directory, held for one call.
@@ -79,14 +76,17 @@ impl Dir {
         self.0.create_private(name)
     }
 
-    pub(super) fn unlink(&self, name: &str) -> io::Result<()> {
-        self.0.unlink(name)
+    pub(super) fn unlink(&self, name: &str) -> io::Result<Unlinked> {
+        self.0.unlink(name).map(|()| Unlinked::Gone)
     }
 
     /// Takes back `name` only while it is still `file`; `Ok(false)`: another
-    /// entry is there now and is left in place.
-    pub(super) fn take_back(&self, name: &str, file: &File) -> io::Result<bool> {
-        self.0.unlink_if_same(name, file)
+    /// entry is there now and is left in place. `file` is closed before the
+    /// caller syncs the directory, as on Windows.
+    pub(super) fn take_back(&self, name: &str, file: File) -> io::Result<bool> {
+        let taken = self.0.unlink_if_same(name, &file);
+        drop(file);
+        taken
     }
 
     /// fsync through the handle, behind the path-keyed test fault seam.

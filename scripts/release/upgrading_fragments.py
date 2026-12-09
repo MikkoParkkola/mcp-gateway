@@ -45,6 +45,7 @@ REQUIRED = ("change", "action")
 GRAMMAR = json.loads(pathlib.Path(__file__).with_name("upgrading-startup-grammar.json").read_text(encoding="utf-8"))
 MARKER = GRAMMAR["marker"]
 ROW = re.compile(r"^\|\s*(\d+)\s*\|")
+CITE_ITEM = re.compile(r"\bUPGRADING (\d+)\b")
 SECTION = re.compile(r"^## (\d+)\. (.*)$")
 
 
@@ -222,6 +223,20 @@ def assemble(doc: str, frozen_max: int, fragments: dict[str, str]) -> tuple[str,
     return "\n".join(lines), numbers[-1]
 
 
+def reference_errors(texts: dict[str, str], frozen_max: int) -> list[str]:
+    """`UPGRADING <n>` above the ceiling names an entry that has no number yet:
+    cite its title, or `upgrading.d/<pr>.md` in the surface inventory, which
+    `assemble` rewrites to the number."""
+    return [
+        f"{path}:{i}: `UPGRADING {m[1]}` is above {FRAGMENT_DIR}/{FROZEN_MAX} ({frozen_max}); "
+        f"name the entry by its title in prose (`{FRAGMENT_DIR}/<pr>.md` is rewritten only in the surface inventory)"
+        for path, text in texts.items()
+        for i, line in enumerate(text.splitlines(), 1)
+        for m in CITE_ITEM.finditer(line)
+        if int(m[1]) > frozen_max
+    ]
+
+
 def check_doc(doc: str, frozen_max: int, fragments: list[Fragment]) -> list[str]:
     """The committed guide grows numbers only through `assemble`, and every
     title (numbered or pending) names one entry."""
@@ -397,6 +412,10 @@ def main(argv: list[str]) -> int:
             errors.append(f"{FRAGMENT_DIR}/{FROZEN_MAX} is missing at the base and in the tree")
         else:
             errors = check_doc(doc, ceiling, parsed) + errors
+            cited = [*(ROOT / "docs").rglob("*.md"), ROOT / "README.md"]
+            cited_texts = {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in cited if p.is_file()}
+            cited_texts |= {f"{FRAGMENT_DIR}/{n}": t for n, t in texts.items()}
+            errors += reference_errors(cited_texts, ceiling)
         for e in errors:
             print(f"error: {e}", file=sys.stderr)
         return 1 if errors else 0

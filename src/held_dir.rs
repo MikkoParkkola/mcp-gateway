@@ -42,15 +42,10 @@ impl HeldDir {
     /// component, then judges the handle: a directory owned by `owner`.
     /// `Ok(None)`: nothing is there.
     pub(crate) fn open_owned(path: &Path, owner: u32) -> Result<Option<Self>, Refused> {
+        let path = last_named(path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let fd = match rustix::fs::openat(rustix::fs::CWD, path, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(e) if e == Errno::NOENT => return Ok(None),
-            // A link at the last component (ELOOP) or not a directory.
-            Err(e) if e == Errno::LOOP || e == Errno::NOTDIR => {
-                return Err(Refused::NotDir);
-            }
-            Err(e) => return Err(Refused::Io(e.into())),
+        let Some(fd) = open_dir(path, flags)? else {
+            return Ok(None);
         };
         let held = Self {
             dir: File::from(fd),
@@ -140,6 +135,69 @@ impl HeldDir {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
             done => done.map(|()| true),
         }
+    }
+}
+
+/// `path` without trailing separators or a terminal `.`, so the last
+/// component opened is the one named: `link/` and `link/.` would resolve a
+/// link there despite `O_NOFOLLOW`.
+fn last_named(path: &Path) -> &Path {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut bytes = path.as_os_str().as_bytes();
+    loop {
+        let rest = bytes
+            .strip_suffix(b"/")
+            .or_else(|| bytes.strip_suffix(b"/."))
+            .filter(|rest| !rest.is_empty());
+        match rest {
+            Some(rest) => bytes = rest,
+            None => break,
+        }
+    }
+    Path::new(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// Opens `path` (already [`last_named`]) as a directory with `flags`.
+/// `Ok(None)`: nothing is there.
+fn open_dir(path: &Path, flags: OFlags) -> Result<Option<rustix::fd::OwnedFd>, Refused> {
+    match rustix::fs::openat(rustix::fs::CWD, path, flags, Mode::empty()) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(e) if e == Errno::NOENT => Ok(None),
+        // A link at the last component (ELOOP) or not a directory.
+        Err(e) if e == Errno::LOOP || e == Errno::NOTDIR => Err(Refused::NotDir),
+        Err(e) => Err(Refused::Io(e.into())),
+    }
+}
+
+/// Sets `mode` on a directory its owner cannot read, so it cannot be opened
+/// for [`HeldDir::open_owned`]: Linux opens it `O_PATH` (no read permission
+/// needed), judges the owner by fstat, and changes the mode through
+/// `/proc/self/fd`, which names that same inode. `Ok(false)`: this platform
+/// (or a missing `/proc`) cannot do that, and nothing was changed.
+pub(crate) fn repair_unreadable(path: &Path, owner: u32, mode: u32) -> Result<bool, Refused> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd as _;
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let Some(fd) = open_dir(last_named(path), flags)? else {
+            return Ok(false);
+        };
+        let stat = rustix::fs::fstat(&fd).map_err(|e| Refused::Io(e.into()))?;
+        if stat.st_uid != owner {
+            return Err(Refused::ForeignOwner);
+        }
+        // fchmod refuses an O_PATH handle; its /proc link reaches the inode.
+        let by_handle = std::format!("/proc/self/fd/{}", fd.as_raw_fd());
+        match std::fs::set_permissions(&by_handle, std::fs::Permissions::from_mode(mode)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(Refused::Io(e)),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, owner, mode);
+        Ok(false)
     }
 }
 
