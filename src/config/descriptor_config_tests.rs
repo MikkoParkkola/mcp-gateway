@@ -368,29 +368,36 @@ fn managed_descriptor_requires_accounts_enabled_while_disabled_store_only_stays_
     ));
 }
 
-/// Google's revoke removes the user's grant for every client in the Cloud
-/// project, so disconnecting one Google descriptor would silently disconnect
-/// any other. Startup allows exactly one `personal_managed` descriptor whose
-/// issuer is Google's, whatever its client id.
+/// Google's revoke removes the user's grant for every client in the same
+/// Cloud project, and config cannot see a client's project, so startup allows
+/// at most one `personal_managed` descriptor whose issuer is Google's,
+/// whatever its client id or provider label.
 #[test]
 fn a_second_google_descriptor_is_refused_at_startup() {
     const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
     const CALENDAR: &str = "https://www.googleapis.com/auth/calendar.readonly";
     const FIRST: &str = "1000.apps.googleusercontent.com";
     let root = tempfile::TempDir::new().unwrap();
+    let mut relabelled = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    relabelled["provider"] = json!("workspace");
 
-    // Distinct clients, and one client shared by two descriptors: both refused,
-    // naming the second account id in map order.
-    for (dir, second_client) in [
-        ("distinct", "2000.apps.googleusercontent.com"),
-        ("shared", FIRST),
+    // Distinct clients, one client shared by two descriptors, and Google's
+    // issuer under another provider label: all refused, naming the second
+    // account id in map order.
+    for (dir, second) in [
+        (
+            "distinct",
+            google_descriptor("2000.apps.googleusercontent.com", CALENDAR),
+        ),
+        ("shared", google_descriptor(FIRST, CALENDAR)),
+        ("relabelled", relabelled),
     ] {
         let fx = fixture(
             &root.path().join(dir),
             true,
             Some(&json!({
                 "a-gmail": google_descriptor(FIRST, GMAIL),
-                "b-calendar": google_descriptor(second_client, CALENDAR),
+                "b-calendar": second,
             })),
         );
         let err = Config::load_evaluated(Some(&fx.config))
@@ -419,4 +426,20 @@ fn a_second_google_descriptor_is_refused_at_startup() {
     );
     Config::load_evaluated(Some(&mixed.config))
         .expect("one Google plus one non-Google descriptor must be accepted");
+
+    // ANCHOR: the match is byte-exact, as the later metadata issuer check is.
+    // An issuer one trailing slash away is not Google's, so a host-wise
+    // matcher that refused it would go red here.
+    let mut slashed = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    slashed["issuer"] = json!("https://accounts.google.com/");
+    let near = fixture(
+        &root.path().join("one-google-one-slashed"),
+        true,
+        Some(&json!({
+            "a-gmail": google_descriptor(FIRST, GMAIL),
+            "b-calendar": slashed,
+        })),
+    );
+    Config::load_evaluated(Some(&near.config))
+        .expect("an issuer that is not byte-equal to Google's is not Google's");
 }

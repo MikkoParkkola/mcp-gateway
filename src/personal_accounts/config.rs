@@ -481,8 +481,10 @@ pub(crate) fn validate_descriptors(
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
 /// Google's revoke removes the user's grant for every OAuth client in the
-/// Cloud project, so disconnecting one Google account would silently
-/// disconnect any other. At most one `personal_managed` descriptor may carry
+/// same Cloud project, so with two Google clients in one project a disconnect
+/// on one silently cuts off the other. Nothing here can see a client's
+/// project, so any second Google descriptor is refused. At most one
+/// `personal_managed` descriptor may carry
 /// Google's issuer: the issuer, not the free `provider` label, makes a
 /// descriptor Google's, and one descriptor means one Google client.
 fn forbid_second_google(

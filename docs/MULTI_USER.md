@@ -571,9 +571,10 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 
 0. Create a **dedicated Google Cloud project** that holds only this
    gateway's OAuth client. When a user disconnects, the gateway revokes their
-   Google token, and Google's revoke removes the user's grant for every client
-   in the project. In a shared project, disconnecting here would also sign the
-   user out of your other apps. For the same reason the gateway refuses to
+   Google token, and Google's revoke removes that user's grant for every client
+   in the same project. In a shared project, your other apps would lose access
+   to the user's Google data and need the user to authorize them again. The
+   gateway cannot see which project a client lives in, so it refuses to
    start with more than one `personal_managed` descriptor whose `issuer` is
    `https://accounts.google.com`: put every Google scope in one descriptor.
 1. In that project: Google Cloud Console -> APIs & Services -> Credentials ->
