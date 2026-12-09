@@ -76,7 +76,7 @@ fn f887_a_leading_dash_name_is_looked_up_as_a_value() {
         let dir = tempfile::tempdir().expect("tempdir");
         let keychain = keychain(dir.path(), UNLOCKED, "printf 'stored'");
         let bytes = keychain.read(name).expect("an unlocked item reads");
-        assert_eq!(bytes.as_bytes(), b"stored", "{name}");
+        assert_eq!(bytes.expose_bytes(), b"stored", "{name}");
         let log = calls(dir.path());
         let last = log.lines().last().unwrap_or_default();
         assert_eq!(
