@@ -5,7 +5,9 @@ versions reach, not only on `main`. `main` is not the 4.0 line.
 
 `release-lines.tsv` maps versions to lines: `release/3.5.x` and
 `docs/ranking-1-release-line` (4.0 pre-releases and 4.0.x) are listed there.
-`main` covers the version in its `Cargo.toml` and up, read at run time.
+`main` covers the version in its `Cargo.toml` and up, read at run time. That
+version is the next unreleased one, so `main` is also listed whenever the line
+holding it is: a draft range ends below it while `main` still has the flaw.
 
 ## The check
 

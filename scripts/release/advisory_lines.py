@@ -94,6 +94,12 @@ def lines_for(ranges, table):
         hit |= {table[i][0] for i, span in enumerate(spans) if _overlaps(rng, span)}
     if not hit:
         raise ValueError("matches no live release line")
+    # main's version is the next unreleased one, so a draft range ends below it
+    # while main still carries the flaw: main goes with the line holding it.
+    main = next((version_key(lo) for line, lo, _ in table if line == "main"), None)
+    for (line, _, _), span in zip(table, spans):
+        if line in hit and main is not None and _overlaps(((main, True), (main, True)), span):
+            hit.add("main")
     return [line for line, _, _ in table if line in hit]
 
 
