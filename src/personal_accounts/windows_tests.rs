@@ -648,3 +648,46 @@ fn wt16b_judged_directory_is_held_until_custody() {
 
 #[path = "windows_legacy_repair_tests.rs"]
 mod legacy_repair;
+
+// TEMPORARY, repeat-proof branch only (never merged): W-T20/A with an 11 s
+// stall at its retry, past the old 10 s clock. Ignored, so the shard skips
+// them; the repeat step runs them with `--ignored`.
+fn tmp_stalled_wt20(row: &'static str) -> impl FnOnce() + Send + 'static {
+    move || {
+        let (_root, settings) = committed();
+        let store = reopen(&settings);
+        let holder = std::fs::File::open(settings.authority_dir.join("authority.json")).unwrap();
+        let holder = std::cell::RefCell::new(Some(holder));
+        instrument::set_hook(Some(retry_guard(row, move || {
+            holder.borrow_mut().take();
+            std::thread::sleep(std::time::Duration::from_secs(11));
+        })));
+        let first = grant();
+        let result = store.refresh_tokens(&alice(), &version(&first), &refreshed(&first));
+        instrument::set_hook(None);
+        assert!(result.is_ok(), "{row}: {result:?}");
+    }
+}
+
+/// Green half: the new rows ride out the stall.
+#[test]
+#[ignore = "repeat-proof branch only"]
+fn tmp_wt20_stall_new_rows() {
+    with_watchdog("TMP-NEW", tmp_stalled_wt20("TMP-NEW"));
+}
+
+/// Red half: a 10 s clock, as the old rows had, fails the same stall.
+#[test]
+#[ignore = "repeat-proof branch only"]
+fn tmp_wt20_stall_old_clock() {
+    let (done, wait) = std::sync::mpsc::channel();
+    let body = tmp_stalled_wt20("TMP-OLD");
+    std::thread::spawn(move || {
+        body();
+        let _ = done.send(());
+    });
+    assert!(
+        wait.recv_timeout(std::time::Duration::from_secs(10)).is_ok(),
+        "TMP-OLD: the 10 s clock ran out"
+    );
+}

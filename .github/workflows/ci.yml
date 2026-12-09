@@ -1408,6 +1408,46 @@ jobs:
         env:
           LIB_EXE: ${{ runner.temp }}\lib-bin\lib-tests.exe
         run: scripts/ci/windows-privileged-rows.ps1 "$env:LIB_EXE"
+      # TEMPORARY, repeat-proof branch only (never merged): each fixed row 20 times, the three filters at once so each
+      # loads the others, then the forced W-T20 stall (green half, then the red half on a 10 s clock).
+      - name: Flake repeat x20 (temporary)
+        if: ${{ !cancelled() && matrix.shard == 'lib-a' }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LIB_EXE: ${{ runner.temp }}\lib-bin\lib-tests.exe
+          CARGO_MANIFEST_DIR: ${{ github.workspace }}
+        run: |
+          $env:MCP_GATEWAY_TEST_HOME_DIR = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\rep-home").FullName
+          $filters = @('wt20_external_holder', 'stored_read_account_tests::http_nonce_alloc::', 'audit_jobs_shutdown_tests::')
+          $bad = 0
+          foreach ($i in 1..20) {
+            $procs = @()
+            for ($k = 0; $k -lt $filters.Count; $k++) {
+              $p = Start-Process -FilePath $env:LIB_EXE -ArgumentList $filters[$k] -NoNewWindow -PassThru `
+                -RedirectStandardOutput "$env:RUNNER_TEMP\rep-$i-$k.out" -RedirectStandardError "$env:RUNNER_TEMP\rep-$i-$k.err"
+              $null = $p.Handle
+              $procs += $p
+            }
+            foreach ($p in $procs) { $p.WaitForExit() }
+            for ($k = 0; $k -lt $procs.Count; $k++) {
+              $code = $procs[$k].ExitCode
+              Write-Output "REPEAT iter=$i filter=$($filters[$k]) exit=$code"
+              if ($code -ne 0) {
+                $bad++
+                Get-Content "$env:RUNNER_TEMP\rep-$i-$k.out", "$env:RUNNER_TEMP\rep-$i-$k.err" -Tail 40
+              }
+            }
+            Select-String -Path "$env:RUNNER_TEMP\rep-$i-1.*" -Pattern 'alloc-meter: ALLOC' | ForEach-Object { "iter=$i $($_.Line)" }
+          }
+          & $env:LIB_EXE tmp_wt20_stall_new_rows --ignored
+          $green = $LASTEXITCODE
+          & $env:LIB_EXE tmp_wt20_stall_old_clock --ignored
+          $red = $LASTEXITCODE
+          Write-Output "FORCED W-T20 new_rows exit=$green (want 0) old_clock exit=$red (want nonzero)"
+          Write-Output "REPEAT failures=$bad of 60"
+          if ($bad -ne 0 -or $green -ne 0 -or $red -eq 0) { exit 1 }
+          exit 0
 
   # The preview sandbox's fetch rows run in the lib's own tests (their fake resolver and dialer are cfg(test), so no
   # shipped build carries a seam) and launch the real gateway binary as the helper. The lib shards run only prebuilt
