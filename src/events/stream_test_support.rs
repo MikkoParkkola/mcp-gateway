@@ -220,10 +220,15 @@ impl Fixture {
             .open_stream(who, open, gate, self.stop.subscribe())
             .await
     }
-    /// Open alice's stream from now with the default heartbeat.
+    /// Open alice's stream from now at the floor heartbeat (five seconds).
     pub(super) async fn open(&self) -> Reader {
-        let opened = self.open_as(caller("alice"), json!({ "name": NAME })).await;
+        let params = json!({ "name": NAME, "heartbeatMs": 5000 });
+        let opened = self.open_as(caller("alice"), params).await;
         Reader::of(opened.expect("opened"))
+    }
+    /// Refuse every access check on this thread until the guard drops.
+    pub(super) fn revoke(&self) -> super::services::forced_verdict::Forced {
+        super::services::forced_verdict::answer(super::services::AccessVerdict::Refuses)
     }
 }
 
@@ -259,4 +264,105 @@ impl Reader {
             other => panic!("expected the terminal item, got {other:?}"),
         }
     }
+    /// Read past every single frame to the close item; the frames read on
+    /// the way, then the close's own.
+    pub(super) async fn until_terminal(&mut self) -> (Vec<Value>, Vec<Value>) {
+        let mut before = Vec::new();
+        loop {
+            match self.item().await {
+                Some(StreamItem::Frame(text)) => {
+                    before.push(serde_json::from_str(&text).expect("JSON"));
+                }
+                Some(StreamItem::Terminal(frames)) => {
+                    let close = frames
+                        .iter()
+                        .map(|text| serde_json::from_str(text).expect("JSON"))
+                        .collect();
+                    return (before, close);
+                }
+                None => panic!("the stream was aborted, not closed"),
+            }
+        }
+    }
 }
+
+/// An API key named `name` whose secret is `name` too, granted backend `b`.
+fn key_config(name: &str) -> crate::config::ApiKeyConfig {
+    crate::config::ApiKeyConfig {
+        key: None,
+        key_sha256: Some(crate::config::api_key_digest_spec(name.as_bytes())),
+        name: name.to_owned(),
+        backends: vec!["b".to_owned()],
+        kind: crate::config::ApiKeyKind::Shared,
+        ..Default::default()
+    }
+}
+
+/// A config holding one API key per name, each named by its own secret.
+pub(super) fn keyed_config(names: &[&str]) -> crate::config::Config {
+    let mut config = crate::config::Config::default();
+    config.auth.api_keys = names.iter().map(|name| key_config(name)).collect();
+    config
+}
+
+/// A fixture whose live config holds the API keys `names`.
+pub(super) fn keyed_fixture(names: &[&str]) -> Fixture {
+    fixture_with(
+        &crate::config::EventsConfig::default(),
+        services(keyed_config(names)),
+    )
+}
+
+/// The caller that presented API key `name`.
+pub(super) fn key_caller(name: &str) -> Caller {
+    let principal = crate::gateway::auth::principal_of(name)
+        .storage_form()
+        .to_owned();
+    let mut who = caller(name);
+    who.credential = Credential {
+        kind: crate::security::audit::CredentialKind::ApiKey,
+        principal: principal.clone(),
+        api_key: Some(super::ApiKeyRef {
+            name: name.to_owned(),
+            principal,
+            digest_tag: Some(crate::gateway::auth::secret_tag(name)),
+        }),
+        expires_at: None,
+        binding: None,
+    };
+    who
+}
+
+impl Fixture {
+    /// Publish a live config holding only the API keys `names`.
+    pub(super) fn keep_keys(&self, names: &[&str]) {
+        let services = self.hub.runtime.services.get().expect("services");
+        services.live.set(keyed_config(names));
+    }
+    /// Open `who`'s stream from now at the floor heartbeat.
+    pub(super) async fn open_for(&self, who: Caller) -> Reader {
+        let params = json!({ "name": NAME, "heartbeatMs": 5000 });
+        Reader::of(self.open_as(who, params).await.expect("opened"))
+    }
+}
+
+/// A frame's method; `result` for the final result frame.
+pub(super) fn method(frame: &Value) -> &str {
+    frame["method"].as_str().unwrap_or("result")
+}
+
+/// The methods of `frames`, in order.
+pub(super) fn methods(frames: &[Value]) -> Vec<&str> {
+    frames.iter().map(method).collect()
+}
+
+/// The error code a `terminated` frame carries.
+pub(super) fn code(frame: &Value) -> i64 {
+    frame["params"]["error"]["code"].as_i64().expect("a code")
+}
+
+pub(super) const ACTIVE: &str = "notifications/events/active";
+pub(super) const EVENT: &str = "notifications/events/event";
+pub(super) const HEARTBEAT: &str = "notifications/events/heartbeat";
+pub(super) const TERMINATED: &str = "notifications/events/terminated";
+pub(super) const RESULT: &str = "result";

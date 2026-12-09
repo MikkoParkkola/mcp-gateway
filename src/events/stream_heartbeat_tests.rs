@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The heartbeat: a data frame carrying the reader's place, on a schedule
+//! that follows only this stream's own frames.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::stream_test_support::{
+    EVENT, Fixture, HEARTBEAT, NAME, Reader, caller, fixture, method,
+};
+
+fn tag(frame: &Value) -> &str {
+    frame["params"]["data"]["tag"].as_str().unwrap_or_default()
+}
+
+fn cursor(frame: &Value) -> String {
+    frame["params"]["cursor"]
+        .as_str()
+        .expect("a cursor")
+        .to_owned()
+}
+
+async fn resume(f: &Fixture, from: &str) -> Reader {
+    let params = json!({ "name": NAME, "cursor": from, "heartbeatMs": 5000 });
+    Reader::of(f.open_as(caller("alice"), params).await.expect("opened"))
+}
+
+// 2.33 and 2.39: a heartbeat arrives within the granted interval, as a
+// frame with a cursor and the subscription id.
+#[tokio::test(start_paused = true)]
+async fn heartbeat_within_granted_interval() {
+    let f = fixture();
+    let opened = tokio::time::Instant::now();
+    let mut reader = f.open().await;
+    let beat = reader.frame().await;
+    assert_eq!(method(&beat), HEARTBEAT);
+    assert_eq!(opened.elapsed(), Duration::from_secs(5));
+    assert!(!cursor(&beat).is_empty());
+    assert_eq!(
+        beat["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        7
+    );
+}
+
+// 2.34: the interval runs from the last frame that went out.
+#[tokio::test(start_paused = true)]
+async fn heartbeat_runs_from_the_last_successful_send() {
+    let f = fixture();
+    let opened = tokio::time::Instant::now();
+    let mut reader = f.open().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    f.put("e1").await;
+    assert_eq!(tag(&reader.frame().await), "e1");
+    assert_eq!(method(&reader.frame().await), HEARTBEAT);
+    assert_eq!(opened.elapsed(), Duration::from_secs(8), "3 s + 5 s");
+}
+
+// 2.36: a heartbeat's cursor resumes exactly where the stream is: after
+// what was written, before what was not.
+#[tokio::test(start_paused = true)]
+async fn heartbeat_cursor_never_passes_an_unwritten_event() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.put("e1").await;
+    assert_eq!(tag(&reader.frame().await), "e1");
+    let beat = reader.frame().await;
+    assert_eq!(method(&beat), HEARTBEAT);
+    drop(reader);
+    f.put("e2").await;
+    let mut again = resume(&f, &cursor(&beat)).await;
+    assert_eq!(tag(&again.frame().await), "e2", "e1 is not repeated");
+}
+
+// 2.37: two heartbeats never carry the same bytes, whether the interval
+// was quiet or held traffic hidden from this reader; both resume alike.
+#[tokio::test(start_paused = true)]
+async fn consecutive_heartbeat_cursors_always_differ_in_bytes_and_resume_alike() {
+    for hidden_traffic in [false, true] {
+        let f = fixture();
+        let params = json!({ "name": NAME, "arguments": {"only": "mine"}, "heartbeatMs": 5000 });
+        let opened = f.open_as(caller("alice"), params.clone()).await;
+        let mut reader = Reader::of(opened.expect("opened"));
+        let first = cursor(&reader.frame().await);
+        if hidden_traffic {
+            f.put("theirs").await;
+        }
+        let second = cursor(&reader.frame().await);
+        assert_ne!(first, second, "hidden traffic: {hidden_traffic}");
+        drop(reader);
+        f.put("mine").await;
+        for from in [first, second] {
+            let mut params = params.clone();
+            params["cursor"] = json!(from);
+            let opened = f.open_as(caller("alice"), params).await;
+            let mut again = Reader::of(opened.expect("opened"));
+            assert_eq!(tag(&again.frame().await), "mine");
+        }
+    }
+}
+
+// 2.38: an occurrence for another reader's arguments writes nothing here
+// and does not move this stream's next heartbeat.
+#[tokio::test(start_paused = true)]
+async fn other_callers_occurrence_writes_nothing() {
+    let f = fixture();
+    let opened = tokio::time::Instant::now();
+    let params = json!({ "name": NAME, "arguments": {"only": "mine"}, "heartbeatMs": 5000 });
+    let stream = f.open_as(caller("alice"), params).await;
+    let mut reader = Reader::of(stream.expect("opened"));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    f.put("theirs").await;
+    assert_eq!(method(&reader.frame().await), HEARTBEAT, "no frame for it");
+    assert_eq!(opened.elapsed(), Duration::from_secs(5), "not re-armed");
+    // Control: one that matches is written at once.
+    f.put("mine").await;
+    let before = tokio::time::Instant::now();
+    assert_eq!(method(&reader.frame().await), EVENT);
+    assert_eq!(before.elapsed(), Duration::ZERO);
+}
