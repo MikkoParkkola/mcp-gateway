@@ -51,12 +51,15 @@ struct Script {
     received: Received,
     status: Arc<AtomicU16>,
     by_hint: ByHint,
+    // One-shot, parks before the request is recorded (test_pause::Slot).
+    hold: Arc<crate::test_pause::Slot>,
 }
 
 async fn revoke_endpoint(
     State(script): State<Script>,
     Form(form): Form<BTreeMap<String, String>>,
 ) -> (StatusCode, String) {
+    script.hold.pause().await;
     let field = |name: &str| form.get(name).cloned().unwrap_or_default();
     let hint = field("token_type_hint");
     script
@@ -168,6 +171,7 @@ pub(crate) struct RevokeFixture {
     pub(crate) received: Received,
     status: Arc<AtomicU16>,
     by_hint: ByHint,
+    revoke_hold: Arc<crate::test_pause::Slot>,
     pub(crate) token: Arc<TokenScript>,
     /// The descriptors custody bootstrapped, for a gateway config that must
     /// describe the same accounts.
@@ -286,10 +290,12 @@ impl RevokeFixture {
         let received = Received::default();
         let status = Arc::new(AtomicU16::new(200));
         let by_hint = ByHint::default();
+        let revoke_hold = Arc::new(crate::test_pause::Slot::default());
         let script = Script {
             received: Arc::clone(&received),
             status: Arc::clone(&status),
             by_hint: Arc::clone(&by_hint),
+            hold: Arc::clone(&revoke_hold),
         };
         let token = Arc::new(TokenScript::default());
         let router = Router::new()
@@ -321,6 +327,7 @@ impl RevokeFixture {
             received,
             status,
             by_hint,
+            revoke_hold,
             token,
             descriptors,
             clock,
@@ -340,6 +347,12 @@ impl RevokeFixture {
     /// Script the next `/revoke` answers.
     pub(crate) fn answer(&self, status: u16) {
         self.status.store(status, Ordering::SeqCst);
+    }
+
+    /// Park the next `/revoke` before it is recorded, until released.
+    pub(crate) fn hold_revoke(&self) -> token::Hold {
+        let (entered, release) = self.revoke_hold.arm();
+        token::Hold { entered, release }
     }
 
     /// Script the `/revoke` answer for one `token_type_hint`, body included.
