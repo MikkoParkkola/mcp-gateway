@@ -317,6 +317,9 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             return Ok(lease_of(account, &current));
         }
         let expected = version_of(&current);
+        if let Some(fenced) = self.fence_held_drift(account, &current, &expected) {
+            return fenced;
+        }
         match self.provider.refresh(account, &current).await {
             Ok(rotated) => self.apply(account, &current, &expected, rotated),
             // Transient. Nothing durable moves, so the account stays connected
@@ -349,6 +352,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             return Ok(RejectionOutcome::Stale);
         }
         let expected = version_of(&current);
+        // The fence only ever answers with a refusal, as below.
+        if let Some(fenced) = self.fence_held_drift(account, &current, &expected) {
+            return fenced.map(|_| RejectionOutcome::Stale);
+        }
         match self.store.claim_forced_refresh(account, &expected)? {
             ForceClaim::Claimed => {}
             ForceClaim::AlreadyForced => return Ok(RejectionOutcome::AlreadyForced),
@@ -491,18 +498,21 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         let mut scopes = rotated.scopes.unwrap_or_else(|| current.scopes.clone());
         scopes.sort();
         scopes.dedup();
-        let authorization_epoch = match self.provider.google_scopes(account) {
-            // The Google rule (`scope.rs`): the held set and the new one must
-            // both match the CURRENT descriptor. Anything else needs a new
-            // consent, so the grant is fenced the way a rejected one is.
-            Some(configured) => {
-                let compared = |held: &[String]| compare_google(held, &configured);
-                let equal = ScopeComparison::Equal;
-                if compared(&current.scopes) != equal || compared(&scopes) != equal {
-                    tracing::warn!("refresh scopes differ from the account descriptor; fencing");
-                    return self.fence_after_invalid_grant(account, expected);
-                }
-                current.authorization_epoch
+        let authorization_epoch = match self.google_comparison(account, &scopes) {
+            // The Google rule (`scope.rs`): the held set was checked against
+            // the CURRENT descriptor before the provider was asked
+            // (`fence_held_drift`); the new set must match it too. Anything
+            // else needs a new consent, so the grant is fenced the way a
+            // rejected one is.
+            Some(ScopeComparison::Equal) => current.authorization_epoch,
+            Some(comparison) => {
+                tracing::warn!(
+                    ?comparison,
+                    set = "refreshed",
+                    scopes = ?scopes,
+                    "refresh scopes differ from the account descriptor; fencing"
+                );
+                return self.fence_after_invalid_grant(account, expected);
             }
             None => neutral_epoch(current, &scopes)?,
         };
@@ -548,6 +558,40 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             // rejection has nothing to apply to and nothing was written.
             FenceOutcome::Superseded => Err(self.superseded(account)),
         }
+    }
+
+    /// The Google rule's verdict on `scopes` against the account's CURRENT
+    /// descriptor; `None` when that descriptor does not follow the rule.
+    fn google_comparison(
+        &self,
+        account: &AccountKey,
+        scopes: &[String],
+    ) -> Option<ScopeComparison> {
+        let configured = self.provider.google_scopes(account)?;
+        Some(compare_google(scopes, &configured))
+    }
+
+    /// Fence a Google grant whose HELD scopes already differ from the
+    /// descriptor, before any provider round trip: the drift is known now, so
+    /// an unavailable provider must not keep the grant connected. `None`
+    /// means the refresh carries on.
+    fn fence_held_drift(
+        &self,
+        account: &AccountKey,
+        current: &GrantRecord,
+        expected: &GrantVersion,
+    ) -> Option<Result<CredentialLease, AccountServiceError>> {
+        let comparison = self.google_comparison(account, &current.scopes)?;
+        if comparison == ScopeComparison::Equal {
+            return None;
+        }
+        tracing::warn!(
+            ?comparison,
+            set = "held",
+            scopes = ?current.scopes,
+            "held scopes differ from the account descriptor; fencing"
+        );
+        Some(self.fence_after_invalid_grant(account, expected))
     }
 
     /// Why a rotation lost, in the caller's vocabulary. The compare-and-swap

@@ -5,9 +5,10 @@
 //! A Google grant must hold exactly the scopes its CURRENT descriptor
 //! configures. Identity scopes are ignored on both sides: Google adds and
 //! drops `openid`, `email` and `profile`, and answers either spelling of the
-//! last two. Any other scope must be an absolute `https:` URL, which is how
-//! Google names every API scope; anything else is refused and logged rather
-//! than guessed at.
+//! last two. Any other scope must start with the literal prefix `https://`,
+//! the form every Google API scope takes; nothing else about it is parsed or
+//! validated as a URL. A scope without that prefix is refused and logged
+//! rather than guessed at.
 //!
 //! Only descriptors whose provider is `google` follow this rule. Other
 //! providers keep their own consent and refresh rules: an exact comparison
@@ -45,7 +46,8 @@ pub(crate) fn is_google(descriptor: &AccountDescriptor) -> bool {
 }
 
 /// The scopes that carry API access, identity scopes dropped. `None` when a
-/// scope is neither an identity scope nor an `https:` URL.
+/// scope is neither an identity scope nor starts with `https://` (a literal
+/// prefix check, not URL validation).
 fn normalised(scopes: &[String]) -> Option<BTreeSet<&str>> {
     let mut kept = BTreeSet::new();
     for scope in scopes {

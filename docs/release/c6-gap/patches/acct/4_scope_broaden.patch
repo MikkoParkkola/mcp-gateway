@@ -2,12 +2,12 @@ diff --git a/src/personal_accounts/service.rs b/src/personal_accounts/service.rs
 index c60c10a99..f4da941c0 100644
 --- a/src/personal_accounts/service.rs
 +++ b/src/personal_accounts/service.rs
-@@ -504,7 +504,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
-                 }
-                 current.authorization_epoch
-             }
--            None => neutral_epoch(current, &scopes)?,
-+            None => current.authorization_epoch,
-         };
-         let next = GrantRecord {
-             token_revision: current
+@@ -244,7 +244,7 @@ fn expired(record: &GrantRecord) -> bool {
+ /// The provider-neutral refresh rule, for descriptors the Google rule does
+ /// not cover: the authorization epoch the refreshed grant carries.
+ fn neutral_epoch(current: &GrantRecord, scopes: &[String]) -> Result<u64, AccountServiceError> {
+-    if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
++    if false && scopes.iter().any(|scope| !current.scopes.contains(scope)) {
+         // A refresh may narrow what the user granted. It may never widen
+         // it: that is a new consent, and the user has not given it.
+         return Err(AccountServiceError::ScopeBroadeningRefused);
