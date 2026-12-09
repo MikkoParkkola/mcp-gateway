@@ -396,4 +396,18 @@ mod tests {
         .to_meta();
         assert_eq!(onward["tracestate"], json!("a=1,\tb=2"));
     }
+
+    #[test]
+    fn a_tracestate_over_32_members_counting_empties_is_dropped() {
+        // 30 real members and 3 empty ones: the comma cap the stdio and audit
+        // route always applied must still drop it.
+        let real: Vec<String> = (0..30).map(|i| format!("k{i}=v")).collect();
+        let onward = TraceContext::from_meta(&json!({
+            "traceparent": TRACEPARENT,
+            "tracestate": format!("{},,,", real.join(",")),
+        }))
+        .expect("the traceparent is valid")
+        .to_meta();
+        assert!(onward.get("tracestate").is_none(), "got {onward}");
+    }
 }

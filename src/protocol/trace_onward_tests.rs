@@ -186,3 +186,24 @@ fn tracestate_over_32_members_or_512_bytes_is_refused() {
     assert!(!valid_tracestate(&over), "513 bytes is dropped whole");
     assert!(!valid_tracestate(&format!("a={}", "x".repeat(257))));
 }
+
+#[test]
+fn empty_members_count_toward_the_32_member_limit() {
+    // 30 real members and 3 empty ones: 33 list-members, short, unique keys.
+    let real: Vec<String> = (0..30).map(|i| format!("k{i}=v")).collect();
+    let over = format!("{},,,", real.join(","));
+    assert!(!valid_tracestate(&over), "33 members with empties relayed");
+    let at_limit = format!("{},,", real.join(","));
+    assert!(valid_tracestate(&at_limit), "32 members with empties refused");
+}
+
+#[test]
+fn a_version_00_parent_not_exactly_55_bytes_is_malformed() {
+    for raw in [
+        format!("{}-", traceparent("01")),
+        format!("{}-{}", traceparent("01"), "a".repeat(10_000)),
+    ] {
+        let (_, pair) = run(json!({ "traceparent": raw }));
+        assert_eq!(pair, None, "{} bytes accepted", raw.len());
+    }
+}

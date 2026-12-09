@@ -45,14 +45,38 @@ impl Seen {
     }
 }
 
+/// The capture backend's thread, stopped and joined when the test ends.
+struct Backend {
+    addr: std::net::SocketAddr,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Wake the blocked accept; the loop sees the flag and returns.
+        let _ = std::net::TcpStream::connect(self.addr);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// A backend that reports every POST before answering it. With `expire`, a
 /// call without the fresh session is answered 404 (expired) first.
-fn capturing_server(expire: bool) -> (String, std::sync::mpsc::Receiver<Seen>) {
+fn capturing_server(expire: bool) -> (String, std::sync::mpsc::Receiver<Seen>, Backend) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let url = format!("http://{}/mcp", listener.local_addr().expect("address"));
+    let addr = listener.local_addr().expect("address");
+    let url = format!("http://{addr}/mcp");
     let (report, seen) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let thread = std::thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
+            if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let (first, headers, body) = read_request(&stream);
             if !first.starts_with("POST") {
                 respond(&stream, "405 Method Not Allowed", "", "");
@@ -78,7 +102,12 @@ fn capturing_server(expire: bool) -> (String, std::sync::mpsc::Receiver<Seen>) {
             }
         }
     });
-    (url, seen)
+    let backend = Backend {
+        addr,
+        stop,
+        thread: Some(thread),
+    };
+    (url, seen, backend)
 }
 
 fn transport_at(url: &str, configured: &[(&str, &str)]) -> Arc<HttpTransport> {
@@ -160,7 +189,7 @@ fn assert_onward(seen: &Seen) -> String {
 #[tokio::test]
 async fn a_valid_parent_reaches_the_backend_with_a_new_span_in_both_carriers() {
     for era in [None, Some(PeerEra::Modern)] {
-        let (url, seen) = capturing_server(false);
+        let (url, seen, _backend) = capturing_server(false);
         let transport = transport_at(&url, &[]);
         send_call(&transport, call_params(traced_meta()), &[], era)
             .await
@@ -192,7 +221,7 @@ async fn a_valid_parent_reaches_the_backend_with_a_new_span_in_both_carriers() {
 #[tokio::test]
 async fn no_inbound_context_sends_no_trace() {
     for era in [None, Some(PeerEra::Modern)] {
-        let (url, seen) = capturing_server(false);
+        let (url, seen, _backend) = capturing_server(false);
         let transport = transport_at(&url, &[]);
         let params = json!({ "name": "t", "arguments": {} });
         send_call(&transport, params, &[], era)
@@ -210,7 +239,7 @@ async fn no_inbound_context_sends_no_trace() {
 /// sibling `_meta` survives.
 #[tokio::test]
 async fn a_malformed_parent_is_stripped_with_its_state_and_baggage() {
-    let (url, seen) = capturing_server(false);
+    let (url, seen, _backend) = capturing_server(false);
     let transport = transport_at(&url, &[]);
     let meta = json!({
         "traceparent": format!("00-{TRACE}-{PARENT}"),
@@ -232,7 +261,7 @@ async fn a_malformed_parent_is_stripped_with_its_state_and_baggage() {
 /// T9 on the wire: a duplicate-key tracestate is dropped, the parent kept.
 #[tokio::test]
 async fn an_invalid_tracestate_is_dropped_from_both_carriers() {
-    let (url, seen) = capturing_server(false);
+    let (url, seen, _backend) = capturing_server(false);
     let transport = transport_at(&url, &[]);
     let meta = json!({ "traceparent": inbound_parent(), "tracestate": "a=1,a=2" });
     send_call(&transport, call_params(meta), &[], None)
@@ -248,7 +277,7 @@ async fn an_invalid_tracestate_is_dropped_from_both_carriers() {
 /// caller's ORIGINAL parent, header and `_meta` identical within each.
 #[tokio::test]
 async fn each_resend_attempt_gets_its_own_span_from_the_original_parent() {
-    let (url, seen) = capturing_server(true);
+    let (url, seen, _backend) = capturing_server(true);
     let transport = transport_at(&url, &[]);
     set_default_session(&transport, "stale-session");
     // Permitted: a call the backend annotated as safe to re-issue.
@@ -279,7 +308,7 @@ async fn a_configured_trace_header_is_never_sent() {
         ("tracestate", "forged=1"),
         ("baggage", "forged=1"),
     ];
-    let (url, seen) = capturing_server(false);
+    let (url, seen, _backend) = capturing_server(false);
     let transport = transport_at(&url, &configured);
     let untraced = json!({ "name": "t", "arguments": {} });
     send_call(&transport, untraced, &[], None)
@@ -303,7 +332,7 @@ async fn a_configured_trace_header_is_never_sent() {
 /// T5c: a per-call extra header is overridden the same way.
 #[tokio::test]
 async fn a_per_call_trace_header_never_overrides_the_derived_one() {
-    let (url, seen) = capturing_server(false);
+    let (url, seen, _backend) = capturing_server(false);
     let transport = transport_at(&url, &[]);
     let extra = vec![
         (
@@ -326,27 +355,65 @@ async fn a_per_call_trace_header_never_overrides_the_derived_one() {
     assert_eq!(calls[1].header("baggage"), None);
 }
 
-/// T5d: the header builder every listener post starts from carries no
-/// configured trace header (the listener's own merges clear it again).
+/// Lends a credential that carries a trace pair and baggage of its own.
+struct TracingLender;
+
+impl crate::transport::upstream_tap::CredentialSource for TracingLender {
+    fn with_credential<'a>(
+        &'a self,
+        send: crate::transport::upstream_tap::CredentialedSend<'a>,
+    ) -> futures::future::BoxFuture<'a, crate::Result<reqwest::Response>> {
+        let lent = vec![
+            (
+                "traceparent".to_owned(),
+                format!("00-{}-{PARENT}-01", "c".repeat(32)),
+            ),
+            ("tracestate".to_owned(), "lender=1".to_owned()),
+            ("baggage".to_owned(), "lender=1".to_owned()),
+        ];
+        Box::pin(async move { send(lent.into()).await })
+    }
+
+    fn identity_key(&self) -> Option<&str> {
+        Some("idp:trace")
+    }
+}
+
+/// T5d: the listener's POST as the backend receives it, after the lender's
+/// headers are merged, carries no trace header and no trace `_meta`; nor does
+/// a gateway listener's header build with a configured one.
 #[tokio::test]
-async fn a_listener_post_with_a_configured_traceparent_sends_none() {
-    let transport = transport_at(
-        "http://localhost/mcp",
-        &[(
-            "traceparent",
-            "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-00f067aa0ba902b7-01",
-        )],
-    );
+async fn a_listener_post_with_a_lent_or_configured_traceparent_sends_none() {
+    let configured = [(
+        "traceparent",
+        "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-00f067aa0ba902b7-01",
+    )];
+    let (url, seen, _backend) = capturing_server(false);
+    let transport = transport_at(&url, &configured);
+    transport.set_detected(Some(true));
+    let source: Arc<dyn crate::transport::upstream_tap::CredentialSource> =
+        Arc::new(TracingLender);
+    let credential = crate::transport::upstream_tap::ListenerCredential {
+        identity_key: Some("idp:trace".to_owned()),
+        source: Some(source),
+    };
+    transport
+        .per_user_session("trace-lent-listener", credential)
+        .await
+        .expect("an own session");
+    let posts: Vec<Seen> = seen.try_iter().collect();
+    assert!(!posts.is_empty(), "premise: the probe POST reached the backend");
+    for post in &posts {
+        for key in ["traceparent", "tracestate", "baggage"] {
+            assert_eq!(post.header(key), None, "{} sent {key}", post.method());
+            assert_eq!(post.meta(key), None, "{} sent _meta {key}", post.method());
+        }
+    }
     for mode in [
         HeaderMode::Request { method: "listen" },
         HeaderMode::Notify,
         HeaderMode::Sse,
     ] {
-        let map = transport
-            .build_lent_headers(mode, None)
-            .await
-            .expect("headers");
-        assert!(!map.contains_key("traceparent"), "lent");
         let map = transport
             .build_mcp_headers(mode, None, &[])
             .await
@@ -355,11 +422,48 @@ async fn a_listener_post_with_a_configured_traceparent_sends_none() {
     }
 }
 
+/// The legacy cancel POST for a dropped attempt carries no trace header and
+/// none of the caller's trace `_meta`: it is not part of the cancelled span.
+#[tokio::test]
+async fn a_cancel_post_carries_no_trace_context() {
+    let (url, seen, _backend) = capturing_server(false);
+    let transport = transport_at(&url, &[]);
+    let request = JsonRpcRequest {
+        jsonrpc: "2.0".to_owned(),
+        id: RequestId::Number(7),
+        method: "tools/call".to_owned(),
+        params: Some(call_params(traced_meta())),
+    };
+    let (attempt, onward) = super::super::trace_forward::attempt(&request);
+    let mut headers = reqwest::header::HeaderMap::new();
+    super::super::trace_forward::install(&mut headers, onward.as_ref());
+    assert!(headers.contains_key("traceparent"), "premise: a pair installed");
+    let sent = attempt.as_ref().unwrap_or(&request);
+    drop(super::super::cancel_guard::CancelOnDrop::arm(
+        &transport.client,
+        &url,
+        &headers,
+        sent,
+        None,
+    ));
+    let cancel = tokio::task::spawn_blocking(move || {
+        seen.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    .expect("joined")
+    .expect("the cancel POST reached the backend");
+    assert_eq!(cancel.method(), "notifications/cancelled");
+    for key in ["traceparent", "tracestate", "baggage"] {
+        assert_eq!(cancel.header(key), None, "cancel sent {key}");
+        assert_eq!(cancel.meta(key), None, "cancel sent _meta {key}");
+    }
+}
+
 /// T6: a notification carrying caller params gets the same treatment.
 #[tokio::test]
 async fn a_notification_carries_the_onward_pair_and_no_baggage() {
     for era in [None, Some(PeerEra::Modern)] {
-        let (url, seen) = capturing_server(false);
+        let (url, seen, _backend) = capturing_server(false);
         let transport = transport_at(&url, &[]);
         let params = json!({ "_meta": traced_meta() });
         transport
@@ -369,49 +473,79 @@ async fn a_notification_carries_the_onward_pair_and_no_baggage() {
         let sent: Vec<Seen> = seen.try_iter().collect();
         let note = sent.last().expect("the notification reached the backend");
         assert_onward(note);
+        let state = "congo=t61rcWkgMzE";
+        assert_eq!(note.header("tracestate").as_deref(), Some(state), "{era:?}");
+        assert_eq!(note.meta("tracestate"), Some(json!(state)), "{era:?}");
         assert_eq!(note.header("baggage"), None, "{era:?}");
         assert_eq!(note.meta("baggage"), None, "{era:?}");
     }
 }
 
-/// T11: every POST in this transport is classified. The two that carry
-/// caller params derive the pair; the rest send only gateway-built bodies.
-/// Counted by request construction, not by body encoding.
+/// T11: every POST in the transport tree is classified by the fn that builds
+/// it. The two that carry caller params derive the pair; the rest send only
+/// gateway-built bodies, and their wire tests above (the cancel POST, the
+/// listener POST) assert no caller trace `_meta` reaches the backend.
 #[test]
 fn every_http_post_is_classified() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport/http");
-    let expected = [
-        ("requests.rs", 2), // S1 send_request_with_headers, S2 send_notification
-        ("cancel_guard.rs", 1),
-        ("sse_listen.rs", 2),
-        ("streamable_listen.rs", 2),
-        ("listen.rs", 1),
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport");
+    let mut expected = vec![
+        // Derive the pair from the caller's own `_meta`, per attempt.
+        ("http/requests.rs", "post_and_read"), // via send_request_with_headers
+        ("http/requests.rs", "send_notification"),
+        // Gateway-built bodies, trace headers cleared.
+        ("http/cancel_guard.rs", "drop"),
+        ("http/listen.rs", "open_listen_as"),
+        ("http/sse_listen.rs", "notify"),
+        ("http/sse_listen.rs", "request_unscrubbed"),
+        ("http/streamable_listen.rs", "call"),
+        ("http/streamable_listen.rs", "notify"),
     ];
+    expected.sort_unstable();
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(&dir).expect("the transport dir") {
-        let path = entry.expect("an entry").path();
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let rust = path.extension().is_some_and(|ext| ext == "rs");
-        if !rust || name.ends_with("_tests.rs") || name == "tests.rs" {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).expect("readable");
-        let posts = [".post(", "Method::POST", "::post("]
-            .iter()
-            .map(|needle| source.matches(needle).count())
-            .sum::<usize>();
-        if posts > 0 {
-            found.push((name, posts));
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a transport dir") {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            let rust = path.extension().is_some_and(|ext| ext == "rs");
+            if !rust || name.ends_with("tests.rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+            let source = std::fs::read_to_string(&path).expect("readable");
+            let mut enclosing = String::new();
+            for line in source.lines() {
+                let code = line.trim_start();
+                if code.starts_with("//") {
+                    continue;
+                }
+                if let Some(at) = format!(" {code}").find(" fn ") {
+                    let rest = &code[at + 3..];
+                    let end = rest.find(['(', '<']).unwrap_or(rest.len());
+                    enclosing = rest[..end].trim().to_owned();
+                }
+                if [".post(", "Method::POST", "::post("]
+                    .iter()
+                    .any(|needle| code.contains(needle))
+                {
+                    found.push((rel.replace('\\', "/"), enclosing.clone()));
+                }
+            }
         }
     }
-    found.sort();
-    let mut expected: Vec<(String, usize)> = expected
+    found.sort_unstable();
+    let expected: Vec<(String, String)> = expected
         .iter()
-        .map(|(n, c)| ((*n).to_owned(), *c))
+        .map(|(f, n)| ((*f).to_owned(), (*n).to_owned()))
         .collect();
-    expected.sort();
     assert_eq!(
         found, expected,
-        "classify the new POST, then update this list"
+        "classify the new POST by its fn, then update this list"
     );
 }
