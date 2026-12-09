@@ -80,7 +80,7 @@ Rules:
   dead-lettered `firewall_blocked`.
 - **Caps**: subscriptions with the same cron, timezone and label share one
   timer. A principal holding 20 distinct timers is refused a new one with
-  `-32013`, and so is any subscribe past 1000 timers across all principals.
+  `-32025`, and so is any subscribe past 1000 timers across all principals.
 - **Missed ticks are not sent late.** A tick due while the gateway was down
   is skipped, and so is one the gateway could not check in its own minute
   while running (a stalled runtime or a clock step): there is no catch-up. A restart within the same minute does not repeat a tick: the
