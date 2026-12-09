@@ -26,6 +26,9 @@ pub(crate) struct TapPage {
     pub cursor: String,
     /// Occurrences after the given cursor were evicted before this read.
     pub truncated: bool,
+    /// The read stopped at `max` or the page byte bound with occurrences
+    /// still after the returned cursor.
+    pub more: bool,
 }
 
 /// The rings of every offered type.
@@ -50,6 +53,7 @@ impl EventsHub {
             occurrences: Vec::new(),
             cursor: String::new(),
             truncated: false,
+            more: false,
         })
     }
 

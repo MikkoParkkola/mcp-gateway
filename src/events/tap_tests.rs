@@ -339,23 +339,25 @@ async fn a_cursor_at_the_ring_edge_is_not_truncated() {
     assert_eq!(tags(&page).first().map(String::as_str), Some("e1"));
 }
 
-// CUR.1: a tampered cursor goes the truncated way; garbage is refused.
+// CUR.1: a cursor that does not unseal, tampered or garbage, is a truncated
+// page with a fresh cursor, never an error (SEP-3415: a stale cursor is never
+// a JSON-RPC error).
 #[tokio::test]
-async fn a_tampered_cursor_is_truncated_and_garbage_refused() {
+async fn a_cursor_that_does_not_unseal_is_a_truncated_page() {
     let f = fixture();
     let cursor = cursor_after_e0(&f, 1).await;
     let mut bytes = cursor.into_bytes();
-    let last = bytes.len() - 2;
-    bytes[last] = if bytes[last] == b'A' { b'B' } else { b'A' };
+    let last = bytes.len().saturating_sub(2);
+    if let Some(byte) = bytes.get_mut(last) {
+        *byte = if *byte == b'A' { b'B' } else { b'A' };
+    }
     let tampered = String::from_utf8(bytes).expect("ascii");
-    let page = f.read(&alice(), json!({}), Some(&tampered)).await;
-    assert!(page.truncated);
-    assert_eq!(tags(&page), ["e0", "e1"], "from the oldest retained");
-    let garbage = f
-        .hub
-        .read_after(&alice(), NAME, &json!({}), Some("!not a cursor!"), 10)
-        .await;
-    assert!(garbage.is_err());
+    for bad in [tampered.as_str(), "!not a cursor!", ""] {
+        let page = f.read(&alice(), json!({}), Some(bad)).await;
+        assert!(page.truncated, "{bad:?}");
+        assert_eq!(tags(&page), ["e0", "e1"], "from the oldest retained");
+        assert!(!page.cursor.is_empty() && page.cursor != bad, "a fresh cursor");
+    }
 }
 
 // CUR.2: a cursor says nothing readable and is the caller's own.
@@ -484,8 +486,32 @@ async fn a_page_is_bounded_in_bytes() {
     assert!(size <= super::tap::PAGE_BYTES, "{size}");
     let n = first.occurrences.len();
     assert!((1..8).contains(&n), "{n}");
+    assert!(first.more, "cut by bytes with more after it");
     let next = f.read(&alice(), json!({}), Some(&first.cursor)).await;
     assert_eq!(tags(&next).first(), Some(&format!("e{n}")));
+}
+
+// MORE.1: a page cut at `max` says there is more; the last page does not.
+#[tokio::test]
+async fn a_page_cut_at_max_says_there_is_more() {
+    let f = fixture();
+    for tag in ["e0", "e1", "e2"] {
+        f.put_tag(tag).await;
+    }
+    let read = |after: Option<String>| {
+        let hub = Arc::clone(&f.hub);
+        async move {
+            hub.read_after(&alice(), NAME, &json!({}), after.as_deref(), 2)
+                .await
+                .expect("read")
+        }
+    };
+    let first = read(None).await;
+    assert_eq!(tags(&first), ["e0", "e1"]);
+    assert!(first.more);
+    let last = read(Some(first.cursor)).await;
+    assert_eq!(tags(&last), ["e2"]);
+    assert!(!last.more, "nothing after it");
 }
 
 // FW.1: an occurrence whose delivery body cannot be sent is left out of the
