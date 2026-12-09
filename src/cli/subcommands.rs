@@ -21,7 +21,7 @@ pub use trust::{
 #[derive(Subcommand, Debug)]
 pub(crate) enum CapCommand {
     /// A running gateway's capabilities, edited as the web UI edits them
-    #[command(subcommand)]
+    #[command(subcommand, after_help = super::remote_admin::CAP_REMOTE_EXAMPLES)]
     Remote(super::remote_admin::CapRemoteCommand),
 
     /// Check that a capability YAML file is well-formed and complete

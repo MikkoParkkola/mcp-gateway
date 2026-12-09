@@ -233,3 +233,8 @@ pub(crate) enum CapRemoteCommand {
         remote: RemoteArgs,
     },
 }
+
+/// `cap remote --help`'s examples, one per common read and check.
+pub(super) const CAP_REMOTE_EXAMPLES: &str = "Examples:\n  mcp-gateway cap remote list\n  \
+     mcp-gateway cap remote show weather\n  \
+     mcp-gateway cap remote validate weather --file weather.yaml\n";
