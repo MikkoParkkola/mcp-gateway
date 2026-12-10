@@ -615,11 +615,13 @@ jobs:
   # Fail-open as scope: a later step skips only when that step SUCCEEDED and said docs_only=true.
   check:
     name: "Clippy (pedantic): lint parts"
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: &clippy-part-if ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Decide whether the change is docs-only
+      # Anchored: check-registry and check-probes run this same decision (*clippy-docs-decision).
+      - &clippy-docs-decision
+        name: Decide whether the change is docs-only
         id: docs
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -669,25 +671,11 @@ jobs:
   # including its own `docs` step: no wait on `scope`.
   check-registry:
     name: "Clippy (pedantic): registry ban and release build"
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: *clippy-part-if
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Decide whether the change is docs-only
-        id: docs
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          MERGE_SHA: ${{ github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # A broken classifier fails this step, so every later step runs.
-          bash scripts/ci/changed-scope.sh --self-test
-          bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
-          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
+      - *clippy-docs-decision
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         if: *not-docs-only
         with:
@@ -737,25 +725,11 @@ jobs:
 
   check-probes:
     name: "Clippy (pedantic): clock lint, read token, CodeQL paths"
-    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: *clippy-part-if
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Decide whether the change is docs-only
-        id: docs
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          MERGE_SHA: ${{ github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # A broken classifier fails this step, so every later step runs.
-          bash scripts/ci/changed-scope.sh --self-test
-          bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
-          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
+      - *clippy-docs-decision
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         if: *not-docs-only
         with:
@@ -789,15 +763,16 @@ jobs:
         run: python3 scripts/ci/check-codeql-ignore.py
 
   # The verdict over the three jobs above, under the name merge tooling and
-  # branch protection read: it fails unless each succeeded. It skips on a
-  # throwaway run, as they do, and on a docs-only run, where they still run
-  # with every work step skipped by their own `docs` step. A failed `scope`
-  # turns it red too (scope is in needs for that rule): a broken decision is
-  # never a green verdict.
+  # branch protection read: it fails unless each succeeded. It skips only on a
+  # throwaway run, as they do. On a docs-only run it still judges them: they
+  # run there with every work step skipped by their own `docs` step, so a
+  # failed checkout or a failed docs decision cannot hide behind a skipped
+  # verdict. A failed `scope` turns it red too (scope is in ROLLUP_EXPECTS):
+  # a broken decision is never a green verdict.
   clippy-pedantic:
     name: Clippy (pedantic)
     needs: [scope, check, check-registry, check-probes]
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

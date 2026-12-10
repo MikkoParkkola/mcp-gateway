@@ -26,7 +26,7 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 
 SKIPPED = {
-    "clippy-pedantic", "kani", "fmt", "audit",
+    "kani", "fmt", "audit",
     "helm-chart-smoke", "helm-oci-roundtrip", "helm-supply-chain", "helm-airgap",
     "k8s-kind-rollback", "upgrade-rehearsal", "service-template-smoke",
     "usability-smoke",
@@ -70,6 +70,9 @@ KEPT = {
     "unlocked-install-checker",
     # Release signing's own unit tests; docker-build waits for them.
     "release-signing-checks",
+    # The required Clippy verdict over the INLINE parts: they run on a docs-only PR, so it judges them there too;
+    # a skipped verdict would pass branch protection over a failed part.
+    "clippy-pedantic",
 }
 # Never run on an ordinary pull request (tag, dispatch or throwaway only).
 NOT_ON_PRS = {"test-throwaway-hosted", "test-trusted", "docker-build", "docker-manifest", "publish-mcp-registry",
