@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use super::stream::Item;
 use super::stream_limits::{Exit, Reason, race};
 use super::stream_send::Sent;
-use super::stream_task::{Check, Task};
+use super::stream_task::{Check, StreamReader};
 use super::tap::TapRead;
 
 /// Occurrences one read asks for; the tap also bounds a page by bytes.
@@ -21,7 +21,7 @@ enum Woke {
     Beat,
 }
 
-impl Task {
+impl StreamReader {
     /// Run until the reader goes away or the stream closes.
     pub(super) async fn run(mut self) {
         // A resume cursor can already be owed retained occurrences: drain

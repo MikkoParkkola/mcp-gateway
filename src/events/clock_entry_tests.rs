@@ -49,12 +49,16 @@ const DECISION_POINTS: &[(&str, &str, usize)] = &[
     ("schedule_source.rs", "authorize", 1),
     ("schedule_source.rs", "install_schedule_source", 2),
     ("schedule_source.rs", "on_first_subscriber", 1),
-    ("services.rs", "admission", 1),
+    // One access check, for a stored row or a live stream's credential.
+    ("services.rs", "admission_held", 1),
     ("services.rs", "admits", 1),
     ("services.rs", "admits_this_request", 1),
     ("services.rs", "audit_evictions", 1),
     ("services.rs", "audit_outcome", 1),
     ("store.rs", "admit_granted", 1),
+    // A stream turns its credential's end into a deadline on the runtime's
+    // clock, once, at open. Its access checks are `admission_held`.
+    ("stream_open.rs", "expiry", 1),
     ("tap.rs", "read_after", 1),
     ("upstream_listener.rs", "revoke_absent_uris", 1),
     ("upstream_session_notes.rs", "flush_at", 1),

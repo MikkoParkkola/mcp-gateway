@@ -54,7 +54,7 @@ pub(super) enum Check {
 }
 
 /// One reader's state. The task that owns it holds its slot.
-pub(super) struct Task {
+pub(super) struct StreamReader {
     pub hub: Arc<EventsHub>,
     pub caller: Caller,
     pub name: String,
@@ -80,7 +80,7 @@ pub(super) struct Task {
     pub retry: tokio::time::Instant,
 }
 
-impl Task {
+impl StreamReader {
     /// When the next heartbeat is due.
     pub(super) fn beat_due(&self) -> tokio::time::Instant {
         self.limits.next_beat().max(self.retry)

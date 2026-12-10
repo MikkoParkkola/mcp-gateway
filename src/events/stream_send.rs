@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use super::services::AccessVerdict;
 use super::stream::Item;
 use super::stream_limits::{Exit, Reason, race, race_close};
-use super::stream_task::Task;
+use super::stream_task::StreamReader;
 use super::types::RpcError;
 use crate::security::tenant_reads::ReadAttribution;
 
@@ -25,7 +25,7 @@ pub(super) enum Sent {
     Undated,
 }
 
-impl Task {
+impl StreamReader {
     /// Room for one item, waited for no longer than the write deadline.
     pub(super) async fn reserve(&mut self) -> Result<OwnedPermit<Item>, Exit> {
         #[cfg(test)]

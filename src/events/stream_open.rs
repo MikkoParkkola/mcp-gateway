@@ -16,7 +16,7 @@ use super::services::AccessVerdict;
 use super::stream::{HEARTBEAT_CEILING_MS, HEARTBEAT_DEFAULT_MS, Opened, StreamGate, StreamOpen};
 use super::stream_frames::Frames;
 use super::stream_limits::{Limits, MAX_AGE, Reason};
-use super::stream_task::{Check, Schemas, Task};
+use super::stream_task::{Check, Schemas, StreamReader};
 use super::tap::TapRead;
 use super::types::RpcError;
 
@@ -149,7 +149,7 @@ impl EventsHub {
         let now = Instant::now();
         // One slot: the reader takes the first frame from `Opened` itself.
         let (tx, items) = mpsc::channel(1);
-        let mut task = Task {
+        let mut task = StreamReader {
             hub: Arc::clone(self),
             frames: Frames::new(
                 open.id,
@@ -219,7 +219,7 @@ impl EventsHub {
     /// `maxAgeMs` restarts from now: the rule poll shares.
     async fn first_position(
         &self,
-        task: &mut Task,
+        task: &mut StreamReader,
         cursor: Option<&str>,
         params: Option<&Value>,
     ) -> Result<bool, RpcError> {
@@ -242,7 +242,7 @@ impl EventsHub {
 
     /// The confirmation that opens the stream: judged and recorded, then
     /// access checked once more, before the response is committed.
-    async fn first_frame(&self, task: &Task, truncated: bool) -> Result<String, RpcError> {
+    async fn first_frame(&self, task: &StreamReader, truncated: bool) -> Result<String, RpcError> {
         let active = task.frames.active(&task.position, truncated);
         let judged = task.gate.judge(active, None).await;
         let judged = judged.ok_or_else(RpcError::forbidden)?;
