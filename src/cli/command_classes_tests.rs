@@ -6,7 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 67 with the `runtime-substrate` feature, 66 without (A3: an empty
+/// The leaf commands at the base, as typed: 73 with the `runtime-substrate` feature, 72 without (A3: an empty
 /// tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
@@ -25,6 +25,12 @@ const LEAVES: &[&str] = &[
     "cap list",
     "cap pin",
     "cap registry-list",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "cap search",
     "cap test",
     "cap validate",
@@ -119,12 +125,17 @@ const WANT_JSON_CAPABLE: &[&str] = &[
 ];
 
 /// The reviewed members of `JSON_DEFAULT` (design D7, inventory.md; `audit show` by MIK-9764.JSONF.3; the seven
-/// gateway administration leaves print the gateway's JSON body unchanged).
+/// gateway administration leaves and five of the `cap remote` leaves print the gateway's JSON body unchanged).
 const WANT_JSON_DEFAULT: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "discovery adopt",
@@ -135,6 +146,9 @@ const WANT_JSON_DEFAULT: &[&str] = &[
     #[cfg(feature = "runtime-substrate")]
     "runtime compile",
 ];
+
+/// The reviewed members of `PASSTHROUGH`: show prints the capability's YAML as the gateway sent it.
+const WANT_PASSTHROUGH: &[&str] = &["cap remote show"];
 
 /// The reviewed members of `PENDING_JSON`: none, since every data command has a JSON form (MIK-9764.JSONF.2).
 const WANT_PENDING_JSON: &[&str] = &[];
@@ -165,12 +179,18 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones.
+/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones, and the six `cap remote` leaves.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
     "backends revive",
     "backends update",
+    "cap remote create",
+    "cap remote list",
+    "cap remote remove",
+    "cap remote show",
+    "cap remote update",
+    "cap remote validate",
     "config reload",
     "config show",
     "dashboard-link",
@@ -193,14 +213,15 @@ fn sorted(items: &[&str]) -> Vec<String> {
     out
 }
 
-/// T1, T3: the leaves are the literal 60; each list holds exactly its reviewed members; the checker accepts the
+/// T1, T3: the leaves are the literal 73; each list holds exactly its reviewed members; the checker accepts the
 /// real tree.
 #[test]
 fn command_classes_cover_the_real_tree() {
     assert_eq!(real_leaves(), sorted(LEAVES), "the tree's leaf commands");
-    let want: [(&str, &[&str], &[&str]); 6] = [
+    let want: [(&str, &[&str], &[&str]); 7] = [
         ("JSON_CAPABLE", JSON_CAPABLE, WANT_JSON_CAPABLE),
         ("JSON_DEFAULT", JSON_DEFAULT, WANT_JSON_DEFAULT),
+        ("PASSTHROUGH", PASSTHROUGH, WANT_PASSTHROUGH),
         ("PENDING_JSON", PENDING_JSON, WANT_PENDING_JSON),
         ("ACTION", ACTION, WANT_ACTION),
         ("SCRIPT", SCRIPT, WANT_SCRIPT),
@@ -468,6 +489,7 @@ fn cli_reference_matches_the_code() {
     let mut classes: Vec<Vec<String>> = [
         ("JSON_CAPABLE", WANT_JSON_CAPABLE),
         ("JSON_DEFAULT", WANT_JSON_DEFAULT),
+        ("PASSTHROUGH", WANT_PASSTHROUGH),
         ("PENDING_JSON", WANT_PENDING_JSON),
         ("ACTION", WANT_ACTION),
         ("SCRIPT", WANT_SCRIPT),
