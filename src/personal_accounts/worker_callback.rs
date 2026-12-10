@@ -89,7 +89,12 @@ type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 /// sign-in for the same account exchanges its code and is saved; otherwise the
 /// late revoke would end that newer connection.
 #[derive(Default)]
-pub(super) struct CallbackSerial(std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>);
+pub(super) struct CallbackSerial {
+    locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,
+    /// Test seam: fires when a caller has to queue behind a held lock.
+    #[cfg(test)]
+    queued: Arc<tokio::sync::Notify>,
+}
 
 impl CallbackSerial {
     /// Wait for the account's turn. An entry lives only while some callback
@@ -97,7 +102,7 @@ impl CallbackSerial {
     async fn turn(&self, owner: &str, account: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self
-                .0
+                .locks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             locks.retain(|_, lock| lock.strong_count() > 0);
@@ -110,7 +115,17 @@ impl CallbackSerial {
                 lock
             }
         };
+        #[cfg(test)]
+        if lock.try_lock().is_err() {
+            self.queued.notify_one();
+        }
         lock.lock_owned().await
+    }
+
+    /// Test seam: see `queued`.
+    #[cfg(test)]
+    pub(super) fn queued(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.queued)
     }
 }
 

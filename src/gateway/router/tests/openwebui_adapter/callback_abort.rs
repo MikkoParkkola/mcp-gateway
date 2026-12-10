@@ -59,13 +59,16 @@ fn revoked(gw: &Gateway, token: &str) -> usize {
         .count()
 }
 
-async fn api_delete(gw: &Gateway, subject: &str, account: &str) -> (StatusCode, Value) {
-    let request = Request::delete(format!("/accounts/v1/connections/{account}"))
+fn delete_request(subject: &str, account: &str) -> Request<Body> {
+    Request::delete(format!("/accounts/v1/connections/{account}"))
         .header("authorization", format!("Bearer {API_KEY}"))
         .header("x-openwebui-assertion", assertion(subject))
         .body(Body::empty())
-        .unwrap();
-    let (status, _, body) = send(gw, request).await;
+        .unwrap()
+}
+
+async fn api_delete(gw: &Gateway, subject: &str, account: &str) -> (StatusCode, Value) {
+    let (status, _, body) = send(gw, delete_request(subject, account)).await;
     (status, serde_json::from_str(&body).unwrap())
 }
 
@@ -409,10 +412,43 @@ async fn a_clock_lost_during_the_exchange_drops_and_keeps_the_connection() {
     assert_kept(&gw, ALICE, WORK, &access(1)).await;
 }
 
+/// A callback running on its own task.
+type Pending = tokio::task::JoinHandle<Result<axum::response::Response, std::convert::Infallible>>;
+
+/// Fires `flow`'s provider redirect without waiting for its page.
+fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
+    let redirect = callback_request(&code_query(flow), &[&flow.cookie]);
+    tokio::spawn(gw.router.clone().oneshot(redirect))
+}
+
+/// Starts `flow`'s callback and reports whether it had to wait for another
+/// callback's turn on the account (`true`) or went on to exchange its code
+/// at `/token` (`false`).
+async fn queue_or_exchange(gw: &Gateway, flow: &Flow) -> (bool, Pending) {
+    let waiting = gw.fixture.callback_queued();
+    let (at_token, exchanging) = tokio::sync::oneshot::channel::<()>();
+    gw.fixture.token.on_next_request(move || {
+        let _ = at_token.send(());
+    });
+    let pending = spawn_callback(gw, flow);
+    let queued = within("the callback queues or exchanges", async {
+        tokio::select! {
+            () = waiting.notified() => true,
+            _ = exchanging => false,
+        }
+    })
+    .await;
+    (queued, pending)
+}
+
+/// The page says the sign-in was saved and its journey status recorded.
+fn assert_connected(body: &str) {
+    assert!(body.contains("Account connection: connected"), "{body}");
+    assert!(!body.contains("status unavailable"), "{body}");
+}
+
 /// Status and body of a callback the test spawned.
-async fn page_of(
-    pending: tokio::task::JoinHandle<Result<axum::response::Response, std::convert::Infallible>>,
-) -> (StatusCode, String) {
+async fn page_of(pending: Pending) -> (StatusCode, String) {
     let response = within("the callback finishes", pending)
         .await
         .unwrap()
@@ -434,31 +470,16 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
     let a = fenced_by_a_disconnect(&gw).await;
     let parked = gw.fixture.hold_revoke();
-    let a_request = callback_request(&code_query(&a), &[&a.cookie]);
-    let a_pending = tokio::spawn(gw.router.clone().oneshot(a_request));
+    let a_pending = spawn_callback(&gw, &a);
     within("A reaches /revoke", parked.entered.notified()).await;
-    let before = gw.fixture.received().len();
-    // WHEN: a new sign-in B for the account calls back; its exchange notes
-    // how many revokes had landed by then
+    let exchanges = gw.fixture.exchanges().len();
+    // WHEN: a new sign-in B for the account calls back
     let b = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
-    let (seen_tx, mut seen_rx) = tokio::sync::oneshot::channel();
-    let received = std::sync::Arc::clone(&gw.fixture.received);
-    gw.fixture.token.on_next_request(move || {
-        let _ = seen_tx.send(received.lock().unwrap().len());
-    });
-    let b_request = callback_request(&code_query(&b), &[&b.cookie]);
-    let b_pending = tokio::spawn(gw.router.clone().oneshot(b_request));
-    // Unserialized, B's exchange arrives at once and the row fails on it;
-    // serialized, B cannot exchange while A is parked, so A is released
-    // after a bound and B's exchange follows A's revoke.
-    let early = tokio::time::timeout(Duration::from_secs(2), &mut seen_rx).await;
+    let (queued, b_pending) = queue_or_exchange(&gw, &b).await;
+    // THEN: B waits for A's turn instead of exchanging
+    assert!(queued, "B exchanged while A's revoke was still pending");
+    assert_eq!(gw.fixture.exchanges().len(), exchanges);
     parked.release.notify_one();
-    let seen = match early {
-        Ok(seen) => seen.unwrap(),
-        Err(_) => within("B exchanges", seen_rx).await.unwrap(),
-    };
-    // THEN
-    assert_eq!(seen, before + 1, "B exchanged before A's revoke landed");
     let (a_status, a_body) = page_of(a_pending).await;
     assert_eq!(a_status, StatusCode::OK, "{a_body}");
     assert!(
@@ -467,7 +488,7 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
     );
     let (b_status, b_body) = page_of(b_pending).await;
     assert_eq!(b_status, StatusCode::OK, "{b_body}");
-    assert!(b_body.contains("connected"), "{b_body}");
+    assert_connected(&b_body);
     assert_eq!(revoked(&gw, &refresh(2)), 1, "A's fresh token");
     assert_eq!(revoked(&gw, &refresh(3)), 0, "B's grant is never revoked");
     let key = key_of(&gw, ALICE, WORK);
@@ -477,6 +498,81 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
     );
 }
 
+/// Round 2: a disconnect revokes the old grant at the provider, and at Google
+/// that ends every connection the user has to the project. A sign-in for the
+/// same account that calls back meanwhile waits until the revoke is over, so
+/// the connection it saves is not one the revoke ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_waits_for_the_revoke_of_a_direct_disconnect() {
+    // GIVEN: Alice disconnects, and the disconnect is parked at `/revoke`
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let parked = gw.fixture.hold_revoke();
+    let disconnect = tokio::spawn(gw.router.clone().oneshot(delete_request(ALICE, WORK)));
+    within("the disconnect reaches /revoke", parked.entered.notified()).await;
+    // WHEN: she signs in again before that revoke returns
+    let again = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let (queued, pending) = queue_or_exchange(&gw, &again).await;
+    // THEN
+    assert!(
+        queued,
+        "the sign-in exchanged during the disconnect's revoke"
+    );
+    parked.release.notify_one();
+    let answered = within("the disconnect answers", disconnect).await;
+    assert_eq!(answered.unwrap().unwrap().status(), StatusCode::OK);
+    let (status, body) = page_of(pending).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_connected(&body);
+    assert_eq!(revoked(&gw, &refresh(2)), 0, "the new grant stays");
+    let saved = gw.fixture.access_token(&key_of(&gw, ALICE, WORK)).await;
+    assert_eq!(saved.as_deref(), Some(access(2).as_str()));
+}
+
+/// Round 2: the callback lock is per account, so a revoke parked for Alice's
+/// account holds up no sign-in of anyone else.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unrelated_account_is_not_held_by_a_parked_revoke() {
+    // GIVEN: Alice's callback is fenced by her disconnect and parked at `/revoke`
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    let alice = fenced_by_a_disconnect(&gw).await;
+    let parked = gw.fixture.hold_revoke();
+    let alice_pending = spawn_callback(&gw, &alice);
+    within(
+        "Alice's callback reaches /revoke",
+        parked.entered.notified(),
+    )
+    .await;
+    // WHEN: Bob signs in to his own work account
+    let bob = begin(&gw, BOB, BOB_TOKEN, WORK).await;
+    let bob_page = within("Bob's sign-in completes", complete(&gw, &bob)).await;
+    // THEN
+    assert_outcome(&bob_page, "connected");
+    assert_connected(&bob_page.2);
+    parked.release.notify_one();
+    let (status, body) = page_of(alice_pending).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Alice connects with a grant that is already expired, then starts a new
+/// sign-in for the same account.
+async fn stale_grant_and_new_sign_in(gw: &Gateway) -> Flow {
+    gw.fixture.token.queue(200, expired_grant(7));
+    connected(gw, ALICE, ALICE_TOKEN, WORK).await;
+    begin(gw, ALICE, ALICE_TOKEN, WORK).await
+}
+
+/// Holds `flow`'s exchange at `/token` while Alice's expired grant refreshes
+/// to minted grant 1, so the commit that follows finds the grant changed.
+async fn refreshed_meanwhile(gw: &Gateway, flow: &Flow) -> (StatusCode, String) {
+    let key = key_of(gw, ALICE, WORK);
+    held_callback(gw, flow, async {
+        let used = gw.fixture.refreshed_token(&key).await;
+        assert_eq!(used.as_deref(), Some(access(1).as_str()), "the refresh won");
+    })
+    .await
+}
+
 /// R5: the user's own refresh lands while they are at the provider. The
 /// commit is fenced by a changed grant, not a disconnect: the fresh tokens
 /// are dropped, and the refreshed connection keeps working.
@@ -484,16 +580,9 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
 async fn a_refresh_racing_the_exchange_fences_without_revoking() {
     // GIVEN: an expired grant, so the next use refreshes it
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
-    gw.fixture.token.queue(200, expired_grant(7));
-    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
-    let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
-    let key = key_of(&gw, ALICE, WORK);
+    let flow = stale_grant_and_new_sign_in(&gw).await;
     // WHEN: the refresh passes the held exchange and takes minted grant 1
-    let (status, body) = held_callback(&gw, &flow, async {
-        let refreshed = gw.fixture.refreshed_token(&key).await;
-        assert_eq!(refreshed.as_deref(), Some(access(1).as_str()));
-    })
-    .await;
+    let (status, body) = refreshed_meanwhile(&gw, &flow).await;
     // THEN
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
@@ -504,6 +593,25 @@ async fn a_refresh_racing_the_exchange_fences_without_revoking() {
         journey_status(&gw, ALICE, &flow.id).await["reason"],
         "superseded_grant"
     );
+    assert_kept(&gw, ALICE, WORK, &access(1)).await;
+    assert_eq!(fenced_audit(&gw), ["drop_fresh_tokens"]);
+}
+
+/// Round 2: when the changed-grant fence cannot record the journey's status
+/// either, the fresh tokens are still only dropped. The page names the failed
+/// write, and the refreshed connection stays usable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_grant_fence_with_a_failed_status_write_drops() {
+    // GIVEN
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    let flow = stale_grant_and_new_sign_in(&gw).await;
+    gw.fixture.fail_journeys_write_after_exchange();
+    // WHEN
+    let (status, body) = refreshed_meanwhile(&gw, &flow).await;
+    // THEN
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let expected = format!("storage_unavailable; {KEPT}");
+    assert!(body.contains(&expected), "{body}");
     assert_kept(&gw, ALICE, WORK, &access(1)).await;
     assert_eq!(fenced_audit(&gw), ["drop_fresh_tokens"]);
 }

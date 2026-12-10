@@ -355,6 +355,12 @@ impl RevokeFixture {
         token::Hold { entered, release }
     }
 
+    /// Signalled when a consent callback waits for another one on the same
+    /// account to finish.
+    pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
+        self.custody.callback_queued()
+    }
+
     /// Script the `/revoke` answer for one `token_type_hint`, body included.
     pub(crate) fn answer_hint(&self, hint: &str, status: u16, body: &str) {
         self.by_hint

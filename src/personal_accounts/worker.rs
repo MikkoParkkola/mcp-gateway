@@ -353,6 +353,13 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Test seam: signalled each time a consent callback queues behind
+    /// another one for the same account.
+    #[cfg(test)]
+    pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
+        self.callbacks.queued()
+    }
+
     /// Test-only, like [`AccountService::commit_grant_if`] it forwards to.
     #[cfg(test)]
     pub(crate) async fn commit_grant_if(
