@@ -742,7 +742,7 @@ fn a_redaction_marker_outside_a_poll_page_stays_unread() {
 async fn a_poll_pages_redaction_markers_stand_for_its_noted_reads() {
     let fw = Arc::new(firewall(CrossTenantReads::Block));
     let _a = read_a(&fw);
-    let page_reads = ReadAttribution::of([hash_argument(&json!(A))].into(), false);
+    let page_reads = attribute(&fw, &json!({ "customer_id": A }));
     let judge = async {
         crate::security::tenant_reads::note_redacted_page(Some(page_reads));
         let hidden = crate::security::tenant_reads::noted();
