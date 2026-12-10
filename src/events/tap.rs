@@ -92,6 +92,18 @@ struct Entry {
     data: Arc<[u8]>,
 }
 
+impl Entry {
+    /// The occurrence with its data decoded back; `None` if it no longer
+    /// parses.
+    fn decoded(&self) -> Option<SourceEvent> {
+        let data = serde_json::from_slice::<Value>(&self.data).ok()?;
+        Some(SourceEvent {
+            data,
+            ..(*self.event).clone()
+        })
+    }
+}
+
 struct Ring {
     /// Fresh each time the type's ring is made, so a cursor from before a
     /// reload withdrew the type cannot read the new ring.
@@ -629,13 +641,9 @@ impl EventsHub {
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
         for entry in snap.entries.iter().filter(|e| e.seq > from) {
             // Kept serialized; a body that no longer parses is left out.
-            let Ok(data) = serde_json::from_slice::<Value>(&entry.data) else {
+            let Some(event) = entry.decoded() else {
                 last = entry.seq;
                 continue;
-            };
-            let event = SourceEvent {
-                data,
-                ..(*entry.event).clone()
             };
             let event = &event;
             if event.scope != scope
