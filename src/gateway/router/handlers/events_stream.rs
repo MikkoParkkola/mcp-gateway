@@ -85,16 +85,22 @@ fn refuse(id: RequestId, error: RpcError, session_id: &str) -> axum::response::R
 }
 
 /// Serve one `events/stream`: a refusal as JSON, or the stream's response.
-pub(super) async fn serve(
+/// `read` is the request's read guard and reader key, which its judge is
+/// built from. Only reached while events are on.
+pub(in crate::gateway::router::handlers) async fn serve(
     state: &Arc<AppState>,
-    hub: &Arc<EventsHub>,
-    intake: &super::dispatch_intake::Intake<'_>,
+    intake: &super::super::dispatch_intake::Intake<'_>,
     id: RequestId,
     invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
-    (judge, read_key): (StreamJudge, Option<String>),
+    (read_guard, read_key): (Option<Arc<crate::gateway::outbound::Guard>>, Option<String>),
 ) -> axum::response::Response {
     let session_id = intake.session_id.as_str();
-    let caller = match super::events::request_caller(state, hub, intake, invoke_scope, read_key) {
+    let Some(hub) = state.meta_mcp.events().map(Arc::clone) else {
+        return refuse(id, RpcError::method_not_found(), session_id);
+    };
+    let hub = &hub;
+    let judge = state.meta_mcp.stream_judge(read_guard, read_key.clone());
+    let caller = match super::request_caller(state, hub, intake, invoke_scope, read_key) {
         Ok(caller) => caller,
         Err(why) => {
             let rpc = JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why);

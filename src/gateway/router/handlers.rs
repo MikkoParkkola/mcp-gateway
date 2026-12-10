@@ -31,7 +31,6 @@ mod cacheable_field_tests;
 mod dispatch_intake;
 mod dispatch_tools_call;
 pub(in crate::gateway::router) mod events;
-mod events_stream;
 mod health;
 mod meta_handler;
 #[cfg(feature = "metrics")]
@@ -252,19 +251,12 @@ async fn meta_mcp_dispatch(
                 task_frames,
             );
         }
-        // SEP-3415 push delivery: one long-lived reader of a type's
-        // occurrences. Returns early, as the listen arm does: a refusal is
-        // plain JSON, an admitted stream is its own SSE response.
+        // MIK-7630. Answered here, never proxied; with events off the guards
+        // fail: `-32601`. The push stream returns early, as the listen arm does.
         "events/stream" if state.meta_mcp.events().is_some() => {
-            let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
-            let judge = state.meta_mcp.stream_judge(read_guard, read_key.clone());
-            let lent = (judge, read_key);
-            let serve = events_stream::serve(&state, &hub, &intake, id, invoke_scope, lent);
-            // Boxed: an inline future would enlarge this dispatcher's own state.
-            return Box::pin(serve).await;
+            let lent = (read_guard, read_key);
+            return Box::pin(events::stream::serve(&state, &intake, id, invoke_scope, lent)).await;
         }
-        // MIK-7630. Answered here, never proxied; with events off the guard
-        // fails and the method falls through to `-32601`.
         "events/list" | "events/subscribe" | "events/unsubscribe"
             if state.meta_mcp.events().is_some() =>
         {
@@ -791,8 +783,6 @@ pub(super) fn refusal_status(response: &JsonRpcResponse) -> Option<StatusCode> {
         .as_u64()?;
     StatusCode::from_u16(u16::try_from(raw).ok()?).ok()
 }
-
-// ── destructive-confirmation helpers ─────────────────────────────────────────
 
 #[cfg(tp1)]
 #[cfg(test)]
