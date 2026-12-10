@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "events/poll and events/stream, the next steps, read it"
+    )
+)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -10,7 +17,6 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -121,12 +127,20 @@ fn aad(name: &str, principal: &str) -> Vec<u8> {
     [name.as_bytes(), &[0], principal.as_bytes()].concat()
 }
 
+/// 32 fresh random bytes, from the crate's one secret generator: the key,
+/// and each cursor's nonce, are secrets.
+fn secret_bytes() -> Option<[u8; 32]> {
+    let text = crate::random_secret::random_secret("");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()?;
+    bytes.try_into().ok()
+}
+
 impl Tap {
-    /// `None` when the system offers no randomness for the key.
+    /// `None` when no key could be drawn.
     pub(super) fn new() -> Option<Self> {
-        let mut bytes = [0_u8; 32];
-        SystemRandom::new().fill(&mut bytes).ok()?;
-        let key = UnboundKey::new(&AES_256_GCM, &bytes).ok()?;
+        let key = UnboundKey::new(&AES_256_GCM, &secret_bytes()?).ok()?;
         Some(Self {
             key: LessSafeKey::new(key),
             rings: Mutex::new(Rings::default()),
@@ -137,7 +151,7 @@ impl Tap {
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
         let mut nonce = [0_u8; NONCE_LEN];
-        SystemRandom::new().fill(&mut nonce).ok()?;
+        nonce.copy_from_slice(&secret_bytes()?[..NONCE_LEN]);
         let mut sealed = [incarnation.to_be_bytes(), seq.to_be_bytes()].concat();
         let aad = Aad::from(aad(name, principal));
         let nonce_value = Nonce::assume_unique_for_key(nonce);

@@ -96,6 +96,9 @@ mod signing_records;
 mod signing_records_log;
 #[cfg(feature = "firewall")]
 mod slot_release;
+// Part 3b-2 of the decision fixture table: syntax rows on the direct route.
+#[cfg(tp1)]
+mod syntax_rows;
 #[cfg(feature = "firewall")]
 mod tenants;
 mod unvouched_effect;
