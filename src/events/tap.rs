@@ -380,6 +380,8 @@ impl EventsHub {
         let offered = self.offered_names();
         // A name with a ring, or offered before: withdrawn even with no ring
         // yet, so a first insert that judged it offered cannot make one.
+        // Called under the catalogue gate: the lock order is that gate, then
+        // the tap mutex, and neither is held across an await.
         let mut gone: Vec<String> = self
             .tap
             .names()
