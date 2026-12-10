@@ -47,7 +47,12 @@ pub async fn run_api_command(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = std::env::var(TOKEN_ENV).ok();
+    let token = match super::cli_exit::saved_login::env_token() {
+        Ok(token) => token,
+        Err(refused) => {
+            return super::cli_exit::emit(&refused.outcome(args.json, &[]), args.json, &[]);
+        }
+    };
     let redaction = token.as_deref().unwrap_or_default();
     let outcome = if let Err(error) = method(&args.method, redaction) {
         error.outcome(args.json, &[redaction])

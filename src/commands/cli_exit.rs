@@ -430,7 +430,9 @@ pub(crate) fn known_not_run(status: reqwest::StatusCode, body: &Value) -> bool {
 
 /// The credential to send, or the refusal that ends the command before any
 /// request: none, empty, or holding a control character (a credential travels
-/// in a header line, so it can never hold CR or LF).
+/// in a header line, so it can never hold CR or LF). With no token set, the
+/// saved login for `origin` ([`saved_login::credential_for`]); a set or blank
+/// token never falls through to it.
 #[cfg(feature = "webui")]
 pub(crate) fn resolve_token(
     credential: Result<String, TokenError>,
@@ -443,11 +445,15 @@ pub(crate) fn resolve_token(
             "Unset or replace MCP_GATEWAY_TOKEN, then retry.",
         )),
         Ok(token) => Ok(token),
-        Err(TokenError::Missing) => Err(CliError::new(
-            CliExit::AuthRefused,
-            "No gateway credential is available.",
-            token_remedy(origin),
-        )),
+        Err(TokenError::Missing) => match saved_login::credential_for(origin) {
+            Ok(Some(saved)) => Ok(saved),
+            Ok(None) => Err(CliError::new(
+                CliExit::AuthRefused,
+                "No gateway credential is available.",
+                token_remedy(origin),
+            )),
+            Err(refused) => Err(refused),
+        },
         Err(TokenError::Blank) => Err(CliError::new(
             CliExit::Usage,
             "MCP_GATEWAY_TOKEN is empty.",

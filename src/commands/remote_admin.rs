@@ -564,7 +564,12 @@ pub(crate) async fn run(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = std::env::var(TOKEN_ENV).ok();
+    let token = match super::cli_exit::saved_login::env_token() {
+        Ok(token) => token,
+        Err(refused) => {
+            return super::cli_exit::emit(&refused.outcome(call.json, &[]), call.json, &[]);
+        }
+    };
     let redaction = token.clone().unwrap_or_default();
     if let Some(question) = &call.ask
         && let Some(stop) = super::confirm::confirm(question, super::confirm::Consent::Ask)

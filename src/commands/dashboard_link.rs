@@ -3,8 +3,10 @@
 //! `mcp-gateway dashboard-link`: ask a running gateway for a fresh dashboard
 //! link, so re-entry after a session ends needs no restart.
 //!
-//! The admin credential comes from the environment only. An argument would
-//! land in shell history and in every process listing on the machine.
+//! The admin credential is `MCP_GATEWAY_TOKEN` when it is set (a blank value
+//! refuses); when it is unset, the saved login, sent only to the origin it was
+//! saved for. Never an argument: one would land in shell history and in every
+//! process listing on the machine.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -222,7 +224,11 @@ pub async fn run_dashboard_link_args(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = read_token(|name| std::env::var(name).ok());
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(args.json, &[]), args.json, &[]),
+    };
+    let token = read_token(|name| (name == TOKEN_ENV).then(|| env.clone()).flatten());
     // Stderr unlocked: the fetch awaits before anything prints, and a held lock would stall other threads' writes.
     let exit = print_dashboard_link(
         args,
@@ -263,7 +269,11 @@ pub async fn run_events_command(
     host_override: Option<&str>,
 ) -> ExitCode {
     let mcp_gateway::cli::events::EventsCommand::DeadLetters(args) = args.command;
-    let token = read_token(|name| std::env::var(name).ok());
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(false, &[]), false, &[]),
+    };
+    let token = read_token(|name| (name == TOKEN_ENV).then(|| env.clone()).flatten());
     let secret = token.as_deref().unwrap_or_default().to_owned();
     let out = events_outcome(&args, load, port_override, host_override, token).await;
     emit(&out, false, &[&secret])

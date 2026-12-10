@@ -61,8 +61,10 @@ takes the gateway's base URL from the first of these that is set:
 3. A saved login (not yet: until the CLI can sign in, this step is empty).
 4. The address in `--config` (`server.host` and `server.port`), else `http://127.0.0.1:39400` for `stats`.
 
-The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
-`MCP_GATEWAY_TOKEN` environment variable.
+The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag. It is the
+`MCP_GATEWAY_TOKEN` environment variable when that is set (an empty value is refused). When it is unset, it is the
+saved login, which is sent only to the origin (scheme, host and port) it was saved for: a command aimed at any other
+gateway is refused before it sends a request.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
 `config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
