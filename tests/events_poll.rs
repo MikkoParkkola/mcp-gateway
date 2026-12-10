@@ -155,9 +155,6 @@ async fn a_cross_tenant_occurrence_stays_withheld() {
     let events = second["result"]["events"]
         .as_array()
         .unwrap_or_else(|| panic!("a page: {second}"));
-    let refs: Vec<&Value> = events
-        .iter()
-        .map(|e| &e["data"]["fields"]["ref"])
-        .collect();
+    let refs: Vec<&Value> = events.iter().map(|e| &e["data"]["fields"]["ref"]).collect();
     assert_eq!(refs, [&json!("later")], "other/r withheld: {second}");
 }

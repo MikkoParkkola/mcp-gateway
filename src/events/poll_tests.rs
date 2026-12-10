@@ -481,6 +481,7 @@ fn an_earlier_instant_never_credits_refill_twice() {
         rates.take("p", t1).expect("one second refills ten");
     }
     assert!(rates.take("p", t1).is_err(), "empty at t1");
+    // limit-under-test (injected-clock): an instant handed straight to the refill maths, no real wait
     let half = t0 + std::time::Duration::from_millis(500);
     assert!(
         rates.take("p", half).is_err(),
