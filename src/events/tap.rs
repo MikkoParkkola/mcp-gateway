@@ -124,6 +124,9 @@ pub(super) struct Tap {
     rings: Mutex<Rings>,
     #[cfg(test)]
     hooks: TestHooks,
+    /// Test-only: every seal fails, as when no nonce can be drawn.
+    #[cfg(test)]
+    seal_fails: std::sync::atomic::AtomicBool,
 }
 
 /// Test-only: what a row counts, and one step it runs inside a read.
@@ -134,8 +137,6 @@ struct TestHooks {
     snapshots: std::sync::atomic::AtomicUsize,
     /// Run once, by the next read, just before its snapshot.
     before_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Every seal fails, as when no nonce can be drawn.
-    seal_fails: std::sync::atomic::AtomicBool,
 }
 
 /// What a cursor's seal is bound to: the type and the reader.
@@ -162,6 +163,8 @@ impl Tap {
             rings: Mutex::new(Rings::default()),
             #[cfg(test)]
             hooks: TestHooks::default(),
+            #[cfg(test)]
+            seal_fails: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -178,7 +181,7 @@ impl Tap {
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
         #[cfg(test)]
-        if self.hooks.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
         let mut nonce = [0_u8; NONCE_LEN];
@@ -491,7 +494,6 @@ impl EventsHub {
     #[cfg(test)]
     pub(super) fn tap_fail_seals(&self, fail: bool) {
         self.tap
-            .hooks
             .seal_fails
             .store(fail, std::sync::atomic::Ordering::Relaxed);
     }
