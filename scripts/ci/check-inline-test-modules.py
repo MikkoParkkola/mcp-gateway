@@ -47,8 +47,8 @@ def tests_file(path: Path) -> str:
 def findings(root: Path, patterns) -> dict[str, str]:
     """Each case keyed as the allowlist writes it, with the line printed when it is not listed."""
     listed = subprocess.run(
-        ["git", "ls-files", "src/*.rs", "src/**/*.rs"], cwd=root, capture_output=True, text=True, check=True
-    ).stdout.split()
+        ["git", "ls-files", "-z", "src/*.rs", "src/**/*.rs"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split("\0")[:-1]
 
     def hidden(rel: str) -> bool:
         return any(codeql.ignored(rel, rx) for rx in patterns)
