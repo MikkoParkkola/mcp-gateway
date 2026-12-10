@@ -481,6 +481,8 @@ impl EventsHub {
             snap,
             from,
             truncated,
+            // Read once with the snapshot, so every page of it dates alike.
+            now: crate::clock::utc_now().ok(),
         })
     }
 }
@@ -497,6 +499,8 @@ pub(super) struct TapReader {
     from: u64,
     /// The caller's place was lost; reported on the first page only.
     truncated: bool,
+    /// The clock as of the snapshot; `None` when it could not be read.
+    now: Option<DateTime<Utc>>,
 }
 
 impl TapReader {
@@ -524,7 +528,7 @@ impl TapReader {
             return empty(self.seal(hub, self.snap.head), false, false);
         }
         // An unreadable clock dates nothing: come back.
-        let Ok(now) = crate::clock::utc_now() else {
+        let Some(now) = self.now else {
             return empty(self.seal(hub, from), truncated, true);
         };
         let services = Arc::clone(&self.services);
