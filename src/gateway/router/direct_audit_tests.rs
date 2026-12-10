@@ -717,7 +717,8 @@ pub(super) async fn activity_rows(router: axum::Router, admin: &str, query: &str
 
 /// The fixture's whole audit log, every line checked to be JSON. Every reader
 /// goes through here so a log that cannot be read, or holds a line that is not
-/// a record, fails the row instead of reading as empty or partial.
+/// JSON, fails the row instead of reading as empty or partial. Any JSON value
+/// passes; callers that need a record's shape check it themselves.
 fn log_text(fx: &Fixture) -> String {
     let text = std::fs::read_to_string(&fx.path)
         .unwrap_or_else(|e| panic!("audit log {} unreadable: {e}", fx.path.display()));
