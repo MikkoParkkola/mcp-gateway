@@ -383,3 +383,7 @@ class DeadlineCalleeWalk(unittest.TestCase):
     def test_r6_a_question_mark_before_the_method(self):
         self.starts_at("let s = store.get(p)?.lock(", "store")
         self.starts_at("let s = open(p) ? .lock(", "open")
+
+    def test_r7_a_flush_turbofish_then_a_question_mark(self):
+        self.starts_at("let s = factory::<T>(p)?.lock(", "factory")
+        self.starts_at("let s = a::b::<Vec<T>>(p)?.get(k)?.lock(", "a::")
