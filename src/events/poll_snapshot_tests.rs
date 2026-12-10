@@ -87,3 +87,29 @@ async fn a_withheld_look_ahead_is_audited_and_fails_closed() {
     assert_eq!(page["truncated"], json!(true), "n = 2 was skipped");
     assert!(audit().matches("\"blocked\"").count() > blocked, "n = 1 audited");
 }
+
+// Under a judging guard, an occurrence whose pre-redaction reads were not
+// taken is withheld, its refusal audited as unattributable; an audit it
+// cannot write fails the poll closed.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn an_unattributed_occurrence_is_withheld_and_audited() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, log) = super::tests::guarded(dir.path());
+    let services = std::sync::Arc::clone(p.hub.runtime.services.get().expect("services"));
+    let body = json!({"eventId": "evt_u", "name": HOOK, "data": {"repo": "acme"}});
+    let tapped = crate::events::tap::Tapped {
+        body: serde_json::to_vec(&body).expect("body"),
+        cursor: "c".into(),
+        attribution: None,
+        attribution_keys: services.attribution_keys(),
+    };
+    let audit = || std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
+    log.set_append_failure_for_test(true);
+    let failed = super::admitted(&services, Some("k-alice"), &tapped).await;
+    assert!(failed.is_err(), "unrecorded fails closed");
+    log.set_append_failure_for_test(false);
+    let verdict = super::admitted(&services, Some("k-alice"), &tapped).await;
+    assert!(verdict.expect("recorded").is_none(), "withheld");
+    assert!(audit().contains("unattributable"), "audited: {}", audit());
+}

@@ -147,6 +147,29 @@ fn verdict<'a>(
     Ok((admission, attribution))
 }
 
+/// `tapped` judged for the caller under `key` as a webhook delivery is:
+/// `None` when it is withheld, its refusal audited; else its frame, not yet
+/// recorded, and the pre-redaction attribution the verdict used. A refusal
+/// the fail-closed log cannot record fails the poll.
+async fn admitted<'a>(
+    services: &Services,
+    key: Option<&str>,
+    tapped: &'a Tapped,
+) -> Result<Option<(OutboundFrame, Option<&'a ReadAttribution>)>, RpcError> {
+    let (admission, attribution) = verdict(services, key, tapped)?;
+    match admission {
+        Admission::Blocked(evidence) => {
+            if let Some(log) = &services.audit
+                && !outbound::audit_rejection(log, &evidence).await
+            {
+                return Err(RpcError::internal());
+            }
+            Ok(None)
+        }
+        Admission::Admitted(frame) => Ok(Some((frame, attribution))),
+    }
+}
+
 impl EventsHub {
     fn services_now(&self) -> Result<Arc<Services>, RpcError> {
         self.runtime
@@ -185,18 +208,9 @@ impl EventsHub {
             let (tap_more, after) = (page.more, page.cursor.clone());
             let read_any = !page.occurrences.is_empty();
             for tapped in &page.occurrences {
-                let (admission, attribution) = verdict(&services, key, tapped)?;
-                let frame = match admission {
-                    Admission::Blocked(evidence) => {
-                        if let Some(log) = &services.audit
-                            && !outbound::audit_rejection(log, &evidence).await
-                        {
-                            return Err(RpcError::internal());
-                        }
-                        filled.cursor.clone_from(&tapped.cursor);
-                        continue;
-                    }
-                    Admission::Admitted(frame) => frame,
+                let Some((frame, attribution)) = admitted(&services, key, tapped).await? else {
+                    filled.cursor.clone_from(&tapped.cursor);
+                    continue;
                 };
                 let over_bytes =
                     !filled.frames.is_empty() && bytes + tapped.body.len() > PAGE_BYTES;
