@@ -366,17 +366,17 @@ use Class::{Decl, Keyed, Store};
 
 /// Sources included only under `#[cfg(test)]`, each named with where.
 const CENSUS_TEST_ONLY: &[&str] = &[
-    "src/events/stream_test_support.rs", // events/mod.rs
-    "src/gateway/meta_mcp/account_resolver_", // account_resolver_fixture (tests)
+    "src/events/stream_test_support.rs",            // events/mod.rs
+    "src/gateway/meta_mcp/account_resolver_",       // account_resolver_fixture (tests)
     "src/gateway/meta_mcp/account_rest_fixture.rs", // meta_mcp/mod.rs
-    "src/gateway/meta_mcp/authz_fixture.rs",  // meta_mcp/mod.rs
-    "src/gateway/meta_mcp/boundary_pins",     // meta_mcp/mod.rs
-    "src/gateway/meta_mcp/grant_audit_fixture.rs", // meta_mcp/mod.rs
-    "src/gateway/meta_mcp/list_paging_e2e.rs", // surface_compaction_tests.rs
-    "src/gateway/meta_mcp/search_disclosure_e2e", // meta_mcp/mod.rs
+    "src/gateway/meta_mcp/authz_fixture.rs",        // meta_mcp/mod.rs
+    "src/gateway/meta_mcp/boundary_pins",           // meta_mcp/mod.rs
+    "src/gateway/meta_mcp/grant_audit_fixture.rs",  // meta_mcp/mod.rs
+    "src/gateway/meta_mcp/list_paging_e2e.rs",      // surface_compaction_tests.rs
+    "src/gateway/meta_mcp/search_disclosure_e2e",   // meta_mcp/mod.rs
     "src/gateway/meta_mcp/slot_verdict_fixture.rs", // meta_mcp/mod.rs
-    "src/gateway/meta_mcp/test_callers.rs",   // meta_mcp/mod.rs
-    "src/gateway/router/direct_guards_fixture", // router/mod.rs and its child
+    "src/gateway/meta_mcp/test_callers.rs",         // meta_mcp/mod.rs
+    "src/gateway/router/direct_guards_fixture",     // router/mod.rs and its child
     "src/gateway/router/stored_replay_liveness_idp_fixture.rs", // its _tests.rs
     "src/gateway/server/tools_changed/audience_fixture.rs", // tools_changed.rs
 ];

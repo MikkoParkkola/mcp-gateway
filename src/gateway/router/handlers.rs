@@ -262,7 +262,14 @@ async fn meta_mcp_dispatch(
             if state.meta_mcp.events().is_some() =>
         {
             // Boxed: an inline future would enlarge this dispatcher's own state.
-            Box::pin(events::serve(&state, &intake, id, invoke_scope, read_key.clone())).await
+            Box::pin(events::serve(
+                &state,
+                &intake,
+                id,
+                invoke_scope,
+                read_key.clone(),
+            ))
+            .await
         }
         // 2026-07-28 MUST. Deliberately ahead of `initialize`: discovery is what
         // a peer calls when it has no handshake to make.

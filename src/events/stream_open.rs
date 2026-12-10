@@ -250,7 +250,13 @@ impl EventsHub {
         let mut after = cursor.map(str::to_owned);
         loop {
             let read = self
-                .read_after(&task.caller, &task.name, &task.arguments, after.as_deref(), 64)
+                .read_after(
+                    &task.caller,
+                    &task.name,
+                    &task.arguments,
+                    after.as_deref(),
+                    64,
+                )
                 .await;
             let TapRead::Page(page) = read else {
                 return Err(RpcError::forbidden());

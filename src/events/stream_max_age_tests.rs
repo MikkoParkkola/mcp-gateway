@@ -104,7 +104,11 @@ async fn max_age_does_not_reveal_a_withheld_backlog() {
 async fn max_age_null_is_invalid() {
     let f = fixture();
     let params = json!({ "name": NAME, "maxAgeMs": null });
-    let refusal = f.open_as(caller("alice"), params).await.err().expect("refused");
+    let refusal = f
+        .open_as(caller("alice"), params)
+        .await
+        .err()
+        .expect("refused");
     assert_eq!(refusal, super::types::RpcError::invalid("maxAgeMs"));
 }
 
