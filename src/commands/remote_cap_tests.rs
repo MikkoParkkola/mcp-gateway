@@ -493,7 +493,10 @@ async fn validate_shows_what_the_gateway_found_wrong() {
             body: json!({
                 "error": "invalid",
                 "message": "Capability 'w' would not load",
-                "errors": [{"line": 4, "field": "tools", "message": "no tools"}],
+                "errors": [
+                    {"line": 4, "field": "tools", "message": "no tools"},
+                    {"line": 7, "message": "first part\nsecond part"},
+                ],
             })
             .to_string()
             .into_bytes(),
@@ -502,8 +505,11 @@ async fn validate_shows_what_the_gateway_found_wrong() {
     .await;
     assert_eq!(sent_.len(), 1);
     assert_eq!(outcome.exit(), CliExit::Gateway);
+    // A message with a line break stays, as one line.
     assert!(
-        outcome.stderr().contains("Errors: line 4 tools: no tools."),
+        outcome
+            .stderr()
+            .contains("Errors: line 4 tools: no tools; line 7: first part second part."),
         "{}",
         outcome.stderr()
     );
@@ -570,4 +576,25 @@ async fn show_hands_its_yaml_and_revision_to_update() {
         )]
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
+}
+
+/// Flow-style YAML is also JSON; show still prints it byte for byte, never
+/// reformatted, so what `update` sends back is what the gateway holds.
+#[tokio::test]
+async fn show_prints_flow_style_yaml_byte_for_byte() {
+    const FLOW: &str = "{\"name\":   \"weather\", \"description\": \"d\"}\n";
+    let (_, shown) = drive(
+        &["cap", "remote", "show", "weather", "--gateway", GW],
+        b"",
+        || {
+            Ok(AdminResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: FLOW.as_bytes().to_vec(),
+            })
+        },
+    )
+    .await;
+    assert_eq!(shown.exit(), CliExit::Ok);
+    assert_eq!(shown.stdout(), FLOW.as_bytes());
 }
