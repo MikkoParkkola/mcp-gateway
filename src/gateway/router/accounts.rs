@@ -147,13 +147,16 @@ async fn revoke_for(
         }
     };
     let actor = identity.stable_actor_id();
-    // The rest runs as its own task. A client that hangs up drops this
-    // handler's future, not the task: the account's lock stays held and the
-    // provider revoke the tombstone makes necessary is still sent. It keeps
+    // Waiting for the account's lock (see `AccountRevocation::turn`) stays in
+    // the handler: nothing has changed yet, so a client that hangs up while
+    // queued cancels the whole disconnect.
+    let turn = revocation.turn(&key).await;
+    // The rest runs as its own task, holding that lock to the end. A client
+    // that hangs up from here on drops this handler's future, not the task,
+    // so the provider revoke the tombstone makes necessary is still sent. It keeps
     // the request's span and log subscriber, which a bare spawn would lose.
     let work = tokio::spawn(async move {
-        // Held through the provider call below (see `AccountRevocation::turn`).
-        let _turn = revocation.turn(&key).await;
+        let _turn = turn;
         let Ok(material) = revocation.invalidate(&key).await else {
             return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
         };
