@@ -94,9 +94,16 @@ def added_since(root: Path, base: str, allowed: Counter) -> list[str]:
 
     if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
         sys.exit(f"check-inline-test-modules: cannot read the base {base}")
-    if git("cat-file", "-e", f"{base}:{ALLOWLIST}").returncode != 0:
+    # Absence is read from the base's tree, checked; only a tree read that succeeds and lists nothing means "no list".
+    entry = git("ls-tree", base, "--", ALLOWLIST)
+    if entry.returncode != 0:
+        sys.exit(f"check-inline-test-modules: cannot read the base tree {base}")
+    if not entry.stdout.strip():
         return []
-    before = Counter(line.strip() for line in git("show", f"{base}:{ALLOWLIST}").stdout.splitlines() if line.strip())
+    shown = git("show", f"{base}:{ALLOWLIST}")
+    if shown.returncode != 0:
+        sys.exit(f"check-inline-test-modules: cannot read {ALLOWLIST} at the base {base}")
+    before = Counter(line.strip() for line in shown.stdout.splitlines() if line.strip())
     return [f"FAIL {key}: added to {ALLOWLIST} in this change; the list may only shrink"
             for key in sorted(allowed - before)]
 

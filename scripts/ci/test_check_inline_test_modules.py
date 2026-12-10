@@ -146,6 +146,18 @@ class InlineTestModules(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("FAIL src/a.rs:tests: added to", run.stdout)
 
+    def test_an_unreadable_base_list_fails_closed(self):
+        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n", "src/b.rs": "#[cfg(test)]\nmod tests {}\n"},
+                         allowlist="src/a.rs:tests\n")
+        self.commit(root)
+        blob = subprocess.run(["git", "rev-parse", f"HEAD:{ALLOWLIST}"], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+        (root / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+        (root / ALLOWLIST).write_text("src/a.rs:tests\nsrc/b.rs:tests\n")
+        run = self.run_check(root, "--base", "HEAD")
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("cannot read", run.stderr)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
