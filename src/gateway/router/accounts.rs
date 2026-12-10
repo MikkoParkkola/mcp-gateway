@@ -177,29 +177,29 @@ async fn revoke_holding(
     actor: String,
     account_id: String,
 ) -> Response {
-        let Ok(material) = revocation.invalidate(&key).await else {
-            return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
-        };
-        evict_slots(&state, &config, &key, &account_id);
-        let audited = audit_identity_propagation(
-            state.transparency_log.as_ref(),
-            "account_revoke",
-            &actor,
-            &account_id,
-            None,
-            None,
-        )
-        .await;
-        // The provider call runs even without an audit row: the tokens were
-        // captured once and are wiped on drop, so withholding them would leave
-        // the grant live at the provider with no later chance to revoke it.
-        let outcome = revocation.revoke_at_provider(&account_id, material).await;
-        // No log line while the account's lock is held.
-        drop(turn);
-        if outcome == ProviderOutcome::Failed {
-            tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
-        }
-        revoked_response(&account_id, outcome, &audited)
+    let Ok(material) = revocation.invalidate(&key).await else {
+        return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
+    };
+    evict_slots(&state, &config, &key, &account_id);
+    let audited = audit_identity_propagation(
+        state.transparency_log.as_ref(),
+        "account_revoke",
+        &actor,
+        &account_id,
+        None,
+        None,
+    )
+    .await;
+    // The provider call runs even without an audit row: the tokens were
+    // captured once and are wiped on drop, so withholding them would leave
+    // the grant live at the provider with no later chance to revoke it.
+    let outcome = revocation.revoke_at_provider(&account_id, material).await;
+    // No log line while the account's lock is held.
+    drop(turn);
+    if outcome == ProviderOutcome::Failed {
+        tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
+    }
+    revoked_response(&account_id, outcome, &audited)
 }
 
 /// The DELETE answer once the tombstone is durable: 200, or 503
