@@ -137,13 +137,18 @@ pub(super) struct Fixture {
     pub stop: watch::Sender<bool>,
 }
 
+/// The probe type's input schema: one optional filter on the tag.
+fn probe_input_schema() -> Value {
+    json!({ "type": "object", "properties": { "only": { "type": "string" } } })
+}
+
 pub(super) fn fixture_with(events: &crate::config::EventsConfig, services: Services) -> Fixture {
     let dir = tempfile::tempdir().expect("dir");
     let hub = EventsHub::open(events, dir.path()).expect("hub");
     let probe = Arc::new(Probe {
         offered: AtomicBool::new(true),
         forbid: AtomicBool::new(false),
-        input_schema: Mutex::new(json!({"type": "object"})),
+        input_schema: Mutex::new(probe_input_schema()),
         payload_schema: Mutex::new(json!({"type": "object"})),
     });
     hub.register_source(Arc::clone(&probe) as Arc<dyn EventSource>);
@@ -353,7 +358,7 @@ pub(crate) fn probe_hub(dir: &std::path::Path) -> Arc<EventsHub> {
     let probe = Arc::new(Probe {
         offered: AtomicBool::new(true),
         forbid: AtomicBool::new(false),
-        input_schema: Mutex::new(json!({"type": "object"})),
+        input_schema: Mutex::new(probe_input_schema()),
         payload_schema: Mutex::new(json!({"type": "object"})),
     });
     hub.register_source(probe as Arc<dyn EventSource>);

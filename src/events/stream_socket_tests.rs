@@ -131,7 +131,9 @@ async fn graceful_close_ends_the_body_cleanly() {
     let served = serve().await;
     let mut reader = connect(served.addr, "alice", None).await;
     served.f.stop.send_replace(true);
-    let rest = read_to_end(&mut reader).await;
+    // The connection is kept alive, so the end of the body is its last
+    // chunk, not the end of the connection.
+    let rest = read_past(&mut reader, "0\r\n\r\n").await;
     assert!(rest.contains(r#""resultType":"complete""#), "{rest}");
     assert!(rest.ends_with("0\r\n\r\n"), "the chunked body is complete");
 }
