@@ -316,8 +316,8 @@ pub(super) fn http_request(
     // The events methods mirror `params.name` too, checked while events are
     // served (`request_checks`), outside that table.
     let events = matches!(method.as_str(), "events/subscribe" | "events/unsubscribe");
-    let mirrored = crate::protocol::headers::mcp_name_body_field(&method)
-        .or(events.then_some("name"));
+    let mirrored =
+        crate::protocol::headers::mcp_name_body_field(&method).or(events.then_some("name"));
     if let Some(field) = mirrored
         && let Some(name) = body
             .pointer(&format!("/params/{field}"))
