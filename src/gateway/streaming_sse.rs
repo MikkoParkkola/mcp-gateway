@@ -27,6 +27,10 @@ use crate::gateway::streaming::Decision;
 mod request_scoped;
 pub(crate) use request_scoped::{Unframed, request_scoped_event_stream};
 
+#[path = "streaming_sse/events_stream.rs"]
+mod events_stream;
+pub(crate) use events_stream::events_stream_response;
+
 /// Create SSE response for GET /mcp
 ///
 /// Takes owned data to satisfy Rust 2024 lifetime capture rules for `impl Stream`.

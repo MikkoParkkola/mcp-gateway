@@ -341,6 +341,9 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # The owner-surface pin prints a parsed file back as tokens (already in Cargo.lock).
 quote = "1.0.47"
+# The events stream's socket rows drive HTTP/2 flow control by hand: a stream
+# that grants no window (already in Cargo.lock through hyper, no new crate).
+h2 = "=0.4.19"
 
 # The preview relay's rows listen on a Unix socket with a backlog of one (rustix `net`), to stall a
 # connect; tests only (already in Cargo.lock, no new crate).

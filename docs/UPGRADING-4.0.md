@@ -153,7 +153,7 @@ backend" and "fails a capability file" first.**
 | 125 | A 2026-07-28 `subscriptions/listen` stream opens with a `notifications/subscriptions/acknowledged` notification instead of a JSON-RPC response | A client that read the subscription id from the response `result` reads it from the notification `params._meta` |
 | 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address (Playwright, Chrome DevTools, fetch, git without a pinned repository). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
 | 127 | `service: cli` capabilities now run: a pinned capability whose command is on the `capabilities.process_commands` list starts a local process (no shell, private directories, cleared environment). Unpinned ones and unlisted commands are refused | Set `capabilities.process_execution: disabled` to keep the 3.x behaviour; list your own CLI capabilities in `capabilities.process_commands`; set `capabilities.files.*` roots for path parameters |
-| 128 | MCP Events: `backend.<name>.resource_updated`, `resources_changed` and `prompts_changed` are offered for every HTTP transport, stdio and WebSocket; an identity-propagating or managed/external-account backend is listened to once per subscriber, as that subscriber; A2A resource and prompt kinds, and a personal OAuth login on a multi-user gateway, still answer `-32014` naming the reason | Subscribe to an identity-bound backend as a caller with a verified identity; on a `passthrough` backend, lease the token with `events/lease`; for a personal OAuth backend on a multi-user gateway, poll `resources/list` or `prompts/list` |
+| 128 | MCP Events: `backend.<name>.resource_updated`, `resources_changed` and `prompts_changed` are offered for every HTTP transport, stdio and WebSocket; an identity-propagating or managed/external-account backend is listened to once per subscriber, as that subscriber; A2A resource and prompt kinds, and a personal OAuth login on a multi-user gateway, still answer `-32026` naming the reason | Subscribe to an identity-bound backend as a caller with a verified identity; on a `passthrough` backend, lease the token with `events/lease`; for a personal OAuth backend on a multi-user gateway, poll `resources/list` or `prompts/list` |
 | 129 | A capability that declares `auth.required: true` is left out of `tools/list` and search until its credential exists (an environment or `env_files` variable that is set and non-empty, or a stored login for its `oauth:` provider); 79 bundled capabilities declare it. A `keychain:` or `file:` key and a per-caller account credential cannot be checked here and stay listed | Set the key the capability names; a call to a hidden capability by name is unchanged |
 | 130 | With `tenant_guard.arg_keys` set, every frame the gateway sends a caller (answers, errors, notifications and server requests, on every transport) is checked: a caller whose frames name more than one tenant inside `window_secs` gets a `tenant_read` audit record with `cross_tenant_read: flagged`, or `unattributable` without an identity (for an answer on `POST /mcp`, `/mcp/{name}` or stdio the fields ride its `response_delivery_attempt` record); an unreadable response counts as a tenant of its own. The new key `tenant_guard.cross_tenant_reads` takes `off`, `observe` (default) or `block`. Tenant ids are compared across backends | None. Set `off` to silence it, or `block` to withhold such frames; namespace tenant ids that two backends reuse |
 | 131 | A capability `webhooks:` route that names no `method` accepts `POST`, as its documentation said; it accepted only `GET`, so a sender that POSTed got 405 | A route that relied on the `GET` default: add `method: GET` |
@@ -173,7 +173,7 @@ backend" and "fails a capability file" first.**
 | 145 | The `plugin` command is removed (`search`, `install`, `uninstall`, `list`), with `mcp_gateway::registry::marketplace` and `mcp_gateway::config::MarketplaceConfig`; a `marketplace:` block in the config is refused at load and `mcp-gateway upgrade` deletes it | Delete the `marketplace:` block and `~/.mcp-gateway/plugins`; add tools as `backends:` entries or capability files (`mcp-gateway cap`) |
 | 146 | An OAuth backend whose authorization server, authorization endpoint, token endpoint or registration endpoint is `http://` to a host off this machine fails at connect, and so does a redirect from one to such a URL; a capability that sends a credential (`auth.required`, or a header, query or body template that fills in `{env.X}` or `{keychain.X}`) and names an `http://` `base_url` or `endpoint` off this machine fails to load, and a templated one is refused at call time. `http://` to a loopback host is allowed, and is no longer proxied | Serve the authorization server and the capability's API over `https://`, or on a loopback host (`localhost`, `127.0.0.1`, `[::1]`). `allow_cleartext_credentials` does not cover either |
 | 147 | A capability whose declared output root is not object-shaped (an array, a string, a type list) advertises `outputSchema` as an object and publishes `structuredContent` under `items` | Read `structuredContent.items` for the nine shipped capabilities listed below, and for your own; the text content is unchanged |
-| 148 | An `http_url` backend with no `streamable_http` key POSTs `initialize` first and falls back to the legacy SSE `GET` only when that POST is refused with a 4xx that is not about the credential or a retry (any but 401, 403, 407, 408, 429); `add --url` no longer writes `streamable_http: false`. An explicit `true` or `false` is tried first, and when the server refuses it with such a 4xx the other transport is tried once, with a warning naming the backend and the value to set. `TransportConfig::Http::streamable_http` is now `Option<bool>` | None. A config the old `add --url` wrote keeps working; to skip the refused request, set the value the warning names or remove the key. MCP Events follow the transport the backend connected with; a subscribe starts an undetected backend first, a failed start answers `-32000`, and SSE is refused with `-32014` |
+| 148 | An `http_url` backend with no `streamable_http` key POSTs `initialize` first and falls back to the legacy SSE `GET` only when that POST is refused with a 4xx that is not about the credential or a retry (any but 401, 403, 407, 408, 429); `add --url` no longer writes `streamable_http: false`. An explicit `true` or `false` is tried first, and when the server refuses it with such a 4xx the other transport is tried once, with a warning naming the backend and the value to set. `TransportConfig::Http::streamable_http` is now `Option<bool>` | None. A config the old `add --url` wrote keeps working; to skip the refused request, set the value the warning names or remove the key. MCP Events follow the transport the backend connected with; a subscribe starts an undetected backend first, a failed start answers `-32000`, and SSE is refused with `-32026` |
 | 149 | A meta-tool result whose payload says `isError: true` (a failed `gateway_invoke`, or a backend's own tool error) carries `isError: true` on the outer `tools/call` result; it was always `false`, with the failure only in the text | A client that read failure from the text alone keeps working; one that treated `isError: true` as a protocol failure should read the text and its `_recovery` hint instead |
 | 150 | `mcp_gateway::cli::invoke::resolve_args` takes a fourth parameter, `kv_schema: Option<&Value>`: `key=value` text is typed by that input schema; `None` keeps the old behaviour | An embedder passes the tool's input schema, or `None` |
 | 151 | A legacy client that calls without a credential (authentication off, or on with the path in `auth.public_paths`, as `/mcp` is in the shipped presets) and does not resume a session the gateway issued is counted under one shared identity by the anomaly detector, the tenant guard and the call budget; in 3.x each such request was a new session and the first call in it | None unless these controls refuse such clients: give them a credential, have them keep the `mcp-session-id` from `initialize`, or raise the limit |
@@ -3779,7 +3779,7 @@ capabilities, pin them (`mcp-gateway cap pin`) and list their commands in
 
 ## 128. Backend upstream events: per-subscriber listening, and what is still refused
 
-**Startup:** no notice, a subscription to a refused event answers -32014
+**Startup:** no notice, a subscription to a refused event answers -32026
 
 MCP Events turns a backend's `notifications/resources/updated`,
 `notifications/resources/list_changed` and `notifications/prompts/list_changed` into the events
@@ -3795,8 +3795,8 @@ or through an `account` whose descriptor is `personal_managed` or `external`, is
 per subscriber, as that subscriber: each request the listener sends carries the subscriber's own
 credential, never the gateway's, and each change reaches only the subscribers it was observed
 for. Such a subscription needs a caller with a verified identity (OIDC or a key-server token); a
-caller without one is refused `-32012`. A subscription whose backend's identity configuration
-changes is revoked (`-32012`) rather than moved to the new configuration.
+caller without one is refused `-32024`. A subscription whose backend's identity configuration
+changes is revoked (`-32024`) rather than moved to the new configuration.
 
 Two kinds of backend still do not offer these events, and say why:
 
@@ -3806,10 +3806,10 @@ Two kinds of backend still do not offer these events, and say why:
 | a per-user OAuth login (`oauth` without `shared_account: true`) with no identity propagation, on a multi-user gateway | `per_user_credential` | no listener can act as each subscriber |
 
 `events/list` does not list these names for such a backend. `events/subscribe` on one answers
-`-32014 Unsupported` with `data = {"feature": "backendEvents", "value": <name>, "reason": <reason>}`,
+`-32026 Unsupported` with `data = {"feature": "backendEvents", "value": <name>, "reason": <reason>}`,
 before any callback traffic, to a caller who may reach the backend; any other caller gets
-`-32011`, the answer for a name that does not exist. A disabled backend (`enabled: false`) is
-absent and also answers `-32011`.
+`-32023`, the answer for a name that does not exist. A disabled backend (`enabled: false`) is
+absent and also answers `-32023`.
 
 **Action:** none for a shared backend. On an identity-bound backend, subscribe as a caller with a
 verified identity. For a personal OAuth backend on a multi-user gateway, poll `resources/list` or
@@ -4130,7 +4130,7 @@ While no connection has detected it, `events/list` lists a backend's events
 provisionally, and `events/subscribe` starts the backend first, as a
 `tools/call` would, bounded by the backend's `timeout`. Over Streamable HTTP
 the subscription is accepted; over the legacy SSE handshake it is refused with
-`-32014` `sse_handshake_transport`; a start that fails or times out, or a
+`-32026` `sse_handshake_transport`; a start that fails or times out, or a
 circuit that is open, answers `-32000`, as `tools/call` does. An explicit
 `streamable_http: false` that never connected is refused as before. A
 connection that later switches to SSE withdraws the backend's subscriptions.

@@ -370,12 +370,15 @@ async fn egress_a_cross_route_replay_is_scanned() {
 #[test]
 fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
     // `sampling/createMessage` relays a client's own request to a session.
-    const GATEWAY_OWN: [&str; 13] = [
+    // `events/stream` writes the gateway's own frames; the occurrences in
+    // them are scanned where the tap renders them, per reader.
+    const GATEWAY_OWN: [&str; 14] = [
         "sampling/createMessage",
         "initialize",
         "server/discover",
         "ping",
         "subscriptions/listen",
+        "events/stream",
         "resources/subscribe",
         "resources/unsubscribe",
         "elicitation/create",
@@ -393,6 +396,8 @@ fn egress_every_dispatched_method_is_a_matrix_row_or_gateway_own() {
             continue;
         }
         let head = arm.split("=>").next().unwrap_or_default();
+        // A guarded arm names its methods before the guard.
+        let head = head.split(" if ").next().unwrap_or_default();
         for name in head.split('|').map(|m| m.trim().trim_matches('"')) {
             // JSON keys in audit macros (`"method" => ...`) are not methods;
             // the two slash-less methods are.

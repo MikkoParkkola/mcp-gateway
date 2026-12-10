@@ -157,7 +157,7 @@ impl EventsHub {
         checked_arguments(&descriptor, Some(&record.arguments)).map(|_| ())
     }
 
-    fn visible(&self, caller: &Caller, name: &str) -> Result<EventDescriptor, RpcError> {
+    pub(super) fn visible(&self, caller: &Caller, name: &str) -> Result<EventDescriptor, RpcError> {
         if let Some(found) = self
             .catalogue()
             .into_iter()
@@ -256,7 +256,7 @@ impl EventsHub {
 
 /// Canonical (RFC 8785) arguments, after the descriptor's `inputSchema`:
 /// an object whose keys it names, each value of the declared type.
-fn checked_arguments(
+pub(super) fn checked_arguments(
     descriptor: &EventDescriptor,
     arguments: Option<&Value>,
 ) -> Result<Value, RpcError> {
@@ -335,7 +335,7 @@ fn jcs_leaf(leaf: &Value) -> Vec<u8> {
     serde_json_canonicalizer::to_vec(leaf).unwrap_or_default()
 }
 
-/// The `-32013` answer for a cap an admission hit.
+/// The `-32025` answer for a cap an admission hit.
 fn cap_refusal(hit: CapHit) -> RpcError {
     match hit {
         CapHit::PerPrincipal(max) | CapHit::Global(max) => {

@@ -21,6 +21,7 @@ mod backend_source;
 mod client;
 mod dedupe;
 mod deferred_warn;
+mod delivery;
 mod fanout;
 mod governance;
 pub(crate) mod lease;
@@ -55,6 +56,57 @@ mod runtime;
 mod schedule_source;
 mod services;
 mod store;
+mod stream;
+mod stream_frames;
+mod stream_limits;
+mod stream_loop;
+mod stream_open;
+mod stream_send;
+mod stream_task;
+pub(crate) use stream::{Item as StreamItem, Judged, Opened, StreamGate, StreamOpen};
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_caps_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_catalogue_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_clock_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_close_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_cursor_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_gap_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_heartbeat_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_max_age_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_open_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_revoke_tests;
+#[cfg(test)]
+mod stream_socket_fixture;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_socket_h2_tests;
+#[cfg(tp5)]
+#[cfg(test)]
+mod stream_socket_tests;
+// Test-only, and named as test code so the source scans read it as such:
+// it holds a mock event source, not a product one.
+#[cfg(test)]
+#[path = "stream_support_tests.rs"]
+pub(crate) mod stream_test_support;
 mod tap;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -132,6 +184,8 @@ pub(crate) struct EventsHub {
     receipts: tokio::sync::Mutex<()>,
     /// Recent occurrences per event type, for poll and stream readers.
     tap: tap::Tap,
+    /// The open `events/stream` readers: their caps and counts.
+    streams: stream::Streams,
     /// Test-only: one subscribe pauses between its commit and its audit.
     #[cfg(test)]
     after_commit: crate::test_pause::Slot,
@@ -375,6 +429,7 @@ impl EventsHub {
             webhook_registry: std::sync::OnceLock::new(),
             receipts: tokio::sync::Mutex::new(()),
             tap,
+            streams: stream::Streams::default(),
             #[cfg(test)]
             after_commit: crate::test_pause::Slot::default(),
             #[cfg(test)]

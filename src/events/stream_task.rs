@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! One `events/stream` reader: what it holds, and the checks it runs before
+//! every page and every heartbeat.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+use tokio::sync::{mpsc, watch};
+
+use super::EventsHub;
+use super::rpc::Caller;
+use super::services::AccessVerdict;
+use super::stream::{Item, StreamGate};
+use super::stream_frames::Frames;
+use super::stream_limits::{Limits, Reason};
+use super::types::EventDescriptor;
+
+/// The two schemas a stream was opened under, as canonical bytes: a change
+/// to either ends the stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Schemas {
+    input: Vec<u8>,
+    payload: Vec<u8>,
+}
+
+impl Schemas {
+    pub(super) fn of(descriptor: &EventDescriptor) -> Self {
+        Self {
+            input: super::rpc::canonical(&descriptor.input_schema),
+            payload: super::rpc::canonical(&descriptor.payload_schema),
+        }
+    }
+
+    /// Which schema differs from `now`, if either does.
+    fn changed(&self, now: &Self) -> Option<&'static str> {
+        if self.input != now.input {
+            Some("inputSchema")
+        } else if self.payload != now.payload {
+            Some("payloadSchema")
+        } else {
+            None
+        }
+    }
+}
+
+/// What the full check says.
+pub(super) enum Check {
+    /// Go on, reading the type under this backend grant.
+    Pass,
+    /// The clock could not be read: write nothing now, keep the stream.
+    Skip,
+    Close(Reason),
+}
+
+/// One reader's state. The task that owns it holds its slot.
+pub(super) struct StreamReader {
+    pub hub: Arc<EventsHub>,
+    pub caller: Caller,
+    pub name: String,
+    pub arguments: Value,
+    pub gate: Arc<dyn StreamGate>,
+    pub frames: Frames,
+    pub tx: mpsc::Sender<Item>,
+    pub stop: watch::Receiver<bool>,
+    /// The type's head: changes on every insert.
+    pub head: watch::Receiver<u64>,
+    pub schemas: Schemas,
+    /// The backend whose grant the type's scope asks for, if any.
+    pub backend: Option<String>,
+    /// Where the next read starts: after the last occurrence consumed. It
+    /// is also what a heartbeat reports, so it never passes one unwritten.
+    pub position: String,
+    /// A gap is owed to the reader: a confirmation at `position`, before the
+    /// next occurrence or in place of the next heartbeat.
+    pub gap: bool,
+    pub limits: Limits,
+    /// No heartbeat is attempted before this: set when one could not be
+    /// dated, so an unreadable clock is retried an interval later.
+    pub retry: tokio::time::Instant,
+}
+
+impl StreamReader {
+    /// When the next heartbeat is due.
+    pub(super) fn beat_due(&self) -> tokio::time::Instant {
+        self.limits.next_beat().max(self.retry)
+    }
+
+    /// Nothing could be dated now: try again an interval from now.
+    pub(super) fn defer(&mut self) {
+        self.retry = tokio::time::Instant::now() + self.limits.interval;
+    }
+
+    /// The check before every page and every heartbeat: the type is still
+    /// offered under the same schemas, the caller's live view still shows
+    /// it, the credential is still admitted and the source still agrees.
+    pub(super) async fn recheck(&mut self) -> Check {
+        let catalogue = self.hub.catalogue();
+        let Some(descriptor) = catalogue.into_iter().find(|d| d.name == self.name) else {
+            return Check::Close(Reason::Removed);
+        };
+        if let Some(feature) = self.schemas.changed(&Schemas::of(&descriptor)) {
+            return Check::Close(Reason::Schema(feature));
+        }
+        // The credential first: an unreadable clock is no verdict, and the
+        // checks below read the clock too. Some refuse on one they cannot
+        // read, which must never end a stream.
+        match self.admitted().await {
+            AccessVerdict::Admits => {}
+            AccessVerdict::Undated => return Check::Skip,
+            AccessVerdict::Refuses => return Check::Close(Reason::Revoked),
+        }
+        let Some(visible) = self.gate.visible().await else {
+            return Check::Close(Reason::Revoked);
+        };
+        self.caller.visible_backends = visible;
+        if !self.caller.sees(&self.hub, &descriptor) {
+            return Check::Close(Reason::Revoked);
+        }
+        let Some(source) = self.hub.source(descriptor.kind) else {
+            return Check::Close(Reason::Removed);
+        };
+        let principal = self.caller.principal.as_deref().unwrap_or_default();
+        match source
+            .authorize(principal, &self.name, &self.arguments)
+            .await
+        {
+            Ok(()) => Check::Pass,
+            Err(refusal) if refusal.is_clock_unreadable() => Check::Skip,
+            Err(_) => Check::Close(Reason::Revoked),
+        }
+    }
+
+    /// The credential's live admission: the rule a stored subscription is
+    /// delivered under.
+    pub(super) async fn admitted(&self) -> AccessVerdict {
+        let Some(services) = self.hub.runtime.services.get() else {
+            return AccessVerdict::Refuses;
+        };
+        services
+            .admission_of(&self.caller.credential, self.backend.as_deref())
+            .await
+    }
+}

@@ -35,6 +35,7 @@ src/events/runtime.rs	blocking	spawn-blocking	1	no-refusal-inside	events store w
 src/events/runtime.rs	start	spawn	4	outside-calls	events hub background tasks: intake fan-out, the delivery worker, credential-revocation watch, start-up replay
 src/events/schedule_source.rs	install_schedule_source	spawn	1	outside-calls	minute-boundary ticker for schedule event sources
 src/events/schedule_source.rs	install_schedule_source	spawn-blocking	1	no-refusal-inside	schedule source tick: fires due timers and syncs their files
+src/events/stream_open.rs	open_stream	spawn	1	outside-calls	one events/stream reader: reads the type's occurrence tap and hands frames to its transport until the reader goes away or the stream closes; every refusal was answered before it starts
 src/events/upstream_listener.rs	start	spawn	1	outside-calls	background upstream notification session for an events listener (non-interactive)
 src/events/watch_source.rs	on_first_subscriber	spawn	1	outside-calls	poller loop for a watch event source, started on its first subscriber
 src/events/webhook_source.rs	webhook_received	spawn-blocking	1	no-refusal-inside	webhook dedupe: records first sighting of an inbound key in the seen store

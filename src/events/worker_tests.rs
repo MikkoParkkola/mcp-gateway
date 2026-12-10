@@ -341,7 +341,7 @@ async fn an_overdue_ending_the_audit_log_refuses_is_retried_not_buried() {
 }
 
 /// MIK-7894: eligibility is read again after the waits for the record, as the
-/// signing row is. A source that turns its verdict to `-32012` after the first
+/// signing row is. A source that turns its verdict to `-32024` after the first
 /// check (a reload during the `sending` record's write) gets no POST and no
 /// charge; the attempt on record ends `access_revoked`. The control: a source
 /// that keeps admitting is charged and reaches the callback.

@@ -179,7 +179,7 @@ async fn lease_t9_a_handle_on_another_backend_is_refused() {
         )
         .await
         .expect_err("another backend's row");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     assert_eq!(
         f.hub.leases.state(&lease_key(&f, "p")).await,
         LeaseState::CredentialNeeded
@@ -200,7 +200,7 @@ async fn another_principals_handle_is_refused() {
         )
         .await
         .expect_err("not q's row");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
     assert_eq!(
         f.hub.leases.state(&lease_key(&f, "p")).await,
         LeaseState::CredentialNeeded,
@@ -222,7 +222,7 @@ async fn a_backend_that_is_not_passthrough_takes_no_lease() {
         )
         .await
         .expect_err("signed assertion mints its own");
-    assert_eq!(refused.code, -32012);
+    assert_eq!(refused.code, -32024);
 }
 
 #[tokio::test]
@@ -241,10 +241,10 @@ async fn a_missing_token_or_handle_is_invalid_and_no_principal_is_forbidden() {
         .hub
         .lease(None, "pt", Some(&params), Some(token(Some(in_an_hour()))))
         .await;
-    assert_eq!(anonymous.err().map(|e| e.code), Some(-32012));
+    assert_eq!(anonymous.err().map(|e| e.code), Some(-32024));
 }
 
-/// LEASE-T1 at the wire: a token with no `exp` is refused `-32014`.
+/// LEASE-T1 at the wire: a token with no `exp` is refused `-32026`.
 #[tokio::test]
 async fn a_token_without_exp_is_refused_with_its_reason() {
     let f = fixture();
@@ -259,7 +259,7 @@ async fn a_token_without_exp_is_refused_with_its_reason() {
         )
         .await
         .expect_err("no exp");
-    assert_eq!(refused.code, -32014);
+    assert_eq!(refused.code, -32026);
     assert_eq!(
         refused.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("passthrough_token_no_expiry"))
@@ -630,7 +630,7 @@ async fn the_admin_view_lists_held_credentials_without_the_token() {
 }
 
 /// A per-user `tools_changed` on an identity-bound A2A backend is refused
-/// `-32014 a2a_no_such_capability`: its listener has no read of its own to
+/// `-32026 a2a_no_such_capability`: its listener has no read of its own to
 /// poll with, so the subscription could never fire.
 #[cfg(feature = "a2a")]
 #[tokio::test]
@@ -655,7 +655,7 @@ async fn a_per_user_a2a_tools_subscription_is_refused() {
         .on_first_subscriber(&key, "p", name, &json!({}))
         .await
         .expect_err("never a silent subscription");
-    assert_eq!(refused.code, -32014);
+    assert_eq!(refused.code, -32026);
     assert_eq!(
         refused.data.as_ref().and_then(|d| d.get("reason")),
         Some(&json!("a2a_no_such_capability"))

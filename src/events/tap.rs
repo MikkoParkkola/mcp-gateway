@@ -337,6 +337,16 @@ impl EventsHub {
         self.tap.retained(name)
     }
 
+    /// Test-only: how many live readers hold `name`'s head.
+    #[cfg(test)]
+    pub(crate) fn tap_readers(&self, name: &str) -> usize {
+        let rings = self.tap.rings.lock();
+        rings
+            .by_name
+            .get(name)
+            .map_or(0, |ring| ring.wake.receiver_count())
+    }
+
     /// Whether `principal`, reading with `arguments`, may receive `event`:
     /// the per-occurrence checks fan-out runs for a subscription.
     async fn reader_admits(

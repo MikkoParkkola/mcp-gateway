@@ -12,6 +12,10 @@ use crate::gateway::auth::live::CredentialFacts;
 use crate::protocol::{JsonRpcResponse, RequestId};
 use crate::security::audit::CredentialKind;
 
+/// `events/stream`: the one method here that answers with a stream.
+#[path = "events_stream.rs"]
+pub(super) mod stream;
+
 /// The events principal: the task owner key (`route_task_owner`), the one
 /// stable caller identity both eras share, so a task-settled event can be
 /// matched to its owner (I4). `None` when authentication is off or the
@@ -194,10 +198,11 @@ pub(super) fn caller(
 }
 
 /// The dispatcher's `events/*` arm: the caller is built from this request's
-/// intake, then `answer` serves it.
+/// intake, then `answer` serves it. The dispatcher's guard keeps a request
+/// from here while events are off; one that got here anyway is answered an
+/// internal error, never a panic.
 pub(super) async fn serve(
     state: &super::super::AppState,
-    hub: &std::sync::Arc<EventsHub>,
     intake: &super::dispatch_intake::Intake<'_>,
     id: RequestId,
     invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
@@ -211,12 +216,36 @@ pub(super) async fn serve(
         .events_negotiated(&intake.declared_extensions)
         .contains(crate::protocol::extensions::Extension::Events);
     tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
-    let session = Some(intake.session_id.as_str());
-    let client = intake.client.as_ref();
-    let credential = match intake.presented.credential(client, state) {
-        Ok(credential) => credential,
+    let hub = state.meta_mcp.events();
+    let prepared = hub
+        .ok_or_else(|| "events are off".to_owned())
+        .and_then(|hub| {
+            let caller = request_caller(state, hub, intake, invoke_scope, read_key)?;
+            Ok((hub, caller))
+        });
+    let (hub, caller) = match prepared {
+        Ok(prepared) => prepared,
         Err(why) => return JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
     };
+    answer(hub, id, method, intake.params(), &caller).await
+}
+
+/// The events caller of the request `intake` read: its credential as events
+/// keep it, its principal, and the backends it is shown now.
+///
+/// # Errors
+/// Why the credential cannot be kept (a dashboard timeout no timestamp holds,
+/// an API key whose matched secret is unknown).
+pub(super) fn request_caller(
+    state: &super::super::AppState,
+    hub: &std::sync::Arc<EventsHub>,
+    intake: &super::dispatch_intake::Intake<'_>,
+    invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
+    read_key: Option<String>,
+) -> Result<Caller, String> {
+    let session = Some(intake.session_id.as_str());
+    let client = intake.client.as_ref();
+    let credential = intake.presented.credential(client, state)?;
     let auth_on = state.live_config.generation().auth().enabled;
     let principal = principal(&intake.events_owner, auth_on);
     let visible = hub
@@ -224,15 +253,14 @@ pub(super) async fn serve(
         .into_iter()
         .filter(|b| state.meta_mcp.admits_backend(b, invoke_scope, session))
         .collect();
-    let caller = caller(
+    Ok(caller(
         client,
         principal,
         intake.verified_identity.clone(),
         read_key,
         credential,
         visible,
-    );
-    answer(hub, id, method, intake.params(), &caller).await
+    ))
 }
 
 /// Answer one `events/*` request.

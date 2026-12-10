@@ -186,7 +186,7 @@ impl EventsHub {
                 Ok(()) => {}
                 // The source no longer lets the principal hold this: the
                 // subscription ends, so its upstream work can stop.
-                Err(refusal) if refusal.code == -32012 => {
+                Err(refusal) if refusal.code == super::types::FORBIDDEN => {
                     self.revoke(&sub).await;
                     continue;
                 }

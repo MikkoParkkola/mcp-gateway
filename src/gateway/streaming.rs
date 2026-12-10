@@ -51,6 +51,8 @@ pub(crate) use told::{
     ResolvedCaller, StreamView, ToldState, ViewDigest, ViewJudge, ViewRecord, ViewSubject,
     dead_at_attach,
 };
+// The response body of an `events/stream`, for the router arm that opens it.
+pub(crate) use sse::events_stream_response;
 
 /// A tagged notification event from a backend
 #[derive(Debug, Clone, Serialize)]

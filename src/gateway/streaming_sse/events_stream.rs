@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The response body of an `events/stream` request: the frames its stream
+//! task sends, as SSE `data:` events.
+
+use async_stream::stream;
+use axum::response::IntoResponse;
+use axum::response::sse::{Event, Sse};
+
+use super::Unframed;
+use crate::events::{Opened, StreamItem};
+
+/// One frame as the `event: message` SSE event every stream here writes.
+fn message(data: String) -> Event {
+    Event::default().event("message").data(data)
+}
+
+/// The SSE response of an admitted stream.
+///
+/// No keep-alive comment: the heartbeat is a data frame the task sends, since
+/// a comment cannot carry a cursor (SEP-3415).
+///
+/// The body ends in one of two ways. A terminal item writes its frames and
+/// ends cleanly. The channel closing without one is a forced abort (the task
+/// gave up on a reader that stopped reading): the body ends with an error, so
+/// the transport resets the stream instead of finishing it.
+pub(crate) fn events_stream_response(opened: Opened) -> axum::response::Response {
+    let mut opened = opened;
+    let first = std::mem::take(&mut opened.first);
+    let stream = stream! {
+        yield Ok(message(first));
+        loop {
+            match opened.items.recv().await {
+                Some(StreamItem::Frame(text)) => yield Ok(message(text)),
+                Some(StreamItem::Terminal(frames)) => {
+                    for text in frames {
+                        yield Ok(message(text));
+                    }
+                    return;
+                }
+                None => {
+                    yield Err(std::io::Error::other("events/stream aborted"));
+                    return;
+                }
+            }
+        }
+    };
+    let mut response = Sse::new(stream).into_response();
+    // Already a stream of its own: the request-scoped framing leaves it alone.
+    response.extensions_mut().insert(Unframed);
+    response
+}
