@@ -10,6 +10,9 @@ mod delivery;
 #[path = "mik_7630_events/gateway.rs"]
 #[allow(dead_code, reason = "shared harness; each binary uses a subset")]
 mod gateway;
+#[path = "mik_7630_events/receiver.rs"]
+#[allow(dead_code, reason = "shared receiver; each binary uses a subset")]
+mod receiver;
 
 use std::time::Duration;
 
