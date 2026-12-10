@@ -757,7 +757,7 @@ fn client_credentials_params_include_resource() {
 /// authorization server. These tests are about which key the storage calls
 /// use once discovery has happened, so they set the outcome of discovery
 /// directly rather than standing a server up to produce it.
-fn test_auth_metadata(issuer: &str) -> AuthorizationServerMetadata {
+pub(super) fn test_auth_metadata(issuer: &str) -> AuthorizationServerMetadata {
     serde_json::from_value(serde_json::json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorize"),
@@ -766,7 +766,7 @@ fn test_auth_metadata(issuer: &str) -> AuthorizationServerMetadata {
     .unwrap()
 }
 
-fn client_at_issuer(dir: &std::path::Path, issuer: &str) -> OAuthClient {
+pub(super) fn client_at_issuer(dir: &std::path::Path, issuer: &str) -> OAuthClient {
     let storage = Arc::new(TokenStorage::new(dir.to_path_buf()).unwrap());
     let mut client = OAuthClient::new(
         Client::new(),
