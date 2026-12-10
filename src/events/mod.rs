@@ -65,7 +65,7 @@ mod stream_send;
 mod stream_task;
 pub(crate) use stream::{Item as StreamItem, Judged, Opened, StreamGate, StreamOpen};
 #[cfg(test)]
-mod stream_test_support;
+pub(crate) mod stream_test_support;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_caps_tests;

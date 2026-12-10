@@ -346,6 +346,31 @@ impl Fixture {
     }
 }
 
+/// A hub offering the probe type, with services, for a row outside this
+/// module (the router's): the hub, and a way to insert an occurrence.
+pub(crate) fn probe_hub(dir: &std::path::Path) -> Arc<EventsHub> {
+    let hub = EventsHub::open(&crate::config::EventsConfig::default(), dir).expect("hub");
+    let probe = Arc::new(Probe {
+        offered: AtomicBool::new(true),
+        forbid: AtomicBool::new(false),
+        input_schema: Mutex::new(json!({"type": "object"})),
+        payload_schema: Mutex::new(json!({"type": "object"})),
+    });
+    hub.register_source(probe as Arc<dyn EventSource>);
+    let services = services(crate::config::Config::default());
+    assert!(hub.runtime.services.set(Arc::new(services)).is_ok());
+    hub
+}
+
+/// The probe type's name, for a row outside this module.
+pub(crate) const PROBE_NAME: &str = NAME;
+
+/// Insert one occurrence tagged `tag` into `hub`'s probe type.
+pub(crate) async fn probe_put(hub: &Arc<EventsHub>, tag: &str) {
+    let services = Arc::clone(hub.runtime.services.get().expect("services"));
+    hub.fan_out(&services, &occurrence(tag, json!({}))).await;
+}
+
 /// A frame's method; `result` for the final result frame.
 pub(super) fn method(frame: &Value) -> &str {
     frame["method"].as_str().unwrap_or("result")

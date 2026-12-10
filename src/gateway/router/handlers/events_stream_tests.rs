@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! `events/stream` through the router: the header check, a refusal as plain
+//! JSON, an admitted stream as SSE, and its own pool beside listen's.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use futures::StreamExt as _;
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+use crate::events::stream_test_support::{PROBE_NAME, probe_hub, probe_put};
+use crate::gateway::router::tests::{FixtureDir, test_router_app_state};
+use crate::gateway::router::{AppState, create_router};
+
+const REVISION: &str = "2026-07-28";
+
+/// A router state with events on and the probe type offered.
+async fn serving() -> (Arc<AppState>, Arc<crate::events::EventsHub>, FixtureDir) {
+    let (state, store) = test_router_app_state().await;
+    let hub = probe_hub(&store.path().join("events"));
+    state.meta_mcp.set_events(Arc::clone(&hub));
+    (state, hub, store)
+}
+
+/// A modern `events/stream` POST for `name`; `mcp_name` is the header sent.
+fn request(name: &str, mcp_name: Option<&str>) -> Request<Body> {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "events/stream",
+        "params": {
+            "name": name,
+            "heartbeatMs": 5000,
+            "_meta": { "io.modelcontextprotocol/protocolVersion": REVISION }
+        }
+    });
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", REVISION)
+        .header("mcp-method", "events/stream");
+    if let Some(value) = mcp_name {
+        builder = builder.header("mcp-name", value);
+    }
+    builder.body(Body::from(body.to_string())).expect("request")
+}
+
+fn content_type(response: &axum::response::Response) -> String {
+    let value = response.headers().get("content-type");
+    value
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+async fn json_body(response: axum::response::Response) -> Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    serde_json::from_slice(&bytes.expect("body")).expect("JSON")
+}
+
+// 3.2: with events off the method does not exist, and the header check
+// for it does not run.
+#[tokio::test]
+async fn events_off_is_method_not_found() {
+    let (state, _store) = test_router_app_state().await;
+    for mcp_name in [Some(PROBE_NAME), Some("another.name"), None] {
+        let router = create_router(Arc::clone(&state));
+        let response = router.oneshot(request(PROBE_NAME, mcp_name)).await.unwrap();
+        let answer = json_body(response).await;
+        assert_eq!(answer["error"]["code"], -32601, "{mcp_name:?}: {answer}");
+    }
+}
+
+// 3.4 and 3.5: a missing Mcp-Name and one naming another type are each
+// HTTP 400 with HeaderMismatch.
+#[tokio::test]
+async fn mcp_name_must_mirror_the_event_name() {
+    let (state, _hub, _store) = serving().await;
+    for mcp_name in [None, Some("another.name")] {
+        let router = create_router(Arc::clone(&state));
+        let response = router.oneshot(request(PROBE_NAME, mcp_name)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{mcp_name:?}");
+        let answer = json_body(response).await;
+        assert_eq!(answer["error"]["code"], -32020, "{mcp_name:?}: {answer}");
+    }
+}
+
+// 3.1: a refusal is plain JSON under the request's id, even for a client
+// that accepts an event stream.
+#[tokio::test]
+async fn refusals_before_the_stream_are_json() {
+    let (state, _hub, _store) = serving().await;
+    let router = create_router(state);
+    let missing = "webhook.nothing";
+    let response = router.oneshot(request(missing, Some(missing))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(content_type(&response).starts_with("application/json"));
+    let answer = json_body(response).await;
+    assert_eq!(answer["id"], 7);
+    assert_eq!(answer["error"]["code"], -32023, "{answer}");
+    assert_eq!(answer["error"]["data"], json!({ "kind": "event" }));
+}
+
+/// The next SSE event's `data`, parsed.
+async fn next_frame(body: &mut axum::body::BodyDataStream) -> Value {
+    let chunk = crate::test_pause::within("an SSE event", body.next()).await;
+    let bytes = chunk.expect("the stream is open").expect("a chunk");
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let data = text.lines().find_map(|line| line.strip_prefix("data: "));
+    serde_json::from_str(data.unwrap_or_else(|| panic!("no data line in {text:?}"))).expect("JSON")
+}
+
+// 4.16: the conformance scenario: an admitted stream is an SSE response
+// whose first event is the confirmation, then each occurrence, all tagged
+// with the request's id.
+#[tokio::test]
+async fn conformance_push_scenario() {
+    const KEY: &str = "io.modelcontextprotocol/subscriptionId";
+    let (state, hub, _store) = serving().await;
+    let router = create_router(state);
+    let response = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(content_type(&response).starts_with("text/event-stream"));
+    let mut body = response.into_body().into_data_stream();
+    let active = next_frame(&mut body).await;
+    assert_eq!(active["method"], "notifications/events/active", "{active}");
+    assert_eq!(active["params"]["truncated"], false);
+    assert_eq!(active["params"]["heartbeatMs"], 5000);
+    assert!(active["params"]["cursor"].is_string());
+    assert_eq!(active["params"]["_meta"][KEY], 7);
+    probe_put(&hub, "e1").await;
+    let event = next_frame(&mut body).await;
+    assert_eq!(event["method"], "notifications/events/event", "{event}");
+    assert_eq!(event["params"]["name"], PROBE_NAME);
+    assert_eq!(event["params"]["data"]["tag"], "e1");
+    assert!(event["params"]["cursor"].is_string());
+    assert_eq!(event["params"]["_meta"][KEY], 7);
+    // A client that goes away gives the slot back.
+    drop(body);
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(hub.stream_tasks(), 0);
+}
+
+// 3.21: event streams and listen streams have separate pools.
+#[tokio::test]
+async fn listen_at_capacity_does_not_refuse_events_stream() {
+    let (state, hub, _store) = serving().await;
+    let mut listeners = Vec::new();
+    while let Some(listener) = state.subscriptions.subscribe() {
+        listeners.push(listener);
+    }
+    assert_eq!(state.subscriptions.available(), 0, "control: listen is full");
+    let router = create_router(Arc::clone(&state));
+    let response = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    assert!(content_type(&response).starts_with("text/event-stream"));
+    // And the reverse: with every event-stream slot gone, listen admits.
+    drop(listeners);
+    hub.limit_streams_for_test(1);
+    let router = create_router(Arc::clone(&state));
+    let full = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    assert_eq!(json_body(full).await["error"]["code"], -32025);
+    assert!(state.subscriptions.subscribe().is_some());
+    drop(response);
+}

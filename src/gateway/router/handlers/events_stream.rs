@@ -124,3 +124,8 @@ pub(super) async fn serve(
         Err(refusal) => refuse(id, refusal, session_id),
     }
 }
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "events_stream_tests.rs"]
+mod tests;
