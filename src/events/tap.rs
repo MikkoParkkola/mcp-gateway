@@ -521,6 +521,24 @@ impl EventsHub {
                 .is_ok()
     }
 
+    /// The checks a read passes before it copies anything out of the ring:
+    /// `name`'s withdrawal count (read before the descriptor, so the ring is
+    /// copied only if the type was not withdrawn since and ring and
+    /// descriptor are one generation's), its descriptor, the delivery
+    /// services, and the caller's scope. `None` refuses.
+    fn admitted(
+        &self,
+        caller: &Caller,
+        name: &str,
+    ) -> Option<(u64, super::types::EventDescriptor, Arc<super::Services>)> {
+        let seen = self.tap.generation(name);
+        let descriptor = self.catalogue().into_iter().find(|d| d.name == name)?;
+        let services = self.runtime.services.get().cloned()?;
+        caller
+            .sees(self, &descriptor)
+            .then_some((seen, descriptor, services))
+    }
+
     /// Up to `max` occurrences of `name` after `after`, as `caller` may see
     /// them now. `max = 0` returns no occurrence and says, by `more`, whether
     /// one this caller may receive is owed; to judge that it scans and renders
@@ -559,19 +577,9 @@ impl EventsHub {
         let refused = || TapRead::Denied {
             cursor_was_ours: opened.is_some(),
         };
-        // Read before the descriptor: the ring is copied only if the type was
-        // not withdrawn since, so ring and descriptor are one generation's.
-        let seen = self.tap.generation(name);
-        let Some(descriptor) = self.catalogue().into_iter().find(|d| d.name == name) else {
+        let Some((seen, descriptor, services)) = self.admitted(caller, name) else {
             return refused();
         };
-        // Refused before anything is copied out of the ring.
-        let Some(services) = self.runtime.services.get().cloned() else {
-            return refused();
-        };
-        if !caller.sees(self, &descriptor) {
-            return refused();
-        }
         #[cfg(test)]
         self.tap.before_snapshot();
         // Made if absent and copied in one step, so every cursor a read
