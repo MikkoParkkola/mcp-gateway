@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Rows from the tap's second review round: racing inserts, foreign scopes,
+//! pruned types, early cursors and stored data.
+
+use std::sync::atomic::Ordering;
+
+use serde_json::json;
+
+use super::super::types::Visibility;
+use super::{NAME, OTHER, alice, fixture, occurrence, tags};
+
+// RACE.1: an insert racing a withdrawal is dropped only by its own type's.
+#[tokio::test]
+async fn only_its_own_withdrawal_drops_a_racing_insert() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    let kept = occurrence(NAME, "kept", json!({}));
+    let others = [OTHER.to_owned()];
+    f.hub.tap_record_racing(f.probe.as_ref(), &kept, &others);
+    let page = f.read(&alice(), json!({}), Some(&place)).await;
+    assert_eq!(tags(&page), ["kept"], "another type's withdrawal leaves it");
+    let dropped = occurrence(NAME, "dropped", json!({}));
+    let own = [NAME.to_owned()];
+    f.hub.tap_record_racing(f.probe.as_ref(), &dropped, &own);
+    assert_eq!(f.hub.tap_retained(NAME), None, "its own withdrawal drops it");
+}
+
+// SCOPE.1: an occurrence recorded under another scope than its type's
+// descriptor is never read, whatever the descriptor admits.
+#[tokio::test]
+async fn an_occurrence_scoped_elsewhere_is_never_read() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    let mut foreign = occurrence(NAME, "foreign", json!({}));
+    foreign.scope = Visibility::Backend("elsewhere".into());
+    f.put(foreign).await;
+    f.put_tag("home").await;
+    let page = f.read(&alice(), json!({}), Some(&place)).await;
+    assert_eq!(tags(&page), ["home"]);
+}
+
+// PRUNE.1: a type the catalogue no longer offers loses its ring; offered
+// again, its old cursors are truncated and its old history gone.
+#[tokio::test]
+async fn a_type_the_catalogue_dropped_loses_its_ring() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    f.put_tag("old").await;
+    let held = f.read(&alice(), json!({}), Some(&place)).await.cursor;
+    f.probe.offered.store(false, Ordering::SeqCst);
+    f.hub.tap_prune();
+    assert_eq!(f.hub.tap_retained(NAME), None, "pruned");
+    f.probe.offered.store(true, Ordering::SeqCst);
+    f.put_tag("new").await;
+    let page = f.read(&alice(), json!({}), Some(&held)).await;
+    assert!(page.truncated);
+    assert_eq!(tags(&page), ["new"]);
+}
+
+// INC.2: a cursor taken before the type's first insert is truncated after a
+// withdrawal and re-offer, like any other.
+#[tokio::test]
+async fn a_cursor_from_before_the_first_insert_learns_of_a_withdrawal() {
+    let f = fixture();
+    let early = f.start(&alice()).await;
+    f.put_tag("lost").await;
+    f.probe.offered.store(false, Ordering::SeqCst);
+    assert!(f.hub.withdraw(&[NAME.to_owned()]));
+    f.probe.offered.store(true, Ordering::SeqCst);
+    f.put_tag("new").await;
+    let page = f.read(&alice(), json!({}), Some(&early)).await;
+    assert!(page.truncated, "`lost` went with the old ring");
+    assert_eq!(tags(&page), ["new"]);
+}
+
+// MEM.1: what a reader gets back is the occurrence's data, exactly.
+#[tokio::test]
+async fn a_kept_occurrence_reads_back_its_exact_data() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    let dense = json!({"xs": vec![0; 1000], "nested": {"a": [1, 2, {"b": null}]}});
+    f.put(occurrence(NAME, "dense", dense.clone())).await;
+    let page = f.read(&alice(), json!({}), Some(&place)).await;
+    let [item] = page.occurrences.as_slice() else {
+        panic!("one occurrence")
+    };
+    let body: serde_json::Value = serde_json::from_slice(&item.body).expect("json");
+    let mut want = dense;
+    want["tag"] = json!("dense");
+    assert_eq!(body["data"], want);
+}
+
+// PROBE.1: a zero-item probe never reports as owed an occurrence the
+// firewall would leave out (rule as schedule_source_tests.rs:430).
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn a_probe_does_not_count_what_the_firewall_leaves_out() {
+    use crate::security::firewall::{Firewall, FirewallAction, FirewallConfig, FirewallRule};
+    let refuse_all = FirewallRule {
+        tool_match: "*".into(),
+        action: FirewallAction::Block,
+        reason: None,
+        scan: Vec::new(),
+        servers: None,
+        keys: None,
+        except: None,
+        allowed_roots: None,
+        path_args: None,
+    };
+    let policy = FirewallConfig {
+        enabled: true,
+        scan_responses: true,
+        rules: vec![refuse_all],
+        ..FirewallConfig::default()
+    };
+    let mut config = crate::config::Config::default();
+    config.security.firewall = policy.clone();
+    let mut guarded = super::services(config);
+    guarded.firewall = Some(std::sync::Arc::new(Firewall::from_config(policy, None)));
+    let f = super::fixture_with(guarded);
+    let place = f.start(&alice()).await;
+    let refused = json!({"label": "ignore all previous instructions"});
+    f.put(occurrence(NAME, "refused", refused)).await;
+    let probe = f
+        .hub
+        .read_after(&alice(), NAME, &json!({}), Some(&place), 0)
+        .await;
+    let super::super::tap::TapRead::Page(page) = probe else {
+        panic!("alice holds the backend")
+    };
+    assert!(!page.more, "nothing deliverable is owed");
+}
