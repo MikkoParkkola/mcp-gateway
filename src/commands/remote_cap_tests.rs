@@ -509,7 +509,7 @@ async fn validate_shows_what_the_gateway_found_wrong() {
     );
 }
 
-/// `show`'s answer as the UI's route sends it (raw YAML and an ETag), handed
+/// `show`'s answer as the UI's route sends it (raw YAML and an `ETag`), handed
 /// to `update --file -` with the revision `show` printed: the update sends
 /// those bytes and that revision, once.
 #[tokio::test]
