@@ -1,0 +1,4 @@
+src/gateway/router/handlers/events.rs	request_caller	1	Builds the events caller of one request from its intake: credential, principal and the backends the dispatcher's admission already shows it; the hub decides with it.
+src/gateway/router/handlers/events_stream.rs	param_headers	1	Collects the request's Mcp-Param headers as sent; the hub compares them, this does not.
+src/gateway/router/handlers/events_stream.rs	refuse	1	Renders a refusal the hub already decided as a plain JSON response with its HTTP status; no decision.
+src/gateway/router/view_judge.rs	with_scope	1	Builds the invoke scope of a resolved caller and hands it to the closure that judges; construction only, shared by the digest and the backend admission.
