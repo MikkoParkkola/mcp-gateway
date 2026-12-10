@@ -503,12 +503,15 @@ async fn a_saved_login_request_goes_to_the_validated_origin() {
     let out = events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await;
     server.abort();
     let paths = paths.lock().unwrap().clone();
-    assert!(
-        paths.is_empty() || paths == ["/ui/api/events/dead-letters"],
-        "sent to {paths:?}: {}",
+    // The URL parses to the root, so it is accepted: exactly one request, to
+    // the route asked for, carrying the saved key.
+    assert_eq!(
+        paths,
+        ["/ui/api/events/dead-letters"],
+        "{}",
         out.stderr()
     );
-    assert!(seen.lock().unwrap().iter().all(|bearer| bearer == SAVED));
+    assert_eq!(*seen.lock().unwrap(), [SAVED]);
 }
 
 /// A gateway URL with a query or a fragment is refused on the saved-login path
