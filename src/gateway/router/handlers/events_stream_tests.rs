@@ -86,6 +86,25 @@ async fn json_body(response: axum::response::Response) -> Value {
         .unwrap_or_else(|_| panic!("{status}, not JSON: {text:?}"))
 }
 
+/// A body that is exactly one SSE `message` event carrying a JSON-RPC
+/// answer: the form a request-check refusal takes today for a client that
+/// accepts a stream.
+async fn one_framed_event(response: axum::response::Response) -> Value {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    let bytes = bytes.expect("body");
+    let text = String::from_utf8_lossy(&bytes);
+    let data: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .collect();
+    let [only] = data.as_slice() else {
+        panic!("{status}: expected one framed event, got {text:?}")
+    };
+    assert!(text.starts_with("event: message\n"), "{status}: {text:?}");
+    serde_json::from_str(only).unwrap_or_else(|_| panic!("{status}, not JSON: {text:?}"))
+}
+
 /// A body that is JSON and nothing else: no SSE framing accepted.
 async fn plain_json(response: axum::response::Response) -> Value {
     let status = response.status();
@@ -127,14 +146,19 @@ async fn events_off_is_method_not_found() {
 
 // 3.4 and 3.5: a missing Mcp-Name and one naming another type are each
 // HTTP 400 with HeaderMismatch.
+//
+// Known gap, pinned as it is today: router request-check refusals are
+// SSE-framed for SSE-accepting clients; tracked separately. The stream's own
+// refusals are plain JSON (`refusals_before_the_stream_are_json`). A fix to
+// the router's framing has to change this row on purpose.
 #[tokio::test]
 async fn mcp_name_must_mirror_the_event_name() {
     let (state, _hub, _store) = serving().await;
     for mcp_name in [None, Some("another.name")] {
         let router = create_router(Arc::clone(&state));
         let response = router.oneshot(request(PROBE_NAME, mcp_name)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{mcp_name:?}");
-        let answer = json_body(response).await;
+        let response = with_status(response, StatusCode::BAD_REQUEST).await;
+        let answer = one_framed_event(response).await;
         assert_eq!(answer["error"]["code"], -32020, "{mcp_name:?}: {answer}");
     }
 }
