@@ -288,7 +288,10 @@ def macro_spans(code: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], bool, list[tuple[Path, bool, tuple[str, ...]]]]:
+def _scan(source: Path, owns_dir: bool, mods: list | None = None) -> tuple[set[tuple[Path, bool, bool]], bool, list[tuple[Path, bool, tuple[str, ...]]]]:
+    """`mods`, when given, receives each outermost test-only module as (module names below `source`, inline,
+    candidate files): an inline one when it closes, so an inner `#![cfg(test)]` counts; a file-backed one at its
+    declaration, with the test condition of any enclosing inline module (check-inline-test-modules.py)."""
     code, literals = blank(source.read_text(encoding="utf-8", errors="replace"))
     macros = macro_spans(code)
     base = module_dir(source, owns_dir)
@@ -341,11 +344,16 @@ def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], b
                 start = base.joinpath(*nested) if nested else source.parent
                 declared.add(((start / pending_path).resolve(), True, test))
                 bindings.append(((start / pending_path).resolve(), True, (*nested, m.group("name"))))
+                if mods is not None and test and not file_test:
+                    mods.append(((*nested, m.group("name")), False, [(start / pending_path).resolve()]))
             else:
                 directory = base.joinpath(*nested)
                 for candidate in (directory / f"{m.group('name')}.rs", directory / m.group("name") / "mod.rs"):
                     declared.add((candidate.resolve(), False, test))
                     bindings.append((candidate.resolve(), False, (*nested, m.group("name"))))
+                if mods is not None and test and not file_test:
+                    mods.append(((*nested, m.group("name")), False,
+                                 [(directory / f"{m.group('name')}.rs").resolve(), (directory / m.group("name") / "mod.rs").resolve()]))
             pending_path, pending_test = None, False
         elif m.group("open"):
             inline.append((None, pending_test or enclosing_test))
@@ -353,6 +361,9 @@ def _scan(source: Path, owns_dir: bool) -> tuple[set[tuple[Path, bool, bool]], b
             pending_path, pending_test = None, False
         elif m.group("close"):
             if inline:
+                name, test = inline[-1]
+                if mods is not None and name and test and not file_test and not any(t for _, t in inline[:-1]):
+                    mods.append((tuple(n for n, _ in inline if n), True, []))
                 inline.pop()
                 leading.pop()
             pending_path, pending_test = None, False

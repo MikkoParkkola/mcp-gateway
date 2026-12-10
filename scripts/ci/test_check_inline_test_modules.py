@@ -80,6 +80,20 @@ class InlineTestModules(unittest.TestCase):
         run = self.run_check(root)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    def test_an_inner_cfg_test_marks_its_inline_module(self):
+        run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("src/a.rs", run.stdout)
+
+    def test_a_file_module_inside_an_inline_test_module_is_a_test_module(self):
+        root = self.tree({
+            "src/a/mod.rs": "#[cfg(test)]\nmod fixtures {\n    mod helpers;\n}\n",
+            "src/a/fixtures/helpers.rs": "fn h() {}\n",
+        })
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("mod fixtures::helpers loads src/a/fixtures/helpers.rs", run.stdout)
+
     def test_write_records_findings_sorted(self):
         root = self.tree({
             "src/b.rs": "#[cfg(test)]\nmod tests {}\n",
