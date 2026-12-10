@@ -3,11 +3,11 @@
 //! The occurrence tap: what a reader reads, who may read it, and what the
 //! ring keeps.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::fanout::SourceEvent;
 use super::records::Credential;
@@ -355,7 +355,7 @@ async fn a_caller_without_the_backend_reads_nothing() {
 // while the live config holds its key, and nothing once a swap drops it.
 #[tokio::test]
 async fn a_key_the_live_config_dropped_reads_nothing() {
-    use crate::config::{api_key_digest_spec, ApiKeyConfig, Config};
+    use crate::config::{ApiKeyConfig, Config, api_key_digest_spec};
     let secret = "s-alice";
     let keyed = |keys: Vec<ApiKeyConfig>| {
         let mut config = Config::default();
