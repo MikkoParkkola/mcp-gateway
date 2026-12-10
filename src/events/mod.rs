@@ -94,7 +94,6 @@ mod stream_open_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_revoke_tests;
-#[cfg(tp5)]
 #[cfg(test)]
 mod stream_socket_fixture;
 #[cfg(tp5)]
@@ -105,7 +104,6 @@ mod stream_socket_h2_tests;
 mod stream_socket_tests;
 // Test-only, and named as test code so the source scans read it as such:
 // it holds a mock event source, not a product one.
-#[cfg(tp5)]
 #[cfg(test)]
 #[path = "stream_support_tests.rs"]
 pub(crate) mod stream_test_support;
