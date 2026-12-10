@@ -537,8 +537,15 @@ async fn a_query_or_fragment_gateway_url_refuses_before_the_key_is_read() {
         };
         let out = events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await;
         server.abort();
-        assert!(seen.lock().unwrap().is_empty(), "{suffix}: a request went out");
-        assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "{suffix}: the key was read");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{suffix}: a request went out"
+        );
+        assert_eq!(
+            keychain.reads.load(Ordering::SeqCst),
+            0,
+            "{suffix}: the key was read"
+        );
         assert_eq!(code(&out), 2, "{suffix}: {}", out.stderr());
     }
 }
@@ -555,7 +562,11 @@ async fn a_password_without_a_user_name_is_refused_on_both_paths() {
     let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
     let saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
     let (out, sent) = api("https://:secret@gw.invalid", None).await;
-    assert!(sent.is_empty(), "saved login: sent {} bearer(s)", sent.len());
+    assert!(
+        sent.is_empty(),
+        "saved login: sent {} bearer(s)",
+        sent.len()
+    );
     assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
     assert_eq!(code(&out), 2, "saved login: {}", out.stderr());
     drop(saved);
