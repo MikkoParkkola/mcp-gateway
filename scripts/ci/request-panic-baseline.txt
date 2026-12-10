@@ -34,7 +34,6 @@ src/gateway/proxy.rs	let entry = pending.remove(id).expect("entry present");	1
 src/gateway/router/backend_handlers.rs	.expect("id should exist for non-notification requests");	1
 src/gateway/router/backend_handlers/direct_list.rs	let list = NonToolMethod::new("tools/list").expect("tools/list is not tools/call");	1
 src/gateway/router/handlers.rs	.expect("an answer frame stays an answer through its replacements");	1
-src/gateway/router/handlers.rs	let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));	1
 src/gateway/router/handlers/dispatch_intake_run.rs	let id = id.expect("id should exist for non-notification requests");	1
 src/gateway/router/helpers.rs	Some(RequestId::Number(value.as_i64().unwrap()))	1
 src/gateway/router/helpers.rs	Some(RequestId::String(value.as_str().unwrap().to_string()))	1

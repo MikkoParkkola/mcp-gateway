@@ -652,6 +652,7 @@ src/gateway/router/handlers/events.rs	capture	http_invoke_tiny	captured at intak
 src/gateway/router/handlers/events.rs	credential	-	events/* subscription credentials only, not the tools/call path
 src/gateway/router/handlers/events.rs	digests_for_test	-	test-only helper (cfg(test))
 src/gateway/router/handlers/events.rs	principal	-	events/* methods only, not the tools/call path
+src/gateway/router/handlers/events.rs	request_caller	-	events/* methods only, not the tools/call path
 src/gateway/router/handlers/events.rs	serve	-	events/list, events/subscribe and events/unsubscribe only, not the tools/call path
 src/gateway/router/handlers/events.rs	static_bearer_binding	-	events/* subscription credentials only, not the tools/call path
 src/gateway/router/handlers/health.rs	backends_overall_healthy	-	GET /health only, not the tools/call path
