@@ -265,7 +265,7 @@ impl EventsHub {
             // The head page is one empty page: it needs no continuation.
             let page = match self.read_after(caller, name, arguments, None, max + 1).await {
                 TapRead::Page(page) => checked(page)?,
-                denied => return Err(refusal(&denied)),
+                denied @ TapRead::Denied { .. } => return Err(refusal(&denied)),
             };
             return Ok(Filled {
                 frames: Vec::new(),

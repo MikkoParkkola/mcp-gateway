@@ -89,10 +89,12 @@ fn irrefutable(pat: &syn::Pat, taken: &std::collections::HashSet<String>) -> boo
     }
 }
 
-/// Whether `stmt` is `let Some(<irrefutable>) = judging(firewall) else { .. };`
-/// with the callee the bare name `judging` (the judge's own: Rust allows no
-/// second top-level `judging` beside it, and a glob never shadows a local
-/// item) and `firewall` one of the entry's `params`.
+/// Whether `stmt` is the gate, in either spelling: `let Some(<irrefutable>) =
+/// judging(firewall) else { .. };` or `let <irrefutable> = judging(firewall)?;`
+/// (both leave the function when the verdict is off). The callee is the bare
+/// name `judging` (the judge's own: Rust allows no second top-level `judging`
+/// beside it, and a glob never shadows a local item) and `firewall` is one of
+/// the entry's `params`.
 fn is_judging_gate(
     stmt: &syn::Stmt,
     taken: &std::collections::HashSet<String>,
@@ -105,28 +107,30 @@ fn is_judging_gate(
     if !local.attrs.is_empty() {
         return false;
     }
-    // The gate binds `Some(..)` whatever the guard and mode are: an inverted
-    // `let None = ..` runs the body exactly when the verdict is off, and a
-    // narrowing payload skips judging whenever it is on.
-    let syn::Pat::TupleStruct(bound) = &local.pat else {
-        return false;
-    };
     let bare = |path: &syn::Path, name: &str| {
         path.leading_colon.is_none()
             && path.segments.len() == 1
             && path.segments[0].arguments.is_none()
             && plain(&path.segments[0].ident) == name
     };
-    if !bare(&bound.path, "Some")
-        || bound.elems.len() != 1
-        || !bound.elems.iter().all(|p| irrefutable(p, taken))
-    {
-        return false;
-    }
     let Some(init) = &local.init else {
         return false;
     };
-    let syn::Expr::Call(call) = &*init.expr else {
+    // The let-else gate binds `Some(..)` whatever the guard and mode are: an
+    // inverted `let None = ..` runs the body exactly when the verdict is off,
+    // and a narrowing payload skips judging whenever it is on. The `?` gate
+    // binds the payload itself, under the same irrefutable rule.
+    let some_binding = |bound: &syn::PatTupleStruct| {
+        bare(&bound.path, "Some")
+            && bound.elems.len() == 1
+            && bound.elems.iter().all(|p| irrefutable(p, taken))
+    };
+    let called = match (&local.pat, &*init.expr, &init.diverge) {
+        (syn::Pat::TupleStruct(bound), call, Some(_)) if some_binding(bound) => call,
+        (p, syn::Expr::Try(t), None) if t.attrs.is_empty() && irrefutable(p, taken) => &*t.expr,
+        _ => return false,
+    };
+    let syn::Expr::Call(call) = called else {
         return false;
     };
     let syn::Expr::Path(func) = &*call.func else {
@@ -139,7 +143,7 @@ fn is_judging_gate(
             Some(syn::Expr::Path(arg)) if arg.qself.is_none() && bare(&arg.path, "firewall")
         )
         && params.iter().any(|p| p == "firewall");
-    gate && on_firewall && init.diverge.is_some()
+    gate && on_firewall
 }
 
 /// What the check of the judge found.
@@ -410,7 +414,7 @@ fn every_judge_entry_opens_with_the_judging_gate() {
     assert!(
         found.ungated.is_empty(),
         "these take a firewall and are reachable from outside the judge, but do not open \
-         with `let Some(..) = judging(firewall) else ..`: {:?}",
+         with the `judging(firewall)` gate: {:?}",
         found.ungated
     );
     assert_eq!(

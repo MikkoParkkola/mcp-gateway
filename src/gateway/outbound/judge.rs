@@ -362,9 +362,7 @@ pub(crate) fn peek(
     body: &Value,
     hidden: Option<&ReadAttribution>,
 ) -> Option<RejectionEvidence> {
-    let Some((guard, mode)) = judging(firewall) else {
-        return None;
-    };
+    let (guard, mode) = judging(firewall)?;
     let block = mode == CrossTenantReads::Block;
     let (tenants, uninspected) = guard.scan_document(body, &["data"]);
     let mut attribution = ReadAttribution::of(tenants, uninspected);
