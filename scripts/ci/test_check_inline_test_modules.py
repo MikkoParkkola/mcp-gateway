@@ -170,7 +170,7 @@ class InlineTestModules(unittest.TestCase):
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("src/a.rs", run.stdout)
+        self.assertIn("FAIL src/a.rs:fixtures:", run.stdout)
 
     def test_a_file_module_inside_an_inline_test_module_is_a_test_module(self):
         root = self.tree({

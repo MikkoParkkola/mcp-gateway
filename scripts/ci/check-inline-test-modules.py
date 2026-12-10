@@ -5,17 +5,19 @@
 
 codeql.yml skips test code only by file name (`*_tests.rs`, `tests.rs`, ...),
 so tests written inside a product-named file raise security alerts on test
-fixtures. Two shapes: an inline `#[cfg(test)] mod X { .. }` in a product file
-(listed as `path`), and a `#[cfg(test)] mod X;` whose file or directory no
-paths-ignore glob matches (listed as `path:X`). The allowlist
-scripts/ci/inline-test-modules.txt holds today's cases and may only shrink: a
-new case fails, and so does a listed case that is gone.
+fixtures. Two shapes, both listed as `path:module` (nested modules `a::b`,
+one line per case): an inline test-only `mod X { .. }` in a product file, and
+a test-only `mod X;` whose file or directory no paths-ignore glob matches.
+The allowlist scripts/ci/inline-test-modules.txt holds today's cases and may
+only shrink: a new case fails, so does a listed case that is gone, and with
+`--base <ref>` so does an entry the change added to the list.
 
-Declarations are read with the orphan checker's tokenizer (comments and
-strings blanked, a cfg dropped at the end of its item) and the globs with
-check-codeql-ignore.py's matcher, so the three cannot disagree.
+Declarations are read with the orphan checker's scanner (comments and
+strings blanked, a cfg dropped at the end of its item, inner and enclosing
+test cfgs) and the globs with check-codeql-ignore.py's matcher, so the three
+cannot disagree.
 
-Usage (repo root): check-inline-test-modules.py [--write]
+Usage (repo root): check-inline-test-modules.py [--write | --base <ref>]
 """
 from __future__ import annotations
 
