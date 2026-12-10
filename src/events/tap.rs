@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "events/poll and events/stream, the next steps, read it"
+    )
+)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -9,12 +16,12 @@ use std::sync::Arc;
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::fanout::{MAX_BODY, SourceEvent, event_id, rendered};
+use super::fanout::{event_id, rendered, SourceEvent, MAX_BODY};
 use super::rpc::Caller;
 use super::services::Scan;
 use super::{EventSource, EventsHub};

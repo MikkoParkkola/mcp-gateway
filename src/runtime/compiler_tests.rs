@@ -301,21 +301,21 @@ fn attestation_flows_through_to_apple_vm_spec() {
     assert_eq!(att.signer, "ci@symphony.dev");
 }
 
-// ── AC.8: Hebb bridge flows through to compiled output ───────────────────
+// ── AC.8: Memory bridge flows through to compiled output ─────────────────
 
 #[test]
-fn hebb_bridge_flows_through_to_apple_vm_spec() {
+fn memory_bridge_flows_through_to_apple_vm_spec() {
     let compiler = Compiler::new();
     let mut descriptor = make_descriptor();
-    descriptor.hebb_bridge = Some(super::super::descriptor::HebbBridgeConfig {
-        endpoint: "http://hebb:8080".into(),
+    descriptor.hebb_bridge = Some(super::super::descriptor::MemoryBridgeConfig {
+        endpoint: "http://memory:8080".into(),
         namespace: "test-ns".into(),
         max_entries: 5000,
     });
 
     let spec = compiler.compile_apple_vm(&descriptor);
     let hb = spec.hebb_bridge.as_ref().unwrap();
-    assert_eq!(hb.endpoint, "http://hebb:8080");
+    assert_eq!(hb.endpoint, "http://memory:8080");
     assert_eq!(hb.namespace, "test-ns");
     assert_eq!(hb.max_entries, 5000);
 }
