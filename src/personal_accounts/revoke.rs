@@ -140,6 +140,15 @@ pub(crate) trait AccountRevocation: Send + Sync {
         account: &AccountKey,
         descriptor_revision: &str,
     ) -> Result<bool, CustodyError>;
+
+    /// Waits until no consent callback for `account` is running and keeps
+    /// new ones waiting while the guard lives. At Google one revoke ends the
+    /// user's whole grant, so a disconnect holds this from the tombstone to its
+    /// last provider call; a callback saved meanwhile would be ended with it.
+    /// `None` from an implementor that runs no callbacks.
+    async fn turn(&self, _account: &AccountKey) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        None
+    }
 }
 
 #[async_trait::async_trait]
@@ -155,6 +164,10 @@ where
         account: &AccountKey,
     ) -> Result<Option<RevocationMaterial>, CustodyError> {
         CustodyHandle::invalidate(self, account).await
+    }
+
+    async fn turn(&self, account: &AccountKey) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Some(self.callback_turn(account).await)
     }
 
     async fn connected(

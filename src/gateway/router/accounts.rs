@@ -145,6 +145,8 @@ async fn revoke_for(
             return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
         }
     };
+    // Held through the provider call below (see `AccountRevocation::turn`).
+    let _turn = revocation.turn(&key).await;
     let Ok(material) = revocation.invalidate(&key).await else {
         return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
     };

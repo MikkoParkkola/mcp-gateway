@@ -333,6 +333,18 @@ impl<P: RefreshProvider + 'static, O: CredentialReleaseObserver + 'static> Custo
             .await
     }
 
+    /// Waits for `account`'s consent-callback turn and keeps it while the
+    /// guard lives (see `CallbackSerial`).
+    pub(super) async fn callback_turn(
+        &self,
+        account: &AccountKey,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let (authority, owner) = (&account.principal_authority, &account.principal_subject);
+        self.callbacks
+            .turn(authority, owner, &account.backend_id)
+            .await
+    }
+
     /// The provider the service refreshes against. Not admitted: it touches
     /// no store, so it holds no permit, but it still refuses after shutdown.
     pub(crate) fn provider(&self) -> Result<P, CustodyError>

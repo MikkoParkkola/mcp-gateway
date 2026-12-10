@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `GET /accounts/v1/callback` inside custody (design §6.2 steps 1-11, §6.3,
-//! §7). Store work is offloaded; the exchange and revocation run with no lock
-//! held. Tokens never leave this module: the router gets a closed outcome.
+//! §7). Store work is offloaded; provider calls run outside the store
+//! authority lock and inside the account's callback lock. Tokens never leave this module: the router gets a closed outcome.
 //! `now` is the provider's clock, the time base of every deadline it checks.
 
 use std::collections::BTreeMap;
@@ -77,17 +77,18 @@ enum Fresh {
 /// Every step either continues or ends the callback with its outcome.
 type Step<T> = Result<T, CallbackOutcome>;
 
-/// Owner subject and account id: the scope of one callback lock.
-type CallbackAccount = (String, String);
+/// Owner authority, owner subject and account id: one callback lock's scope.
+type CallbackAccount = (String, String, String);
 /// An account's lock, alive only while a callback holds or awaits it.
 type TurnLock = std::sync::Weak<tokio::sync::Mutex<()>>;
 
-/// One async lock per account (owner subject, account id). A consent callback
+/// One async lock per account (see `CallbackAccount`). A consent callback
 /// holds its account's lock from the code exchange to its last provider call.
 /// At Google a revoke ends the user's whole grant to the project, so a callback
 /// fenced by a disconnect must finish revoking its fresh tokens before a newer
 /// sign-in for the same account exchanges its code and is saved; otherwise the
-/// late revoke would end that newer connection.
+/// late revoke would end that newer connection. A disconnect holds the same
+/// lock across its own provider revoke, for the same reason.
 #[derive(Default)]
 pub(super) struct CallbackSerial {
     locks: std::sync::Mutex<BTreeMap<CallbackAccount, TurnLock>>,
@@ -99,14 +100,19 @@ pub(super) struct CallbackSerial {
 impl CallbackSerial {
     /// Wait for the account's turn. An entry lives only while some callback
     /// holds or awaits its lock; dead entries are pruned on every call.
-    async fn turn(&self, owner: &str, account: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(super) async fn turn(
+        &self,
+        authority: &str,
+        owner: &str,
+        account: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self
                 .locks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             locks.retain(|_, lock| lock.strong_count() > 0);
-            let key = (owner.to_owned(), account.to_owned());
+            let key = (authority.to_owned(), owner.to_owned(), account.to_owned());
             if let Some(lock) = locks.get(&key).and_then(std::sync::Weak::upgrade) {
                 lock
             } else {
@@ -395,7 +401,11 @@ where
         // and any revoke (see `CallbackSerial`).
         let _turn = self
             .callbacks
-            .turn(&journey.admitted.owner_subject, account)
+            .turn(
+                &journey.admitted.owner_authority,
+                &journey.admitted.owner_subject,
+                account,
+            )
             .await;
         let exchanged = provider.exchange_code(account, &code, &verifier).await;
         // The exchange can outlast the journey's window: every later store
