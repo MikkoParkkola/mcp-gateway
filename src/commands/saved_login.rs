@@ -53,8 +53,12 @@ pub(crate) fn env_token_from(
 /// # Errors
 ///
 /// The refusal for a value that is not Unicode.
+#[allow(
+    clippy::redundant_closure,
+    reason = "var_os as a path binds one key lifetime; the bound needs any"
+)]
 pub(crate) fn env_token() -> Result<Option<String>, CliError> {
-    env_token_from(std::env::var_os)
+    env_token_from(|name| std::env::var_os(name))
 }
 
 /// The saved login's key for a request to `origin` (as
