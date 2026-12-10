@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 
 use super::{Caller, checked_arguments};
 use crate::events::delivery::{MaxAge, max_age, restart_at_head, tap_delivery};
-use crate::events::tap::{PAGE_BYTES, TapPage, TapRead, Tapped};
+use crate::events::tap::{PAGE_BYTES, TapPage, TapRead, TapReader, Tapped};
 use crate::events::types::{EventDescriptor, FORBIDDEN, RpcError};
 use crate::events::{EventsHub, Services};
 use crate::gateway::outbound::{self, Admission, CallbackSend, OutboundFrame};
-use crate::security::tenant_reads::ReadAttribution;
+use crate::security::tenant_reads::{ReadAttribution, ReadVerdict, RejectionEvidence};
 
 /// Events one page carries at most, and by default.
 pub(crate) const MAX_EVENTS: usize = 128;
@@ -120,31 +120,64 @@ impl EventsHub {
 }
 
 /// A tap refusal as the caller's answer: its own cursor, `Forbidden`.
-fn denied(read: TapRead) -> Result<TapPage, RpcError> {
+fn refusal(read: &TapRead) -> RpcError {
     match read {
-        TapRead::Page(page) => Ok(page),
         TapRead::Denied {
             cursor_was_ours: true,
-        } => Err(RpcError::forbidden()),
-        TapRead::Denied { .. } => Err(RpcError::not_found()),
+        } => RpcError::forbidden(),
+        _ => RpcError::not_found(),
     }
 }
 
-/// `tapped` judged for the caller under `key` as a webhook delivery is,
-/// with the pre-redaction attribution that verdict used.
-fn verdict<'a>(
-    services: &Services,
-    key: Option<&str>,
-    tapped: &'a Tapped,
-) -> Result<(Admission, Option<&'a ReadAttribution>), RpcError> {
+/// `page` as this poll may answer from it: never a cursor that failed to
+/// seal (R6), and never an empty `more` page, which only an unreadable
+/// clock gives a read of `max >= 1` (R3). Both fail the poll, no cursor.
+fn checked(page: TapPage) -> Result<TapPage, RpcError> {
+    if page.occurrences.is_empty() && page.more {
+        return Err(RpcError::clock_unreadable());
+    }
+    let unsealed = [&page.cursor, &page.start, &page.head]
+        .into_iter()
+        .chain(page.occurrences.iter().map(|t| &t.cursor))
+        .any(String::is_empty);
+    if unsealed {
+        return Err(RpcError::internal());
+    }
+    Ok(page)
+}
+
+/// The pre-redaction attribution of `tapped`, while its `arg_keys` are
+/// still the policy.
+fn attribution<'a>(services: &Services, tapped: &'a Tapped) -> Option<&'a ReadAttribution> {
     let keys = services.attribution_keys();
-    let attribution = tapped
+    tapped
         .attribution
         .as_ref()
-        .filter(|_| tapped.attribution_keys == keys);
-    let body: Value = serde_json::from_slice(&tapped.body).map_err(|_| RpcError::internal())?;
-    let admission = outbound::callback_frame(services.guard(), key, body, attribution);
-    Ok((admission, attribution))
+        .filter(|_| tapped.attribution_keys == keys)
+}
+
+/// The refusal of an occurrence a judging guard cannot attribute: its
+/// pre-redaction reads were never taken, so no marker may stand for them (R2).
+fn unattributed(key: Option<&str>) -> RejectionEvidence {
+    RejectionEvidence {
+        caller_key: key.map(str::to_owned),
+        verdict: ReadVerdict::Unattributable,
+        attribution: ReadAttribution {
+            uninspected: true,
+            ..ReadAttribution::default()
+        },
+    }
+}
+
+/// Record a withheld occurrence's refusal; a refusal the fail-closed log
+/// cannot record fails the poll.
+async fn audited(services: &Services, evidence: &RejectionEvidence) -> Result<(), RpcError> {
+    if let Some(log) = &services.audit
+        && !outbound::audit_rejection(log, evidence).await
+    {
+        return Err(RpcError::internal());
+    }
+    Ok(())
 }
 
 /// `tapped` judged for the caller under `key` as a webhook delivery is:
@@ -156,18 +189,39 @@ async fn admitted<'a>(
     key: Option<&str>,
     tapped: &'a Tapped,
 ) -> Result<Option<(OutboundFrame, Option<&'a ReadAttribution>)>, RpcError> {
-    let (admission, attribution) = verdict(services, key, tapped)?;
-    match admission {
+    let attribution = attribution(services, tapped);
+    if attribution.is_none() && outbound::judges(services.guard()) {
+        audited(services, &unattributed(key)).await?;
+        return Ok(None);
+    }
+    let body: Value = serde_json::from_slice(&tapped.body).map_err(|_| RpcError::internal())?;
+    match outbound::callback_frame(services.guard(), key, body, attribution) {
         Admission::Blocked(evidence) => {
-            if let Some(log) = &services.audit
-                && !outbound::audit_rejection(log, &evidence).await
-            {
-                return Err(RpcError::internal());
-            }
+            audited(services, &evidence).await?;
             Ok(None)
         }
         Admission::Admitted(frame) => Ok(Some((frame, attribution))),
     }
+}
+
+/// The verdict [`admitted`] would reach on `tapped`, reserving, recording
+/// and committing nothing (R4): the look-ahead's. Evidence when withheld.
+fn ahead(
+    services: &Services,
+    key: Option<&str>,
+    tapped: &Tapped,
+) -> Result<Option<RejectionEvidence>, RpcError> {
+    let attribution = attribution(services, tapped);
+    if attribution.is_none() && outbound::judges(services.guard()) {
+        return Ok(Some(unattributed(key)));
+    }
+    let body: Value = serde_json::from_slice(&tapped.body).map_err(|_| RpcError::internal())?;
+    Ok(outbound::peek_callback(
+        services.guard(),
+        key,
+        &body,
+        attribution,
+    ))
 }
 
 impl EventsHub {
@@ -179,12 +233,24 @@ impl EventsHub {
             .ok_or_else(RpcError::internal)
     }
 
+    /// The one ring snapshot this poll reads (R1); a refusal judged on the
+    /// caller's own cursor only, once (R5).
+    fn reader(
+        &self,
+        caller: &Caller,
+        name: &str,
+        cursor: Option<&str>,
+    ) -> Result<TapReader, RpcError> {
+        self.tap_reader(caller, name, cursor)
+            .map_err(|read| refusal(&read))
+    }
+
     /// Up to `max` occurrences after `cursor` that the caller may receive.
     /// A tenant-withheld one is skipped like one the source does not match:
     /// audited, passed by the cursor, never counted, and read past while the
     /// page has room. `more` only when an occurrence the caller may receive
-    /// lies beyond the page; that one is judged but neither recorded nor
-    /// committed, so the next poll delivers and records it once.
+    /// lies beyond the page; that one is judged by look-ahead, so nothing is
+    /// reserved, recorded or committed for it and the next poll delivers it.
     async fn fill(
         &self,
         caller: &Caller,
@@ -195,8 +261,21 @@ impl EventsHub {
     ) -> Result<Filled, RpcError> {
         let services = self.services_now()?;
         let key = caller.read_key.as_deref();
-        let read = self.read_after(caller, name, arguments, cursor, max + 1);
-        let mut page = denied(read.await)?;
+        if cursor.is_none() {
+            // The head page is one empty page: it needs no continuation.
+            let page = match self.read_after(caller, name, arguments, None, max + 1).await {
+                TapRead::Page(page) => checked(page)?,
+                denied => return Err(refusal(&denied)),
+            };
+            return Ok(Filled {
+                frames: Vec::new(),
+                cursor: page.cursor,
+                more: false,
+                truncated: page.truncated,
+            });
+        }
+        let mut reader = self.reader(caller, name, cursor)?;
+        let mut page = checked(reader.page(self, arguments, max + 1).await)?;
         let mut filled = Filled {
             frames: Vec::new(),
             cursor: page.start.clone(),
@@ -205,49 +284,47 @@ impl EventsHub {
         };
         let mut bytes = 0_usize;
         loop {
-            let (tap_more, after) = (page.more, page.cursor.clone());
-            let read_any = !page.occurrences.is_empty();
             for tapped in &page.occurrences {
+                let full = filled.frames.len() >= max
+                    || (!filled.frames.is_empty() && bytes + tapped.body.len() > PAGE_BYTES);
+                if full {
+                    let Some(evidence) = ahead(&services, key, tapped)? else {
+                        filled.more = true;
+                        return Ok(filled);
+                    };
+                    audited(&services, &evidence).await?;
+                    filled.cursor.clone_from(&tapped.cursor);
+                    continue;
+                }
                 let Some((frame, attribution)) = admitted(&services, key, tapped).await? else {
                     filled.cursor.clone_from(&tapped.cursor);
                     continue;
                 };
-                let over_bytes =
-                    !filled.frames.is_empty() && bytes + tapped.body.len() > PAGE_BYTES;
-                if filled.frames.len() >= max || over_bytes {
-                    filled.more = true;
-                    return Ok(filled);
-                }
                 let frame = outbound::recorded(frame, services.audit.as_ref()).await;
                 if frame.is_withheld() {
                     return Err(RpcError::internal());
                 }
-                crate::security::tenant_reads::note_redacted_page(attribution);
+                if let Some(read) = attribution {
+                    crate::security::tenant_reads::note_redacted_page(Some(read));
+                }
                 bytes += tapped.body.len();
                 filled.frames.push(frame);
                 filled.cursor.clone_from(&tapped.cursor);
             }
-            if !tap_more || !read_any {
-                // The tap's own cursor also passes what the source did not
-                // match; an empty `more` page (an unreadable clock) says come back.
-                if tap_more {
-                    filled.more = true;
-                } else {
-                    filled.cursor = after;
-                }
+            if !page.more {
+                // The tap's own cursor also passes what the source did not match.
+                filled.cursor = page.cursor;
                 return Ok(filled);
             }
             let room = max + 1 - filled.frames.len().min(max);
-            page = denied(
-                self.read_after(caller, name, arguments, Some(&after), room)
-                    .await,
-            )?;
-            filled.truncated |= page.truncated;
+            page = checked(reader.page(self, arguments, room).await)?;
         }
     }
 
-    /// The `maxAgeMs` answer for a non-null `cursor`: the head, truncated
-    /// when occurrences were lost or one the caller may receive was skipped.
+    /// The `maxAgeMs` answer for a non-null `cursor`: the head of the one
+    /// snapshot it read, truncated when occurrences were lost or one the
+    /// caller may receive was skipped. That verdict is a look-ahead's
+    /// (nothing reserved or recorded); a withheld one is audited.
     async fn restarted(
         &self,
         caller: &Caller,
@@ -255,36 +332,26 @@ impl EventsHub {
         arguments: &Value,
         cursor: Option<&str>,
     ) -> Result<TapPage, RpcError> {
-        let page = denied(self.read_after(caller, name, arguments, cursor, 0).await)?;
-        let owed = page.more && self.owes(caller, name, arguments, &page.start).await?;
-        Ok(restart_at_head(page, owed))
-    }
-
-    /// Whether an occurrence the caller may receive lies after `after`:
-    /// judged only, nothing recorded, audited or committed.
-    async fn owes(
-        &self,
-        caller: &Caller,
-        name: &str,
-        arguments: &Value,
-        after: &str,
-    ) -> Result<bool, RpcError> {
         let services = self.services_now()?;
         let key = caller.read_key.as_deref();
-        let mut after = after.to_owned();
-        loop {
-            let read = self.read_after(caller, name, arguments, Some(&after), MAX_EVENTS);
-            let page = denied(read.await)?;
+        let mut reader = self.reader(caller, name, cursor)?;
+        let mut page = checked(reader.page(self, arguments, MAX_EVENTS).await)?;
+        let truncated = page.truncated;
+        let owed = 'owed: loop {
             for tapped in &page.occurrences {
-                if let (Admission::Admitted(_), _) = verdict(&services, key, tapped)? {
-                    return Ok(true);
+                match ahead(&services, key, tapped)? {
+                    None => break 'owed true,
+                    Some(evidence) => audited(&services, &evidence).await?,
                 }
             }
-            if !page.more || page.occurrences.is_empty() {
-                return Ok(false);
+            if !page.more {
+                break false;
             }
-            after = page.cursor;
-        }
+            page = checked(reader.page(self, arguments, MAX_EVENTS).await)?;
+        };
+        // Only the first page reports what was lost.
+        page.truncated = truncated;
+        Ok(restart_at_head(page, owed))
     }
 }
 

@@ -30,8 +30,8 @@ pub(super) const REFUSAL_TEXT: &str =
 
 /// The capability to reach the process's read history: `Firewall::reads` and
 /// `ReadHistory::reserve` take one. Its field is private to this module, so
-/// only the judge builds a token, and only as an argument of its one read
-/// call in `assess`. The field is a `Cell` so no module can implement `Copy`
+/// only the judge builds a token: as an argument of its one reserving read
+/// call in `assess`, and for the non-reserving look-ahead in `peek`. The field is a `Cell` so no module can implement `Copy`
 /// for it (a trait impl is not privacy-checked) and a borrowed token is never
 /// promoted to `'static`; no derive, so it is never `Clone` or `Default`.
 pub(crate) struct ReadsToken(std::cell::Cell<()>);
@@ -151,19 +151,30 @@ fn scan(guard: &TenantGuard, payload: &Payload) -> ReadAttribution {
     ReadAttribution::of(tenants, uninspected)
 }
 
-/// [`scan`] of an `events/poll` page whose pre-redaction reads the read
-/// scope noted (`tenant_reads::note_redacted_page`): there a redaction marker
-/// stands for a read already judged per occurrence, so it is blanked rather
-/// than read as an unread document. Every other answer keeps the fail-closed
-/// reading of a marker.
-fn scan_unmarked(guard: &TenantGuard, payload: &Payload) -> ReadAttribution {
+/// [`scan`] of an `events/poll` page whose `noted` events had their
+/// pre-redaction reads noted (`tenant_reads::note_redacted_page`): inside
+/// those events a redaction marker stands for a read already judged per
+/// occurrence, so it is blanked rather than read as an unread document.
+/// Only when `result.events` holds exactly `noted` events; a marker anywhere
+/// else, and every other answer, keeps the fail-closed reading.
+fn scan_unmarked(guard: &TenantGuard, payload: &Payload, noted: usize) -> ReadAttribution {
     let Payload::Response(response) = payload else {
         return scan(guard, payload);
     };
-    let mut response = response.clone();
-    if let Some(result) = response.result.as_mut() {
-        blank_markers(result);
+    let noted_events = response
+        .result
+        .as_ref()
+        .and_then(|r| r.get("events"))
+        .and_then(Value::as_array)
+        .is_some_and(|events| events.len() == noted);
+    if !noted_events {
+        return scan(guard, payload);
     }
+    let mut response = response.clone();
+    if let Some(Value::Array(events)) = response.result.as_mut().and_then(|r| r.get_mut("events")) {
+        events.iter_mut().for_each(blank_markers);
+    }
+    // A marker left outside the events is scanned as unread: fail closed.
     scan(guard, &Payload::Response(response))
 }
 
@@ -255,8 +266,9 @@ pub(crate) fn delivered(
         return OutboundFrame::unjudged(payload);
     };
     let block = mode == CrossTenantReads::Block;
-    let mut attribution = if crate::security::tenant_reads::markers_covered() {
-        scan_unmarked(guard, &payload)
+    let noted = crate::security::tenant_reads::noted_events();
+    let mut attribution = if noted > 0 {
+        scan_unmarked(guard, &payload, noted)
     } else {
         scan(guard, &payload)
     };
@@ -337,6 +349,50 @@ pub(crate) fn admit(
         holds: crate::gateway::meta_mcp::sealed_hold::CarriedHolds::none(),
         origin: crate::gateway::health_metrics::Origin::Gateway,
         folded: None,
+    })
+}
+
+/// The verdict [`admit`] would reach on a callback `body` for `key`, with
+/// nothing reserved, admitted or recorded: a look-ahead. `hidden` is the
+/// record's pre-redaction attribution; `None` counts as unread. Evidence
+/// when the frame would be withheld.
+pub(crate) fn peek(
+    firewall: &Firewall,
+    key: Option<&str>,
+    body: &Value,
+    hidden: Option<&ReadAttribution>,
+) -> Option<RejectionEvidence> {
+    let (guard, mode) = judging(firewall)?;
+    let block = mode == CrossTenantReads::Block;
+    let (tenants, uninspected) = guard.scan_document(body, &["data"]);
+    let mut attribution = ReadAttribution::of(tenants, uninspected);
+    let unread = ReadAttribution {
+        uninspected: true,
+        ..ReadAttribution::default()
+    };
+    attribution.extend(hidden.unwrap_or(&unread));
+    if attribution.is_empty() {
+        return None;
+    }
+    let window = Duration::from_secs(guard.config().window_secs);
+    let token = ReadsToken(Cell::new(()));
+    let verdict = match key.filter(|k| !k.is_empty()) {
+        None if block => ReadVerdict::Unattributable,
+        None => return None,
+        Some(k) => {
+            let over = firewall
+                .reads(&token)
+                .would_exceed(&token, k, &attribution, window);
+            if !(over && block) {
+                return None;
+            }
+            ReadVerdict::Blocked
+        }
+    };
+    Some(RejectionEvidence {
+        caller_key: key.map(str::to_owned),
+        verdict,
+        attribution,
     })
 }
 

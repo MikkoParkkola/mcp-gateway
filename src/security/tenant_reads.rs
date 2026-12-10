@@ -325,16 +325,31 @@ impl ReadHistory {
     }
 
     /// Whether a frame of `attribution` would be over for `key` now: the
-    /// verdict [`Self::reserve`] would reach, with nothing reserved.
+    /// verdict [`Self::reserve`] would reach, with nothing reserved, no
+    /// principal admitted and no unread frame counted. Expiry is cleanup,
+    /// not a reservation, so it runs as in `reserve`.
     pub(crate) fn would_exceed(
         self: &Arc<Self>,
-        token: &crate::gateway::outbound::ReadsToken,
+        _token: &crate::gateway::outbound::ReadsToken,
         key: &str,
         attribution: &ReadAttribution,
         window: Duration,
     ) -> bool {
-        self.reserve(token, key, attribution, window, true)
-            .is_some_and(|r| r.over)
+        let now = self.now();
+        let unread = usize::from(attribution.uninspected);
+        let (live, fresh) = match self.principals.get_mut(key) {
+            Some(mut principal) => {
+                principal.expire(now, window);
+                let fresh = attribution
+                    .tenants
+                    .iter()
+                    .filter(|h| !principal.holds(h))
+                    .count();
+                (principal.live(), fresh)
+            }
+            None => (0, attribution.tenants.len()),
+        };
+        live + fresh + unread > 1
     }
 }
 
@@ -401,9 +416,9 @@ impl Drop for TicketInner {
 #[cfg(feature = "firewall")]
 tokio::task_local! {
     /// The attribution the request in this scope read before transforms, and
-    /// whether its answer is an `events/poll` page whose redaction markers
-    /// stand for those reads ([`note_redacted_page`]).
-    static READS: RefCell<(Arc<Firewall>, ReadAttribution, bool)>;
+    /// how many events of its `events/poll` page had their pre-redaction
+    /// reads noted ([`note_redacted_page`]).
+    static READS: RefCell<(Arc<Firewall>, ReadAttribution, usize)>;
 }
 
 #[cfg(feature = "firewall")]
@@ -416,7 +431,7 @@ pub(crate) async fn with_read_scope<F: Future>(
 ) -> (F::Output, ReadAttribution) {
     READS
         .scope(
-            RefCell::new((firewall, ReadAttribution::default(), false)),
+            RefCell::new((firewall, ReadAttribution::default(), 0)),
             async {
                 let output = future.await;
                 let noted = READS.with(|cell| std::mem::take(&mut cell.borrow_mut().1));
@@ -504,26 +519,29 @@ pub(crate) fn noted() -> Option<ReadAttribution> {
     READS.try_with(|cell| cell.borrow().1.clone()).ok()
 }
 
-/// Note the pre-redaction reads of an `events/poll` page, each occurrence
-/// already judged on its own: the answer's redaction markers stand for them,
-/// so the whole-answer judge does not read a marker as an unread document
-/// ([`markers_covered`]). Only the poll handler calls this.
+/// Note the pre-redaction reads of one event of an `events/poll` page, the
+/// event already judged on its own: inside that page's noted events a
+/// redaction marker stands for them ([`noted_events`]). `None` notes nothing
+/// and arms nothing. Only the poll handler calls this, once per event served.
 #[cfg(feature = "firewall")]
 pub(crate) fn note_redacted_page(read: Option<&ReadAttribution>) {
+    let Some(read) = read else {
+        return;
+    };
     let _ = READS.try_with(|cell| {
         let mut cell = cell.borrow_mut();
-        if let Some(read) = read {
-            cell.1.extend(read);
-        }
-        cell.2 = true;
+        cell.1.extend(read);
+        cell.2 += 1;
     });
 }
 
-/// Whether the answer in this scope is a poll page whose markers its noted
-/// reads cover. `false` outside a scope: every other answer fails closed.
+/// How many events of the answer in this scope had their reads noted: the
+/// judge blanks markers only inside that many leading `result.events`, and
+/// only when they are all the events. `0` outside a scope: every other
+/// answer fails closed.
 #[cfg(feature = "firewall")]
-pub(crate) fn markers_covered() -> bool {
-    READS.try_with(|cell| cell.borrow().2).unwrap_or(false)
+pub(crate) fn noted_events() -> usize {
+    READS.try_with(|cell| cell.borrow().2).unwrap_or(0)
 }
 
 /// Without the firewall nothing is attributed.

@@ -430,6 +430,22 @@ impl EventsHub {
         after: Option<&str>,
         max: usize,
     ) -> TapRead {
+        match self.tap_reader(caller, name, after) {
+            Ok(mut reader) => TapRead::Page(reader.page(self, arguments, max).await),
+            Err(denied) => denied,
+        }
+    }
+
+    /// One read of `name` for `caller` after `after`: a single ring snapshot,
+    /// then pages from it by position ([`TapReader::page`]), so every page of
+    /// one request judges the same retained occurrences and no cursor the
+    /// server minted is opened again. [`Self::read_after`] is one page of it.
+    pub(super) fn tap_reader(
+        &self,
+        caller: &Caller,
+        name: &str,
+        after: Option<&str>,
+    ) -> Result<TapReader, TapRead> {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
         let snap = self.tap.snapshot(name, 0);
@@ -441,50 +457,85 @@ impl EventsHub {
             .is_some_and(|d| caller.sees(self, &d));
         let services = self.runtime.services.get().cloned();
         let (Some(services), true) = (services, visible) else {
-            return TapRead::Denied {
+            return Err(TapRead::Denied {
                 cursor_was_ours: opened.is_some(),
-            };
+            });
         };
-        let seal = |seq| {
-            self.tap
-                .seal(name, principal, snap.incarnation, seq)
-                .unwrap_or_default()
-        };
-        // Judged on this one snapshot, like `more` and `truncated`.
-        let head = seal(snap.head);
-        let empty = |cursor: String, truncated, more| {
-            TapRead::Page(TapPage {
-                occurrences: Vec::new(),
-                start: cursor.clone(),
-                cursor,
-                head: head.clone(),
-                truncated,
-                more,
-            })
-        };
-        if after.is_none() {
-            return empty(seal(snap.head), false, false);
-        }
         // `from` is exclusive: what this read owes starts after it. A place
         // the ring evicted past restarts just before the oldest retained.
-        let (from, truncated) = match opened {
-            Some((incarnation, seq)) if incarnation == snap.incarnation => {
+        let (from, truncated) = match (after, opened) {
+            (None, _) => (snap.head, false),
+            (Some(_), Some((incarnation, seq))) if incarnation == snap.incarnation => {
                 (seq.max(snap.evicted_through), seq < snap.evicted_through)
             }
             // Taken before this type's ring existed: nothing was lost
             // unless the ring has since evicted.
-            Some((0, _)) => (snap.evicted_through, snap.evicted_through > 0),
-            _ => (snap.evicted_through, true),
+            (Some(_), Some((0, _))) => (snap.evicted_through, snap.evicted_through > 0),
+            (Some(_), _) => (snap.evicted_through, true),
         };
+        Ok(TapReader {
+            principal: principal.to_owned(),
+            name: name.to_owned(),
+            at_head: after.is_none(),
+            services,
+            snap,
+            from,
+            truncated,
+        })
+    }
+}
+
+/// A reader of one ring snapshot, for one caller and type.
+pub(super) struct TapReader {
+    principal: String,
+    name: String,
+    /// Read without a cursor: one empty page at the head.
+    at_head: bool,
+    services: Arc<super::Services>,
+    snap: Snapshot,
+    /// Exclusive: the next page starts after it.
+    from: u64,
+    /// The caller's place was lost; reported on the first page only.
+    truncated: bool,
+}
+
+impl TapReader {
+    fn seal(&self, hub: &EventsHub, seq: u64) -> String {
+        hub.tap
+            .seal(&self.name, &self.principal, self.snap.incarnation, seq)
+            .unwrap_or_default()
+    }
+
+    /// The next page: up to `max` occurrences after the last page, as
+    /// [`EventsHub::read_after`] documents one.
+    pub(super) async fn page(&mut self, hub: &EventsHub, arguments: &Value, max: usize) -> TapPage {
+        // Judged on this one snapshot, like `more` and `truncated`.
+        let head = self.seal(hub, self.snap.head);
+        let (from, truncated) = (self.from, std::mem::take(&mut self.truncated));
+        let empty = |cursor: String, truncated, more| TapPage {
+            occurrences: Vec::new(),
+            start: cursor.clone(),
+            cursor,
+            head: head.clone(),
+            truncated,
+            more,
+        };
+        if self.at_head {
+            return empty(self.seal(hub, self.snap.head), false, false);
+        }
         // An unreadable clock dates nothing: come back.
         let Ok(now) = crate::clock::utc_now() else {
-            return empty(seal(from), truncated, true);
+            return empty(self.seal(hub, from), truncated, true);
         };
-        let handle = services.alias(principal);
+        let services = Arc::clone(&self.services);
+        let handle = services.alias(&self.principal);
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
-        for entry in snap.entries.iter().filter(|e| e.seq > from) {
+        for entry in self.snap.entries.iter().filter(|e| e.seq > from) {
             let event = &entry.event;
-            if !self.reader_admits(principal, arguments, event, now).await {
+            if !hub
+                .reader_admits(&self.principal, arguments, event, now)
+                .await
+            {
                 last = entry.seq;
                 continue;
             }
@@ -497,7 +548,7 @@ impl EventsHub {
             // Attribution before redaction, wrapped as the envelope carries
             // it, as fan-out takes it.
             let attribution = services.attribute(&serde_json::json!({ "data": &data }));
-            let (scan, body) = rendered(&services, event, &id, principal, &mut data, now);
+            let (scan, body) = rendered(&services, event, &id, &self.principal, &mut data, now);
             // Refused by the firewall, or too large to send: left out.
             if scan == Scan::Block || body.len() > MAX_BODY {
                 last = entry.seq;
@@ -510,7 +561,7 @@ impl EventsHub {
             bytes += body.len();
             occurrences.push(Tapped {
                 body,
-                cursor: seal(entry.seq),
+                cursor: self.seal(hub, entry.seq),
                 attribution,
                 attribution_keys: services.attribution_keys(),
             });
@@ -518,18 +569,19 @@ impl EventsHub {
         }
         // Sealed afresh on every read, so a reader whose place did not move
         // cannot tell a quiet interval from activity hidden from it.
-        let cursor = seal(if occurrences.is_empty() && !truncated {
+        let at = if occurrences.is_empty() && !truncated {
             from
         } else {
             last
-        });
-        TapRead::Page(TapPage {
+        };
+        self.from = last;
+        TapPage {
             occurrences,
-            cursor,
+            cursor: self.seal(hub, at),
             head,
-            start: seal(from),
+            start: self.seal(hub, from),
             truncated,
             more,
-        })
+        }
     }
 }

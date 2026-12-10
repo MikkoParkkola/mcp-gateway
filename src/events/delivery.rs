@@ -79,8 +79,9 @@ pub(crate) fn max_age(params: &Value) -> Result<MaxAge, RpcError> {
     Ok(MaxAge::RestartAtHead)
 }
 
-/// The answer under [`MaxAge::RestartAtHead`], from a `max = 0` read of the
-/// given cursor: no occurrences, the cursor at the head. Truncated when
+/// The answer under [`MaxAge::RestartAtHead`], from the last page of the
+/// restart's one-snapshot read of the given cursor: no occurrences, the
+/// cursor at that snapshot's head. Truncated when
 /// occurrences were lost (`page.truncated`) or when `owed`: the reader's own
 /// verdict that one it may receive lay between the cursor and the head. The
 /// tap's `more` alone is not that verdict: it also counts occurrences the
