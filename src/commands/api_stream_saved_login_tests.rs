@@ -78,6 +78,10 @@ async fn r8_stream_profile_secret_never_printed() {
         assert!(!streamed.contains(SAVED), "{status} streamed: {streamed}");
         let stdout = String::from_utf8_lossy(out.stdout()).into_owned();
         assert!(!stdout.contains(SAVED), "{status} stdout: {stdout}");
-        assert!(!out.stderr().contains(SAVED), "{status} stderr: {}", out.stderr());
+        assert!(
+            !out.stderr().contains(SAVED),
+            "{status} stderr: {}",
+            out.stderr()
+        );
     }
 }

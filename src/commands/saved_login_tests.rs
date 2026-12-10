@@ -80,7 +80,11 @@ async fn api(base: &str, env: Option<&str>) -> (CliOutcome, Vec<String>) {
         &args(),
         base,
         &LinkTls::default(),
-        |name| (name == TOKEN_ENV).then(|| env.map(str::to_owned)).flatten(),
+        |name| {
+            (name == TOKEN_ENV)
+                .then(|| env.map(str::to_owned))
+                .flatten()
+        },
         || panic!("no stdin"),
         |request: ApiRequest| {
             sent.lock().unwrap().push(request.token.clone());
@@ -256,7 +260,10 @@ async fn origins_compare_by_scheme_host_and_port() {
     ] {
         let dir = private_dir();
         keychain_profile(dir.path(), stored);
-        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(SAVED.as_bytes().to_vec())));
+        let _saved = Installed::new(
+            dir.path().to_path_buf(),
+            keys(Ok(SAVED.as_bytes().to_vec())),
+        );
         let (out, sent) = api(aimed, None).await;
         if same {
             assert_eq!(sent, [SAVED], "{stored} -> {aimed}: {}", out.stderr());
@@ -293,7 +300,12 @@ fn non_unicode_env_token_refuses_and_never_reads_the_profile() {
     });
     match got {
         Err(error) => assert_eq!(error.kind.code(), 1),
-        Ok(token) => panic!("a non-Unicode token was read as {token:?}"),
+        // Only the length: a failing row must never print a token.
+        Ok(token) => panic!(
+            "a non-Unicode token was read as a value ({} bytes, set: {})",
+            token.as_deref().map_or(0, str::len),
+            token.is_some()
+        ),
     }
 }
 
@@ -321,7 +333,10 @@ async fn r8_profile_secret_never_printed() {
         let (base, seen, server) = echoing(status).await;
         let dir = private_dir();
         keychain_profile(dir.path(), &base);
-        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(SAVED.as_bytes().to_vec())));
+        let _saved = Installed::new(
+            dir.path().to_path_buf(),
+            keys(Ok(SAVED.as_bytes().to_vec())),
+        );
         let gateway = || GatewayArg {
             url: Some(base.clone()),
         };
@@ -371,11 +386,21 @@ async fn r8_profile_secret_never_printed() {
         server.abort();
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen.len(), outcomes.len(), "{status}: requests {seen:?}");
-        assert!(seen.iter().all(|bearer| bearer == SAVED), "{status}: {seen:?}");
+        assert!(
+            seen.iter().all(|bearer| bearer == SAVED),
+            "{status}: {seen:?}"
+        );
         for (command, out) in &outcomes {
             let stdout = String::from_utf8_lossy(out.stdout());
-            assert!(!stdout.contains(SAVED), "{command} {status} stdout: {stdout}");
-            assert!(!out.stderr().contains(SAVED), "{command} {status} stderr: {}", out.stderr());
+            assert!(
+                !stdout.contains(SAVED),
+                "{command} {status} stdout: {stdout}"
+            );
+            assert!(
+                !out.stderr().contains(SAVED),
+                "{command} {status} stderr: {}",
+                out.stderr()
+            );
         }
     }
 }

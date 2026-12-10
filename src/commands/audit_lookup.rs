@@ -416,7 +416,11 @@ pub async fn run_audit_lookup_command(
         port_override,
         host_override,
         std::io::stdin(),
-        |name| (name == super::dashboard_link::TOKEN_ENV).then(|| env.clone()).flatten(),
+        |name| {
+            (name == super::dashboard_link::TOKEN_ENV)
+                .then(|| env.clone())
+                .flatten()
+        },
     )
     .await
 }
