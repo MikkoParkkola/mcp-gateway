@@ -304,7 +304,12 @@ fn dash_round_trip(store: &LinuxKeychain, name: &str) -> Result<(), String> {
     }
     match store.read(name) {
         Ok(value) if value.expose_bytes() == b" d\n" => {}
-        Ok(value) => return Err(format!("read back {} wrong bytes", value.expose_bytes().len())),
+        Ok(value) => {
+            return Err(format!(
+                "read back {} wrong bytes",
+                value.expose_bytes().len()
+            ));
+        }
         Err(error) => return Err(format!("read back: {error:?}")),
     }
     store

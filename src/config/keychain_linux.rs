@@ -216,8 +216,13 @@ impl SecretStore for LinuxKeychain {
         let secret_tool = self.secret_tool().map_err(store_error)?;
         // The same gate as every other spawn.
         self.default_unlocked().map_err(probe_error)?;
-        run(secret_tool, &["clear", "--", "service", name], None, self.bound)
-            .map_err(store_error)?;
+        run(
+            secret_tool,
+            &["clear", "--", "service", name],
+            None,
+            self.bound,
+        )
+        .map_err(store_error)?;
         // Durable means gone: the search, not the exit status, decides. Once
         // the clear has run, a search that cannot answer leaves the outcome
         // open (a timeout), never a definite failure; so does an entry still
