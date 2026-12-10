@@ -321,7 +321,11 @@ async fn a_gateway_url_with_userinfo_refuses_before_the_key_is_read() {
         let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
         let (out, sent) = api(aimed, None).await;
         assert!(sent.is_empty(), "{aimed}: sent {} bearer(s)", sent.len());
-        assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "{aimed}: the key was read");
+        assert_eq!(
+            keychain.reads.load(Ordering::SeqCst),
+            0,
+            "{aimed}: the key was read"
+        );
         assert_eq!(code(&out), 2, "{aimed}: {}", out.stderr());
     }
 }
