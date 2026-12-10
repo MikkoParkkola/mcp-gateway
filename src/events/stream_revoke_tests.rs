@@ -145,6 +145,29 @@ async fn dead_credential_mid_stream_terminates() {
     assert_eq!(code(&close[0]), -32024);
 }
 
+// 2.15: a stream opened on a credential that is re-checked by its binding
+// (here a key-server token) ends when that check stops admitting it. Which
+// live state each kind's binding reads is the access check's own rows; this
+// pins that the stream asks it, for a kind that is not an API key.
+#[tokio::test(start_paused = true)]
+async fn a_bound_credential_that_loses_admission_ends_its_stream() {
+    use super::services::{AccessVerdict, forced_verdict};
+    let f = fixture();
+    let mut who = super::stream_test_support::caller("alice");
+    who.credential.kind = crate::security::audit::CredentialKind::KeyServerToken;
+    who.credential.binding = Some(super::LiveBinding::KeyServerToken {
+        jti: "jti-1".to_owned(),
+    });
+    let live = forced_verdict::answer(AccessVerdict::Admits);
+    let mut reader = f.open_for(who).await;
+    assert_eq!(method(&reader.frame().await), HEARTBEAT, "control: live");
+    drop(live);
+    // No key server is configured here: the real check now refuses the jti.
+    let close = reader.terminal().await;
+    assert_eq!(methods(&close), [TERMINATED, RESULT]);
+    assert_eq!(code(&close[0]), -32024);
+}
+
 // 2.21: a credential's end is a deadline of its own: it does not wait for
 // a heartbeat to notice.
 #[tokio::test(start_paused = true)]

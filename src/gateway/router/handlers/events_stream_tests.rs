@@ -220,6 +220,72 @@ async fn conformance_push_scenario() {
     assert_eq!(hub.stream_tasks(), 0);
 }
 
+/// The router's gate over a judge that blocks a second tenant for reader
+/// key `k`.
+#[cfg(feature = "firewall")]
+async fn blocking_gate() -> (super::Gate, FixtureDir) {
+    use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+    use crate::security::firewall::{Firewall, FirewallConfig};
+    let (state, hub, store) = serving().await;
+    let guard = Firewall::from_config(
+        FirewallConfig {
+            tenant_guard: TenantGuardConfig {
+                arg_keys: vec!["repo".to_owned()],
+                cross_tenant_reads: CrossTenantReads::Block,
+                ..TenantGuardConfig::default()
+            },
+            ..FirewallConfig::default()
+        },
+        None,
+    );
+    let judge = state
+        .meta_mcp
+        .stream_judge(Some(Arc::new(guard)), Some("k".to_owned()));
+    let gate = super::Gate {
+        state,
+        hub,
+        credential: None,
+        subject: crate::gateway::streaming::ViewSubject::default(),
+        session_id: String::new(),
+        judge,
+    };
+    (gate, store)
+}
+
+/// An event frame whose data is `data`.
+#[cfg(feature = "firewall")]
+fn event_frame(data: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/events/event",
+        "params": { "eventId": "e", "name": PROBE_NAME, "data": data }
+    })
+}
+
+// 4.6: through the real judge, an occurrence that names a second tenant
+// for the same reader is withheld; and one whose tenant was redacted out of
+// its data is still judged on what it named before redaction.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn event_frame_blocked_by_the_read_verdict_is_omitted() {
+    use crate::events::StreamGate as _;
+    use crate::security::tenant_reads::ReadAttribution;
+    let (gate, _store) = blocking_gate().await;
+    let first = gate.judge(event_frame(json!({ "repo": "t1" })), None).await;
+    let first = first.expect("control: the reader's first tenant is admitted");
+    assert!((first.0)().is_some(), "and it is written");
+    let second = gate.judge(event_frame(json!({ "repo": "t2" })), None).await;
+    assert!(second.is_none(), "a second tenant is withheld");
+    // Redacted: the data no longer names any tenant, the attribution does.
+    let redacted = || event_frame(json!({ "note": "x" }));
+    let plain = gate.judge(redacted(), None).await;
+    assert!(plain.is_some(), "control: with no tenant named it is admitted");
+    let named: std::collections::BTreeSet<String> = std::iter::once("t2".to_owned()).collect();
+    let hidden = ReadAttribution::of(named, false);
+    let judged = gate.judge(redacted(), Some(hidden)).await;
+    assert!(judged.is_none(), "judged on what it named before redaction");
+}
+
 // 3.21: event streams and listen streams have separate pools.
 #[tokio::test]
 async fn listen_at_capacity_does_not_refuse_events_stream() {
