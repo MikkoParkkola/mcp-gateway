@@ -742,6 +742,23 @@ async fn an_unreadable_audit_log_fails_the_row_instead_of_reading_empty() {
     let _ = invocations(&fx);
 }
 
+/// A line that is not a record fails the row even when a backward search
+/// would find its match after it and never reach the bad line.
+#[cfg(tp1)]
+#[tokio::test]
+#[should_panic(expected = "not JSON")]
+async fn a_malformed_log_line_fails_the_row_beside_a_matching_record() {
+    use std::io::Write as _;
+    let fx = fixture(Setup::default()).await;
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&fx.path)
+        .expect("premise: the fixture opened the log file");
+    log.write_all(b"not json\n{\"event\":\"response_delivery_attempt\"}\n")
+        .expect("premise: the log takes the lines");
+    let _ = composite_refusals::last_delivery(&fx);
+}
+
 fn only_invocation(fx: &Fixture) -> Value {
     let mut all = invocations(fx);
     assert_eq!(
