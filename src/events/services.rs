@@ -824,5 +824,10 @@ mod audit_tests;
 
 #[cfg(tp5)]
 #[cfg(test)]
+#[path = "services_admission_of_tests.rs"]
+mod admission_of_tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
 #[path = "one_generation_tests.rs"]
 mod one_generation_tests;
