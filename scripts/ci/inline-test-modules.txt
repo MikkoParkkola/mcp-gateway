@@ -102,7 +102,6 @@ src/config_reload/reload_context_refusals.rs:tests
 src/config_reload/replace.rs:order
 src/config_reload/watch_chain.rs:plain_file_tests
 src/config_reload/write.rs:tests
-src/context_compression.rs:tests
 src/control_plane/mod.rs:failing_store
 src/control_plane/role_mapping.rs:tests
 src/cost_accounting/config.rs:tests
@@ -343,14 +342,6 @@ src/protocol_imports/helpers.rs:graphql_metrics_tests
 src/protocol_revision_telemetry/durable.rs:write_seam
 src/protocol_revision_telemetry/mod.rs:window_decide
 src/protocol_revision_telemetry/window_sink.rs:stall_seam
-src/provider/capability_provider.rs:tests
-src/provider/composite_provider.rs:tests
-src/provider/mcp_provider.rs:tests
-src/provider/mod.rs:tests
-src/provider/transforms/chain.rs:tests
-src/provider/transforms/filter.rs:tests
-src/provider/transforms/namespace.rs:tests
-src/provider/transforms/rename.rs:tests
 src/provider/transforms/response.rs:tests
 src/registry/mod.rs:tests
 src/runtime/divergence.rs:tests
