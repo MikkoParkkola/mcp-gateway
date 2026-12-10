@@ -270,7 +270,7 @@ impl EventsHub {
                     callback_host: &host,
                     detail: reason.as_str(),
                     event_id: Some(&record.event_id),
-                    failed_with: Some(-32015),
+                    failed_with: Some(super::types::CALLBACK_ENDPOINT_ERROR),
                 },
                 super::governance::Attribution::Gateway,
             )

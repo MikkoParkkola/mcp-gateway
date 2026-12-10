@@ -26,6 +26,7 @@ mod revoke;
 mod revoke_connected_tests;
 #[cfg(test)]
 pub(crate) mod revoke_fixture;
+mod scope;
 mod service;
 mod storage;
 mod vault;

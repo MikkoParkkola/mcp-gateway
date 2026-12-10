@@ -29,7 +29,7 @@ struct Expect {
 const STEPS: [Expect; 2] = [
     Expect {
         name: "Registry ban (MIK-8387)",
-        job: Some("check"),
+        job: Some("check-registry"),
         runner: "ubuntu",
         guarded: false,
     },
@@ -158,7 +158,7 @@ pub(super) fn assert_ci_registry_ban_conf_dir(workflow: &str) {
 /// them (same indentation).
 const FIXTURE: &str = "name: CI
 jobs:
-  check:
+  check-registry:
     runs-on: ubuntu-latest
     steps:
       - name: Registry ban (MIK-8387)
@@ -449,7 +449,7 @@ fn gate1_a_non_literal_if_is_accepted() {
 /// MIK-8503.GATE.2: moving the Linux step to another job turns the pin red.
 #[test]
 fn gate2_moving_the_linux_step_to_another_job_turns_the_pin_red() {
-    let moved = mutate(FIXTURE, "  check:\n", "  lint:\n");
+    let moved = mutate(FIXTURE, "  check-registry:\n", "  lint:\n");
     must_panic("linux job", &moved, "the job holding");
 }
 
@@ -477,7 +477,8 @@ fn step_block(text: &str, name: &str) -> Option<String> {
     Some(block.join("\n") + "\n")
 }
 
-/// Clippy's docs-only guard, carried by every `check` step after its docs-only
+/// Clippy's docs-only guard, carried by every step of `check`, `check-registry`
+/// and `check-probes` after that job's docs-only
 /// decision. It skips a step only when that decision succeeded and said
 /// docs-only (`scripts/ci/test_docs_only_gating.py` pins that), so it is no
 /// cannot-fail shape; the drift check takes it, and only it, out of the

@@ -80,7 +80,6 @@ src/security/response_inspect.rs	RegexSet::new(patterns).expect("All response in
 src/security/response_scanner.rs	let regex_set = RegexSet::new(&patterns).expect("Default injection patterns must compile");	1
 src/security/transparency_log_rotation.rs	let hw = hw.expect("hw_counter > 0");	1
 src/security/transparency_log_segments.rs	let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC accepts any key length");	1
-src/tracing_context/mod.rs	write!(s, "{b:02x}").expect("write to String is infallible");	2
 src/transform/pipeline/mod.rs	let re = Regex::new(r"\{\{(\w[\w.]*)\}\}").expect("static regex");	1
 src/transport/http/requests.rs	"application/json, text/event-stream".parse().unwrap(),	1
 src/transport/http/requests.rs	headers.insert("MCP-Protocol-Version", version.parse().unwrap());	1

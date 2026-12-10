@@ -145,7 +145,6 @@ pub(super) async fn rig_with_mocks(
                             guarded_material_decision: allow,
                             personal_data_decision: allow,
                             destructive_instruction_decision: allow,
-                            tool_poisoning_decision: allow,
                             high_risk_action_decision: allow,
                             allow_benign_read_only: true,
                             non_bypassable: false,

@@ -614,7 +614,7 @@ jobs:
   # with scope's classifier; on a docs-only pull request every later step skips and the check reports success.
   # Fail-open as scope: a later step skips only when that step SUCCEEDED and said docs_only=true.
   check:
-    name: Clippy (pedantic)
+    name: "Clippy (pedantic): lint parts"
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
     runs-on: ubuntu-24.04
     steps:
@@ -654,12 +654,49 @@ jobs:
       # every other target, then the production code with the part unset (scripts/ci/lib-parts.sh clippy).
       - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
         if: *not-docs-only
-      # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
-      # ignores a disallowed path it cannot resolve, so each clippy.toml clock
-      # entry is proven to still bite by planting a read in a scratch copy.
-      - name: The clock lint still bites (MIK-8202)
+      # Here because this job is a required Linux check: the futures' depth
+      # margin below rustc's recursion limit, which Windows and Kani exceed
+      # first (MIK-7678).
+      - name: Trait-recursion margin
         if: *not-docs-only
-        run: scripts/dev/check_clock_lint.sh --self-test
+        run: scripts/ci/check-recursion-margin.sh
+
+  # The pedantic job's other checks, in two jobs beside it rather than steps
+  # after it, so none waits on the lint: each step compiles the crate afresh
+  # anyway (other profiles, features or config). Each job keeps its own cache,
+  # saved on a release-line push: a shared key would be re-saved by `check`
+  # alone and lose the release-profile dependencies. Same run rule as `check`,
+  # including its own `docs` step: no wait on `scope`.
+  check-registry:
+    name: "Clippy (pedantic): registry ban and release build"
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Decide whether the change is docs-only
+        id: docs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          MERGE_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A broken classifier fails this step, so every later step runs.
+          bash scripts/ci/changed-scope.sh --self-test
+          bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        if: *not-docs-only
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: *not-docs-only
+        with:
+          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       # MIK-8387: production code reaches the backend registry only through
       # Registry or a classed statement-level allow. Non-test targets only,
       # from its own config (the repo clippy.toml is untouched). The release
@@ -682,15 +719,6 @@ jobs:
       - name: The registry lint still bites (MIK-8387)
         if: *not-docs-only
         run: scripts/dev/check_registry_lint.sh --self-test
-      # Only the judge can build the read token that Firewall::reads and
-      # ReadHistory::reserve take. The probe build must fail with exactly the
-      # pinned error in each forgery and nowhere else, so a widened token, a
-      # loosened signature or a leaked test constructor turns the job red.
-      - name: Only the judge can build a read token
-        if: *not-docs-only
-        run: |
-          python3 scripts/ci/check-reads-token.py --self-test
-          python3 scripts/ci/check-reads-token.py
       # The command preview's test seams must never compile into a build
       # without debug assertions. This build must fail, and on the guard's
       # own message, so deleting or breaking the guard turns the job red.
@@ -706,18 +734,85 @@ jobs:
             echo "::error::the release build failed, but not on the sandbox-fixtures guard"
             exit 1
           fi
-      # Here because this job is a required Linux check: the futures' depth
-      # margin below rustc's recursion limit, which Windows and Kani exceed
-      # first (MIK-7678).
-      - name: Trait-recursion margin
+
+  check-probes:
+    name: "Clippy (pedantic): clock lint, read token, CodeQL paths"
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Decide whether the change is docs-only
+        id: docs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          MERGE_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A broken classifier fails this step, so every later step runs.
+          bash scripts/ci/changed-scope.sh --self-test
+          bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         if: *not-docs-only
-        run: scripts/ci/check-recursion-margin.sh
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: *not-docs-only
+        with:
+          save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
+      # The wall clock is read only in src/clock.rs (MIK-8202 AC.9). Clippy
+      # ignores a disallowed path it cannot resolve, so each clippy.toml clock
+      # entry is proven to still bite by planting a read in a scratch copy.
+      # A raw read elsewhere fails `check`'s lint, which runs every part.
+      - name: The clock lint still bites (MIK-8202)
+        if: *not-docs-only
+        run: scripts/dev/check_clock_lint.sh --self-test
+      # Only the judge can build the read token that Firewall::reads and
+      # ReadHistory::reserve take. The probe build must fail with exactly the
+      # pinned error in each forgery and nowhere else, so a widened token, a
+      # loosened signature or a leaked test constructor turns the job red.
+      - name: Only the judge can build a read token
+        if: *not-docs-only
+        run: |
+          python3 scripts/ci/check-reads-token.py --self-test
+          python3 scripts/ci/check-reads-token.py
       # MIK-8490: codeql.yml skips test-only paths by name. Fail if a file the
       # product build compiles (rustc dep-info, lib and bins, three feature
       # sets) matches one of those globs, so no product code leaves the scan.
       - name: CodeQL paths-ignore hides no product file (MIK-8490)
         if: *not-docs-only
         run: python3 scripts/ci/check-codeql-ignore.py
+
+  # The verdict over the three jobs above, under the name merge tooling and
+  # branch protection read: it fails unless each succeeded. It skips on a
+  # throwaway run, as they do, and on a docs-only run, where they still run
+  # with every work step skipped by their own `docs` step. A failed `scope`
+  # turns it red too (scope is in needs for that rule): a broken decision is
+  # never a green verdict.
+  clippy-pedantic:
+    name: Clippy (pedantic)
+    needs: [scope, check, check-registry, check-probes]
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every pedantic clippy job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ROLLUP_EXPECTS: scope check check-registry check-probes
+        run: |
+          # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
+          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
@@ -2414,6 +2509,8 @@ jobs:
         run: python3 scripts/release/test_check_known_issues.py
       - name: Known issues name no later release
         run: python3 scripts/release/check_known_issues.py --check
+      - name: Test the advisory release-line check
+        run: python3 scripts/release/test_advisory_lines.py
       - name: Test the keyless read-only admission check (MIK-7752)
         run: python3 scripts/release/test_check_keyless_read_only.py
       - name: The published C6 mutation sample still reproduces
@@ -2900,7 +2997,7 @@ jobs:
     # previously this job's needs: covered clippy/test/fmt/audit but not the
     # security jobs, so a red secrets-scan or leak-lint would not have
     # blocked ghcr.io publish.
-    needs: [check, test, task-sdk-recovery, fmt, audit, secrets-scan, secret-leak-lint, public-claims, public-repo-hygiene, service-template-smoke, usability-smoke, helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, release-criteria, release-script-tests, package-tests, release-signing-checks]
+    needs: [check, check-registry, check-probes, test, task-sdk-recovery, fmt, audit, secrets-scan, secret-leak-lint, public-claims, public-repo-hygiene, service-template-smoke, usability-smoke, helm-chart-smoke, helm-oci-roundtrip, helm-supply-chain, helm-airgap, release-criteria, release-script-tests, package-tests, release-signing-checks]
     permissions:
       contents: read
       packages: write

@@ -26,7 +26,7 @@ from test_throwaway_routing import REPO, RELEASE_LINE, ROOT, evaluate  # noqa: E
 import cache_writers  # noqa: E402
 
 SKIPPED = {
-    "kani", "fmt", "audit",
+    "clippy-pedantic", "kani", "fmt", "audit",
     "helm-chart-smoke", "helm-oci-roundtrip", "helm-supply-chain", "helm-airgap",
     "k8s-kind-rollback", "upgrade-rehearsal", "service-template-smoke",
     "usability-smoke",
@@ -41,7 +41,7 @@ SKIPPED = {
 # has had a runner, then queues again: Clippy 22 + 18 min on train run 48357638139). The job always runs and
 # decides docs-only in its own `docs` step; on a docs-only PR every later step skips, so the check reports
 # success, not skipped. A failed, cancelled or silent decision runs every step. Checked by inline_errors.
-INLINE = {"check"}
+INLINE = {"check", "check-registry", "check-probes"}
 INLINE_DECISION = 'bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA"'
 # Workflows with no pull_request trigger: they cannot run on a docs-only PR, so
 # they need no gate. Gaining a pull_request trigger fails main() until gated.

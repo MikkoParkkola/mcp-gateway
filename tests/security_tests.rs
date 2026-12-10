@@ -42,16 +42,9 @@ use serde_json::json;
 // ============================================================================
 
 fn make_tool(name: &str, desc: &str, schema: serde_json::Value) -> Tool {
-    Tool {
-        name: name.to_string(),
-        title: None,
-        description: Some(desc.to_string()),
-        input_schema: schema,
-        output_schema: None,
-        annotations: None,
-        role: None,
-        projection: None,
-    }
+    let mut wire = serde_json::json!({ "name": name, "description": desc });
+    wire["inputSchema"] = schema;
+    serde_json::from_value(wire).expect("a valid tool definition")
 }
 
 fn make_policy(

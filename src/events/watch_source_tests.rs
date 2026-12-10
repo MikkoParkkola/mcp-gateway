@@ -238,7 +238,7 @@ async fn watch_is_offered_only_for_read_only_capabilities() {
         .authorize("p", "watch.send_mail.changed", &json!({}))
         .await
         .expect_err("side-effecting");
-    assert_eq!(refused.code, -32011, "not offered: refused, never revoked");
+    assert_eq!(refused.code, -32023, "not offered: refused, never revoked");
 }
 
 /// U2: A, A, B, B, A emits after the third and fifth polls; the first poll
@@ -308,7 +308,7 @@ async fn watch_interval_is_floored_and_accounts_are_refused() {
         .authorize("p", "watch.inbox.changed", &json!({}))
         .await
         .expect_err("account credential");
-    assert_eq!(refused.code, -32014);
+    assert_eq!(refused.code, -32026);
 }
 
 /// U4, budget: a credentialed poll is charged to its one holder; a shared

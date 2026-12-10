@@ -335,7 +335,7 @@ fn jcs_leaf(leaf: &Value) -> Vec<u8> {
     serde_json_canonicalizer::to_vec(leaf).unwrap_or_default()
 }
 
-/// The `-32013` answer for a cap an admission hit.
+/// The `-32025` answer for a cap an admission hit.
 fn cap_refusal(hit: CapHit) -> RpcError {
     match hit {
         CapHit::PerPrincipal(max) | CapHit::Global(max) => {
