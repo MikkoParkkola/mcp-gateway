@@ -53,13 +53,18 @@ fn event() -> Value {
 /// Whether `result` is served to the caller after `note` ran in the scope,
 /// the caller having read the tenant already.
 async fn served(fw: &Arc<Firewall>, note: Option<&ReadAttribution>, result: Value) -> bool {
+    served_as(fw, note, page(result)).await
+}
+
+/// [`served`] for any answer `payload`.
+async fn served_as(fw: &Arc<Firewall>, note: Option<&ReadAttribution>, payload: Payload) -> bool {
     let read = attribute(fw, &json!({ "customer_id": TENANT }));
     let first = delivered(fw, Some(CALLER), page(json!({})), None, Some(&read));
     first.commit_for_test();
     let judge = async {
         note_redacted_page(note);
         let hidden = noted();
-        delivered(fw, Some(CALLER), page(result), None, hidden.as_ref())
+        delivered(fw, Some(CALLER), payload, None, hidden.as_ref())
     };
     let (frame, _) = with_read_scope(Arc::clone(fw), judge).await;
     frame.delivers_result()
@@ -87,6 +92,38 @@ async fn a_marker_outside_the_noted_events_still_refuses() {
 async fn an_unnoted_occurrence_arms_no_blanking() {
     let fw = blocking();
     assert!(!served(&fw, None, json!({ "events": [event()] })).await);
+}
+
+// A marker inside an array in a noted event body is blanked too.
+#[tokio::test]
+async fn a_marker_in_an_array_inside_a_noted_event_is_served() {
+    let fw = blocking();
+    let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+    let data = json!({ "customer_id": TENANT, "notes": [MARKER] });
+    let listed = json!({ "eventId": "evt_1", "data": data });
+    assert!(served(&fw, Some(&read), json!({ "events": [listed] })).await);
+}
+
+// More events than were noted: no blanking, the markers refuse.
+#[tokio::test]
+async fn more_events_than_noted_still_refuses() {
+    let fw = blocking();
+    let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+    let result = json!({ "events": [event(), event()] });
+    assert!(!served(&fw, Some(&read), result).await, "fail closed");
+}
+
+// An answer that is not a parsed response is never blanked: the marker in
+// its noted event still refuses.
+#[tokio::test]
+async fn a_noted_marker_in_a_raw_answer_still_refuses() {
+    let fw = blocking();
+    let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+    let answer = json!({ "jsonrpc": "2.0", "id": 9, "result": { "events": [event()] } });
+    assert!(
+        !served_as(&fw, Some(&read), Payload::Answer(answer)).await,
+        "fail closed"
+    );
 }
 
 // The look-ahead's verdict reserves nothing and admits no principal.
