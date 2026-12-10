@@ -244,12 +244,17 @@ async fn prepared_with(
 /// last task's thread not parked yet on a loaded runner, or retired after its
 /// 10 s keep-alive); here the call queues for the one warm thread instead.
 fn metered_runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
+    metered_builder().build().expect("runtime")
+}
+
+/// [`metered_runtime`]'s settings, for a row that adds its own hooks.
+fn metered_builder() -> tokio::runtime::Builder {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder
         .enable_all()
         .max_blocking_threads(1)
-        .thread_keep_alive(std::time::Duration::from_secs(3_600))
-        .build()
-        .expect("runtime")
+        .thread_keep_alive(std::time::Duration::from_secs(3_600));
+    builder
 }
 
 /// ALLOC.1 + ALLOC.2 for one refusal kind: at 1 and 3 MiB the refusal's
@@ -431,30 +436,25 @@ fn the_meter_sees_this_payload() {
     });
 }
 
-/// A measured blocking call never starts a pool thread on [`metered_runtime`]:
-/// with the one warm thread held busy, the call queues for it and costs what
-/// it costs with that thread idle. On a stock runtime the busy reading also
-/// pays a new thread's start, the one-off the pin keeps out of every row here.
+/// A blocking call made while the pool's one thread is busy never starts a
+/// second thread on [`metered_runtime`]'s settings: it queues for the busy
+/// one. Counted at thread start, not read from allocations, so no warm-up
+/// timing can hide a start. A stock pool starts a second thread here.
 #[test]
 fn a_measured_blocking_call_never_starts_a_pool_thread() {
-    if isolate(&test_path(
-        "a_measured_blocking_call_never_starts_a_pool_thread",
-    )) {
-        return;
-    }
-    metered_runtime().block_on(async {
-        // Start the pool's one thread unmetered.
-        tokio::task::spawn_blocking(|| ())
-            .await
-            .expect("the blocking pool starts");
-        let ((), idle) = measure_async_process_wide(|| async {
-            tokio::task::spawn_blocking(|| ())
-                .await
-                .expect("the blocking task");
-        })
-        .await;
-        // The holder takes the idle thread as it is spawned, and keeps it
-        // until the measured call has been handed to the pool.
+    let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rt = {
+        let starts = std::sync::Arc::clone(&starts);
+        metered_builder()
+            .on_thread_start(move || {
+                starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+            .build()
+            .expect("runtime")
+    };
+    rt.block_on(async {
+        // The holder starts the pool's first thread and keeps it busy until
+        // the second call has been handed to the pool.
         let held = std::sync::Arc::new(std::sync::Barrier::new(2));
         let holder = {
             let held = std::sync::Arc::clone(&held);
@@ -462,19 +462,18 @@ fn a_measured_blocking_call_never_starts_a_pool_thread() {
                 held.wait();
             })
         };
-        let ((), busy) = measure_async_process_wide(|| async {
-            let call = tokio::task::spawn_blocking(|| ());
-            held.wait();
-            call.await.expect("the blocking task");
-        })
-        .await;
+        let call = tokio::task::spawn_blocking(|| ());
+        held.wait();
         holder.await.expect("the holder");
-        assert_eq!(
-            (busy.calls, busy.bytes),
-            (idle.calls, idle.bytes),
-            "a call made with the pool's thread busy allocated more: busy {busy}, idle {idle}"
-        );
+        call.await.expect("the blocking task");
     });
+    // Shutdown joins every pool thread, so every start has been counted.
+    drop(rt);
+    assert_eq!(
+        starts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a call made with the pool's thread busy started another thread"
+    );
 }
 
 /// A libtest filter for `name` in this module, from the crate root's children

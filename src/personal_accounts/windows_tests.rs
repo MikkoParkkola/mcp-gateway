@@ -298,9 +298,6 @@ fn wt17_reader_closes_before_replace() {
     );
 }
 
-/// What `instrument::set_hook` takes.
-type RetryHook = Box<dyn Fn(Hook, &std::path::Path)>;
-
 /// The most retries one `private_fs::replace` may make: its three attempts
 /// less the first (its `ATTEMPTS` stays private to it).
 const MAX_RETRIES: u32 = 2;
@@ -308,7 +305,7 @@ const MAX_RETRIES: u32 = 2;
 /// A hook that runs `on_retry` at each replace retry and fails the row on a
 /// retry past [`MAX_RETRIES`]. The retry loop's bound is checked by count, so
 /// a slow runner cannot fail it and an unbounded loop cannot pass it.
-fn retry_guard(row: &'static str, on_retry: impl Fn() + 'static) -> RetryHook {
+fn retry_guard(row: &'static str, on_retry: impl Fn() + 'static) -> instrument::HookFn {
     let retries = std::cell::Cell::new(0_u32);
     Box::new(move |which, _| {
         if which == Hook::ReplaceRetry {
