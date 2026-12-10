@@ -115,6 +115,9 @@ pub(super) struct Tap {
     /// Drawn at start and never stored: a restart makes every cursor stale.
     key: LessSafeKey,
     rings: Mutex<Rings>,
+    /// Test-only: how many snapshots reads took.
+    #[cfg(test)]
+    snapshots: std::sync::atomic::AtomicUsize,
 }
 
 /// What a cursor's seal is bound to: the type and the reader.
@@ -139,6 +142,8 @@ impl Tap {
         Some(Self {
             key: LessSafeKey::new(key),
             rings: Mutex::new(Rings::default()),
+            #[cfg(test)]
+            snapshots: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -243,6 +248,9 @@ impl Tap {
     /// What a read of `name` after `after` sees; an empty first ring when
     /// none exists yet.
     fn snapshot(&self, name: &str, after: u64) -> Snapshot {
+        #[cfg(test)]
+        self.snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let rings = self.rings.lock();
         let Some(ring) = rings.by_name.get(name) else {
             return Snapshot {
@@ -331,6 +339,14 @@ impl EventsHub {
     #[cfg(test)]
     pub(super) fn tap_retained(&self, name: &str) -> Option<(usize, usize)> {
         self.tap.retained(name)
+    }
+
+    /// Test-only: how many ring snapshots reads have taken.
+    #[cfg(test)]
+    pub(super) fn tap_snapshots(&self) -> usize {
+        self.tap
+            .snapshots
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether `principal`, reading with `arguments`, may receive `event`:

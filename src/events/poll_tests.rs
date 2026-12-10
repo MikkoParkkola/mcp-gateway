@@ -313,6 +313,22 @@ async fn own_cursor_after_revoke_is_forbidden() {
     assert_eq!(code(p.call(&revoked, params).await), FORBIDDEN);
 }
 
+// A refused caller costs the tap nothing: an invisible-type refusal, with
+// or without its own cursor, takes no ring snapshot.
+#[tokio::test]
+async fn an_invisible_type_refusal_takes_no_snapshot() {
+    let p = poller();
+    let cursor = p.start(&alice()).await;
+    p.emit(HOOK, json!({"n": 0})).await;
+    let before = p.hub.tap_snapshots();
+    let revoked = who("alice", &[]);
+    for cursor in [json!(cursor), Value::Null] {
+        let params = json!({"name": HOOK, "cursor": cursor});
+        assert!(p.call(&revoked, params).await.is_err());
+    }
+    assert_eq!(p.hub.tap_snapshots(), before, "no snapshot for a refusal");
+}
+
 // POLL.3: the source refusing a caller with no cursor of its own is the
 // uniform NotFound; with its own cursor, Forbidden.
 #[tokio::test]
