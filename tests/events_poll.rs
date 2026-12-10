@@ -112,12 +112,16 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     let token = format!("{}_{}", "ghp", "ab".repeat(18));
     let root = tempfile::tempdir().expect("root");
     let (gw, cursor) = started(root.path(), redacting_block()).await;
-    let body = push_ref("acme/r", &format!("refs/{token}"));
+    // The whole `ref` is the token, so redaction leaves exactly the marker:
+    // the string the whole-answer scan would read as an unread document.
+    let body = push_ref("acme/r", &token);
     post(&gw, "d-p2", &body).await;
     let page = poll_until_event(&gw, &cursor).await;
     assert!(page.get("error").is_none(), "the page was refused: {page}");
     let event = &page["result"]["events"][0];
     assert_eq!(event["data"]["fields"]["repo"], "acme/r", "{page}");
+    let marker = "[REDACTED:credential]";
+    assert_eq!(event["data"]["fields"]["ref"], marker, "redacted whole: {page}");
     let text = page.to_string();
     assert!(
         text.contains("REDACTED") && !text.contains(&token),
