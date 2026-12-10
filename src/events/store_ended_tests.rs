@@ -489,6 +489,7 @@ fn a_refused_ended_file_leaves_the_row_live_and_a_retry_ends_it_once() {
 fn an_ended_notice_keeps_its_stored_code_and_that_codes_label() {
     for (code, label) in [
         (-32011, "NotFound"),
+        (-32012, "Forbidden"),
         (-32023, "NotFound"),
         (-32024, "Forbidden"),
     ] {

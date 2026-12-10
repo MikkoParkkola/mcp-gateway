@@ -85,12 +85,11 @@ async fn sep3415_a_missing_mcp_name_on_events_is_header_mismatch_32020() {
     }
 }
 
-/// Twin: the same requests with a matching header pass the check and are
-/// answered by the hub itself: the subscribe with the hub's `NotFound` for an
-/// event no catalogue offers, the unsubscribe with its empty result for a key
-/// the caller does not hold. A stubbed or refused dispatch answers neither.
-/// (Seeding a row to remove needs the hub's private store, which this route
-/// test cannot reach; the hub's own tests cover the removal.)
+/// Twin: a subscribe with a matching header passes the check and is answered
+/// by the hub itself, with its `NotFound` for an event no catalogue offers; a
+/// stubbed or refused dispatch does not answer that. A matching unsubscribe
+/// removing a live subscription is proved end to end in
+/// `tests/mik_7630_events_subscribe.rs`, which has a callback receiver.
 #[tokio::test]
 async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     let (state, _store) = with_events().await;
@@ -102,9 +101,6 @@ async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
         Some(&json!("NotFound")),
         "{body}"
     );
-    let (status, body) = send(&state, "events/unsubscribe", Some(EVENT)).await;
-    std::assert_eq!(status, StatusCode::OK, "{body}");
-    std::assert_eq!(body.get("result"), Some(&json!({})), "{body}");
 }
 
 /// With events off (no hub, the default) the events methods are not served
