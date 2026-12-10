@@ -47,7 +47,12 @@ pub async fn run_api_command(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = std::env::var(TOKEN_ENV).ok();
+    let token = match super::cli_exit::saved_login::env_token() {
+        Ok(token) => token,
+        Err(refused) => {
+            return super::cli_exit::emit(&refused.outcome(args.json, &[]), args.json, &[]);
+        }
+    };
     let redaction = token.as_deref().unwrap_or_default();
     let outcome = if let Err(error) = method(&args.method, redaction) {
         error.outcome(args.json, &[redaction])
@@ -289,14 +294,7 @@ fn unsafe_path() -> CliError {
 /// Judge the same WHATWG-normalised URL the transport will send.
 fn api_url(base: &str, path: &str) -> Result<reqwest::Url, CliError> {
     check_target(base).map_err(|_| unsafe_target())?;
-    let base = reqwest::Url::parse(base).map_err(|_| unsafe_target())?;
-    if !matches!(base.path(), "" | "/") || base.query().is_some() || base.fragment().is_some() {
-        return Err(CliError::new(
-            CliExit::Usage,
-            "Gateway URL must have no path, query or fragment.",
-            "Use the gateway's origin only, for example https://gateway.example:8443.",
-        ));
-    }
+    let base = super::dashboard_link::origin_only(base)?;
     let url = base.join(path).map_err(|_| unsafe_path())?;
     let encoded = url.path().to_ascii_lowercase();
     if !url.path().starts_with("/ui/api/")

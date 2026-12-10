@@ -41,8 +41,8 @@ What each code tells a script:
 
 - **1**: something on this machine failed, such as unreadable stdin or output that could not be written.
 - **2**: the command, its arguments, its input or its settings are wrong. Fix them before retrying.
-- **3**: `MCP_GATEWAY_TOKEN` is not set, the gateway refused the credential (401), or the credential lacks
-  permission (403).
+- **3**: no usable credential (`MCP_GATEWAY_TOKEN` is not set and there is no saved login), the saved login is for
+  another gateway, the gateway refused the credential (401), or the credential lacks permission (403).
 - **4**: the gateway does not have what was asked for.
 - **5**: the gateway could not be reached, or its answer to a read was lost on the way. Retrying is safe.
 - **6**: the gateway answered with an error, or with an answer the CLI cannot use.
@@ -62,8 +62,16 @@ takes the gateway's base URL from the first of these that is set:
 3. A saved login (not yet: until the CLI can sign in, this step is empty).
 4. The address in `--config` (`server.host` and `server.port`), else `http://127.0.0.1:39400` for `stats`.
 
-The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
-`MCP_GATEWAY_TOKEN` environment variable.
+The old spellings `--url` and `-u` still work on these five commands.
+
+`api`, `audit lookup-email`, `dashboard-link`, `events dead-letters` and the commands below that administer a running
+gateway send a credential; `stats` sends none. The credential is never a flag. It is the `MCP_GATEWAY_TOKEN`
+environment variable when that is set (an empty value is refused). When it is unset, it is the saved login, which is
+sent only to the origin (scheme, host and port) it was saved for: a command aimed at any other gateway is refused
+before it sends a request. The saved login is used only with a gateway URL whose path, once parsed, is the root (a
+path such as `/prefix/..` normalises to the root and is accepted; the request then goes to the origin), and which has
+no query, fragment, user name or password. A gateway URL holding a user name or password is refused with either
+credential.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
 `config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
