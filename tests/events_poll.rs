@@ -133,8 +133,10 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     assert!(page["result"]["cursor"].is_string(), "{page}");
 }
 
-/// Through the dispatcher, a cross-tenant occurrence stays withheld: the
-/// page carries the first tenant's occurrence only.
+/// Through the dispatcher, a cross-tenant occurrence stays withheld: after
+/// the first tenant's occurrence, the second tenant's is never served, and
+/// a later first-tenant occurrence (posted after it, so processed after it)
+/// is the next one the caller sees.
 #[tokio::test]
 async fn a_cross_tenant_occurrence_stays_withheld() {
     let root = tempfile::tempdir().expect("root");
@@ -148,13 +150,14 @@ async fn a_cross_tenant_occurrence_stays_withheld() {
         .expect("cursor")
         .to_owned();
     post(&gw, "d-p4", &push("other/r")).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let second = gw
-        .rpc(
-            Some(ALICE),
-            "events/poll",
-            json!({"name": EVENT, "cursor": next}),
-        )
-        .await;
-    assert_eq!(second["result"]["events"], json!([]), "{second}");
+    post(&gw, "d-p5", &push_ref("acme/r", "later")).await;
+    let second = poll_until_event(&gw, &next).await;
+    let events = second["result"]["events"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a page: {second}"));
+    let refs: Vec<&Value> = events
+        .iter()
+        .map(|e| &e["data"]["fields"]["ref"])
+        .collect();
+    assert_eq!(refs, [&json!("later")], "other/r withheld: {second}");
 }
