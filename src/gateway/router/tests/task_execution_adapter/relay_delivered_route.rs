@@ -321,7 +321,6 @@ fn strip_kernel() -> crate::context_integrity::ContextIntegrityKernel {
         guarded_material_decision: strip,
         personal_data_decision: strip,
         destructive_instruction_decision: strip,
-        tool_poisoning_decision: strip,
         high_risk_action_decision: strip,
         allow_benign_read_only: false,
         non_bypassable: false,

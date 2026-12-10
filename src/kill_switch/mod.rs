@@ -177,6 +177,7 @@ impl KillSwitch {
     }
 
     /// Returns the set of currently-killed server names (snapshot).
+    #[cfg(test)]
     #[must_use]
     pub fn killed_servers(&self) -> Vec<String> {
         self.killed.iter().map(|s| s.clone()).collect()
@@ -282,6 +283,7 @@ impl KillSwitch {
     /// [`is_capability_disabled_with_cooldown`](Self::is_capability_disabled_with_cooldown)
     /// on the invocation hot-path to trigger transparent recovery when the
     /// cooldown has elapsed.
+    #[cfg(test)]
     #[must_use]
     pub fn is_capability_disabled(&self, backend: &str, capability: &str) -> bool {
         let key = Self::capability_key(backend, capability);
@@ -393,6 +395,7 @@ impl KillSwitch {
     }
 
     /// Revive a previously disabled capability and reset its budget window.
+    #[cfg(test)]
     pub fn revive_capability(&self, backend: &str, capability: &str) {
         let key = Self::capability_key(backend, capability);
         if self.disabled_capabilities.remove(&key).is_some() {
@@ -447,6 +450,7 @@ impl KillSwitch {
     }
 
     /// Retrieve the window call counts for a capability as `(successes, failures)`.
+    #[cfg(test)]
     #[must_use]
     pub fn capability_window_counts(&self, backend: &str, capability: &str) -> (usize, usize) {
         let key = Self::capability_key(backend, capability);
