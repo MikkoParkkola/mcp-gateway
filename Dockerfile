@@ -151,19 +151,15 @@ undici@6.29.1:sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsND
 # npm 12 declares tar ^7; the step above swaps in tar 8 for its CVE fixes.
 # Prove npm still creates and unpacks archives with the swapped tar, on every
 # build: pack a local package (git dependencies go through pack too) and
-# install it back, then install a pinned registry package with a dependency.
+# install it back. No registry fetch: every fetch here goes through the pins.
 RUN d="$(mktemp -d)" && export npm_config_cache="${d}/cache" \
     && mkdir "${d}/pkg" "${d}/unpack" && cd "${d}/pkg" \
     && printf '%s' '{"name":"smoke","version":"1.0.0"}' > package.json \
-    && npm pack --silent >/dev/null && test -s smoke-1.0.0.tgz \
+    && npm pack --loglevel=error >/dev/null && test -s smoke-1.0.0.tgz \
     && cd "${d}/unpack" \
     && printf '%s' '{"name":"unpack","version":"1.0.0"}' > package.json \
-    && npm install --ignore-scripts --no-audit --no-fund "${d}/pkg/smoke-1.0.0.tgz" \
-    && npm pack --silent brace-expansion@5.0.12 >/dev/null \
-    && npm install --ignore-scripts --no-audit --no-fund ./brace-expansion-5.0.12.tgz \
+    && npm install --loglevel=error --ignore-scripts --no-audit --no-fund "${d}/pkg/smoke-1.0.0.tgz" \
     && test -f node_modules/smoke/package.json \
-    && test "$(node -p "require('${d}/unpack/node_modules/brace-expansion/package.json').version")" = "5.0.12" \
-    && test "$(ls -d node_modules/*/package.json | wc -l)" -ge 3 \
     && cd / && rm -rf "${d}"
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.18@sha256:3adc3706091ce7c2fe595e669628caedd6d951551b92b258b7e7dbe06d9440bc /uv /uvx /usr/local/bin/
