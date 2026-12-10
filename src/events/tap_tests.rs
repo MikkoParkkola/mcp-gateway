@@ -139,7 +139,7 @@ fn occurrence(name: &str, tag: &str, data: Value) -> SourceEvent {
         scope: Visibility::Backend("b".into()),
         owner: None,
         upstream_id: tag.into(),
-        occurred_at: Utc::now(),
+        occurred_at: now(),
         data,
         lifecycle_key: None,
         fence: None,
@@ -191,6 +191,11 @@ fn tags(page: &super::tap::TapPage) -> Vec<String> {
 
 fn alice() -> Caller {
     caller("alice", &["b"])
+}
+
+/// The wall clock, read through the crate's clock.
+fn now() -> chrono::DateTime<Utc> {
+    crate::clock::utc_now().expect("clock")
 }
 
 /// The byte budget and paging rows, on this file's fixture.
@@ -625,7 +630,7 @@ async fn an_oversize_occurrence_is_fanned_out_but_not_tapped() {
     let row: super::records::Subscription = serde_json::from_value(json!({
         "v": 1, "principal": "alice", "id": "sub_a", "url": "https://h/a",
         "name": NAME, "arguments": {}, "secret": "whsec_x",
-        "previous_secret": null, "previous_until": null, "granted_at": Utc::now(),
+        "previous_secret": null, "previous_until": null, "granted_at": now(),
         "expires_at": null, "active": true, "failed_since": null,
         "last_delivery_at": null, "last_error": null,
         "credential_kind": crate::security::audit::CredentialKind::None,
@@ -638,7 +643,7 @@ async fn an_oversize_occurrence_is_fanned_out_but_not_tapped() {
     };
     let tail = super::tail_policy(&config);
     let zero = chrono::Duration::zero();
-    let admitted = f.hub.store.admit(row, true, caps, zero, Utc::now(), tail);
+    let admitted = f.hub.store.admit(row, true, caps, zero, now(), tail);
     admitted.expect("io").expect("admitted");
     f.put(padded("big", super::fanout::MAX_BODY + 1)).await;
     let tapped = f.hub.tap_retained(NAME).map_or(0, |(n, _)| n);
