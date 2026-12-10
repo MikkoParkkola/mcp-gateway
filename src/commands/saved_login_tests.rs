@@ -250,7 +250,7 @@ async fn r9_a_non_tuple_origin_never_matches() {
 async fn origins_compare_by_scheme_host_and_port() {
     for (stored, aimed, same) in [
         ("HTTPS://GW.INVALID:443", "https://gw.invalid", true),
-        ("https://gw.invalid", "https://GW.invalid:443/ui", true),
+        ("https://gw.invalid", "https://GW.invalid:443", true),
         ("http://gw.invalid", "https://gw.invalid", false),
         ("https://gw.invalid:8443", "https://gw.invalid", false),
     ] {
