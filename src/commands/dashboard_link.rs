@@ -167,7 +167,13 @@ pub(crate) fn check_target(base: &str) -> Result<(), String> {
 ///
 /// A usage error naming what the URL must not carry.
 pub(crate) fn origin_only(base: &str) -> Result<reqwest::Url, CliError> {
-    let url = reqwest::Url::parse(base).map_err(|_| super::cli_exit::unsafe_target())?;
+    let url = reqwest::Url::parse(base).map_err(|_| {
+        CliError::new(
+            CliExit::Usage,
+            "Gateway URL could not be parsed.",
+            "Use the gateway's origin, for example https://gateway.example:8443.",
+        )
+    })?;
     if carries_userinfo(&url) {
         return Err(userinfo_refused());
     }
@@ -345,15 +351,19 @@ pub(crate) fn resolved(
         })?;
     // A user name or password in the URL is refused whatever the credential. A
     // path, query or fragment only before a saved login is read: with a set
-    // token, a gateway behind a path prefix keeps working.
-    let shape = match &token {
-        Err(TokenError::Missing) => origin_only(&base).map(drop),
+    // token, a gateway behind a path prefix keeps working. A saved login's
+    // request is built from the validated origin, never the raw string, so
+    // nothing the parser read as "/" can reach another route.
+    let base = match &token {
+        Err(TokenError::Missing) => {
+            origin_only(&base).map(|url| url.origin().ascii_serialization())
+        }
         _ => match reqwest::Url::parse(&base) {
             Ok(url) if carries_userinfo(&url) => Err(userinfo_refused()),
-            _ => Ok(()),
+            _ => Ok(base),
         },
-    };
-    shape.map_err(|error| error.outcome(json, &[&secret]))?;
+    }
+    .map_err(|error| error.outcome(json, &[&secret]))?;
     let token =
         resolve_token(token, &origin_of(&base)).map_err(|error| error.outcome(json, &[&secret]))?;
     Ok((base, tls, token))
