@@ -735,19 +735,3 @@ fn a_redaction_marker_outside_a_poll_page_stays_unread() {
     let frame = delivered(&fw, Some(KEY), redacted_a(), None, None);
     assert!(!frame.delivers_result(), "fail closed on the marker");
 }
-
-/// On an `events/poll` page whose pre-redaction reads the scope noted, the
-/// markers stand for those reads: the page is delivered.
-#[tokio::test]
-async fn a_poll_pages_redaction_markers_stand_for_its_noted_reads() {
-    let fw = Arc::new(firewall(CrossTenantReads::Block));
-    let _a = read_a(&fw);
-    let page_reads = attribute(&fw, &json!({ "customer_id": A }));
-    let judge = async {
-        crate::security::tenant_reads::note_redacted_page(Some(&page_reads));
-        let hidden = crate::security::tenant_reads::noted();
-        delivered(&fw, Some(KEY), redacted_a(), None, hidden.as_ref())
-    };
-    let (frame, _) = crate::security::tenant_reads::with_read_scope(Arc::clone(&fw), judge).await;
-    assert!(frame.delivers_result(), "the page is served");
-}

@@ -317,6 +317,25 @@ impl ReadHistory {
             .get(key)
             .map_or((0, 0), |p| (p.committed.len(), p.pending.len()))
     }
+
+    /// How many principals the history holds.
+    #[cfg(test)]
+    pub(crate) fn principal_count(&self) -> usize {
+        self.principals.len()
+    }
+
+    /// Whether a frame of `attribution` would be over for `key` now: the
+    /// verdict [`Self::reserve`] would reach, with nothing reserved.
+    pub(crate) fn would_exceed(
+        self: &Arc<Self>,
+        token: &crate::gateway::outbound::ReadsToken,
+        key: &str,
+        attribution: &ReadAttribution,
+        window: Duration,
+    ) -> bool {
+        self.reserve(token, key, attribution, window, true)
+            .is_some_and(|r| r.over)
+    }
 }
 
 /// A frame's reservation. Clones are the copies of one frame (fan-out): each

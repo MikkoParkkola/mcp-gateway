@@ -301,3 +301,8 @@ async fn delivered(caller: &Caller, frames: Vec<OutboundFrame>) -> Result<Vec<Va
 #[cfg(test)]
 #[path = "../poll_tests.rs"]
 mod tests;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "../poll_snapshot_tests.rs"]
+mod snapshot_tests;

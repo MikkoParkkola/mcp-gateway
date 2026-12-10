@@ -458,3 +458,7 @@ mod read_scope_scan_tests;
 #[cfg(tp5)]
 #[cfg(all(test, feature = "firewall"))]
 mod tests;
+#[cfg(tp5)]
+#[cfg(all(test, feature = "firewall"))]
+#[path = "poll_page_tests.rs"]
+mod poll_page_tests;

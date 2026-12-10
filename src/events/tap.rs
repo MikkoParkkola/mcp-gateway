@@ -116,6 +116,9 @@ pub(super) struct Tap {
     /// Test-only: how many snapshots reads took.
     #[cfg(test)]
     snapshots: std::sync::atomic::AtomicUsize,
+    /// Test-only: every seal fails, as when no nonce can be drawn.
+    #[cfg(test)]
+    seal_fails: std::sync::atomic::AtomicBool,
 }
 
 /// What a cursor's seal is bound to: the type and the reader.
@@ -142,12 +145,18 @@ impl Tap {
             rings: Mutex::new(Rings::default()),
             #[cfg(test)]
             snapshots: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            seal_fails: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     /// The cursor at `seq` of `incarnation`, for `principal` on `name`;
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
+        #[cfg(test)]
+        if self.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
         let mut nonce = [0_u8; NONCE_LEN];
         nonce.copy_from_slice(&secret_bytes()?[..NONCE_LEN]);
         let mut sealed = [incarnation.to_be_bytes(), seq.to_be_bytes()].concat();
@@ -345,6 +354,14 @@ impl EventsHub {
         self.tap
             .snapshots
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Test-only: make every cursor seal fail, as when no nonce can be drawn.
+    #[cfg(test)]
+    pub(super) fn tap_fail_seals(&self, fail: bool) {
+        self.tap
+            .seal_fails
+            .store(fail, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether `cursor` was sealed for `caller` on `name`: the unseal alone,

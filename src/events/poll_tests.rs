@@ -19,7 +19,7 @@ use crate::events::types::{
 use crate::events::{EventSource, EventsHub, LiveCredentials, Services};
 
 /// Served to poll: a webhook type of backend `b`.
-const HOOK: &str = "hook.push";
+pub(super) const HOOK: &str = "hook.push";
 /// Refused: owner-scoped.
 const MINE: &str = "hook.mine";
 /// Refused: an upstream backend notification.
@@ -85,9 +85,9 @@ fn controls(
     }
 }
 
-struct Poller {
+pub(super) struct Poller {
     _dir: tempfile::TempDir,
-    hub: Arc<EventsHub>,
+    pub(super) hub: Arc<EventsHub>,
     hooks: Arc<Hooks>,
 }
 
@@ -106,7 +106,7 @@ fn poller_with(services: Services) -> Poller {
     }
 }
 
-fn poller() -> Poller {
+pub(super) fn poller() -> Poller {
     #[cfg(feature = "firewall")]
     return poller_with(controls(None, None));
     #[cfg(not(feature = "firewall"))]
@@ -132,13 +132,13 @@ fn who(principal: &str, backends: &[&str]) -> Caller {
     }
 }
 
-fn alice() -> Caller {
+pub(super) fn alice() -> Caller {
     who("alice", &["b"])
 }
 
 impl Poller {
     /// One occurrence of `name` with `data`, through fan-out.
-    async fn emit(&self, name: &str, data: Value) {
+    pub(super) async fn emit(&self, name: &str, data: Value) {
         let services = Arc::clone(self.hub.runtime.services.get().expect("services"));
         let event = SourceEvent {
             kind: SourceKind::Webhook,
@@ -154,21 +154,21 @@ impl Poller {
         };
         self.hub.fan_out(&services, &event).await;
     }
-    async fn call(&self, caller: &Caller, params: Value) -> Result<Value, RpcError> {
+    pub(super) async fn call(&self, caller: &Caller, params: Value) -> Result<Value, RpcError> {
         self.hub.poll(caller, Some(&params)).await
     }
-    async fn ok(&self, caller: &Caller, params: Value) -> Value {
+    pub(super) async fn ok(&self, caller: &Caller, params: Value) -> Value {
         self.call(caller, params).await.expect("a page")
     }
     /// `caller`'s cursor at the head of [`HOOK`].
-    async fn start(&self, caller: &Caller) -> String {
+    pub(super) async fn start(&self, caller: &Caller) -> String {
         let page = self.ok(caller, json!({"name": HOOK, "cursor": null})).await;
         page["cursor"].as_str().expect("cursor").to_owned()
     }
 }
 
 /// The `data.n` of each event on a page.
-fn ns(page: &Value) -> Vec<i64> {
+pub(super) fn ns(page: &Value) -> Vec<i64> {
     page["events"]
         .as_array()
         .expect("events")
@@ -496,7 +496,7 @@ fn an_earlier_instant_never_credits_refill_twice() {
 /// A poller under a blocking cross-tenant verdict on `repo`, auditing
 /// fail-closed to `dir`.
 #[cfg(feature = "firewall")]
-fn guarded(dir: &std::path::Path) -> (Poller, Arc<crate::security::TransparencyLogger>) {
+pub(super) fn guarded(dir: &std::path::Path) -> (Poller, Arc<crate::security::TransparencyLogger>) {
     use crate::security::audit::AuditFailurePolicy;
     use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
     use crate::security::firewall::{Firewall, FirewallConfig};
@@ -606,7 +606,7 @@ async fn rejection_audit_outage_fails_the_poll() {
 
 /// `alice` has read tenant `acme` (n = 0); her cursor after it.
 #[cfg(feature = "firewall")]
-async fn after_acme(p: &Poller) -> String {
+pub(super) async fn after_acme(p: &Poller) -> String {
     let start = p.start(&alice()).await;
     p.emit(HOOK, json!({"n": 0, "repo": "acme"})).await;
     let page = p.ok(&alice(), json!({"name": HOOK, "cursor": start})).await;

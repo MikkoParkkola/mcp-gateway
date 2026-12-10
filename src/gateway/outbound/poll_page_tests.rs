@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+//! The whole-answer judge on an `events/poll` page: a redaction marker
+//! stands for a noted read only inside the page's noted events, and the
+//! look-ahead's verdict reserves nothing.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::protocol::RequestId;
+use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
+use crate::security::firewall::{Firewall, FirewallConfig};
+use crate::security::tenant_reads::{ReadHistory, note_redacted_page, noted, with_read_scope};
+
+const TENANT: &str = "cust-a";
+const CALLER: &str = "api_key:poller";
+const MARKER: &str = crate::security::firewall::redactor::REDACTED;
+
+fn blocking() -> Arc<Firewall> {
+    let verdict = TenantGuardConfig {
+        window_secs: 3600,
+        arg_keys: vec!["customer_id".to_string()],
+        cross_tenant_reads: CrossTenantReads::Block,
+        ..TenantGuardConfig::default()
+    };
+    let config = FirewallConfig {
+        tenant_guard: verdict,
+        ..FirewallConfig::default()
+    };
+    Arc::new(Firewall::from_config(config, None))
+}
+
+/// A poll answer carrying `result`.
+fn page(result: Value) -> Payload {
+    Payload::Response(JsonRpcResponse::success(RequestId::Number(9), result))
+}
+
+/// One event body naming the tenant, its other field redacted.
+fn event() -> Value {
+    json!({ "eventId": "evt_1", "data": { "customer_id": TENANT, "note": MARKER } })
+}
+
+/// Whether `result` is served to the caller after `note` ran in the scope,
+/// the caller having read the tenant already.
+async fn served(fw: &Arc<Firewall>, note: Option<&ReadAttribution>, result: Value) -> bool {
+    let read = attribute(fw, &json!({ "customer_id": TENANT }));
+    let first = delivered(fw, Some(CALLER), page(json!({})), None, Some(&read));
+    first.commit_for_test();
+    let judge = async {
+        note_redacted_page(note);
+        let hidden = noted();
+        delivered(fw, Some(CALLER), page(result), None, hidden.as_ref())
+    };
+    let (frame, _) = with_read_scope(Arc::clone(fw), judge).await;
+    frame.delivers_result()
+}
+
+// Control: a marker inside a noted event body stands for the noted read.
+#[tokio::test]
+async fn a_marker_inside_a_noted_event_is_served() {
+    let fw = blocking();
+    let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+    assert!(served(&fw, Some(&read), json!({ "events": [event()] })).await);
+}
+
+// A marker anywhere else on the page is still unread: refused.
+#[tokio::test]
+async fn a_marker_outside_the_noted_events_still_refuses() {
+    let fw = blocking();
+    let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+    let result = json!({ "events": [event()], "note": MARKER });
+    assert!(!served(&fw, Some(&read), result).await, "fail closed");
+}
+
+// An occurrence with no noted read arms nothing: its marker refuses.
+#[tokio::test]
+async fn an_unnoted_occurrence_arms_no_blanking() {
+    let fw = blocking();
+    assert!(!served(&fw, None, json!({ "events": [event()] })).await);
+}
+
+// The look-ahead's verdict reserves nothing and admits no principal.
+#[test]
+fn a_look_ahead_verdict_reserves_nothing() {
+    let history = ReadHistory::shared();
+    let tenants = ReadAttribution::of([TENANT.to_owned()].into(), false);
+    let window = Duration::from_secs(3600);
+    let over = history.would_exceed(&test_token(), "fresh-key", &tenants, window);
+    assert!(!over, "one tenant is never over");
+    assert_eq!(history.principal_count(), 0, "nothing admitted or reserved");
+}
