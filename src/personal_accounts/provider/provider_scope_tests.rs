@@ -20,19 +20,16 @@ const DRIVE: &str = "https://www.googleapis.com/auth/drive.readonly";
 struct NoHttp;
 
 impl ProviderHttp for NoHttp {
-    fn get_metadata(
-        &self,
-        _url: &str,
-    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        async { Err(HttpError::Terminal(TerminalFailure::Blocked)) }
+    async fn get_metadata(&self, _url: &str) -> Result<HttpResponse, HttpError> {
+        Err(HttpError::Terminal(TerminalFailure::Blocked))
     }
 
-    fn post_token(
+    async fn post_token(
         &self,
         _url: &str,
         _form: &[(String, String)],
-    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        async { Err(HttpError::Terminal(TerminalFailure::Blocked)) }
+    ) -> Result<HttpResponse, HttpError> {
+        Err(HttpError::Terminal(TerminalFailure::Blocked))
     }
 }
 
