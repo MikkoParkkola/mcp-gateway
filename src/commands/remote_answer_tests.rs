@@ -6,14 +6,16 @@
 
 use super::*;
 
-/// The credential remedy names the gateway's origin, never userinfo, a path or a query token from `--url`.
+/// The credential remedy names the gateway's origin, never a path or a query token from `--url`; a URL carrying a
+/// user name or password is refused before any request, and no refusal echoes what the URL carried.
 #[tokio::test]
 async fn remedies_name_only_the_gateway_origin() {
     use super::super::dashboard_link::TokenError;
+    // No token: the saved login is the only credential left, and it is read only for an origin-alone URL, so a path
+    // or a query is refused first, with a sentence that echoes neither.
     let gw = gateway(json(200, r#"{"link":"https://gw/x"}"#)).await;
     let port = gw.base.rsplit(':').next().expect("a port").to_string();
-    let dirty = format!("http://user:PW1@127.0.0.1:{port}/x?token=Q1");
-    let remedy = format!("{TOKEN_REMEDY_PREFIX}http://127.0.0.1:{port}, then retry.");
+    let dirty = format!("http://127.0.0.1:{port}/x?token=Q1");
     for (case, out) in [
         (
             "dashboard-link",
@@ -30,16 +32,18 @@ async fn remedies_name_only_the_gateway_origin() {
     ] {
         failed(
             &out,
-            CliExit::AuthRefused,
-            "No gateway credential is available.",
-            &remedy,
+            CliExit::Usage,
+            "Gateway URL must have no path, query or fragment.",
+            "Use the gateway's origin only, for example https://gateway.example:8443.",
             case,
         );
     }
-    // The refusal's remedy too (Remedies::read): the request goes out, the 401 names only the origin.
+    check_eq!(gw.requests().len(), 0, "no request without a credential");
+    // With a token a path and a query stay legal: the request goes out, and the 401's remedy
+    // (Remedies::read) names only the origin.
     let refused = gateway(json(401, r#"{"message":"denied"}"#)).await;
     let port = refused.base.rsplit(':').next().expect("a port").to_string();
-    let dirty = format!("http://user:PW1@127.0.0.1:{port}/x?token=Q1");
+    let dirty = format!("http://127.0.0.1:{port}/x?token=Q1");
     let remedy = format!("{TOKEN_REMEDY_PREFIX}http://127.0.0.1:{port}, then retry.");
     for (case, out) in [
         (
@@ -64,6 +68,33 @@ async fn remedies_name_only_the_gateway_origin() {
         );
     }
     check_eq!(refused.requests().len(), 3, "each 401 request went out");
+    // A user name or password in the URL is refused with either credential, before any request.
+    let blocked = gateway(json(401, r#"{"message":"denied"}"#)).await;
+    let port = blocked.base.rsplit(':').next().expect("a port").to_string();
+    let with_user = format!("http://user:PW1@127.0.0.1:{port}");
+    for (case, out) in [
+        (
+            "dashboard-link userinfo",
+            link(&["--url", &with_user], ok_token()).await,
+        ),
+        (
+            "events userinfo",
+            events(&["list", "--url", &with_user], ok_token()).await,
+        ),
+        (
+            "lookup userinfo",
+            lookup(&["--url", &with_user], EMAIL.as_bytes(), Some(TOKEN)).await,
+        ),
+    ] {
+        failed(
+            &out,
+            CliExit::Usage,
+            "Gateway URL must not carry a user name or password.",
+            "Use the gateway's origin only, for example https://gateway.example:8443.",
+            case,
+        );
+    }
+    check_eq!(blocked.requests().len(), 0, "no userinfo request went out");
     finish();
 }
 
