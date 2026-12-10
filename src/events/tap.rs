@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "events/poll and events/stream, the next steps, read it"
-    )
-)]
+
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -44,6 +38,7 @@ pub(crate) struct TapPage {
     /// Resumes before the first occurrence this page owes: the given
     /// position, the head for a read without one, or the oldest retained
     /// when truncated.
+    #[cfg_attr(not(test), expect(dead_code, reason = "events/stream reads it"))]
     pub start: String,
     /// The head as of this read: what it judged `more` and `truncated` on.
     pub head: String,
@@ -318,6 +313,7 @@ impl EventsHub {
     /// [`Self::read_after`] until a page has no `more`, then await
     /// `changed()` and drain again: an insert between the drain and the
     /// await has already changed the head, so it is never missed.
+    #[cfg_attr(not(test), expect(dead_code, reason = "events/stream calls it"))]
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
         let seen = self.tap.generation();
         let offered = self.catalogue().iter().any(|d| d.name == name);
