@@ -71,7 +71,7 @@ pub struct MetaMcpConfig {
     /// whenever a spec is present. `experimental` — sticky per-session A/B
     /// split between projected (treatment) and raw (control).
     #[serde(default)]
-    pub projection_mode: crate::projection::ProjectionMode,
+    pub(crate) projection_mode: crate::projection::ProjectionMode,
     /// Meta-tools to expose in `tools/list` (GH issue 449).
     ///
     /// Empty — the default — exposes every meta-tool, so an existing

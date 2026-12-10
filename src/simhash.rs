@@ -41,7 +41,7 @@
 use std::collections::HashMap;
 
 // ============================================================================
-// FNV-1a 64-bit (same constants as context_compression.rs for consistency)
+// FNV-1a 64-bit
 // ============================================================================
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;

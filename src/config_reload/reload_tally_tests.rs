@@ -153,10 +153,10 @@ async fn a_write_that_cannot_get_the_reload_lock_is_counted_once_as_skipped() {
 }
 
 /// A forced `lock_config` failure: another writer holds the config lock and
-/// the whole-config write gives up at once, so exactly one `skipped` is
+/// the mutation gives up at once, so exactly one `skipped` is
 /// tallied and nothing is written.
 #[tokio::test]
-async fn a_whole_config_write_that_cannot_lock_the_config_is_counted_once_as_skipped() {
+async fn a_mutation_that_cannot_lock_the_config_is_counted_once_as_skipped() {
     let (_dir, path) = fixture();
     let ctx = context(path.clone(), &ReloadReporting::default());
     let held = crate::config_persistence::lock::lock_config(
@@ -167,7 +167,9 @@ async fn a_whole_config_write_that_cannot_lock_the_config_is_counted_once_as_ski
     .expect("the test plays the other holder of the config lock");
     let before = ctx.reload_tally().snapshot().attempts;
     let result = ctx
-        .write_and_reload_outcome_within(&path, Duration::ZERO, &Config::default())
+        .mutate_and_reload_outcome_within(&path, Duration::ZERO, |_config: &mut Config| {
+            Ok::<(), ()>(())
+        })
         .await;
     drop(held);
     assert!(result.is_err(), "the write must be refused as busy");

@@ -47,10 +47,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "src/capability/executor/save_file.rs",
         "writes a fetched attachment, create-new at 0600 under the downloads root; reads none",
     ),
-    (
-        "src/chains/checkpoint.rs",
-        "chain checkpoints; no secret, not a trust decision",
-    ),
     ("src/cli/invoke.rs", "reads stdin, not a file"),
     (
         "src/cli/credential/files.rs",
