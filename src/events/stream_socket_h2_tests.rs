@@ -56,19 +56,22 @@ async fn next(body: &mut RecvStream) -> Option<Result<Bytes, h2::Error>> {
 
 /// Feed 64 KiB occurrences until the stalled stream's reservation is pending.
 async fn stall(served: &Served) {
-    for n in 0..400 {
-        if served.f.hub.stream_reserves_pending() > 0 {
-            return;
-        }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut n = 0_u32;
+    while served.f.hub.stream_reserves_pending() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stalled stream never exerted backpressure"
+        );
         let pad = json!({ "pad": "x".repeat(64 * 1024) });
         served
             .f
             .put_event(occurrence(&format!("pad{n}"), pad))
             .await;
+        n += 1;
         // settle: lets the stream tasks write what the windows allow
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    panic!("the stalled stream never exerted backpressure");
 }
 
 /// Two streams on one connection: the first never reads again, the second is

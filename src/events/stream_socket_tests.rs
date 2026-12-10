@@ -63,15 +63,18 @@ fn big(tag: &str) -> super::fanout::SourceEvent {
 
 /// Feed occurrences until the stalled stream's reservation is pending.
 async fn stall(served: &Served) {
-    for n in 0..400 {
-        if served.f.hub.stream_reserves_pending() > 0 {
-            return;
-        }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut n = 0_u32;
+    while served.f.hub.stream_reserves_pending() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stalled reader never exerted backpressure"
+        );
         served.f.put_event(big(&format!("pad{n}"))).await;
+        n += 1;
         // settle: lets the stream task write what it can to the socket
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    panic!("the stalled reader never exerted backpressure");
 }
 
 // 1.1: a reader that stops reading gives its slot back at the write deadline,
