@@ -115,7 +115,12 @@ def main(argv: list[str]) -> int:
         sys.exit(f"check-inline-test-modules: no paths-ignore list in {codeql.WORKFLOW}")
     counts, messages, missing = findings(root, [codeql.glob_regex(g) for g in globs])
     allowlist = root / ALLOWLIST
-    if argv == ["--write"] and not missing:
+    if argv == ["--write"]:
+        if missing:
+            # Nothing is written while a declaration has no file: the list would record a tree that does not build.
+            for line in missing:
+                print(f"FAIL {line}")
+            return 1
         allowlist.write_text("".join(f"{key}\n" for key in sorted(counts.elements())), encoding="utf-8")
         print(f"check-inline-test-modules: wrote {counts.total()} entries to {ALLOWLIST}")
         return 0

@@ -158,6 +158,15 @@ class InlineTestModules(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("cannot read", run.stderr)
 
+    def test_write_with_a_missing_module_and_no_list_reports_and_writes_nothing(self):
+        root = self.tree({"src/a/mod.rs": "#[cfg(test)]\nmod gone;\n"})
+        (root / ALLOWLIST).unlink()
+        run = self.run_check(root, "--write")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a/mod.rs:gone: no file found", run.stdout)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertFalse((root / ALLOWLIST).exists())
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
