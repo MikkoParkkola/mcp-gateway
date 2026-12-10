@@ -393,6 +393,66 @@ async fn a_path_gateway_url_refuses_before_the_key_is_read_in_every_reader() {
     }
 }
 
+/// Control: with `MCP_GATEWAY_TOKEN` set, a gateway behind a path prefix keeps
+/// working as before; only the saved-login path refuses a prefixed URL.
+#[tokio::test]
+async fn a_set_token_still_reaches_a_prefixed_gateway() {
+    use super::super::dashboard_link::events_outcome;
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let (base, seen, server) = echoing(200).await;
+    let dir = private_dir();
+    keychain_profile(dir.path(), &base);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: GatewayArg {
+            url: Some(format!("{base}/prefix")),
+        },
+        tls: DashboardLinkTls::default(),
+    };
+    let out = events_outcome(&events, no_config, None, None, Ok(ENV.to_owned())).await;
+    server.abort();
+    assert_eq!(*seen.lock().unwrap(), [ENV], "{}", out.stderr());
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+}
+
+/// A user name or password in the gateway URL is refused on every path: here
+/// with a set token, in a reader that keeps a prefixed gateway working.
+#[tokio::test]
+async fn userinfo_is_refused_with_a_set_token_too() {
+    use super::super::dashboard_link::events_outcome;
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let (base, seen, server) = echoing(200).await;
+    let dir = private_dir();
+    keychain_profile(dir.path(), &base);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let with_user = base.replacen("http://", "http://u:p@", 1);
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: GatewayArg {
+            url: Some(with_user),
+        },
+        tls: DashboardLinkTls::default(),
+    };
+    let out = events_outcome(&events, no_config, None, None, Ok(ENV.to_owned())).await;
+    server.abort();
+    assert!(seen.lock().unwrap().is_empty(), "a request went out");
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    assert_eq!(code(&out), 2, "{}", out.stderr());
+}
+
 /// A token set to a value that is not Unicode refuses (exit 1); it is never
 /// read as unset, so the saved login is never consulted for it.
 #[cfg(unix)]
