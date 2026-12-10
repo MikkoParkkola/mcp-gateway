@@ -252,7 +252,6 @@ mcp_gateway::chains::StepState use
 mcp_gateway::cli mod
 mcp_gateway::cli::AccountsCommand enum
 mcp_gateway::cli::AuditCommand use
-mcp_gateway::cli::CapCommand use
 mcp_gateway::cli::Cli struct
 mcp_gateway::cli::ConnectionMode enum
 mcp_gateway::cli::ExportTarget enum
@@ -316,7 +315,6 @@ mcp_gateway::cli::skills mod
 mcp_gateway::cli::skills::SkillsCommand enum
 mcp_gateway::cli::subcommands mod
 mcp_gateway::cli::subcommands::AuditCommand use
-mcp_gateway::cli::subcommands::CapCommand enum
 mcp_gateway::cli::subcommands::KubernetesCommand enum
 mcp_gateway::cli::subcommands::ProtocolImportCommand enum
 mcp_gateway::cli::subcommands::ProtocolImportKind enum
