@@ -658,14 +658,18 @@ async fn a_disconnect_during_a_held_exchange_runs_after_it() {
     assert_eq!(revoked(&gw, &refresh(2)), 1, "the grant the callback saved");
 }
 
-/// Round 4: a client hanging up after the tombstone, before anything has
-/// reached the provider, still gets both old tokens revoked there.
+/// Round 4: a client hanging up after the tombstone, while the first revoke
+/// call is parked at the provider before the fixture records it, still gets
+/// both old tokens revoked there.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_disconnect_dropped_before_its_first_revoke_still_sends_it() {
+async fn a_disconnect_dropped_at_its_unrecorded_first_revoke_still_sends_it() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
     let release = disconnect_dropped_mid_revoke(&gw, RevokeCall::First).await;
-    assert!(gw.fixture.received().is_empty(), "nothing sent yet");
+    assert!(
+        gw.fixture.received().is_empty(),
+        "the parked first call is not recorded yet"
+    );
     // WHEN
     release.notify_one();
     // THEN
@@ -699,12 +703,19 @@ async fn a_disconnect_cancelled_while_queued_changes_nothing() {
         assert!(joined.is_err_and(|failed| failed.is_cancelled()));
     })
     .await;
-    // THEN: one more sign-in takes the lock after anything still queued for
-    // it (the lock is first come, first served), so a leftover revoke has
-    // landed by the time this check runs
+    // THEN: taking the account's own lock waits for anything still queued
+    // for it (first come, first served), so a leftover disconnect would have
+    // run by now; the saved grant must still be stored and nothing revoked
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_connected(&body);
-    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let key = key_of(&gw, ALICE, WORK);
+    drop(within("the account's lock", gw.fixture.account_turn(&key)).await);
+    let stored = gw.fixture.access_token(&key).await;
+    assert_eq!(
+        stored.as_deref(),
+        Some(access(2).as_str()),
+        "not tombstoned"
+    );
     assert!(
         gw.fixture.received().is_empty(),
         "the cancelled disconnect revoked {:?}",
