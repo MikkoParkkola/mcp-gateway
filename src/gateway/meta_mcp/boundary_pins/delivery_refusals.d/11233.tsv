@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/events/rpc/poll.rs	fill	refusal	1	no-record	events/poll answers a tap read the caller may not make with NotFound or Forbidden; the poll request itself is answered, no tool call to record
+src/events/rpc/poll.rs	reader	refusal	1	no-record	events/poll answers a tap read the caller may not make with NotFound or Forbidden; the poll request itself is answered, no tool call to record
