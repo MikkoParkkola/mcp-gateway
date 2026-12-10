@@ -504,10 +504,11 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
 /// the connection it saves is not one the revoke ends.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_waits_for_the_revoke_of_a_direct_disconnect() {
-    // GIVEN: Alice disconnects, and the disconnect is parked at `/revoke`
+    // GIVEN: Alice disconnects; the old refresh token is revoked and the
+    // final, access-token revoke is parked
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
     connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
-    let parked = gw.fixture.hold_revoke();
+    let parked = gw.fixture.hold_final_revoke();
     let disconnect = tokio::spawn(gw.router.clone().oneshot(delete_request(ALICE, WORK)));
     within("the disconnect reaches /revoke", parked.entered.notified()).await;
     // WHEN: she signs in again before that revoke returns
@@ -552,6 +553,90 @@ async fn an_unrelated_account_is_not_held_by_a_parked_revoke() {
     parked.release.notify_one();
     let (status, body) = page_of(alice_pending).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Alice disconnects, and once its final, access-token revoke is parked her
+/// client hangs up, dropping the DELETE request. Returns that call's release.
+async fn disconnect_dropped_mid_revoke(gw: &Gateway) -> std::sync::Arc<tokio::sync::Notify> {
+    connected(gw, ALICE, ALICE_TOKEN, WORK).await;
+    let parked = gw.fixture.hold_final_revoke();
+    let request = tokio::spawn(gw.router.clone().oneshot(delete_request(ALICE, WORK)));
+    within(
+        "the disconnect parks its last call",
+        parked.entered.notified(),
+    )
+    .await;
+    request.abort();
+    let _ = request.await;
+    parked.release
+}
+
+/// Round 3: a client hanging up mid-disconnect does not cut the account's
+/// lock short; a sign-in calling back meanwhile still waits for the revoke.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_disconnect_still_holds_off_a_sign_in() {
+    // GIVEN
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    let release = disconnect_dropped_mid_revoke(&gw).await;
+    // WHEN
+    let again = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let (queued, pending) = queue_or_exchange(&gw, &again).await;
+    // THEN
+    assert!(
+        queued,
+        "the sign-in exchanged once the disconnect was dropped"
+    );
+    release.notify_one();
+    let (status, body) = page_of(pending).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_connected(&body);
+}
+
+/// Round 3: the same hang-up still delivers the revoke; the old grant's
+/// access token reaches the provider once the parked call is let go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_disconnect_still_revokes_at_the_provider() {
+    // GIVEN
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    let release = disconnect_dropped_mid_revoke(&gw).await;
+    // WHEN
+    release.notify_one();
+    // THEN
+    within("the access token reaches /revoke", async {
+        while revoked(&gw, &access(1)) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(revoked(&gw, &refresh(1)), 1);
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
+}
+
+/// Round 3, reverse order: a disconnect that arrives while the account's
+/// callback is held in its code exchange waits for that callback, then
+/// revokes what it saved. Both finish and the account ends revoked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_during_a_held_exchange_runs_after_it() {
+    // GIVEN
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let waiting = gw.fixture.callback_queued();
+    let mut disconnect = None;
+    // WHEN: the disconnect starts while the exchange sits at `/token`
+    let (status, body) = held_callback(&gw, &flow, async {
+        let request = gw.router.clone().oneshot(delete_request(ALICE, WORK));
+        disconnect = Some(tokio::spawn(request));
+        within("the disconnect queues", waiting.notified()).await;
+    })
+    .await;
+    // THEN
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_connected(&body);
+    let answered = within("the disconnect answers", disconnect.unwrap()).await;
+    assert_eq!(answered.unwrap().unwrap().status(), StatusCode::OK);
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
+    assert_eq!(revoked(&gw, &refresh(2)), 1, "the grant the callback saved");
 }
 
 /// Alice connects with a grant that is already expired, then starts a new

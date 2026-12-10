@@ -53,6 +53,8 @@ struct Script {
     by_hint: ByHint,
     // One-shot, parks before the request is recorded (test_pause::Slot).
     hold: Arc<crate::test_pause::Slot>,
+    /// Parks an access-token request only: the last call of a revoke.
+    last: Arc<crate::test_pause::Slot>,
 }
 
 async fn revoke_endpoint(
@@ -62,6 +64,9 @@ async fn revoke_endpoint(
     script.hold.pause().await;
     let field = |name: &str| form.get(name).cloned().unwrap_or_default();
     let hint = field("token_type_hint");
+    if hint == "access_token" {
+        script.last.pause().await;
+    }
     script
         .received
         .lock()
@@ -172,6 +177,7 @@ pub(crate) struct RevokeFixture {
     status: Arc<AtomicU16>,
     by_hint: ByHint,
     revoke_hold: Arc<crate::test_pause::Slot>,
+    revoke_last: Arc<crate::test_pause::Slot>,
     pub(crate) token: Arc<TokenScript>,
     /// The descriptors custody bootstrapped, for a gateway config that must
     /// describe the same accounts.
@@ -291,11 +297,13 @@ impl RevokeFixture {
         let status = Arc::new(AtomicU16::new(200));
         let by_hint = ByHint::default();
         let revoke_hold = Arc::new(crate::test_pause::Slot::default());
+        let revoke_last = Arc::new(crate::test_pause::Slot::default());
         let script = Script {
             received: Arc::clone(&received),
             status: Arc::clone(&status),
             by_hint: Arc::clone(&by_hint),
             hold: Arc::clone(&revoke_hold),
+            last: Arc::clone(&revoke_last),
         };
         let token = Arc::new(TokenScript::default());
         let router = Router::new()
@@ -328,6 +336,7 @@ impl RevokeFixture {
             status,
             by_hint,
             revoke_hold,
+            revoke_last,
             token,
             descriptors,
             clock,
@@ -352,6 +361,13 @@ impl RevokeFixture {
     /// Park the next `/revoke` before it is recorded, until released.
     pub(crate) fn hold_revoke(&self) -> token::Hold {
         let (entered, release) = self.revoke_hold.arm();
+        token::Hold { entered, release }
+    }
+
+    /// Park the next access-token `/revoke`, a revoke's final call, until
+    /// released; a refresh-token request before it passes.
+    pub(crate) fn hold_final_revoke(&self) -> token::Hold {
+        let (entered, release) = self.revoke_last.arm();
         token::Hold { entered, release }
     }
 
