@@ -121,39 +121,9 @@ enum KeyCheck<'a> {
     ThisRequest { name: &'a str, principal: &'a str },
 }
 
-/// What an access check reads of a holder, whichever kind it is: a stored
-/// subscription's row, or the credential a live stream was opened with.
-struct Held<'a> {
-    /// `None` only for a row stored before the kind was recorded.
-    kind: Option<crate::security::audit::CredentialKind>,
-    api_key: Option<&'a ApiKeyRef>,
-    /// A row from before keys were bound to their secret: always refused.
-    legacy_key: bool,
-    binding: Option<&'a LiveBinding>,
-    principal: Option<&'a str>,
-}
-
-impl<'a> Held<'a> {
-    fn of_row(sub: &'a Subscription) -> Self {
-        Self {
-            kind: sub.credential_kind,
-            api_key: sub.api_key.as_ref(),
-            legacy_key: sub.legacy_api_key_name.is_some(),
-            binding: sub.binding.as_ref(),
-            principal: sub.credential_principal.as_deref(),
-        }
-    }
-
-    fn of_credential(credential: &'a super::records::Credential) -> Self {
-        Self {
-            kind: Some(credential.kind),
-            api_key: credential.api_key.as_ref(),
-            legacy_key: false,
-            binding: credential.binding.as_ref(),
-            principal: Some(credential.principal.as_str()),
-        }
-    }
-}
+#[path = "services_held.rs"]
+mod held;
+use held::Held;
 
 /// Whether the secret fingerprinted `tag` still authenticates as key `k`:
 /// it is the key's current digest, or its previous one before the grace ends
@@ -286,18 +256,6 @@ impl Services {
         backend: Option<&str>,
     ) -> AccessVerdict {
         self.admission_held(&Held::of_row(sub), backend).await
-    }
-
-    /// [`Self::admission`] for the credential a live stream was opened
-    /// with: the one rule, so a stream and a stored subscription cannot be
-    /// judged differently.
-    pub(crate) async fn admission_of(
-        &self,
-        credential: &super::records::Credential,
-        backend: Option<&str>,
-    ) -> AccessVerdict {
-        self.admission_held(&Held::of_credential(credential), backend)
-            .await
     }
 
     async fn admission_held(&self, held: &Held<'_>, backend: Option<&str>) -> AccessVerdict {
