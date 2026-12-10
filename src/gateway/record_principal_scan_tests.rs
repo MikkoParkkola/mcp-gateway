@@ -366,6 +366,7 @@ use Class::{Decl, Keyed, Store};
 
 /// Sources included only under `#[cfg(test)]`, each named with where.
 const CENSUS_TEST_ONLY: &[&str] = &[
+    "src/events/stream_test_support.rs", // events/mod.rs
     "src/gateway/meta_mcp/account_resolver_", // account_resolver_fixture (tests)
     "src/gateway/meta_mcp/account_rest_fixture.rs", // meta_mcp/mod.rs
     "src/gateway/meta_mcp/authz_fixture.rs",  // meta_mcp/mod.rs
@@ -407,7 +408,9 @@ const CENSUS: &[(&str, &str, usize, Class, &str)] = &[
     ("src/gateway/auth_resolved.rs", "configured_key_principal(k.principal.as_deref(), &digest).storage_form()", 1, Store, "hashed into the key's limit-state key (ROT.11); only the hash keys the window and breaker"),
     ("src/gateway/auth_resolved.rs", "self.runtime.last_used(key.principal().storage_form())", 1, Store, "in-memory last-use lookup key; the answer carries the time only"),
     ("src/gateway/auth_resolved.rs", ".note_used(key.principal().storage_form(), now.timestamp())", 1, Store, "in-memory last-use map key, written on an accepted match"),
-    ("src/events/services.rs", "sub.credential_principal.as_deref() == Some(live)", 1, Store, "live-binding comparison"),
+    ("src/events/services.rs", ".is_some_and(|live| credential_principal == Some(live))", 1, Store, "live-binding comparison"),
+    ("src/events/services.rs", "credential_principal: Option<&str>,", 1, Decl, "binding_live parameter, compared just above"),
+    ("src/events/services_held.rs", "principal: sub.credential_principal.as_deref()", 1, Decl, "into the access-check view; compared in services.rs binding_live"),
     ("src/events/services.rs", "pub credential_principal: Option<&'a str>", 1, Decl, "Attempt field, keyed where recorded"),
     ("src/events/services.rs", "attempt.credential_principal.unwrap_or_default().to_owned()", 1, Keyed, "InternalPrincipal::new(..).record_form(key) for who.principal"),
     ("src/gateway/router/handlers/tasks.rs", "credential_principal: caller.client.map(|client| client.principal.storage_form())", 1, Decl, "policy context owner key; record_principal beside it is keyed"),
