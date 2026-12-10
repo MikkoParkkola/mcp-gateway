@@ -85,7 +85,7 @@ pub(crate) use atomic::write_atomic_checked;
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use atomic::write_atomic_observed_for_test;
 pub(crate) use atomic::writer_refusal;
-pub use atomic::{FileMode, Symlink, copy_keeping_access, write_atomic};
+pub(crate) use atomic::{FileMode, Symlink, copy_keeping_access, write_atomic};
 // The writer's seams, for the refusal-surface rows.
 #[cfg(all(test, unix))]
 pub(crate) use atomic::writer_seams;
@@ -149,7 +149,7 @@ mod crash_fs_tests;
 #[cfg(test)]
 #[path = "config_persistence_commit_tests.rs"]
 mod commit_tests;
-pub use scratch::write_text_atomic;
+pub(crate) use scratch::write_text_atomic;
 use scratch::{
     SCRATCH_ATTEMPTS, ScratchClaimError, claim_scratch, next_scratch_seed, rename_with_retry,
     write_yaml_at,
@@ -472,7 +472,7 @@ pub(crate) fn comments_a_write_drops(path: &Path, config: &Config) -> Vec<String
 /// `edit`'s own error; a lock that cannot be taken; a path that is not a
 /// regular file; text that does not parse as a config; or a read or write
 /// failure. Each is a message ready to print.
-pub fn edit_config_text<F>(path: &Path, edit: F) -> Result<bool, String>
+pub(crate) fn edit_config_text<F>(path: &Path, edit: F) -> Result<bool, String>
 where
     F: FnOnce(Option<&str>) -> Result<Option<String>, String>,
 {

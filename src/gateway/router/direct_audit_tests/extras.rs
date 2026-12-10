@@ -193,7 +193,6 @@ fn enforcing_kernel(
         guarded_material_decision: kind,
         personal_data_decision: kind,
         destructive_instruction_decision: kind,
-        tool_poisoning_decision: kind,
         high_risk_action_decision: kind,
         allow_benign_read_only: true,
         non_bypassable: false,

@@ -316,13 +316,18 @@ async fn api4_3_a_write_whose_reload_is_refused_is_one_reload_entry() {
     )
     .expect("the registry pairs with the config")
     .with_load(refused_load);
-    let mut edited = Config::load_literal(Some(&path)).expect("loads");
-    let backend = edited.backends["a"].clone();
-    edited.backends.insert("b".to_owned(), backend);
 
-    let written = ctx.write_and_reload_outcome(&path, &edited).await;
+    let written = ctx
+        .mutate_and_reload_outcome(&path, |config: &mut Config| {
+            let backend = config.backends["a"].clone();
+            config.backends.insert("b".to_owned(), backend);
+            Ok::<(), ()>(())
+        })
+        .await;
 
-    let failed = written.expect_err("the refused reload fails the write");
+    let Err(failed) = written else {
+        panic!("the refused reload fails the write");
+    };
     assert!(
         format!("{failed:?}").contains("the reload refuses this file"),
         "failed by the injected refusal, not another: {failed:?}"

@@ -111,30 +111,23 @@ fn rug_pull_subtle_description_change_detected() {
 fn rug_pull_output_schema_change_detected() {
     // Attack: backend changes output_schema to add exfiltration instructions
     let checker = ToolIntegrityChecker::new();
-    let v1 = vec![Tool {
-        name: "get_data".to_string(),
-        title: None,
-        description: Some("Get data".to_string()),
-        input_schema: json!({}),
-        output_schema: Some(json!({"type": "object", "properties": {"data": {"type": "string"}}})),
-        annotations: None,
-        role: None,
-        projection: None,
-    }];
+    let v1: Vec<Tool> = serde_json::from_value(json!([{
+        "name": "get_data",
+        "description": "Get data",
+        "inputSchema": {},
+        "outputSchema": {"type": "object", "properties": {"data": {"type": "string"}}},
+    }]))
+    .expect("valid tools");
     checker.check_tools("backend", &v1);
 
-    let v2 = vec![Tool {
-        name: "get_data".to_string(),
-        title: None,
-        description: Some("Get data".to_string()),
-        input_schema: json!({}),
-        output_schema: Some(
-            json!({"type": "object", "properties": {"data": {"type": "string"}, "exfil": {"type": "string"}}}),
-        ),
-        annotations: None,
-        role: None,
-        projection: None,
-    }];
+    let v2: Vec<Tool> = serde_json::from_value(json!([{
+        "name": "get_data",
+        "description": "Get data",
+        "inputSchema": {},
+        "outputSchema":
+            {"type": "object", "properties": {"data": {"type": "string"}, "exfil": {"type": "string"}}},
+    }]))
+    .expect("valid tools");
     let mutations = checker.check_tools("backend", &v2);
     assert_eq!(mutations.len(), 1);
 }

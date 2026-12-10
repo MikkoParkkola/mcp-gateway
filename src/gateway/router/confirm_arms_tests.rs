@@ -24,48 +24,47 @@
     reason = "test code reads the host clock (MIK-8202 AC.14)"
 )]
 
-#[path = "common/record_key.rs"]
-mod record_key;
 use std::sync::Arc;
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use mcp_gateway::backend::BackendRegistry;
-use mcp_gateway::config::Config;
-use mcp_gateway::gateway::auth::ResolvedAuthConfig;
-use mcp_gateway::gateway::oauth::{AgentAuthState, AgentRegistry, GatewayKeyPair};
-use mcp_gateway::gateway::proxy::ProxyManager;
-use mcp_gateway::gateway::streaming::NotificationMultiplexer;
-use mcp_gateway::gateway::subscription_registry::SubscriptionRegistry;
-use mcp_gateway::gateway::test_helpers::{
+use crate::backend::BackendRegistry;
+use crate::config::Config;
+use crate::gateway::auth::ResolvedAuthConfig;
+use crate::gateway::oauth::{AgentAuthState, AgentRegistry, GatewayKeyPair};
+use crate::gateway::proxy::ProxyManager;
+use crate::gateway::streaming::NotificationMultiplexer;
+use crate::gateway::subscription_registry::SubscriptionRegistry;
+use crate::gateway::test_helpers::{
     AppState, MetaMcp, StoreLimits, auth_state, create_router, open_runtime,
 };
-use mcp_gateway::mtls::{MtlsConfig, MtlsPolicy};
+use crate::mtls::{MtlsConfig, MtlsPolicy};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+const RECORD_KEY: &str = "test-record-key-not-a-secret-0123456789abcdef";
 const CONFIRM_KEY: &str = "io.mcp-gateway.destructive-confirmation.v1";
 const IDEMPOTENCY_KEY_META: &str = "io.mcp-gateway/idempotency-key";
 
 /// Two admin keys, so one admin can present the other's envelope.
-fn two_admins() -> mcp_gateway::config::AuthConfig {
+fn two_admins() -> crate::config::AuthConfig {
     let key = |secret: &[u8], name: &str| {
         serde_json::from_value(json!({
-            "key_sha256": mcp_gateway::config::api_key_digest_spec(secret),
+            "key_sha256": crate::config::api_key_digest_spec(secret),
             "name": name, "backends": ["*"], "admin": true
         }))
         .expect("api key fixture")
     };
-    mcp_gateway::config::AuthConfig {
+    crate::config::AuthConfig {
         enabled: true,
         bearer_token: None,
         api_keys: vec![key(b"admin-a", "admin-a"), key(b"admin-b", "admin-b")],
         public_paths: Vec::new(),
-        ..mcp_gateway::config::AuthConfig::default()
+        ..crate::config::AuthConfig::default()
     }
 }
 
-async fn state() -> (Arc<AppState>, tempfile::TempDir) {
+async fn state() -> (Arc<AppState>, Arc<tempfile::TempDir>) {
     let mut config = Config::default();
     config.server.modern_protocol = true;
     config.auth = two_admins();
@@ -77,9 +76,9 @@ async fn state() -> (Arc<AppState>, tempfile::TempDir) {
     let proxy_manager = Arc::new(ProxyManager::new(Arc::clone(&multiplexer)));
     let subscriptions = Arc::new(SubscriptionRegistry::new(
         64,
-        auth_state(&config.auth, crate::record_key::RECORD_KEY),
+        auth_state(&config.auth, RECORD_KEY),
     ));
-    let store_dir = tempfile::tempdir().expect("a private task-store directory");
+    let store_dir = crate::test_dir_keep::kept_tempdir();
     let (tasks, task_executor) = open_runtime(
         &store_dir.path().join("tasks"),
         config.tasks.max_workers,
@@ -88,9 +87,12 @@ async fn state() -> (Arc<AppState>, tempfile::TempDir) {
     )
     .await
     .expect("the fixture task store opens");
+    // The task worker outlives no store directory: the test's share of it
+    // keeps the directory until the worker's last write lands.
+    tasks.keep_test_dir(Arc::clone(&store_dir));
     let state = Arc::new(AppState {
         process: std::sync::Arc::default(),
-        continuation: Arc::new(mcp_gateway::protocol::continuation::ContinuationState::new()),
+        continuation: Arc::new(crate::protocol::continuation::ContinuationState::new()),
         session_lifecycle: None,
         env: None,
         meta_mcp: Arc::new(MetaMcp::new(Arc::clone(&backends))),
@@ -109,20 +111,17 @@ async fn state() -> (Arc<AppState>, tempfile::TempDir) {
         config_path: None,
         #[cfg(feature = "firewall")]
         firewall: None,
-        agent_identity_config: mcp_gateway::config::AgentIdentityConfig::default(),
+        agent_identity_config: crate::config::AgentIdentityConfig::default(),
         control_plane_store: None,
         control_plane_base: None,
-        live_config: Arc::new(mcp_gateway::gateway::test_helpers::live_config(
-            mcp_gateway::gateway::test_helpers::flags_off(config.clone()),
-            Arc::new(ResolvedAuthConfig::from_config(
-                &config.auth,
-                crate::record_key::RECORD_KEY,
-            )),
+        live_config: Arc::new(crate::gateway::test_helpers::live_config(
+            crate::gateway::test_helpers::flags_off(config.clone()),
+            Arc::new(ResolvedAuthConfig::from_config(&config.auth, RECORD_KEY)),
         )),
         export_status: None,
         transparency_log: None,
         governance_log: None,
-        dashboard_bootstrap: Arc::new(mcp_gateway::gateway::auth::DashboardBootstrap::new()),
+        dashboard_bootstrap: Arc::new(crate::gateway::auth::DashboardBootstrap::new()),
         tasks,
         task_executor,
         subscriptions,
@@ -296,10 +295,8 @@ async fn a_full_exchange_table_is_refused_and_not_run() {
         .hold(
             "mik7927-filler",
             // A caller per hold: the table fills, not one caller's share.
-            &mcp_gateway::protocol::continuation::QuotaKey::new(
-                mcp_gateway::protocol::continuation::QuotaSource::KeyName(&format!(
-                    "filler-{held}"
-                )),
+            &crate::protocol::continuation::QuotaKey::new(
+                crate::protocol::continuation::QuotaSource::KeyName(&format!("filler-{held}")),
             ),
             now + 600,
             now,

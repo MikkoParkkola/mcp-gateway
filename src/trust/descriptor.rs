@@ -596,7 +596,8 @@ mod tests {
     /// fields would serve a card computed for other content.
     #[test]
     fn a_change_to_any_single_field_misses_the_memo() {
-        use crate::projection::{ActorSpec, ProjectionSpec, Role};
+        use crate::projection::schema::ActorSpec;
+        use crate::projection::{ProjectionSpec, Role};
         use crate::protocol::ToolAnnotations;
 
         type Change = fn(&mut Tool);

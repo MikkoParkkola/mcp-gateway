@@ -410,7 +410,7 @@ impl ContextIntegrityPresetConfig {
 
     /// Compile the config preset into an explicit kernel policy.
     #[must_use]
-    pub const fn policy(self) -> ContextIntegrityPolicy {
+    pub(crate) const fn policy(self) -> ContextIntegrityPolicy {
         match self {
             Self::MonitorOnly => ContextIntegrityPolicy::monitor_only(),
             Self::LocalDeveloper => {
@@ -452,7 +452,7 @@ pub struct ContextIntegrityConfig {
 impl ContextIntegrityConfig {
     /// Compile this config into an explicit kernel policy.
     #[must_use]
-    pub const fn policy(&self) -> ContextIntegrityPolicy {
+    pub(crate) const fn policy(&self) -> ContextIntegrityPolicy {
         let mut policy = self.preset.policy();
         policy.non_bypassable = self.non_bypassable;
         policy

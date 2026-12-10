@@ -15,6 +15,7 @@ mod idle_and_agents;
 mod load_error;
 mod loading;
 mod pattern_grammar;
+mod private_fields_keep_keys;
 mod server_name_refusal;
 mod validate_config;
 
