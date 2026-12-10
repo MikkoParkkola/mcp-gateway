@@ -81,6 +81,20 @@ def findings(root: Path, patterns) -> dict[str, str]:
     return out, missing
 
 
+def added_since(root: Path, base: str, allowed: set[str]) -> list[str]:
+    """A FAIL line for each entry this change added to the list: it may only shrink, so a new case is moved, never
+    listed. A base without the list is the change that seeds it; an unreadable base fails, never passes."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+
+    if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+        sys.exit(f"check-inline-test-modules: cannot read the base {base}")
+    if git("cat-file", "-e", f"{base}:{ALLOWLIST}").returncode != 0:
+        return []
+    before = {line.strip() for line in git("show", f"{base}:{ALLOWLIST}").stdout.splitlines() if line.strip()}
+    return [f"FAIL {key}: added to {ALLOWLIST} in this change; the list may only shrink" for key in sorted(allowed - before)]
+
+
 def main(argv: list[str]) -> int:
     root = Path.cwd()
     globs = codeql.ignore_globs((root / codeql.WORKFLOW).read_text(encoding="utf-8"))
@@ -92,7 +106,8 @@ def main(argv: list[str]) -> int:
         allowlist.write_text("".join(f"{key}\n" for key in sorted(found)), encoding="utf-8")
         print(f"check-inline-test-modules: wrote {len(found)} entries to {ALLOWLIST}")
         return 0
-    if argv and argv != ["--write"]:
+    base = argv[1] if len(argv) == 2 and argv[0] == "--base" else None
+    if argv and argv != ["--write"] and base is None:
         print(__doc__, file=sys.stderr)
         return 2
     allowed = {line.strip() for line in allowlist.read_text(encoding="utf-8").splitlines() if line.strip()}
@@ -101,6 +116,8 @@ def main(argv: list[str]) -> int:
     failed += [f"FAIL {line}" for key, line in sorted(found.items()) if key not in allowed]
     failed += [f"FAIL {key}: allowlisted in {ALLOWLIST} but no finding any more; drop it from the list"
                for key in sorted(allowed - found.keys())]
+    if base is not None:
+        failed += added_since(root, base, allowed)
     for line in failed:
         print(line)
     if failed:

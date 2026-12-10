@@ -14,6 +14,7 @@ python3 scripts/ci/check-stop-grace.py --self-test	0	closed
 python3 scripts/ci/check-reads-token.py --self-test	0	closed
 python3 scripts/ci/check-pipefail-grep-q.py	0	closed
 python3 scripts/ci/check-inline-test-modules.py	2	closed
+python3 scripts/ci/check-inline-test-modules.py --base <BASE_TIP>	2	closed
 python3 scripts/ci/test_check_inline_test_modules.py	2	closed
 "$GATE_PY" scripts/ci/check-request-panics.py	9	closed
 "$GATE_PY" scripts/ci/check-request-panics.py --base <BASE_TIP> --compare merge-base	1	closed

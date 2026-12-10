@@ -97,6 +97,30 @@ class InlineTestModules(unittest.TestCase):
         self.assertIn("FAIL src/a/mod.rs:gone: no file found", run.stdout)
         self.assertIn("FAIL src/b.rs:tests:", run.stdout)
 
+    def commit(self, root: Path) -> None:
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], cwd=root, check=True)
+
+    def test_an_entry_added_to_the_list_in_a_change_is_refused(self):
+        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n", "src/b.rs": "#[cfg(test)]\nmod tests {}\n"},
+                         allowlist="src/a.rs:tests\n")
+        self.commit(root)
+        (root / ALLOWLIST).write_text("src/a.rs:tests\nsrc/b.rs:tests\n")
+        run = self.run_check(root, "--base", "HEAD")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/b.rs:tests: added to", run.stdout)
+
+    def test_a_removal_or_a_base_without_a_list_passes(self):
+        root = self.tree({"src/a.rs": "fn f() {}\n"}, allowlist="src/a.rs:tests\n")
+        self.commit(root)
+        (root / ALLOWLIST).write_text("")
+        self.assertEqual(self.run_check(root, "--base", "HEAD").returncode, 0)
+        subprocess.run(["git", "rm", "-qf", ALLOWLIST], cwd=root, check=True)
+        self.commit(root)
+        (root / ALLOWLIST).parent.mkdir(parents=True, exist_ok=True)
+        (root / ALLOWLIST).write_text("")
+        self.assertEqual(self.run_check(root, "--base", "HEAD").returncode, 0)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)

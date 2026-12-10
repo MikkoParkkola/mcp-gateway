@@ -707,6 +707,14 @@ jobs:
         run: |
           python3 scripts/ci/test_check_inline_test_modules.py
           python3 scripts/ci/check-inline-test-modules.py
+      # A pull request may only shrink that list: an entry absent from the target branch's list fails.
+      - name: The test-module list only shrinks in a pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch -q --depth=1 origin "$BASE_SHA"
+          python3 scripts/ci/check-inline-test-modules.py --base "$BASE_SHA"
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
