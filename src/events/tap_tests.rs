@@ -193,6 +193,10 @@ fn alice() -> Caller {
     caller("alice", &["b"])
 }
 
+/// The byte budget and paging rows, on this file's fixture.
+#[path = "tap_budget_tests.rs"]
+mod budget_tests;
+
 // TAP.1a/b: a read without a cursor starts from now; an occurrence no
 // subscription matched is then read after that cursor, and only it.
 #[tokio::test]
@@ -610,22 +614,6 @@ fn padded(tag: &str, pad: usize) -> SourceEvent {
     occurrence(NAME, tag, json!({"pad": "x".repeat(pad)}))
 }
 
-// BUD.1: a ring keeps at most NAME_BYTES, dropping the oldest.
-#[tokio::test]
-async fn a_ring_stays_inside_its_byte_budget() {
-    let f = fixture();
-    let start = f.start(&alice()).await;
-    for i in 0..20 {
-        f.put(padded(&format!("e{i}"), 250_000)).await;
-    }
-    let (entries, bytes) = f.hub.tap_retained(NAME).expect("ring");
-    assert!(bytes <= super::tap::NAME_BYTES, "{bytes}");
-    assert!(entries < 20);
-    let page = f.read(&alice(), json!({}), Some(&start)).await;
-    assert!(page.truncated, "the start was evicted");
-    assert_ne!(tags(&page).first().map(String::as_str), Some("e0"));
-}
-
 // BUD.2: an occurrence larger than a delivery body is not tapped, and its
 // subscription still gets its record.
 #[tokio::test]
@@ -658,17 +646,6 @@ async fn an_oversize_occurrence_is_fanned_out_but_not_tapped() {
     assert_eq!(buried, 1, "still fanned out");
 }
 
-// BUD.3: one type's traffic never evicts another's history.
-#[tokio::test]
-async fn one_type_never_evicts_another() {
-    let f = fixture();
-    f.put(occurrence(OTHER, "kept", json!({}))).await;
-    for i in 0..20 {
-        f.put(padded(&format!("e{i}"), 250_000)).await;
-    }
-    assert_eq!(f.hub.tap_retained(OTHER).map(|(n, _)| n), Some(1));
-}
-
 // INC.1: a type withdrawn and offered again starts a new ring; an old
 // cursor is truncated and sees nothing from before.
 #[tokio::test]
@@ -693,53 +670,6 @@ async fn a_late_insert_after_withdraw_makes_no_ring() {
     assert!(f.hub.withdraw(&[NAME.to_owned()]));
     f.put_tag("late").await;
     assert_eq!(f.hub.tap_retained(NAME), None);
-}
-
-// PAGE.1: a page carries at most PAGE_BYTES; the next read goes on from the
-// first occurrence left out.
-#[tokio::test]
-async fn a_page_is_bounded_in_bytes() {
-    let f = fixture();
-    let start = f.start(&alice()).await;
-    for i in 0..8 {
-        f.put(padded(&format!("e{i}"), 200_000)).await;
-    }
-    let first = f.read(&alice(), json!({}), Some(&start)).await;
-    let size: usize = first.occurrences.iter().map(|t| t.body.len()).sum();
-    assert!(size <= super::tap::PAGE_BYTES, "{size}");
-    let n = first.occurrences.len();
-    assert!((1..8).contains(&n), "{n}");
-    assert!(first.more, "cut by bytes with more after it");
-    let next = f.read(&alice(), json!({}), Some(&first.cursor)).await;
-    assert_eq!(tags(&next).first(), Some(&format!("e{n}")));
-}
-
-// MORE.1: a page cut at `max` says there is more; the last page does not.
-#[tokio::test]
-async fn a_page_cut_at_max_says_there_is_more() {
-    let f = fixture();
-    let start = f.start(&alice()).await;
-    for tag in ["e0", "e1", "e2"] {
-        f.put_tag(tag).await;
-    }
-    let read = |after: String| {
-        let hub = Arc::clone(&f.hub);
-        async move {
-            match hub
-                .read_after(&alice(), NAME, &json!({}), Some(&after), 2)
-                .await
-            {
-                TapRead::Page(page) => page,
-                TapRead::Denied { .. } => panic!("denied"),
-            }
-        }
-    };
-    let first = read(start).await;
-    assert_eq!(tags(&first), ["e0", "e1"]);
-    assert!(first.more);
-    let last = read(first.cursor).await;
-    assert_eq!(tags(&last), ["e2"]);
-    assert!(!last.more, "nothing after it");
 }
 
 // FW.1: an occurrence whose delivery body cannot be sent is left out of the
