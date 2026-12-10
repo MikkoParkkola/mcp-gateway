@@ -177,6 +177,10 @@ pub(crate) fn busy_key_of(key: &str, id: &str) -> bool {
 /// offer or emit it (design D').
 pub(crate) const ENDED_NAME: &str = "subscription.ended";
 
+/// `NotFound` before the SEP-3415 numbering, as an ended row stamped then
+/// still carries it.
+const LEGACY_NOT_FOUND: i32 = -32011;
+
 /// When and why a row ended, stamped on its ended file (design Y' 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct EndedStamp {
@@ -214,14 +218,16 @@ impl EndedRow {
     }
 
     /// The notice body (design D'): no `_meta`, no secret, principal,
-    /// backend name or reason detail.
+    /// backend name or reason detail. The stored code goes out as stored, with
+    /// its own label: a row stamped before the SEP-3415 numbering keeps
+    /// `-32011` and is still `NotFound`.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the revoke paths, a later step, call it")
     )]
     pub(crate) fn notice_body(&self) -> Vec<u8> {
         let message = match i32::try_from(self.ended.code) {
-            Ok(super::types::NOT_FOUND) => "NotFound",
+            Ok(super::types::NOT_FOUND | LEGACY_NOT_FOUND) => "NotFound",
             _ => "Forbidden",
         };
         let at = self
