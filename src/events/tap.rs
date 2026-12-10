@@ -320,14 +320,43 @@ impl Tap {
     }
 }
 
+/// `data` serialized, or `None` once it passes `limit` bytes (serializing
+/// stops there) or when the bytes would not decode back for a reader (JSON
+/// nested past the decoder's depth limit). ponytail: decodes each kept
+/// occurrence once more at insert; a depth count would avoid that.
+fn kept_bytes(data: &Value, limit: usize) -> Option<Vec<u8>> {
+    struct Capped(Vec<u8>, usize);
+    impl std::io::Write for Capped {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.0.len() + bytes.len() > self.1 {
+                return Err(std::io::Error::other("over the tap's size limit"));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Capped(Vec::new(), limit);
+    serde_json::to_writer(&mut out, data).ok()?;
+    serde_json::from_slice::<Value>(&out.0).ok()?;
+    Some(out.0)
+}
+
 /// What keeping `event` with its data serialized as `data` bytes costs:
 /// its strings and those bytes. ponytail: no allocator overhead counted.
 fn retained_size(event: &SourceEvent, data: usize) -> usize {
     let optional = |s: &Option<String>| s.as_ref().map_or(0, String::len);
+    let scope = match &event.scope {
+        super::types::Visibility::Backend(backend) => backend.len(),
+        _ => 0,
+    };
     [
         event.name.len(),
         event.upstream_id.len(),
         event.backend.len(),
+        scope,
     ]
     .into_iter()
     .chain([optional(&event.owner), optional(&event.lifecycle_key)])
@@ -337,43 +366,55 @@ fn retained_size(event: &SourceEvent, data: usize) -> usize {
 impl EventsHub {
     /// Keep `event` for readers, whether or not a subscription matched it.
     /// Not kept: a fenced occurrence (its fence binds one row's grant, and a
-    /// reader holds none), one larger than a delivery body, and one whose
-    /// type `source` no longer offers.
+    /// reader holds none), one larger than a delivery body or nested too deep
+    /// to read back, and one whose type `source` no longer offers.
     pub(super) fn tap_record(&self, source: &dyn EventSource, event: &SourceEvent) {
         self.record_with(source, event, || {});
     }
 
-    /// Test-only: [`Self::tap_record`] with `withdrawn` withdrawn between its
-    /// judgement and its insert, the race a reload can open.
+    /// Test-only: [`Self::tap_record`] with `between` run after it judged the
+    /// type offered and before its insert, the window a reload can race.
     #[cfg(test)]
     pub(super) fn tap_record_racing(
         &self,
         source: &dyn EventSource,
         event: &SourceEvent,
-        withdrawn: &[String],
+        between: impl FnOnce(),
     ) {
-        self.record_with(source, event, || self.tap.withdraw(withdrawn));
+        self.record_with(source, event, between);
     }
 
     /// Drop the rings of every type the catalogue no longer offers, as a
     /// withdrawal: a type offered again starts a new ring.
-    pub(super) fn tap_prune(&self) {
-        let offered: std::collections::HashSet<String> =
-            self.catalogue().into_iter().map(|d| d.name).collect();
-        let gone: Vec<String> = self
+    pub(super) fn tap_prune(&self, before: &std::collections::HashSet<String>) {
+        let offered = self.offered_names();
+        // A name with a ring, or offered before: withdrawn even with no ring
+        // yet, so a first insert that judged it offered cannot make one.
+        // Called under the catalogue gate: the lock order is that gate, then
+        // the tap mutex, and neither is held across an await.
+        let mut gone: Vec<String> = self
             .tap
             .names()
             .into_iter()
+            .chain(before.iter().cloned())
             .filter(|name| !offered.contains(name))
             .collect();
+        gone.sort();
+        gone.dedup();
         self.tap.withdraw(&gone);
+    }
+
+    /// The names of every type the catalogue offers now.
+    pub(super) fn offered_names(&self) -> std::collections::HashSet<String> {
+        self.catalogue().into_iter().map(|d| d.name).collect()
     }
 
     fn record_with(&self, source: &dyn EventSource, event: &SourceEvent, between: impl FnOnce()) {
         if event.fence.is_some() {
             return;
         }
-        let Ok(data) = serde_json::to_vec(&event.data) else {
+        let Some(data) = kept_bytes(&event.data, MAX_BODY) else {
+            tracing::debug!(name = %event.name, "events: occurrence too large or too deep to tap");
             return;
         };
         let size = retained_size(event, data.len());
@@ -384,8 +425,9 @@ impl EventsHub {
         // Judged before the lock, committed only if this type was not
         // withdrawn since.
         let seen = self.tap.generation(&event.name);
+        let offered = source.offers(&event.name);
         between();
-        if source.offers(&event.name) {
+        if offered {
             let bare = SourceEvent {
                 kind: event.kind,
                 name: event.name.clone(),
@@ -523,13 +565,11 @@ impl EventsHub {
     ) -> Result<TapReader, TapRead> {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
-        if after.is_none() {
-            // A cursor from now names a real ring, made if absent, so a later
-            // withdrawal of the type truncates it like any other.
-            let seen = self.tap.generation(name);
-            if self.catalogue().iter().any(|d| d.name == name) {
-                drop(self.tap.head(name, seen));
-            }
+        // Every cursor a read returns names a real ring, made here if absent,
+        // so a later withdrawal of the type truncates it like any other.
+        let seen = self.tap.generation(name);
+        if self.catalogue().iter().any(|d| d.name == name) {
+            drop(self.tap.head(name, seen));
         }
         let snap = self.tap.snapshot(name, 0);
         // Judged after the snapshot: a grant revoked before it is refused.

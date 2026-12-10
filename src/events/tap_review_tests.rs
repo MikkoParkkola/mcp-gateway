@@ -17,12 +17,14 @@ async fn only_its_own_withdrawal_drops_a_racing_insert() {
     let place = f.start(&alice()).await;
     let kept = occurrence(NAME, "kept", json!({}));
     let others = [OTHER.to_owned()];
-    f.hub.tap_record_racing(f.probe.as_ref(), &kept, &others);
+    f.hub
+        .tap_record_racing(f.probe.as_ref(), &kept, || f.hub.tap.withdraw(&others));
     let page = f.read(&alice(), json!({}), Some(&place)).await;
     assert_eq!(tags(&page), ["kept"], "another type's withdrawal leaves it");
     let dropped = occurrence(NAME, "dropped", json!({}));
     let own = [NAME.to_owned()];
-    f.hub.tap_record_racing(f.probe.as_ref(), &dropped, &own);
+    f.hub
+        .tap_record_racing(f.probe.as_ref(), &dropped, || f.hub.tap.withdraw(&own));
     assert_eq!(f.hub.tap_retained(NAME), None, "its own withdrawal drops it");
 }
 
@@ -48,8 +50,9 @@ async fn a_type_the_catalogue_dropped_loses_its_ring() {
     let place = f.start(&alice()).await;
     f.put_tag("old").await;
     let held = f.read(&alice(), json!({}), Some(&place)).await.cursor;
+    let before = f.hub.offered_names();
     f.probe.offered.store(false, Ordering::SeqCst);
-    f.hub.tap_prune();
+    f.hub.tap_prune(&before);
     assert_eq!(f.hub.tap_retained(NAME), None, "pruned");
     f.probe.offered.store(true, Ordering::SeqCst);
     f.put_tag("new").await;
@@ -89,6 +92,73 @@ async fn a_kept_occurrence_reads_back_its_exact_data() {
     let mut want = dense;
     want["tag"] = json!("dense");
     assert_eq!(body["data"], want);
+}
+
+// RACE.2: a type's first insert, judged offered before a refresh removed it,
+// cannot make its ring after the refresh pruned the type.
+#[tokio::test]
+async fn a_first_insert_racing_a_removal_makes_no_ring() {
+    let f = fixture();
+    let first = occurrence(NAME, "first", json!({}));
+    let before = f.hub.offered_names();
+    f.hub.tap_record_racing(f.probe.as_ref(), &first, || {
+        f.probe.offered.store(false, Ordering::SeqCst);
+        f.hub.tap_prune(&before);
+    });
+    assert_eq!(f.hub.tap_retained(NAME), None);
+}
+
+// DEEP.1: data nested past what a reader can decode is not tapped, so no
+// reader is left holding an occurrence it can never read.
+#[tokio::test]
+async fn data_too_deep_to_read_back_is_not_tapped() {
+    let f = fixture();
+    let mut deep = json!(0);
+    for _ in 0..200 {
+        deep = json!([deep]);
+    }
+    f.put(occurrence(NAME, "deep", json!({ "deep": deep }))).await;
+    f.put_tag("shallow").await;
+    assert_eq!(f.hub.tap_retained(NAME).map(|(kept, _)| kept), Some(1));
+}
+
+// INC.3: a stale cursor read while its type has no ring gets back a cursor
+// naming a real ring, which a later withdrawal truncates.
+#[tokio::test]
+async fn a_stale_cursor_read_on_an_empty_type_is_truncated_after_withdrawal() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    let withdraw_and_reoffer = || {
+        f.probe.offered.store(false, Ordering::SeqCst);
+        assert!(f.hub.withdraw(&[NAME.to_owned()]));
+        f.probe.offered.store(true, Ordering::SeqCst);
+    };
+    withdraw_and_reoffer();
+    let stale = f.read(&alice(), json!({}), Some(&place)).await;
+    assert!(stale.truncated);
+    withdraw_and_reoffer();
+    let again = f.read(&alice(), json!({}), Some(&stale.cursor)).await;
+    assert!(again.truncated, "the type was withdrawn since that cursor");
+}
+
+// CUR.6: a cursor is bound to its type and to the hub that sealed it.
+#[tokio::test]
+async fn a_cursor_opens_only_for_its_type_and_its_hub() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    f.put_tag("e0").await;
+    let other = f
+        .hub
+        .read_after(&alice(), OTHER, &json!({}), Some(&place), 10)
+        .await;
+    let super::super::tap::TapRead::Page(other) = other else {
+        panic!("alice holds the backend")
+    };
+    assert!(other.truncated, "another type's cursor does not open");
+    let reopened = fixture();
+    reopened.put_tag("e1").await;
+    let page = reopened.read(&alice(), json!({}), Some(&place)).await;
+    assert!(page.truncated, "another hub's cursor does not open");
 }
 
 // PROBE.1: a zero-item probe never reports as owed an occurrence the
