@@ -159,6 +159,43 @@ pub(crate) fn check_target(base: &str) -> Result<(), String> {
     }
 }
 
+/// `base` as a gateway origin and nothing more: no user name or password, path,
+/// query or fragment. Judged before a saved login is read, so it is never read
+/// for a URL that names more than its origin.
+///
+/// # Errors
+///
+/// A usage error naming what the URL must not carry.
+pub(crate) fn origin_only(base: &str) -> Result<reqwest::Url, CliError> {
+    let url = reqwest::Url::parse(base).map_err(|_| super::cli_exit::unsafe_target())?;
+    if carries_userinfo(&url) {
+        return Err(userinfo_refused());
+    }
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err(CliError::new(
+            CliExit::Usage,
+            "Gateway URL must have no path, query or fragment.",
+            "Use the gateway's origin only, for example https://gateway.example:8443.",
+        ));
+    }
+    Ok(url)
+}
+
+/// Whether `url` names a user or a password: refused on every path, since a
+/// credential in the URL would travel beside the one the command sends.
+pub(crate) fn carries_userinfo(url: &reqwest::Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+/// The refusal of a gateway URL that carries a user name or password.
+pub(crate) fn userinfo_refused() -> CliError {
+    CliError::new(
+        CliExit::Usage,
+        "Gateway URL must not carry a user name or password.",
+        "Use the gateway's origin only, for example https://gateway.example:8443.",
+    )
+}
+
 #[path = "dashboard_link_admin.rs"]
 mod admin;
 
@@ -306,6 +343,17 @@ pub(crate) fn resolved(
             )
             .outcome(json, &[&secret])
         })?;
+    // A user name or password in the URL is refused whatever the credential. A
+    // path, query or fragment only before a saved login is read: with a set
+    // token, a gateway behind a path prefix keeps working.
+    let shape = match &token {
+        Err(TokenError::Missing) => origin_only(&base).map(drop),
+        _ => match reqwest::Url::parse(&base) {
+            Ok(url) if carries_userinfo(&url) => Err(userinfo_refused()),
+            _ => Ok(()),
+        },
+    };
+    shape.map_err(|error| error.outcome(json, &[&secret]))?;
     let token =
         resolve_token(token, &origin_of(&base)).map_err(|error| error.outcome(json, &[&secret]))?;
     Ok((base, tls, token))

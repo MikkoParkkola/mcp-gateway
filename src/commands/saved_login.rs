@@ -94,13 +94,18 @@ pub(crate) fn credential_for(origin: &str) -> Result<Option<String>, CliError> {
             format!("The saved login is for {saved}, not {origin}."),
         ),
         Ok(Saved::Secret(bytes)) => match std::str::from_utf8(bytes.expose_bytes()) {
-            // Never trimmed: a key compares byte for byte.
-            Ok(key) if !key.trim().is_empty() && !key.chars().any(char::is_control) => {
+            // Never trimmed: a key compares byte for byte. One with whitespace at
+            // either end is refused instead, since the wire may strip it and an
+            // echo of the stripped bearer would slip past redaction.
+            Ok(key)
+                if !key.is_empty() && key.trim() == key && !key.chars().any(char::is_control) =>
+            {
                 Ok(Some(key.to_owned()))
             }
             _ => refused(
                 CliExit::LocalFailure,
-                "The saved login's key is empty or not printable text.".to_owned(),
+                "The saved login's key is empty, starts or ends with a space, or is not printable text."
+                    .to_owned(),
             ),
         },
         Err(error) => refused(
