@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! What `GET /ui/api/status` answers a correct, a wrong and no bearer, on a
-//! gateway with the status route public and on one without: the facts
-//! `auth status` reads its verdict from. A discovery run first (it panics with
-//! the table); the table then becomes pinned rows.
+//! What `GET /ui/api/status` answers a correct, a wrong and no bearer, with
+//! and without a client certificate, on a gateway with the status route public
+//! and on one without: the facts `auth status` reads its verdict from.
 
-use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -37,9 +35,19 @@ fn client_certificate() -> CertIdentity {
         .expect("names a subject")
 }
 
+/// One answer: the status code and, when the body has an `auth` object, its
+/// `[admin, enabled, signed_in]`.
+type Answer = (u16, Option<[bool; 3]>);
+
+const SIGNED_IN_ADMIN: Option<[bool; 3]> = Some([true, true, true]);
+const NOT_SIGNED_IN: Option<[bool; 3]> = Some([false, true, false]);
+
+/// The gateway evaluates a presented bearer on both configs (a wrong key is
+/// 401 even on the public status route), a client certificate never signs a
+/// caller in, and `signed_in: false` with auth on comes only with no bearer.
 #[tokio::test]
-async fn p0_status_route_answers_by_bearer() {
-    let mut table = String::new();
+async fn status_route_answers_by_bearer_never_by_certificate() {
+    let mut got: Vec<(String, Answer)> = Vec::new();
     for (name, gateway) in [
         ("on", Gateway::On),
         ("public-status", Gateway::OnPublicStatus),
@@ -64,13 +72,35 @@ async fn p0_status_route_answers_by_bearer() {
                 }
                 let (status, body) =
                     send(&router, builder.body(Body::empty()).expect("builds")).await;
-                let auth = serde_json::from_slice::<Value>(&body)
-                    .ok()
-                    .map(|value| value["auth"].clone());
+                let auth = serde_json::from_slice::<Value>(&body).ok().and_then(|value| {
+                    let auth = &value["auth"];
+                    Some([
+                        auth["admin"].as_bool()?,
+                        auth["enabled"].as_bool()?,
+                        auth["signed_in"].as_bool()?,
+                    ])
+                });
                 let with = if cert { " +cert" } else { "" };
-                let _ = writeln!(table, "{name} {label}{with}: {status} auth={auth:?}");
+                got.push((format!("{name} {label}{with}"), (status.as_u16(), auth)));
             }
         }
     }
-    panic!("P0 discovery:\n{table}");
+    let want: Vec<(String, Answer)> = [
+        ("on correct", (200, SIGNED_IN_ADMIN)),
+        ("on wrong", (401, None)),
+        ("on none", (401, None)),
+        ("on correct +cert", (200, SIGNED_IN_ADMIN)),
+        ("on wrong +cert", (401, None)),
+        ("on none +cert", (401, None)),
+        ("public-status correct", (200, SIGNED_IN_ADMIN)),
+        ("public-status wrong", (401, None)),
+        ("public-status none", (200, NOT_SIGNED_IN)),
+        ("public-status correct +cert", (200, SIGNED_IN_ADMIN)),
+        ("public-status wrong +cert", (401, None)),
+        ("public-status none +cert", (200, NOT_SIGNED_IN)),
+    ]
+    .into_iter()
+    .map(|(case, answer)| (case.to_owned(), answer))
+    .collect();
+    assert_eq!(got, want);
 }
