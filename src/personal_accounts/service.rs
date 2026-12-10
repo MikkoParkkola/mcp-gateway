@@ -459,7 +459,7 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             .commit_grant_if_unchanged(account, expected, record, None)
         {
             Ok(GuardedCommit::Committed) => Ok(()),
-            Ok(GuardedCommit::Fenced) => Err(AccountServiceError::StaleConsentFenced),
+            Ok(GuardedCommit::Fenced(_)) => Err(AccountServiceError::StaleConsentFenced),
             Err(GuardedCommitError::Store(error)) => Err(AccountServiceError::Store(error)),
         }
     }
