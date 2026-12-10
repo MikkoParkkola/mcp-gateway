@@ -43,7 +43,12 @@ fn request(name: &str, mcp_name: Option<&str>) -> Request<Body> {
         "params": {
             "name": name,
             "heartbeatMs": 5000,
-            "_meta": { "io.modelcontextprotocol/protocolVersion": REVISION }
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": REVISION,
+                "io.modelcontextprotocol/clientCapabilities": {
+                    "extensions": { "io.modelcontextprotocol/events": {} }
+                }
+            }
         }
     });
     let mut builder = Request::builder()
