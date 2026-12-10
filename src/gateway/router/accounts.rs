@@ -17,6 +17,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::json;
+use tracing::instrument::{Instrument as _, WithSubscriber as _};
 
 use super::AppState;
 use crate::config::{Config, account_bindings};
@@ -148,7 +149,8 @@ async fn revoke_for(
     let actor = identity.stable_actor_id();
     // The rest runs as its own task. A client that hangs up drops this
     // handler's future, not the task: the account's lock stays held and the
-    // provider revoke the tombstone makes necessary is still sent.
+    // provider revoke the tombstone makes necessary is still sent. It keeps
+    // the request's span and log subscriber, which a bare spawn would lose.
     let work = tokio::spawn(async move {
         // Held through the provider call below (see `AccountRevocation::turn`).
         let _turn = revocation.turn(&key).await;
@@ -173,7 +175,9 @@ async fn revoke_for(
             tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
         }
         revoked_response(&account_id, outcome, &audited)
-    });
+    }
+    .in_current_span()
+    .with_current_subscriber());
     // A panic in the task is re-raised here, as it was before the move.
     work.await
         .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
