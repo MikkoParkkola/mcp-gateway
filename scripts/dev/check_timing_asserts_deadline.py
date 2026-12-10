@@ -133,6 +133,23 @@ def _ident_back(code: str, j: int) -> int:
     return j
 
 
+def _turbofish_back(code: str, k: int) -> int | None:
+    """With `code[k - 1]` a `>`: the offset before the `::` ahead of its matching `<` (spaces skipped), or None when
+    the `<..>` is not a turbofish or holds `;{}()` (a block or call is never read as a generic argument)."""
+    depth = 0
+    while True:
+        if not k or code[k - 1] in ";{}()":
+            return None
+        k -= 1
+        depth += {">": 1, "<": -1}.get(code[k], 0)
+        if depth == 0:
+            break
+    k = _skip_space_back(code, k)
+    if k < 2 or code[k - 2 : k] != "::":
+        return None
+    return _skip_space_back(code, k - 2)
+
+
 def _callee_start(code: str, i: int) -> int | None:
     """Where the callee ending just before offset `i` starts: a name, a path with turbofish segments
     (`Store::<T>::open`) or a macro (`factory!`); None when there is no name (a bare `(x)`).
@@ -140,6 +157,11 @@ def _callee_start(code: str, i: int) -> int | None:
     j = _skip_space_back(code, i)
     if j and code[j - 1] == "!":
         j = _skip_space_back(code, j - 1)
+    elif j and code[j - 1] == ">":
+        # A turbofish flush against the call (`factory::<T>(`): the path goes on before it.
+        j = _turbofish_back(code, j)
+        if j is None:
+            return None
     start = _ident_back(code, j)
     if start == j:
         return None
@@ -149,18 +171,9 @@ def _callee_start(code: str, i: int) -> int | None:
             return start
         k = _skip_space_back(code, k - 2)
         if k and code[k - 1] == ">":
-            depth = 0
-            while True:
-                if not k or code[k - 1] in ";{}()":
-                    return start
-                k -= 1
-                depth += {">": 1, "<": -1}.get(code[k], 0)
-                if depth == 0:
-                    break
-            k = _skip_space_back(code, k)
-            if k < 2 or code[k - 2 : k] != "::":
+            k = _turbofish_back(code, k)
+            if k is None:
                 return start
-            k = _skip_space_back(code, k - 2)
         name = _ident_back(code, k)
         if name == k:
             return start
@@ -176,6 +189,9 @@ def _receiver_start(code: str, at: int) -> int:
         if i == 0 or code[i - 1] != ".":
             return start
         i = len(code[: i - 1].rstrip())
+        # `expr?.lock(`: the `?` belongs to the receiver, which goes on before it.
+        while i and code[i - 1] == "?":
+            i = len(code[: i - 1].rstrip())
         close = code[i - 1] if i else ""
         grouped = close in (")", "]")
         if grouped:

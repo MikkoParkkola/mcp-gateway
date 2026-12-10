@@ -375,3 +375,11 @@ class DeadlineCalleeWalk(unittest.TestCase):
     def test_r4_a_bare_group_and_a_comparison_before_a_path(self):
         self.starts_at("let r = (x).lock(", "(")
         self.starts_at("let r = x >= y::z(a).lock(", "y::")
+
+    def test_r5_a_turbofish_flush_against_the_call(self):
+        self.starts_at("let s = factory::<T>(p).lock(", "factory")
+        self.starts_at("let s = a::b::<Vec<T>> (p).lock(", "a::")
+
+    def test_r6_a_question_mark_before_the_method(self):
+        self.starts_at("let s = store.get(p)?.lock(", "store")
+        self.starts_at("let s = open(p) ? .lock(", "open")
