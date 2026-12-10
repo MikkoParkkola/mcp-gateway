@@ -498,7 +498,11 @@ fn drift1_the_fixture_steps_equal_the_checked_in_blocks() {
         let mut real = step_block(&checked_in, name).expect(name);
         // Exactly one guard on the Linux step, none on the Windows one.
         let linux = usize::from(fixture.starts_with(LINUX_HEAD));
-        assert_eq!(real.matches(DOCS_ONLY_GUARD).count(), linux, "{name}: the guard");
+        assert_eq!(
+            real.matches(DOCS_ONLY_GUARD).count(),
+            linux,
+            "{name}: the guard"
+        );
         real = real.replacen(DOCS_ONLY_GUARD, "", 1);
         assert_eq!(fixture, real, "{name}");
     }
