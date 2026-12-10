@@ -4,23 +4,8 @@
 //! trace. The Activity join reads two such records for one trace as tamper, so
 //! every writer path must write at most one under the call's own trace.
 
-use std::collections::BTreeMap;
-
+use super::one_record_meta::per_trace;
 use super::*;
-
-/// How many `transport_finalized` records each trace holds.
-fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for entry in log_rows(fx) {
-        if entry["event"] == "response_delivery_attempt"
-            && entry["response_stage"] == "transport_finalized"
-        {
-            let trace = entry["trace_id"].as_str().expect("a trace").to_string();
-            *counts.entry(trace).or_default() += 1;
-        }
-    }
-    counts
-}
 
 #[tokio::test]
 async fn r0_a_direct_answer_writes_one_record_under_the_calls_trace() {
