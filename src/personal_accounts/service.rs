@@ -337,8 +337,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
     /// marked force-tried BEFORE the provider is asked, whatever it answers,
     /// so neither an unavailable provider nor a restart buys a second one. A
     /// lease the store has already rotated past asks nobody: the next call
-    /// presents the newer token. Only the provider can fence the account:
-    /// a 401 alone never does.
+    /// presents the newer token. A 401 alone never fences the account. Two
+    /// things can: the provider rejecting the grant, and, for a Google
+    /// account, held scopes that already differ from the current descriptor,
+    /// which fence it here before any provider call (`fence_held_drift`).
     pub(crate) async fn refresh_after_rejection(
         &self,
         lease: &CredentialLease,

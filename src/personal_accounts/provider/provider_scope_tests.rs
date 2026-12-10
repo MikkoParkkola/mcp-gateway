@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use super::{
     HttpError, HttpResponse, PersonalOAuthRefresh, ProviderHttp, SecretSource, SystemClock,
-    TerminalFailure,
 };
 use crate::personal_accounts::AccountKey;
 use crate::personal_accounts::config::{AccountDescriptor, DescriptorMode};
@@ -16,15 +15,20 @@ use crate::personal_accounts::service::RefreshProvider;
 
 const DRIVE: &str = "https://www.googleapis.com/auth/drive.readonly";
 
-/// Any call is a failure of the row that made it.
+/// Any call is a failure of the row that made it, so a call panics.
 struct NoHttp;
+
+/// The answer to any `NoHttp` call: there is none.
+fn unexpected_http() -> std::future::Ready<Result<HttpResponse, HttpError>> {
+    panic!("NoHttp: unexpected HTTP call")
+}
 
 impl ProviderHttp for NoHttp {
     fn get_metadata(
         &self,
         _url: &str,
     ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        std::future::ready(Err(HttpError::Terminal(TerminalFailure::Blocked)))
+        unexpected_http()
     }
 
     fn post_token(
@@ -32,7 +36,7 @@ impl ProviderHttp for NoHttp {
         _url: &str,
         _form: &[(String, String)],
     ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        std::future::ready(Err(HttpError::Terminal(TerminalFailure::Blocked)))
+        unexpected_http()
     }
 }
 
