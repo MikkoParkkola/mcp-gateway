@@ -459,7 +459,7 @@ async fn crossing(p: &Poller) {
 #[cfg(feature = "firewall")]
 #[tokio::test]
 async fn crossing_occurrence_is_omitted_and_audited() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_dir_keep::kept_tempdir();
     let (p, _log) = guarded(dir.path());
     let start = p.start(&alice()).await;
     crossing(&p).await;
@@ -474,7 +474,7 @@ async fn crossing_occurrence_is_omitted_and_audited() {
 #[cfg(feature = "firewall")]
 #[tokio::test]
 async fn next_poll_after_a_blocked_occurrence_returns_later_allowed_ones() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_dir_keep::kept_tempdir();
     let (p, _log) = guarded(dir.path());
     let mut cursor = p.start(&alice()).await;
     crossing(&p).await;
@@ -493,7 +493,7 @@ async fn next_poll_after_a_blocked_occurrence_returns_later_allowed_ones() {
 #[cfg(feature = "firewall")]
 #[tokio::test]
 async fn audit_outage_no_page_no_cursor_move() {
-    let dir = tempfile::tempdir().expect("dir");
+    let dir = crate::test_dir_keep::kept_tempdir();
     let (p, log) = guarded(dir.path());
     let start = p.start(&alice()).await;
     p.emit(HOOK, json!({"n": 0, "repo": "acme"})).await;
