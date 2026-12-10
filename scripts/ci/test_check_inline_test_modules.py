@@ -121,6 +121,15 @@ class InlineTestModules(unittest.TestCase):
         (root / ALLOWLIST).write_text("")
         self.assertEqual(self.run_check(root, "--base", "HEAD").returncode, 0)
 
+    def test_an_explicit_test_module_inside_a_test_fn_or_test_file_is_found(self):
+        run = self.run_check(self.tree({
+            "src/a.rs": "#[cfg(test)]\nfn f() {\n    #[cfg(test)]\n    mod inner {}\n}\n",
+            "src/b.rs": "#![cfg(test)]\n#[cfg(test)]\nmod tests {}\n",
+        }))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a.rs:inner:", run.stdout)
+        self.assertIn("FAIL src/b.rs:tests:", run.stdout)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
