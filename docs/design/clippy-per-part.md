@@ -96,8 +96,10 @@ they stay as they are.
   anyway; the recursion margin stays in `check`. The clock self-test, in `check-probes`, now lints only part 0 and
   the unset phase, `lib-parts.sh clippy-floor`; `check`'s per-part lint is the clean control for parts 1..N.
   The name `Clippy (pedantic)`, which merge tooling and branch protection read, is now the `clippy-pedantic`
-  verdict job: it `needs:` `check`, `check-registry` and `check-probes` (and `scope`), runs under their run rule,
-  so it skips exactly where they do, and fails unless each succeeded, through `scripts/ci/check_needs.py`.)
+  verdict job: it `needs:` `check`, `check-registry` and `check-probes` (and `scope`), skips only on a throwaway
+  run, and fails unless each succeeded, through `scripts/ci/check_needs.py`. The three parts decide docs-only in
+  their own `docs` step instead of waiting on `scope`, so on a docs-only PR they run with every work step skipped
+  and the verdict still judges them.)
 - Wall time (CI run 47621499305 on a train PR): the lint step takes 4m46 on Linux, 11m03 on Windows, and up to
   23m in the feature-combos shards (cap 45 min). Each part re-lints the shared lib code, so sequential costs
   roughly 2-3x the step time. The pedantic lint jobs and Windows clippy have no job cap. The feature-combos shards
