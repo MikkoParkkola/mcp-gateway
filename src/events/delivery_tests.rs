@@ -108,6 +108,15 @@ fn max_age_non_integer_is_invalid_params() {
     }
 }
 
+// A sent maxAgeMs must be a non-negative integer; null is not absent.
+#[test]
+fn max_age_null_is_invalid_params() {
+    for cursor in [Value::Null, json!("c")] {
+        let got = max_age(&json!({"maxAgeMs": null, "cursor": cursor}));
+        assert_eq!(got, Err(invalid_max_age()), "null with {cursor}");
+    }
+}
+
 // SEP-3415: maxAgeMs is ignored when cursor is null or absent.
 #[test]
 fn max_age_with_null_cursor_is_ignored() {

@@ -313,13 +313,38 @@ async fn own_cursor_after_revoke_is_forbidden() {
     assert_eq!(code(p.call(&revoked, params).await), FORBIDDEN);
 }
 
-// POLL.3: the source refusing the principal is Forbidden.
+// POLL.3: the source refusing a caller with no cursor of its own is the
+// uniform NotFound; with its own cursor, Forbidden.
 #[tokio::test]
-async fn source_refusal_is_forbidden() {
+async fn source_refusal_without_own_cursor_is_not_found() {
     let p = poller();
+    let own = p.start(&alice()).await;
+    let bobs = p.start(&who("bob", &["b"])).await;
     p.hooks.refuse.store(true, Ordering::SeqCst);
-    let params = json!({"name": HOOK, "cursor": null});
+    for cursor in [Value::Null, json!(bobs)] {
+        let params = json!({"name": HOOK, "cursor": cursor});
+        assert_eq!(code(p.call(&alice(), params).await), NOT_FOUND);
+    }
+    let params = json!({"name": HOOK, "cursor": own});
     assert_eq!(code(p.call(&alice(), params).await), FORBIDDEN);
+}
+
+// maxAgeMs is checked before the type and the rate: null is invalid, an
+// invalid one on an unknown name is -32602, and none spends a token.
+#[tokio::test]
+async fn max_age_is_validated_before_gate_and_rate() {
+    let p = poller();
+    let null = json!({"name": HOOK, "cursor": null, "maxAgeMs": null});
+    assert_eq!(code(p.call(&alice(), null).await), -32602);
+    let unknown = json!({"name": "no.such", "cursor": null, "maxAgeMs": "5"});
+    assert_eq!(code(p.call(&alice(), unknown).await), -32602);
+    let bad = json!({"name": HOOK, "cursor": null, "maxAgeMs": -1});
+    for _ in 0..300 {
+        let answer = p.call(&alice(), bad.clone()).await;
+        assert_eq!(code(answer), -32602, "past the burst, still -32602");
+    }
+    let good = json!({"name": HOOK, "cursor": null});
+    p.call(&alice(), good).await.expect("no token was spent");
 }
 
 fn unsupported(answer: Result<Value, RpcError>, reason: &str) {
@@ -422,6 +447,29 @@ fn idle_rate_buckets_are_dropped_past_the_bound() {
     assert_eq!(rates.len(), 2, "busy and new remain");
 }
 
+// A take seen out of order (an earlier instant after a later one) never
+// moves a bucket's refill time back, so no interval is credited twice.
+#[test]
+fn an_earlier_instant_never_credits_refill_twice() {
+    let limit = crate::config::EventsRateLimit {
+        per_minute: 600,
+        burst: 256,
+    };
+    let rates = crate::events::rate::RateLimits::new(&limit);
+    let t0 = std::time::Instant::now();
+    for _ in 0..256 {
+        rates.take("p", t0).expect("the burst");
+    }
+    let t1 = t0 + std::time::Duration::from_secs(1);
+    for _ in 0..10 {
+        rates.take("p", t1).expect("one second refills ten");
+    }
+    assert!(rates.take("p", t1).is_err(), "empty at t1");
+    let half = t0 + std::time::Duration::from_millis(500);
+    assert!(rates.take("p", half).is_err(), "nothing at an earlier instant");
+    assert!(rates.take("p", t1).is_err(), "t0+0.5s..t1 was already credited");
+}
+
 /// A poller under a blocking cross-tenant verdict on `repo`, auditing
 /// fail-closed to `dir`.
 #[cfg(feature = "firewall")]
@@ -506,4 +554,26 @@ async fn audit_outage_no_page_no_cursor_move() {
     assert!(p.call(&alice(), params.clone()).await.is_err());
     log.set_append_failure_for_test(false);
     assert_eq!(ns(&p.ok(&alice(), params).await), [0]);
+}
+
+// A fail-closed rejection audit that cannot be written fails the poll: no
+// page, no cursor past the blocked occurrence until it is recorded.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn rejection_audit_outage_fails_the_poll() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, log) = guarded(dir.path());
+    let start = p.start(&alice()).await;
+    crossing(&p).await;
+    let first = json!({"name": HOOK, "cursor": start, "maxEvents": 1});
+    let page = p.ok(&alice(), first).await;
+    assert_eq!(ns(&page), [0]);
+    let cursor = page["cursor"].as_str().expect("cursor").to_owned();
+    let params = json!({"name": HOOK, "cursor": cursor, "maxEvents": 1});
+    log.set_append_failure_for_test(true);
+    assert!(p.call(&alice(), params.clone()).await.is_err(), "unrecorded");
+    log.set_append_failure_for_test(false);
+    let again = p.ok(&alice(), params).await;
+    let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
+    assert!(audit.contains("cross_tenant_read"), "now recorded: {again}");
 }
