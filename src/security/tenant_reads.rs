@@ -70,6 +70,19 @@ pub(crate) enum ReadVerdict {
     Unattributable,
 }
 
+/// What [`ReadHistory::reserve`] does with a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// Count it and reserve its tenants under a ticket, over or not
+    /// (observe mode).
+    Reserve,
+    /// Count it and reserve its tenants unless it is over (block mode).
+    RefuseOver,
+    /// Count it only: nothing reserved, no principal admitted and no unread
+    /// frame counted. The verdict a later frame would reach.
+    LookAhead,
+}
+
 /// What a blocked frame leaves behind for the rejection audit: the verdict
 /// and the hashed denied tenants, never the content.
 #[derive(Clone, PartialEq, Eq)]
@@ -250,19 +263,26 @@ impl ReadHistory {
         Some(self.principals.entry(key.to_owned()).or_default())
     }
 
-    /// Count the frame against `key`'s live tenants and, unless it is over
-    /// and `refuse_over` is set, reserve its tenants under a ticket; both
-    /// under one shard guard, so two concurrent frames serialize. `None`
-    /// when the history is full of live principals (unattributable). Only the
-    /// outbound judge holds a [`ReadsToken`](crate::gateway::outbound::ReadsToken).
+    /// Count the frame against `key`'s live tenants and, as `check` says,
+    /// reserve its tenants under a ticket; both under one shard guard, so two
+    /// concurrent frames serialize. `None` when the history is full of live
+    /// principals (unattributable); a [`Check::LookAhead`] admits no principal,
+    /// so it always answers. Only the outbound judge holds a
+    /// [`ReadsToken`](crate::gateway::outbound::ReadsToken).
     pub(crate) fn reserve(
         self: &Arc<Self>,
         _token: &crate::gateway::outbound::ReadsToken,
         key: &str,
         attribution: &ReadAttribution,
         window: Duration,
-        refuse_over: bool,
+        check: Check,
     ) -> Option<Reservation> {
+        if check == Check::LookAhead {
+            return Some(Reservation {
+                over: self.looked_ahead(key, attribution, window),
+                ticket: None,
+            });
+        }
         let now = self.now();
         let mut hashes: Vec<String> = attribution.tenants.iter().cloned().collect();
         if attribution.uninspected {
@@ -276,7 +296,7 @@ impl ReadHistory {
         principal.expire(now, window);
         let fresh = hashes.iter().filter(|h| !principal.holds(h)).count();
         let over = principal.live() + fresh > 1;
-        if (over && refuse_over) || hashes.is_empty() {
+        if (over && check == Check::RefuseOver) || hashes.is_empty() {
             return Some(Reservation { over, ticket: None });
         }
         let mut reserved = Vec::with_capacity(hashes.len());
@@ -324,17 +344,11 @@ impl ReadHistory {
         self.principals.len()
     }
 
-    /// Whether a frame of `attribution` would be over for `key` now: the
-    /// verdict [`Self::reserve`] would reach, with nothing reserved, no
-    /// principal admitted and no unread frame counted. Expiry is cleanup,
-    /// not a reservation, so it runs as in `reserve`.
-    pub(crate) fn would_exceed(
-        self: &Arc<Self>,
-        _token: &crate::gateway::outbound::ReadsToken,
-        key: &str,
-        attribution: &ReadAttribution,
-        window: Duration,
-    ) -> bool {
+    /// [`Check::LookAhead`]: whether a frame of `attribution` would be over
+    /// for `key` now, with nothing reserved, no principal admitted and no
+    /// unread frame counted. Expiry is cleanup, not a reservation, so it runs
+    /// as in `reserve`.
+    fn looked_ahead(&self, key: &str, attribution: &ReadAttribution, window: Duration) -> bool {
         let now = self.now();
         let unread = usize::from(attribution.uninspected);
         let (live, fresh) = match self.principals.get_mut(key) {

@@ -20,7 +20,9 @@ use super::{Admission, Assessment, OutboundFrame, Payload};
 use crate::protocol::{JsonRpcError, JsonRpcResponse, WireMeta};
 use crate::security::firewall::Firewall;
 use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuard};
-use crate::security::tenant_reads::{ReadAttribution, ReadTicket, ReadVerdict, RejectionEvidence};
+use crate::security::tenant_reads::{
+    Check, ReadAttribution, ReadTicket, ReadVerdict, RejectionEvidence,
+};
 
 /// The code of the refusal that replaces a blocked answer.
 pub(super) const REFUSAL_CODE: i32 = INTERNAL_ERROR;
@@ -190,12 +192,13 @@ fn blank_markers(value: &mut Value) {
     }
 }
 
-/// Check the frame's attribution against `key`'s history and reserve it.
-/// `block` withholds an over frame instead of reserving it.
+/// Check the frame's attribution against `key`'s history and, as `check`
+/// says, reserve it. Any `check` but [`Check::Reserve`] judges as block mode
+/// does: an over frame is `Blocked`, not `Flagged`.
 fn assess(
     firewall: &Firewall,
     guard: &TenantGuard,
-    block: bool,
+    check: Check,
     key: Option<&str>,
     attribution: ReadAttribution,
 ) -> (Assessment, Option<ReadTicket>) {
@@ -215,9 +218,10 @@ fn assess(
             k,
             &attribution,
             window,
-            block,
+            check,
         )
     });
+    let block = check != Check::Reserve;
     let (verdict, ticket) = match reservation {
         None => (Some(ReadVerdict::Unattributable), None),
         Some(r) if r.over && block => (Some(ReadVerdict::Blocked), None),
@@ -238,6 +242,15 @@ fn withholds(verdict: Option<ReadVerdict>, block: bool) -> bool {
         Some(ReadVerdict::Blocked) => true,
         Some(ReadVerdict::Unattributable) => block,
         _ => false,
+    }
+}
+
+/// How a frame judged for delivery reserves: block mode refuses an over one.
+fn reserving(block: bool) -> Check {
+    if block {
+        Check::RefuseOver
+    } else {
+        Check::Reserve
     }
 }
 
@@ -284,7 +297,7 @@ pub(crate) fn delivered(
     if let Some(hidden) = hidden.filter(|_| delivers_result(&payload)) {
         attribution.extend(hidden);
     }
-    let (assessment, ticket) = assess(firewall, guard, block, key, attribution);
+    let (assessment, ticket) = assess(firewall, guard, reserving(block), key, attribution);
     let payload = if withholds(assessment.verdict, block) {
         match payload {
             Payload::Response(answer) => Payload::Response(
@@ -331,7 +344,7 @@ pub(crate) fn admit(
     if let Some(hidden) = hidden {
         attribution.extend(hidden);
     }
-    let (assessment, ticket) = assess(firewall, guard, block, key, attribution);
+    let (assessment, ticket) = assess(firewall, guard, reserving(block), key, attribution);
     if withholds(assessment.verdict, block) {
         return Admission::Blocked(RejectionEvidence {
             caller_key: key.map(str::to_owned),
@@ -371,28 +384,16 @@ pub(crate) fn peek(
         ..ReadAttribution::default()
     };
     attribution.extend(hidden.unwrap_or(&unread));
-    if attribution.is_empty() {
+    // Judged as block mode judges; in observe mode nothing is withheld, but
+    // the look-ahead still runs so the history's expiry runs as before.
+    let (assessment, _) = assess(firewall, guard, Check::LookAhead, key, attribution);
+    if !(block && withholds(assessment.verdict, block)) {
         return None;
     }
-    let window = Duration::from_secs(guard.config().window_secs);
-    let token = ReadsToken(Cell::new(()));
-    let verdict = match key.filter(|k| !k.is_empty()) {
-        None if block => ReadVerdict::Unattributable,
-        None => return None,
-        Some(k) => {
-            let over = firewall
-                .reads(&token)
-                .would_exceed(&token, k, &attribution, window);
-            if !(over && block) {
-                return None;
-            }
-            ReadVerdict::Blocked
-        }
-    };
     Some(RejectionEvidence {
         caller_key: key.map(str::to_owned),
-        verdict,
-        attribution,
+        verdict: assessment.verdict.unwrap_or(ReadVerdict::Blocked),
+        attribution: assessment.attribution,
     })
 }
 
@@ -428,7 +429,7 @@ pub(crate) fn admit_stream_item(
     if let Some(hidden) = hidden {
         attribution.extend(hidden);
     }
-    let (assessment, ticket) = assess(firewall, guard, block, key, attribution);
+    let (assessment, ticket) = assess(firewall, guard, reserving(block), key, attribution);
     if withholds(assessment.verdict, block) {
         return Admission::Blocked(RejectionEvidence {
             caller_key: key.map(str::to_owned),
@@ -459,7 +460,7 @@ mod emitted_document_tests {
 
     use super::ReadsToken;
     use crate::security::firewall::{Firewall, FirewallConfig};
-    use crate::security::tenant_reads::{ReadAttribution, ReadHistory};
+    use crate::security::tenant_reads::{Check, ReadAttribution, ReadHistory};
 
     /// The probe's forgeries, verbatim, compile here: each is well-typed but
     /// for where it is written, so outside the judge it can fail only on the
@@ -483,7 +484,13 @@ mod emitted_document_tests {
         let history: Arc<ReadHistory> = ReadHistory::shared();
         let attr = ReadAttribution::of(BTreeSet::new(), false);
         let _ = firewall.reads(&ReadsToken(Cell::new(())));
-        let _ = history.reserve(&ReadsToken(Cell::new(())), "k", &attr, WINDOW, false);
+        let _ = history.reserve(
+            &ReadsToken(Cell::new(())),
+            "k",
+            &attr,
+            WINDOW,
+            Check::Reserve,
+        );
         let _ = later!(Firewall::reads, &firewall, &ReadsToken(Cell::new(())));
         let _ = later!(
             ReadHistory::reserve,
@@ -492,13 +499,13 @@ mod emitted_document_tests {
             "k",
             &attr,
             WINDOW,
-            false
+            Check::Reserve
         );
         let _ = frag!(firewall, ., reads, (&ReadsToken(Cell::new(()))));
-        let _ = frag!(history, ., reserve, (&ReadsToken(Cell::new(())), "k", &attr, WINDOW, false));
+        let _ = frag!(history, ., reserve, (&ReadsToken(Cell::new(())), "k", &attr, WINDOW, Check::Reserve));
         let local = ReadsToken(Cell::new(()));
         let _ = firewall.reads(&local);
-        let _ = history.reserve(&local, "k", &attr, WINDOW, false);
+        let _ = history.reserve(&local, "k", &attr, WINDOW, Check::Reserve);
     }
 
     use serde_json::{Value, json};
