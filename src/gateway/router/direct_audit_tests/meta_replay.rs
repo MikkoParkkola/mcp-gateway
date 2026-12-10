@@ -345,9 +345,8 @@ async fn meta_replay_delivery_joins_the_replaying_invocation() {
     };
     let invoked = traces(invocations(&fx));
     let delivered = traces(
-        log_text(&fx)
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+        log_rows(&fx)
+            .into_iter()
             .filter(|entry| entry["event"] == "response_delivery_attempt")
             .collect(),
     );
@@ -432,9 +431,8 @@ fn sse_error_code(answer: &str) -> Option<i64> {
 
 /// The deliveries in `fx`'s log.
 fn deliveries(fx: &Fixture) -> Vec<Value> {
-    log_text(fx)
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    log_rows(fx)
+        .into_iter()
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect()
 }

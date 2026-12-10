@@ -11,8 +11,7 @@ use super::*;
 /// How many `transport_finalized` records each trace holds.
 fn per_trace(fx: &Fixture) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    for line in log_text(fx).lines() {
-        let entry: Value = serde_json::from_str(line).expect("log line is JSON");
+    for entry in log_rows(fx) {
         if entry["event"] == "response_delivery_attempt"
             && entry["response_stage"] == "transport_finalized"
         {
@@ -35,10 +34,8 @@ async fn r0_a_direct_answer_writes_one_record_under_the_calls_trace() {
     let counts = per_trace(&fx);
     assert_eq!(counts.len(), 1, "{counts:?}");
     assert!(counts.values().all(|n| *n == 1), "{counts:?}");
-    let call = std::fs::read_to_string(&fx.path)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+    let call = log_rows(&fx)
+        .into_iter()
         .find(|e| e.get("request_hash").is_some() && e.get("event").is_none())
         .expect("the call's own record");
     let trace = call["trace_id"].as_str().unwrap();

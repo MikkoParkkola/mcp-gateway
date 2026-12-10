@@ -342,9 +342,8 @@ async fn only_a_stored_read_refused_for_policy_records_refused() {
             read.get("error").is_some(),
             "{name}: premise: refused: {read}"
         );
-        let last = log_text(&fx)
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+        let last = log_rows(&fx)
+            .into_iter()
             .rfind(|entry| entry["event"] == "response_delivery_attempt")
             .expect("the read's delivery record");
         assert_eq!(

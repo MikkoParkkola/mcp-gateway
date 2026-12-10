@@ -35,9 +35,8 @@ fn bearer_auth() -> AuthConfig {
 
 /// The one delivery-attempt record in the log.
 fn only_attempt(fx: &Fixture) -> Value {
-    let all: Vec<Value> = log_text(fx)
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    let all: Vec<Value> = log_rows(fx)
+        .into_iter()
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect();
     assert_eq!(all.len(), 1, "expected one delivery attempt: {all:?}");

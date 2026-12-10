@@ -715,18 +715,33 @@ pub(super) async fn activity_rows(router: axum::Router, admin: &str, query: &str
     page["rows"].as_array().cloned().unwrap_or_default()
 }
 
-/// The fixture's whole audit log. Every reader goes through here so a log
-/// that cannot be read fails the row instead of reading as empty.
+/// The fixture's whole audit log, every line checked to be JSON. Every reader
+/// goes through here so a log that cannot be read, or holds a line that is not
+/// a record, fails the row instead of reading as empty or partial.
 fn log_text(fx: &Fixture) -> String {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_else(|e| panic!("audit log {} unreadable: {e}", fx.path.display()))
+    let text = std::fs::read_to_string(&fx.path)
+        .unwrap_or_else(|e| panic!("audit log {} unreadable: {e}", fx.path.display()));
+    for (n, line) in text.lines().enumerate() {
+        if let Err(e) = serde_json::from_str::<Value>(line) {
+            let path = fx.path.display();
+            panic!("audit log {path} line {}: not JSON: {e}", n + 1);
+        }
+    }
+    text
+}
+
+/// Every row of the log, in order.
+fn log_rows(fx: &Fixture) -> Vec<Value> {
+    log_text(fx)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("log_text checked every line"))
+        .collect()
 }
 
 /// Every invocation record in the log (entries that carry a `request_hash`).
 fn invocations(fx: &Fixture) -> Vec<Value> {
-    log_text(fx)
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    log_rows(fx)
+        .into_iter()
         .filter(|entry| entry.get("request_hash").is_some())
         .collect()
 }
