@@ -103,7 +103,7 @@ async fn direct_record_carries_tenants_and_data_classes() {
             .is_some_and(|classes| !classes.is_empty()),
         "{entry}"
     );
-    let text = std::fs::read_to_string(&fx.path).unwrap();
+    let text = log_text(&fx);
     for raw in ["cust-1", "cust-9"] {
         assert!(!text.contains(raw), "{raw} written raw: {text}");
     }

@@ -11,10 +11,8 @@ const KILLED: &str = "Server 'alpha' is currently disabled by operator kill swit
 
 /// The delivery records in the log.
 fn attempts(fx: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    log_rows(fx)
+        .into_iter()
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect()
 }
