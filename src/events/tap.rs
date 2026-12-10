@@ -97,10 +97,11 @@ impl Entry {
     /// parses.
     fn decoded(&self) -> Option<SourceEvent> {
         let data = serde_json::from_slice::<Value>(&self.data).ok()?;
-        Some(SourceEvent {
-            data,
-            ..(*self.event).clone()
-        })
+        // Cloned and filled in, never written as a struct literal: the
+        // listener scan reads every `SourceEvent` literal as an emit.
+        let mut event = (*self.event).clone();
+        event.data = data;
+        Some(event)
     }
 }
 
@@ -451,18 +452,12 @@ impl EventsHub {
             return;
         }
         between();
-        let bare = SourceEvent {
-            kind: event.kind,
-            name: event.name.clone(),
-            backend: event.backend.clone(),
-            scope: event.scope.clone(),
-            owner: event.owner.clone(),
-            upstream_id: event.upstream_id.clone(),
-            occurred_at: event.occurred_at,
-            data: Value::Null,
-            lifecycle_key: event.lifecycle_key.clone(),
-            fence: None,
-        };
+        // Cloned with its data taken out, not a struct literal (the listener
+        // scan reads those as emits). ponytail: the clone copies the data
+        // once more before dropping it; a field-wise copy would not.
+        let mut bare = event.clone();
+        bare.data = Value::Null;
+        bare.fence = None;
         self.tap.insert(Arc::new(bare), data.into(), size, seen);
     }
 
