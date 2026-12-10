@@ -106,6 +106,12 @@ impl StreamGate for Gate {
         }
         Some(Judged(Box::new(move || serde_json::to_string(&frame).ok())))
     }
+    async fn admits(&self, frame: Value, _hidden: Option<ReadAttribution>) -> bool {
+        let blocked = self.blocked.lock();
+        let method = frame["method"].as_str().unwrap_or("result");
+        let tag = frame["params"]["data"]["tag"].as_str().unwrap_or_default();
+        !(blocked.contains(method) || blocked.contains(tag))
+    }
 }
 
 impl Gate {

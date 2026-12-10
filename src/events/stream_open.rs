@@ -223,21 +223,51 @@ impl EventsHub {
         cursor: Option<&str>,
         params: Option<&Value>,
     ) -> Result<bool, RpcError> {
+        use super::delivery::{MaxAge, max_age, restart_at_head};
         let (caller, name, arguments) = (&task.caller, &task.name, &task.arguments);
-        let restarted = match params {
-            Some(params) => self.read_max_age(caller, name, arguments, params).await?,
-            None => None,
-        };
-        let read = match restarted {
-            Some(read) => read,
-            // `max = 0` renders nothing: it only places the reader.
-            None => self.read_after(caller, name, arguments, cursor, 0).await,
-        };
-        let TapRead::Page(page) = read else {
+        // `max = 0` renders nothing: it only places the reader.
+        let read = self.read_after(caller, name, arguments, cursor, 0).await;
+        let TapRead::Page(mut page) = read else {
             return Err(RpcError::forbidden());
         };
+        let restart = match params {
+            Some(params) => max_age(params)? == MaxAge::RestartAtHead,
+            None => false,
+        };
+        if restart {
+            let owed = !page.truncated && self.owes(task, cursor).await?;
+            page = restart_at_head(page, owed);
+        }
         task.position = page.start;
         Ok(page.truncated)
+    }
+
+    /// Whether an occurrence `task`'s reader may receive lies after `cursor`:
+    /// its own verdict, judged frame by frame as delivery would judge it,
+    /// with nothing recorded. The tap's `more` is not this: it counts what
+    /// the tenant read verdict would withhold.
+    async fn owes(&self, task: &StreamReader, cursor: Option<&str>) -> Result<bool, RpcError> {
+        let mut after = cursor.map(str::to_owned);
+        loop {
+            let read = self
+                .read_after(&task.caller, &task.name, &task.arguments, after.as_deref(), 64)
+                .await;
+            let TapRead::Page(page) = read else {
+                return Err(RpcError::forbidden());
+            };
+            for item in page.occurrences {
+                let Some(frame) = task.frames.event(&item.body, &item.cursor) else {
+                    continue;
+                };
+                if task.gate.admits(frame, item.attribution).await {
+                    return Ok(true);
+                }
+            }
+            if !page.more {
+                return Ok(false);
+            }
+            after = Some(page.cursor);
+        }
     }
 
     /// The confirmation that opens the stream: judged and recorded, then

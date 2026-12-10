@@ -8,9 +8,7 @@
 
 use serde_json::{Value, json};
 
-use super::EventsHub;
-use super::rpc::Caller;
-use super::tap::TapRead;
+use super::tap::TapPage;
 use super::types::{EventDescriptor, RpcError, SourceKind, Visibility};
 
 /// Why a type has no tap delivery.
@@ -51,9 +49,10 @@ pub(crate) enum MaxAge {
     RestartAtHead,
 }
 
-/// Type-check `maxAgeMs` and say what it asks.
+/// Type-check `maxAgeMs` and say what it asks. Absent asks nothing; a value
+/// that is sent, `null` included, must be a non-negative integer.
 pub(crate) fn max_age(params: &Value) -> Result<MaxAge, RpcError> {
-    let Some(value) = params.get("maxAgeMs").filter(|v| !v.is_null()) else {
+    let Some(value) = params.get("maxAgeMs") else {
         return Ok(MaxAge::Ignored);
     };
     if value.as_u64().is_none() {
@@ -67,34 +66,17 @@ pub(crate) fn max_age(params: &Value) -> Result<MaxAge, RpcError> {
     })
 }
 
-/// A page read with `max = 0`, moved to the head it was judged on: the
-/// reader restarts from now, truncated when that skipped anything owed.
-pub(super) fn restart_at_head(read: TapRead) -> TapRead {
-    let TapRead::Page(mut page) = read else {
-        return read;
-    };
-    page.truncated = page.more || page.truncated;
+/// `page`, moved to the head it was judged on: the reader restarts from
+/// now, truncated when its place was lost or when `owed`.
+///
+/// `owed` is the reader's own verdict that an occurrence it may receive lies
+/// between its cursor and the head. The tap's `more` is not that verdict: it
+/// counts occurrences the tenant read verdict would withhold, so answering
+/// from it would tell the reader about them.
+pub(super) fn restart_at_head(mut page: TapPage, owed: bool) -> TapPage {
+    page.truncated = page.truncated || owed;
     page.more = false;
     page.cursor.clone_from(&page.head);
     page.start.clone_from(&page.head);
-    TapRead::Page(page)
-}
-
-impl EventsHub {
-    /// The read a cursor sent with `maxAgeMs` gets: one `max = 0` read,
-    /// restarted at its head. `None` when `maxAgeMs` asks nothing.
-    pub(super) async fn read_max_age(
-        &self,
-        caller: &Caller,
-        name: &str,
-        arguments: &Value,
-        params: &Value,
-    ) -> Result<Option<TapRead>, RpcError> {
-        if max_age(params)? == MaxAge::Ignored {
-            return Ok(None);
-        }
-        let cursor = params.get("cursor").and_then(Value::as_str);
-        let read = self.read_after(caller, name, arguments, cursor, 0).await;
-        Ok(Some(restart_at_head(read)))
-    }
+    page
 }

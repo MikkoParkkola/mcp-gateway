@@ -76,6 +76,38 @@ async fn max_age_with_null_cursor_is_ignored() {
     }
 }
 
+// A backlog the read verdict would withhold from this reader is not told
+// to it either: the gap signal is judged frame by frame, as delivery is,
+// never taken from the tap's count of what lies ahead.
+#[tokio::test(start_paused = true)]
+async fn max_age_does_not_reveal_a_withheld_backlog() {
+    let f = fixture();
+    let stale = head(&f).await;
+    f.put("secret1").await;
+    f.put("secret2").await;
+    f.gate.block("secret1");
+    f.gate.block("secret2");
+    let judged_before = f.gate.judged.lock().len();
+    let reader = open(&f, json!({ "cursor": stale, "maxAgeMs": 300_000 })).await;
+    assert_eq!(reader.first["params"]["truncated"], false, "nothing owed");
+    // The verdict alone: nothing but the confirmation went through the
+    // recording judge.
+    assert_eq!(f.gate.judged.lock().len(), judged_before + 1);
+    // Control: one occurrence the reader may have makes it a gap.
+    f.put("mine").await;
+    let reader = open(&f, json!({ "cursor": stale, "maxAgeMs": 300_000 })).await;
+    assert_eq!(reader.first["params"]["truncated"], true);
+}
+
+// A `maxAgeMs` that is sent must be a non-negative integer: null is not.
+#[tokio::test(start_paused = true)]
+async fn max_age_null_is_invalid() {
+    let f = fixture();
+    let params = json!({ "name": NAME, "maxAgeMs": null });
+    let refusal = f.open_as(caller("alice"), params).await.err().expect("refused");
+    assert_eq!(refusal, super::types::RpcError::invalid("maxAgeMs"));
+}
+
 // 3.28: a backlog this reader could not see anyway is not a gap.
 #[tokio::test(start_paused = true)]
 async fn max_age_with_hidden_only_backlog_is_not_truncated() {

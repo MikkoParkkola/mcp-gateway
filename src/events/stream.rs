@@ -35,6 +35,9 @@ pub(crate) trait StreamGate: Send + Sync {
     /// Judge and record one frame for this reader. `hidden` is what an
     /// occurrence named before redaction. `None` when it is withheld.
     async fn judge(&self, frame: Value, hidden: Option<ReadAttribution>) -> Option<Judged>;
+    /// Whether the judge would let this reader have `frame`: the verdict
+    /// alone, nothing recorded and nothing committed.
+    async fn admits(&self, frame: Value, hidden: Option<ReadAttribution>) -> bool;
 }
 
 /// A frame that passed the judge. Calling it commits the read and gives the

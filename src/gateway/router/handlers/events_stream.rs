@@ -52,6 +52,11 @@ impl StreamGate for Gate {
         // Committed as it is handed to the transport, never earlier.
         Some(Judged(Box::new(move || sse_data(&recorded))))
     }
+
+    async fn admits(&self, frame: Value, hidden: Option<ReadAttribution>) -> bool {
+        // Judged and dropped unwritten: no record, and nothing committed.
+        self.judge.judge_frame(frame, hidden.as_ref()).is_some()
+    }
 }
 
 /// The request's `Mcp-Param-*` headers, as sent.
