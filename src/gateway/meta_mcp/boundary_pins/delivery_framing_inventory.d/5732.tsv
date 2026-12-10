@@ -1,0 +1,2 @@
+# file	fn	needle	count (generated; see delivery_framing.rs)
+src/gateway/router/handlers/request_checks.rs	request_check_refusal	JsonRpcResponse::error	3

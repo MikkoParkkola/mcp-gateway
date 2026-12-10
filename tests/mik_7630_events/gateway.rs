@@ -340,9 +340,14 @@ impl Gateway {
         capabilities: Value,
     ) -> Value {
         let mut params = params;
-        let name = (method == "tools/call")
-            .then(|| params["name"].as_str().map(str::to_owned))
-            .flatten();
+        // A conforming modern client mirrors `params.name` into `Mcp-Name` on
+        // every method that carries one; the events methods need it (SEP-3415).
+        let name = matches!(
+            method,
+            "tools/call" | "events/subscribe" | "events/unsubscribe"
+        )
+        .then(|| params["name"].as_str().map(str::to_owned))
+        .flatten();
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": capabilities,
