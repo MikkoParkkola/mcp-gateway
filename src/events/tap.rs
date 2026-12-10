@@ -85,6 +85,19 @@ struct Entry {
     data: Arc<[u8]>,
 }
 
+impl Entry {
+    /// The occurrence with its data decoded back; `None` if it no longer
+    /// parses.
+    fn decoded(&self) -> Option<SourceEvent> {
+        let data = serde_json::from_slice::<Value>(&self.data).ok()?;
+        // Cloned and filled in, never written as a struct literal: the
+        // listener scan reads every `SourceEvent` literal as an emit.
+        let mut event = (*self.event).clone();
+        event.data = data;
+        Some(event)
+    }
+}
+
 struct Ring {
     /// Fresh each time the type's ring is made, so a cursor from before a
     /// reload withdrew the type cannot read the new ring.
@@ -441,18 +454,12 @@ impl EventsHub {
             return;
         }
         between();
-        let bare = SourceEvent {
-            kind: event.kind,
-            name: event.name.clone(),
-            backend: event.backend.clone(),
-            scope: event.scope.clone(),
-            owner: event.owner.clone(),
-            upstream_id: event.upstream_id.clone(),
-            occurred_at: event.occurred_at,
-            data: Value::Null,
-            lifecycle_key: event.lifecycle_key.clone(),
-            fence: None,
-        };
+        // Cloned with its data taken out, not a struct literal (the listener
+        // scan reads those as emits). ponytail: the clone copies the data
+        // once more before dropping it; a field-wise copy would not.
+        let mut bare = event.clone();
+        bare.data = Value::Null;
+        bare.fence = None;
         self.tap.insert(Arc::new(bare), data.into(), size, seen);
     }
 
@@ -705,13 +712,9 @@ impl TapReader {
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
         for entry in self.snap.entries.iter().filter(|e| e.seq > from) {
             // Kept serialized; a body that no longer parses is left out.
-            let Ok(data) = serde_json::from_slice::<Value>(&entry.data) else {
+            let Some(event) = entry.decoded() else {
                 last = entry.seq;
                 continue;
-            };
-            let event = SourceEvent {
-                data,
-                ..(*entry.event).clone()
             };
             let event = &event;
             if event.scope != self.scope

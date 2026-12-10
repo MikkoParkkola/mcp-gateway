@@ -741,7 +741,11 @@ async fn a_blocked_occurrence_is_left_out_and_the_place_kept() {
     assert!(page.occurrences.is_empty() && !page.more && !page.truncated);
     f.put_tag("e1").await;
     let next = f.read(&alice(), json!({}), Some(&page.cursor)).await;
-    assert_eq!(tags(&next), ["e1"], "e0 judged again and left out; e1 arrives");
+    assert_eq!(
+        tags(&next),
+        ["e1"],
+        "e0 judged again and left out; e1 arrives"
+    );
 }
 
 // WAKE.1: an insert wakes its own type's readers only.
