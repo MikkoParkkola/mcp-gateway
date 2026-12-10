@@ -25,7 +25,7 @@ fn unread() -> ReadAttribution {
 
 fn reserve(history: &Arc<ReadHistory>, read: &ReadAttribution) -> Reservation {
     history
-        .reserve(&test_token(), KEY, read, WINDOW, false)
+        .reserve(&test_token(), KEY, read, WINDOW, Check::Reserve)
         .expect("room for the principal")
 }
 
@@ -62,11 +62,40 @@ fn a_refused_frame_reserves_nothing() {
     let history = ReadHistory::shared();
     let _a = reserve(&history, &tenant("a"));
     let b = history
-        .reserve(&test_token(), KEY, &tenant("b"), WINDOW, true)
+        .reserve(&test_token(), KEY, &tenant("b"), WINDOW, Check::RefuseOver)
         .unwrap();
     assert!(b.over);
     assert!(b.ticket.is_none());
     assert_eq!(history.tenants_held(KEY), (0, 1), "only A is pending");
+}
+
+/// A look-ahead leaves the history as it was: no principal admitted, no
+/// unread frame counted, no ticket, nothing pending. The same frame reserved
+/// changes each of those, so the row tells the two apart.
+#[test]
+fn a_look_ahead_changes_nothing_that_reserving_changes() {
+    let frame = ReadAttribution {
+        tenants: ["a".to_string()].into(),
+        uninspected: true,
+    };
+    let history = ReadHistory::shared();
+    let looked = history
+        .reserve(&test_token(), KEY, &frame, WINDOW, Check::LookAhead)
+        .expect("a look-ahead always answers");
+    assert!(looked.over, "a tenant and an unread part are two");
+    assert!(looked.ticket.is_none(), "a look-ahead holds no ticket");
+    assert_eq!(history.principal_count(), 0, "no principal admitted");
+    assert_eq!(history.unread.load(Ordering::Relaxed), 0, "no unread counted");
+    assert_eq!(history.tenants_held(KEY), (0, 0), "nothing pending");
+
+    let reserved = history
+        .reserve(&test_token(), KEY, &frame, WINDOW, Check::Reserve)
+        .expect("room for the principal");
+    assert!(reserved.over, "the same verdict as the look-ahead");
+    assert!(reserved.ticket.is_some());
+    assert_eq!(history.principal_count(), 1);
+    assert_eq!(history.unread.load(Ordering::Relaxed), 1);
+    assert_eq!(history.tenants_held(KEY), (0, 2));
 }
 
 /// 2i at the ticket: a copy written refreshes last-seen, the last copy
@@ -149,14 +178,14 @@ fn expiry_from_the_last_write() {
     let history = ReadHistory::shared();
     let window = Duration::from_millis(50);
     let a = history
-        .reserve(&test_token(), KEY, &tenant("a"), window, false)
+        .reserve(&test_token(), KEY, &tenant("a"), window, Check::Reserve)
         .unwrap();
     a.ticket.as_ref().unwrap().emitted();
     drop(a);
     // Past the window from the last write, on the history's own test clock.
     history.advance_for_test(Duration::from_millis(80));
     let b = history
-        .reserve(&test_token(), KEY, &tenant("b"), window, false)
+        .reserve(&test_token(), KEY, &tenant("b"), window, Check::Reserve)
         .unwrap();
     assert!(!b.over, "A expired");
 }
@@ -194,7 +223,7 @@ fn fill_live(history: &Arc<ReadHistory>, n: usize) -> Vec<Reservation> {
                     &format!("live-{i}"),
                     &tenant("a"),
                     WINDOW,
-                    false,
+                    Check::Reserve,
                 )
                 .expect("room below the cap")
         })
@@ -222,7 +251,7 @@ fn concurrent_new_principals_never_pass_the_cap() {
                         &format!("new-{n}"),
                         &tenant("a"),
                         WINDOW,
-                        false,
+                        Check::Reserve,
                     )
                 })
             })

@@ -14,7 +14,7 @@ use super::*;
 use crate::protocol::RequestId;
 use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
 use crate::security::firewall::{Firewall, FirewallConfig};
-use crate::security::tenant_reads::{ReadHistory, note_redacted_page, noted, with_read_scope};
+use crate::security::tenant_reads::{Check, ReadHistory, note_redacted_page, noted, with_read_scope};
 
 const TENANT: &str = "cust-a";
 const CALLER: &str = "api_key:poller";
@@ -89,7 +89,16 @@ fn a_look_ahead_verdict_reserves_nothing() {
     let history = ReadHistory::shared();
     let tenants = ReadAttribution::of([TENANT.to_owned()].into(), false);
     let window = Duration::from_secs(3600);
-    let over = history.would_exceed(&test_token(), "fresh-key", &tenants, window);
-    assert!(!over, "one tenant is never over");
+    let looked = history
+        .reserve(
+            &test_token(),
+            "fresh-key",
+            &tenants,
+            window,
+            Check::LookAhead,
+        )
+        .expect("a look-ahead always answers");
+    assert!(!looked.over, "one tenant is never over");
+    assert!(looked.ticket.is_none(), "a look-ahead holds no ticket");
     assert_eq!(history.principal_count(), 0, "nothing admitted or reserved");
 }
