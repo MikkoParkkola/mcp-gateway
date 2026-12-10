@@ -14,7 +14,7 @@ use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
 use super::super::api::{ApiRequest, run_api_with};
 use super::super::dashboard_link::{LinkTls, TOKEN_ENV, admin_call_url};
 use super::CliOutcome;
-use super::saved_login::fixture::{echoing, files_profile, no_config, private_dir};
+use super::saved_login::fixture::{MARKER, echoing, files_profile, no_config, private_dir};
 use super::saved_login::{Installed, PROFILE};
 use crate::cli::credential::{Profile, write_profile};
 use crate::config::keychain::{KeychainError, KeychainRead};
@@ -231,6 +231,22 @@ async fn r6_bad_saved_secrets_refuse_and_send_nothing() {
     }
 }
 
+/// A saved key with a leading or trailing space or tab is refused before any
+/// request: the wire may strip it, and a bearer echoed without it would slip
+/// past redaction against the stored value.
+#[tokio::test]
+async fn saved_key_with_edge_whitespace_refuses_and_sends_nothing() {
+    for bad in [&b" zqkey"[..], b"zqkey ", b"zqkey  "] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), A);
+        let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(bad.to_vec())));
+        let (out, sent) = api(A, None).await;
+        assert!(sent.is_empty(), "{bad:?}: sent {} bearer(s)", sent.len());
+        assert_eq!(code(&out), 1, "{bad:?}: {}", out.stderr());
+        assert!(!out.stderr().contains("zqkey"), "{bad:?}: {}", out.stderr());
+    }
+}
+
 /// A stored value that is not a tuple origin never matches, and the refusal
 /// does not echo it.
 #[tokio::test]
@@ -257,6 +273,11 @@ async fn origins_compare_by_scheme_host_and_port() {
         ("https://gw.invalid", "https://GW.invalid:443", true),
         ("http://gw.invalid", "https://gw.invalid", false),
         ("https://gw.invalid:8443", "https://gw.invalid", false),
+        // An IPv6 literal compares in its normalised form.
+        ("https://[0:0:0:0:0:0:0:1]:8443", "https://[::1]:8443", true),
+        // A trailing dot names another host to the URL parser: refused.
+        ("https://gw.invalid.", "https://gw.invalid", false),
+        ("https://gw.invalid", "https://gw.invalid.", false),
     ] {
         let dir = private_dir();
         keychain_profile(dir.path(), stored);
@@ -287,6 +308,89 @@ async fn a_gateway_url_with_a_path_refuses_before_the_key_is_read() {
     assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
     assert_ne!(code(&out), 0, "{}", out.stderr());
     assert!(!out.stderr().contains(SAVED), "{}", out.stderr());
+}
+
+/// A gateway URL carrying userinfo is refused before the saved key is read,
+/// even though its origin matches the saved login's.
+#[tokio::test]
+async fn a_gateway_url_with_userinfo_refuses_before_the_key_is_read() {
+    for aimed in ["https://u:p@gw.invalid", "https://u@gw.invalid"] {
+        let dir = private_dir();
+        keychain_profile(dir.path(), "https://gw.invalid");
+        let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+        let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+        let (out, sent) = api(aimed, None).await;
+        assert!(sent.is_empty(), "{aimed}: sent {} bearer(s)", sent.len());
+        assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "{aimed}: the key was read");
+        assert_eq!(code(&out), 2, "{aimed}: {}", out.stderr());
+    }
+}
+
+/// dashboard-link, events and audit lookup-email refuse a gateway URL with a
+/// path before the saved key is read and before any request, as api does.
+#[tokio::test]
+async fn a_path_gateway_url_refuses_before_the_key_is_read_in_every_reader() {
+    use super::super::dashboard_link::{TokenError, dashboard_link_outcome, events_outcome};
+    use mcp_gateway::cli::dashboard_link::{DashboardLinkArgs, GatewayArg};
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let (base, seen, server) = echoing(200).await;
+    let dir = private_dir();
+    keychain_profile(dir.path(), &base);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let gateway = || GatewayArg {
+        url: Some(format!("{base}/prefix")),
+    };
+    let link = DashboardLinkArgs {
+        gateway: gateway(),
+        ..DashboardLinkArgs::default()
+    };
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: gateway(),
+        tls: DashboardLinkTls::default(),
+    };
+    let lookup = mcp_gateway::cli::audit_lookup::LookupEmailArgs {
+        email_stdin: true,
+        cursor_stdin: false,
+        gateway: gateway(),
+        limit: None,
+        from: None,
+        to: None,
+        tls: DashboardLinkTls::default(),
+    };
+    let outcomes = [
+        (
+            "dashboard-link",
+            dashboard_link_outcome(link, no_config, None, None, Err(TokenError::Missing)).await,
+        ),
+        (
+            "events",
+            events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await,
+        ),
+        (
+            "audit lookup-email",
+            super::super::audit_lookup::lookup_outcome(
+                lookup,
+                no_config,
+                None,
+                None,
+                &b"row@example.test\n"[..],
+                |_| None,
+            )
+            .await,
+        ),
+    ];
+    server.abort();
+    assert_eq!(seen.lock().unwrap().len(), 0, "a request went out");
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    for (command, out) in &outcomes {
+        assert_eq!(code(out), 2, "{command}: {}", out.stderr());
+    }
 }
 
 /// A token set to a value that is not Unicode refuses (exit 1); it is never
@@ -401,6 +505,14 @@ async fn r8_profile_secret_never_printed() {
                 "{command} {status} stderr: {}",
                 out.stderr()
             );
+        }
+        if status == 200 {
+            // The lookup printed a real page: its rendered row carries the marker
+            // and the saved key in `subject`, redacted.
+            let (_, audit) = &outcomes[3];
+            let stdout = String::from_utf8_lossy(audit.stdout());
+            assert_eq!(code(audit), 0, "audit: {}", audit.stderr());
+            assert!(stdout.contains(MARKER), "audit printed no page: {stdout}");
         }
     }
 }

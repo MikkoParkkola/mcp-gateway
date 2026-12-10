@@ -216,28 +216,65 @@ pub(crate) mod fixture {
     /// The bearers a gateway was sent, in order.
     pub(crate) type Seen = Arc<Mutex<Vec<String>>>;
 
+    /// The marker a success body carries beside the bearer, so a row can prove
+    /// the answer was printed (and not only that the bearer was not).
+    pub(crate) const MARKER: &str = "printed-marker-5c1e";
+
+    /// What the gateway answers `path` with at `status`, the bearer echoed in a
+    /// field the command prints: on a 200, a valid audit lookup page or one
+    /// event-stream record where those routes are asked; otherwise one JSON
+    /// object holding the bearer in every field a refusal is read from.
+    fn answer(status: u16, path: &str, bearer: &str) -> axum::response::Response {
+        use axum::response::IntoResponse as _;
+        let status = axum::http::StatusCode::from_u16(status).expect("status");
+        match (status.is_success(), path) {
+            (true, "/ui/api/key-server/audit/lookup-email") => {
+                let page = serde_json::json!({
+                    "rows": [{
+                        "timestamp": null, "token_jti": null, "subject": bearer,
+                        "issuer": MARKER, "backends": null, "tools": null, "segment": 0
+                    }],
+                    "next_cursor": null, "scan_exhausted": true, "cursor_reset": false,
+                    "unreadable": 0, "scope": "all"
+                });
+                (status, axum::Json(page)).into_response()
+            }
+            (true, "/ui/api/stream") => {
+                let record = serde_json::json!({"echo": bearer, "marker": MARKER});
+                (
+                    status,
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    format!("data: {record}\n\n"),
+                )
+                    .into_response()
+            }
+            _ => {
+                let body = serde_json::json!({"message": bearer, "link": bearer, "echo": bearer});
+                (status, axum::Json(body)).into_response()
+            }
+        }
+    }
+
     /// A gateway answering `status` with the bearer it was sent in every field
     /// a command prints, its base URL, what it saw, and its task.
     pub(crate) async fn echoing(status: u16) -> (String, Seen, tokio::task::JoinHandle<()>) {
         let seen: Seen = Arc::default();
         let log = seen.clone();
-        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
-            let log = log.clone();
-            async move {
-                let bearer = headers
-                    .get("authorization")
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default()
-                    .trim_start_matches("Bearer ")
-                    .to_owned();
-                log.lock().unwrap().push(bearer.clone());
-                let body = serde_json::json!({"message": bearer, "link": bearer, "echo": bearer});
-                (
-                    axum::http::StatusCode::from_u16(status).expect("status"),
-                    axum::Json(body),
-                )
-            }
-        });
+        let app = axum::Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+                let log = log.clone();
+                async move {
+                    let bearer = headers
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or_default()
+                        .trim_start_matches("Bearer ")
+                        .to_owned();
+                    log.lock().unwrap().push(bearer.clone());
+                    answer(status, uri.path(), &bearer)
+                }
+            },
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");

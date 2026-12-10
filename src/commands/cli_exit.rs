@@ -432,7 +432,9 @@ pub(crate) fn known_not_run(status: reqwest::StatusCode, body: &Value) -> bool {
 /// request: none, empty, or holding a control character (a credential travels
 /// in a header line, so it can never hold CR or LF). With no token set, the
 /// saved login for `origin` ([`saved_login::credential_for`]); a set or blank
-/// token never falls through to it.
+/// token never falls through to it. Exit 3 when no credential is usable (no
+/// token and no saved login) or the saved login is for another origin; exit 1
+/// when the saved login cannot be read or sent; exit 2 for a bad token.
 #[cfg(feature = "webui")]
 pub(crate) fn resolve_token(
     credential: Result<String, TokenError>,

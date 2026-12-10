@@ -11,7 +11,9 @@ use mcp_gateway::cli::api::{ApiArgs, ApiMethod};
 use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
 
 use super::super::super::cli_exit::saved_login::Installed;
-use super::super::super::cli_exit::saved_login::fixture::{echoing, files_profile, private_dir};
+use super::super::super::cli_exit::saved_login::fixture::{
+    MARKER, echoing, files_profile, private_dir,
+};
 use super::super::super::dashboard_link::LinkTls;
 use super::{Deadlines, run_streamed_with, send};
 use crate::config::keychain::{KeychainError, KeychainRead};
@@ -76,6 +78,10 @@ async fn r8_stream_profile_secret_never_printed() {
         assert_eq!(*seen.lock().unwrap(), [SAVED], "{status}: {}", out.stderr());
         let streamed = String::from_utf8_lossy(&printed.0.lock().unwrap()).into_owned();
         assert!(!streamed.contains(SAVED), "{status} streamed: {streamed}");
+        if status == 200 {
+            // The record was streamed, with the saved key in it redacted.
+            assert!(streamed.contains(MARKER), "nothing streamed: {streamed}");
+        }
         let stdout = String::from_utf8_lossy(out.stdout()).into_owned();
         assert!(!stdout.contains(SAVED), "{status} stdout: {stdout}");
         assert!(
