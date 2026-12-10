@@ -185,13 +185,14 @@ def _receiver_start(code: str, at: int) -> int:
     for a plain call, so that an assert or a `let` over the whole chain is read as over the call."""
     start = at
     while True:
-        i = len(code[:start].rstrip())
+        # Whitespace is skipped in place: copying the file's prefix at each step made a long chain quadratic.
+        i = _skip_space_back(code, start)
         if i == 0 or code[i - 1] != ".":
             return start
-        i = len(code[: i - 1].rstrip())
+        i = _skip_space_back(code, i - 1)
         # `expr?.lock(`: the `?` belongs to the receiver, which goes on before it.
         while i and code[i - 1] == "?":
-            i = len(code[: i - 1].rstrip())
+            i = _skip_space_back(code, i - 1)
         close = code[i - 1] if i else ""
         grouped = close in (")", "]")
         if grouped:
