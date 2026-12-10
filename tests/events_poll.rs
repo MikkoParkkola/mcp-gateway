@@ -115,6 +115,7 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     let body = push_ref("acme/r", &format!("refs/{token}"));
     post(&gw, "d-p2", &body).await;
     let page = poll_until_event(&gw, &cursor).await;
+    assert!(page.get("error").is_none(), "the page was refused: {page}");
     let event = &page["result"]["events"][0];
     assert_eq!(event["data"]["fields"]["repo"], "acme/r", "{page}");
     let text = page.to_string();
