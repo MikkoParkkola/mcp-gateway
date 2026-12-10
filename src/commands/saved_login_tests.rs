@@ -505,12 +505,7 @@ async fn a_saved_login_request_goes_to_the_validated_origin() {
     let paths = paths.lock().unwrap().clone();
     // The URL parses to the root, so it is accepted: exactly one request, to
     // the route asked for, carrying the saved key.
-    assert_eq!(
-        paths,
-        ["/ui/api/events/dead-letters"],
-        "{}",
-        out.stderr()
-    );
+    assert_eq!(paths, ["/ui/api/events/dead-letters"], "{}", out.stderr());
     assert_eq!(*seen.lock().unwrap(), [SAVED]);
 }
 
