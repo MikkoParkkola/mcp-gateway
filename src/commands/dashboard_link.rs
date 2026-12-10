@@ -3,8 +3,10 @@
 //! `mcp-gateway dashboard-link`: ask a running gateway for a fresh dashboard
 //! link, so re-entry after a session ends needs no restart.
 //!
-//! The admin credential comes from the environment only. An argument would
-//! land in shell history and in every process listing on the machine.
+//! The admin credential is `MCP_GATEWAY_TOKEN` when it is set (a blank value
+//! refuses); when it is unset, the saved login, sent only to the origin it was
+//! saved for. Never an argument: one would land in shell history and in every
+//! process listing on the machine.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -157,6 +159,49 @@ pub(crate) fn check_target(base: &str) -> Result<(), String> {
     }
 }
 
+/// `base` as a gateway origin and nothing more: no user name or password, path,
+/// query or fragment. Judged before a saved login is read, so it is never read
+/// for a URL that names more than its origin.
+///
+/// # Errors
+///
+/// A usage error naming what the URL must not carry.
+pub(crate) fn origin_only(base: &str) -> Result<reqwest::Url, CliError> {
+    let url = reqwest::Url::parse(base).map_err(|_| {
+        CliError::new(
+            CliExit::Usage,
+            "Gateway URL could not be parsed.",
+            "Use the gateway's origin, for example https://gateway.example:8443.",
+        )
+    })?;
+    if carries_userinfo(&url) {
+        return Err(userinfo_refused());
+    }
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err(CliError::new(
+            CliExit::Usage,
+            "Gateway URL must have no path, query or fragment.",
+            "Use the gateway's origin only, for example https://gateway.example:8443.",
+        ));
+    }
+    Ok(url)
+}
+
+/// Whether `url` names a user or a password: refused on every path, since a
+/// credential in the URL would travel beside the one the command sends.
+pub(crate) fn carries_userinfo(url: &reqwest::Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+/// The refusal of a gateway URL that carries a user name or password.
+pub(crate) fn userinfo_refused() -> CliError {
+    CliError::new(
+        CliExit::Usage,
+        "Gateway URL must not carry a user name or password.",
+        "Use the gateway's origin only, for example https://gateway.example:8443.",
+    )
+}
+
 #[path = "dashboard_link_admin.rs"]
 mod admin;
 
@@ -222,7 +267,11 @@ pub async fn run_dashboard_link_args(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = read_token(|name| std::env::var(name).ok());
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(args.json, &[]), args.json, &[]),
+    };
+    let token = read_token(|name| (name == TOKEN_ENV).then(|| env.clone()).flatten());
     // Stderr unlocked: the fetch awaits before anything prints, and a held lock would stall other threads' writes.
     let exit = print_dashboard_link(
         args,
@@ -263,7 +312,11 @@ pub async fn run_events_command(
     host_override: Option<&str>,
 ) -> ExitCode {
     let mcp_gateway::cli::events::EventsCommand::DeadLetters(args) = args.command;
-    let token = read_token(|name| std::env::var(name).ok());
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(false, &[]), false, &[]),
+    };
+    let token = read_token(|name| (name == TOKEN_ENV).then(|| env.clone()).flatten());
     let secret = token.as_deref().unwrap_or_default().to_owned();
     let out = events_outcome(&args, load, port_override, host_override, token).await;
     emit(&out, false, &[&secret])
@@ -296,6 +349,21 @@ pub(crate) fn resolved(
             )
             .outcome(json, &[&secret])
         })?;
+    // A user name or password in the URL is refused whatever the credential. A
+    // path, query or fragment only before a saved login is read: with a set
+    // token, a gateway behind a path prefix keeps working. A saved login's
+    // request is built from the validated origin, never the raw string, so
+    // nothing the parser read as "/" can reach another route.
+    let base = match &token {
+        Err(TokenError::Missing) => {
+            origin_only(&base).map(|url| url.origin().ascii_serialization())
+        }
+        _ => match reqwest::Url::parse(&base) {
+            Ok(url) if carries_userinfo(&url) => Err(userinfo_refused()),
+            _ => Ok(base),
+        },
+    }
+    .map_err(|error| error.outcome(json, &[&secret]))?;
     let token =
         resolve_token(token, &origin_of(&base)).map_err(|error| error.outcome(json, &[&secret]))?;
     Ok((base, tls, token))

@@ -18,6 +18,7 @@ How `mcp-gateway` commands report results and failures, so scripts can rely on t
 ## Exit codes
 
 `api`, `dashboard-link`, `events dead-letters`, `audit lookup-email`, `backends update`, `backends revive`,
+`cap remote` (`list`, `show`, `create`, `update`, `remove`, `validate`),
 `registry search`, `discovery list`, `discovery adopt`, `config show` and `config reload` exit with these codes, and
 so do `add`, `remove` and `list --available` when they send to a gateway. Every other command exits 0 on success,
 2 when it is called wrong and 1 for any other failure. A check that answers no (`validate` with findings, a failed
@@ -40,8 +41,8 @@ What each code tells a script:
 
 - **1**: something on this machine failed, such as unreadable stdin or output that could not be written.
 - **2**: the command, its arguments, its input or its settings are wrong. Fix them before retrying.
-- **3**: `MCP_GATEWAY_TOKEN` is not set, the gateway refused the credential (401), or the credential lacks
-  permission (403).
+- **3**: no usable credential (`MCP_GATEWAY_TOKEN` is not set and there is no saved login), the saved login is for
+  another gateway, the gateway refused the credential (401), or the credential lacks permission (403).
 - **4**: the gateway does not have what was asked for.
 - **5**: the gateway could not be reached, or its answer to a read was lost on the way. Retrying is safe.
 - **6**: the gateway answered with an error, or with an answer the CLI cannot use.
@@ -61,8 +62,16 @@ takes the gateway's base URL from the first of these that is set:
 3. A saved login (not yet: until the CLI can sign in, this step is empty).
 4. The address in `--config` (`server.host` and `server.port`), else `http://127.0.0.1:39400` for `stats`.
 
-The old spellings `--url` and `-u` still work on these five commands. The credential is never a flag: it is the
-`MCP_GATEWAY_TOKEN` environment variable.
+The old spellings `--url` and `-u` still work on these five commands.
+
+`api`, `audit lookup-email`, `dashboard-link`, `events dead-letters` and the commands below that administer a running
+gateway send a credential; `stats` sends none. The credential is never a flag. It is the `MCP_GATEWAY_TOKEN`
+environment variable when that is set (an empty value is refused). When it is unset, it is the saved login, which is
+sent only to the origin (scheme, host and port) it was saved for: a command aimed at any other gateway is refused
+before it sends a request. The saved login is used only with a gateway URL whose path, once parsed, is the root (a
+path such as `/prefix/..` normalises to the root and is accepted; the request then goes to the origin), and which has
+no query, fragment, user name or password. A gateway URL holding a user name or password is refused with either
+credential.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
 `config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the
@@ -70,6 +79,15 @@ one request the web UI sends, once, so the gateway applies that route's permissi
 written on this machine. If the answer to a change is lost, the command exits 8 and does not retry: check the
 gateway before you send it again. `config show` prints a sanitized snapshot, not gateway.yaml text. `backends
 revive` exits 6, with the gateway's answer on stdout, when the backend's transport was not rebuilt.
+
+`cap remote` edits a running gateway's capabilities the same way, from the same destination steps. `cap remote
+list` and `cap remote show NAME` read them; `show` prints the capability and, on stderr, its revision.
+`cap remote create NAME --file FILE` sends the YAML as a new capability, `cap remote update NAME --file FILE
+--if-match REVISION` replaces it, and `cap remote remove NAME --if-match REVISION` deletes it. `cap remote validate
+NAME --file FILE` checks YAML without saving it. `--file -` reads standard input. Take the revision from the `show`
+you edited, quoted exactly as printed: the command sends it as given and never loads a newer one, so a change
+someone else made in the meantime is refused, not overwritten. Local `cap list` and `cap validate` still read local
+files.
 
 `add`, `remove` and `list --available` work on the local config file, unless `--gateway` or `MCP_GATEWAY_URL`
 names a gateway: then they send the web UI's request to it instead. With a gateway, `add` takes no `-e`,
@@ -105,6 +123,8 @@ Every command is in one class:
 - `JSON_CAPABLE` commands have a JSON form: `--json`, or `--format json`.
 - `JSON_DEFAULT` commands always print JSON:
   stdout is JSON, errors are human text on stderr, and a script reads the exit code.
+- `PASSTHROUGH` commands print the gateway's answer exactly as it was sent, in the route's own form (`cap remote
+  show`: the capability's YAML); errors are human text on stderr.
 - `PENDING_JSON` commands print data with no JSON form yet. None does today; a new one would be listed here.
 - `ACTION` commands change something and print only status.
 - `SCRIPT` commands print a script.
@@ -127,6 +147,12 @@ Every command is in one class:
 | `cap list` | `JSON_CAPABLE` |
 | `cap pin` | `ACTION` |
 | `cap registry-list` | `JSON_CAPABLE` |
+| `cap remote create` | `JSON_DEFAULT` |
+| `cap remote list` | `JSON_DEFAULT` |
+| `cap remote remove` | `JSON_DEFAULT` |
+| `cap remote show` | `PASSTHROUGH` |
+| `cap remote update` | `JSON_DEFAULT` |
+| `cap remote validate` | `JSON_DEFAULT` |
 | `cap search` | `JSON_CAPABLE` |
 | `cap test` | `JSON_CAPABLE` |
 | `cap validate` | `JSON_CAPABLE` |
@@ -181,7 +207,8 @@ Every command is in one class:
 
 ## JSON forms
 
-Every command that prints data has one JSON form. The forms added in 4.0.0 list their top-level keys; each key is
+Every `JSON_CAPABLE` and `JSON_DEFAULT` command has one JSON form; a `PASSTHROUGH` command prints the gateway's
+answer as sent and has none. The forms added in 4.0.0 list their top-level keys; each key is
 always present (`null` or `[]` when there is nothing to say), so a script can read one shape.
 
 | Command | Flag | Shape |
@@ -196,6 +223,11 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `cap discover` | `--format json` | the discovered servers |
 | `cap list` | `--json` | schema_version, directory, capabilities |
 | `cap registry-list` | `--json` | schema_version, capabilities |
+| `cap remote create` | (none) | the gateway's answer, passed through |
+| `cap remote list` | (none) | the gateway's answer, passed through |
+| `cap remote remove` | (none) | the gateway's answer, passed through |
+| `cap remote update` | (none) | the gateway's answer, passed through |
+| `cap remote validate` | (none) | the gateway's answer, passed through |
 | `cap search` | `--json` | schema_version, query, capabilities |
 | `cap test` | `--json` | schema_version, capability, arguments, result |
 | `cap validate` | `--json` | schema_version, name, description, provider, auth, warnings |
