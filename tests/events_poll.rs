@@ -87,7 +87,8 @@ async fn a_modern_poll_is_served() {
     let (gw, cursor) = started(root.path(), Value::Null).await;
     post(&gw, "d-p1", &push("o/r")).await;
     let page = poll_until_event(&gw, &cursor).await;
-    assert_eq!(page["result"]["events"][0]["data"]["repo"], "o/r", "{page}");
+    let repo = &page["result"]["events"][0]["data"]["fields"]["repo"];
+    assert_eq!(repo, "o/r", "{page}");
     assert!(page["result"]["cursor"].is_string(), "{page}");
 }
 
@@ -115,7 +116,7 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     post(&gw, "d-p2", &body).await;
     let page = poll_until_event(&gw, &cursor).await;
     let event = &page["result"]["events"][0];
-    assert_eq!(event["data"]["repo"], "acme/r", "{page}");
+    assert_eq!(event["data"]["fields"]["repo"], "acme/r", "{page}");
     let text = page.to_string();
     assert!(
         text.contains("REDACTED") && !text.contains(&token),
@@ -132,10 +133,8 @@ async fn a_cross_tenant_occurrence_stays_withheld() {
     let (gw, cursor) = started(root.path(), redacting_block()).await;
     post(&gw, "d-p3", &push("acme/r")).await;
     let first = poll_until_event(&gw, &cursor).await;
-    assert_eq!(
-        first["result"]["events"][0]["data"]["repo"], "acme/r",
-        "{first}"
-    );
+    let repo = &first["result"]["events"][0]["data"]["fields"]["repo"];
+    assert_eq!(repo, "acme/r", "{first}");
     let next = first["result"]["cursor"]
         .as_str()
         .expect("cursor")
