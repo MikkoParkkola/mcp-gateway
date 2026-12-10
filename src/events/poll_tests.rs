@@ -577,3 +577,82 @@ async fn rejection_audit_outage_fails_the_poll() {
     let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
     assert!(audit.contains("cross_tenant_read"), "now recorded: {again}");
 }
+
+/// `alice` has read tenant `acme` (n = 0); her cursor after it.
+#[cfg(feature = "firewall")]
+async fn after_acme(p: &Poller) -> String {
+    let start = p.start(&alice()).await;
+    p.emit(HOOK, json!({"n": 0, "repo": "acme"})).await;
+    let page = p.ok(&alice(), json!({"name": HOOK, "cursor": start})).await;
+    assert_eq!(ns(&page), [0]);
+    page["cursor"].as_str().expect("cursor").to_owned()
+}
+
+// A tenant-blocked tail is not "more": hasMore stays false.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn a_blocked_tail_does_not_set_has_more() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, _log) = guarded(dir.path());
+    let cursor = after_acme(&p).await;
+    p.emit(HOOK, json!({"n": 1, "repo": "acme"})).await;
+    p.emit(HOOK, json!({"n": 2, "repo": "other"})).await;
+    let params = json!({"name": HOOK, "cursor": cursor, "maxEvents": 1});
+    let page = p.ok(&alice(), params).await;
+    assert_eq!(ns(&page), [1]);
+    assert_eq!(page["hasMore"], json!(false), "only a blocked one follows");
+}
+
+// Under maxAgeMs, a cursor behind only tenant-blocked occurrences is not
+// truncated.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn a_blocked_occurrence_does_not_set_truncated_under_max_age() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, _log) = guarded(dir.path());
+    let cursor = after_acme(&p).await;
+    p.emit(HOOK, json!({"n": 1, "repo": "other"})).await;
+    let params = json!({"name": HOOK, "cursor": cursor, "maxAgeMs": 0});
+    let page = p.ok(&alice(), params).await;
+    assert_eq!(page["truncated"], json!(false), "nothing alice may see was skipped");
+}
+
+// A page never comes back empty with more owed: blocked occurrences are
+// read past until an allowed one fills it.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn blocked_occurrences_are_read_past_to_fill_the_page() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, _log) = guarded(dir.path());
+    let cursor = after_acme(&p).await;
+    for (n, repo) in [(1, "other"), (2, "other"), (3, "acme")] {
+        p.emit(HOOK, json!({"n": n, "repo": repo})).await;
+    }
+    let params = json!({"name": HOOK, "cursor": cursor, "maxEvents": 1});
+    let page = p.ok(&alice(), params).await;
+    assert_eq!(ns(&page), [3]);
+    assert_eq!(page["hasMore"], json!(false));
+}
+
+// The occurrence judged to decide hasMore is delivered, and recorded, once:
+// on the next poll, not on the one that looked ahead.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn a_looked_ahead_occurrence_is_delivered_and_audited_once() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let (p, _log) = guarded(dir.path());
+    let cursor = after_acme(&p).await;
+    let audit = || std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
+    let records = |text: String| text.matches("\"tenant_read\"").count();
+    let before = records(audit());
+    p.emit(HOOK, json!({"n": 1, "repo": "acme"})).await;
+    p.emit(HOOK, json!({"n": 2, "repo": "acme"})).await;
+    let params = |c: &str| json!({"name": HOOK, "cursor": c, "maxEvents": 1});
+    let first = p.ok(&alice(), params(&cursor)).await;
+    assert_eq!((ns(&first), first["hasMore"].clone()), (vec![1], json!(true)));
+    assert_eq!(records(audit()), before + 1, "the look-ahead recorded nothing");
+    let next = first["cursor"].as_str().expect("cursor").to_owned();
+    let second = p.ok(&alice(), params(&next)).await;
+    assert_eq!(ns(&second), [2], "delivered on the next poll");
+    assert_eq!(records(audit()), before + 2, "recorded once");
+}

@@ -344,7 +344,7 @@ impl Gateway {
         // every method that carries one; the events methods need it (SEP-3415).
         let name = matches!(
             method,
-            "tools/call" | "events/subscribe" | "events/unsubscribe"
+            "tools/call" | "events/subscribe" | "events/unsubscribe" | "events/poll"
         )
         .then(|| params["name"].as_str().map(str::to_owned))
         .flatten();

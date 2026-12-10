@@ -483,6 +483,17 @@ pub(crate) fn noted() -> Option<ReadAttribution> {
     READS.try_with(|cell| cell.borrow().1.clone()).ok()
 }
 
+/// Note the pre-redaction reads of an `events/poll` page, each occurrence
+/// already judged on its own: the answer's redaction markers stand for them.
+#[cfg(feature = "firewall")]
+pub(crate) fn note_redacted_page(read: Option<ReadAttribution>) {
+    note_attribution(read);
+}
+
+/// Without the firewall nothing is attributed.
+#[cfg(not(feature = "firewall"))]
+pub(crate) fn note_redacted_page(_read: Option<ReadAttribution>) {}
+
 /// Without the firewall nothing is attributed.
 #[cfg(not(feature = "firewall"))]
 pub(crate) fn note_read(_value: &Value) -> Option<ReadAttribution> {
