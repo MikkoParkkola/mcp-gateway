@@ -240,6 +240,7 @@ pub(crate) fn read_profile(root: &Path, name: &str) -> Result<Option<Profile>, C
 }
 
 /// What profile `name` under `root` offers a request to `origin`.
+#[cfg(feature = "webui")]
 pub(crate) enum Saved {
     /// No such profile (nor a root holding one).
     None,
@@ -254,6 +255,7 @@ pub(crate) enum Saved {
 /// Profile `name`'s key, only when the profile was saved for `origin` (a tuple
 /// origin): any other origin, or a stored value that is none, is answered
 /// before the key is read. `keychain` reads a keychain profile's key.
+#[cfg(feature = "webui")]
 pub(crate) fn saved_secret(
     root: &Path,
     name: &str,
