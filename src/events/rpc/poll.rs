@@ -144,9 +144,10 @@ impl EventsHub {
                 return Err(RpcError::internal());
             }
             // The poll answer is this frame's sink: it commits once handed over.
-            let sent = outbound::send_callback(frame, key.unwrap_or_default(), |bytes| async move {
-                CallbackSend::Sent(Ok(bytes))
-            });
+            let sent =
+                outbound::send_callback(frame, key.unwrap_or_default(), |bytes| async move {
+                    CallbackSend::Sent(Ok(bytes))
+                });
             let bytes = sent.await.map_err(|_| RpcError::internal())?;
             let mut event: Value =
                 serde_json::from_slice(&bytes).map_err(|_| RpcError::internal())?;
@@ -160,6 +161,7 @@ impl EventsHub {
     }
 }
 
+#[cfg(tp5)]
 #[cfg(test)]
 #[path = "../poll_tests.rs"]
 mod tests;

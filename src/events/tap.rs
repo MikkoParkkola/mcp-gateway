@@ -3,19 +3,18 @@
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
 
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::fanout::{event_id, rendered, SourceEvent, MAX_BODY};
+use super::fanout::{MAX_BODY, SourceEvent, event_id, rendered};
 use super::rpc::Caller;
 use super::services::Scan;
 use super::{EventSource, EventsHub};
