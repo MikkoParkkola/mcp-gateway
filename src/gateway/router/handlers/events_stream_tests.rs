@@ -17,9 +17,18 @@ use crate::gateway::router::{AppState, create_router};
 
 const REVISION: &str = "2026-07-28";
 
+/// A router state serving the 2026 revision, which `events/stream` needs.
+async fn modern_state() -> (Arc<AppState>, FixtureDir) {
+    let (state, store) = test_router_app_state().await;
+    let mut config = (*state.live_config.get()).clone();
+    config.server.modern_protocol = true;
+    state.live_config.set(config);
+    (state, store)
+}
+
 /// A router state with events on and the probe type offered.
 async fn serving() -> (Arc<AppState>, Arc<crate::events::EventsHub>, FixtureDir) {
-    let (state, store) = test_router_app_state().await;
+    let (state, store) = modern_state().await;
     let hub = probe_hub(&store.path().join("events"));
     state.meta_mcp.set_events(Arc::clone(&hub));
     (state, hub, store)
@@ -59,15 +68,36 @@ fn content_type(response: &axum::response::Response) -> String {
 }
 
 async fn json_body(response: axum::response::Response) -> Value {
+    let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
-    serde_json::from_slice(&bytes.expect("body")).expect("JSON")
+    let bytes = bytes.expect("body");
+    let text = String::from_utf8_lossy(&bytes);
+    // A refusal decided before the dispatcher may be framed as one SSE
+    // event for a client that accepts a stream; its data is the answer.
+    let framed = text.lines().find_map(|line| line.strip_prefix("data: "));
+    serde_json::from_str(framed.unwrap_or(&text))
+        .unwrap_or_else(|_| panic!("{status}, not JSON: {text:?}"))
+}
+
+/// `response` when its status is `want`; else a failure naming its body.
+async fn with_status(
+    response: axum::response::Response,
+    want: StatusCode,
+) -> axum::response::Response {
+    if response.status() == want {
+        return response;
+    }
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    let body = String::from_utf8_lossy(&bytes.expect("body")).into_owned();
+    panic!("expected {want}, got {status}: {body:?}")
 }
 
 // 3.2: with events off the method does not exist, and the header check
 // for it does not run.
 #[tokio::test]
 async fn events_off_is_method_not_found() {
-    let (state, _store) = test_router_app_state().await;
+    let (state, _store) = modern_state().await;
     for mcp_name in [Some(PROBE_NAME), Some("another.name"), None] {
         let router = create_router(Arc::clone(&state));
         let response = router.oneshot(request(PROBE_NAME, mcp_name)).await.unwrap();
@@ -98,7 +128,7 @@ async fn refusals_before_the_stream_are_json() {
     let router = create_router(state);
     let missing = "webhook.nothing";
     let response = router.oneshot(request(missing, Some(missing))).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = with_status(response, StatusCode::OK).await;
     assert!(content_type(&response).starts_with("application/json"));
     let answer = json_body(response).await;
     assert_eq!(answer["id"], 7);
@@ -124,7 +154,7 @@ async fn conformance_push_scenario() {
     let (state, hub, _store) = serving().await;
     let router = create_router(state);
     let response = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = with_status(response, StatusCode::OK).await;
     assert!(content_type(&response).starts_with("text/event-stream"));
     let mut body = response.into_body().into_data_stream();
     let active = next_frame(&mut body).await;
