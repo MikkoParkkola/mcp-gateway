@@ -88,6 +88,20 @@ pub(crate) fn body(event_id: &str, event: &SourceEvent, data: &Value, receipt: &
     .unwrap_or_default()
 }
 
+/// What `data` names before redaction, wrapped as the delivered envelope
+/// carries it, and the `arg_keys` it was taken under: the capture a webhook
+/// record and a tap reader share.
+pub(super) fn attributed(
+    services: &Services,
+    data: &Value,
+) -> (
+    Option<crate::security::tenant_reads::ReadAttribution>,
+    Vec<String>,
+) {
+    let attribution = services.attribute(&json!({ "data": data }));
+    (attribution, services.attribution_keys())
+}
+
 /// Scan `data` for `principal`, redacting in place, and build the delivery
 /// body: the one path a webhook record and a poll or stream reader share.
 pub(super) fn rendered(
@@ -227,8 +241,7 @@ impl EventsHub {
         let tenants = services.tenants(&data);
         // Wrapped as the delivered envelope carries it, so an `arg_keys` entry
         // named `data` still binds the value to its key.
-        let attribution = services.attribute(&json!({ "data": &data }));
-        let attribution_keys = services.attribution_keys();
+        let (attribution, attribution_keys) = attributed(services, &data);
         let (scan, bytes) = rendered(services, event, &id, &sub.principal, &mut data, now);
         let firewall = services.firewall_verdict(scan, data != event.data);
         let record = OutboxRecord {
@@ -494,6 +507,9 @@ impl EventsHub {
         match super::reload::refresh_webhooks(registry, capabilities) {
             Ok(shapes) => {
                 self.hold_unserved(&shapes);
+                // A type the refresh removed loses its tap ring, so offering
+                // it again cannot revive its old history or cursors.
+                self.tap_prune();
                 Ok(())
             }
             // The routes left live may be ones no row was judged against yet,

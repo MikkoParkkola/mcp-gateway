@@ -20,7 +20,7 @@ use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::fanout::{MAX_BODY, SourceEvent, event_id, rendered};
+use super::fanout::{MAX_BODY, SourceEvent, attributed, event_id, rendered};
 use super::rpc::Caller;
 use super::services::Scan;
 use super::{EventSource, EventsHub};
@@ -32,6 +32,9 @@ pub(super) const CAP: usize = 128;
 pub(super) const NAME_BYTES: usize = 4 * 1024 * 1024;
 /// Rendered bytes one page carries.
 pub(super) const PAGE_BYTES: usize = 1024 * 1024;
+/// A sealed cursor's length: base64url, unpadded, of the nonce, the two
+/// 8-byte numbers and the 16-byte tag.
+const CURSOR_LEN: usize = ((NONCE_LEN + 16 + 16) * 4).div_ceil(3);
 
 /// One page of a type's occurrences.
 #[derive(Debug)]
@@ -82,7 +85,11 @@ pub(super) enum TapRead {
 struct Entry {
     seq: u64,
     size: usize,
+    /// The occurrence with its data taken out (`Null`)...
     event: Arc<SourceEvent>,
+    /// ...which is kept serialized: the bytes the budget charges are the
+    /// bytes held, where a parsed tree could be many times larger.
+    data: Arc<[u8]>,
 }
 
 struct Ring {
@@ -100,9 +107,11 @@ struct Ring {
 
 #[derive(Default)]
 struct Rings {
-    /// Bumped by every withdraw, so an insert that judged its type offered
-    /// before a withdraw never makes the ring again after it.
-    generation: u64,
+    /// Per type, how many times it was withdrawn, so an insert that judged
+    /// its type offered before that type's withdrawal never makes the ring
+    /// again after it. Another type's withdrawal leaves it alone.
+    /// ponytail: kept for every name ever withdrawn; bounded by catalogue churn.
+    withdrawals: HashMap<String, u64>,
     incarnations: u64,
     by_name: HashMap<String, Ring>,
 }
@@ -165,6 +174,11 @@ impl Tap {
     /// (incarnation, seq) of a cursor this tap sealed for `principal` on
     /// `name`; `None` for anything else.
     fn open(&self, cursor: &str, name: &str, principal: &str) -> Option<(u64, u64)> {
+        // Every cursor this tap seals has one length: anything else is not
+        // one, and is refused before any decoding work.
+        if cursor.len() != CURSOR_LEN {
+            return None;
+        }
         let mut token = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(cursor)
             .ok()?;
@@ -184,23 +198,31 @@ impl Tap {
         ))
     }
 
-    /// The generation an insert or a head must still see when it commits.
-    fn generation(&self) -> u64 {
-        self.rings.lock().generation
+    /// `name`'s withdrawal count, which an insert or a head must still see
+    /// when it commits.
+    fn generation(&self, name: &str) -> u64 {
+        let rings = self.rings.lock();
+        rings.withdrawals.get(name).copied().unwrap_or(0)
+    }
+
+    /// The types that have a ring now.
+    fn names(&self) -> Vec<String> {
+        self.rings.lock().by_name.keys().cloned().collect()
     }
 
     /// Drop the rings of types a reload removed.
     pub(super) fn withdraw(&self, names: &[String]) {
         let mut rings = self.rings.lock();
-        rings.generation += 1;
         for name in names {
+            *rings.withdrawals.entry(name.clone()).or_default() += 1;
             rings.by_name.remove(name);
         }
     }
 
-    /// `name`'s ring, made if absent, when no withdraw came since `seen`.
+    /// `name`'s ring, made if absent, when `name` was not withdrawn since
+    /// `seen`.
     fn ring<'a>(rings: &'a mut Rings, name: &str, seen: u64) -> Option<&'a mut Ring> {
-        if rings.generation != seen {
+        if rings.withdrawals.get(name).copied().unwrap_or(0) != seen {
             return None;
         }
         if !rings.by_name.contains_key(name) {
@@ -220,7 +242,7 @@ impl Tap {
 
     /// Keep `event` of `size` retained bytes, evicting the oldest while the
     /// ring is over either bound, and wake its readers.
-    fn insert(&self, event: Arc<SourceEvent>, size: usize, seen: u64) {
+    fn insert(&self, event: Arc<SourceEvent>, data: Arc<[u8]>, size: usize, seen: u64) {
         let mut rings = self.rings.lock();
         let Some(ring) = Self::ring(&mut rings, &event.name, seen) else {
             return;
@@ -228,7 +250,12 @@ impl Tap {
         ring.head += 1;
         ring.bytes += size;
         let seq = ring.head;
-        ring.entries.push_back(Entry { seq, size, event });
+        ring.entries.push_back(Entry {
+            seq,
+            size,
+            event,
+            data,
+        });
         while ring.entries.len() > CAP || ring.bytes > NAME_BYTES {
             let Some(old) = ring.entries.pop_front() else {
                 break;
@@ -269,6 +296,7 @@ impl Tap {
                     seq: e.seq,
                     size: e.size,
                     event: Arc::clone(&e.event),
+                    data: Arc::clone(&e.data),
                 })
                 .collect(),
         }
@@ -282,11 +310,10 @@ impl Tap {
     }
 }
 
-/// What keeping `event` costs, approximately: its strings and its data as
-/// serialized. ponytail: no allocator overhead counted; `NAME_BYTES` has room.
-fn retained_size(event: &SourceEvent) -> usize {
+/// What keeping `event` with its data serialized as `data` bytes costs:
+/// its strings and those bytes. ponytail: no allocator overhead counted.
+fn retained_size(event: &SourceEvent, data: usize) -> usize {
     let optional = |s: &Option<String>| s.as_ref().map_or(0, String::len);
-    let data = serde_json::to_vec(&event.data).map_or(usize::MAX, |b| b.len());
     [
         event.name.len(),
         event.upstream_id.len(),
@@ -318,23 +345,50 @@ impl EventsHub {
         self.record_with(source, event, || self.tap.withdraw(withdrawn));
     }
 
-    /// Drop the rings of every type the catalogue no longer offers.
-    pub(super) fn tap_prune(&self) {}
+    /// Drop the rings of every type the catalogue no longer offers, as a
+    /// withdrawal: a type offered again starts a new ring.
+    pub(super) fn tap_prune(&self) {
+        let offered: std::collections::HashSet<String> =
+            self.catalogue().into_iter().map(|d| d.name).collect();
+        let gone: Vec<String> = self
+            .tap
+            .names()
+            .into_iter()
+            .filter(|name| !offered.contains(name))
+            .collect();
+        self.tap.withdraw(&gone);
+    }
 
     fn record_with(&self, source: &dyn EventSource, event: &SourceEvent, between: impl FnOnce()) {
         if event.fence.is_some() {
             return;
         }
-        let size = retained_size(event);
+        let Ok(data) = serde_json::to_vec(&event.data) else {
+            return;
+        };
+        let size = retained_size(event, data.len());
         if size > MAX_BODY {
             tracing::debug!(name = %event.name, size, "events: occurrence too large to tap");
             return;
         }
-        // Judged before the lock, committed only if no withdraw came since.
-        let seen = self.tap.generation();
+        // Judged before the lock, committed only if this type was not
+        // withdrawn since.
+        let seen = self.tap.generation(&event.name);
         between();
         if source.offers(&event.name) {
-            self.tap.insert(Arc::new(event.clone()), size, seen);
+            let bare = SourceEvent {
+                kind: event.kind,
+                name: event.name.clone(),
+                backend: event.backend.clone(),
+                scope: event.scope.clone(),
+                owner: event.owner.clone(),
+                upstream_id: event.upstream_id.clone(),
+                occurred_at: event.occurred_at,
+                data: Value::Null,
+                lifecycle_key: event.lifecycle_key.clone(),
+                fence: None,
+            };
+            self.tap.insert(Arc::new(bare), data.into(), size, seen);
         }
     }
 
@@ -346,7 +400,7 @@ impl EventsHub {
     /// `changed()` and drain again: an insert between the drain and the
     /// await has already changed the head, so it is never missed.
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
-        let seen = self.tap.generation();
+        let seen = self.tap.generation(name);
         let offered = self.catalogue().iter().any(|d| d.name == name);
         offered.then(|| self.tap.head(name, seen)).flatten()
     }
@@ -386,8 +440,9 @@ impl EventsHub {
     }
 
     /// Up to `max` occurrences of `name` after `after`, as `caller` may see
-    /// them now. `max = 0` renders nothing and says, by `more`, whether an
-    /// occurrence this caller may see is owed.
+    /// them now. `max = 0` returns no occurrence and says, by `more`, whether
+    /// one this caller may receive is owed; to judge that it scans and renders
+    /// up to the first one, so what the firewall would leave out never counts.
     ///
     /// `after = None` starts from now: no occurrences and a cursor at the
     /// head. A cursor that does not unseal for this caller and type, or is
@@ -417,13 +472,20 @@ impl EventsHub {
     ) -> TapRead {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
+        if after.is_none() {
+            // A cursor from now names a real ring, made if absent, so a later
+            // withdrawal of the type truncates it like any other.
+            let seen = self.tap.generation(name);
+            if self.catalogue().iter().any(|d| d.name == name) {
+                drop(self.tap.head(name, seen));
+            }
+        }
         let snap = self.tap.snapshot(name, 0);
         // Judged after the snapshot: a grant revoked before it is refused.
-        let visible = self
-            .catalogue()
-            .into_iter()
-            .find(|d| d.name == name)
-            .is_some_and(|d| caller.sees(self, &d));
+        let descriptor = self.catalogue().into_iter().find(|d| d.name == name);
+        let visible = descriptor.as_ref().is_some_and(|d| caller.sees(self, d));
+        // An occurrence is read only under the scope its type is judged by.
+        let scope = descriptor.map(|d| d.scope);
         let services = self.runtime.services.get().cloned();
         let (Some(services), true) = (services, visible) else {
             return TapRead::Denied {
@@ -456,9 +518,6 @@ impl EventsHub {
             Some((incarnation, seq)) if incarnation == snap.incarnation => {
                 (seq.max(snap.evicted_through), seq < snap.evicted_through)
             }
-            // Taken before this type's ring existed: nothing was lost
-            // unless the ring has since evicted.
-            Some((0, _)) => (snap.evicted_through, snap.evicted_through > 0),
             _ => (snap.evicted_through, true),
         };
         // An unreadable clock dates nothing: come back.
@@ -468,27 +527,35 @@ impl EventsHub {
         let handle = services.alias(principal);
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
         for entry in snap.entries.iter().filter(|e| e.seq > from) {
-            let event = &entry.event;
-            if !self.reader_admits(principal, arguments, event, now).await {
+            // Kept serialized; a body that no longer parses is left out.
+            let Ok(data) = serde_json::from_slice::<Value>(&entry.data) else {
+                last = entry.seq;
+                continue;
+            };
+            let event = SourceEvent {
+                data,
+                ..(*entry.event).clone()
+            };
+            let event = &event;
+            if scope.as_ref() != Some(&event.scope)
+                || !self.reader_admits(principal, arguments, event, now).await
+            {
                 last = entry.seq;
                 continue;
             }
-            if occurrences.len() >= max {
-                more = true;
-                break;
-            }
             let id = event_id(event.kind, &event.upstream_id, &handle);
             let mut data = event.data.clone();
-            // Attribution before redaction, wrapped as the envelope carries
-            // it, as fan-out takes it.
-            let attribution = services.attribute(&serde_json::json!({ "data": &data }));
+            let (attribution, attribution_keys) = attributed(&services, &data);
             let (scan, body) = rendered(&services, event, &id, principal, &mut data, now);
-            // Refused by the firewall, or too large to send: left out.
+            // Refused by the firewall, or too large to send: left out, and
+            // never counted as owed.
             if scan == Scan::Block || body.len() > MAX_BODY {
                 last = entry.seq;
                 continue;
             }
-            if !occurrences.is_empty() && bytes + body.len() > PAGE_BYTES {
+            let full = occurrences.len() >= max
+                || (!occurrences.is_empty() && bytes + body.len() > PAGE_BYTES);
+            if full {
                 more = true;
                 break;
             }
@@ -497,7 +564,7 @@ impl EventsHub {
                 body,
                 cursor: seal(entry.seq),
                 attribution,
-                attribution_keys: services.attribution_keys(),
+                attribution_keys,
             });
             last = entry.seq;
         }
