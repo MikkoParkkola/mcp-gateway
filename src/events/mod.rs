@@ -103,7 +103,10 @@ mod stream_socket_h2_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_socket_tests;
+// Test-only, and named as test code so the source scans read it as such:
+// it holds a mock event source, not a product one.
 #[cfg(test)]
+#[path = "stream_support_tests.rs"]
 pub(crate) mod stream_test_support;
 mod tap;
 #[cfg(tp5)]

@@ -366,7 +366,7 @@ use Class::{Decl, Keyed, Store};
 
 /// Sources included only under `#[cfg(test)]`, each named with where.
 const CENSUS_TEST_ONLY: &[&str] = &[
-    "src/events/stream_test_support.rs",            // events/mod.rs
+    "src/events/stream_support_tests.rs",           // events/mod.rs
     "src/gateway/meta_mcp/account_resolver_",       // account_resolver_fixture (tests)
     "src/gateway/meta_mcp/account_rest_fixture.rs", // meta_mcp/mod.rs
     "src/gateway/meta_mcp/authz_fixture.rs",        // meta_mcp/mod.rs

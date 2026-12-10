@@ -204,7 +204,7 @@ pub(super) fn occurrence(tag: &str, data: Value) -> SourceEvent {
         scope: Visibility::Backend("b".into()),
         owner: None,
         upstream_id: tag.into(),
-        occurred_at: Utc::now(),
+        occurred_at: crate::clock::utc_now().expect("the test host's clock reads after 1970"),
         data,
         lifecycle_key: None,
         fence: None,
@@ -237,10 +237,17 @@ impl Fixture {
         let opened = self.open_as(caller("alice"), params).await;
         Reader::of(opened.expect("opened"))
     }
-    /// Refuse every access check on this thread until the guard drops.
-    pub(super) fn revoke(&self) -> super::services::forced_verdict::Forced {
-        super::services::forced_verdict::answer(super::services::AccessVerdict::Refuses)
-    }
+}
+
+/// Refuse every access check on this thread until the guard drops.
+pub(super) fn revoke() -> super::services::forced_verdict::Forced {
+    super::services::forced_verdict::answer(super::services::AccessVerdict::Refuses)
+}
+
+/// The instant `secs` from now, on the crate's clock.
+pub(super) fn in_seconds(secs: i64) -> chrono::DateTime<Utc> {
+    let now = crate::clock::utc_now().expect("the test host's clock reads after 1970");
+    now + chrono::TimeDelta::try_seconds(secs).expect("a small offset")
 }
 
 /// Reads a stream as its transport would: the first frame, then the items.

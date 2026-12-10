@@ -19,7 +19,7 @@ use super::stream_test_support::{
 #[tokio::test(start_paused = true)]
 async fn clock_unreadable_skips_the_tap_read_and_keeps_the_stream() {
     let mut config = keyed_config(&["k1"]);
-    config.auth.api_keys[0].expires_at = Some(chrono::Utc::now() + chrono::TimeDelta::days(1));
+    config.auth.api_keys[0].expires_at = Some(super::stream_test_support::in_seconds(86_400));
     let f = fixture_with(&crate::config::EventsConfig::default(), services(config));
     let mut reader = f.open_for(key_caller("k1")).await;
     let unreadable = crate::clock::test_clock::before_epoch();

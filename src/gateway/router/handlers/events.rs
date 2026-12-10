@@ -198,10 +198,9 @@ pub(super) fn caller(
 }
 
 /// The dispatcher's `events/*` arm: the caller is built from this request's
-/// intake, then `answer` serves it.
-///
-/// # Panics
-/// With events off: the dispatcher's guard keeps such a request from here.
+/// intake, then `answer` serves it. The dispatcher's guard keeps a request
+/// from here while events are off; one that got here anyway is answered an
+/// internal error, never a panic.
 pub(super) async fn serve(
     state: &super::super::AppState,
     intake: &super::dispatch_intake::Intake<'_>,
@@ -209,7 +208,6 @@ pub(super) async fn serve(
     invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
     read_key: Option<String>,
 ) -> JsonRpcResponse {
-    let hub = state.meta_mcp.events().expect("guarded by the dispatcher");
     let method = intake.method.as_str();
     // SEP-3415: the client MAY declare the extension. What it
     // negotiated is recorded; the request is served either way.
@@ -218,8 +216,13 @@ pub(super) async fn serve(
         .events_negotiated(&intake.declared_extensions)
         .contains(crate::protocol::extensions::Extension::Events);
     tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
-    let caller = match request_caller(state, hub, intake, invoke_scope, read_key) {
-        Ok(caller) => caller,
+    let hub = state.meta_mcp.events();
+    let prepared = hub.ok_or_else(|| "events are off".to_owned()).and_then(|hub| {
+        let caller = request_caller(state, hub, intake, invoke_scope, read_key)?;
+        Ok((hub, caller))
+    });
+    let (hub, caller) = match prepared {
+        Ok(prepared) => prepared,
         Err(why) => return JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
     };
     answer(hub, id, method, intake.params(), &caller).await

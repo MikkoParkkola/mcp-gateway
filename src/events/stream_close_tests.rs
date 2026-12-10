@@ -20,7 +20,7 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(15);
 /// Alice with a credential that ends `secs` from now.
 async fn open_expiring(f: &Fixture, secs: i64) -> Reader {
     let mut who = caller("alice");
-    who.credential.expires_at = Some(chrono::Utc::now() + chrono::TimeDelta::seconds(secs));
+    who.credential.expires_at = Some(super::stream_test_support::in_seconds(secs));
     let params = json!({ "name": NAME, "heartbeatMs": 5000 });
     Reader::of(f.open_as(who, params).await.expect("opened"))
 }
@@ -41,7 +41,7 @@ async fn terminal_item_is_atomic() {
     let f = fixture();
     let mut reader = f.open().await;
     assert_eq!(method(&reader.first), ACTIVE, "control: the stream opened");
-    let _revoked = f.revoke();
+    let _revoked = super::stream_test_support::revoke();
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT]);
     assert_eq!(code(&close[0]), -32024);
@@ -54,7 +54,7 @@ async fn terminated_is_followed_by_the_result_frame() {
     for cause in ["revoked", "removed", "schema"] {
         let f = fixture();
         let mut reader = f.open().await;
-        let _revoked = (cause == "revoked").then(|| f.revoke());
+        let _revoked = (cause == "revoked").then(super::stream_test_support::revoke);
         match cause {
             "removed" => f.probe.offered.store(false, Ordering::SeqCst),
             "schema" => *f.probe.input_schema.lock() = json!({"type": "object", "x": 1}),
@@ -180,7 +180,7 @@ async fn close_after_a_denied_frame_holds_one_slot_only() {
     let (reached, release) = f.hub.streams.after_record.arm();
     f.put("e1").await;
     crate::test_pause::within("the frame is recorded", reached.notified()).await;
-    let _revoked = f.revoke();
+    let _revoked = super::stream_test_support::revoke();
     release.notify_one();
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [TERMINATED, RESULT], "and no event frame");
@@ -192,7 +192,7 @@ async fn blocked_terminated_still_gets_the_result_frame() {
     let f = fixture();
     let mut reader = f.open().await;
     f.gate.block(TERMINATED);
-    let _revoked = f.revoke();
+    let _revoked = super::stream_test_support::revoke();
     let close = reader.terminal().await;
     assert_eq!(methods(&close), [RESULT]);
 }

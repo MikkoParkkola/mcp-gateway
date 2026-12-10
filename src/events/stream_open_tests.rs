@@ -102,6 +102,9 @@ fn annotate(f: &Fixture) {
     });
 }
 
+/// One case: the params, the headers sent, whether it opens, and what it is.
+type HeaderCase<'a> = (&'a Value, &'a [(&'a str, &'a str)], bool, &'a str);
+
 // 3.8 to 3.11: the annotated arguments and the Mcp-Param headers must be
 // the same set with the same values.
 #[tokio::test(start_paused = true)]
@@ -111,7 +114,7 @@ async fn mcp_param_headers_must_equal_the_annotated_arguments() {
     let with_tenant = json!({ "name": NAME, "arguments": {"tenant": "acme"} });
     let without = json!({ "name": NAME, "arguments": {"only": "x"} });
     let tenant = |value| [("Mcp-Param-Tenant", value)];
-    let cases: [(&Value, &[(&str, &str)], bool, &str); 5] = [
+    let cases: [HeaderCase<'_>; 5] = [
         (&with_tenant, &tenant("acme"), true, "control: they match"),
         (&with_tenant, &tenant("other"), false, "a mismatch"),
         (&with_tenant, &[], false, "a missing header"),

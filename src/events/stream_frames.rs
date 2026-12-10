@@ -26,7 +26,12 @@ impl Frames {
     }
 
     fn notification(method: &str, params: Value) -> Value {
-        json!({ "jsonrpc": "2.0", "method": method, "params": params })
+        let mut frame = serde_json::Map::new();
+        frame.insert("jsonrpc".to_owned(), json!("2.0"));
+        frame.insert("method".to_owned(), json!(method));
+        // Moved in, not copied: an occurrence's params can be a full body.
+        frame.insert("params".to_owned(), params);
+        Value::Object(frame)
     }
 
     /// The confirmation, at open and again after a gap: the one constructor,

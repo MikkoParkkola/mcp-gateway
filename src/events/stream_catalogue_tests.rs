@@ -143,7 +143,7 @@ async fn every_frame_is_judged() {
     f.put("e1").await;
     let _ = reader.frame().await;
     let _ = reader.frame().await;
-    let _revoked = f.revoke();
+    let _revoked = super::stream_test_support::revoke();
     let _ = reader.terminal().await;
     let judged = f.gate.judged.lock();
     let seen: Vec<&str> = judged.iter().map(method).collect();
@@ -206,7 +206,7 @@ async fn frame_shapes_match_the_sep_examples() {
         "params": { "cursor": cursor, "_meta": { KEY: "req-1" } }
     });
     assert_eq!(beat, heartbeat);
-    let _revoked = f.revoke();
+    let _revoked = super::stream_test_support::revoke();
     let close = reader.terminal().await;
     let forbidden = RpcError::forbidden();
     let terminated = json!({

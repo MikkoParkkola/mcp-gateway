@@ -185,7 +185,7 @@ async fn a_bound_credential_that_loses_admission_ends_its_stream() {
 async fn expiry_ends_the_stream_at_the_deadline() {
     let f = fixture();
     let mut who = super::stream_test_support::caller("alice");
-    who.credential.expires_at = Some(chrono::Utc::now() + chrono::TimeDelta::seconds(3));
+    who.credential.expires_at = Some(super::stream_test_support::in_seconds(3));
     let opened = tokio::time::Instant::now();
     let mut reader = f.open_for(who).await;
     let close = reader.terminal().await;
