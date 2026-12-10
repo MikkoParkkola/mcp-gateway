@@ -477,6 +477,13 @@ fn step_block(text: &str, name: &str) -> Option<String> {
     Some(block.join("\n") + "\n")
 }
 
+/// Clippy's docs-only guard, carried by every `check` step after its docs-only
+/// decision. It skips a step only when that decision succeeded and said
+/// docs-only (`scripts/ci/test_docs_only_gating.py` pins that), so it is no
+/// cannot-fail shape; the drift check takes it, and only it, out of the
+/// checked-in Linux block.
+const DOCS_ONLY_GUARD: &str = "        if: *not-docs-only\n";
+
 /// MIK-8502.DRIFT.1: the fixture steps equal the checked-in blocks.
 #[test]
 fn drift1_the_fixture_steps_equal_the_checked_in_blocks() {
@@ -488,7 +495,11 @@ fn drift1_the_fixture_steps_equal_the_checked_in_blocks() {
         "Registry ban, Windows (MIK-8449)",
     ] {
         let fixture = step_block(FIXTURE, name).expect(name);
-        let real = step_block(&checked_in, name).expect(name);
+        let mut real = step_block(&checked_in, name).expect(name);
+        // Exactly one guard on the Linux step, none on the Windows one.
+        let linux = usize::from(fixture.starts_with(LINUX_HEAD));
+        assert_eq!(real.matches(DOCS_ONLY_GUARD).count(), linux, "{name}: the guard");
+        real = real.replacen(DOCS_ONLY_GUARD, "", 1);
         assert_eq!(fixture, real, "{name}");
     }
 }
