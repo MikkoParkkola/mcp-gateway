@@ -57,6 +57,9 @@ mod provider_accept_tests;
 mod provider_bound_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod provider_scope_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod provider_tests;
 #[cfg(tp5)]
 #[cfg(test)]
@@ -448,6 +451,14 @@ where
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send {
         self.refresh_inner(account, current)
+    }
+
+    /// The configured scopes of the descriptor this provider was built with,
+    /// which a configuration reload replaces with a new provider.
+    fn google_scopes(&self, account: &AccountKey) -> Option<Vec<String>> {
+        let descriptor = self.descriptors.get(&account.backend_id)?;
+        let configured = || descriptor.scopes.clone().unwrap_or_default();
+        super::scope::is_google(descriptor).then(configured)
     }
 }
 
