@@ -267,6 +267,21 @@ async fn origins_compare_by_scheme_host_and_port() {
     }
 }
 
+/// A gateway URL with a path is refused before the saved key is read, even
+/// for the origin the login was saved for.
+#[tokio::test]
+async fn a_gateway_url_with_a_path_refuses_before_the_key_is_read() {
+    let dir = private_dir();
+    keychain_profile(dir.path(), "https://gw.invalid");
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let (out, sent) = api("https://gw.invalid/ui", None).await;
+    assert!(sent.is_empty(), "sent {sent:?}");
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    assert_ne!(code(&out), 0, "{}", out.stderr());
+    assert!(!out.stderr().contains(SAVED), "{}", out.stderr());
+}
+
 /// A token set to a value that is not Unicode refuses (exit 1); it is never
 /// read as unset, so the saved login is never consulted for it.
 #[cfg(unix)]
