@@ -262,6 +262,8 @@ async fn each_item_resumes_after_itself_and_start_before_the_page() {
     let page = f.read(&alice(), json!({}), Some(&start)).await;
     assert_eq!(tags(&page), ["e0", "e1", "e2"]);
     for (i, item) in page.occurrences.iter().enumerate() {
+        // No tenant guard on this fixture: nothing is attributed.
+        assert!(item.attribution.is_none() && item.attribution_keys.is_empty());
         let rest = f.read(&alice(), json!({}), Some(&item.cursor)).await;
         let want: Vec<String> = (i + 1..3).map(|n| format!("e{n}")).collect();
         assert_eq!(tags(&rest), want, "after item {i}");
