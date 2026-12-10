@@ -73,11 +73,3 @@ vulnerabilities:
     paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
     expired_at: 2027-01-02
     statement: 'npm''s bundled node-tar; reachable only when npm unpacks a package archive (operator-configured npx installs, including transitive dependencies); includes path traversal and symlink escape, not only DoS; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
-  - id: CVE-2026-140118
-    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
-    expired_at: 2027-01-02
-    statement: 'npm''s bundled node-tar (GHSA-343g-5v7x-x325, CWE-400, CWE-407): an uncapped linkpath drives a quadratic getDirs in async path reservation; heap-exhaustion DoS only; reachable only when npm unpacks a package archive (operator-configured npx installs); fixed only in tar 8; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
-  - id: CVE-2026-140119
-    paths: [usr/lib/node_modules/npm/node_modules/tar/package.json]
-    expired_at: 2027-01-02
-    statement: 'npm''s bundled node-tar (GHSA-5qxq-cgm8-6j7r, CWE-400, CWE-407): in async extract a deep symlink linkpath reaches a quadratic getDirs; heap-exhaustion DoS only; reachable only when npm unpacks a package archive (operator-configured npx installs); fixed only in tar 8; npm 12 cannot run tar 8 (pack fails: "source.once is not a function"); remove when npm supports tar 8.'
