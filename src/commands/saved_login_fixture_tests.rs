@@ -85,7 +85,9 @@ pub(crate) async fn echoing(status: u16) -> (String, Seen, tokio::task::JoinHand
 }
 
 /// [`echoing`], also logging the path of every request it received.
-pub(crate) async fn echoing_paths(status: u16) -> (String, Seen, Seen, tokio::task::JoinHandle<()>) {
+pub(crate) async fn echoing_paths(
+    status: u16,
+) -> (String, Seen, Seen, tokio::task::JoinHandle<()>) {
     let seen: Seen = Arc::default();
     let paths: Seen = Arc::default();
     let (log, path_log) = (seen.clone(), paths.clone());
