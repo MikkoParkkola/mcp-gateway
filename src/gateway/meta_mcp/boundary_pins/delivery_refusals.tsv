@@ -209,7 +209,6 @@ src/gateway/meta_mcp/upstream.rs	recover_task_result	note_refusal	1	not-delivere
 src/gateway/meta_mcp/visibility.rs	admin_capability_rule	Error::Forbidden{}	1	feeds	delivered by the route stage or the send chokepoint, both raised
 src/gateway/meta_mcp/visibility.rs	may_invoke_before_grants_explained	Error::Forbidden{}	1	feeds	the authorization refusal the route stage delivers and raises
 src/gateway/meta_mcp/visibility.rs	withheld_surfaced_in	audit_refusal	1	not-delivered	audit row
-src/gateway/router/accounts.rs	revoke_for	refusal	3	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/accounts/connections.rs	api_route	refusal	1	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/accounts/connections.rs	dispatch	refusal	5	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/accounts/journeys.rs	create	journey_refusal	1	no-record	accounts, SSE, start-up or admin UI: no call delivery
