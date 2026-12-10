@@ -14,6 +14,7 @@ use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
     Clock, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource, TokenTypeHint,
 };
+use crate::personal_accounts::scope::{ScopeComparison, compare_google, is_google};
 use crate::personal_accounts::service::{
     CredentialReleaseObserver, ProviderRefreshError, TokenRefresh,
 };
@@ -23,6 +24,11 @@ use crate::personal_accounts::storage::journey::{
 };
 use crate::personal_accounts::{AccountKey, GrantRecord, PersonalAccountStore};
 use crate::security::TransparencyLogger;
+
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "worker_callback_scope_tests.rs"]
+mod scope_tests;
 
 /// A minted state or binding is 43 characters (mirrors the store's own cap,
 /// which a binding for another journey never reaches).
@@ -208,6 +214,24 @@ fn provider_error(error: &str) -> (JourneyStatus, JourneyReason) {
     }
 }
 
+/// The scope half of step 9. A Google descriptor follows the shared rule
+/// (`scope.rs`); any other keeps the requested-subset rule.
+fn scope_refusal(
+    descriptor: &AccountDescriptor,
+    requested: &[String],
+    granted: &[String],
+) -> Option<JourneyReason> {
+    if !is_google(descriptor) {
+        let short = !requested.iter().all(|scope| granted.contains(scope));
+        return short.then_some(JourneyReason::ScopeMissing);
+    }
+    match compare_google(granted, requested) {
+        ScopeComparison::Equal => None,
+        ScopeComparison::Short => Some(JourneyReason::ScopeMissing),
+        ScopeComparison::Extra | ScopeComparison::Unmapped => Some(JourneyReason::ScopeMismatch),
+    }
+}
+
 /// Step 9. An omitted `scope` means the requested scopes (RFC 6749 §5.1).
 fn invalid_grant(descriptor: &AccountDescriptor, tokens: &TokenRefresh) -> Option<JourneyReason> {
     let requested = descriptor.scopes.as_deref().unwrap_or_default();
@@ -217,8 +241,8 @@ fn invalid_grant(descriptor: &AccountDescriptor, tokens: &TokenRefresh) -> Optio
         .as_ref()
         .and_then(|extra| extra.access_type)
         == Some(AccessType::Offline);
-    if !requested.iter().all(|scope| granted.contains(scope)) {
-        Some(JourneyReason::ScopeMissing)
+    if let Some(reason) = scope_refusal(descriptor, requested, granted) {
+        Some(reason)
     } else if !tokens.token_type.eq_ignore_ascii_case("bearer") || tokens.access_token.is_empty() {
         Some(JourneyReason::UnexpectedTokenForm)
     } else if offline && tokens.refresh_token.is_none() {

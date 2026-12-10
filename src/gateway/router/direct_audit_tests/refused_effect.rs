@@ -8,10 +8,8 @@ use super::*;
 
 /// The one delivery record in the log.
 fn only_attempt(fx: &Fixture) -> Value {
-    let all: Vec<Value> = std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    let all: Vec<Value> = log_rows(fx)
+        .into_iter()
         .filter(|entry| entry["event"] == "response_delivery_attempt")
         .collect();
     let [one] = all.as_slice() else {
@@ -150,10 +148,8 @@ fn injected() -> Value {
 
 /// The last delivery record in the log.
 fn last_attempt(fx: &Fixture) -> Value {
-    std::fs::read_to_string(&fx.path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    log_rows(fx)
+        .into_iter()
         .rfind(|entry| entry["event"] == "response_delivery_attempt")
         .expect("a delivery attempt")
 }

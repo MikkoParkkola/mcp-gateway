@@ -212,30 +212,45 @@ impl HeaderCheck<'_> {
             return Ok(());
         }
 
-        let Some(raw) = self.header_name else {
-            return Err(HeaderMismatch {
-                field: "Mcp-Name",
-                header: None,
-                body: self.body_name.map(str::to_string),
-            });
-        };
-        // Decoded before comparison, which the specification requires in as
-        // many words. Comparing raw would reject every non-ASCII tool name.
-        let Some(decoded) = decode_header_value(raw) else {
-            return Err(HeaderMismatch {
-                field: "Mcp-Name",
-                header: Some(raw.to_string()),
-                body: self.body_name.map(str::to_string),
-            });
-        };
-        if Some(decoded.as_str()) != self.body_name {
-            return Err(HeaderMismatch {
-                field: "Mcp-Name",
-                header: Some(decoded),
-                body: self.body_name.map(str::to_string),
-            });
-        }
-
-        Ok(())
+        check_mcp_name(self.header_name, self.body_name)
     }
+}
+
+/// Compare `Mcp-Name` (possibly sentinel-encoded) with the body field it
+/// mirrors. The one comparison: [`HeaderCheck::validate`] runs it for the
+/// methods of [`mcp_name_body_field`], and the router runs it for the
+/// `events/*` methods only while the gateway serves them (SEP-3415).
+///
+/// # Errors
+///
+/// Returns the mismatch when the header is absent, undecodable, or names
+/// something other than the body.
+pub(crate) fn check_mcp_name(
+    header_name: Option<&str>,
+    body_name: Option<&str>,
+) -> Result<(), HeaderMismatch> {
+    let Some(raw) = header_name else {
+        return Err(HeaderMismatch {
+            field: "Mcp-Name",
+            header: None,
+            body: body_name.map(str::to_string),
+        });
+    };
+    // Decoded before comparison, which the specification requires in as
+    // many words. Comparing raw would reject every non-ASCII tool name.
+    let Some(decoded) = decode_header_value(raw) else {
+        return Err(HeaderMismatch {
+            field: "Mcp-Name",
+            header: Some(raw.to_string()),
+            body: body_name.map(str::to_string),
+        });
+    };
+    if Some(decoded.as_str()) != body_name {
+        return Err(HeaderMismatch {
+            field: "Mcp-Name",
+            header: Some(decoded),
+            body: body_name.map(str::to_string),
+        });
+    }
+    Ok(())
 }

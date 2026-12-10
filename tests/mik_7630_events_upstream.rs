@@ -461,8 +461,8 @@ async fn t39e_websocket_resource_updates_become_events() {
     .await;
 }
 
-/// T39f: a URI outside the catalogue is refused for everyone (`-32012`), a
-/// principal who cannot reach the backend does not see the event (`-32011`),
+/// T39f: a URI outside the catalogue is refused for everyone (`-32024`), a
+/// principal who cannot reach the backend does not see the event (`-32023`),
 /// and neither opens anything upstream.
 #[tokio::test]
 async fn t39f_uri_and_backend_access_are_checked_at_subscribe() {
@@ -484,7 +484,7 @@ async fn t39f_uri_and_backend_access_are_checked_at_subscribe() {
             .await;
         assert_eq!(
             error(&answer)["code"],
-            -32012,
+            -32024,
             "uri outside the catalogue: {answer}"
         );
     }
@@ -497,7 +497,7 @@ async fn t39f_uri_and_backend_access_are_checked_at_subscribe() {
         .await;
     assert_eq!(
         error(&answer)["code"],
-        -32011,
+        -32023,
         "backend invisible to carol: {answer}"
     );
     tokio::time::sleep(QUIET).await;
