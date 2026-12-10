@@ -36,7 +36,6 @@ pub(crate) struct TapPage {
     /// Resumes before the first occurrence this page owes: the given
     /// position, the head for a read without one, or the oldest retained
     /// when truncated.
-    #[cfg_attr(not(test), expect(dead_code, reason = "events/stream reads it"))]
     pub start: String,
     /// The head as of this read: what it judged `more` and `truncated` on.
     pub head: String,
@@ -54,7 +53,6 @@ pub(crate) struct Tapped {
     /// The delivery body, scanned for this reader, as a webhook receives it.
     pub(super) body: Vec<u8>,
     /// Resumes right after this occurrence.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by events/stream"))]
     pub(super) cursor: String,
     /// What the data named before redaction, as fan-out takes it; for the
     /// answer path's tenant read verdict.
@@ -349,6 +347,13 @@ impl EventsHub {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Whether `cursor` was sealed for `caller` on `name`: the unseal alone,
+    /// with no ring read, for a caller who may no longer read the type.
+    pub(super) fn tap_cursor_owned(&self, caller: &Caller, name: &str, cursor: &str) -> bool {
+        let principal = caller.principal.as_deref().unwrap_or_default();
+        self.tap.open(cursor, name, principal).is_some()
+    }
+
     /// Whether `principal`, reading with `arguments`, may receive `event`:
     /// the per-occurrence checks fan-out runs for a subscription.
     async fn reader_admits(
@@ -388,8 +393,9 @@ impl EventsHub {
     /// occurrences or the reader's place was lost.
     ///
     /// Returns scanned, per-reader bodies; the tenant read verdict (`read_key`)
-    /// is applied by the answer path: `outbound::answer` for poll, `StreamJudge`
-    /// per frame for stream.
+    /// is applied per occurrence by the reader: `outbound::callback_frame` for
+    /// poll (the dispatcher's whole-answer judge is defence in depth), and
+    /// `StreamJudge` per frame for stream.
     ///
     /// Re-checked on every read: the type's scope, and an API key against
     /// the live config. Any other credential was proved by the transport for

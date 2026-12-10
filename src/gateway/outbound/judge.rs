@@ -151,6 +151,34 @@ fn scan(guard: &TenantGuard, payload: &Payload) -> ReadAttribution {
     ReadAttribution::of(tenants, uninspected)
 }
 
+/// [`scan`] of an `events/poll` page whose pre-redaction reads the read
+/// scope noted (`tenant_reads::note_redacted_page`): there a redaction marker
+/// stands for a read already judged per occurrence, so it is blanked rather
+/// than read as an unread document. Every other answer keeps the fail-closed
+/// reading of a marker.
+fn scan_unmarked(guard: &TenantGuard, payload: &Payload) -> ReadAttribution {
+    let Payload::Response(response) = payload else {
+        return scan(guard, payload);
+    };
+    let mut response = response.clone();
+    if let Some(result) = response.result.as_mut() {
+        blank_markers(result);
+    }
+    scan(guard, &Payload::Response(response))
+}
+
+/// Every string in `value` that is exactly the redaction marker, emptied.
+fn blank_markers(value: &mut Value) {
+    match value {
+        Value::String(text) if text == crate::security::firewall::redactor::REDACTED => {
+            text.clear();
+        }
+        Value::Array(items) => items.iter_mut().for_each(blank_markers),
+        Value::Object(map) => map.values_mut().for_each(blank_markers),
+        _ => {}
+    }
+}
+
 /// Check the frame's attribution against `key`'s history and reserve it.
 /// `block` withholds an over frame instead of reserving it.
 fn assess(
@@ -227,7 +255,11 @@ pub(crate) fn delivered(
         return OutboundFrame::unjudged(payload);
     };
     let block = mode == CrossTenantReads::Block;
-    let mut attribution = scan(guard, &payload);
+    let mut attribution = if crate::security::tenant_reads::markers_covered() {
+        scan_unmarked(guard, &payload)
+    } else {
+        scan(guard, &payload)
+    };
     // The request's tenants are read only by an answer that delivered a
     // result. An error answer (a refusal above all) charges only what its
     // own payload names, so a refused B request does not count as a read of

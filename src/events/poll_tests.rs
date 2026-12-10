@@ -451,15 +451,15 @@ fn idle_rate_buckets_are_dropped_past_the_bound() {
     let t0 = std::time::Instant::now();
     for n in 0..8 {
         let id = format!("p{n}");
-        rates.take_bounded(&id, t0, 4).expect("a token");
+        rates.take_bounded(&id, || t0, 4).expect("a token");
     }
     for _ in 0..255 {
-        let _ = rates.take_bounded("busy", t0, usize::MAX);
+        let _ = rates.take_bounded("busy", || t0, usize::MAX);
     }
     assert_eq!(rates.len(), 9);
     // A second later the eight idle ones are full again; "busy" is not.
     let later = t0 + std::time::Duration::from_secs(1);
-    rates.take_bounded("new", later, 4).expect("a token");
+    rates.take_bounded("new", || later, 4).expect("a token");
     assert_eq!(rates.len(), 2, "busy and new remain");
 }
 

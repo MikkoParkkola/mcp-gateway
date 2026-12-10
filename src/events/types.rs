@@ -67,23 +67,15 @@ impl RpcError {
         Self::new(RESOURCE_EXHAUSTED, "ResourceExhausted", Some(data))
     }
 
-    /// [`UNSUPPORTED`]: a delivery mode other than `webhook`.
-    pub(crate) fn unsupported_mode(mode: &Value) -> Self {
-        Self::new(
-            UNSUPPORTED,
-            "Unsupported",
-            Some(json!({ "feature": "deliveryMode", "value": mode })),
-        )
-    }
-
-    /// [`UNSUPPORTED`]: delivery `mode` (`poll`, `push`) of a type the tap
-    /// does not serve, naming why.
-    pub(crate) fn unsupported_delivery(mode: &str, why: super::delivery::NoTap) -> Self {
-        Self::new(
-            UNSUPPORTED,
-            "Unsupported",
-            Some(json!({ "feature": "deliveryMode", "value": mode, "reason": why.as_str() })),
-        )
+    /// [`UNSUPPORTED`]: a delivery mode this type is not offered in: a mode
+    /// other than `webhook` at subscribe, or `poll`/`push` of a type the tap
+    /// does not serve, which names `why`.
+    pub(crate) fn unsupported_mode(mode: &Value, why: Option<super::delivery::NoTap>) -> Self {
+        let mut data = json!({ "feature": "deliveryMode", "value": mode });
+        if let Some(why) = why {
+            data["reason"] = json!(why.as_str());
+        }
+        Self::new(UNSUPPORTED, "Unsupported", Some(data))
     }
 
     /// `-32000`: the backend could not be started to learn its transport, the

@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use super::delivery::{
     MaxAge, NoTap, delivery_modes, max_age, page, restart_at_head, tap_delivery,
 };
-use super::tap::TapRead;
 use super::types::{EventDescriptor, RpcError, SourceKind, UNSUPPORTED, Visibility};
 use crate::error::rpc_codes::INVALID_PARAMS;
 
@@ -84,7 +83,7 @@ fn events_list_advertises_poll_only_where_the_tap_serves() {
 // FEN.2: the refusal is -32026 naming the mode and the reason.
 #[test]
 fn unsupported_delivery_names_mode_and_reason() {
-    let e = RpcError::unsupported_delivery("poll", NoTap::DemandDriven);
+    let e = RpcError::unsupported_mode(&json!("poll"), Some(NoTap::DemandDriven));
     assert_eq!(e.code, UNSUPPORTED);
     assert_eq!(
         e.data,
@@ -139,42 +138,27 @@ fn max_age_with_cursor_restarts_at_head() {
     }
 }
 
-fn restarted(more: bool, truncated: bool) -> super::tap::TapPage {
-    match restart_at_head(TapRead::Page(page("c", "h", truncated, more))) {
-        TapRead::Page(p) => p,
-        TapRead::Denied { .. } => panic!("a page stays a page"),
-    }
+/// A restart from a page the tap called `more`, judged `owed` by the reader.
+fn restarted(owed: bool, truncated: bool) -> super::tap::TapPage {
+    restart_at_head(page("c", "h", truncated, true), owed)
 }
 
 // POLL.2: a cursor behind the head restarts from now, truncated, never an
 // error.
 #[test]
 fn max_age_with_stale_cursor_restarts_from_now_truncated() {
-    for (more, truncated) in [(true, false), (false, true), (true, true)] {
-        let p = restarted(more, truncated);
+    for (owed, truncated) in [(true, false), (false, true), (true, true)] {
+        let p = restarted(owed, truncated);
         assert_eq!((p.cursor.as_str(), p.start.as_str()), ("h", "h"));
         assert!(p.truncated && !p.more && p.occurrences.is_empty());
     }
 }
 
-// A caller already at the head is answered from it, not truncated.
+// A caller already at the head is answered from it, not truncated, even
+// when the tap's `more` counted occurrences its tenant verdict withholds.
 #[test]
 fn max_age_with_current_cursor_is_not_truncated() {
     let p = restarted(false, false);
     assert_eq!(p.cursor, "h");
     assert!(!p.truncated && !p.more);
-}
-
-// A refusal is not turned into a page.
-#[test]
-fn restart_at_head_passes_denied_through() {
-    let read = restart_at_head(TapRead::Denied {
-        cursor_was_ours: true,
-    });
-    assert!(matches!(
-        read,
-        TapRead::Denied {
-            cursor_was_ours: true
-        }
-    ));
 }

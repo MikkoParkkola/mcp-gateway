@@ -5,9 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::EventsHub;
-use super::rpc::Caller;
-use super::tap::{TapPage, TapRead};
+use super::tap::TapPage;
 use super::types::{EventDescriptor, RpcError, SourceKind, Visibility};
 
 /// Why an event type offers no tap delivery, poll or push.
@@ -67,11 +65,11 @@ pub(crate) enum MaxAge {
     RestartAtHead,
 }
 
-/// `maxAgeMs` of `params`, type-checked before anything else: a
-/// non-negative integer, else `-32602`.
+/// `maxAgeMs` of `params`, type-checked before anything else: when sent, a
+/// non-negative integer, else `-32602` (null included).
 pub(crate) fn max_age(params: &Value) -> Result<MaxAge, RpcError> {
     match params.get("maxAgeMs") {
-        None | Some(Value::Null) => return Ok(MaxAge::Ignored),
+        None => return Ok(MaxAge::Ignored),
         Some(age) if age.as_u64().is_none() => return Err(RpcError::invalid("maxAgeMs")),
         Some(_) => {}
     }
@@ -81,39 +79,20 @@ pub(crate) fn max_age(params: &Value) -> Result<MaxAge, RpcError> {
     Ok(MaxAge::RestartAtHead)
 }
 
-/// The answer to a `max = 0` read under [`MaxAge::RestartAtHead`]: no
-/// occurrences, the cursor at the head, truncated when the given cursor
-/// was behind it. A refusal passes through.
-pub(super) fn restart_at_head(read: TapRead) -> TapRead {
-    let TapRead::Page(page) = read else {
-        return read;
-    };
-    TapRead::Page(TapPage {
+/// The answer under [`MaxAge::RestartAtHead`], from a `max = 0` read of the
+/// given cursor: no occurrences, the cursor at the head. Truncated when
+/// occurrences were lost (`page.truncated`) or when `owed`: the reader's own
+/// verdict that one it may receive lay between the cursor and the head. The
+/// tap's `more` alone is not that verdict: it also counts occurrences the
+/// tenant verdict would withhold.
+pub(super) fn restart_at_head(page: TapPage, owed: bool) -> TapPage {
+    TapPage {
         occurrences: Vec::new(),
         cursor: page.head.clone(),
         start: page.head.clone(),
-        truncated: page.more || page.truncated,
+        truncated: page.truncated || owed,
         more: false,
         head: page.head,
-    })
-}
-
-impl EventsHub {
-    /// A read under `maxAgeMs`: `None` when it is ignored, so the caller
-    /// reads as usual; else the restarted answer.
-    pub(super) async fn read_max_age(
-        &self,
-        caller: &Caller,
-        name: &str,
-        arguments: &Value,
-        params: &Value,
-    ) -> Result<Option<TapRead>, RpcError> {
-        if max_age(params)? == MaxAge::Ignored {
-            return Ok(None);
-        }
-        let cursor = params["cursor"].as_str();
-        let read = self.read_after(caller, name, arguments, cursor, 0).await;
-        Ok(Some(restart_at_head(read)))
     }
 }
 

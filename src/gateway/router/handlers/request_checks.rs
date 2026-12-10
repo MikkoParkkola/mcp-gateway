@@ -131,8 +131,8 @@ pub(in crate::gateway::router) fn request_check_refusal(
             ));
         }
 
-        // SEP-3415: `events/subscribe` and `events/unsubscribe` mirror
-        // `params.name`, but only where this gateway serves them. With events
+        // SEP-3415: `events/subscribe`, `events/unsubscribe` and `events/poll`
+        // mirror `params.name`, but only where this gateway serves them. With events
         // off they are no methods here and keep the answer they had, which is
         // why they are not in the unconditional table `validate` reads. The
         // guard is the one the dispatcher's events arm uses.

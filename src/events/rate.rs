@@ -40,38 +40,53 @@ impl RateLimits {
 
     /// Take a token for `id`, or say how long until one is free.
     pub(crate) fn take(&self, id: &str, now: Instant) -> Result<(), Duration> {
-        let mut buckets = self.buckets.lock();
+        Self::take_in(&mut self.buckets.lock(), self, id, now)
+    }
+
+    /// [`Self::take`] under a held lock. A bucket's refill time never moves
+    /// back, so a take seen out of order credits no interval twice.
+    fn take_in(
+        buckets: &mut HashMap<String, Bucket>,
+        limits: &Self,
+        id: &str,
+        now: Instant,
+    ) -> Result<(), Duration> {
         let bucket = buckets.entry(id.to_owned()).or_insert(Bucket {
-            tokens: self.capacity,
+            tokens: limits.capacity,
             at: now,
         });
         let elapsed = now.saturating_duration_since(bucket.at).as_secs_f64();
-        bucket.tokens = (bucket.tokens + elapsed * self.per_second).min(self.capacity);
-        bucket.at = now;
+        bucket.tokens = (bucket.tokens + elapsed * limits.per_second).min(limits.capacity);
+        bucket.at = bucket.at.max(now);
         if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
             Ok(())
         } else {
             Err(Duration::from_secs_f64(
-                (1.0 - bucket.tokens) / self.per_second,
+                (1.0 - bucket.tokens) / limits.per_second,
             ))
         }
     }
 
     /// [`Self::take`] for a keyspace with no `retain` of its own: once more
     /// than `keep` buckets exist, full ones are dropped first. A full bucket
-    /// is idle and holds nothing a fresh one would not.
-    pub(crate) fn take_bounded(&self, id: &str, now: Instant, keep: usize) -> Result<(), Duration> {
-        {
-            let mut buckets = self.buckets.lock();
-            if buckets.len() > keep {
-                buckets.retain(|_, b| {
-                    let elapsed = now.saturating_duration_since(b.at).as_secs_f64();
-                    b.tokens + elapsed * self.per_second < self.capacity
-                });
-            }
+    /// is idle and holds nothing a fresh one would not. `now` is read under
+    /// the lock, so concurrent takes see the clock in lock order.
+    pub(crate) fn take_bounded(
+        &self,
+        id: &str,
+        now: impl FnOnce() -> Instant,
+        keep: usize,
+    ) -> Result<(), Duration> {
+        let mut buckets = self.buckets.lock();
+        let now = now();
+        if buckets.len() > keep {
+            buckets.retain(|_, b| {
+                let elapsed = now.saturating_duration_since(b.at).as_secs_f64();
+                b.tokens + elapsed * self.per_second < self.capacity
+            });
         }
-        self.take(id, now)
+        Self::take_in(&mut buckets, self, id, now)
     }
 
     /// Test-only: how many buckets exist.

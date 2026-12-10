@@ -381,8 +381,10 @@ impl Drop for TicketInner {
 
 #[cfg(feature = "firewall")]
 tokio::task_local! {
-    /// The attribution the request in this scope read before transforms.
-    static READS: RefCell<(Arc<Firewall>, ReadAttribution)>;
+    /// The attribution the request in this scope read before transforms, and
+    /// whether its answer is an `events/poll` page whose redaction markers
+    /// stand for those reads ([`note_redacted_page`]).
+    static READS: RefCell<(Arc<Firewall>, ReadAttribution, bool)>;
 }
 
 #[cfg(feature = "firewall")]
@@ -395,7 +397,7 @@ pub(crate) async fn with_read_scope<F: Future>(
 ) -> (F::Output, ReadAttribution) {
     READS
         .scope(
-            RefCell::new((firewall, ReadAttribution::default())),
+            RefCell::new((firewall, ReadAttribution::default(), false)),
             async {
                 let output = future.await;
                 let noted = READS.with(|cell| std::mem::take(&mut cell.borrow_mut().1));
@@ -414,7 +416,7 @@ pub(crate) fn note_read(value: &Value) -> Option<ReadAttribution> {
     READS
         .try_with(|cell| {
             let mut cell = cell.borrow_mut();
-            let (firewall, noted) = &mut *cell;
+            let (firewall, noted, _) = &mut *cell;
             let guard = firewall.tenant_guard();
             if !guard.attributes() {
                 return None;
@@ -434,7 +436,7 @@ pub(crate) fn note_read(value: &Value) -> Option<ReadAttribution> {
 pub(crate) fn note_restored(stored: Option<&ReadAttribution>) {
     let _ = READS.try_with(|cell| {
         let mut cell = cell.borrow_mut();
-        let (firewall, noted) = &mut *cell;
+        let (firewall, noted, _) = &mut *cell;
         if !firewall.tenant_guard().attributes() {
             return;
         }
@@ -484,10 +486,25 @@ pub(crate) fn noted() -> Option<ReadAttribution> {
 }
 
 /// Note the pre-redaction reads of an `events/poll` page, each occurrence
-/// already judged on its own: the answer's redaction markers stand for them.
+/// already judged on its own: the answer's redaction markers stand for them,
+/// so the whole-answer judge does not read a marker as an unread document
+/// ([`markers_covered`]). Only the poll handler calls this.
 #[cfg(feature = "firewall")]
 pub(crate) fn note_redacted_page(read: Option<ReadAttribution>) {
-    note_attribution(read);
+    let _ = READS.try_with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some(read) = &read {
+            cell.1.extend(read);
+        }
+        cell.2 = true;
+    });
+}
+
+/// Whether the answer in this scope is a poll page whose markers its noted
+/// reads cover. `false` outside a scope: every other answer fails closed.
+#[cfg(feature = "firewall")]
+pub(crate) fn markers_covered() -> bool {
+    READS.try_with(|cell| cell.borrow().2).unwrap_or(false)
 }
 
 /// Without the firewall nothing is attributed.
