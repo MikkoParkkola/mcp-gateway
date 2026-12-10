@@ -66,7 +66,7 @@ def findings(root: Path, patterns) -> dict[str, str]:
         for (names, inline, files), (_, _, alt_files) in zip(mods, alt):
             name = "::".join(names)
             if inline:
-                out[rel] = f"{rel}: inline #[cfg(test)] mod {name} is scanned by CodeQL; move the tests to {tests_file(source)}"
+                out[f"{rel}:{name}"] = f"{rel}:{name}: inline #[cfg(test)] mod {name} is scanned by CodeQL; move the tests to {tests_file(source)}"
                 continue
             loaded = [c for c in [*files, *alt_files] if c.is_file()]
             if not loaded:

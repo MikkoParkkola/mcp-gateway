@@ -45,12 +45,12 @@ class InlineTestModules(unittest.TestCase):
         self.assertIn("move the tests to a_tests.rs", run.stdout)
 
     def test_an_allowlisted_inline_mod_passes(self):
-        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n"}, allowlist="src/a.rs\n")
+        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n"}, allowlist="src/a.rs:tests\n")
         run = self.run_check(root)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_a_stale_allowlist_entry_is_refused(self):
-        root = self.tree({"src/a.rs": "fn f() {}\n"}, allowlist="src/a.rs\n")
+        root = self.tree({"src/a.rs": "fn f() {}\n"}, allowlist="src/a.rs:tests\n")
         run = self.run_check(root)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("drop it from the list", run.stdout)
@@ -80,6 +80,12 @@ class InlineTestModules(unittest.TestCase):
         run = self.run_check(root)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    def test_a_second_inline_test_module_in_an_allowlisted_file_is_refused(self):
+        root = self.tree({"src/a.rs": "#[cfg(test)]\nmod tests {}\n#[cfg(test)]\nmod more {}\n"}, allowlist="src/a.rs:tests\n")
+        run = self.run_check(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a.rs:more:", run.stdout)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
@@ -102,7 +108,7 @@ class InlineTestModules(unittest.TestCase):
         })
         run = self.run_check(root, "--write")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual((root / ALLOWLIST).read_text(), "src/a/mod.rs:foo\nsrc/b.rs\n")
+        self.assertEqual((root / ALLOWLIST).read_text(), "src/a/mod.rs:foo\nsrc/b.rs:tests\n")
         self.assertEqual(self.run_check(root).returncode, 0)
 
 
