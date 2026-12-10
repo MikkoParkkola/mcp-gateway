@@ -17,7 +17,6 @@ src/capability/executor	4
 src/capability/openapi	5
 src/capability/schema_validator	4
 src/capability/validator	1
-src/chains	1
 src/cli	1
 src/commands	2
 src/commands/cap	1
@@ -91,7 +90,6 @@ src/protocol	4
 src/protocol/continuation	1
 src/protocol_imports	1
 src/protocol_revision_telemetry	3
-src/provider	5
 src/provider/transforms	3
 src/ranking	2
 src/registry	2
@@ -108,7 +106,6 @@ src/security/ssrf	4
 src/semantic_search	1
 src/skills	5
 src/tool_profiles	3
-src/tracing_context	4
 src/transform/pipeline	4
 src/transport	5
 src/transport/http	2

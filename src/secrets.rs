@@ -119,14 +119,6 @@ impl SecretResolver {
     /// One pass over `value`: a resolved secret is data and is never scanned
     /// for another reference.
     ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # use mcp_gateway::secrets::SecretResolver;
-    /// let resolver = SecretResolver::new();
-    /// let resolved = resolver.resolve("Bearer {keychain.my-api-token}").unwrap();
-    /// ```
-    ///
     /// # Errors
     ///
     /// Returns an error if a keychain entry is not found or cannot be accessed.

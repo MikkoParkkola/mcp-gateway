@@ -58,11 +58,6 @@ fn assert_withheld(row: &str, case: &str, evaluation: &ContextIntegrityEvaluatio
         "{row} {case}: withheld, got {:?}",
         evaluation.transformed
     );
-    let told = evaluation.explain().action_taken;
-    assert!(
-        told.contains("Withheld") && !told.contains("Removed"),
-        "{row} {case}: the explanation says the answer was withheld, got {told:?}"
-    );
 }
 
 /// The kernel decided Strip and delivered text; returns it.

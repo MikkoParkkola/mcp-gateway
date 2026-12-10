@@ -235,9 +235,9 @@ class Stub:
         if method in ("events/subscribe", "events/unsubscribe"):
             who = self.principal(headers)
             if who is None:
-                return err(-32012, "Forbidden")
+                return err(-32024, "Forbidden")
             if params.get("name") != EVENT["name"]:
-                return err(-32011, "NotFound", {"kind": "event"})
+                return err(-32023, "NotFound", {"kind": "event"})
             args = params.get("arguments") or {}
             if not isinstance(args.get("topic"), str) or set(args) - {"topic"}:
                 return err(-32602, "InvalidParams")
@@ -260,7 +260,7 @@ class Stub:
             if (who, url) not in self.verified:
                 reason = self.challenge(url, key, sid)
                 if reason:
-                    return err(-32015, "CallbackEndpointError", {"reason": reason})
+                    return err(-32027, "CallbackEndpointError", {"reason": reason})
                 self.verified.add((who, url))
             ttl = params.get("ttlMs", DEFAULT_TTL_MS)
             exp = None if ttl is None else (datetime.now(timezone.utc)

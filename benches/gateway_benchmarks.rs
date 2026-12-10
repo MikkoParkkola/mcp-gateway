@@ -28,16 +28,12 @@ use mcp_gateway::{
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 fn make_tool(name: &str) -> Tool {
-    Tool {
-        name: name.to_string(),
-        title: None,
-        description: Some(format!("Benchmark tool {name}")),
-        input_schema: json!({"type": "object", "properties": {"arg": {"type": "string"}}}),
-        output_schema: None,
-        annotations: None,
-        role: None,
-        projection: None,
-    }
+    serde_json::from_value(json!({
+        "name": name,
+        "description": format!("Benchmark tool {name}"),
+        "inputSchema": {"type": "object", "properties": {"arg": {"type": "string"}}},
+    }))
+    .expect("a valid tool definition")
 }
 
 /// Build a registry pre-loaded with `n` tools across a single server.

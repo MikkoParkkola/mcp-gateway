@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use super::consent::{GuardedCommit, GuardedCommitError};
 use super::revoke::RevocationMaterial;
+use super::scope::{ScopeComparison, compare_google};
 use super::{
     AccountError, AccountKey, AccountLookup, FenceOutcome, ForceClaim, GrantRecord, GrantVersion,
     PersonalAccountStore, RefreshOutcome,
@@ -68,6 +69,13 @@ pub(crate) trait RefreshProvider: Send + Sync {
         account: &AccountKey,
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send;
+
+    /// The scopes the account's CURRENT descriptor configures, when that
+    /// descriptor follows the Google scope rule (`scope.rs`). `None` keeps the
+    /// provider-neutral refresh rule.
+    fn google_scopes(&self, _account: &AccountKey) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// Lets custody and the consent journey share ONE provider, so a code exchange
@@ -79,6 +87,10 @@ impl<T: RefreshProvider> RefreshProvider for Arc<T> {
         current: &GrantRecord,
     ) -> impl Future<Output = Result<TokenRefresh, ProviderRefreshError>> + Send {
         T::refresh(self, account, current)
+    }
+
+    fn google_scopes(&self, account: &AccountKey) -> Option<Vec<String>> {
+        T::google_scopes(self, account)
     }
 }
 
@@ -229,6 +241,26 @@ fn expired(record: &GrantRecord) -> bool {
     record.expires_at <= now
 }
 
+/// The provider-neutral refresh rule, for descriptors the Google rule does
+/// not cover: the authorization epoch the refreshed grant carries.
+fn neutral_epoch(current: &GrantRecord, scopes: &[String]) -> Result<u64, AccountServiceError> {
+    if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
+        // A refresh may narrow what the user granted. It may never widen
+        // it: that is a new consent, and the user has not given it.
+        return Err(AccountServiceError::ScopeBroadeningRefused);
+    }
+    // Narrower is a DIFFERENT authorization, so the epoch moves and every
+    // lease issued under the old one is retired by that alone.
+    if scopes.len() < current.scopes.len() {
+        Ok(current
+            .authorization_epoch
+            .checked_add(1)
+            .ok_or(AccountError::StorageUnavailable)?)
+    } else {
+        Ok(current.authorization_epoch)
+    }
+}
+
 /// In-process layer between the durable store and crate-internal callers.
 pub(crate) struct AccountService<P, O> {
     store: PersonalAccountStore,
@@ -285,6 +317,9 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             return Ok(lease_of(account, &current));
         }
         let expected = version_of(&current);
+        if let Some(fenced) = self.fence_held_drift(account, &current, &expected) {
+            return fenced;
+        }
         match self.provider.refresh(account, &current).await {
             Ok(rotated) => self.apply(account, &current, &expected, rotated),
             // Transient. Nothing durable moves, so the account stays connected
@@ -302,8 +337,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
     /// marked force-tried BEFORE the provider is asked, whatever it answers,
     /// so neither an unavailable provider nor a restart buys a second one. A
     /// lease the store has already rotated past asks nobody: the next call
-    /// presents the newer token. Only the provider can fence the account:
-    /// a 401 alone never does.
+    /// presents the newer token. A 401 alone never fences the account. Two
+    /// things can: the provider rejecting the grant, and, for a Google
+    /// account, held scopes that already differ from the current descriptor,
+    /// which fence it here before any provider call (`fence_held_drift`).
     pub(crate) async fn refresh_after_rejection(
         &self,
         lease: &CredentialLease,
@@ -317,6 +354,10 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             return Ok(RejectionOutcome::Stale);
         }
         let expected = version_of(&current);
+        // The fence only ever answers with a refusal, as below.
+        if let Some(fenced) = self.fence_held_drift(account, &current, &expected) {
+            return fenced.map(|_| RejectionOutcome::Stale);
+        }
         match self.store.claim_forced_refresh(account, &expected)? {
             ForceClaim::Claimed => {}
             ForceClaim::AlreadyForced => return Ok(RejectionOutcome::AlreadyForced),
@@ -459,21 +500,23 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
         let mut scopes = rotated.scopes.unwrap_or_else(|| current.scopes.clone());
         scopes.sort();
         scopes.dedup();
-        if scopes.iter().any(|scope| !current.scopes.contains(scope)) {
-            // A refresh may narrow what the user granted. It may never widen
-            // it: that is a new consent, and the user has not given it.
-            return Err(AccountServiceError::ScopeBroadeningRefused);
-        }
-        // Narrower is a DIFFERENT authorization, so the epoch moves and every
-        // lease issued under the old one is retired by that alone.
-        let narrowed = scopes.len() < current.scopes.len();
-        let authorization_epoch = if narrowed {
-            current
-                .authorization_epoch
-                .checked_add(1)
-                .ok_or(AccountError::StorageUnavailable)?
-        } else {
-            current.authorization_epoch
+        let authorization_epoch = match self.google_comparison(account, &scopes) {
+            // The Google rule (`scope.rs`): the held set was checked against
+            // the CURRENT descriptor before the provider was asked
+            // (`fence_held_drift`); the new set must match it too. Anything
+            // else needs a new consent, so the grant is fenced the way a
+            // rejected one is.
+            Some(ScopeComparison::Equal) => current.authorization_epoch,
+            Some(comparison) => {
+                tracing::warn!(
+                    ?comparison,
+                    set = "refreshed",
+                    scopes = ?scopes,
+                    "refresh scopes differ from the account descriptor; fencing"
+                );
+                return self.fence_after_invalid_grant(account, expected);
+            }
+            None => neutral_epoch(current, &scopes)?,
         };
         let next = GrantRecord {
             token_revision: current
@@ -517,6 +560,40 @@ impl<P: RefreshProvider, O: CredentialReleaseObserver> AccountService<P, O> {
             // rejection has nothing to apply to and nothing was written.
             FenceOutcome::Superseded => Err(self.superseded(account)),
         }
+    }
+
+    /// The Google rule's verdict on `scopes` against the account's CURRENT
+    /// descriptor; `None` when that descriptor does not follow the rule.
+    fn google_comparison(
+        &self,
+        account: &AccountKey,
+        scopes: &[String],
+    ) -> Option<ScopeComparison> {
+        let configured = self.provider.google_scopes(account)?;
+        Some(compare_google(scopes, &configured))
+    }
+
+    /// Fence a Google grant whose HELD scopes already differ from the
+    /// descriptor, before any provider round trip: the drift is known now, so
+    /// an unavailable provider must not keep the grant connected. `None`
+    /// means the refresh carries on.
+    fn fence_held_drift(
+        &self,
+        account: &AccountKey,
+        current: &GrantRecord,
+        expected: &GrantVersion,
+    ) -> Option<Result<CredentialLease, AccountServiceError>> {
+        let comparison = self.google_comparison(account, &current.scopes)?;
+        if comparison == ScopeComparison::Equal {
+            return None;
+        }
+        tracing::warn!(
+            ?comparison,
+            set = "held",
+            scopes = ?current.scopes,
+            "held scopes differ from the account descriptor; fencing"
+        );
+        Some(self.fence_after_invalid_grant(account, expected))
     }
 
     /// Why a rotation lost, in the caller's vocabulary. The compare-and-swap

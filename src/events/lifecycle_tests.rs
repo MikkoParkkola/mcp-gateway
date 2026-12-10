@@ -669,3 +669,6 @@ mod revoke_notice;
 
 #[path = "lifecycle_unsub_durable_tests.rs"]
 mod unsub_durable;
+
+#[path = "sep3415_codes_tests.rs"]
+mod sep3415_codes;

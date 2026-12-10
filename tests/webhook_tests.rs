@@ -7,14 +7,30 @@ use std::sync::Arc;
 
 use mcp_gateway::backend::BackendRegistry;
 use mcp_gateway::capability::{
-    AuthConfig, CacheConfig, CapabilityDefinition, CapabilityMetadata, ProvidersConfig,
-    SchemaDefinition, WebhookDefinition, WebhookTransform,
+    CapabilityDefinition, WebhookDefinition, WebhookTransform, parse_capability,
 };
 use mcp_gateway::config::StreamingConfig;
 use mcp_gateway::config::WebhookConfig;
 use mcp_gateway::gateway::{NotificationMultiplexer, WebhookRegistry};
-use mcp_gateway::transform::TransformConfig;
 use serde_json::json;
+
+/// A capability with no webhooks yet; each test sets `webhooks` itself.
+fn capability_named(name: &str, description: &str) -> CapabilityDefinition {
+    parse_capability(&format!(
+        r"
+name: {name}
+description: {description}
+providers:
+  primary:
+    service: rest
+    config:
+      base_url: https://api.example.test
+      path: /probe
+      method: GET
+"
+    ))
+    .expect("the capability parses")
+}
 
 #[tokio::test]
 async fn test_webhook_registry_registration() {
@@ -50,23 +66,8 @@ async fn test_webhook_registry_registration() {
         },
     );
 
-    let capability = CapabilityDefinition {
-        attribution: None,
-        fulcrum: "1.0".to_string(),
-        name: "linear".to_string(),
-        description: "Linear integration".to_string(),
-        schema: SchemaDefinition::default(),
-        providers: ProvidersConfig::default(),
-        auth: AuthConfig::default(),
-        cache: CacheConfig::default(),
-        metadata: CapabilityMetadata::default(),
-        transform: TransformConfig::default(),
-        response_transform: TransformConfig::default(),
-        projection: None,
-        visible_in_states: vec![],
-        webhooks,
-        sha256: None,
-    };
+    let mut capability = capability_named("linear", "Linear integration");
+    capability.webhooks = webhooks;
 
     registry.register_capability(&capability);
 
@@ -100,23 +101,8 @@ async fn test_webhook_routes_creation() {
         },
     );
 
-    let capability = CapabilityDefinition {
-        attribution: None,
-        fulcrum: "1.0".to_string(),
-        name: "test_service".to_string(),
-        description: "Test service".to_string(),
-        schema: SchemaDefinition::default(),
-        providers: ProvidersConfig::default(),
-        auth: AuthConfig::default(),
-        cache: CacheConfig::default(),
-        metadata: CapabilityMetadata::default(),
-        transform: TransformConfig::default(),
-        response_transform: TransformConfig::default(),
-        projection: None,
-        visible_in_states: vec![],
-        webhooks,
-        sha256: None,
-    };
+    let mut capability = capability_named("test_service", "Test service");
+    capability.webhooks = webhooks;
 
     registry.register_capability(&capability);
 

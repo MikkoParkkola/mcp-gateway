@@ -1,0 +1,2 @@
+src/personal_accounts/service.rs	google_scopes	1	RefreshProvider::google_scopes default returns None, keeping the provider-neutral rule; no decision, the scope check lives in apply.
+src/personal_accounts/service.rs	google_scopes	2	Arc forwarding impl of RefreshProvider::google_scopes with no added behaviour; the decision lives in the wrapped provider and apply.

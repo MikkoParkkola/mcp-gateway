@@ -295,13 +295,11 @@ recorded rather than discovered later:
   not read doubled allows as doubled invocations. The playbook path, which the
   router never covered, audits once.
 
-### A third path exists and is dormant
+### The third path is removed
 
-`src/provider/mcp_provider.rs:88` issues `tools/call` straight at a backend,
-outside both authorization points. It is not reachable from any live route
-today, which is why this change does not gate it. It is recorded here because
-the moment a route adopts the provider layer it becomes a third unguarded path,
-and the person wiring that route is the one who needs to know.
+The provider adapters, `McpProvider` included, issued `tools/call` straight at
+a backend, outside both authorization points, and no live route reached them.
+They are deleted in 4.0.0, so this third path no longer exists.
 
 ## Deferred, with reasons
 

@@ -35,8 +35,7 @@ mod mutant_macro;
 pub(crate) mod a2a;
 #[doc(hidden)]
 pub mod attestation;
-#[doc(hidden)]
-pub mod autotag;
+pub(crate) mod autotag;
 #[doc(hidden)]
 pub mod backend;
 #[doc(hidden)]
@@ -44,7 +43,6 @@ pub mod cache;
 #[doc(hidden)]
 pub mod capability;
 #[doc(hidden)]
-pub mod chains;
 #[doc(hidden)]
 pub mod cli;
 #[doc(hidden)]
@@ -57,10 +55,7 @@ pub mod config;
 pub mod config_persistence;
 #[doc(hidden)]
 pub mod config_reload;
-#[doc(hidden)]
-pub mod context_compression;
-#[doc(hidden)]
-pub mod context_integrity;
+pub(crate) mod context_integrity;
 #[doc(hidden)]
 pub mod control_plane;
 #[doc(hidden)]
@@ -115,8 +110,7 @@ pub mod identity_propagation;
 mod jitter;
 #[doc(hidden)]
 pub mod key_server;
-#[doc(hidden)]
-pub mod kill_switch;
+pub(crate) mod kill_switch;
 #[doc(hidden)]
 pub mod kubernetes;
 pub(crate) mod local_day;
@@ -153,16 +147,13 @@ pub(crate) mod private_read;
 compile_error!(
     "the sandbox-fixtures feature is for tests only and cannot be built without debug_assertions"
 );
-#[doc(hidden)]
-pub mod projection;
+pub(crate) mod projection;
 #[doc(hidden)]
 pub mod protocol;
-#[doc(hidden)]
-pub mod protocol_imports;
+pub(crate) mod protocol_imports;
 #[doc(hidden)]
 pub mod protocol_revision_telemetry;
-#[doc(hidden)]
-pub mod provider;
+pub(crate) mod provider;
 #[doc(hidden)]
 pub mod ranking;
 #[doc(hidden)]
@@ -173,8 +164,7 @@ mod restart;
 pub mod routing_profile;
 #[doc(hidden)]
 pub mod runtime;
-#[doc(hidden)]
-pub mod scheduler;
+pub(crate) mod scheduler;
 #[doc(hidden)]
 pub mod secret_injection;
 // The UI save core is its first caller (ADR-024); until then only tests use it.
@@ -190,8 +180,7 @@ mod secret_store;
 // The one read-only view `mcp-gateway doctor` takes of the store.
 #[doc(hidden)]
 pub use secret_store::{SecretStoreReport, doctor_report};
-#[doc(hidden)]
-pub mod secrets;
+pub(crate) mod secrets;
 #[doc(hidden)]
 pub mod security;
 #[cfg(feature = "semantic-search")]
@@ -257,8 +246,6 @@ pub mod tool_profiles;
 #[doc(hidden)]
 pub mod tool_registry;
 #[doc(hidden)]
-pub mod tracing_context;
-#[doc(hidden)]
 pub mod transform;
 #[doc(hidden)]
 pub mod transition;
@@ -271,10 +258,8 @@ pub mod trust;
 #[cfg(tp3)]
 #[cfg(test)]
 mod unsafe_allowlist_tests;
-/// The 4.0.0 upgrade-notice data. Crate-internal API for the CLI binary, not
-/// supported for external use.
-#[doc(hidden)]
-pub mod upgrade_notice;
+/// The 4.0.0 upgrade-notice data, crate-internal.
+pub(crate) mod upgrade_notice;
 #[doc(hidden)]
 pub mod validator;
 // Windows owner-only store custody and Credential Manager: `win_acl` and
