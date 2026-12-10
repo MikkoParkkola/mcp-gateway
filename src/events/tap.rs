@@ -122,11 +122,19 @@ pub(super) struct Tap {
     /// Drawn at start and never stored: a restart makes every cursor stale.
     key: LessSafeKey,
     rings: Mutex<Rings>,
-    /// Test-only: how many snapshots reads took.
     #[cfg(test)]
+    hooks: TestHooks,
+}
+
+/// Test-only: what a row counts, and one step it runs inside a read.
+#[cfg(test)]
+#[derive(Default)]
+struct TestHooks {
+    /// Snapshots taken.
     snapshots: std::sync::atomic::AtomicUsize,
-    /// Test-only: every seal fails, as when no nonce can be drawn.
-    #[cfg(test)]
+    /// Run once, by the next read, just before its snapshot.
+    before_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Every seal fails, as when no nonce can be drawn.
     seal_fails: std::sync::atomic::AtomicBool,
 }
 
@@ -153,17 +161,24 @@ impl Tap {
             key: LessSafeKey::new(key),
             rings: Mutex::new(Rings::default()),
             #[cfg(test)]
-            snapshots: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
-            seal_fails: std::sync::atomic::AtomicBool::new(false),
+            hooks: TestHooks::default(),
         })
+    }
+
+    /// Test-only: run the step a row set to run before the next snapshot.
+    #[cfg(test)]
+    fn before_snapshot(&self) {
+        let step = self.hooks.before_snapshot.lock().take();
+        if let Some(step) = step {
+            step();
+        }
     }
 
     /// The cursor at `seq` of `incarnation`, for `principal` on `name`;
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
         #[cfg(test)]
-        if self.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.hooks.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
         let mut nonce = [0_u8; NONCE_LEN];
@@ -279,29 +294,23 @@ impl Tap {
         Self::ring(&mut rings, name, seen).map(|ring| ring.wake.subscribe())
     }
 
-    /// What a read of `name` after `after` sees; an empty first ring when
-    /// none exists yet.
-    fn snapshot(&self, name: &str, after: u64) -> Snapshot {
+    /// What a read of `name` sees, its ring made first if absent, in one
+    /// step under the tap mutex; `None` when `name` was withdrawn since
+    /// `seen`.
+    fn snapshot(&self, name: &str, seen: u64) -> Option<Snapshot> {
         #[cfg(test)]
-        self.snapshots
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let rings = self.rings.lock();
-        let Some(ring) = rings.by_name.get(name) else {
-            return Snapshot {
-                incarnation: 0,
-                head: 0,
-                evicted_through: 0,
-                entries: Vec::new(),
-            };
-        };
-        Snapshot {
+        self.hooks
+            .snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut rings = self.rings.lock();
+        let ring = Self::ring(&mut rings, name, seen)?;
+        Some(Snapshot {
             incarnation: ring.incarnation,
             head: ring.head,
             evicted_through: ring.evicted_through,
             entries: ring
                 .entries
                 .iter()
-                .filter(|e| e.seq > after)
                 .map(|e| Entry {
                     seq: e.seq,
                     size: e.size,
@@ -309,7 +318,7 @@ impl Tap {
                     data: Arc::clone(&e.data),
                 })
                 .collect(),
-        }
+        })
     }
 
     /// Test-only: (entries, retained bytes) of `name`'s ring.
@@ -413,6 +422,12 @@ impl EventsHub {
         if event.fence.is_some() {
             return;
         }
+        // Judged before the lock, committed only if this type was not
+        // withdrawn since. A type no longer offered costs no serializing.
+        let seen = self.tap.generation(&event.name);
+        if !source.offers(&event.name) {
+            return;
+        }
         let Some(data) = kept_bytes(&event.data, MAX_BODY) else {
             tracing::debug!(name = %event.name, "events: occurrence too large or too deep to tap");
             return;
@@ -422,35 +437,34 @@ impl EventsHub {
             tracing::debug!(name = %event.name, size, "events: occurrence too large to tap");
             return;
         }
-        // Judged before the lock, committed only if this type was not
-        // withdrawn since.
-        let seen = self.tap.generation(&event.name);
-        let offered = source.offers(&event.name);
         between();
-        if offered {
-            let bare = SourceEvent {
-                kind: event.kind,
-                name: event.name.clone(),
-                backend: event.backend.clone(),
-                scope: event.scope.clone(),
-                owner: event.owner.clone(),
-                upstream_id: event.upstream_id.clone(),
-                occurred_at: event.occurred_at,
-                data: Value::Null,
-                lifecycle_key: event.lifecycle_key.clone(),
-                fence: None,
-            };
-            self.tap.insert(Arc::new(bare), data.into(), size, seen);
-        }
+        let bare = SourceEvent {
+            kind: event.kind,
+            name: event.name.clone(),
+            backend: event.backend.clone(),
+            scope: event.scope.clone(),
+            owner: event.owner.clone(),
+            upstream_id: event.upstream_id.clone(),
+            occurred_at: event.occurred_at,
+            data: Value::Null,
+            lifecycle_key: event.lifecycle_key.clone(),
+            fence: None,
+        };
+        self.tap.insert(Arc::new(bare), data.into(), size, seen);
     }
 
     /// The head of `name`'s ring, for a live reader: it changes on every
-    /// insert. `None` when the type is not offered.
+    /// insert. `None` when the type is not offered. Withdrawing the type
+    /// drops the ring and with it this watch's sender, so `changed()` then
+    /// returns `Err`: the reader's type is gone.
     ///
-    /// A stream reader must take this first, then drain with
-    /// [`Self::read_after`] until a page has no `more`, then await
-    /// `changed()` and drain again: an insert between the drain and the
-    /// await has already changed the head, so it is never missed.
+    /// A stream reader must, in this order: take its start cursor
+    /// ([`Self::read_after`] without one, or the cursor it resumes from),
+    /// then take this head, then drain from that cursor until a page has no
+    /// `more`, then await `changed()` and drain again. An insert after the
+    /// start cursor lies after it, so the drain returns it; an insert after
+    /// the drain has already changed the head, so the await sees it. Taking
+    /// the head before the start cursor would lose an insert between them.
     #[cfg_attr(not(test), expect(dead_code, reason = "events/stream calls it"))]
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
         let seen = self.tap.generation(name);
@@ -468,14 +482,16 @@ impl EventsHub {
     #[cfg(test)]
     pub(super) fn tap_snapshots(&self) -> usize {
         self.tap
+            .hooks
             .snapshots
-            .load(std::sync::atomic::Ordering::Relaxed)
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Test-only: make every cursor seal fail, as when no nonce can be drawn.
     #[cfg(test)]
     pub(super) fn tap_fail_seals(&self, fail: bool) {
         self.tap
+            .hooks
             .seal_fails
             .store(fail, std::sync::atomic::Ordering::Relaxed);
     }
@@ -485,6 +501,12 @@ impl EventsHub {
     pub(super) fn tap_cursor_owned(&self, caller: &Caller, name: &str, cursor: &str) -> bool {
         let principal = caller.principal.as_deref().unwrap_or_default();
         self.tap.open(cursor, name, principal).is_some()
+    }
+
+    /// Test-only: run `step` inside the next read, just before its snapshot.
+    #[cfg(test)]
+    pub(super) fn tap_before_snapshot(&self, step: Box<dyn FnOnce() + Send>) {
+        *self.tap.hooks.before_snapshot.lock() = Some(step);
     }
 
     /// Whether `principal`, reading with `arguments`, may receive `event`:
@@ -515,6 +537,24 @@ impl EventsHub {
                 .is_ok()
     }
 
+    /// The checks a read passes before it copies anything out of the ring:
+    /// `name`'s withdrawal count (read before the descriptor, so the ring is
+    /// copied only if the type was not withdrawn since and ring and
+    /// descriptor are one generation's), its descriptor, the delivery
+    /// services, and the caller's scope. `None` refuses.
+    fn admitted(
+        &self,
+        caller: &Caller,
+        name: &str,
+    ) -> Option<(u64, super::types::EventDescriptor, Arc<super::Services>)> {
+        let seen = self.tap.generation(name);
+        let descriptor = self.catalogue().into_iter().find(|d| d.name == name)?;
+        let services = self.runtime.services.get().cloned()?;
+        caller
+            .sees(self, &descriptor)
+            .then_some((seen, descriptor, services))
+    }
+
     /// Up to `max` occurrences of `name` after `after`, as `caller` may see
     /// them now. `max = 0` returns no occurrence and says, by `more`, whether
     /// one this caller may receive is owed; to judge that it scans and renders
@@ -531,10 +571,12 @@ impl EventsHub {
     /// poll (the dispatcher's whole-answer judge is defence in depth), and
     /// `StreamJudge` per frame for stream.
     ///
-    /// Re-checked on every read: the type's scope, and an API key against
-    /// the live config. Any other credential was proved by the transport for
-    /// this request only; a stream that stays open on one must re-validate
-    /// it per delivery itself.
+    /// Re-checked on every read: the type's scope through `Caller::sees`,
+    /// which for a backend-scoped type re-reads the caller's API key from the
+    /// live config. An owner- or operator-scoped type, and any credential
+    /// other than an API key, rest on the authentication of the request being
+    /// answered; a stream that stays open across requests must re-validate
+    /// its caller per delivery itself.
     ///
     /// Known residual: a reader permitted on the type learns one bit from
     /// `truncated`, that the ring turned over since its cursor, which
@@ -565,24 +607,27 @@ impl EventsHub {
     ) -> Result<TapReader, TapRead> {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
-        // Every cursor a read returns names a real ring, made here if absent,
-        // so a later withdrawal of the type truncates it like any other.
-        let seen = self.tap.generation(name);
-        if self.catalogue().iter().any(|d| d.name == name) {
-            drop(self.tap.head(name, seen));
-        }
-        let snap = self.tap.snapshot(name, 0);
-        // Judged after the snapshot: a grant revoked before it is refused.
-        let descriptor = self.catalogue().into_iter().find(|d| d.name == name);
-        let visible = descriptor.as_ref().is_some_and(|d| caller.sees(self, d));
-        // An occurrence is read only under the scope its type is judged by.
-        let scope = descriptor.map(|d| d.scope);
-        let services = self.runtime.services.get().cloned();
-        let (Some(services), true) = (services, visible) else {
-            return Err(TapRead::Denied {
+        let refused = || {
+            Err(TapRead::Denied {
                 cursor_was_ours: opened.is_some(),
-            });
+            })
         };
+        let Some((seen, descriptor, services)) = self.admitted(caller, name) else {
+            return refused();
+        };
+        #[cfg(test)]
+        self.tap.before_snapshot();
+        // Made if absent and copied in one step, so every cursor a read
+        // returns names a real ring; `None` once the type was withdrawn.
+        let Some(snap) = self.tap.snapshot(name, seen) else {
+            return refused();
+        };
+        // Judged again after the snapshot: a grant revoked meanwhile is refused.
+        if !caller.sees(self, &descriptor) {
+            return refused();
+        }
+        // An occurrence is read only under the scope its type is judged by.
+        let scope = descriptor.scope;
         // `from` is exclusive: what this read owes starts after it. A place
         // the ring evicted past restarts just before the oldest retained.
         let (from, truncated) = match (after, opened) {
@@ -616,7 +661,7 @@ pub(super) struct TapReader {
     services: Arc<super::Services>,
     snap: Snapshot,
     /// The scope the type is judged by; an occurrence is read only under it.
-    scope: Option<super::types::Visibility>,
+    scope: super::types::Visibility,
     /// Exclusive: the next page starts after it.
     from: u64,
     /// The caller's place was lost; reported on the first page only.
@@ -667,7 +712,7 @@ impl TapReader {
                 ..(*entry.event).clone()
             };
             let event = &event;
-            if self.scope.as_ref() != Some(&event.scope)
+            if event.scope != self.scope
                 || !hub
                     .reader_admits(&self.principal, arguments, event, now)
                     .await

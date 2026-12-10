@@ -161,6 +161,40 @@ async fn a_cursor_opens_only_for_its_type_and_its_hub() {
     assert!(page.truncated, "another hub's cursor does not open");
 }
 
+// SNAP.1: a caller refused up front (no descriptor, no services, or no
+// grant at the first check) is refused before anything is copied out of the
+// ring. A grant revoked while the snapshot is taken is refused by the
+// re-check after it, so that refusal does come after the copy.
+#[tokio::test]
+async fn a_refused_read_takes_no_snapshot() {
+    let f = fixture();
+    f.put_tag("e0").await;
+    let taken = f.hub.tap_snapshots();
+    let eve = super::caller("eve", &[]);
+    let answer = f.verdict(&eve, json!({}), None).await;
+    assert!(matches!(answer, super::TapRead::Denied { .. }));
+    assert_eq!(f.hub.tap_snapshots(), taken, "no snapshot for a refusal");
+}
+
+// SNAP.2: a type withdrawn between a read's descriptor lookup and its
+// snapshot is refused, so ring and descriptor are never of different
+// generations. A withdrawal after the snapshot (during authorization, say)
+// is not seen: that read still answers from the snapshot it took.
+#[tokio::test]
+async fn a_type_withdrawn_during_a_read_is_refused() {
+    let f = fixture();
+    let place = f.start(&alice()).await;
+    let hub = std::sync::Arc::clone(&f.hub);
+    f.hub.tap_before_snapshot(Box::new(move || {
+        assert!(hub.withdraw(&[NAME.to_owned()]));
+    }));
+    let answer = f.verdict(&alice(), json!({}), Some(&place)).await;
+    assert!(
+        matches!(answer, super::TapRead::Denied { .. }),
+        "{answer:?}"
+    );
+}
+
 // PROBE.1: a zero-item probe never reports as owed an occurrence the
 // firewall would leave out (rule as schedule_source_tests.rs:430).
 #[cfg(feature = "firewall")]

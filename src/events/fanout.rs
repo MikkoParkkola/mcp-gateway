@@ -378,8 +378,7 @@ impl EventsHub {
         // complete whatever the capability scan did: a backend removed while
         // the gateway was down takes its subscriptions with it (MIK-7803).
         let judge = |_epoch: u64| {
-            let offered: std::collections::HashSet<String> =
-                self.catalogue().into_iter().map(|d| d.name).collect();
+            let offered = self.offered_names();
             self.withdraw(&self.absent_backend_names(&offered))
         };
         // Snapshot and withdraw under the registry's membership read guard,

@@ -755,13 +755,17 @@ async fn an_insert_wakes_only_its_type() {
     assert!(!other.has_changed().expect("open"));
 }
 
-// WAKE.2: subscribe, drain, await: an insert after the drain is never missed.
+// WAKE.2: the documented order (start cursor, head, drain, await) misses
+// nothing: an insert between the start cursor and the head is drained, one
+// after the drain wakes the await.
 #[tokio::test]
 async fn subscribe_then_drain_misses_nothing() {
     let f = fixture();
+    let start = f.start(&alice()).await;
+    f.put_tag("before-head").await;
     let mut head = f.hub.tap_head(NAME).expect("head");
-    let drained = f.read(&alice(), json!({}), None).await;
-    assert!(drained.occurrences.is_empty());
+    let drained = f.read(&alice(), json!({}), Some(&start)).await;
+    assert_eq!(tags(&drained), ["before-head"]);
     f.put_tag("e0").await;
     tokio::time::timeout(std::time::Duration::from_secs(30), head.changed())
         .await
