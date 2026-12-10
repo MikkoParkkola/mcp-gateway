@@ -22,7 +22,11 @@ async fn poll_until_event(gw: &Gateway, cursor: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let answer = gw
-            .rpc(Some(ALICE), "events/poll", json!({"name": EVENT, "cursor": cursor}))
+            .rpc(
+                Some(ALICE),
+                "events/poll",
+                json!({"name": EVENT, "cursor": cursor}),
+            )
             .await;
         let some = answer["result"]["events"]
             .as_array()
@@ -43,7 +47,11 @@ async fn started(root: &std::path::Path, firewall: Value) -> (Gateway, String) {
     let gw = Gateway::start(root, cfg).await;
     gw.event_names(Some(ALICE), Some(EVENT)).await;
     let head = gw
-        .rpc(Some(ALICE), "events/poll", json!({"name": EVENT, "cursor": null}))
+        .rpc(
+            Some(ALICE),
+            "events/poll",
+            json!({"name": EVENT, "cursor": null}),
+        )
         .await;
     let cursor = head["result"]["cursor"]
         .as_str()
@@ -63,7 +71,10 @@ fn redacting_block() -> Value {
 /// POST `body` to the push route; the route must accept it.
 async fn post(gw: &Gateway, delivery_id: &str, body: &Value) {
     let status = gw.webhook(delivery_id, body).await;
-    assert!((200..300).contains(&status), "inbound webhook answered {status}");
+    assert!(
+        (200..300).contains(&status),
+        "inbound webhook answered {status}"
+    );
 }
 
 /// A modern poll is served: a page with the occurrence and a cursor.
@@ -103,7 +114,10 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     let event = &page["result"]["events"][0];
     assert_eq!(event["data"]["repo"], "acme/r", "{page}");
     let text = page.to_string();
-    assert!(text.contains("REDACTED") && !text.contains(&token), "{page}");
+    assert!(
+        text.contains("REDACTED") && !text.contains(&token),
+        "{page}"
+    );
     assert!(page["result"]["cursor"].is_string(), "{page}");
 }
 
@@ -115,12 +129,22 @@ async fn a_cross_tenant_occurrence_stays_withheld() {
     let (gw, cursor) = started(root.path(), redacting_block()).await;
     post(&gw, "d-p3", &push("acme/r")).await;
     let first = poll_until_event(&gw, &cursor).await;
-    assert_eq!(first["result"]["events"][0]["data"]["repo"], "acme/r", "{first}");
-    let next = first["result"]["cursor"].as_str().expect("cursor").to_owned();
+    assert_eq!(
+        first["result"]["events"][0]["data"]["repo"], "acme/r",
+        "{first}"
+    );
+    let next = first["result"]["cursor"]
+        .as_str()
+        .expect("cursor")
+        .to_owned();
     post(&gw, "d-p4", &push("other/r")).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let second = gw
-        .rpc(Some(ALICE), "events/poll", json!({"name": EVENT, "cursor": next}))
+        .rpc(
+            Some(ALICE),
+            "events/poll",
+            json!({"name": EVENT, "cursor": next}),
+        )
         .await;
     assert_eq!(second["result"]["events"], json!([]), "{second}");
 }

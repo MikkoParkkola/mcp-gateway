@@ -482,8 +482,14 @@ fn an_earlier_instant_never_credits_refill_twice() {
     }
     assert!(rates.take("p", t1).is_err(), "empty at t1");
     let half = t0 + std::time::Duration::from_millis(500);
-    assert!(rates.take("p", half).is_err(), "nothing at an earlier instant");
-    assert!(rates.take("p", t1).is_err(), "t0+0.5s..t1 was already credited");
+    assert!(
+        rates.take("p", half).is_err(),
+        "nothing at an earlier instant"
+    );
+    assert!(
+        rates.take("p", t1).is_err(),
+        "t0+0.5s..t1 was already credited"
+    );
 }
 
 /// A poller under a blocking cross-tenant verdict on `repo`, auditing
@@ -587,7 +593,10 @@ async fn rejection_audit_outage_fails_the_poll() {
     let cursor = page["cursor"].as_str().expect("cursor").to_owned();
     let params = json!({"name": HOOK, "cursor": cursor, "maxEvents": 1});
     log.set_append_failure_for_test(true);
-    assert!(p.call(&alice(), params.clone()).await.is_err(), "unrecorded");
+    assert!(
+        p.call(&alice(), params.clone()).await.is_err(),
+        "unrecorded"
+    );
     log.set_append_failure_for_test(false);
     let again = p.ok(&alice(), params).await;
     let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap_or_default();
@@ -630,7 +639,11 @@ async fn a_blocked_occurrence_does_not_set_truncated_under_max_age() {
     p.emit(HOOK, json!({"n": 1, "repo": "other"})).await;
     let params = json!({"name": HOOK, "cursor": cursor, "maxAgeMs": 0});
     let page = p.ok(&alice(), params).await;
-    assert_eq!(page["truncated"], json!(false), "nothing alice may see was skipped");
+    assert_eq!(
+        page["truncated"],
+        json!(false),
+        "nothing alice may see was skipped"
+    );
 }
 
 // A page never comes back empty with more owed: blocked occurrences are
@@ -665,8 +678,15 @@ async fn a_looked_ahead_occurrence_is_delivered_and_audited_once() {
     p.emit(HOOK, json!({"n": 2, "repo": "acme"})).await;
     let params = |c: &str| json!({"name": HOOK, "cursor": c, "maxEvents": 1});
     let first = p.ok(&alice(), params(&cursor)).await;
-    assert_eq!((ns(&first), first["hasMore"].clone()), (vec![1], json!(true)));
-    assert_eq!(records(audit()), before + 1, "the look-ahead recorded nothing");
+    assert_eq!(
+        (ns(&first), first["hasMore"].clone()),
+        (vec![1], json!(true))
+    );
+    assert_eq!(
+        records(audit()),
+        before + 1,
+        "the look-ahead recorded nothing"
+    );
     let next = first["cursor"].as_str().expect("cursor").to_owned();
     let second = p.ok(&alice(), params(&next)).await;
     assert_eq!(ns(&second), [2], "delivered on the next poll");

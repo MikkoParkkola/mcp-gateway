@@ -198,7 +198,8 @@ impl EventsHub {
                     }
                     Admission::Admitted(frame) => frame,
                 };
-                let over_bytes = !filled.frames.is_empty() && bytes + tapped.body.len() > PAGE_BYTES;
+                let over_bytes =
+                    !filled.frames.is_empty() && bytes + tapped.body.len() > PAGE_BYTES;
                 if filled.frames.len() >= max || over_bytes {
                     filled.more = true;
                     return Ok(filled);
@@ -223,7 +224,10 @@ impl EventsHub {
                 return Ok(filled);
             }
             let room = max + 1 - filled.frames.len().min(max);
-            page = denied(self.read_after(caller, name, arguments, Some(&after), room).await)?;
+            page = denied(
+                self.read_after(caller, name, arguments, Some(&after), room)
+                    .await,
+            )?;
             filled.truncated |= page.truncated;
         }
     }
@@ -277,12 +281,14 @@ async fn delivered(caller: &Caller, frames: Vec<OutboundFrame>) -> Result<Vec<Va
     let key = caller.read_key.as_deref().unwrap_or_default();
     let mut events = Vec::with_capacity(frames.len());
     for frame in frames {
-        let sent = outbound::send_callback(frame, key, |bytes| async move {
-            CallbackSend::Sent(Ok(bytes))
-        });
+        let sent =
+            outbound::send_callback(
+                frame,
+                key,
+                |bytes| async move { CallbackSend::Sent(Ok(bytes)) },
+            );
         let bytes = sent.await.map_err(|_| RpcError::internal())?;
-        let mut event: Value =
-            serde_json::from_slice(&bytes).map_err(|_| RpcError::internal())?;
+        let mut event: Value = serde_json::from_slice(&bytes).map_err(|_| RpcError::internal())?;
         if let Some(event) = event.as_object_mut() {
             event.remove("cursor");
         }
