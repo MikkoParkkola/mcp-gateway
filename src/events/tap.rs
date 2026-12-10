@@ -129,6 +129,18 @@ pub(super) struct Tap {
     /// Drawn at start and never stored: a restart makes every cursor stale.
     key: LessSafeKey,
     rings: Mutex<Rings>,
+    #[cfg(test)]
+    hooks: TestHooks,
+}
+
+/// Test-only: what a row counts, and one step it runs inside a read.
+#[cfg(test)]
+#[derive(Default)]
+struct TestHooks {
+    /// Snapshots taken.
+    snapshots: std::sync::atomic::AtomicUsize,
+    /// Run once, by the next read, just before its snapshot.
+    before_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// What a cursor's seal is bound to: the type and the reader.
@@ -153,7 +165,18 @@ impl Tap {
         Some(Self {
             key: LessSafeKey::new(key),
             rings: Mutex::new(Rings::default()),
+            #[cfg(test)]
+            hooks: TestHooks::default(),
         })
+    }
+
+    /// Test-only: run the step a row set to run before the next snapshot.
+    #[cfg(test)]
+    fn before_snapshot(&self) {
+        let step = self.hooks.before_snapshot.lock().take();
+        if let Some(step) = step {
+            step();
+        }
     }
 
     /// The cursor at `seq` of `incarnation`, for `principal` on `name`;
@@ -275,6 +298,10 @@ impl Tap {
     /// What a read of `name` after `after` sees; an empty first ring when
     /// none exists yet.
     fn snapshot(&self, name: &str, after: u64) -> Snapshot {
+        #[cfg(test)]
+        self.hooks
+            .snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let rings = self.rings.lock();
         let Some(ring) = rings.by_name.get(name) else {
             return Snapshot {
@@ -453,6 +480,21 @@ impl EventsHub {
         self.tap.retained(name)
     }
 
+    /// Test-only: how many ring snapshots reads have taken.
+    #[cfg(test)]
+    pub(super) fn tap_snapshots(&self) -> usize {
+        self.tap
+            .hooks
+            .snapshots
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Test-only: run `step` inside the next read, just before its snapshot.
+    #[cfg(test)]
+    pub(super) fn tap_before_snapshot(&self, step: Box<dyn FnOnce() + Send>) {
+        *self.tap.hooks.before_snapshot.lock() = Some(step);
+    }
+
     /// Whether `principal`, reading with `arguments`, may receive `event`:
     /// the per-occurrence checks fan-out runs for a subscription.
     async fn reader_admits(
@@ -520,6 +562,8 @@ impl EventsHub {
         if self.catalogue().iter().any(|d| d.name == name) {
             drop(self.tap.head(name, seen));
         }
+        #[cfg(test)]
+        self.tap.before_snapshot();
         let snap = self.tap.snapshot(name, 0);
         // Judged after the snapshot: a grant revoked before it is refused.
         let descriptor = self.catalogue().into_iter().find(|d| d.name == name);
