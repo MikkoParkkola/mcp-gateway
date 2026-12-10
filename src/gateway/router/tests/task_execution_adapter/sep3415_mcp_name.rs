@@ -86,19 +86,21 @@ async fn sep3415_a_missing_mcp_name_on_events_is_header_mismatch_32020() {
 }
 
 /// Twin: the same requests with a matching header pass the check and are
-/// answered by the hub.
+/// answered by the hub itself: the subscribe with the hub's `NotFound` for an
+/// event no catalogue offers, the unsubscribe with its empty result for a key
+/// the caller does not hold. A stubbed or refused dispatch answers neither.
+/// (Seeding a row to remove needs the hub's private store, which this route
+/// test cannot reach; the hub's own tests cover the removal.)
 #[tokio::test]
 async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     let (state, _store) = with_events().await;
-    for method in ["events/subscribe", "events/unsubscribe"] {
-        let (status, body) = send(&state, method, Some(EVENT)).await;
-        std::assert_eq!(status, StatusCode::OK, "{method}: {body}");
-        std::assert_ne!(
-            body.pointer("/error/code"),
-            Some(&json!(-32020)),
-            "{method}: {body}"
-        );
-    }
+    let (status, body) = send(&state, "events/subscribe", Some(EVENT)).await;
+    std::assert_eq!(status, StatusCode::OK, "{body}");
+    std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32023)), "{body}");
+    std::assert_eq!(body.pointer("/error/message"), Some(&json!("NotFound")), "{body}");
+    let (status, body) = send(&state, "events/unsubscribe", Some(EVENT)).await;
+    std::assert_eq!(status, StatusCode::OK, "{body}");
+    std::assert_eq!(body.get("result"), Some(&json!({})), "{body}");
 }
 
 /// With events off (no hub, the default) the events methods are not served
