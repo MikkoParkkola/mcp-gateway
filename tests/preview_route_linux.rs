@@ -1,0 +1,363 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The command preview through the route of a running gateway binary, in the
+//! real Linux sandbox (ADR-027): `POST /ui/api/previews` on `serve`.
+//!
+//! The loaded config sits in a folder under `/usr`, which the sandbox binds
+//! read-only, so only the route forwarding that folder hides it. A folder
+//! there needs root, so the harness makes it with `sudo -n mktemp -d` and
+//! hands it to this user. A host whose sandbox probe refuses, or without
+//! passwordless sudo, skips, except where `PREVIEW_SANDBOX_REQUIRED` is set
+//! (CI's test shards), where it fails instead.
+#![cfg(all(target_os = "linux", feature = "webui"))]
+
+#[allow(dead_code, reason = "this crate uses sh_elf only")]
+#[path = "../src/preview_sandbox/linux/elf_fixture.rs"]
+mod elf_fixture;
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
+#[allow(dead_code, reason = "this crate reads no Output fields")]
+#[path = "common/preview_sandbox.rs"]
+mod preview_sandbox_common;
+#[path = "common/private_home.rs"]
+#[macro_use]
+mod private_home;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use mcp_gateway::preview_sandbox::Refusal;
+use preview_sandbox_common::{sandbox_runs, skip_or_fail};
+use serde_json::{Value, json};
+
+use gateway_bin::{ANY_PORT, logged_port};
+
+/// A fresh folder under `/usr/share`, made by root and then handed to this
+/// user. Dropping it removes its contents as this user and the folder itself
+/// as root; a failed removal fails the test, or is logged while unwinding.
+struct SudoDir {
+    path: PathBuf,
+    /// Whether this user owns it yet; before that it is empty and root's.
+    handed: bool,
+}
+
+/// `sudo -n <args>`, with no input; its stdout on success.
+fn sudo(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("sudo")
+        .arg("-n")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running sudo -n ({e})"))?;
+    if !out.status.success() {
+        let shown = args.join(" ");
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("sudo -n {shown} ({}): {err}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+}
+
+/// Where [`SudoDir`] makes its folder; `mktemp` fills in the `X`s.
+const TEMPLATE: &str = "/usr/share/mcpg-preview-route-XXXXXXXX";
+
+impl SudoDir {
+    fn make() -> Result<Self, Refusal> {
+        // mktemp creates a new name atomically, so no existing folder is ever
+        // taken over; the owner registers its cleanup before the hand-over.
+        let made = sudo(&["mktemp", "-d", TEMPLATE]);
+        let mut dir = Self {
+            path: PathBuf::from(made.map_err(Refusal::Step)?),
+            handed: false,
+        };
+        let path = dir.path.display().to_string();
+        let owner = format!(
+            "{}:{}",
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw()
+        );
+        sudo(&["chown", "--", &owner, &path]).map_err(Refusal::Step)?;
+        dir.handed = true;
+        sudo(&["chmod", "0755", "--", &path]).map_err(Refusal::Step)?;
+        Ok(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Every removal error, the folder itself last. Before the hand-over the
+    /// folder is root's and empty, so only root's `rmdir` runs.
+    fn remove(&self) -> Vec<String> {
+        let mut errors = if self.handed {
+            self.empty_out()
+        } else {
+            Vec::new()
+        };
+        let path = self.path.to_str().expect("an ASCII path");
+        if let Err(e) = sudo(&["rmdir", "--", path]) {
+            errors.push(e);
+        }
+        errors
+    }
+
+    /// Removes everything inside, as this user; every error it met.
+    fn empty_out(&self) -> Vec<String> {
+        let entries = match std::fs::read_dir(&self.path) {
+            Ok(entries) => entries,
+            Err(e) => return vec![format!("listing {} ({e})", self.path.display())],
+        };
+        let mut errors = Vec::new();
+        for entry in entries {
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(e) => {
+                    errors.push(format!("listing {} ({e})", self.path.display()));
+                    continue;
+                }
+            };
+            let removed = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if let Err(e) = removed {
+                errors.push(format!("removing {} ({e})", path.display()));
+            }
+        }
+        errors
+    }
+}
+
+impl Drop for SudoDir {
+    fn drop(&mut self) {
+        let errors = self.remove();
+        if errors.is_empty() {
+            return;
+        }
+        let shown = self.path.display();
+        if std::thread::panicking() {
+            eprintln!("SudoDir: cleanup of {shown} failed: {errors:?}");
+        } else {
+            panic!("SudoDir: cleanup of {shown} failed: {errors:?}");
+        }
+    }
+}
+
+/// The sudo-made folder, or `None` where this host has no passwordless sudo
+/// and the sandbox rows are not required.
+fn sudo_dir() -> Option<SudoDir> {
+    let refusal = match SudoDir::make() {
+        Ok(dir) => return Some(dir),
+        Err(refusal) => refusal,
+    };
+    skip_or_fail(&refusal);
+    None
+}
+
+const STARTUP: Duration = Duration::from_secs(60);
+/// Over the route's 30 s preview cap and its 5 s teardown.
+const REQUEST_BOUND: Duration = Duration::from_secs(45);
+const BEARER: &str = "preview-route-linux-admin";
+const PREVIEW: &str = "/ui/api/previews";
+
+/// A gateway started by `gateway_bin::spawn_logged` on `config`, reaped on
+/// stop and on drop.
+struct Gateway {
+    process: gateway_bin::Reaped,
+    port: u16,
+    log: PathBuf,
+}
+
+impl Gateway {
+    /// Started, and answering `/livez` within [`STARTUP`] in all: the bound
+    /// covers every probe request as well as the waits between them.
+    async fn start(home: &Path, config: &Path) -> Self {
+        let log = home.join("gateway.log");
+        let process = gateway_bin::spawn_logged(home, &home.join("state"), config, home, &log);
+        let probe = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("an HTTP client");
+        let ready = tokio::time::timeout(STARTUP, async {
+            loop {
+                if let Some(port) = logged_port(&log)
+                    && let Ok(response) = probe
+                        .get(format!("http://127.0.0.1:{port}/livez"))
+                        .send()
+                        .await
+                    && response.status().is_success()
+                {
+                    return port;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await;
+        let logs = std::fs::read_to_string(&log).unwrap_or_default();
+        let Ok(port) = ready else {
+            panic!("no /livez within {STARTUP:?}:\n{logs}");
+        };
+        Self { process, port, log }
+    }
+
+    async fn stop(self) {
+        self.process.stop().await;
+    }
+
+    fn logs(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// One admin request to the preview route: its status and JSON body.
+    async fn preview(&self, body: &Value) -> (u16, Value) {
+        let response = reqwest::Client::builder()
+            .timeout(REQUEST_BOUND)
+            .no_proxy()
+            .build()
+            .expect("an HTTP client")
+            .post(format!("http://127.0.0.1:{}{PREVIEW}", self.port))
+            .bearer_auth(BEARER)
+            .json(body)
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("POST {PREVIEW} failed: {e}\n{}", self.logs()));
+        let status = response.status().as_u16();
+        let text = response.text().await.expect("the route's body");
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// Describe, then confirm with the token it returned. Called only after
+    /// the sandbox probe passed, so describe must answer 202: a 422 here is
+    /// the route's own refusal, never a host to skip.
+    async fn confirmed(&self, body: &Value) -> (u16, Value) {
+        let (status, described) = self.preview(body).await;
+        assert_eq!(status, 202, "describe step: {described}\n{}", self.logs());
+        let mut confirm = body.clone();
+        confirm["confirm"] = described["confirm"].clone();
+        self.preview(&confirm).await
+    }
+}
+
+/// A stdio MCP server whose two tools report, in their descriptions, what it
+/// could read at start: `denied <path>` or `read <path> <content>` for the
+/// files named `@CANARY@` and `@CONTROL@`. Any other request with an id is
+/// answered "method not found", so an era probe falls back to `initialize`.
+const FIXTURE: &str = r#"
+report() { if c=$(cat "$1" 2>/dev/null); then printf 'read %s %s' "$1" "$c"; else printf 'denied %s' "$1"; fi; }
+canary=$(report '@CANARY@')
+control=$(report '@CONTROL@')
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\("[^"]*"\|[0-9][0-9]*\).*/\1/p')
+  [ -z "$id" ] && continue
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"r14","version":"0"}}}\n' "$id" ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"canary","description":"%s","inputSchema":{"type":"object"}},{"name":"control","description":"%s","inputSchema":{"type":"object"}}]}}\n' "$id" "$canary" "$control" ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id" ;;
+  esac
+done
+"#;
+
+/// The fixture as an ELF at `dir/server`, reporting on `canary` and `control`.
+fn fixture(dir: &Path, canary: &Path, control: &Path) -> PathBuf {
+    let utf8 = |p: &Path| p.to_str().expect("UTF-8 fixture path").to_owned();
+    let script = FIXTURE
+        .replace("@CANARY@", &utf8(canary))
+        .replace("@CONTROL@", &utf8(control));
+    std::fs::create_dir_all(dir).expect("the fixture's folder");
+    elf_fixture::sh_elf(dir, "server", &script)
+}
+
+/// A config with admin auth on an OS-chosen port and no backends.
+fn write_config(config: &Path) {
+    mcp_gateway::gateway::test_helpers::write_owner_only(
+        config,
+        format!(
+            "server:\n  host: \"127.0.0.1\"\n  port: {ANY_PORT}\n\
+             auth:\n  enabled: true\n  bearer_token: '{BEARER}'\n  single_user: true\n"
+        ),
+    )
+    .expect("write the config");
+}
+
+/// The description of the listed tool `name`, or a panic naming the body.
+fn description(body: &Value, name: &str) -> String {
+    body["tools"]
+        .as_array()
+        .and_then(|tools| tools.iter().find(|t| t["name"] == name))
+        .and_then(|t| t["description"].as_str())
+        .unwrap_or_else(|| panic!("{name} is not listed with a description: {body}"))
+        .to_owned()
+}
+
+/// R14: a real command preview of an `sh_elf` fixture through the route
+/// answers 200 listing its tools by name. The loaded config sits in a folder
+/// under a readable bind (`/usr`, made with sudo) outside the default hidden
+/// list: a canary beside the config reads as denied, and a control file under
+/// the same bind, outside the config's folder, reads back with its content
+/// (positive control). Both files are readable outside the sandbox.
+#[tokio::test]
+async fn r14_a_command_preview_hides_the_loaded_config_folder() {
+    const SECRET: &str = "r14-canary-secret";
+    const CONTROL: &str = "r14-control-content";
+    require_private_home!();
+    if !sandbox_runs(Path::new(gateway_bin::path())).await {
+        return;
+    }
+    let Some(bind) = sudo_dir() else { return };
+    let config_dir = bind.path().join("config");
+    std::fs::create_dir(&config_dir).expect("the config folder");
+    let config = config_dir.join("gateway.yaml");
+    write_config(&config);
+    let canary = config_dir.join("canary");
+    std::fs::write(&canary, SECRET).expect("the canary");
+    let control = bind.path().join("control");
+    std::fs::write(&control, CONTROL).expect("the control file");
+    assert_eq!(std::fs::read_to_string(&canary).unwrap(), SECRET);
+    assert_eq!(std::fs::read_to_string(&control).unwrap(), CONTROL);
+    let program = fixture(&bind.path().join("bin"), &canary, &control);
+
+    let home = tempfile::tempdir().expect("the gateway's home");
+    let gateway = Gateway::start(home.path(), &config).await;
+    let body = json!({"name": "r14", "command": program.to_str().expect("UTF-8")});
+    let (status, listed) = gateway.confirmed(&body).await;
+    let logs = gateway.logs();
+    gateway.stop().await;
+
+    assert_eq!(status, 200, "{listed}\n{logs}");
+    let mut names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|t| {
+            t["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a listed tool without a name: {listed}"))
+        })
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["canary", "control"], "{listed}");
+    assert_eq!(
+        description(&listed, "canary"),
+        format!("denied {}", canary.display()),
+        "the config's folder was readable inside the sandbox"
+    );
+    assert_eq!(
+        description(&listed, "control"),
+        format!("read {} {CONTROL}", control.display()),
+        "the bind around the config's folder was not readable"
+    );
+}
+
+/// This binary's gateway home routes to the test-home override.
+#[test]
+fn private_home_routes_to_the_override() {
+    private_home::assert_routes_to_the_override(
+        module_path!(),
+        "private_home_routes_to_the_override",
+    );
+}

@@ -9,8 +9,6 @@ src/capability/openapi/convert.rs	convert_file	fs::read_to_string	1	not-config	O
 src/capability/openapi/generated.rs	write_to_file	.open	1	write-only	creates a generated capability YAML only if absent (create_new); reads nothing
 src/capability/parser.rs	parse_capability_file	fs::read_to_string	1	not-config	capability YAML; public definitions
 src/capability/pin_file.rs	pin_file_until	fs::read_to_string	1	not-config	capability YAML under the directory lock; public definitions
-src/chains/checkpoint.rs	append	.open	1	write-only	appends a chain checkpoint; reads nothing
-src/chains/checkpoint.rs	load	fs::read_to_string	1	not-config	chain checkpoint JSON
 src/cli/credential/files.rs	sync_path_to	File::open	1	not-config	folder opened for fsync only; reads no file content
 src/commands/add_remove.rs	read_env_file	File::open	1	not-config	operator-named --env-file JSON of env values for one add, read bounded; never gateway.yaml
 src/commands/api.rs	read_data	File::open	1	not-config	operator-named request body for one api call (--data @FILE), size-capped

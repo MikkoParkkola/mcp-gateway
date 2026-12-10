@@ -278,7 +278,7 @@ impl BackendRegistry {
     /// A registry whose backends resolve their `secrets:` values with
     /// `resolver`: the gateway's own, built over its live env files.
     #[must_use]
-    pub fn with_secret_resolver(resolver: Arc<crate::secrets::SecretResolver>) -> Self {
+    pub(crate) fn with_secret_resolver(resolver: Arc<crate::secrets::SecretResolver>) -> Self {
         Self {
             secret_resolver: Some(resolver),
             ..Self::new()
@@ -353,7 +353,7 @@ impl BackendRegistry {
     /// That displacement was reachable (#397): `ReloadContext::reload_outcome`
     /// had no serialization and is called from three concurrent HTTP paths - the
     /// `gateway_reload_config` meta-tool, the admin UI reload, and every admin
-    /// UI backend edit via `write_config_and_reload_outcome`. The config-file
+    /// UI backend edit via `mutate_and_reload_outcome`. The config-file
     /// watcher is a fourth caller; it is not an HTTP path, but it races with
     /// those three all the same. Two concurrent
     /// reloads could both stop backend A and then register replacements B and C;

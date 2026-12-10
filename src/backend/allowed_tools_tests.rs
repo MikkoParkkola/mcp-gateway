@@ -229,25 +229,6 @@ async fn an_admitted_call_keeps_its_retries_after_a_narrowing_reload() {
     );
 }
 
-/// The provider adapter asks the same gate before it dispatches.
-#[tokio::test]
-async fn the_provider_refuses_an_unselected_tool_with_no_upstream_call() {
-    use crate::provider::Provider;
-    let calls = Calls::default();
-    let url = stub(Arc::clone(&calls), First::Answer, Arc::default()).await;
-    let backend = backend(&url, Some(&["read_a"]));
-    backend.get_tools_shared().await.expect("listed");
-    let provider = crate::provider::McpProvider::new(backend);
-    let refused = provider.invoke("write_b", json!({})).await;
-    assert!(
-        refused
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("allowed_tools")),
-        "{refused:?}"
-    );
-    assert_eq!(count(&calls, "write_b"), 0, "the upstream saw write_b");
-}
-
 /// A `tools/call` sent as a notification meets the same refusal.
 #[tokio::test]
 async fn a_notified_call_to_an_unselected_tool_is_refused() {

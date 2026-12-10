@@ -512,6 +512,34 @@ async fn unsubscribe_is_idempotent_and_scoped_to_the_caller() {
     assert_eq!(subs_on_disk(root.path()), 0);
 }
 
+/// SEP-3415: a modern subscribe and unsubscribe carry `Mcp-Name` equal to
+/// `params.name` (the harness mirrors it), the matching unsubscribe reaches
+/// the hub, and the hub removes the live subscription it names.
+#[tokio::test]
+async fn a_matching_mcp_name_unsubscribe_removes_the_subscription() {
+    let root = tempfile::tempdir().expect("root");
+    let rx = Receiver::start(root.path()).await;
+    let gw = start(root.path(), &rx, json!({})).await;
+    let answer = gw
+        .rpc(
+            Some(ALICE),
+            "events/subscribe",
+            params(&rx.url, &whsec(32), json!({})),
+        )
+        .await;
+    assert!(answer["result"]["id"].is_string(), "{answer}");
+    assert_eq!(subs_on_disk(root.path()), 1, "premise: one live row");
+    let answer = gw
+        .rpc(
+            Some(ALICE),
+            "events/unsubscribe",
+            json!({"name": EVENT, "arguments": {}, "delivery": {"url": rx.url}}),
+        )
+        .await;
+    assert_eq!(bare(&answer), json!({}), "{answer}");
+    assert_eq!(subs_on_disk(root.path()), 0, "the unsubscribe removed it");
+}
+
 /// T26 (SAFETY.5): the per-principal cap answers -32025, and a held key can
 /// still be refreshed and rotated at the cap.
 #[tokio::test]

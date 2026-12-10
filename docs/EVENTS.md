@@ -46,7 +46,8 @@ events:
     schedule: true
 ```
 
-Subscribe with:
+Subscribe with these `events/subscribe` params; a modern-shape request also
+sends the header `Mcp-Name: schedule.tick`, the same as `params.name`:
 
 ```json
 {"name": "schedule.tick",

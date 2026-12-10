@@ -124,6 +124,9 @@ pub(crate) enum JourneyReason {
     IssuerMismatch,
     ConfigChanged,
     ScopeMissing,
+    /// Google granted scopes its descriptor does not configure, or one that
+    /// maps to no API scope.
+    ScopeMismatch,
     UnexpectedTokenForm,
     NoRefreshToken,
     AuditUnavailable,

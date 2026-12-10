@@ -86,17 +86,24 @@ async fn sep3415_a_missing_mcp_name_on_events_is_header_mismatch_32020() {
     }
 }
 
-/// Twin: the same requests with a matching header pass the check and are
-/// answered by the hub.
+/// Twin: with a matching header, subscribe and poll get past the check and the
+/// hub itself answers `NotFound` (-32023) for the unlisted event; a stubbed or
+/// refused dispatch could not give that answer. Unsubscribe of a live
+/// subscription is covered end to end in `tests/mik_7630_events_subscribe.rs`.
 #[tokio::test]
 async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     let (state, _store) = with_events().await;
-    for method in ["events/subscribe", "events/unsubscribe", "events/poll"] {
+    for method in ["events/subscribe", "events/poll"] {
         let (status, body) = send(&state, method, Some(EVENT)).await;
         std::assert_eq!(status, StatusCode::OK, "{method}: {body}");
-        std::assert_ne!(
+        std::assert_eq!(
             body.pointer("/error/code"),
-            Some(&json!(-32020)),
+            Some(&json!(-32023)),
+            "{method}: {body}"
+        );
+        std::assert_eq!(
+            body.pointer("/error/message"),
+            Some(&json!("NotFound")),
             "{method}: {body}"
         );
     }

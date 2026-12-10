@@ -205,7 +205,7 @@ fn r11_an_empty_xdg_is_refused() {
     );
 }
 
-/// R12: an empty `MCP_GATEWAY_CONFIG_DIR`, likewise.
+/// R12: an empty `MCP_GATEWAY_CONFIG_DIR`, refused like any value that is not `<home>/.mcp-gateway`.
 #[test]
 fn r12_an_empty_data_dir_is_refused() {
     refuse_var(

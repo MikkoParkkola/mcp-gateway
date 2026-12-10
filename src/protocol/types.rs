@@ -32,11 +32,11 @@ pub struct Tool {
     /// `None` (the default) is treated as [`crate::projection::Role::Action`],
     /// preserving backward compatibility for untagged tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<crate::projection::Role>,
+    pub(crate) role: Option<crate::projection::Role>,
     /// Canonical projection spec for this tool's responses, if declared.
     /// `None` means the response is not projected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projection: Option<crate::projection::ProjectionSpec>,
+    pub(crate) projection: Option<crate::projection::ProjectionSpec>,
 }
 
 /// Tool annotations (hints about tool behavior)
