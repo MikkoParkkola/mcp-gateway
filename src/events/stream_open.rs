@@ -13,9 +13,7 @@ use tokio::time::Instant;
 use super::EventsHub;
 use super::rpc::Caller;
 use super::services::AccessVerdict;
-use super::stream::{
-    HEARTBEAT_CEILING_MS, HEARTBEAT_DEFAULT_MS, Opened, StreamGate, StreamOpen,
-};
+use super::stream::{HEARTBEAT_CEILING_MS, HEARTBEAT_DEFAULT_MS, Opened, StreamGate, StreamOpen};
 use super::stream_frames::Frames;
 use super::stream_limits::{Limits, MAX_AGE, Reason};
 use super::stream_task::{Check, Schemas, Task};
@@ -144,14 +142,19 @@ impl EventsHub {
             .map_err(|why| RpcError::unsupported_delivery("push", why))?;
         let arguments = super::rpc::checked_arguments(&descriptor, params.arguments.as_ref())?;
         // Taken before the first read, so no insert falls between them.
-        let head = self.tap_head(&params.name).ok_or_else(RpcError::not_found)?;
+        let head = self
+            .tap_head(&params.name)
+            .ok_or_else(RpcError::not_found)?;
         let interval = Duration::from_millis(self.granted_heartbeat(params.heartbeat_ms));
         let now = Instant::now();
         // One slot: the reader takes the first frame from `Opened` itself.
         let (tx, items) = mpsc::channel(1);
         let mut task = Task {
             hub: Arc::clone(self),
-            frames: Frames::new(open.id, u64::try_from(interval.as_millis()).unwrap_or(u64::MAX)),
+            frames: Frames::new(
+                open.id,
+                u64::try_from(interval.as_millis()).unwrap_or(u64::MAX),
+            ),
             schemas: Schemas::of(&descriptor),
             backend: descriptor.scope.grant_backend().map(str::to_owned),
             limits: Limits {

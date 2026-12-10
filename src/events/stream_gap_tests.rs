@@ -54,7 +54,11 @@ async fn stale_cursor_signals_truncated() {
     drop(again);
     let mut third = resume(&f, &from_active).await;
     assert_eq!(third.first["params"]["truncated"], false);
-    assert_eq!(tag(&third.frame().await), "e2", "the oldest retained, again");
+    assert_eq!(
+        tag(&third.frame().await),
+        "e2",
+        "the oldest retained, again"
+    );
 }
 
 // 2.41 to 2.43: a gap found mid-stream sends a second confirmation, with
@@ -93,7 +97,10 @@ async fn blocked_gap_active_closes() {
     f.gate.block(ACTIVE);
     flood(&f, "g", 200).await;
     let (before, close) = reader.until_terminal().await;
-    assert!(before.is_empty(), "no occurrence past an untold gap: {before:?}");
+    assert!(
+        before.is_empty(),
+        "no occurrence past an untold gap: {before:?}"
+    );
     assert_eq!(methods(&close), [RESULT]);
 }
 

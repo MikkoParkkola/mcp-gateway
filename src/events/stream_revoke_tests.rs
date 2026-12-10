@@ -7,8 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::stream_test_support::{
-    EVENT, HEARTBEAT, RESULT, TERMINATED, code, fixture, key_caller, keyed_fixture, method,
-    methods,
+    EVENT, HEARTBEAT, RESULT, TERMINATED, code, fixture, key_caller, keyed_fixture, method, methods,
 };
 
 fn tag(frame: &serde_json::Value) -> &str {
@@ -55,7 +54,11 @@ async fn denial_mid_page_drops_the_tail() {
     f.keep_keys(&[]);
     assert_eq!(tag(&reader.frame().await), "e3");
     let close = reader.terminal().await;
-    assert_eq!(methods(&close), [TERMINATED, RESULT], "e4 and e5 never went");
+    assert_eq!(
+        methods(&close),
+        [TERMINATED, RESULT],
+        "e4 and e5 never went"
+    );
     assert_eq!(code(&close[0]), -32024);
 }
 
@@ -87,7 +90,11 @@ async fn revocation_during_judge_record_is_seen() {
     f.keep_keys(&[]);
     release.notify_one();
     let close = reader.terminal().await;
-    assert_eq!(methods(&close), [TERMINATED, RESULT], "the event did not go");
+    assert_eq!(
+        methods(&close),
+        [TERMINATED, RESULT],
+        "the event did not go"
+    );
     assert_eq!(code(&close[0]), -32024);
 }
 
@@ -125,7 +132,11 @@ async fn profile_hides_backend_mid_stream_terminates() {
     let f = fixture();
     let mut reader = f.open().await;
     f.put("e1").await;
-    assert_eq!(tag(&reader.frame().await), "e1", "control: it was delivered");
+    assert_eq!(
+        tag(&reader.frame().await),
+        "e1",
+        "control: it was delivered"
+    );
     f.gate.hidden_backends.lock().insert("b".to_owned());
     f.put("e2").await;
     let close = reader.terminal().await;

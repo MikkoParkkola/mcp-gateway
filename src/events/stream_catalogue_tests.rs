@@ -96,7 +96,13 @@ impl EventSource for OnDemand {
             kind: SourceKind::BackendNotification,
         }]
     }
-    fn matches(&self, _: &str, _: &Value, _: &SourceEvent, _: chrono::DateTime<chrono::Utc>) -> bool {
+    fn matches(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &SourceEvent,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> bool {
         true
     }
 }

@@ -82,7 +82,11 @@ async fn per_principal_cap_refuses() {
     for _ in 0..10 {
         tokio::task::yield_now().await;
     }
-    assert_eq!(code_of(&f, caller("alice")).await, None, "the place is back");
+    assert_eq!(
+        code_of(&f, caller("alice")).await,
+        None,
+        "the place is back"
+    );
 }
 
 // 3.19: the total cap refuses whoever comes next, until a stream closes.
@@ -122,6 +126,9 @@ async fn heartbeat_suggestion_is_clamped() {
         }
         let opened = f.open_as(caller("alice"), params).await.expect("opened");
         let reader = Reader::of(opened);
-        assert_eq!(reader.first["params"]["heartbeatMs"], granted, "{suggested:?}");
+        assert_eq!(
+            reader.first["params"]["heartbeatMs"], granted,
+            "{suggested:?}"
+        );
     }
 }

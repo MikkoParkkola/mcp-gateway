@@ -42,9 +42,7 @@ async fn open_as_with_headers(
             .collect(),
     };
     let gate = Arc::clone(&f.gate) as Arc<dyn StreamGate>;
-    f.hub
-        .open_stream(who, open, gate, f.stop.subscribe())
-        .await
+    f.hub.open_stream(who, open, gate, f.stop.subscribe()).await
 }
 
 // 3.3: a request that is statically wrong names the field.
@@ -56,7 +54,10 @@ async fn bad_params_are_invalid() {
         (json!({ "name": 5 }), "name"),
         (json!({ "name": NAME, "arguments": [] }), "arguments"),
         (json!({ "name": NAME, "cursor": 5 }), "cursor"),
-        (json!({ "name": NAME, "heartbeatMs": "soon" }), "heartbeatMs"),
+        (
+            json!({ "name": NAME, "heartbeatMs": "soon" }),
+            "heartbeatMs",
+        ),
         (json!({ "name": NAME, "heartbeatMs": -1 }), "heartbeatMs"),
         (json!({ "name": NAME, "maxAgeMs": "old" }), "maxAgeMs"),
         (json!({ "name": NAME, "maxAgeMs": -1 }), "maxAgeMs"),
@@ -114,7 +115,12 @@ async fn mcp_param_headers_must_equal_the_annotated_arguments() {
         (&with_tenant, &tenant("acme"), true, "control: they match"),
         (&with_tenant, &tenant("other"), false, "a mismatch"),
         (&with_tenant, &[], false, "a missing header"),
-        (&without, &tenant("acme"), false, "a header without its argument"),
+        (
+            &without,
+            &tenant("acme"),
+            false,
+            "a header without its argument",
+        ),
         (&without, &[], true, "unannotated arguments need no header"),
     ];
     for (params, headers, opens, what) in cases {

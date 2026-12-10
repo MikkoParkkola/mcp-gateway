@@ -40,8 +40,7 @@ impl Task {
             Err(exit) => {
                 #[cfg(test)]
                 if exit == Exit::Abort {
-                    self.hub
-                        .note_abort(Instant::now() - self.limits.last_send);
+                    self.hub.note_abort(Instant::now() - self.limits.last_send);
                 }
                 Err(exit)
             }
@@ -115,11 +114,11 @@ impl Task {
                 permit.send(Item::Terminal(frames.collect()));
             }
             Some(Err(_)) => {}
-            None => {
+            None =>
+            {
                 #[cfg(test)]
                 if !self.tx.is_closed() {
-                    self.hub
-                        .note_abort(Instant::now() - self.limits.last_send);
+                    self.hub.note_abort(Instant::now() - self.limits.last_send);
                 }
             }
         }

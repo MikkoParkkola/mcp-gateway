@@ -106,14 +106,20 @@ async fn stalled_http2_reader_frees_the_slot_at_the_deadline() {
     let [waited] = pending.as_slice() else {
         panic!("one forced abort, got {pending:?}")
     };
-    assert!(*waited >= Duration::from_millis(WRITE_DEADLINE_MS), "{waited:?}");
+    assert!(
+        *waited >= Duration::from_millis(WRITE_DEADLINE_MS),
+        "{waited:?}"
+    );
     // The slot is back while the stalled stream is still open on the wire.
     let mut again = connection(served.addr).await;
     let _reopened = open(&mut again, "stalled").await;
     // Control: the sibling stream receives what is inserted after the abort.
     let before = frames.load(SeqCst);
     served.f.put("after").await;
-    until("the control stream receives", || frames.load(SeqCst) > before).await;
+    until("the control stream receives", || {
+        frames.load(SeqCst) > before
+    })
+    .await;
 }
 
 // 1.3b: the forced abort is RST_STREAM for that stream alone: no clean end,
@@ -142,5 +148,8 @@ async fn forced_abort_http2_is_rst_stream() {
     assert!(!error.is_go_away(), "the connection was not shut");
     let before = frames.load(SeqCst);
     served.f.put("after").await;
-    until("the control stream receives", || frames.load(SeqCst) > before).await;
+    until("the control stream receives", || {
+        frames.load(SeqCst) > before
+    })
+    .await;
 }

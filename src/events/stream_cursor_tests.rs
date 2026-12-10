@@ -155,7 +155,11 @@ async fn blocked_frame_cursor_is_carried_forward() {
     drop(reader);
     f.gate.blocked.lock().clear();
     let mut again = resume(&f, &cursor(&second)).await;
-    assert_eq!(method(&again.frame().await), HEARTBEAT, "e1 is not replayed");
+    assert_eq!(
+        method(&again.frame().await),
+        HEARTBEAT,
+        "e1 is not replayed"
+    );
     // With nothing after it, the next heartbeat carries the place past it.
     let g = fixture();
     let mut quiet = g.open().await;

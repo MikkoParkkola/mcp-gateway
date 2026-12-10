@@ -103,7 +103,11 @@ impl RpcError {
     /// `-32020`: an `Mcp-Param-*` header and the argument it mirrors
     /// disagree, or one is there without the other.
     pub(crate) fn header_mismatch() -> Self {
-        Self::new(crate::protocol::era::HEADER_MISMATCH, "HeaderMismatch", None)
+        Self::new(
+            crate::protocol::era::HEADER_MISMATCH,
+            "HeaderMismatch",
+            None,
+        )
     }
 
     /// `-32000`: the backend could not be started to learn its transport, the

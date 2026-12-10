@@ -24,10 +24,17 @@ async fn clock_unreadable_skips_the_tap_read_and_keeps_the_stream() {
     let mut reader = f.open_for(key_caller("k1")).await;
     let unreadable = crate::clock::test_clock::before_epoch();
     tokio::time::sleep(Duration::from_secs(6)).await;
-    assert!(reader.opened.items.try_recv().is_err(), "nothing was written");
+    assert!(
+        reader.opened.items.try_recv().is_err(),
+        "nothing was written"
+    );
     assert_eq!(f.hub.stream_tasks(), 1, "and the stream is still open");
     drop(unreadable);
-    assert_eq!(method(&reader.frame().await), HEARTBEAT, "an interval later");
+    assert_eq!(
+        method(&reader.frame().await),
+        HEARTBEAT,
+        "an interval later"
+    );
     f.put("e1").await;
     assert_eq!(method(&reader.frame().await), EVENT);
 }
@@ -43,5 +50,9 @@ async fn clock_unreadable_at_open_is_an_internal_error_not_forbidden() {
     assert!(refusal.is_clock_unreadable(), "{refusal:?}");
     assert_eq!(f.hub.stream_tasks(), 0);
     // Control: the same open succeeds once the clock reads.
-    assert!(f.open_as(caller("alice"), json!({ "name": NAME })).await.is_ok());
+    assert!(
+        f.open_as(caller("alice"), json!({ "name": NAME }))
+            .await
+            .is_ok()
+    );
 }

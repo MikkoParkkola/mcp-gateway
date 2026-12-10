@@ -64,8 +64,6 @@ mod stream_open;
 mod stream_send;
 mod stream_task;
 pub(crate) use stream::{Item as StreamItem, Judged, Opened, StreamGate, StreamOpen};
-#[cfg(test)]
-pub(crate) mod stream_test_support;
 #[cfg(tp5)]
 #[cfg(test)]
 mod stream_caps_tests;
@@ -101,10 +99,12 @@ mod stream_revoke_tests;
 mod stream_socket_fixture;
 #[cfg(tp5)]
 #[cfg(test)]
-mod stream_socket_tests;
+mod stream_socket_h2_tests;
 #[cfg(tp5)]
 #[cfg(test)]
-mod stream_socket_h2_tests;
+mod stream_socket_tests;
+#[cfg(test)]
+pub(crate) mod stream_test_support;
 mod tap;
 #[cfg(tp5)]
 #[cfg(test)]
