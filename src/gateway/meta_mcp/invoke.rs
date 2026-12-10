@@ -1206,12 +1206,24 @@ impl MetaMcp {
         caller: &crate::gateway::meta_mcp::MetaMcpCallerContext<'_>,
     ) -> Result<Value> {
         let trace_id = trace::generate();
-        let trace_id_clone = trace_id.clone();
-        trace::with_trace_id(trace_id, async move {
-            self.invoke_tool_traced(args, session_id, caller, &trace_id_clone)
-                .await
-                // Single delivery boundary: unwrap the guard-sealed result.
-                .map(GuardedValue::into_inner)
+        let traced = trace_id.clone();
+        // Same boundary as the closing line, so cache hits and early rejections
+        // -- which return inside `invoke_tool_traced` -- get a matched pair.
+        trace::log_tool_invoked(
+            &traced,
+            caller.agent_id.unwrap_or("anonymous"),
+            args.get("server").and_then(Value::as_str).unwrap_or_default(),
+            args.get("tool").and_then(Value::as_str).unwrap_or_default(),
+            session_id,
+        );
+        trace::with_trace_id(trace_id.clone(), async move {
+            trace::log_response_returned(&traced, session_id, async {
+                self.invoke_tool_traced(args, session_id, caller, &trace_id)
+                    .await
+                    // Single delivery boundary: unwrap the guard-sealed result.
+                    .map(GuardedValue::into_inner)
+            })
+            .await
         })
         .await
     }
@@ -1892,21 +1904,13 @@ impl MetaMcp {
 
         // === OWASP ASI03: per-agent identity audit log ===
         //
-        // Every tool invocation records the agent_id (or "anonymous") as a
-        // structured tracing field so audit tooling can correlate invocations
-        // back to the calling agent without post-processing.
+        // Records agent_id (or "anonymous") so audit tooling correlates
+        // invocations to callers without post-processing. The opening tracing
+        // line is emitted in `invoke_tool`, pairing with every closing line.
         let agent_label = agent_id.unwrap_or("anonymous");
-        tracing::info!(
-            agent_id = %agent_label,
-            server   = %server,
-            tool     = %tool,
-            trace_id = %trace_id,
-            "tool invoked"
-        );
-        // ADR-014 §3: the audit line, on the stream of the request that asked
-        // for it. Same fields as the `tracing` call above, deliberately -- a
-        // caller correlating its own invocations should not have to map one
-        // vocabulary onto another.
+        // ADR-014 §3: audit line on the request's own stream. It repeats the
+        // tracing line's identity fields; it omits `session_id` because the
+        // event is addressed to that session's stream already.
         crate::transport::notification_sink::emit_log(
             crate::protocol::LoggingLevel::Info,
             GATEWAY_INVOKE_LOGGER,
