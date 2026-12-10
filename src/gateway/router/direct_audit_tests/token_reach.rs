@@ -21,10 +21,8 @@ async fn token_fixture() -> (Fixture, String, String) {
 }
 
 fn issuance_row_of(fx: &Fixture, jti: &str) -> Value {
-    std::fs::read_to_string(&fx.path)
-        .expect("issuance log reads")
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("log line is JSON"))
+    log_rows(fx)
+        .into_iter()
         .find(|row| row["event"] == "token.issued" && row["token_jti"] == jti)
         .expect("the minted token has an issuance row")
 }
