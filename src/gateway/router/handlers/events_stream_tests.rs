@@ -280,10 +280,14 @@ async fn event_frame_blocked_by_the_read_verdict_is_omitted() {
     use crate::events::StreamGate as _;
     use crate::security::tenant_reads::ReadAttribution;
     let (gate, _store) = blocking_gate().await;
-    let first = gate.judge(event_frame(&json!({ "repo": "t1" })), None).await;
+    let first = gate
+        .judge(event_frame(&json!({ "repo": "t1" })), None)
+        .await;
     let first = first.expect("control: the reader's first tenant is admitted");
     assert!((first.0)().is_some(), "and it is written");
-    let second = gate.judge(event_frame(&json!({ "repo": "t2" })), None).await;
+    let second = gate
+        .judge(event_frame(&json!({ "repo": "t2" })), None)
+        .await;
     assert!(second.is_none(), "a second tenant is withheld");
     // Redacted: the data no longer names any tenant, the attribution does.
     let redacted = || event_frame(&json!({ "note": "x" }));

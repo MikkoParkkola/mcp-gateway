@@ -217,10 +217,12 @@ pub(super) async fn serve(
         .contains(crate::protocol::extensions::Extension::Events);
     tracing::debug!(method = %method, events_negotiated = negotiated, "events request");
     let hub = state.meta_mcp.events();
-    let prepared = hub.ok_or_else(|| "events are off".to_owned()).and_then(|hub| {
-        let caller = request_caller(state, hub, intake, invoke_scope, read_key)?;
-        Ok((hub, caller))
-    });
+    let prepared = hub
+        .ok_or_else(|| "events are off".to_owned())
+        .and_then(|hub| {
+            let caller = request_caller(state, hub, intake, invoke_scope, read_key)?;
+            Ok((hub, caller))
+        });
     let (hub, caller) = match prepared {
         Ok(prepared) => prepared,
         Err(why) => return JsonRpcResponse::error(Some(id), INTERNAL_ERROR, why),
