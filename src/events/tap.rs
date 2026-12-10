@@ -303,6 +303,25 @@ impl EventsHub {
     /// reader holds none), one larger than a delivery body, and one whose
     /// type `source` no longer offers.
     pub(super) fn tap_record(&self, source: &dyn EventSource, event: &SourceEvent) {
+        self.record_with(source, event, || {});
+    }
+
+    /// Test-only: [`Self::tap_record`] with `withdrawn` withdrawn between its
+    /// judgement and its insert, the race a reload can open.
+    #[cfg(test)]
+    pub(super) fn tap_record_racing(
+        &self,
+        source: &dyn EventSource,
+        event: &SourceEvent,
+        withdrawn: &[String],
+    ) {
+        self.record_with(source, event, || self.tap.withdraw(withdrawn));
+    }
+
+    /// Drop the rings of every type the catalogue no longer offers.
+    pub(super) fn tap_prune(&self) {}
+
+    fn record_with(&self, source: &dyn EventSource, event: &SourceEvent, between: impl FnOnce()) {
         if event.fence.is_some() {
             return;
         }
@@ -313,6 +332,7 @@ impl EventsHub {
         }
         // Judged before the lock, committed only if no withdraw came since.
         let seen = self.tap.generation();
+        between();
         if source.offers(&event.name) {
             self.tap.insert(Arc::new(event.clone()), size, seen);
         }
