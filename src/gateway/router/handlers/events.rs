@@ -198,15 +198,19 @@ pub(super) fn caller(
 }
 
 /// The dispatcher's `events/*` arm: the caller is built from this request's
-/// intake, then `answer` serves it.
+/// intake, then `answer` serves it. With events off the method is not found;
+/// the dispatcher's guard keeps such a request from reaching here.
 pub(super) async fn serve(
     state: &super::super::AppState,
-    hub: &std::sync::Arc<EventsHub>,
     intake: &super::dispatch_intake::Intake<'_>,
     id: RequestId,
     invoke_scope: crate::gateway::meta_mcp::InvokeScope<'_>,
     read_key: Option<String>,
 ) -> JsonRpcResponse {
+    let Some(hub) = state.meta_mcp.events() else {
+        let RpcError { code, message, .. } = RpcError::method_not_found();
+        return JsonRpcResponse::error(Some(id), code, message);
+    };
     let method = intake.method.as_str();
     // SEP-3415: the client MAY declare the extension. What it
     // negotiated is recorded; the request is served either way.

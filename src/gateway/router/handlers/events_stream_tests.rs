@@ -113,7 +113,10 @@ async fn plain_json(response: axum::response::Response) -> Value {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
     let bytes = bytes.expect("body");
     serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        panic!("{status}, not plain JSON: {:?}", String::from_utf8_lossy(&bytes))
+        panic!(
+            "{status}, not plain JSON: {:?}",
+            String::from_utf8_lossy(&bytes)
+        )
     })
 }
 
@@ -170,7 +173,10 @@ async fn refusals_before_the_stream_are_json() {
     let (state, _hub, _store) = serving().await;
     let router = create_router(state);
     let missing = "webhook.nothing";
-    let response = router.oneshot(request(missing, Some(missing))).await.unwrap();
+    let response = router
+        .oneshot(request(missing, Some(missing)))
+        .await
+        .unwrap();
     let response = with_status(response, StatusCode::OK).await;
     let answer = plain_json(response).await;
     assert_eq!(answer["id"], 7);
@@ -195,7 +201,10 @@ async fn conformance_push_scenario() {
     const KEY: &str = "io.modelcontextprotocol/subscriptionId";
     let (state, hub, _store) = serving().await;
     let router = create_router(state);
-    let response = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    let response = router
+        .oneshot(request(PROBE_NAME, Some(PROBE_NAME)))
+        .await
+        .unwrap();
     let response = with_status(response, StatusCode::OK).await;
     assert!(content_type(&response).starts_with("text/event-stream"));
     let mut body = response.into_body().into_data_stream();
@@ -279,7 +288,10 @@ async fn event_frame_blocked_by_the_read_verdict_is_omitted() {
     // Redacted: the data no longer names any tenant, the attribution does.
     let redacted = || event_frame(json!({ "note": "x" }));
     let plain = gate.judge(redacted(), None).await;
-    assert!(plain.is_some(), "control: with no tenant named it is admitted");
+    assert!(
+        plain.is_some(),
+        "control: with no tenant named it is admitted"
+    );
     let named: std::collections::BTreeSet<String> = std::iter::once("t2".to_owned()).collect();
     let hidden = ReadAttribution::of(named, false);
     let judged = gate.judge(redacted(), Some(hidden)).await;
@@ -294,15 +306,25 @@ async fn listen_at_capacity_does_not_refuse_events_stream() {
     while let Some(listener) = state.subscriptions.subscribe() {
         listeners.push(listener);
     }
-    assert_eq!(state.subscriptions.available(), 0, "control: listen is full");
+    assert_eq!(
+        state.subscriptions.available(),
+        0,
+        "control: listen is full"
+    );
     let router = create_router(Arc::clone(&state));
-    let response = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    let response = router
+        .oneshot(request(PROBE_NAME, Some(PROBE_NAME)))
+        .await
+        .unwrap();
     assert!(content_type(&response).starts_with("text/event-stream"));
     // And the reverse: with every event-stream slot gone, listen admits.
     drop(listeners);
     hub.limit_streams_for_test(1);
     let router = create_router(Arc::clone(&state));
-    let full = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
+    let full = router
+        .oneshot(request(PROBE_NAME, Some(PROBE_NAME)))
+        .await
+        .unwrap();
     assert_eq!(plain_json(full).await["error"]["code"], -32025);
     assert!(state.subscriptions.subscribe().is_some());
     drop(response);

@@ -12,11 +12,11 @@ use serde_json::Value;
 
 use crate::error::rpc_codes::INTERNAL_ERROR;
 use crate::events::{EventsHub, Judged, RpcError, StreamGate, StreamOpen};
-use crate::protocol::era::HEADER_MISMATCH;
 use crate::gateway::auth::live::HeldCredential;
 use crate::gateway::outbound::{StreamJudge, sse_data};
 use crate::gateway::router::AppState;
 use crate::gateway::streaming::ViewSubject;
+use crate::protocol::era::HEADER_MISMATCH;
 use crate::protocol::{JsonRpcResponse, RequestId};
 use crate::security::tenant_reads::ReadAttribution;
 
