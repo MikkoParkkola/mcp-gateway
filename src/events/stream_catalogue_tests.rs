@@ -127,6 +127,34 @@ async fn push_and_poll_are_advertised_on_the_same_set() {
     assert_eq!(f.hub.stream_tasks(), 0);
 }
 
+// 4.7: every frame a stream writes passes the judge first: the
+// confirmation, an occurrence, a heartbeat, the terminated notice and the
+// result.
+#[tokio::test(start_paused = true)]
+async fn every_frame_is_judged() {
+    let f = fixture();
+    let mut reader = f.open().await;
+    f.put("e1").await;
+    let _ = reader.frame().await;
+    let _ = reader.frame().await;
+    let _revoked = f.revoke();
+    let _ = reader.terminal().await;
+    let judged = f.gate.judged.lock();
+    let seen: Vec<&str> = judged.iter().map(method).collect();
+    assert_eq!(
+        seen,
+        [
+            ACTIVE,
+            "notifications/events/event",
+            HEARTBEAT,
+            TERMINATED,
+            RESULT
+        ]
+    );
+    // An occurrence reaches the judge as the frame the reader would get.
+    assert_eq!(judged[1]["params"]["data"]["tag"], "e1");
+}
+
 // 4.12: a stream opened after the stop gets its confirmation, then the
 // graceful end.
 #[tokio::test(start_paused = true)]
