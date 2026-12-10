@@ -365,10 +365,12 @@ pub(crate) fn admit(
     })
 }
 
-/// The verdict [`admit`] would reach on a callback `body` for `key`, with
-/// nothing reserved, admitted or recorded: a look-ahead. `hidden` is the
-/// record's pre-redaction attribution; `None` counts as unread. Evidence
-/// when the frame would be withheld.
+/// The verdict [`admit`] would reach on a callback `body` for `key` against
+/// the caller's current tenant history, with nothing reserved, admitted or
+/// recorded: a look-ahead. It skips principal admission, so no evidence is
+/// not a promise that a later [`admit`] admits a new caller. `hidden` is the
+/// record's pre-redaction attribution; `None` counts as unread. Evidence when
+/// the frame would be withheld.
 pub(crate) fn peek(
     firewall: &Firewall,
     key: Option<&str>,
@@ -387,12 +389,12 @@ pub(crate) fn peek(
     // Judged as block mode judges; in observe mode nothing is withheld, but
     // the look-ahead still runs so the history's expiry runs as before.
     let (assessment, _) = assess(firewall, guard, Check::LookAhead, key, attribution);
-    if !(block && withholds(assessment.verdict, block)) {
-        return None;
-    }
+    let verdict = assessment
+        .verdict
+        .filter(|&v| block && withholds(Some(v), block))?;
     Some(RejectionEvidence {
         caller_key: key.map(str::to_owned),
-        verdict: assessment.verdict.unwrap_or(ReadVerdict::Blocked),
+        verdict,
         attribution: assessment.attribution,
     })
 }

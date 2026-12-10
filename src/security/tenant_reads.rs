@@ -78,8 +78,10 @@ pub(crate) enum Check {
     Reserve,
     /// Count it and reserve its tenants unless it is over (block mode).
     RefuseOver,
-    /// Count it only: nothing reserved, no principal admitted and no unread
-    /// frame counted. The verdict a later frame would reach.
+    /// Count it only, against the caller's current tenant history: nothing
+    /// reserved, no principal admitted and no unread frame counted. It skips
+    /// admission, so passing it does not promise a later reserve admits a new
+    /// caller: that one is still refused while the principal table is full.
     LookAhead,
 }
 
@@ -183,7 +185,9 @@ impl Principal {
 pub(crate) struct Reservation {
     /// The frame makes more than one tenant live for the principal.
     pub(crate) over: bool,
-    /// The frame's reservation; `None` when it named nothing or was refused.
+    /// The frame's reservation; `None` when it named nothing or was refused,
+    /// and always under [`Check::LookAhead`], even for a frame within the
+    /// limit.
     pub(crate) ticket: Option<ReadTicket>,
 }
 

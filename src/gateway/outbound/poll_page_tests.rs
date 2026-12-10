@@ -14,17 +14,23 @@ use super::*;
 use crate::protocol::RequestId;
 use crate::security::firewall::tenant_guard::{CrossTenantReads, TenantGuardConfig};
 use crate::security::firewall::{Firewall, FirewallConfig};
-use crate::security::tenant_reads::{Check, ReadHistory, note_redacted_page, noted, with_read_scope};
+use crate::security::tenant_reads::{
+    Check, ReadHistory, ReadVerdict, note_redacted_page, noted, with_read_scope,
+};
 
 const TENANT: &str = "cust-a";
 const CALLER: &str = "api_key:poller";
 const MARKER: &str = crate::security::firewall::redactor::REDACTED;
 
 fn blocking() -> Arc<Firewall> {
+    guarded(CrossTenantReads::Block)
+}
+
+fn guarded(mode: CrossTenantReads) -> Arc<Firewall> {
     let verdict = TenantGuardConfig {
         window_secs: 3600,
         arg_keys: vec!["customer_id".to_string()],
-        cross_tenant_reads: CrossTenantReads::Block,
+        cross_tenant_reads: mode,
         ..TenantGuardConfig::default()
     };
     let config = FirewallConfig {
@@ -101,4 +107,31 @@ fn a_look_ahead_verdict_reserves_nothing() {
     assert!(!looked.over, "one tenant is never over");
     assert!(looked.ticket.is_none(), "a look-ahead holds no ticket");
     assert_eq!(history.principal_count(), 0, "nothing admitted or reserved");
+}
+
+/// `peek` itself, in block and observe mode: evidence only in block mode,
+/// and only for a frame block mode would withhold. The caller has read
+/// `TENANT` already; each row's tenants arrive as the record's attribution.
+#[test]
+fn peek_answers_each_case_in_both_modes() {
+    use CrossTenantReads::{Block, Observe};
+    let body = json!({ "eventId": "evt_1", "data": {} });
+    for (mode, blocks) in [(Block, true), (Observe, false)] {
+        let fw = guarded(mode);
+        let read = attribute(&fw, &json!({ "customer_id": TENANT }));
+        let first = delivered(&fw, Some(CALLER), page(json!({})), None, Some(&read));
+        first.commit_for_test();
+        let other = attribute(&fw, &json!({ "customer_id": "cust-b" }));
+        let rows: [(&str, Option<&str>, ReadAttribution, Option<ReadVerdict>); 4] = [
+            ("over the limit", Some(CALLER), other.clone(), Some(ReadVerdict::Blocked)),
+            ("absent key", None, other.clone(), Some(ReadVerdict::Unattributable)),
+            ("empty key", Some(""), other, Some(ReadVerdict::Unattributable)),
+            ("empty attribution", Some(CALLER), ReadAttribution::default(), None),
+        ];
+        for (row, key, hidden, want) in rows {
+            let evidence = super::judge::peek(&fw, key, &body, Some(&hidden));
+            let got = evidence.map(|e| e.verdict);
+            assert_eq!(got, want.filter(|_| blocks), "{row}, block mode {blocks}");
+        }
+    }
 }
