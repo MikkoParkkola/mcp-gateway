@@ -35,10 +35,6 @@ src/capability/mod.rs:op_gate
 src/capability/openapi/convert.rs:fetch_error_tests
 src/capability/parser.rs:tests
 src/capability/pin_file.rs:tests
-src/chains/checkpoint.rs:tests
-src/chains/executor.rs:tests
-src/chains/observability.rs:tests
-src/chains/retry.rs:tests
 src/cli/invoke.rs:tests
 src/cli/mod.rs:command_classes
 src/cli/mod.rs:man_page_render
