@@ -97,7 +97,11 @@ async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     let (status, body) = send(&state, "events/subscribe", Some(EVENT)).await;
     std::assert_eq!(status, StatusCode::OK, "{body}");
     std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32023)), "{body}");
-    std::assert_eq!(body.pointer("/error/message"), Some(&json!("NotFound")), "{body}");
+    std::assert_eq!(
+        body.pointer("/error/message"),
+        Some(&json!("NotFound")),
+        "{body}"
+    );
     let (status, body) = send(&state, "events/unsubscribe", Some(EVENT)).await;
     std::assert_eq!(status, StatusCode::OK, "{body}");
     std::assert_eq!(body.get("result"), Some(&json!({})), "{body}");
