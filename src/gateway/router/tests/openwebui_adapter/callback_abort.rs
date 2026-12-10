@@ -555,19 +555,38 @@ async fn an_unrelated_account_is_not_held_by_a_parked_revoke() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// Alice disconnects, and once its final, access-token revoke is parked her
-/// client hangs up, dropping the DELETE request. Returns that call's release.
-async fn disconnect_dropped_mid_revoke(gw: &Gateway) -> std::sync::Arc<tokio::sync::Notify> {
+/// Which `/revoke` call of a disconnect the test parks.
+#[derive(Clone, Copy)]
+enum RevokeCall {
+    /// The refresh token's: nothing has reached the provider yet.
+    First,
+    /// The access token's, the last one.
+    Final,
+}
+
+/// Alice disconnects, and once the chosen revoke call is parked her client
+/// hangs up, dropping the DELETE request. Returns that call's release.
+async fn disconnect_dropped_mid_revoke(
+    gw: &Gateway,
+    call: RevokeCall,
+) -> std::sync::Arc<tokio::sync::Notify> {
     connected(gw, ALICE, ALICE_TOKEN, WORK).await;
-    let parked = gw.fixture.hold_final_revoke();
+    let parked = match call {
+        RevokeCall::First => gw.fixture.hold_revoke(),
+        RevokeCall::Final => gw.fixture.hold_final_revoke(),
+    };
     let request = tokio::spawn(gw.router.clone().oneshot(delete_request(ALICE, WORK)));
     within(
-        "the disconnect parks its last call",
+        "the disconnect parks a revoke call",
         parked.entered.notified(),
     )
     .await;
     request.abort();
-    let _ = request.await;
+    let joined = request.await;
+    assert!(
+        joined.is_err_and(|failed| failed.is_cancelled()),
+        "the DELETE request was cancelled, not finished"
+    );
     parked.release
 }
 
@@ -577,7 +596,7 @@ async fn disconnect_dropped_mid_revoke(gw: &Gateway) -> std::sync::Arc<tokio::sy
 async fn a_dropped_disconnect_still_holds_off_a_sign_in() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
-    let release = disconnect_dropped_mid_revoke(&gw).await;
+    let release = disconnect_dropped_mid_revoke(&gw, RevokeCall::Final).await;
     // WHEN
     let again = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
     let (queued, pending) = queue_or_exchange(&gw, &again).await;
@@ -598,7 +617,7 @@ async fn a_dropped_disconnect_still_holds_off_a_sign_in() {
 async fn a_dropped_disconnect_still_revokes_at_the_provider() {
     // GIVEN
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
-    let release = disconnect_dropped_mid_revoke(&gw).await;
+    let release = disconnect_dropped_mid_revoke(&gw, RevokeCall::Final).await;
     // WHEN
     release.notify_one();
     // THEN
@@ -637,6 +656,60 @@ async fn a_disconnect_during_a_held_exchange_runs_after_it() {
     assert_eq!(answered.unwrap().unwrap().status(), StatusCode::OK);
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
     assert_eq!(revoked(&gw, &refresh(2)), 1, "the grant the callback saved");
+}
+
+/// Round 4: a client hanging up after the tombstone, before anything has
+/// reached the provider, still gets both old tokens revoked there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_dropped_before_its_first_revoke_still_sends_it() {
+    // GIVEN
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    let release = disconnect_dropped_mid_revoke(&gw, RevokeCall::First).await;
+    assert!(gw.fixture.received().is_empty(), "nothing sent yet");
+    // WHEN
+    release.notify_one();
+    // THEN
+    within("the old access token reaches /revoke", async {
+        while revoked(&gw, &access(1)) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(revoked(&gw, &refresh(1)), 1);
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
+}
+
+/// Round 4: a disconnect cancelled while it still waits for the account's
+/// lock has changed nothing, so it must do nothing later either: the sign-in
+/// holding the lock is saved and nothing is revoked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_cancelled_while_queued_changes_nothing() {
+    // GIVEN: a sign-in holds the account's lock in its code exchange
+    let (_owui, gw) = journey_gateway(RevocationEndpoint::Configured).await;
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let flow = begin(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    let waiting = gw.fixture.callback_queued();
+    // WHEN: a disconnect queues behind it, then its client hangs up
+    let (status, body) = held_callback(&gw, &flow, async {
+        let request = gw.router.clone().oneshot(delete_request(ALICE, WORK));
+        let request = tokio::spawn(request);
+        within("the disconnect queues", waiting.notified()).await;
+        request.abort();
+        let joined = request.await;
+        assert!(joined.is_err_and(|failed| failed.is_cancelled()));
+    })
+    .await;
+    // THEN: one more sign-in takes the lock after anything still queued for
+    // it (the lock is first come, first served), so a leftover revoke has
+    // landed by the time this check runs
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_connected(&body);
+    connected(&gw, ALICE, ALICE_TOKEN, WORK).await;
+    assert!(
+        gw.fixture.received().is_empty(),
+        "the cancelled disconnect revoked {:?}",
+        gw.fixture.received()
+    );
 }
 
 /// Alice connects with a grant that is already expired, then starts a new
