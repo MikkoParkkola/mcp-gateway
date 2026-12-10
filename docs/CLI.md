@@ -67,7 +67,8 @@ The old spellings `--url` and `-u` still work on these five commands.
 gateway send a credential; `stats` sends none. The credential is never a flag. It is the `MCP_GATEWAY_TOKEN`
 environment variable when that is set (an empty value is refused). When it is unset, it is the saved login, which is
 sent only to the origin (scheme, host and port) it was saved for: a command aimed at any other gateway is refused
-before it sends a request.
+before it sends a request. The saved login is used only with a gateway URL that is an origin alone, with no path,
+query or fragment. A gateway URL holding a user name or password is refused with either credential.
 
 `backends update`, `backends revive`, `registry search`, `discovery list --source gateway`, `discovery adopt`,
 `config show` and `config reload` administer a running gateway the same way, from steps 1, 2 and 4. Each sends the

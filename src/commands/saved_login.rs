@@ -263,11 +263,20 @@ pub(crate) mod fixture {
     /// A gateway answering `status` with the bearer it was sent in every field
     /// a command prints, its base URL, what it saw, and its task.
     pub(crate) async fn echoing(status: u16) -> (String, Seen, tokio::task::JoinHandle<()>) {
+        let (base, seen, _, server) = echoing_paths(status).await;
+        (base, seen, server)
+    }
+
+    /// [`echoing`], also logging the path of every request it received.
+    pub(crate) async fn echoing_paths(
+        status: u16,
+    ) -> (String, Seen, Seen, tokio::task::JoinHandle<()>) {
         let seen: Seen = Arc::default();
-        let log = seen.clone();
+        let paths: Seen = Arc::default();
+        let (log, path_log) = (seen.clone(), paths.clone());
         let app = axum::Router::new().fallback(
             move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
-                let log = log.clone();
+                let (log, path_log) = (log.clone(), path_log.clone());
                 async move {
                     let bearer = headers
                         .get("authorization")
@@ -276,6 +285,7 @@ pub(crate) mod fixture {
                         .trim_start_matches("Bearer ")
                         .to_owned();
                     log.lock().unwrap().push(bearer.clone());
+                    path_log.lock().unwrap().push(uri.path().to_owned());
                     answer(status, uri.path(), &bearer)
                 }
             },
@@ -287,7 +297,7 @@ pub(crate) mod fixture {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("serve");
         });
-        (base, seen, server)
+        (base, seen, paths, server)
     }
 
     /// A command's config load in a row: none is read.

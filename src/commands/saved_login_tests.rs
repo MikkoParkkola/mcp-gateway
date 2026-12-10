@@ -14,7 +14,9 @@ use mcp_gateway::cli::dashboard_link::DashboardLinkTls;
 use super::super::api::{ApiRequest, run_api_with};
 use super::super::dashboard_link::{LinkTls, TOKEN_ENV, admin_call_url};
 use super::CliOutcome;
-use super::saved_login::fixture::{MARKER, echoing, files_profile, no_config, private_dir};
+use super::saved_login::fixture::{
+    MARKER, echoing, echoing_paths, files_profile, no_config, private_dir,
+};
 use super::saved_login::{Installed, PROFILE};
 use crate::cli::credential::{Profile, write_profile};
 use crate::config::keychain::{KeychainError, KeychainRead};
@@ -231,12 +233,20 @@ async fn r6_bad_saved_secrets_refuse_and_send_nothing() {
     }
 }
 
-/// A saved key with a leading or trailing space or tab is refused before any
-/// request: the wire may strip it, and a bearer echoed without it would slip
-/// past redaction against the stored value.
+/// A saved key with whitespace at either end (a space, a tab or Unicode
+/// whitespace) is refused before any request: the wire may strip it, and a
+/// bearer echoed without it would slip past redaction against the stored value.
 #[tokio::test]
 async fn saved_key_with_edge_whitespace_refuses_and_sends_nothing() {
-    for bad in [&b" zqkey"[..], b"zqkey ", b"zqkey  "] {
+    // Spaces at either end, a trailing horizontal tab, and an em space: any
+    // whitespace at an edge refuses, ASCII or not.
+    for bad in [
+        &b" zqkey"[..],
+        b"zqkey ",
+        b"zqkey  ",
+        b"zqkey\t",
+        "\u{2003}zqkey".as_bytes(),
+    ] {
         let dir = private_dir();
         keychain_profile(dir.path(), A);
         let _saved = Installed::new(dir.path().to_path_buf(), keys(Ok(bad.to_vec())));
@@ -404,7 +414,7 @@ async fn a_set_token_still_reaches_a_prefixed_gateway() {
     use super::super::dashboard_link::events_outcome;
     use mcp_gateway::cli::dashboard_link::GatewayArg;
     use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
-    let (base, seen, server) = echoing(200).await;
+    let (base, seen, paths, server) = echoing_paths(200).await;
     let dir = private_dir();
     keychain_profile(dir.path(), &base);
     let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
@@ -423,6 +433,13 @@ async fn a_set_token_still_reaches_a_prefixed_gateway() {
     let out = events_outcome(&events, no_config, None, None, Ok(ENV.to_owned())).await;
     server.abort();
     assert_eq!(*seen.lock().unwrap(), [ENV], "{}", out.stderr());
+    // The request kept the prefix: the route a gateway behind it is served on.
+    assert_eq!(
+        *paths.lock().unwrap(),
+        ["/prefix/ui/api/events/dead-letters"],
+        "{}",
+        out.stderr()
+    );
     assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
 }
 
@@ -455,6 +472,143 @@ async fn userinfo_is_refused_with_a_set_token_too() {
     assert!(seen.lock().unwrap().is_empty(), "a request went out");
     assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
     assert_eq!(code(&out), 2, "{}", out.stderr());
+}
+
+/// On the saved-login path the request is built from the validated origin, not
+/// the raw string: a base the URL parser reads as "/" (a trailing backslash)
+/// reaches exactly the route asked for, or is refused.
+#[tokio::test]
+async fn a_saved_login_request_goes_to_the_validated_origin() {
+    use super::super::dashboard_link::{TokenError, events_outcome};
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let (base, seen, paths, server) = echoing_paths(200).await;
+    let dir = private_dir();
+    keychain_profile(dir.path(), &base);
+    let _saved = Installed::new(
+        dir.path().to_path_buf(),
+        keys(Ok(SAVED.as_bytes().to_vec())),
+    );
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: GatewayArg {
+            url: Some(format!("{base}\\")),
+        },
+        tls: DashboardLinkTls::default(),
+    };
+    let out = events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await;
+    server.abort();
+    let paths = paths.lock().unwrap().clone();
+    assert!(
+        paths.is_empty() || paths == ["/ui/api/events/dead-letters"],
+        "sent to {paths:?}: {}",
+        out.stderr()
+    );
+    assert!(seen.lock().unwrap().iter().all(|bearer| bearer == SAVED));
+}
+
+/// A gateway URL with a query or a fragment is refused on the saved-login path
+/// before the key is read or any request is sent.
+#[tokio::test]
+async fn a_query_or_fragment_gateway_url_refuses_before_the_key_is_read() {
+    use super::super::dashboard_link::{TokenError, events_outcome};
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    for suffix in ["/?x=1", "/#f"] {
+        let (base, seen, server) = echoing(200).await;
+        let dir = private_dir();
+        keychain_profile(dir.path(), &base);
+        let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+        let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+        let events = DeadLettersArgs {
+            action: DeadLetterAction::List,
+            id: None,
+            all: false,
+            subscription: None,
+            reason: None,
+            gateway: GatewayArg {
+                url: Some(format!("{base}{suffix}")),
+            },
+            tls: DashboardLinkTls::default(),
+        };
+        let out = events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await;
+        server.abort();
+        assert!(seen.lock().unwrap().is_empty(), "{suffix}: a request went out");
+        assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "{suffix}: the key was read");
+        assert_eq!(code(&out), 2, "{suffix}: {}", out.stderr());
+    }
+}
+
+/// A password with an empty user name is userinfo too: refused before the key
+/// is read and before any request, on the saved-login and the token path.
+#[tokio::test]
+async fn a_password_without_a_user_name_is_refused_on_both_paths() {
+    use super::super::dashboard_link::events_outcome;
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let dir = private_dir();
+    keychain_profile(dir.path(), "https://gw.invalid");
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let (out, sent) = api("https://:secret@gw.invalid", None).await;
+    assert!(sent.is_empty(), "saved login: sent {} bearer(s)", sent.len());
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    assert_eq!(code(&out), 2, "saved login: {}", out.stderr());
+    drop(saved);
+
+    let (base, seen, server) = echoing(200).await;
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: GatewayArg {
+            url: Some(base.replacen("http://", "http://:secret@", 1)),
+        },
+        tls: DashboardLinkTls::default(),
+    };
+    let out = events_outcome(&events, no_config, None, None, Ok(ENV.to_owned())).await;
+    server.abort();
+    assert!(seen.lock().unwrap().is_empty(), "token: a request went out");
+    assert_eq!(code(&out), 2, "token: {}", out.stderr());
+}
+
+/// A gateway URL that does not parse is named as such on the saved-login path,
+/// not answered with the cleartext-target sentence.
+#[tokio::test]
+async fn an_unparseable_gateway_url_gets_its_own_message() {
+    use super::super::dashboard_link::{TokenError, events_outcome};
+    use mcp_gateway::cli::dashboard_link::GatewayArg;
+    use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
+    let dir = private_dir();
+    keychain_profile(dir.path(), A);
+    let keychain = keys(Ok(SAVED.as_bytes().to_vec()));
+    let _saved = Installed::new(dir.path().to_path_buf(), keychain.clone());
+    let events = DeadLettersArgs {
+        action: DeadLetterAction::List,
+        id: None,
+        all: false,
+        subscription: None,
+        reason: None,
+        gateway: GatewayArg {
+            url: Some("http://[::1".to_owned()),
+        },
+        tls: DashboardLinkTls::default(),
+    };
+    let out = events_outcome(&events, no_config, None, None, Err(TokenError::Missing)).await;
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), 0, "the key was read");
+    assert_eq!(code(&out), 2, "{}", out.stderr());
+    assert!(
+        out.stderr()
+            .starts_with("error: Gateway URL could not be parsed.\n"),
+        "{}",
+        out.stderr()
+    );
 }
 
 /// A token set to a value that is not Unicode refuses (exit 1); it is never
