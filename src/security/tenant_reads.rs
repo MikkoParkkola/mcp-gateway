@@ -490,10 +490,10 @@ pub(crate) fn noted() -> Option<ReadAttribution> {
 /// so the whole-answer judge does not read a marker as an unread document
 /// ([`markers_covered`]). Only the poll handler calls this.
 #[cfg(feature = "firewall")]
-pub(crate) fn note_redacted_page(read: Option<ReadAttribution>) {
+pub(crate) fn note_redacted_page(read: Option<&ReadAttribution>) {
     let _ = READS.try_with(|cell| {
         let mut cell = cell.borrow_mut();
-        if let Some(read) = &read {
+        if let Some(read) = read {
             cell.1.extend(read);
         }
         cell.2 = true;
@@ -509,7 +509,7 @@ pub(crate) fn markers_covered() -> bool {
 
 /// Without the firewall nothing is attributed.
 #[cfg(not(feature = "firewall"))]
-pub(crate) fn note_redacted_page(_read: Option<ReadAttribution>) {}
+pub(crate) fn note_redacted_page(_read: Option<&ReadAttribution>) {}
 
 /// Without the firewall nothing is attributed.
 #[cfg(not(feature = "firewall"))]

@@ -208,7 +208,7 @@ impl EventsHub {
                 if frame.is_withheld() {
                     return Err(RpcError::internal());
                 }
-                crate::security::tenant_reads::note_redacted_page(attribution.cloned());
+                crate::security::tenant_reads::note_redacted_page(attribution);
                 bytes += tapped.body.len();
                 filled.frames.push(frame);
                 filled.cursor.clone_from(&tapped.cursor);

@@ -744,7 +744,7 @@ async fn a_poll_pages_redaction_markers_stand_for_its_noted_reads() {
     let _a = read_a(&fw);
     let page_reads = attribute(&fw, &json!({ "customer_id": A }));
     let judge = async {
-        crate::security::tenant_reads::note_redacted_page(Some(page_reads));
+        crate::security::tenant_reads::note_redacted_page(Some(&page_reads));
         let hidden = crate::security::tenant_reads::noted();
         delivered(&fw, Some(KEY), redacted_a(), None, hidden.as_ref())
     };
