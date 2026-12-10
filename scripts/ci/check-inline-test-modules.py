@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,8 +45,9 @@ def tests_file(path: Path) -> str:
     return f"{path.parent.name if path.name == 'mod.rs' else path.stem}_tests.rs"
 
 
-def findings(root: Path, patterns) -> dict[str, str]:
-    """Each case keyed as the allowlist writes it, with the line printed when it is not listed."""
+def findings(root: Path, patterns) -> tuple[Counter, dict[str, str], list[str]]:
+    """How many cases each allowlist key has (a key lists once per case: `cfg(unix)` and `cfg(windows)` twins of one
+    module are two), the line printed for a key that is over its allowance, and each declaration with no file."""
     listed = subprocess.run(
         ["git", "ls-files", "-z", "src/*.rs", "src/**/*.rs"], cwd=root, capture_output=True, text=True, check=True
     ).stdout.split("\0")[:-1]
@@ -53,7 +55,7 @@ def findings(root: Path, patterns) -> dict[str, str]:
     def hidden(rel: str) -> bool:
         return any(codeql.ignored(rel, rx) for rx in patterns)
 
-    out, missing = {}, []
+    counts, messages, missing = Counter(), {}, []
     for rel in listed:
         if hidden(rel):
             continue
@@ -65,23 +67,26 @@ def findings(root: Path, patterns) -> dict[str, str]:
         orphan._scan(source, True, alt)
         for (names, inline, files), (_, _, alt_files) in zip(mods, alt):
             name = "::".join(names)
+            key = f"{rel}:{name}"
             if inline:
-                out[f"{rel}:{name}"] = f"{rel}:{name}: inline #[cfg(test)] mod {name} is scanned by CodeQL; move the tests to {tests_file(source)}"
+                counts[key] += 1
+                messages[key] = f"{key}: inline #[cfg(test)] mod {name} is scanned by CodeQL; move the tests to {tests_file(source)}"
                 continue
             loaded = [c for c in [*files, *alt_files] if c.is_file()]
             if not loaded:
-                missing.append(f"{rel}:{name}: no file found for #[cfg(test)] mod {name}")
+                missing.append(f"{key}: no file found for #[cfg(test)] mod {name}")
                 continue
             target = loaded[0].relative_to(root.resolve()).as_posix()
             if not hidden(target):
-                out[f"{rel}:{name}"] = (
-                    f"{rel}:{name}: #[cfg(test)] mod {name} loads {target}, which CodeQL scans; "
+                counts[key] += 1
+                messages[key] = (
+                    f"{key}: #[cfg(test)] mod {name} loads {target}, which CodeQL scans; "
                     f"move the tests to {tests_file(Path(target))}"
                 )
-    return out, missing
+    return counts, messages, missing
 
 
-def added_since(root: Path, base: str, allowed: set[str]) -> list[str]:
+def added_since(root: Path, base: str, allowed: Counter) -> list[str]:
     """A FAIL line for each entry this change added to the list: it may only shrink, so a new case is moved, never
     listed. A base without the list is the change that seeds it; an unreadable base fails, never passes."""
     def git(*args: str) -> subprocess.CompletedProcess:
@@ -91,8 +96,9 @@ def added_since(root: Path, base: str, allowed: set[str]) -> list[str]:
         sys.exit(f"check-inline-test-modules: cannot read the base {base}")
     if git("cat-file", "-e", f"{base}:{ALLOWLIST}").returncode != 0:
         return []
-    before = {line.strip() for line in git("show", f"{base}:{ALLOWLIST}").stdout.splitlines() if line.strip()}
-    return [f"FAIL {key}: added to {ALLOWLIST} in this change; the list may only shrink" for key in sorted(allowed - before)]
+    before = Counter(line.strip() for line in git("show", f"{base}:{ALLOWLIST}").stdout.splitlines() if line.strip())
+    return [f"FAIL {key}: added to {ALLOWLIST} in this change; the list may only shrink"
+            for key in sorted(allowed - before)]
 
 
 def main(argv: list[str]) -> int:
@@ -100,29 +106,29 @@ def main(argv: list[str]) -> int:
     globs = codeql.ignore_globs((root / codeql.WORKFLOW).read_text(encoding="utf-8"))
     if not globs:
         sys.exit(f"check-inline-test-modules: no paths-ignore list in {codeql.WORKFLOW}")
-    found, missing = findings(root, [codeql.glob_regex(g) for g in globs])
+    counts, messages, missing = findings(root, [codeql.glob_regex(g) for g in globs])
     allowlist = root / ALLOWLIST
     if argv == ["--write"] and not missing:
-        allowlist.write_text("".join(f"{key}\n" for key in sorted(found)), encoding="utf-8")
-        print(f"check-inline-test-modules: wrote {len(found)} entries to {ALLOWLIST}")
+        allowlist.write_text("".join(f"{key}\n" for key in sorted(counts.elements())), encoding="utf-8")
+        print(f"check-inline-test-modules: wrote {counts.total()} entries to {ALLOWLIST}")
         return 0
     base = argv[1] if len(argv) == 2 and argv[0] == "--base" else None
     if argv and argv != ["--write"] and base is None:
         print(__doc__, file=sys.stderr)
         return 2
-    allowed = {line.strip() for line in allowlist.read_text(encoding="utf-8").splitlines() if line.strip()}
+    allowed = Counter(line.strip() for line in allowlist.read_text(encoding="utf-8").splitlines() if line.strip())
     # A declaration whose file is missing is always a failure (it is never listed), and it stops no other line.
     failed = [f"FAIL {line}" for line in missing]
-    failed += [f"FAIL {line}" for key, line in sorted(found.items()) if key not in allowed]
+    failed += [f"FAIL {messages[key]}" for key in sorted(counts) if counts[key] > allowed[key]]
     failed += [f"FAIL {key}: allowlisted in {ALLOWLIST} but no finding any more; drop it from the list"
-               for key in sorted(allowed - found.keys())]
+               for key in sorted(allowed) if allowed[key] > counts[key]]
     if base is not None:
         failed += added_since(root, base, allowed)
     for line in failed:
         print(line)
     if failed:
         return 1
-    print(f"check-inline-test-modules: {len(found)} allowlisted cases, no new one")
+    print(f"check-inline-test-modules: {counts.total()} allowlisted cases, no new one")
     return 0
 
 

@@ -130,6 +130,22 @@ class InlineTestModules(unittest.TestCase):
         self.assertIn("FAIL src/a.rs:inner:", run.stdout)
         self.assertIn("FAIL src/b.rs:tests:", run.stdout)
 
+    def test_a_twin_module_under_one_key_needs_its_own_entry(self):
+        twins = "#[cfg(all(test, unix))]\nmod tests {}\n#[cfg(all(test, windows))]\nmod tests {}\n"
+        run = self.run_check(self.tree({"src/a.rs": twins}, allowlist="src/a.rs:tests\n"))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a.rs:tests:", run.stdout)
+        self.assertEqual(self.run_check(self.tree({"src/a.rs": twins}, allowlist="src/a.rs:tests\nsrc/a.rs:tests\n")).returncode, 0)
+
+    def test_a_second_copy_of_a_listed_entry_added_in_a_change_is_refused(self):
+        twins = "#[cfg(all(test, unix))]\nmod tests {}\n#[cfg(all(test, windows))]\nmod tests {}\n"
+        root = self.tree({"src/a.rs": twins}, allowlist="src/a.rs:tests\n")
+        self.commit(root)
+        (root / ALLOWLIST).write_text("src/a.rs:tests\nsrc/a.rs:tests\n")
+        run = self.run_check(root, "--base", "HEAD")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a.rs:tests: added to", run.stdout)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
