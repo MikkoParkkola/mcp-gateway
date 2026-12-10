@@ -196,12 +196,8 @@ where
         Ok(body) => body,
         Err(error) => return error.outcome(args.json, &[token.as_str()]),
     };
-    // A capability validate checks YAML and saves nothing, so a lost or failed
-    // answer to it is a read's, never "may have applied this change".
-    let request = if method == reqwest::Method::GET
-        || (method == reqwest::Method::POST
-            && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path()))
-    {
+    // A validate saves nothing: a lost or failed answer to it is a read's.
+    let request = if method == reqwest::Method::GET || is_validate_route(&method, &url) {
         Request::Read
     } else {
         Request::Mutation
@@ -322,12 +318,13 @@ fn api_url(base: &str, path: &str) -> Result<reqwest::Url, CliError> {
 /// `url`: the two routes that take raw YAML. Matched segment by segment against
 /// the router's own patterns; a `{name}` segment is one non-empty segment.
 fn takes_yaml(method: &reqwest::Method, url: &reqwest::Url) -> bool {
-    let route = match *method {
-        reqwest::Method::PUT => routes::UI_CAPABILITY,
-        reqwest::Method::POST => routes::UI_CAPABILITY_VALIDATE,
-        _ => return false,
-    };
-    matches_route(route, url.path())
+    is_validate_route(method, url)
+        || (*method == reqwest::Method::PUT && matches_route(routes::UI_CAPABILITY, url.path()))
+}
+
+/// POST on a capability's validate route: it checks YAML and saves nothing.
+fn is_validate_route(method: &reqwest::Method, url: &reqwest::Url) -> bool {
+    *method == reqwest::Method::POST && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path())
 }
 
 /// Whether `path` (no query) is one route pattern: as many segments, literal
@@ -452,11 +449,20 @@ fn receipt_diagnostic(body: &Value, token: &str) -> Option<String> {
 /// capability routes send them) on one line, each piece checked as the reason
 /// is; `None` when none can be shown.
 fn field_errors(body: &Value, token: &str) -> Option<String> {
+    // A line break becomes a space: a multi-line message stays, as one line.
+    let one_line = |text: &str| {
+        let text = text
+            .split(['\r', '\n'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        safe_text(&text, token)
+    };
     let shown: Vec<String> = body["errors"]
         .as_array()?
         .iter()
         .filter_map(|error| {
-            let message = safe_text(error["message"].as_str()?, token)?;
+            let message = one_line(error["message"].as_str()?)?;
             let mut at = String::new();
             if let Some(line) = error["line"].as_u64() {
                 let _ = write!(at, "line {line}");
@@ -464,7 +470,7 @@ fn field_errors(body: &Value, token: &str) -> Option<String> {
                     let _ = write!(at, ":{column}");
                 }
             }
-            if let Some(field) = error["field"].as_str().and_then(|f| safe_text(f, token)) {
+            if let Some(field) = error["field"].as_str().and_then(one_line) {
                 if !at.is_empty() {
                     at.push(' ');
                 }
@@ -724,7 +730,12 @@ fn render_response_redacting(
     ) {
         return error.outcome(json_output, secrets);
     }
-    let (stdout, mut note) = if let Some(body) = &mut json {
+    // Passthrough prints the body as sent, even JSON: the text path, unreformatted.
+    let reformat = match non_json {
+        NonJsonBody::Noted => json.as_mut(),
+        NonJsonBody::Expected => None,
+    };
+    let (stdout, mut note) = if let Some(body) = reformat {
         if !super::dashboard_link::redact_body(body, token) {
             return CliError::new(
                 CliExit::LocalFailure,

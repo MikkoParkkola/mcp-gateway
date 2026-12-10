@@ -199,7 +199,8 @@ Every command is in one class:
 
 ## JSON forms
 
-Every command that prints data has one JSON form. The forms added in 4.0.0 list their top-level keys; each key is
+Every `JSON_CAPABLE` and `JSON_DEFAULT` command has one JSON form; a `PASSTHROUGH` command prints the gateway's
+answer as sent and has none. The forms added in 4.0.0 list their top-level keys; each key is
 always present (`null` or `[]` when there is nothing to say), so a script can read one shape.
 
 | Command | Flag | Shape |
