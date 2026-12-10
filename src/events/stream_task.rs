@@ -102,17 +102,20 @@ impl Task {
         if let Some(feature) = self.schemas.changed(&Schemas::of(&descriptor)) {
             return Check::Close(Reason::Schema(feature));
         }
+        // The credential first: an unreadable clock is no verdict, and the
+        // checks below read the clock too. Some refuse on one they cannot
+        // read, which must never end a stream.
+        match self.admitted().await {
+            AccessVerdict::Admits => {}
+            AccessVerdict::Undated => return Check::Skip,
+            AccessVerdict::Refuses => return Check::Close(Reason::Revoked),
+        }
         let Some(visible) = self.gate.visible().await else {
             return Check::Close(Reason::Revoked);
         };
         self.caller.visible_backends = visible;
         if !self.caller.sees(&self.hub, &descriptor) {
             return Check::Close(Reason::Revoked);
-        }
-        match self.admitted().await {
-            AccessVerdict::Admits => {}
-            AccessVerdict::Undated => return Check::Skip,
-            AccessVerdict::Refuses => return Check::Close(Reason::Revoked),
         }
         let Some(source) = self.hub.source(descriptor.kind) else {
             return Check::Close(Reason::Removed);

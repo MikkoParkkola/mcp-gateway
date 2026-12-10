@@ -74,6 +74,9 @@ mod stream_caps_tests;
 mod stream_catalogue_tests;
 #[cfg(tp5)]
 #[cfg(test)]
+mod stream_clock_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod stream_close_tests;
 #[cfg(tp5)]
 #[cfg(test)]
