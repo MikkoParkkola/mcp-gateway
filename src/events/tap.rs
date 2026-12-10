@@ -455,12 +455,17 @@ impl EventsHub {
     }
 
     /// The head of `name`'s ring, for a live reader: it changes on every
-    /// insert. `None` when the type is not offered.
+    /// insert. `None` when the type is not offered. Withdrawing the type
+    /// drops the ring and with it this watch's sender, so `changed()` then
+    /// returns `Err`: the reader's type is gone.
     ///
-    /// A stream reader must take this first, then drain with
-    /// [`Self::read_after`] until a page has no `more`, then await
-    /// `changed()` and drain again: an insert between the drain and the
-    /// await has already changed the head, so it is never missed.
+    /// A stream reader must, in this order: take its start cursor
+    /// ([`Self::read_after`] without one, or the cursor it resumes from),
+    /// then take this head, then drain from that cursor until a page has no
+    /// `more`, then await `changed()` and drain again. An insert after the
+    /// start cursor lies after it, so the drain returns it; an insert after
+    /// the drain has already changed the head, so the await sees it. Taking
+    /// the head before the start cursor would lose an insert between them.
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
         let seen = self.tap.generation(name);
         let offered = self.catalogue().iter().any(|d| d.name == name);
