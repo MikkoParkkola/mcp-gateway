@@ -25,7 +25,11 @@ async fn only_its_own_withdrawal_drops_a_racing_insert() {
     let own = [NAME.to_owned()];
     f.hub
         .tap_record_racing(f.probe.as_ref(), &dropped, || f.hub.tap.withdraw(&own));
-    assert_eq!(f.hub.tap_retained(NAME), None, "its own withdrawal drops it");
+    assert_eq!(
+        f.hub.tap_retained(NAME),
+        None,
+        "its own withdrawal drops it"
+    );
 }
 
 // SCOPE.1: an occurrence recorded under another scope than its type's
@@ -117,7 +121,8 @@ async fn data_too_deep_to_read_back_is_not_tapped() {
     for _ in 0..200 {
         deep = json!([deep]);
     }
-    f.put(occurrence(NAME, "deep", json!({ "deep": deep }))).await;
+    f.put(occurrence(NAME, "deep", json!({ "deep": deep })))
+        .await;
     f.put_tag("shallow").await;
     assert_eq!(f.hub.tap_retained(NAME).map(|(kept, _)| kept), Some(1));
 }

@@ -641,9 +641,7 @@ impl EventsHub {
                 continue;
             };
             let event = &event;
-            if event.scope != scope
-                || !self.reader_admits(principal, arguments, event, now).await
-            {
+            if event.scope != scope || !self.reader_admits(principal, arguments, event, now).await {
                 last = entry.seq;
                 continue;
             }
