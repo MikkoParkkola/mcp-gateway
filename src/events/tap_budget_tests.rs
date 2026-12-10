@@ -4,8 +4,8 @@
 
 use serde_json::json;
 
-use super::super::tap::{NAME_BYTES, PAGE_BYTES, TapPage, TapRead};
-use super::{NAME, OTHER, alice, fixture, occurrence, padded, tags};
+use super::super::tap::{TapPage, TapRead, NAME_BYTES, PAGE_BYTES};
+use super::{alice, fixture, occurrence, padded, tags, NAME, OTHER};
 
 /// `n` large occurrences tagged `big0..`, each about `bytes` of data.
 async fn flood(f: &super::Fixture, n: usize, bytes: usize) {

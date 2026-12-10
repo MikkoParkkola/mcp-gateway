@@ -3,11 +3,11 @@
 //! The occurrence tap: what a reader reads, who may read it, and what the
 //! ring keeps.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use chrono::Utc;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::fanout::SourceEvent;
 use super::records::Credential;
@@ -355,7 +355,7 @@ async fn a_caller_without_the_backend_reads_nothing() {
 // while the live config holds its key, and nothing once a swap drops it.
 #[tokio::test]
 async fn a_key_the_live_config_dropped_reads_nothing() {
-    use crate::config::{ApiKeyConfig, Config, api_key_digest_spec};
+    use crate::config::{api_key_digest_spec, ApiKeyConfig, Config};
     let secret = "s-alice";
     let keyed = |keys: Vec<ApiKeyConfig>| {
         let mut config = Config::default();
@@ -593,7 +593,10 @@ async fn an_idle_read_reseals_its_cursor() {
     assert!(start != one && one != two, "fresh bytes every read");
     f.put_tag("e0").await;
     for cursor in [&start, &one, &two] {
-        assert_eq!(tags(&f.read(&alice(), json!({}), Some(cursor)).await), ["e0"]);
+        assert_eq!(
+            tags(&f.read(&alice(), json!({}), Some(cursor)).await),
+            ["e0"]
+        );
     }
 }
 
