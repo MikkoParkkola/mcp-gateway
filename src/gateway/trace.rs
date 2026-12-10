@@ -70,6 +70,14 @@ where
     TRACE_ID.scope(trace_id, future).await
 }
 
+/// The tracing target both halves of a tool call are emitted under.
+///
+/// Pinned explicitly rather than left to the module path: anyone filtering by
+/// module (`RUST_LOG=mcp_gateway::gateway::meta_mcp::invoke=info`) has to keep
+/// seeing these lines, and they moved out of `invoke` into this module. One
+/// target for both halves keeps a call's pair adjacent in a filtered log.
+pub const TOOL_CALL_TARGET: &str = "mcp_gateway::gateway::meta_mcp::invoke";
+
 /// Log the opening half of a tool call: the line a `tool response returned`
 /// closes.
 ///
@@ -85,6 +93,7 @@ pub fn log_tool_invoked(
     session_id: Option<&str>,
 ) {
     tracing::info!(
+        target: TOOL_CALL_TARGET,
         agent_id = %agent_id,
         server = %server,
         tool = %tool,
@@ -122,12 +131,14 @@ where
     let session_id = session_id.unwrap_or("-");
     match &outcome {
         Ok(_) => tracing::info!(
+            target: TOOL_CALL_TARGET,
             trace_id = %trace_id,
             session_id = %session_id,
             elapsed_ms = elapsed_ms,
             "tool response returned"
         ),
         Err(error) => tracing::warn!(
+            target: TOOL_CALL_TARGET,
             trace_id = %trace_id,
             session_id = %session_id,
             elapsed_ms = elapsed_ms,
@@ -221,10 +232,11 @@ mod tests {
 
     /// Collect every event the test body emits.
     ///
-    /// `tracing` caches each callsite's interest process-wide, so a global
-    /// default has to exist before the thread-local subscriber is installed or
-    /// the callsite is filtered out before this collector is ever consulted.
-    /// The `Once` installs it exactly once for the whole test binary.
+    /// The collector is scoped per test with
+    /// [`tracing::subscriber::with_default`], so each test sees its own events
+    /// regardless of what other tests are doing or what order they run in. A
+    /// process-wide default carries only the level filter, which `tracing`
+    /// needs to register callsite interest; it emits nothing itself.
     fn capture_events(body: impl FnOnce()) -> Vec<Captured> {
         use tracing::field::{Field, Visit};
         use tracing_subscriber::Registry;
@@ -258,6 +270,11 @@ mod tests {
             }
         }
 
+        // `tracing` caches each callsite's interest process-wide, and a callsite
+        // is first registered under whatever subscriber was current when it was
+        // hit. A global default is what makes that registration level safe no
+        // matter which test runs first; it is filter-only and emits nothing, so
+        // it cannot swallow the events the scoped collector below records.
         static INTEREST: std::sync::Once = std::sync::Once::new();
         INTEREST.call_once(|| {
             let _ = tracing::subscriber::set_global_default(
@@ -267,7 +284,9 @@ mod tests {
 
         let events: std::sync::Arc<std::sync::Mutex<Vec<Captured>>> =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let subscriber = Registry::default().with(Collector(events.clone()));
+        let subscriber = Registry::default()
+            .with(tracing::level_filters::LevelFilter::TRACE)
+            .with(Collector(events.clone()));
         tracing::subscriber::with_default(subscriber, body);
         let recorded = events.lock().expect("collector lock");
         recorded.clone()
@@ -351,5 +370,69 @@ mod tests {
                 .is_some_and(|e| e.contains("backend refused")),
             "the closing line must name the error: {events:?}"
         );
+    }
+
+    /// Both halves carry the target log filters use.
+    ///
+    /// These lines live in this module but were emitted from `invoke` before
+    /// they moved, so a filter naming that module path is a real, working
+    /// filter users have. Left to the module path the filter would silently
+    /// stop matching; pinning the target keeps it.
+    #[test]
+    fn both_halves_are_emitted_under_the_invoke_target() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        // The target is a compile-time attribute on the macro, so the only way
+        // to observe it is to ask the subscriber what it was called under.
+        #[derive(Default)]
+        struct TargetCollector(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+        impl<S: tracing::Subscriber> tracing_subscriber::layer::Layer<S> for TargetCollector {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _ctx: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                let meta = event.metadata();
+                self.0
+                    .lock()
+                    .expect("collector lock")
+                    .push(meta.target().to_string());
+            }
+        }
+
+        static INTEREST: std::sync::Once = std::sync::Once::new();
+        INTEREST.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(
+                tracing_subscriber::Registry::default()
+                    .with(tracing::level_filters::LevelFilter::TRACE),
+            );
+        });
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::Registry::default()
+            .with(tracing::level_filters::LevelFilter::TRACE)
+            .with(TargetCollector(seen.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a current-thread runtime");
+            runtime.block_on(async {
+                let id = "gw-target";
+                log_tool_invoked(id, "agent-a", "backend", "tool", None);
+                let _: Result<u8, std::io::Error> =
+                    log_response_returned(id, None, async { Ok(1) }).await;
+            });
+        });
+
+        let targets = seen.lock().expect("collector lock");
+        assert_eq!(targets.len(), 2, "one line per half: {targets:?}");
+        for target in targets.iter() {
+            assert_eq!(
+                target, TOOL_CALL_TARGET,
+                "both halves must use the pinned target: {targets:?}"
+            );
+        }
     }
 }

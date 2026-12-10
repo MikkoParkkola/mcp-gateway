@@ -59,10 +59,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A tool call logs both ends of the call.** `tool invoked` now carries
   `session_id`, and a matching `tool response returned` line reports the
   `trace_id`, `session_id`, elapsed time and whether a response was produced or
-  the call errored. Both lines carry the same `trace_id`, so one call joins from
-  arrival to response — the join that separates a slow backend from a completed
-  response that never reached its caller. This is a diagnostic, not the delivery
-  fix: the drop itself is still unexplained, and this makes it findable.
+  the call errored. Both lines are emitted at the response boundary under the
+  `mcp_gateway::gateway::meta_mcp::invoke` target, so a cached call and a call
+  rejected before dispatch get a matched pair too, and an existing
+  module-path filter keeps matching. The lines carry the same `trace_id`, so one
+  call joins from arrival to response — the join that separates a slow backend
+  from a completed response that never reached its caller. This is a diagnostic,
+  not the delivery fix: the drop itself is still unexplained, and this makes it
+  findable.
 
 ### Fixed
 
