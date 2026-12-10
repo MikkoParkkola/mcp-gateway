@@ -38,6 +38,11 @@ async fn read_past(stream: &mut TcpStream, needle: &str) -> String {
         assert!(n > 0, "closed before {needle}");
         seen.extend_from_slice(&chunk[..n]);
         let text = String::from_utf8_lossy(&seen);
+        // A refusal has no stream to wait for: say so at once.
+        assert!(
+            !text.starts_with("HTTP/1.1 4"),
+            "the stream was refused: {text}"
+        );
         if text.contains(needle) {
             return text.into_owned();
         }

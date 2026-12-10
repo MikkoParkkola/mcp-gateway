@@ -64,8 +64,9 @@ pub(crate) enum Item {
 pub(crate) struct Opened {
     pub first: String,
     pub items: mpsc::Receiver<Item>,
+    /// Test-only: counted until the transport drops the body.
     #[cfg(test)]
-    pub(crate) body: BodyCount,
+    pub(crate) _body: BodyCount,
 }
 
 /// Test-only: counts the transports still holding a stream's body.

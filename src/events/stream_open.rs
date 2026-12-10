@@ -192,7 +192,7 @@ impl EventsHub {
             first,
             items,
             #[cfg(test)]
-            body: self.streams.body(),
+            _body: self.streams.body(),
         })
     }
 
