@@ -35,7 +35,7 @@ async fn shared_pollers_count_against_the_principal_that_opened_them() {
         .on_first_subscriber(&key, "p", name, &arguments)
         .await
         .expect_err("past the principal's cap");
-    assert_eq!(refused.code, -32013);
+    assert_eq!(refused.code, -32025);
 }
 
 /// A poller that ended on its own leaves its entry behind until the core
