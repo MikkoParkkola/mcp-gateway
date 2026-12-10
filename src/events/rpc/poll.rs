@@ -29,7 +29,10 @@ impl EventsHub {
         caller: &Caller,
         params: Option<&Value>,
     ) -> Result<Value, RpcError> {
-        let principal = caller.principal.as_deref().ok_or_else(RpcError::forbidden)?;
+        let principal = caller
+            .principal
+            .as_deref()
+            .ok_or_else(RpcError::forbidden)?;
         let params = params.cloned().unwrap_or_else(|| json!({}));
         let name = params
             .get("name")
@@ -88,7 +91,9 @@ impl EventsHub {
     /// NotFound, so nothing is probed.
     async fn unseen(&self, caller: &Caller, name: &str, cursor: Option<&str>) -> RpcError {
         if let Some(cursor) = cursor {
-            let read = self.read_after(caller, name, &json!({}), Some(cursor), 0).await;
+            let read = self
+                .read_after(caller, name, &json!({}), Some(cursor), 0)
+                .await;
             if let TapRead::Denied {
                 cursor_was_ours: true,
             } = read
@@ -103,7 +108,11 @@ impl EventsHub {
     /// crossing one is left out and its refusal audited (the page cursor
     /// still passes it, so it never wedges the poller). A tenant record the
     /// fail-closed log refuses fails the whole poll: no page, no cursor.
-    async fn judged(&self, caller: &Caller, occurrences: Vec<Tapped>) -> Result<Vec<Value>, RpcError> {
+    async fn judged(
+        &self,
+        caller: &Caller,
+        occurrences: Vec<Tapped>,
+    ) -> Result<Vec<Value>, RpcError> {
         let services = self
             .runtime
             .services
@@ -121,7 +130,9 @@ impl EventsHub {
                 .as_ref()
                 .filter(|_| tapped.attribution_keys == keys);
             let frame = match outbound::callback_frame(services.guard(), key, body, attribution) {
-                Admission::Admitted(frame) => outbound::recorded(frame, services.audit.as_ref()).await,
+                Admission::Admitted(frame) => {
+                    outbound::recorded(frame, services.audit.as_ref()).await
+                }
                 Admission::Blocked(evidence) => {
                     if let Some(log) = &services.audit {
                         outbound::audit_rejection(log, &evidence).await;

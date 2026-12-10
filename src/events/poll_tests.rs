@@ -222,9 +222,8 @@ async fn max_events_capped_at_128() {
     for n in 0..130 {
         p.emit(HOOK, json!({"n": n})).await;
     }
-    let page = p
-        .ok(&alice(), json!({"name": HOOK, "cursor": start, "maxEvents": 1000}))
-        .await;
+    let params = json!({"name": HOOK, "cursor": start, "maxEvents": 1000});
+    let page = p.ok(&alice(), params).await;
     assert_eq!(ns(&page).len(), 128);
     let bad = json!({"name": HOOK, "cursor": null, "maxEvents": "2"});
     assert_eq!(code(p.call(&alice(), bad).await), -32602);
@@ -378,7 +377,8 @@ async fn rate_limit_after_gate_is_32025() {
     let p = poller();
     let params = json!({"name": HOOK, "cursor": null});
     for _ in 0..256 {
-        p.call(&alice(), params.clone()).await.expect("inside the burst");
+        let answer = p.call(&alice(), params.clone()).await;
+        answer.expect("inside the burst");
     }
     // A slow host may refill a token or two meanwhile.
     let mut over = None;
@@ -391,22 +391,26 @@ async fn rate_limit_after_gate_is_32025() {
     let over = over.expect("refused past the burst");
     assert_eq!(over.code, RESOURCE_EXHAUSTED);
     assert_eq!(over.data, Some(json!({"limit": "pollRate"})));
-    p.call(&who("bob", &["b"]), params).await.expect("a bucket per principal");
+    let bob = p.call(&who("bob", &["b"]), params).await;
+    bob.expect("a bucket per principal");
     let hidden = json!({"name": "no.such", "cursor": null});
-    assert_eq!(code(p.call(&alice(), hidden).await), NOT_FOUND, "gate first");
+    let gated = code(p.call(&alice(), hidden).await);
+    assert_eq!(gated, NOT_FOUND, "gate first");
 }
 
 // Idle poll-rate buckets do not pile up: past the bound, a poll drops the
 // full ones; a bucket still in use is kept.
 #[test]
 fn idle_rate_buckets_are_dropped_past_the_bound() {
-    let rates = crate::events::rate::RateLimits::new(&crate::config::EventsRateLimit {
+    let limit = crate::config::EventsRateLimit {
         per_minute: 600,
         burst: 256,
-    });
+    };
+    let rates = crate::events::rate::RateLimits::new(&limit);
     let t0 = std::time::Instant::now();
     for n in 0..8 {
-        rates.take_bounded(&format!("p{n}"), t0, 4).expect("a token");
+        let id = format!("p{n}");
+        rates.take_bounded(&id, t0, 4).expect("a token");
     }
     for _ in 0..255 {
         let _ = rates.take_bounded("busy", t0, usize::MAX);

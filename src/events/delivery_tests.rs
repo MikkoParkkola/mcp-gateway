@@ -4,7 +4,9 @@
 
 use serde_json::{Value, json};
 
-use super::delivery::{MaxAge, NoTap, delivery_modes, max_age, page, restart_at_head, tap_delivery};
+use super::delivery::{
+    MaxAge, NoTap, delivery_modes, max_age, page, restart_at_head, tap_delivery,
+};
 use super::tap::TapRead;
 use super::types::{EventDescriptor, RpcError, SourceKind, UNSUPPORTED, Visibility};
 use crate::error::rpc_codes::INVALID_PARAMS;
@@ -27,7 +29,10 @@ fn backend() -> Visibility {
 // Webhook types are served to readers whatever their scope's backend.
 #[test]
 fn webhook_type_offers_tap_delivery() {
-    assert_eq!(tap_delivery(&descriptor(SourceKind::Webhook, backend())), Ok(()));
+    assert_eq!(
+        tap_delivery(&descriptor(SourceKind::Webhook, backend())),
+        Ok(())
+    );
 }
 
 // Operator-scoped operational types are served.
