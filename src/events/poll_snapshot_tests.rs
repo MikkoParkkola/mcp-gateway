@@ -63,7 +63,9 @@ async fn a_failed_seal_fails_the_poll() {
     let cursor = p.start(&alice()).await;
     p.emit(HOOK, json!({"n": 0})).await;
     p.hub.tap_fail_seals(true);
-    let answer = p.call(&alice(), json!({"name": HOOK, "cursor": cursor})).await;
+    let answer = p
+        .call(&alice(), json!({"name": HOOK, "cursor": cursor}))
+        .await;
     assert!(answer.is_err(), "no empty cursor: {answer:?}");
 }
 
@@ -81,11 +83,17 @@ async fn a_withheld_look_ahead_is_audited_and_fails_closed() {
     let blocked = audit().matches("\"blocked\"").count();
     let params = json!({"name": HOOK, "cursor": cursor, "maxAgeMs": 0});
     log.set_append_failure_for_test(true);
-    assert!(p.call(&alice(), params.clone()).await.is_err(), "unrecorded");
+    assert!(
+        p.call(&alice(), params.clone()).await.is_err(),
+        "unrecorded"
+    );
     log.set_append_failure_for_test(false);
     let page = p.ok(&alice(), params).await;
     assert_eq!(page["truncated"], json!(true), "n = 2 was skipped");
-    assert!(audit().matches("\"blocked\"").count() > blocked, "n = 1 audited");
+    assert!(
+        audit().matches("\"blocked\"").count() > blocked,
+        "n = 1 audited"
+    );
 }
 
 // Under a judging guard, an occurrence whose pre-redaction reads were not

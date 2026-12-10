@@ -85,7 +85,11 @@ fn a_look_ahead_changes_nothing_that_reserving_changes() {
     assert!(looked.over, "a tenant and an unread part are two");
     assert!(looked.ticket.is_none(), "a look-ahead holds no ticket");
     assert_eq!(history.principal_count(), 0, "no principal admitted");
-    assert_eq!(history.unread.load(Ordering::Relaxed), 0, "no unread counted");
+    assert_eq!(
+        history.unread.load(Ordering::Relaxed),
+        0,
+        "no unread counted"
+    );
     assert_eq!(history.tenants_held(KEY), (0, 0), "nothing pending");
 
     let reserved = history

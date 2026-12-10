@@ -123,10 +123,30 @@ fn peek_answers_each_case_in_both_modes() {
         first.commit_for_test();
         let other = attribute(&fw, &json!({ "customer_id": "cust-b" }));
         let rows: [(&str, Option<&str>, ReadAttribution, Option<ReadVerdict>); 4] = [
-            ("over the limit", Some(CALLER), other.clone(), Some(ReadVerdict::Blocked)),
-            ("absent key", None, other.clone(), Some(ReadVerdict::Unattributable)),
-            ("empty key", Some(""), other, Some(ReadVerdict::Unattributable)),
-            ("empty attribution", Some(CALLER), ReadAttribution::default(), None),
+            (
+                "over the limit",
+                Some(CALLER),
+                other.clone(),
+                Some(ReadVerdict::Blocked),
+            ),
+            (
+                "absent key",
+                None,
+                other.clone(),
+                Some(ReadVerdict::Unattributable),
+            ),
+            (
+                "empty key",
+                Some(""),
+                other,
+                Some(ReadVerdict::Unattributable),
+            ),
+            (
+                "empty attribution",
+                Some(CALLER),
+                ReadAttribution::default(),
+                None,
+            ),
         ];
         for (row, key, hidden, want) in rows {
             let evidence = super::judge::peek(&fw, key, &body, Some(&hidden));

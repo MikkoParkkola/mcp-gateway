@@ -263,7 +263,10 @@ impl EventsHub {
         let key = caller.read_key.as_deref();
         if cursor.is_none() {
             // The head page is one empty page: it needs no continuation.
-            let page = match self.read_after(caller, name, arguments, None, max + 1).await {
+            let page = match self
+                .read_after(caller, name, arguments, None, max + 1)
+                .await
+            {
                 TapRead::Page(page) => checked(page)?,
                 denied @ TapRead::Denied { .. } => return Err(refusal(&denied)),
             };
