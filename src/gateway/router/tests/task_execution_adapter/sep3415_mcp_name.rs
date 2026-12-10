@@ -25,11 +25,7 @@ async fn with_events() -> (Arc<AppState>, crate::gateway::router::tests::Fixture
 
 /// A modern `method` call naming [`EVENT`], sent as `key-a` with `Mcp-Name`
 /// set to `mcp_name`, or with no `Mcp-Name` at all.
-async fn send(
-    state: &Arc<AppState>,
-    method: &str,
-    mcp_name: Option<&str>,
-) -> (StatusCode, Value) {
+async fn send(state: &Arc<AppState>, method: &str, mcp_name: Option<&str>) -> (StatusCode, Value) {
     let body = task_method(
         80601,
         method,
@@ -50,13 +46,20 @@ async fn send(
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("the body must read");
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 /// Refused by the header check, naming `Mcp-Name`.
 fn assert_header_mismatch(status: StatusCode, body: &Value, what: &str) {
     std::assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body}");
-    std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32020)), "{what}: {body}");
+    std::assert_eq!(
+        body.pointer("/error/code"),
+        Some(&json!(-32020)),
+        "{what}: {body}"
+    );
     let message = body
         .pointer("/error/message")
         .and_then(Value::as_str)
@@ -90,7 +93,11 @@ async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     for method in ["events/subscribe", "events/unsubscribe"] {
         let (status, body) = send(&state, method, Some(EVENT)).await;
         std::assert_eq!(status, StatusCode::OK, "{method}: {body}");
-        std::assert_ne!(body.pointer("/error/code"), Some(&json!(-32020)), "{method}: {body}");
+        std::assert_ne!(
+            body.pointer("/error/code"),
+            Some(&json!(-32020)),
+            "{method}: {body}"
+        );
     }
 }
 
@@ -103,6 +110,10 @@ async fn sep3415_with_events_off_a_mismatched_mcp_name_is_still_method_not_found
     for method in ["events/subscribe", "events/unsubscribe"] {
         let (status, body) = send(&state, method, Some("other.event")).await;
         std::assert_ne!(status, StatusCode::BAD_REQUEST, "{method}: {body}");
-        std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32601)), "{method}: {body}");
+        std::assert_eq!(
+            body.pointer("/error/code"),
+            Some(&json!(-32601)),
+            "{method}: {body}"
+        );
     }
 }
