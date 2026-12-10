@@ -121,7 +121,10 @@ async fn a_redacted_credential_on_a_tenant_page_is_served() {
     let event = &page["result"]["events"][0];
     assert_eq!(event["data"]["fields"]["repo"], "acme/r", "{page}");
     let marker = "[REDACTED:credential]";
-    assert_eq!(event["data"]["fields"]["ref"], marker, "redacted whole: {page}");
+    assert_eq!(
+        event["data"]["fields"]["ref"], marker,
+        "redacted whole: {page}"
+    );
     let text = page.to_string();
     assert!(
         text.contains("REDACTED") && !text.contains(&token),
