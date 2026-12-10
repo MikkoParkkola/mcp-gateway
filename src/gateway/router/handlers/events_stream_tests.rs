@@ -67,16 +67,30 @@ fn content_type(response: &axum::response::Response) -> String {
         .to_owned()
 }
 
+/// The answer of a refusal decided by the request checks before the
+/// dispatcher, which may frame it as one SSE event for a client that
+/// accepts a stream. Not for the stream's own refusals: those are
+/// [`plain_json`], and must be.
 async fn json_body(response: axum::response::Response) -> Value {
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
     let bytes = bytes.expect("body");
     let text = String::from_utf8_lossy(&bytes);
-    // A refusal decided before the dispatcher may be framed as one SSE
-    // event for a client that accepts a stream; its data is the answer.
     let framed = text.lines().find_map(|line| line.strip_prefix("data: "));
     serde_json::from_str(framed.unwrap_or(&text))
         .unwrap_or_else(|_| panic!("{status}, not JSON: {text:?}"))
+}
+
+/// A body that is JSON and nothing else: no SSE framing accepted.
+async fn plain_json(response: axum::response::Response) -> Value {
+    let status = response.status();
+    let kind = content_type(&response);
+    assert!(kind.starts_with("application/json"), "{status}: {kind}");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    let bytes = bytes.expect("body");
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        panic!("{status}, not plain JSON: {:?}", String::from_utf8_lossy(&bytes))
+    })
 }
 
 /// `response` when its status is `want`; else a failure naming its body.
@@ -129,8 +143,7 @@ async fn refusals_before_the_stream_are_json() {
     let missing = "webhook.nothing";
     let response = router.oneshot(request(missing, Some(missing))).await.unwrap();
     let response = with_status(response, StatusCode::OK).await;
-    assert!(content_type(&response).starts_with("application/json"));
-    let answer = json_body(response).await;
+    let answer = plain_json(response).await;
     assert_eq!(answer["id"], 7);
     assert_eq!(answer["error"]["code"], -32023, "{answer}");
     assert_eq!(answer["error"]["data"], json!({ "kind": "event" }));
@@ -195,7 +208,7 @@ async fn listen_at_capacity_does_not_refuse_events_stream() {
     hub.limit_streams_for_test(1);
     let router = create_router(Arc::clone(&state));
     let full = router.oneshot(request(PROBE_NAME, Some(PROBE_NAME))).await.unwrap();
-    assert_eq!(json_body(full).await["error"]["code"], -32025);
+    assert_eq!(plain_json(full).await["error"]["code"], -32025);
     assert!(state.subscriptions.subscribe().is_some());
     drop(response);
 }
