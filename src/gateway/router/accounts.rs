@@ -131,8 +131,8 @@ fn browser_routes(
 /// Revoke `identity`'s own `account_id` (§8.2): tombstone, evict, audit, then
 /// the provider. Whoever authenticated the caller, the key is theirs alone.
 async fn revoke_for(
-    state: &AppState,
-    revocation: &dyn AccountRevocation,
+    state: Arc<AppState>,
+    revocation: Arc<dyn AccountRevocation>,
     identity: &VerifiedIdentity,
     account_id: String,
 ) -> Response {
@@ -145,29 +145,38 @@ async fn revoke_for(
             return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
         }
     };
-    // Held through the provider call below (see `AccountRevocation::turn`).
-    let _turn = revocation.turn(&key).await;
-    let Ok(material) = revocation.invalidate(&key).await else {
-        return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
-    };
-    evict_slots(state, &config, &key, &account_id);
-    let audited = audit_identity_propagation(
-        state.transparency_log.as_ref(),
-        "account_revoke",
-        &identity.stable_actor_id(),
-        &account_id,
-        None,
-        None,
-    )
-    .await;
-    // The provider call runs even without an audit row: the tokens were
-    // captured once and are wiped on drop, so withholding them would leave
-    // the grant live at the provider with no later chance to revoke it.
-    let outcome = revocation.revoke_at_provider(&account_id, material).await;
-    if outcome == ProviderOutcome::Failed {
-        tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
-    }
-    revoked_response(&account_id, outcome, &audited)
+    let actor = identity.stable_actor_id();
+    // The rest runs as its own task. A client that hangs up drops this
+    // handler's future, not the task: the account's lock stays held and the
+    // provider revoke the tombstone makes necessary is still sent.
+    let work = tokio::spawn(async move {
+        // Held through the provider call below (see `AccountRevocation::turn`).
+        let _turn = revocation.turn(&key).await;
+        let Ok(material) = revocation.invalidate(&key).await else {
+            return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
+        };
+        evict_slots(&state, &config, &key, &account_id);
+        let audited = audit_identity_propagation(
+            state.transparency_log.as_ref(),
+            "account_revoke",
+            &actor,
+            &account_id,
+            None,
+            None,
+        )
+        .await;
+        // The provider call runs even without an audit row: the tokens were
+        // captured once and are wiped on drop, so withholding them would leave
+        // the grant live at the provider with no later chance to revoke it.
+        let outcome = revocation.revoke_at_provider(&account_id, material).await;
+        if outcome == ProviderOutcome::Failed {
+            tracing::warn!(%account_id, "provider revocation failed; the grant may stay live upstream");
+        }
+        revoked_response(&account_id, outcome, &audited)
+    });
+    // A panic in the task is re-raised here, as it was before the move.
+    work.await
+        .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()))
 }
 
 /// The DELETE answer once the tombstone is durable: 200, or 503

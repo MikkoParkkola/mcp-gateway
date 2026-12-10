@@ -141,9 +141,11 @@ pub(crate) trait AccountRevocation: Send + Sync {
         descriptor_revision: &str,
     ) -> Result<bool, CustodyError>;
 
-    /// Waits until no consent callback for `account` is running and keeps
-    /// new ones waiting while the guard lives. At Google one revoke ends the
-    /// user's whole grant, so a disconnect holds this from the tombstone to its
+    /// Waits until no consent callback for `account` is in its guarded phase,
+    /// from the code exchange through the commit and any provider revoke, and
+    /// keeps callbacks out of that phase while the guard lives. A callback's
+    /// admission and verifier consumption come before the phase and are not
+    /// held back. At Google one revoke ends the user's whole grant, so a disconnect holds this from the tombstone to its
     /// last provider call; a callback saved meanwhile would be ended with it.
     /// `None` from an implementor that runs no callbacks.
     async fn turn(&self, _account: &AccountKey) -> Option<tokio::sync::OwnedMutexGuard<()>> {
