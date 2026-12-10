@@ -147,7 +147,7 @@ impl Poller {
             scope: Visibility::Backend("b".into()),
             owner: None,
             upstream_id: crate::ids::new_v4().to_string(),
-            occurred_at: Utc::now(),
+            occurred_at: crate::clock::utc_now().expect("a readable clock"),
             data,
             lifecycle_key: None,
             fence: None,

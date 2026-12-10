@@ -86,9 +86,9 @@ impl EventsHub {
         }))
     }
 
-    /// The answer for a type `caller` cannot see: Forbidden when it presents
+    /// The answer for a type `caller` cannot see: `Forbidden` when it presents
     /// its own cursor for it (its access was revoked), else the uniform
-    /// NotFound, so nothing is probed.
+    /// `NotFound`, so nothing is probed.
     async fn unseen(&self, caller: &Caller, name: &str, cursor: Option<&str>) -> RpcError {
         if let Some(cursor) = cursor {
             let read = self

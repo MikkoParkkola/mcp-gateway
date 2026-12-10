@@ -55,6 +55,7 @@ pub(crate) struct Tapped {
     /// The delivery body, scanned for this reader, as a webhook receives it.
     pub(super) body: Vec<u8>,
     /// Resumes right after this occurrence.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by events/stream"))]
     pub(super) cursor: String,
     /// What the data named before redaction, as fan-out takes it; for the
     /// answer path's tenant read verdict.
