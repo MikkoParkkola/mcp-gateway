@@ -53,7 +53,7 @@ def findings(root: Path, patterns) -> dict[str, str]:
     def hidden(rel: str) -> bool:
         return any(codeql.ignored(rel, rx) for rx in patterns)
 
-    out = {}
+    out, missing = {}, []
     for rel in listed:
         if hidden(rel):
             continue
@@ -70,14 +70,15 @@ def findings(root: Path, patterns) -> dict[str, str]:
                 continue
             loaded = [c for c in [*files, *alt_files] if c.is_file()]
             if not loaded:
-                sys.exit(f"check-inline-test-modules: {rel}: no file found for #[cfg(test)] mod {name};")
+                missing.append(f"{rel}:{name}: no file found for #[cfg(test)] mod {name}")
+                continue
             target = loaded[0].relative_to(root.resolve()).as_posix()
             if not hidden(target):
                 out[f"{rel}:{name}"] = (
                     f"{rel}:{name}: #[cfg(test)] mod {name} loads {target}, which CodeQL scans; "
                     f"move the tests to {tests_file(Path(target))}"
                 )
-    return out
+    return out, missing
 
 
 def main(argv: list[str]) -> int:
@@ -85,17 +86,19 @@ def main(argv: list[str]) -> int:
     globs = codeql.ignore_globs((root / codeql.WORKFLOW).read_text(encoding="utf-8"))
     if not globs:
         sys.exit(f"check-inline-test-modules: no paths-ignore list in {codeql.WORKFLOW}")
-    found = findings(root, [codeql.glob_regex(g) for g in globs])
+    found, missing = findings(root, [codeql.glob_regex(g) for g in globs])
     allowlist = root / ALLOWLIST
-    if argv == ["--write"]:
+    if argv == ["--write"] and not missing:
         allowlist.write_text("".join(f"{key}\n" for key in sorted(found)), encoding="utf-8")
         print(f"check-inline-test-modules: wrote {len(found)} entries to {ALLOWLIST}")
         return 0
-    if argv:
+    if argv and argv != ["--write"]:
         print(__doc__, file=sys.stderr)
         return 2
     allowed = {line.strip() for line in allowlist.read_text(encoding="utf-8").splitlines() if line.strip()}
-    failed = [f"FAIL {line}" for key, line in sorted(found.items()) if key not in allowed]
+    # A declaration whose file is missing is always a failure (it is never listed), and it stops no other line.
+    failed = [f"FAIL {line}" for line in missing]
+    failed += [f"FAIL {line}" for key, line in sorted(found.items()) if key not in allowed]
     failed += [f"FAIL {key}: allowlisted in {ALLOWLIST} but no finding any more; drop it from the list"
                for key in sorted(allowed - found.keys())]
     for line in failed:

@@ -91,6 +91,12 @@ class InlineTestModules(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("FAIL src/a b.rs:tests:", run.stdout)
 
+    def test_a_missing_module_file_is_a_failure_and_the_run_goes_on(self):
+        run = self.run_check(self.tree({"src/a/mod.rs": "#[cfg(test)]\nmod gone;\n", "src/b.rs": "#[cfg(test)]\nmod tests {}\n"}))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("FAIL src/a/mod.rs:gone: no file found", run.stdout)
+        self.assertIn("FAIL src/b.rs:tests:", run.stdout)
+
     def test_an_inner_cfg_test_marks_its_inline_module(self):
         run = self.run_check(self.tree({"src/a.rs": "mod fixtures {\n    #![cfg(test)]\n    fn f() {}\n}\n"}))
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
