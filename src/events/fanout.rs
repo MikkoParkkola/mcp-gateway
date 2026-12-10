@@ -504,12 +504,15 @@ impl EventsHub {
         registry: &Arc<parking_lot::RwLock<crate::gateway::WebhookRegistry>>,
         capabilities: &[crate::capability::CapabilityDefinition],
     ) -> Result<(), String> {
+        // What the catalogue offered before the refresh: a type it removes
+        // is withdrawn from the tap even before its first insert lands.
+        let before = self.offered_names();
         match super::reload::refresh_webhooks(registry, capabilities) {
             Ok(shapes) => {
                 self.hold_unserved(&shapes);
                 // A type the refresh removed loses its tap ring, so offering
                 // it again cannot revive its old history or cursors.
-                self.tap_prune();
+                self.tap_prune(&before);
                 Ok(())
             }
             // The routes left live may be ones no row was judged against yet,

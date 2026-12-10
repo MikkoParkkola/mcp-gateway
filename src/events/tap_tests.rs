@@ -300,8 +300,8 @@ async fn truncated_start_is_exclusive_before_the_oldest_retained() {
     assert_eq!(tags(&again).first().map(String::as_str), Some("e2"));
 }
 
-// BEHIND.1: a read of at most nothing says, without rendering, whether an
-// item this caller may see is owed after the cursor.
+// BEHIND.1: a read of at most nothing returns no item and says whether one
+// this caller may receive is owed after the cursor.
 #[tokio::test]
 async fn a_zero_read_says_whether_anything_is_owed() {
     let f = fixture();
@@ -326,7 +326,7 @@ async fn a_zero_read_says_whether_anything_is_owed() {
     assert!(!hidden.more && !hidden.truncated, "hidden only: not behind");
     let owed = probe(json!({}), start).await;
     assert!(owed.more, "a visible item is owed");
-    assert!(owed.occurrences.is_empty(), "and none rendered");
+    assert!(owed.occurrences.is_empty(), "and none returned");
 }
 
 // TAP.1c: a live reader is woken by an insert.

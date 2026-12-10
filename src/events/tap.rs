@@ -333,23 +333,23 @@ impl EventsHub {
         self.record_with(source, event, || {});
     }
 
-    /// Test-only: [`Self::tap_record`] with `withdrawn` withdrawn between its
-    /// judgement and its insert, the race a reload can open.
+    /// Test-only: [`Self::tap_record`] with `between` run after it judged the
+    /// type offered and before its insert, the window a reload can race.
     #[cfg(test)]
     pub(super) fn tap_record_racing(
         &self,
         source: &dyn EventSource,
         event: &SourceEvent,
-        withdrawn: &[String],
+        between: impl FnOnce(),
     ) {
-        self.record_with(source, event, || self.tap.withdraw(withdrawn));
+        self.record_with(source, event, between);
     }
 
     /// Drop the rings of every type the catalogue no longer offers, as a
     /// withdrawal: a type offered again starts a new ring.
-    pub(super) fn tap_prune(&self) {
-        let offered: std::collections::HashSet<String> =
-            self.catalogue().into_iter().map(|d| d.name).collect();
+    pub(super) fn tap_prune(&self, before: &std::collections::HashSet<String>) {
+        let _ = before;
+        let offered = self.offered_names();
         let gone: Vec<String> = self
             .tap
             .names()
@@ -357,6 +357,11 @@ impl EventsHub {
             .filter(|name| !offered.contains(name))
             .collect();
         self.tap.withdraw(&gone);
+    }
+
+    /// The names of every type the catalogue offers now.
+    pub(super) fn offered_names(&self) -> std::collections::HashSet<String> {
+        self.catalogue().into_iter().map(|d| d.name).collect()
     }
 
     fn record_with(&self, source: &dyn EventSource, event: &SourceEvent, between: impl FnOnce()) {
@@ -374,8 +379,9 @@ impl EventsHub {
         // Judged before the lock, committed only if this type was not
         // withdrawn since.
         let seen = self.tap.generation(&event.name);
+        let offered = source.offers(&event.name);
         between();
-        if source.offers(&event.name) {
+        if offered {
             let bare = SourceEvent {
                 kind: event.kind,
                 name: event.name.clone(),
