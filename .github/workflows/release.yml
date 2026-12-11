@@ -779,3 +779,116 @@ jobs:
           git add Formula/mcp-gateway.rb
           git commit -m "mcp-gateway ${VERSION}"
           git push
+
+  # The MCP Registry listing. It names three packages, and the registry checks
+  # each one exists when the listing is published: the crates.io and npm
+  # versions this workflow publishes (hence the needs:), and the image tag
+  # ci.yml's docker-manifest creates (registry
+  # internal/validators/registries/oci.go). That tag is created only after the
+  # whole CI suite has passed on the tag and the image signature has verified,
+  # so waiting for it is the gate: no other part of the CI run can hold the
+  # listing back. Skipped on a prerelease: the registry is a discovery surface
+  # where nobody opts in to a version, so listing a candidate exposes it to
+  # every client that browses it.
+  publish-mcp-registry:
+    name: Publish to the MCP Registry
+    needs: [resolve, verify, publish, npm-publish]
+    # `== 'false'`, so an unset classification lists nothing.
+    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease == 'false'
+    runs-on: ubuntu-24.04
+    # The image wait below is capped at 180 minutes; the rest takes minutes.
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # This binary is handed an OIDC token with publish rights to the public
+      # MCP Registry under this project's name, so it is pinned and verified.
+      # `releases/latest` resolved at run time: the token went to whatever the
+      # upstream repository had published most recently, which nobody here had
+      # reviewed. A pin alone is not enough either -- a release asset can be
+      # replaced in place -- so the checksum is what actually binds the bytes.
+      # Bumping the version means replacing the digest in the same commit,
+      # which is the review this step was missing.
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          ASSET="mcp-publisher_${OS}_${ARCH}.tar.gz"
+          # Both linux legs are pinned so a runner-label change fails loudly
+          # here rather than silently reintroducing an unverified download.
+          case "${OS}_${ARCH}" in
+            linux_amd64) SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc ;;
+            linux_arm64) SHA256=8dd75a6cf6845688b5d4e46df58d3ca26d5c8d233bb0626606e1db82c5e883e4 ;;
+            *) echo "::error::no pinned mcp-publisher checksum for ${OS}_${ARCH}"; exit 1 ;;
+          esac
+          # v1.8.1 -- the digests above are of that release's assets.
+          curl -fsSL -o "${ASSET}" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"
+          printf '%s  %s\n' "${SHA256}" "${ASSET}" | sha256sum --check --strict -
+          tar xzf "${ASSET}" mcp-publisher
+          chmod +x mcp-publisher
+
+      - name: Set release metadata
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          # The image reference carries the version, so the OCI entry has none.
+          jq --arg version "$VERSION" --arg image "$IMAGE" \
+            '.version = $version
+             | (.packages[] | select(.registryType == "oci")) |= (del(.version) | .identifier = $image)
+             | (.packages[] | select(.registryType != "oci") | .version) = $version' \
+            server.json > server.tmp
+          mv server.tmp server.json
+
+      # ci.yml publishes the release image tag only after the suite passes and
+      # the signature verifies, which can finish after this workflow does. A
+      # tag that never appears is a failed CI run on the tag: this step fails
+      # and names it instead of listing a reference the registry cannot resolve.
+      - name: Wait for the signed release image on ghcr
+        timeout-minutes: 185
+        run: |
+          set -euo pipefail
+          IMAGE="$(jq -r '.packages[] | select(.registryType == "oci") | .identifier' server.json)"
+          for _ in $(seq 1 180); do
+            if docker buildx imagetools inspect "${IMAGE}" > /dev/null 2>&1; then
+              echo "${IMAGE} is published"
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::${IMAGE} did not appear within 180 minutes; check ci.yml's docker-manifest on this tag"
+          exit 1
+
+      - name: Authenticate to MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to MCP Registry
+        run: ./mcp-publisher publish
+
+      # The publish exit status says the registry accepted the listing; this
+      # says clients now see it as the latest, with all three packages.
+      - name: Check the registry lists this release as latest
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          URL='https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest'
+          for _ in $(seq 1 10); do
+            if BODY="$(curl -fsS "${URL}")" \
+              && [ "$(jq -r '.server.version' <<<"${BODY}")" = "${VERSION}" ] \
+              && [ "$(jq -c '[.server.packages[].registryType] | sort' <<<"${BODY}")" = '["cargo","npm","oci"]' ]; then
+              echo "registry latest is ${VERSION} with oci, npm and cargo"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::the registry's latest is not ${VERSION} with oci, npm and cargo after 5 minutes: ${BODY:-no response}"
+          exit 1

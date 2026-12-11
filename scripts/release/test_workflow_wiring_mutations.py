@@ -335,80 +335,94 @@ CASES = [
     (
         "verify-step-deleted",
         "ci.yml",
-        '            cosign verify \\\n'
-        '              --certificate-identity "${IDENTITY}" \\\n'
-        "              --certificate-oidc-issuer "
+        '              cosign verify --timeout 2m \\\n'
+        '                --certificate-identity "${IDENTITY}" \\\n'
+        "                --certificate-oidc-issuer "
         "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n',
-        "",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && cosign verify-attestation",
+        "              cosign verify-attestation",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-back-in-the-log",
         "ci.yml",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        "              --certificate-oidc-issuer "
-        "'https://token.actions.githubusercontent.com' \\\n"
-        '              "${IMAGE}@${d}"\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-deleted",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stdout-repointed-to-stderr",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null >&2\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null >&2 \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-attestation-both-streams-dropped-by-amp",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null &> /dev/null\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null &> /dev/null \\\n'
+        "                && break\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-too-tight",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 1\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-step-stderr-dropped-by-exec",
         "ci.yml",
-        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
-        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            cosign verify \\\n",
+        "          set -euo pipefail\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
+        "          set -euo pipefail\n          exec 2>/dev/null\n          IMAGE=ghcr.io/mikkoparkkola/mcp-gateway\n          for d in \"${LIST}\" \"${AMD64}\" \"${ARM64}\" \"${LIST_FULL}\" \"${AMD64_FULL}\" \"${ARM64_FULL}\"; do\n            for attempt in 1 2 3; do\n",
         CAUGHT,
     ),
     (
         "verify-step-timeout-raised-to-hours",
         "ci.yml",
-        "        timeout-minutes: 10\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
+        "        timeout-minutes: 15\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         "        timeout-minutes: 360\n        env:\n          LIST: ${{ steps.list.outputs.list }}\n          AMD64:",
         CAUGHT,
     ),
     (
         "verify-attestation-stderr-dropped-too",
         "ci.yml",
-        '              "${IMAGE}@${d}" > /dev/null\n'
-        "          done\n",
-        '              "${IMAGE}@${d}" > /dev/null 2>&1\n'
-        "          done\n",
+        '                "${IMAGE}@${d}" > /dev/null \\\n'
+        "                && break\n",
+        '                "${IMAGE}@${d}" > /dev/null 2>&1 \\\n'
+        "                && break\n",
+        CAUGHT,
+    ),
+    # The bounded retry. A third failure that falls out of the loop passes
+    # the step with nothing verified; a dropped cosign timeout leaves only the
+    # step bound, which a wedged runner has been seen to ignore.
+    (
+        "verify-retry-falls-through-on-the-last-attempt",
+        "ci.yml",
+        '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n',
+        '              if [ "${attempt}" -eq 3 ]; then break; fi\n',
+        CAUGHT,
+    ),
+    (
+        "verify-loses-the-cosign-timeout",
+        "ci.yml",
+        "                && cosign verify-attestation --type spdxjson --timeout 2m \\\n",
+        "                && cosign verify-attestation --type spdxjson \\\n",
         CAUGHT,
     ),
     (
@@ -438,8 +452,8 @@ CASES = [
         # check passes for a signature this workflow did not produce.
         "identity-relaxed-to-a-regexp",
         "ci.yml",
-        '            cosign verify \\\n              --certificate-identity "${IDENTITY}"',
-        '            cosign verify \\\n              --certificate-identity-regexp ".*"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity "${IDENTITY}"',
+        '              cosign verify --timeout 2m \\\n                --certificate-identity-regexp ".*"',
         CAUGHT,
     ),
     (
@@ -794,8 +808,8 @@ CASES = [
     (
         "prerelease-condition-folded",
         "release.yml",
-        "    if: needs.resolve.outputs.publish == '1' &&",
-        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n     ",
+        "    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'",
+        "    if: >-\n      needs.resolve.outputs.publish == '1' &&\n      needs.verify.outputs.is_prerelease != 'true'",
         TOLERATED,
     ),
     (
@@ -1229,7 +1243,7 @@ CASES = [
         # The unpinned fetch restored: the binary handed a publish token is
         # whatever the upstream repository shipped most recently.
         "mcp-publisher-back-on-releases-latest",
-        "ci.yml",
+        "release.yml",
         '"https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"',
         '"https://github.com/modelcontextprotocol/registry/releases/latest/download/${ASSET}"',
         CAUGHT,
@@ -1238,7 +1252,7 @@ CASES = [
         # Pinned but unverified -- a release asset replaced in place still
         # reaches the token, so the pin alone is not the control.
         "mcp-publisher-pinned-but-not-verified",
-        "ci.yml",
+        "release.yml",
         "          printf '%s  %s\\n' \"${SHA256}\" \"${ASSET}\" | sha256sum --check --strict -",
         "          # checksum check removed",
         CAUGHT,
@@ -1248,10 +1262,36 @@ CASES = [
         # is about a checksum running at all, and pinning the exact flag set
         # would fail the next time the line is reasonably reworded.
         "mcp-publisher-checksum-without-strict",
-        "ci.yml",
+        "release.yml",
         "| sha256sum --check --strict -",
         "| sha256sum --check -",
         TOLERATED,
+    ),
+    (
+        # The listing published before its image exists: the registry then
+        # holds a reference it cannot resolve.
+        "registry-publish-before-the-image-wait",
+        "release.yml",
+        "      - name: Wait for the signed release image on ghcr\n",
+        "      - name: Publish early\n        run: ./mcp-publisher publish\n\n"
+        "      - name: Wait for the signed release image on ghcr\n",
+        CAUGHT,
+    ),
+    (
+        "registry-listing-lists-a-candidate",
+        "release.yml",
+        "needs.verify.outputs.is_prerelease == 'false'",
+        "needs.verify.outputs.is_prerelease != 'false'",
+        CAUGHT,
+    ),
+    (
+        "docker-manifest-job-timeout-deleted",
+        "ci.yml",
+        "    needs: docker-build\n    # Six SBOMs, six signatures and attestations, a verify capped at 15\n"
+        "    # minutes and the tag copies; a stall fails here, not at the 6-hour limit.\n"
+        "    timeout-minutes: 60\n",
+        "    needs: docker-build\n",
+        CAUGHT,
     ),
     (
         # The second publisher back on the same name from the same commit.
@@ -1500,6 +1540,8 @@ IN_RELEASE_VERIFY = {
     "verify-step-stderr-dropped-by-exec",
     "verify-attestation-stderr-dropped-too",
     "identity-relaxed-to-a-regexp",
+    "verify-retry-falls-through-on-the-last-attempt",
+    "verify-loses-the-cosign-timeout",
 }
 
 
@@ -1515,7 +1557,7 @@ CASES = [_in_release_verify(case) for case in CASES]
 # The read-only rehearsal verify: each case breaks one rule the design names.
 REHEARSAL_IF = (
     "        if: github.event_name == 'workflow_dispatch' && (inputs.rehearse_manifest"
-    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 10\n"
+    " == true || inputs.rehearse_manifest == 'true')\n        timeout-minutes: 15\n"
 )
 REHEARSAL_LIST = "          LIST: sha256:1471cafc9f2a88855fd8997da8316b8122335bef3d3886a3bbb64768aebc9638\n"
 REHEARSAL_IDENTITY = (
@@ -1524,7 +1566,12 @@ REHEARSAL_IDENTITY = (
 )
 _REHEARSAL = _wf_span("ci.yml", "docker-manifest", "Rehearse the release verify against a pinned signed release")
 _REHEARSAL_FOR = '          for d in "${LIST}" "${AMD64}" "${ARM64}" "${LIST_FULL}" "${AMD64_FULL}" "${ARM64_FULL}"; do\n'
-REHEARSAL_TAIL = '"${IMAGE}@${d}" > /dev/null\n          done\n\n      - name: Install syft (SBOM)\n'
+REHEARSAL_TAIL = (
+    '"${IMAGE}@${d}" > /dev/null \\\n                && break\n'
+    '              echo "::warning::verify of ${d} failed (attempt ${attempt} of 3)"\n'
+    '              if [ "${attempt}" -eq 3 ]; then exit 1; fi\n'
+    "              sleep 20\n            done\n          done\n\n      - name: Install syft (SBOM)\n"
+)
 INSTALLER_IF = (
     "        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
     " || (github.event_name == 'workflow_dispatch'"
@@ -1557,11 +1604,11 @@ CASES += [
     ("rehearsal-stdout-back-in-the-log-alone", "ci.yml", REHEARSAL_TAIL,
      REHEARSAL_TAIL.replace(" > /dev/null", ""), CAUGHT),
     ("rehearsal-timeout-drifts-from-the-release", "ci.yml", REHEARSAL_IF,
-     REHEARSAL_IF.replace("timeout-minutes: 10", "timeout-minutes: 12"), CAUGHT),
+     REHEARSAL_IF.replace("timeout-minutes: 15", "timeout-minutes: 12"), CAUGHT),
     ("rehearsal-step-also-runs-on-a-tag", "ci.yml", REHEARSAL_IF,
      REHEARSAL_IF.replace("== 'true')\n", "== 'true') || github.event_name == 'push'\n"), CAUGHT),
     ("rehearsal-step-runs-on-any-dispatch", "ci.yml", REHEARSAL_IF,
-     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 10\n", CAUGHT),
+     "        if: github.event_name == 'workflow_dispatch'\n        timeout-minutes: 15\n", CAUGHT),
     ("installer-widened-past-a-rehearsal", "ci.yml", INSTALLER_IF,
      INSTALLER_IF.replace("'workflow_dispatch'", "'pull_request'"), CAUGHT),
     ("syft-installer-gains-the-rehearsal", "ci.yml", SYFT_IF,
@@ -2036,8 +2083,8 @@ CASES += [
      '            scripts/release/publish_pinned_chart.sh "$image" "$repo"',
      '            true "$image" "$repo"', CAUGHT),
     ("chart-wrong-identity-check-dropped", "ci.yml",
-     '          if cosign verify --certificate-identity "$wrong"',
-     '          if false && cosign verify --certificate-identity "$wrong"', CAUGHT),
+     '          if cosign verify --timeout 2m --certificate-identity "$wrong"',
+     '          if false && cosign verify --timeout 2m --certificate-identity "$wrong"', CAUGHT),
     ("chart-wrong-identity-any-failure-passes", "ci.yml",
      "          grep -q 'none of the expected identities matched'",
      "          true || grep -q 'none of the expected identities matched'", CAUGHT),
@@ -2135,7 +2182,7 @@ def verdict(directory, workflow, before, after):
             # same way, so it is mutated by the same corpus. Classes that read
             # the working tree rather than the copy are left out: a mutation
             # cannot reach them, so they would report tolerated for every case.
-            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify"],
+            [sys.executable, str(SUITE), "WorkflowWiring", "SupplyChain", "RehearsalVerify", "ReleaseBounds"],
             capture_output=True,
             text=True,
             env={**os.environ, "MCPGW_WORKFLOWS_DIR": str(directory)},
