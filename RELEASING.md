@@ -390,6 +390,11 @@ When crates.io or npm already hold a broken `4.0.0`, the fix ships as `4.0.1`:
 1. Bump `version` in `Cargo.toml` and refresh `Cargo.lock`. `check_tag_manifest.py`
    refuses a tag the manifest does not match. npm and `server.json` take their version
    from the tag inside the workflows, so they need no edit.
+   Any bump that also moves the committed version sites (`scripts/release/check_version_sites.py`
+   lists them) changes recorded YAML files: both charts' `appVersion`, the values image tag
+   and the two `tests/fixtures/helm-golden/` image lines. Each edited file needs a row with
+   its new sha256 in `tests/fixtures/mik_8425_yaml/reviewed_skips.tsv`, or the YAML golden
+   tests (`*_as_recorded`) fail on every shard.
 2. Run the step 1 commands by hand, with `--tag v4.0.1`. No tag-time gate requires
    `check_scope_acceptance.py` for a version other than `4.0.0`, so this is a manual
    control, not an automated one.
