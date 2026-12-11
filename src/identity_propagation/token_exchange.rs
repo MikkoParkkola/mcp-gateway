@@ -135,13 +135,14 @@ fn exchange_cache_key(
 /// the cache key, so a cached exchange never outlives a change in either
 /// (for example, an address that stops being trusted).
 fn asserted_facts(identity: &VerifiedIdentity) -> String {
+    use std::fmt::Write as _;
     let email = identity.trusted_email().unwrap_or_default();
-    let groups: String = identity
-        .groups
-        .iter()
-        .map(|group| format!(":{}:{group}", group.len()))
-        .collect();
-    format!("{}:{email}{groups}", email.len())
+    let mut facts = format!("{}:{email}", email.len());
+    for group in &identity.groups {
+        // Writing to a String cannot fail.
+        let _ = write!(facts, ":{}:{group}", group.len());
+    }
+    facts
 }
 
 /// RFC 7523 `private_key_jwt` client-assertion claims. This authenticates the

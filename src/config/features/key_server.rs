@@ -207,47 +207,8 @@ impl KeyServerConfig {
                  match on `group` instead (key_server settings take effect at the next restart)"
             )
         };
-        let mut out = Vec::new();
-        // A criterion the one parser rejects can never match, whatever the
-        // provider: name it so the operator can fix the typo.
-        let mut malformed = |at: String, email: Option<&String>, domain: Option<&String>| {
-            use crate::key_server::oidc::{normalize_domain, normalize_email};
-            if let Some(e) = email.filter(|e| normalize_email(e).is_none()) {
-                out.push(format!(
-                    "{at} has email '{e}', which is not a valid address and never matches"
-                ));
-            }
-            if let Some(d) = domain.filter(|d| normalize_domain(d).is_none()) {
-                out.push(format!(
-                    "{at} has domain '{d}', which is not a valid domain and never matches"
-                ));
-            }
-        };
-        for (i, rule) in self.policies.iter().enumerate() {
-            let m = &rule.match_criteria;
-            malformed(
-                format!("key_server.policies[{i}]"),
-                m.email.as_ref(),
-                m.domain.as_ref(),
-            );
-        }
-        for (i, rule) in roles.rules.iter().enumerate() {
-            malformed(
-                format!("control_plane.role_mapping rule {i}"),
-                rule.email.as_ref(),
-                rule.domain.as_ref(),
-            );
-        }
+        let mut out = self.malformed_criteria_warnings(roles);
         for (i, p) in self.oidc.iter().enumerate() {
-            for d in &p.allowed_domains {
-                if crate::key_server::oidc::normalize_domain(d).is_none() {
-                    out.push(format!(
-                        "key_server.oidc[{i}] (issuer '{}') lists allowed domain '{d}', which \
-                         is not a valid domain and never matches",
-                        p.issuer
-                    ));
-                }
-            }
             if !p.allowed_domains.is_empty() && opted_in(&p.issuer) == Some(false) {
                 out.push(format!(
                     "key_server.oidc[{i}] (issuer '{}') sets allowed_domains, but its email is \
@@ -296,6 +257,57 @@ impl KeyServerConfig {
                     rule.issuer,
                     opt_in(&rule.issuer)
                 ));
+            }
+        }
+        out
+    }
+
+    /// One line per email or domain criterion, or `allowed_domains` entry,
+    /// that the one parser rejects: it can never match, whatever the
+    /// provider, so the operator can fix the typo.
+    fn malformed_criteria_warnings(
+        &self,
+        roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
+    ) -> Vec<String> {
+        use crate::key_server::oidc::{normalize_domain, normalize_email};
+        let mut out = Vec::new();
+        let mut check = |at: String, email: Option<&String>, domain: Option<&String>| {
+            if let Some(e) = email.filter(|e| normalize_email(e).is_none()) {
+                out.push(format!(
+                    "{at} has email '{e}', which is not a valid address and never matches"
+                ));
+            }
+            if let Some(d) = domain.filter(|d| normalize_domain(d).is_none()) {
+                out.push(format!(
+                    "{at} has domain '{d}', which is not a valid domain and never matches"
+                ));
+            }
+        };
+        for (i, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            check(
+                format!("key_server.policies[{i}]"),
+                m.email.as_ref(),
+                m.domain.as_ref(),
+            );
+        }
+        for (i, rule) in roles.rules.iter().enumerate() {
+            check(
+                format!("control_plane.role_mapping rule {i}"),
+                rule.email.as_ref(),
+                rule.domain.as_ref(),
+            );
+        }
+        for (i, p) in self.oidc.iter().enumerate() {
+            for d in &p.allowed_domains {
+                check(
+                    format!(
+                        "key_server.oidc[{i}] (issuer '{}') allowed_domains",
+                        p.issuer
+                    ),
+                    None,
+                    Some(d),
+                );
             }
         }
         out
