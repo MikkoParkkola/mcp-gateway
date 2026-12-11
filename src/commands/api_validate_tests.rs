@@ -41,15 +41,19 @@ async fn lost_put(path: &str) -> (CliOutcome, usize) {
 /// The gateway validates on a `validate` key of any value, an empty one too.
 #[tokio::test]
 async fn a_lost_reply_to_a_capability_save_validate_is_a_lost_read() {
-    for path in [
-        "/ui/api/capabilities/x?validate=1",
-        "/ui/api/capabilities/x?validate",
-    ] {
-        let (out, sends) = lost_put(path).await;
-        assert_eq!(out.exit().code(), 5, "{path}: {}", out.stderr());
-        assert!(out.stderr().contains("Repeat the read request."), "{path}");
-        assert_eq!(sends, 1, "{path}");
-    }
+    assert_lost_read("/ui/api/capabilities/x?validate=1").await;
+}
+
+#[tokio::test]
+async fn a_lost_reply_to_a_bare_validate_key_is_a_lost_read() {
+    assert_lost_read("/ui/api/capabilities/x?validate").await;
+}
+
+async fn assert_lost_read(path: &str) {
+    let (out, sends) = lost_put(path).await;
+    assert_eq!(out.exit().code(), 5, "{path}: {}", out.stderr());
+    assert!(out.stderr().contains("Repeat the read request."), "{path}");
+    assert_eq!(sends, 1, "{path}");
 }
 
 /// A plain save may have been applied: its lost reply stays an uncertain write.
