@@ -170,6 +170,32 @@ async fn r5_a_notification_to_a_server_that_closed_its_input_fails() {
     );
 }
 
+/// Another process keeps a copy of the server's input open past the
+/// server's own close, as a child forked by a parallel test does until it
+/// execs. Here the copy is a one-line reader on fd 3, forked before the
+/// server closes fds 0 and 3, so the first write after the answer always
+/// lands in a pipe that still has a reader.
+#[tokio::test]
+async fn r5_a_notification_fails_once_the_last_copy_of_the_input_closes() {
+    let server = serve(
+        &[(
+            1,
+            "exec 3<&0; (read -r held <&3) & exec 0<&- 3<&-; cat out.1; exec sleep 30",
+        )],
+        &[("out.1", line(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#))],
+    );
+    ask(&server, "initialize")
+        .await
+        .expect("the answer was written before the input closed");
+    let outcome = server.pipe.notify("notifications/initialized", None).await;
+    stopped_with(
+        &server,
+        outcome,
+        PipeFailure::InputClosed,
+        "the server stopped reading its input",
+    );
+}
+
 #[tokio::test]
 async fn r5_frames_that_are_not_json_rpc_end_the_pipe() {
     let cases: [(&str, Vec<u8>); 5] = [
