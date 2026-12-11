@@ -72,7 +72,7 @@ async fn a_capability_read_side_effecting_holds_and_is_not_called() {
 
 /// W8: the watch source's `authorize` never answers the revoke code for a
 /// catalogue reason: a complete absence, a side-effecting read and a key the
-/// current definition refuses all skip (`-32011`) and keep the row.
+/// current definition refuses all skip (`-32023`) and keep the row.
 #[tokio::test]
 async fn authorize_never_revokes_for_a_catalogue_reason() {
     let dir = tempfile::tempdir().expect("dir");
@@ -84,7 +84,7 @@ async fn authorize_never_revokes_for_a_catalogue_reason() {
     let refused = source.authorize("p", NAME, &json!({})).await;
     assert_eq!(
         refused.map_err(|e| e.code),
-        Err(-32011),
+        Err(-32023),
         "refused key: skip"
     );
     host.denied.lock().clear();
@@ -92,12 +92,12 @@ async fn authorize_never_revokes_for_a_catalogue_reason() {
     let side = source.authorize("p", NAME, &json!({})).await;
     assert_eq!(
         side.map_err(|e| e.code),
-        Err(-32011),
+        Err(-32023),
         "side-effecting: skip"
     );
     host.targets.lock().clear();
     let absent = source.authorize("p", NAME, &json!({})).await;
-    assert_eq!(absent.map_err(|e| e.code), Err(-32011), "absent: skip");
+    assert_eq!(absent.map_err(|e| e.code), Err(-32023), "absent: skip");
 }
 
 /// W13 + W15: a row whose key the current capability definition refuses is

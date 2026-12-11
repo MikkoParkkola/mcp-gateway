@@ -63,6 +63,7 @@ async fn drive_with(
         &LinkTls::default(),
         |name| (name == super::dashboard_link::TOKEN_ENV).then(|| "row-credential".to_owned()),
         values,
+        || Err("no stdin".to_owned()),
         |request| {
             let body = request.body.as_ref().map(|body| match body {
                 AdminBody::Json(value) => value.clone(),

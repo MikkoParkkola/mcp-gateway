@@ -177,8 +177,8 @@ fn turning_the_firewall_on_with_a_refused_rule_is_refused() {
 }
 
 /// A file edited by hand to hold a refused rule while the firewall runs: a
-/// UI write and a whole-config write that carry it are refused before
-/// writing, since the reload after them would refuse it; the file stays.
+/// UI write that carries it is refused before writing, since the reload after
+/// it would refuse it; the file stays.
 #[tokio::test]
 async fn a_write_carrying_a_refused_rule_is_refused_while_the_firewall_runs() {
     let (_dir, path, live, _env) = started(&firewall(true, VALID));
@@ -217,22 +217,6 @@ async fn a_write_carrying_a_refused_rule_is_refused_while_the_firewall_runs() {
         std::fs::read(&path).expect("read"),
         before,
         "the UI write wrote nothing"
-    );
-
-    let mut whole = Config::load_literal_with_text(&path).expect("loads").0;
-    whole.server.port = 39994;
-    let refused = ctx
-        .write_and_reload_outcome(&path, &whole)
-        .await
-        .expect_err("the whole-config write is refused");
-    assert!(
-        refused.to_string().contains("except[0] sets no field"),
-        "{refused}"
-    );
-    assert_eq!(
-        std::fs::read(&path).expect("read"),
-        before,
-        "the whole write wrote nothing"
     );
 }
 

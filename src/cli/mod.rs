@@ -88,10 +88,10 @@ pub use entry::run;
 pub use identity::{IdentityCommand, IdentityGrantScopeArg, IdentityGrantsCommand};
 pub use setup::SetupCommand;
 pub use skills::SkillsCommand;
+pub(crate) use subcommands::CapCommand;
 pub use subcommands::{
-    AuditCommand, CapCommand, KubernetesCommand, ProtocolImportCommand, ProtocolImportKind,
-    ProvenanceCommand, RankingCommand, RuntimeProviderArg, TlsCommand, TrustCommand,
-    TrustLabCommand,
+    AuditCommand, KubernetesCommand, ProtocolImportCommand, ProtocolImportKind, ProvenanceCommand,
+    RankingCommand, RuntimeProviderArg, TlsCommand, TrustCommand, TrustLabCommand,
 };
 pub use tool::ToolCommand;
 

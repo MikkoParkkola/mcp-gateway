@@ -7,15 +7,13 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::config_persistence::CommentLoss;
-use crate::config_persistence::lock::lock_config;
 use crate::config_reload::history::Source;
-use crate::config_reload::write::MutateError;
-use crate::config_reload::{ConfigMutation, ConfigWriteError, RELOAD_LOCK_WAIT, ReloadOutcome};
+use crate::config_reload::{ConfigMutation, ConfigWriteError, RELOAD_LOCK_WAIT};
 
 use super::ReloadContext;
 use super::replace::{AuditPosture, GatewayAuth};
 
-/// Why the older write paths refuse on an audited gateway.
+/// Why this write path refuses on an audited gateway.
 const AUDITED_ONLY: &str = "an audited gateway writes its config only through the audited writer";
 
 /// The restart gate's refusal of a write, as the write's error. While a
@@ -32,9 +30,9 @@ fn gate_refused(refusal: crate::gateway::restart_config_floor::Refusal) -> Confi
 }
 
 impl ReloadContext {
-    /// The older write paths append no intent, and their config lock
+    /// This write path appends no intent, and its config lock
     /// recovers a crashed write unaudited, so a gateway whose posture
-    /// requires an audit refuses them before any lock.
+    /// requires an audit refuses it before any lock.
     fn refuse_when_audited(&self) -> std::result::Result<(), ConfigWriteError> {
         // Read once, with no re-check under the lock: the posture is fixed for
         // this context's lifetime. `auth.enabled` is restart-only, so the
@@ -48,88 +46,6 @@ impl ReloadContext {
             return Err(ConfigWriteError::Failed(AUDITED_ONLY.to_owned()));
         }
         Ok(())
-    }
-
-    /// Write `config` to `path`, then reload, with both steps under one lock.
-    ///
-    /// Waits [`RELOAD_LOCK_WAIT`] for the reload lock. See
-    /// [`Self::write_and_reload_outcome_within`] for why the wait is bounded.
-    ///
-    /// # Errors
-    ///
-    /// [`ConfigWriteError::Busy`] when the lock did not come free in time, and
-    /// [`ConfigWriteError::Failed`] on validation, serialization, write,
-    /// rename, or reload failure. Also `Failed`, with nothing written, while
-    /// the restart gate is closed: "a restart is being prepared; retry" is
-    /// worth retrying once the restart is decided; the gate's restarting and
-    /// stopping texts are not.
-    ///
-    /// The write must be inside the same critical section as the reload. Two
-    /// admin UI edits that write first and lock second can interleave so that
-    /// one reload reads the other's file, and the caller is told its own edit
-    /// was applied. Holding one guard across write-read-apply-publish is what
-    /// makes an edit's own bytes the ones it reloads.
-    ///
-    /// Dropping this future after the write and before the reload publishes
-    /// leaves the file ahead of the running gateway (MIK-8120): a caller that
-    /// can be cancelled (a request handler) runs it in a task of its own.
-    pub async fn write_and_reload_outcome(
-        &self,
-        path: &std::path::Path,
-        config: &Config,
-    ) -> std::result::Result<ReloadOutcome, ConfigWriteError> {
-        self.write_and_reload_outcome_within(path, RELOAD_LOCK_WAIT, config)
-            .await
-    }
-
-    /// [`Self::write_and_reload_outcome`] with an explicit bound on the wait.
-    ///
-    /// The bound is a parameter so a test can prove the busy path without
-    /// spending the production wait in wall-clock time.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::write_and_reload_outcome`].
-    pub async fn write_and_reload_outcome_within(
-        &self,
-        path: &std::path::Path,
-        wait: Duration,
-        config: &Config,
-    ) -> std::result::Result<ReloadOutcome, ConfigWriteError> {
-        // One deadline for both locks: the in-process reload lock, then the
-        // cross-process config lock, both held through the reload.
-        self.refuse_when_audited()?;
-        // The restart gate first, before any lock, held through the reload.
-        let _admitted = (self.registry.config_gate())
-            .admit(crate::gateway::restart_config_floor::AdmitKind::Write)
-            .map_err(gate_refused)?;
-        let deadline = Instant::now() + wait;
-        let _reload_guard = self.lock_reload_within(wait).await?;
-        // Written and reloaded through the target the lock resolved: one file,
-        // even if a symlink at `path` is re-pointed meanwhile.
-        let locked = lock_config(path, deadline)
-            .await
-            .inspect_err(|_| self.reporting.tally.skipped())?;
-        locked.may_write(path)?;
-        // While the firewall runs, nothing it would refuse is written: the
-        // reload that follows would refuse it, leaving the file and the
-        // running rules apart.
-        #[cfg(feature = "firewall")]
-        crate::security::firewall::refuse_while_running(self.live_config.running(), config)
-            .map_err(|e| format!("Failed to validate config: {e}"))?;
-        crate::config_persistence::write_config_with(
-            &locked.target,
-            config,
-            CommentLoss::Rewrite,
-            &locked.held,
-        )
-        .map_err(|e| ConfigWriteError::from(MutateError::from(e)))?;
-        // The principal arrives with its own row (H8).
-        self.reload_outcome_locked_at(&locked.target, Source::Ui { who: String::new() })
-            .await
-            .map_err(|e| {
-                ConfigWriteError::Failed(format!("Config written but reload failed: {}", e.text))
-            })
     }
 
     /// Read the config, apply `mutate`, write, and reload, all under one guard.
@@ -146,8 +62,10 @@ impl ReloadContext {
     ///
     /// [`ConfigWriteError::Busy`] when the lock did not come free in time, and
     /// [`ConfigWriteError::Failed`] on load, write, rename, or reload failure,
-    /// and while the restart gate is closed, as for
-    /// [`Self::write_and_reload_outcome`]. A refusal from `mutate` is not an error; it comes back as
+    /// and while the restart gate is closed: "a restart is being prepared;
+    /// retry" is worth retrying once the restart is decided; the gate's
+    /// restarting and stopping texts are not. A refusal from `mutate` is not an
+    /// error; it comes back as
     /// [`ConfigMutation::Rejected`].
     ///
     /// Dropping this future after the write and before the reload publishes

@@ -6,6 +6,17 @@
 use crate::error::rpc_codes::{INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use serde_json::{Value, json};
 
+/// SEP-3415 Error Handling: an unknown event, or one invisible to the caller.
+pub(crate) const NOT_FOUND: i32 = -32023;
+/// SEP-3415: no authenticated principal, or the source refuses.
+pub(crate) const FORBIDDEN: i32 = -32024;
+/// SEP-3415: a cap or rate limit was hit.
+pub(crate) const RESOURCE_EXHAUSTED: i32 = -32025;
+/// SEP-3415: a feature this gateway or backend does not offer.
+pub(crate) const UNSUPPORTED: i32 = -32026;
+/// SEP-3415: the callback endpoint failed verification.
+pub(crate) const CALLBACK_ENDPOINT_ERROR: i32 = -32027;
+
 /// A JSON-RPC error answer of an `events/*` method.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpcError {
@@ -37,29 +48,29 @@ impl RpcError {
         )
     }
 
-    /// `-32011`: unknown, or invisible to this caller (indistinguishable).
+    /// [`NOT_FOUND`]: unknown, or invisible to this caller (indistinguishable).
     pub(crate) fn not_found() -> Self {
-        Self::new(-32011, "NotFound", Some(json!({ "kind": "event" })))
+        Self::new(NOT_FOUND, "NotFound", Some(json!({ "kind": "event" })))
     }
 
-    /// `-32012`: no authenticated principal, or the source refuses.
+    /// [`FORBIDDEN`]: no authenticated principal, or the source refuses.
     pub(crate) fn forbidden() -> Self {
-        Self::new(-32012, "Forbidden", None)
+        Self::new(FORBIDDEN, "Forbidden", None)
     }
 
-    /// `-32013` naming the exhausted limit.
+    /// [`RESOURCE_EXHAUSTED`] naming the exhausted limit.
     pub(crate) fn exhausted(limit: &str, max: Option<usize>) -> Self {
         let mut data = json!({ "limit": limit });
         if let Some(max) = max {
             data["max"] = json!(max);
         }
-        Self::new(-32013, "ResourceExhausted", Some(data))
+        Self::new(RESOURCE_EXHAUSTED, "ResourceExhausted", Some(data))
     }
 
-    /// `-32014`: a delivery mode other than `webhook`.
+    /// [`UNSUPPORTED`]: a delivery mode other than `webhook`.
     pub(crate) fn unsupported_mode(mode: &Value) -> Self {
         Self::new(
-            -32014,
+            UNSUPPORTED,
             "Unsupported",
             Some(json!({ "feature": "deliveryMode", "value": mode })),
         )
@@ -71,17 +82,17 @@ impl RpcError {
         Self::new(-32000, "BackendUnavailable", None)
     }
 
-    /// `-32014` for an upstream-notification event `name` its backend cannot
+    /// [`UNSUPPORTED`] for an upstream-notification event `name` its backend cannot
     /// offer, naming why (I5 design §11 D2/D3).
     pub(crate) fn unsupported_backend_events(name: &str, reason: &'static str) -> Self {
         Self::new(
-            -32014,
+            UNSUPPORTED,
             "Unsupported",
             Some(json!({ "feature": "backendEvents", "value": name, "reason": reason })),
         )
     }
 
-    /// `-32014` for a passthrough token the lease refuses,
+    /// [`UNSUPPORTED`] for a passthrough token the lease refuses,
     /// naming why and, for the core-dump guard, which call failed.
     pub(crate) fn lease_refused(refusal: super::lease::LeaseRefusal) -> Self {
         let (reason, detail) = refusal.reason();
@@ -89,13 +100,13 @@ impl RpcError {
         if let Some(detail) = detail {
             data["detail"] = json!(detail);
         }
-        Self::new(-32014, "Unsupported", Some(data))
+        Self::new(UNSUPPORTED, "Unsupported", Some(data))
     }
 
-    /// `-32015` with one of the [`CallbackFailure`] categories.
+    /// [`CALLBACK_ENDPOINT_ERROR`] with one of the [`CallbackFailure`] categories.
     pub(crate) fn callback(reason: CallbackFailure) -> Self {
         Self::new(
-            -32015,
+            CALLBACK_ENDPOINT_ERROR,
             "CallbackEndpointError",
             Some(json!({ "reason": reason.as_str() })),
         )

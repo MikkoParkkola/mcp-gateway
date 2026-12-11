@@ -79,14 +79,7 @@ pub async fn run_api_command(
                             None
                         }
                     },
-                    || {
-                        let mut input = Vec::new();
-                        std::io::stdin()
-                            .take(BODY_LIMIT + 1)
-                            .read_to_end(&mut input)
-                            .map_err(|e| e.to_string())?;
-                        Ok(input)
-                    },
+                    read_stdin,
                     |request| async move {
                         admin_call_url(
                             request.method,
@@ -125,12 +118,34 @@ where
     F: FnOnce(ApiRequest) -> Fut,
     Fut: Future<Output = Result<AdminResponse, AdminCallError>>,
 {
-    run_api_redacting(args, base, tls, lookup, stdin, &[], send).await
+    run_api_redacting(
+        args,
+        base,
+        tls,
+        lookup,
+        stdin,
+        &[],
+        NonJsonBody::Noted,
+        send,
+    )
+    .await
+}
+
+/// Whether a success whose body is not JSON says so on stderr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NonJsonBody {
+    /// api's note that the gateway's body is not JSON.
+    Noted,
+    /// The command's declared output is the body as sent (class
+    /// `PASSTHROUGH`): non-JSON is expected, so no note.
+    Expected,
 }
 
 /// [`run_api_with`], with each of `also` redacted, beside the credential,
 /// from every message and note it prints about the gateway's answer: values
 /// the request carries (remote add's env values) that a refusal could echo.
+/// `non_json` says whether a non-JSON success gets api's note.
+#[allow(clippy::too_many_arguments)] // api's inputs plus the two caller choices
 pub(crate) async fn run_api_redacting<F, Fut>(
     args: &ApiArgs,
     base: &str,
@@ -138,6 +153,7 @@ pub(crate) async fn run_api_redacting<F, Fut>(
     lookup: impl Fn(&str) -> Option<String>,
     stdin: impl FnOnce() -> Result<Vec<u8>, String>,
     also: &[&str],
+    non_json: NonJsonBody,
     send: F,
 ) -> CliOutcome
 where
@@ -185,7 +201,8 @@ where
         Ok(body) => body,
         Err(error) => return error.outcome(args.json, &[token.as_str()]),
     };
-    let request = if method == reqwest::Method::GET {
+    // A validate saves nothing: a lost or failed answer to it is a read's.
+    let request = if method == reqwest::Method::GET || is_validate_route(&method, &url) {
         Request::Read
     } else {
         Request::Mutation
@@ -211,6 +228,7 @@ where
             &origin,
             (&args.path, &method),
             request,
+            non_json,
         ),
         Err(error) => transport_failure(error, request, &token).outcome(args.json, &secrets),
     }
@@ -298,12 +316,13 @@ fn api_url(base: &str, path: &str) -> Result<reqwest::Url, CliError> {
 /// `url`: the two routes that take raw YAML. Matched segment by segment against
 /// the router's own patterns; a `{name}` segment is one non-empty segment.
 fn takes_yaml(method: &reqwest::Method, url: &reqwest::Url) -> bool {
-    let route = match *method {
-        reqwest::Method::PUT => routes::UI_CAPABILITY,
-        reqwest::Method::POST => routes::UI_CAPABILITY_VALIDATE,
-        _ => return false,
-    };
-    matches_route(route, url.path())
+    is_validate_route(method, url)
+        || (*method == reqwest::Method::PUT && matches_route(routes::UI_CAPABILITY, url.path()))
+}
+
+/// POST on a capability's validate route: it checks YAML and saves nothing.
+fn is_validate_route(method: &reqwest::Method, url: &reqwest::Url) -> bool {
+    *method == reqwest::Method::POST && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path())
 }
 
 /// Whether `path` (no query) is one route pattern: as many segments, literal
@@ -342,9 +361,20 @@ fn body_of(
         })
 }
 
+/// Standard input, read to one byte past the body bound so an oversize body
+/// is refused by [`read_data`], never truncated.
+pub(super) fn read_stdin() -> Result<Vec<u8>, String> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .take(BODY_LIMIT + 1)
+        .read_to_end(&mut input)
+        .map_err(|e| e.to_string())?;
+    Ok(input)
+}
+
 /// The `--data` bytes from stdin (`-`), a file (`@path`) or the argument
 /// itself, refused above 16 MiB.
-fn read_data(
+pub(super) fn read_data(
     data: Option<&str>,
     stdin: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<Option<Vec<u8>>, CliError> {
@@ -413,6 +443,47 @@ fn receipt_diagnostic(body: &Value, token: &str) -> Option<String> {
     serde_json::to_string(&receipt).ok()
 }
 
+/// A 422's `errors` (each `{line?, column?, field?, message}`, as the
+/// capability routes send them) on one line, each piece checked as the reason
+/// is; `None` when none can be shown.
+fn field_errors(body: &Value, token: &str) -> Option<String> {
+    // A line break becomes a space: a multi-line message stays, as one line.
+    let one_line = |text: &str| {
+        let text = text
+            .split(['\r', '\n'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        safe_text(&text, token)
+    };
+    let shown: Vec<String> = body["errors"]
+        .as_array()?
+        .iter()
+        .filter_map(|error| {
+            let message = one_line(error["message"].as_str()?)?;
+            let mut at = String::new();
+            if let Some(line) = error["line"].as_u64() {
+                let _ = write!(at, "line {line}");
+                if let Some(column) = error["column"].as_u64() {
+                    let _ = write!(at, ":{column}");
+                }
+            }
+            if let Some(field) = error["field"].as_str().and_then(one_line) {
+                if !at.is_empty() {
+                    at.push(' ');
+                }
+                at.push_str(&field);
+            }
+            Some(if at.is_empty() {
+                message
+            } else {
+                format!("{at}: {message}")
+            })
+        })
+        .collect();
+    (!shown.is_empty()).then(|| shown.join("; "))
+}
+
 fn gateway_failure(
     response: &AdminResponse,
     body: &Value,
@@ -479,6 +550,11 @@ fn gateway_failure(
         && code != failure.message
     {
         let _ = write!(failure.remedy, " Gateway reason: {code}.");
+    }
+    if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        && let Some(errors) = field_errors(body, token)
+    {
+        let _ = write!(failure.remedy, " Errors: {errors}.");
     }
     if failure.kind == CliExit::UncertainOutcome
         && let Some(recovery) = body["recovery"]
@@ -617,7 +693,15 @@ fn render_response(
     target: (&str, &reqwest::Method),
     request: Request,
 ) -> CliOutcome {
-    render_response_redacting(response, &[token], json_output, origin, target, request)
+    render_response_redacting(
+        response,
+        &[token],
+        json_output,
+        origin,
+        target,
+        request,
+        NonJsonBody::Noted,
+    )
 }
 
 /// [`render_response`] with `secrets` (the credential first) redacted from
@@ -630,6 +714,7 @@ fn render_response_redacting(
     origin: &str,
     target: (&str, &reqwest::Method),
     request: Request,
+    non_json: NonJsonBody,
 ) -> CliOutcome {
     let token = secrets.first().copied().unwrap_or_default();
     let mut json = serde_json::from_slice::<Value>(&response.body).ok();
@@ -643,7 +728,12 @@ fn render_response_redacting(
     ) {
         return error.outcome(json_output, secrets);
     }
-    let (stdout, mut note) = if let Some(body) = &mut json {
+    // Passthrough prints the body as sent, even JSON: the text path, unreformatted.
+    let reformat = match non_json {
+        NonJsonBody::Noted => json.as_mut(),
+        NonJsonBody::Expected => None,
+    };
+    let (stdout, mut note) = if let Some(body) = reformat {
         if !super::dashboard_link::redact_body(body, token) {
             return CliError::new(
                 CliExit::LocalFailure,
@@ -669,8 +759,11 @@ fn render_response_redacting(
                 .outcome(json_output, secrets);
             }
         };
-        // An empty 204 is a plain success: there is no body to explain.
-        let note = if response.body.is_empty() && response.status == reqwest::StatusCode::NO_CONTENT
+        // An empty 204 is a plain success, and a passthrough command's output
+        // is the body as sent: neither has anything to explain.
+        let note = if (response.body.is_empty()
+            && response.status == reqwest::StatusCode::NO_CONTENT)
+            || non_json == NonJsonBody::Expected
         {
             String::new()
         } else {
