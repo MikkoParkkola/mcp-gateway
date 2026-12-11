@@ -7,8 +7,6 @@
 
 use std::time::Duration;
 
-use tower::ServiceExt as _;
-
 use crate::personal_accounts::store_probe::StoreOp;
 
 use super::*;
@@ -70,7 +68,8 @@ async fn stalled_commit(gw: &Gateway, op: StoreOp) -> String {
         .queue(200, gw.fixture.google_grant(1, &claims));
     let hold = gw.fixture.token.hold();
     let request = callback_request(&code_query(&flow), &[&flow.cookie]);
-    let pending = tokio::spawn(gw.router.clone().oneshot(request));
+    let router = gw.router.clone();
+    let pending = tokio::spawn(tower::ServiceExt::oneshot(router, request));
     tokio::time::timeout(Duration::from_secs(30), hold.entered.notified())
         .await
         .expect("callback reached /token");

@@ -14,19 +14,26 @@ struct Keys {
 }
 
 impl ProviderHttp for Keys {
-    async fn get_metadata(&self, _url: &str) -> Result<HttpResponse, HttpError> {
-        Ok(HttpResponse {
+    fn get_metadata(
+        &self,
+        _url: &str,
+    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
+        std::future::ready(Ok(HttpResponse {
             status: self.status,
             body: self.body.to_owned(),
-        })
+        }))
     }
 
-    async fn post_token(
+    /// The judge never posts; a post would read as a refused exchange.
+    fn post_token(
         &self,
         _url: &str,
         _form: &[(String, String)],
-    ) -> Result<HttpResponse, HttpError> {
-        unreachable!("the judge never posts")
+    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
+        std::future::ready(Ok(HttpResponse {
+            status: 500,
+            body: String::new(),
+        }))
     }
 }
 
