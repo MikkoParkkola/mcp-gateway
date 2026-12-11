@@ -85,13 +85,13 @@ fn issue(dim: Dimension, policy: &[String], request: &[String]) -> Option<TokenS
             rate_limit: 0,
         },
     };
-    let identity = VerifiedIdentity {
-        subject: "sub".to_string(),
-        email: "u@corp.invalid".to_string(),
-        name: None,
-        groups: vec![],
-        issuer: ISSUER.to_string(),
-    };
+    let identity = VerifiedIdentity::new(
+        "sub".to_string(),
+        "u@corp.invalid".to_string(),
+        None,
+        vec![],
+        ISSUER.to_string(),
+    );
     let requested = RequestedScopes {
         backends: rb,
         tools: rt,
