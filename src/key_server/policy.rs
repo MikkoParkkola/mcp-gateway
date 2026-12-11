@@ -17,13 +17,15 @@
 //! | Field | Meaning |
 //! |-------|---------|
 //! | `issuer` | Exact OIDC issuer URL. **Required**, and must be a configured provider |
-//! | `domain` | Exact email domain, ASCII case-insensitive (`"company.com"`; subdomains need their own rule) |
-//! | `email` | Exact email address, ASCII case-insensitive |
+//! | `domain` | Exact email domain, compared lowercase without a trailing dot (`"company.com"`; subdomains need their own rule) |
+//! | `email` | Exact email address: the domain as above, the part before `@` exactly |
 //! | `group` | Any group in the identity's `groups` list |
 //!
 //! All present fields must match for the rule to fire. `email` and `domain`
-//! only ever see a verified address: the OIDC verifier drops an email whose
-//! `email_verified` claim is not true.
+//! only ever see the address the verifier's email-trust rule accepted. A rule
+//! whose other fields match but whose `email` or `domain` has no trusted
+//! address to judge stops evaluation and refuses: passing over it could
+//! grant a broader rule behind it.
 //!
 //! ## Scope intersection
 //!
@@ -32,11 +34,12 @@
 //! what it asked for. Requesting no specific scopes grants everything the policy
 //! allows (the common case).
 
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::config::{KeyServerPolicyConfig, PolicyMatchConfig, PolicyScopesConfig};
 
-use super::oidc::{VerifiedIdentity, email_domain};
+use super::email_trust::{normalize_domain, normalize_email};
+use super::oidc::VerifiedIdentity;
 use super::store::TokenScopes;
 
 /// The access policy engine.
@@ -77,10 +80,23 @@ impl PolicyEngine {
         identity: &VerifiedIdentity,
         requested: &RequestedScopes,
     ) -> Result<TokenScopes, ScopeRefusal> {
-        for rule in &self.rules {
-            if matches_rule(&rule.match_criteria, identity) {
-                debug!(issuer = %identity.issuer(), "Policy rule matched");
-                return apply_intersection(&rule.scopes, requested);
+        for (index, rule) in self.rules.iter().enumerate() {
+            match judge(&rule.match_criteria, identity) {
+                Verdict::Match => {
+                    debug!(rule = index, issuer = %identity.issuer(), "Policy rule matched");
+                    return apply_intersection(&rule.scopes, requested);
+                }
+                Verdict::Miss => {}
+                // Passing over a rule that cannot be judged could grant the
+                // broader rule behind it, so evaluation stops here.
+                Verdict::Stop => {
+                    info!(
+                        rule = index,
+                        issuer = %identity.issuer(),
+                        "Policy rule needs a trusted email it cannot judge; refusing"
+                    );
+                    return Err(ScopeRefusal::Denied);
+                }
             }
         }
         debug!(issuer = %identity.issuer(), "No policy rule matched");
@@ -110,32 +126,49 @@ pub struct RequestedScopes {
     pub tools: Vec<String>,
 }
 
-/// Evaluate whether an identity matches the rule's match criteria.
-fn matches_rule(criteria: &PolicyMatchConfig, identity: &VerifiedIdentity) -> bool {
+/// How one rule judges an identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Every criterion matches.
+    Match,
+    /// Some criterion does not match; evaluation continues.
+    Miss,
+    /// The issuer and group match, but the rule's email or domain criterion
+    /// has no trusted address to judge: evaluation stops, refusing.
+    Stop,
+}
+
+/// Judge an identity against a rule's match criteria. Email and domain read
+/// only the verifier's trusted address, compared through the one normaliser.
+fn judge(criteria: &PolicyMatchConfig, identity: &VerifiedIdentity) -> Verdict {
     // The issuer always applies; every other present criterion must match.
     if identity.issuer() != criteria.issuer {
-        return false;
+        return Verdict::Miss;
     }
-
-    if let Some(ref domain) = criteria.domain
-        && !email_domain(identity.email()).is_some_and(|d| d.eq_ignore_ascii_case(domain))
-    {
-        return false;
-    }
-
-    if let Some(ref email) = criteria.email
-        && (identity.email().is_empty() || !identity.email().eq_ignore_ascii_case(email))
-    {
-        return false;
-    }
-
     if let Some(ref group) = criteria.group
         && !identity.groups().iter().any(|g| g == group)
     {
-        return false;
+        return Verdict::Miss;
     }
-
-    true
+    if criteria.email.is_none() && criteria.domain.is_none() {
+        return Verdict::Match;
+    }
+    let Some(trusted) = identity.trusted_email() else {
+        return Verdict::Stop;
+    };
+    let domain_ok = criteria
+        .domain
+        .as_deref()
+        .is_none_or(|d| normalize_domain(d).as_deref() == identity.trusted_domain());
+    let email_ok = criteria
+        .email
+        .as_deref()
+        .is_none_or(|e| normalize_email(e).as_deref() == Some(trusted));
+    if domain_ok && email_ok {
+        Verdict::Match
+    } else {
+        Verdict::Miss
+    }
 }
 
 /// Compute the intersection of policy-granted and client-requested scopes.

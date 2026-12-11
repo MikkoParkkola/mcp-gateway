@@ -30,6 +30,11 @@ pub struct CloudflareAccessConfig {
     pub team_domain: String,
     /// Access application AUD tags the assertion must carry.
     pub audiences: Vec<String>,
+    /// Trust the `email` in a verified Access assertion for authorization
+    /// (policy and role `email`/`domain` rules). Off by default; set it when
+    /// the identity providers behind this Access application verify the
+    /// addresses they sign and users cannot edit them.
+    pub email_trusted: bool,
 }
 
 /// Caller identity headers (`security.caller_identity`).
@@ -218,6 +223,7 @@ mod caller_identity_config_tests {
             cloudflare_access: CloudflareAccessConfig {
                 team_domain: team_domain.to_string(),
                 audiences: audiences.iter().map(ToString::to_string).collect(),
+                email_trusted: false,
             },
             ..CallerIdentityConfig::default()
         }
@@ -232,6 +238,7 @@ mod caller_identity_config_tests {
                 auto_discover: true,
                 audiences: vec!["client".to_string()],
                 allowed_domains: Vec::new(),
+                email_trusted: false,
             }],
             ..KeyServerConfig::default()
         }

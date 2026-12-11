@@ -47,6 +47,7 @@ pub(super) async fn cf_world_on(harness: &Harness) -> World {
         cloudflare_access: CloudflareAccessConfig {
             team_domain: "audience.cloudflareaccess.com".to_string(),
             audiences: vec![AUD.to_string()],
+            email_trusted: false,
         },
         ..CallerIdentityConfig::default()
     };

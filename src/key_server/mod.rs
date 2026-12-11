@@ -40,6 +40,8 @@ mod cap_race_tests;
 pub(crate) mod email_hash;
 /// Where the `email_hash` installation key lives.
 pub(crate) mod email_hmac_store;
+/// The one email-trust rule and the address normalisers.
+pub(crate) mod email_trust;
 /// One WARN per provider whose subjects are email addresses.
 #[cfg(tp5)]
 #[cfg(test)]

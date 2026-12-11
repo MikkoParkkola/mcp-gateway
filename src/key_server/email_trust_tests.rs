@@ -408,6 +408,30 @@ fn receiver_trusts_an_assertion_email_only_with_the_marker() {
     assert!(email_rule_selects(&marked, "bob@corp.example"));
 }
 
+// ---- Cloudflare Access: the same opt-in ----
+
+/// Access assertions carry no `email_verified`: the verified assertion
+/// stands in for it, and the address counts only with the opt-in.
+#[test]
+fn cloudflare_access_email_is_trusted_only_with_the_opt_in() {
+    use super::oidc::cloudflare_identity_from_claims_json;
+    use crate::security::caller_identity::CloudflareAccessConfig;
+    let access = |email_trusted: bool| CloudflareAccessConfig {
+        team_domain: "acme.cloudflareaccess.com".to_string(),
+        audiences: vec!["gateway".to_string()],
+        email_trusted,
+    };
+    let assertion = claims(
+        "https://acme.cloudflareaccess.com",
+        &json!({"email": "bob@corp.example"}),
+    );
+    let off =
+        cloudflare_identity_from_claims_json(&access(false), assertion.clone()).expect("identity");
+    assert!(!email_rule_selects(&off, "bob@corp.example"), "no opt-in");
+    let on = cloudflare_identity_from_claims_json(&access(true), assertion).expect("identity");
+    assert!(email_rule_selects(&on, "bob@corp.example"), "opted in");
+}
+
 // ---- Startup refuses email rules that can never match ----
 
 /// A config with one key-server provider and the given policy and role rules.

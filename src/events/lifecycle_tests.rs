@@ -657,6 +657,9 @@ async fn a_clock_before_the_epoch_keeps_an_undone_start() {
 #[path = "hold_tests.rs"]
 mod hold;
 
+#[path = "email_trust_subscribe_tests.rs"]
+mod email_trust_subscribe;
+
 #[cfg(test)]
 #[path = "subscribe_order_tests.rs"]
 mod subscribe_order;

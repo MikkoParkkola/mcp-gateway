@@ -140,8 +140,7 @@ fn identity(email: &str) -> VerifiedIdentity {
     )
 }
 
-/// Issuer-only: the gateway's own assertion carries no `email_verified`, so
-/// the verifier drops its email and an email or domain rule cannot match it.
+/// Issuer-only: matches every assertion from this gateway, whatever its email.
 fn allow_all_policy() -> KeyServerPolicyConfig {
     KeyServerPolicyConfig {
         match_criteria: PolicyMatchConfig {
@@ -206,11 +205,10 @@ async fn token_exchange_obtains_scoped_token_and_injects_authorization() {
     assert_eq!(temp.scopes.tools, vec!["mail_read"]);
     assert_eq!(temp.scopes.rate_limit, 42);
     assert_eq!(temp.identity.subject(), "alice-subject");
-    assert_eq!(
-        temp.identity.email(),
-        "",
-        "an assertion without email_verified yields no email"
-    );
+    // The sender trusted Alice's address, so the assertion carries it with
+    // the trusted mark, and this opted-in receiver trusts it in turn.
+    assert_eq!(temp.identity.email(), "alice@corp.example");
+    assert_eq!(temp.identity.trusted_email(), Some("alice@corp.example"));
 
     live.kill();
 }

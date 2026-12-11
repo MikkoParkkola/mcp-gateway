@@ -118,15 +118,32 @@ pub(super) fn exchange_cache_key(
     audience: &str,
     endpoint: &str,
     scope: &str,
+    asserted: &str,
 ) -> String {
     format!(
-        "{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}",
         cache_binding(subject_key, audience),
         endpoint.len(),
         endpoint,
         scope.len(),
         scope,
+        asserted.len(),
+        asserted,
     )
+}
+
+/// What the assertion tells the receiver's policy about `identity`: the
+/// trusted email (empty when none) and the groups, length-prefixed. Part of
+/// the cache key, so a cached exchange never outlives a change in either.
+pub(crate) fn asserted_facts(identity: &VerifiedIdentity) -> String {
+    use std::fmt::Write as _;
+    let email = identity.trusted_email().unwrap_or_default();
+    let mut facts = format!("{}:{email}", email.len());
+    for group in identity.groups() {
+        // Writing to a String cannot fail.
+        let _ = write!(facts, ":{}:{group}", group.len());
+    }
+    facts
 }
 
 /// RFC 7523 `private_key_jwt` client-assertion claims. This authenticates the
@@ -402,7 +419,13 @@ impl IdentityPropagation for TokenExchangeStrategy {
 
         let subject_key = identity.stable_actor_id();
         let scope = backend.token_exchange_scope.as_deref().unwrap_or("");
-        let binding = exchange_cache_key(&subject_key, &backend.audience, endpoint, scope);
+        let binding = exchange_cache_key(
+            &subject_key,
+            &backend.audience,
+            endpoint,
+            scope,
+            &asserted_facts(identity),
+        );
 
         if let Some(mut cred) = self.cached(&binding) {
             cred.subject_key = subject_key;

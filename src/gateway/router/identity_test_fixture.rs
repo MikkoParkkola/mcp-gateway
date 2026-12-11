@@ -41,6 +41,7 @@ pub(super) fn access_mode() -> CallerIdentityConfig {
         cloudflare_access: CloudflareAccessConfig {
             team_domain: TEAM.to_string(),
             audiences: vec![AUD.to_string()],
+            email_trusted: false,
         },
         ..CallerIdentityConfig::default()
     }

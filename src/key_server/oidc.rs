@@ -236,6 +236,12 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
+    /// Google's hosted (Workspace) domain.
+    #[serde(default)]
+    hd: Option<serde_json::Value>,
+    /// The gateway's own assertion marks an email its sender trusted.
+    #[serde(default)]
+    email_trusted: Option<serde_json::Value>,
 }
 
 /// The step after a token's signature and expiry passed: the audience, the
@@ -245,24 +251,38 @@ struct IdTokenClaims {
 fn identity_from_claims(
     provider: &KeyServerProviderConfig,
     claims: IdTokenClaims,
+    issuer_vouches_email: bool,
 ) -> Result<VerifiedIdentity, OidcError> {
-    // Load-time validation guarantees an enabled key server lists audiences;
-    // only providers built directly in unit tests reach here without any.
+    // Load-time validation guarantees an enabled key server lists a
+    // non-blank audience; only providers built directly in unit tests reach
+    // here without any.
     if !provider.audiences.is_empty() {
         check_audience(&claims.aud, &provider.audiences)?;
     }
+    // Without a non-blank audience nothing proves whom the token was for, so
+    // no address is trusted.
+    let audience_checked = provider.audiences.iter().any(|a| !a.trim().is_empty());
 
     // A token naming nobody (empty `sub`) is refused before any other check,
     // so it is always reported as nameless (MIK-8287).
     if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
         return Err(identity::missing_subject());
     }
-    // Keep the address only when the provider marked it verified, so every
-    // reader of `email()` sees a verified address or "".
     let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
         || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
+    let evidence = super::email_trust::EmailClaims {
+        email: claims.email.as_deref(),
+        verified: verified || issuer_vouches_email,
+        hosted_domain: claims.hd.as_ref().and_then(serde_json::Value::as_str),
+        marked: claims.email_trusted == Some(serde_json::Value::Bool(true)),
+    };
+    let trusted = audience_checked
+        .then(|| evidence.trusted(provider))
+        .flatten();
+    // `email()` shows a verified (or trusted) address or "": display only;
+    // authorization reads the trusted address.
     let email = match claims.email {
-        Some(address) if verified => address,
+        Some(address) if verified || trusted.is_some() => address,
         Some(_) => {
             debug!(
                 reason = "email_unverified",
@@ -273,16 +293,18 @@ fn identity_from_claims(
         None => String::new(),
     };
 
+    // Membership reads only the trusted address.
     if !provider.allowed_domains.is_empty() {
-        let domain = email_domain(&email);
+        use super::email_trust::{domain_of, normalize_domain};
+        let domain = trusted.as_deref().and_then(domain_of);
         let listed = domain.is_some_and(|got| {
             provider
                 .allowed_domains
                 .iter()
-                .any(|want| want.eq_ignore_ascii_case(got))
+                .any(|want| normalize_domain(want).as_deref() == Some(got))
         });
         if !listed {
-            let shown = domain.unwrap_or_default().to_string();
+            let shown = email_domain(&email).unwrap_or_default().to_string();
             return Err(OidcError::DomainNotAllowed(shown));
         }
     }
@@ -295,23 +317,17 @@ fn identity_from_claims(
         claims.name,
         claims.groups.unwrap_or_default(),
     )
+    .map(|identity| identity.with_trusted_email(trusted))
     .ok_or_else(identity::missing_subject)
 }
 
-/// [`identity_from_claims`] over a JSON claims object, for rows elsewhere in
-/// the crate (`IdTokenClaims` stays private).
-///
-/// # Panics
-///
-/// When `claims` is not a valid claims object (a broken fixture).
+// Test entry points into the claims step live in `oidc_claims_support.rs`
+// (size ceiling).
 #[cfg(test)]
-pub(crate) fn identity_from_claims_json(
-    provider: &KeyServerProviderConfig,
-    claims: serde_json::Value,
-) -> Result<VerifiedIdentity, OidcError> {
-    let claims: IdTokenClaims = serde_json::from_value(claims).expect("fixture claims");
-    identity_from_claims(provider, claims)
-}
+#[path = "oidc_claims_support.rs"]
+mod claims_support;
+#[cfg(test)]
+pub(crate) use claims_support::{cloudflare_identity_from_claims_json, identity_from_claims_json};
 
 #[derive(Debug, Deserialize)]
 struct OidcDiscoveryDocument {
@@ -327,6 +343,11 @@ pub use jwks_cache::JwksCache;
 pub struct OidcVerifier {
     providers: Vec<KeyServerProviderConfig>,
     jwks_cache: Arc<JwksCache>,
+    /// The issuer vouches for the email in every token it signs, so a
+    /// verified signature stands in for `email_verified` (Cloudflare Access,
+    /// whose assertions carry no such claim). Trust still needs the
+    /// provider's `email_trusted` opt-in.
+    issuer_vouches_email: bool,
 }
 
 impl OidcVerifier {
@@ -336,6 +357,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::new()),
+            issuer_vouches_email: false,
         }
     }
 
@@ -345,7 +367,10 @@ impl OidcVerifier {
     pub fn cloudflare_access(
         config: &crate::security::caller_identity::CloudflareAccessConfig,
     ) -> Self {
-        Self::new(vec![cloudflare_access_provider(config)])
+        Self {
+            issuer_vouches_email: true,
+            ..Self::new(vec![cloudflare_access_provider(config)])
+        }
     }
 
     /// Test-only constructor injecting a custom HTTP client into the JWKS
@@ -358,6 +383,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(JwksCache::with_http_client(http)),
+            issuer_vouches_email: false,
         }
     }
 
@@ -383,6 +409,7 @@ impl OidcVerifier {
         Self {
             providers,
             jwks_cache: Arc::new(cache),
+            issuer_vouches_email: false,
         }
     }
 
@@ -510,7 +537,7 @@ impl OidcVerifier {
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
         let verified_exp = claims.exp;
-        identity_from_claims(provider, claims)
+        identity_from_claims(provider, claims, self.issuer_vouches_email)
             .map(|identity| (identity, verified_exp, verified_leeway))
     }
 
@@ -601,6 +628,9 @@ pub(crate) fn cloudflare_access_provider(
         auto_discover: false,
         audiences: config.audiences.clone(),
         allowed_domains: Vec::new(),
+        // The same opt-in as every provider: Access's email counts only
+        // when the operator set it for this Access application.
+        email_trusted: config.email_trusted,
     }
 }
 
@@ -659,11 +689,13 @@ fn build_validation(header: &Header) -> Validation {
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
+    // A blank configured entry names no client and never matches.
+    let expected = || expected.iter().filter(|e| !e.trim().is_empty());
     let matches = match aud_claim {
-        serde_json::Value::String(s) => expected.iter().any(|e| e == s),
+        serde_json::Value::String(s) => expected().any(|e| e == s),
         serde_json::Value::Array(arr) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| expected.iter().any(|e| e == s))),
+            .any(|v| v.as_str().is_some_and(|s| expected().any(|e| e == s))),
         _ => false,
     };
 

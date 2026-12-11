@@ -253,13 +253,28 @@ fn key_server_with(
     audience: &str,
     max_age: u64,
 ) -> Arc<crate::key_server::KeyServer> {
+    key_server_matching(
+        delegated,
+        audience,
+        max_age,
+        serde_json::json!({"issuer": "https://idp"}),
+    )
+}
+
+/// A running key server whose one policy rule matches `rule`.
+fn key_server_matching(
+    delegated: bool,
+    audience: &str,
+    max_age: u64,
+    rule: serde_json::Value,
+) -> Arc<crate::key_server::KeyServer> {
     let config = serde_json::from_value(serde_json::json!({
         "enabled": true,
         "delegated_bearer": delegated,
         "max_oidc_token_age_secs": max_age,
-        "oidc": [{"issuer": "https://idp", "audiences": [audience]}],
+        "oidc": [{"issuer": "https://idp", "audiences": [audience], "email_trusted": true}],
         "policies": [{
-            "match": {"issuer": "https://idp", "domain": "corp.example"},
+            "match": rule,
             "scopes": {"backends": ["x"]}
         }]
     }))
@@ -557,6 +572,39 @@ async fn a_delegated_bearer_is_rechecked_against_the_running_key_server() {
         AccessVerdict::Refuses,
         "older than the running max age"
     );
+}
+
+/// A delegated bearer is re-checked from its stored binding, which carries
+/// no trusted email: a rule matching on email or domain refuses it at every
+/// re-check, the same way each time (no admit-then-drop flapping).
+#[tokio::test]
+async fn an_email_rule_refuses_a_stored_delegated_bearer_at_every_recheck() {
+    use crate::security::audit::CredentialKind as Kind;
+    let domain_rule = serde_json::json!({"issuer": "https://idp", "domain": "corp.example"});
+    let ks = key_server_matching(true, "a", 3600, domain_rule);
+    let now = u64::try_from(chrono::Utc::now().timestamp()).expect("now");
+    let sub = bound(
+        Kind::OidcBearer,
+        Some(LiveBinding::OidcBearer {
+            issuer: "https://idp".into(),
+            subject: "u".into(),
+            email: "u@corp.example".into(),
+            groups: Vec::new(),
+            issued_at: Some(now),
+            provider_sha256: crate::gateway::auth::live::provider_fingerprint(&ks, "https://idp"),
+        }),
+    );
+    let services = with(LiveCredentials {
+        key_server: Some(ks),
+        ..LiveCredentials::default()
+    });
+    for check in ["first", "second", "third"] {
+        assert_eq!(
+            services.admission(&sub, Some("x")).await,
+            AccessVerdict::Refuses,
+            "{check} re-check"
+        );
+    }
 }
 
 /// MIK-8202 E5: a delegated bearer is not judged young on a clock that

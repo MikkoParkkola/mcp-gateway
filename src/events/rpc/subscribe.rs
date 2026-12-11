@@ -122,6 +122,24 @@ impl EventsHub {
             observed_identity: caller.stored_identity(observed.as_ref()),
             obs_basis: observed.clone(),
         };
+        // A delegated bearer is re-checked from the row's stored binding at
+        // every delivery. Judge the row the same way now, so a subscription
+        // that could never be delivered is refused instead of accepted.
+        if matches!(
+            record.binding,
+            Some(crate::events::records::LiveBinding::OidcBearer { .. })
+        ) && let Some(services) = self.runtime.services.get()
+        {
+            match services.admission(&record, None).await {
+                crate::events::services::AccessVerdict::Admits => {}
+                crate::events::services::AccessVerdict::Refuses => {
+                    return Err(RpcError::forbidden());
+                }
+                crate::events::services::AccessVerdict::Undated => {
+                    return Err(RpcError::internal());
+                }
+            }
+        }
         // At most two passes: a cached opt-in can vanish (tail eviction)
         // between the read above and the commit; the store then refuses
         // and the callback is challenged before a second commit.

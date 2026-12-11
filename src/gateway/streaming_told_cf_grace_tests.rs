@@ -126,6 +126,7 @@ fn disconnecting_verifier(fixture: &DisconnectJwks) -> OidcVerifier {
         auto_discover: false,
         audiences: vec![AUD.to_string()],
         allowed_domains: Vec::new(),
+        email_trusted: false,
     };
     let client = match reqwest::Client::builder()
         .no_proxy()
@@ -468,6 +469,7 @@ fn gated_verifier(fixture: &GatedDisconnectJwks) -> OidcVerifier {
         auto_discover: false,
         audiences: vec![AUD.to_string()],
         allowed_domains: Vec::new(),
+        email_trusted: false,
     };
     let client = match reqwest::Client::builder()
         .no_proxy()

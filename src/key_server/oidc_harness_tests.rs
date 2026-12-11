@@ -45,7 +45,7 @@ pub(crate) fn config_yaml(allowed_domains_a: &str, extra: &str) -> String {
     format!(
         "enabled: true\nadmin_token: \"{ADMIN}\"\noidc:\n  \
          - issuer: \"{ISS_A}\"\n    audiences: [\"{AUD}\"]\n    auto_discover: false\n    \
-         jwks_uri: \"JWKS\"\n    allowed_domains: {allowed_domains_a}\n  \
+         email_trusted: true\n    jwks_uri: \"JWKS\"\n    allowed_domains: {allowed_domains_a}\n  \
          - issuer: \"{ISS_B}\"\n    audiences: [\"{AUD}\"]\n    auto_discover: false\n    \
          jwks_uri: \"JWKS\"\n{extra}"
     )

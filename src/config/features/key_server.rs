@@ -148,6 +148,84 @@ impl Default for KeyServerConfig {
 }
 
 impl KeyServerConfig {
+    /// Refuse an email-based rule that could never match: a policy or role
+    /// rule with `email`/`domain`, or a provider's `allowed_domains`, whose
+    /// provider is not trusted for email (no `email_trusted`, not Google),
+    /// and any such value the address parser rejects. Run on load and on
+    /// every reload, so a refused change never replaces a running config.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ConfigValidation`] naming the first offending entry and the fix.
+    pub fn validate_email_trust(
+        &self,
+        roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
+        opted_in_access_issuer: Option<&str>,
+    ) -> Result<()> {
+        use crate::key_server::email_trust::{
+            normalize_domain, normalize_email, provider_trusts_email,
+        };
+        // A Cloudflare Access issuer opted in under `security.caller_identity`
+        // counts as one more trusted provider.
+        let trusts = |issuer: &str| {
+            opted_in_access_issuer == Some(issuer)
+                || self
+                    .oidc
+                    .iter()
+                    .find(|p| p.issuer == issuer)
+                    .is_some_and(provider_trusts_email)
+        };
+        let refuse = |at: String, issuer: &str| {
+            Err(Error::ConfigValidation(format!(
+                "{at} matches on email or domain, but provider '{issuer}' is not trusted for \
+                 email, so it could never match. Set `email_trusted: true` on that \
+                 key_server.oidc entry if the provider verifies the addresses it signs and \
+                 users cannot edit them; otherwise match on `group` instead"
+            )))
+        };
+        let malformed = |at: String, value: &str| {
+            Err(Error::ConfigValidation(format!(
+                "{at} has '{value}', which is not a valid address or domain and would never match"
+            )))
+        };
+        let check = |at: String, issuer: &str, email: Option<&String>, domain: Option<&String>| {
+            if let Some(e) = email.filter(|e| normalize_email(e).is_none()) {
+                return malformed(at, e);
+            }
+            if let Some(d) = domain.filter(|d| normalize_domain(d).is_none()) {
+                return malformed(at, d);
+            }
+            if (email.is_some() || domain.is_some()) && !trusts(issuer) {
+                return refuse(at, issuer);
+            }
+            Ok(())
+        };
+        for (i, p) in self.oidc.iter().enumerate() {
+            for d in &p.allowed_domains {
+                check(
+                    format!("key_server.oidc[{i}].allowed_domains"),
+                    &p.issuer,
+                    None,
+                    Some(d),
+                )?;
+            }
+        }
+        for (i, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            check(
+                format!("key_server.policies[{i}]"),
+                &m.issuer,
+                m.email.as_ref(),
+                m.domain.as_ref(),
+            )?;
+        }
+        for (i, rule) in roles.rules.iter().enumerate() {
+            let at = format!("control_plane.role_mapping rule {i}");
+            check(at, &rule.issuer, rule.email.as_ref(), rule.domain.as_ref())?;
+        }
+        Ok(())
+    }
+
     /// Resolve the admin token, expanding `env:VAR_NAME` syntax.
     ///
     /// # Errors
@@ -337,9 +415,18 @@ pub struct KeyServerProviderConfig {
     /// (audience-confusion).
     #[serde(default)]
     pub audiences: Vec<String>,
-    /// Restrict to these email domains. Empty = any domain accepted.
+    /// Restrict to these email domains. Empty = any domain accepted. Only a
+    /// trusted address (see `email_trusted`) can be a member.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Trust this provider's `email` claim for authorization (`allowed_domains`,
+    /// policy `email`/`domain`, control-plane role mapping) when the token
+    /// marks it verified. Off by default: set it only for a provider that
+    /// verifies the addresses it signs and does not let users edit them.
+    /// Google needs no setting: its addresses count on the Workspace domain
+    /// its `hd` claim names, or on gmail.com.
+    #[serde(default)]
+    pub email_trusted: bool,
 }
 
 /// An access policy rule: match criteria + granted scopes.
@@ -410,6 +497,7 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
+            email_trusted: false,
         }
     }
 

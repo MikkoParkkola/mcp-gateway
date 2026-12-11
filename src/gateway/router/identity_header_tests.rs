@@ -401,6 +401,8 @@ async fn key_server_still_enforces_iat_cap() {
         auto_discover: false,
         audiences: vec!["client".to_string()],
         allowed_domains: Vec::new(),
+        // The domain rule below needs a provider trusted for email.
+        email_trusted: true,
     };
     let policy = KeyServerPolicyConfig {
         match_criteria: PolicyMatchConfig {

@@ -57,7 +57,15 @@ fn every_field_is_private() {
         .collect();
     assert_eq!(
         fields,
-        ["subject", "email", "name", "groups", "issuer"].map(|n| (n.to_owned(), true)),
+        [
+            "subject",
+            "email",
+            "name",
+            "groups",
+            "issuer",
+            "trusted_email"
+        ]
+        .map(|n| (n.to_owned(), true)),
     );
 }
 
