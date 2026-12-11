@@ -380,6 +380,33 @@ fn email_trust_warnings_name_the_rule_and_the_opt_in() {
     );
 }
 
+/// Two entries with one issuer still load (4.0 refuses them), and startup
+/// warns once, naming both indexes and the fix: the verifier uses only the
+/// first, so the second's settings are ignored.
+#[test]
+fn duplicate_issuers_load_with_a_warning() {
+    let mut config = Config::default();
+    config.key_server.enabled = true;
+    config.key_server.oidc = vec![provider(IDP, true, &[]), provider(IDP, true, &[])];
+    config.key_server.validate().expect("duplicates still load");
+    let warnings = config.email_trust_warnings();
+    let duplicate: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.contains("key_server.oidc[0] and key_server.oidc[1]"))
+        .collect();
+    assert_eq!(duplicate.len(), 1, "{warnings:#?}");
+    assert!(duplicate[0].contains("merge them"), "{warnings:#?}");
+    // Falsifier: distinct issuers draw no such warning.
+    config.key_server.oidc = vec![provider(IDP, true, &[]), provider(PLAIN, true, &[])];
+    assert!(
+        !config
+            .email_trust_warnings()
+            .iter()
+            .any(|w| w.contains("same issuer")),
+        "distinct issuers"
+    );
+}
+
 // ---- Ruling 2: issuer-less email rules with several providers ----
 
 /// With several providers, an email rule naming no issuer cannot say whose

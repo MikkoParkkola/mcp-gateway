@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address with `trusted_email()`. `KeyServerProviderConfig` has the new
   `email_trusted` field.
 
+- **Duplicate key-server issuers are named at startup.** Two `key_server.oidc`
+  entries with the same issuer log a warning on every load and reload: only
+  the first is used, so the second's `allowed_domains`, `email_trusted` and
+  `audiences` are ignored. Merge them into one entry.
+
 ## [3.5.3] - 2026-12-07
 
 ### Added
