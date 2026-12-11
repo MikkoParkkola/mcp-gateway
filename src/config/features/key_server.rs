@@ -303,7 +303,8 @@ impl KeyServerConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ConfigValidation`] for the first provider with an empty
+    /// Returns [`Error::ConfigValidation`] for a provider whose issuer an
+    /// earlier provider already has, the first provider with an empty
     /// (or whitespace-only) audience list, or the first policy rule whose
     /// issuer is blank or unconfigured, whose `email`/`domain`/`group` is
     /// blank, or which is issuer-only on a public multi-tenant issuer (A9).
@@ -312,6 +313,20 @@ impl KeyServerConfig {
             return Ok(());
         }
         for (idx, provider) in self.oidc.iter().enumerate() {
+            // The verifier and the bearer recheck take the FIRST entry with a
+            // token's issuer, so a later one is dead config: its audiences,
+            // allowed_domains and email_trusted would silently never apply.
+            if let Some(first) = self.oidc[..idx]
+                .iter()
+                .position(|p| p.issuer == provider.issuer)
+            {
+                return Err(Error::ConfigValidation(format!(
+                    "key_server.oidc[{first}] and key_server.oidc[{idx}] have the same issuer \
+                     '{}'; only the first is ever used, so the second's settings would be \
+                     ignored. Merge them into one entry",
+                    crate::security::http_diagnostics::diagnostic_url(&provider.issuer)
+                )));
+            }
             // MIK-8518: a provider under a reserved authority would mint
             // verified subjects that collide with the gateway's own grants.
             let issuer = provider.issuer.trim();

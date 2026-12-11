@@ -176,10 +176,8 @@ pub(crate) use identity::VerifiedAssertion;
 
 /// The domain of `email` when it has exactly one `@` with a non-empty local
 /// part and domain; `None` otherwise. Compare domains only through
-/// [`super::email_trust::normalize_domain`].
-///
-/// ponytail: ASCII case folding only; IDN/Unicode domains compare exactly.
-/// Add punycode normalisation if a tenant needs it.
+/// [`super::email_trust::normalize_domain`], which accepts only ASCII DNS
+/// names.
 pub(crate) fn email_domain(email: &str) -> Option<&str> {
     let (local, domain) = email.split_once('@')?;
     (!local.is_empty() && !domain.is_empty() && !domain.contains('@')).then_some(domain)

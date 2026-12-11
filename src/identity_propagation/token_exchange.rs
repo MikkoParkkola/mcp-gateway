@@ -138,7 +138,6 @@ pub(super) fn exchange_cache_key(
 /// a change in either; hashed so the key, the credential's `cache_binding`
 /// and every `Debug` of them carry no address or group name.
 pub(crate) fn asserted_facts(identity: &VerifiedIdentity) -> String {
-    use sha2::Digest as _;
     use std::fmt::Write as _;
     let email = identity.trusted_email().unwrap_or_default();
     let mut facts = format!("{}:{email}", email.len());
@@ -146,7 +145,7 @@ pub(crate) fn asserted_facts(identity: &VerifiedIdentity) -> String {
         // Writing to a String cannot fail.
         let _ = write!(facts, ":{}:{group}", group.len());
     }
-    hex::encode(sha2::Sha256::digest(facts.as_bytes()))
+    crate::hashing::sha256_hex(facts.as_bytes())
 }
 
 /// RFC 7523 `private_key_jwt` client-assertion claims. This authenticates the

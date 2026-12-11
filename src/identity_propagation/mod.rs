@@ -415,9 +415,10 @@ pub struct SignedAssertionStrategy {
 struct AssertionClaims {
     /// Subject — the end user's OIDC subject.
     sub: String,
-    /// Email, only when the email-trust rule trusted it ("" otherwise):
-    /// earlier receivers read this claim as-is, so an untrusted address is
-    /// never signed into it.
+    /// Email, only when the email-trust rule trusted it ("" otherwise), so
+    /// an untrusted address is never signed into it. Earlier receivers drop
+    /// it anyway: they keep an address only with `email_verified`, which
+    /// this assertion does not carry.
     email: String,
     /// Marks `email` as trusted by the sender; a receiver trusts an
     /// assertion's email only with this mark.

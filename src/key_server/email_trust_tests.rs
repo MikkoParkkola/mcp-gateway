@@ -513,14 +513,24 @@ fn startup_refuses_email_rules_that_cannot_match() {
         .expect("group rules load");
 }
 
-/// An entry's `allowed_domains` follow that entry's own opt-in: a second,
-/// opted-in entry with the same issuer lends it nothing.
+/// Two entries with one issuer are refused: the verifier takes the first,
+/// so the second's `allowed_domains` and opt-in would silently never apply.
+/// Distinct entries still judge `allowed_domains` by their own opt-in.
 #[test]
-fn allowed_domains_never_borrow_another_entrys_opt_in() {
-    let mut config = config_with(false, None, None);
+fn duplicate_issuers_refuse_and_allowed_domains_follow_their_own_entry() {
+    let mut config = config_with(true, None, None);
+    config.key_server.oidc = vec![provider(IDP, true, &[]), provider(IDP, true, &[])];
+    let refused = refusal(&config);
+    assert!(
+        refused.contains("key_server.oidc[0] and key_server.oidc[1]"),
+        "{refused}"
+    );
+    assert!(refused.contains("Merge them"), "{refused}");
+    // An untrusted entry's domains are refused although another entry, with
+    // its own issuer, is opted in.
     config.key_server.oidc = vec![
         provider(IDP, false, &["corp.example"]),
-        provider(IDP, true, &[]),
+        provider(PLAIN, true, &[]),
     ];
     let refused = refusal(&config);
     assert!(
@@ -529,8 +539,8 @@ fn allowed_domains_never_borrow_another_entrys_opt_in() {
     );
     // Falsifier: the opted-in entry's own domains load.
     config.key_server.oidc = vec![
-        provider(IDP, false, &[]),
         provider(IDP, true, &["corp.example"]),
+        provider(PLAIN, false, &[]),
     ];
     config
         .validate()
