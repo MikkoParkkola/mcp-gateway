@@ -155,7 +155,8 @@ async fn an_error_after_dispatch_stays_framed() {
         &mirrors("tools/call", Some(name)),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // The dispatch's unknown-tool answer: 404 / -32601, carried in the event.
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(
         content_type.starts_with("text/event-stream"),
         "{content_type} {body}"
@@ -165,6 +166,7 @@ async fn an_error_after_dispatch_stays_framed() {
         .expect("one framed event");
     let rpc: Value = serde_json::from_str(data.trim_end()).expect("the event carries JSON");
     assert_eq!(rpc["id"], 1, "{body}");
+    assert_eq!(rpc["error"]["code"], -32601, "{body}");
 }
 
 /// Row 7: under `hardened`, a session-less request that declared the modern
