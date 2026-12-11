@@ -598,12 +598,12 @@ pub(crate) fn fail(kind: CliExit, message: &str, remedy: &str) -> std::process::
 /// error when `json`.
 #[cfg(any(not(feature = "webui"), test))]
 pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
-    let _ = json;
-    error_outcome(
+    CliError::new(
         CliExit::LocalFailure,
-        &format!("'mcp-gateway {command}' is not in this build (cargo feature `webui` is off)."),
+        format!("'mcp-gateway {command}' is not in this build (cargo feature `webui` is off)."),
         "Install a build with the webui feature to use it.",
     )
+    .outcome(json, &[])
 }
 
 /// [`without_webui_outcome`], printed: exit 1.
