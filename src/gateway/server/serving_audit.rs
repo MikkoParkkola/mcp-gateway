@@ -69,6 +69,16 @@ fn open(config: &Config, env: &LiveEnv, data_dir: &Path) -> Result<(ServingAudit
             ServingLog::Off,
         ));
     };
+    // Test builds only: a `~` path is the shared HOME log, and parallel tests
+    // that build gateways on it collide on its lease, now and then, on timing.
+    // Refusing it always makes the missing per-test path fail every run.
+    #[cfg(test)]
+    assert!(
+        !tl_cfg.path.starts_with('~'),
+        "a test gateway must write its own audit log: set \
+         security.transparency_log.path under the test's temp dir (got {})",
+        tl_cfg.path
+    );
     let tl_cfg = Arc::new(tl_cfg);
     // Auth on: the log is required (D1-a) and a failed append
     // withholds the call's result (D1-f).
