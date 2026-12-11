@@ -312,17 +312,20 @@ fn api_url(base: &str, path: &str) -> Result<reqwest::Url, CliError> {
 }
 
 /// Whether the router runs a capability save (PUT on one capability, its
-/// `?validate` query included) or a validate (POST on its validate route) for
-/// `url`: the two routes that take raw YAML. Matched segment by segment against
-/// the router's own patterns; a `{name}` segment is one non-empty segment.
+/// `?validate` query included) or a validate (POST on its validate route) for `url`:
+/// the two routes that take raw YAML, matched like the router's own patterns.
 fn takes_yaml(method: &reqwest::Method, url: &reqwest::Url) -> bool {
     is_validate_route(method, url)
         || (*method == reqwest::Method::PUT && matches_route(routes::UI_CAPABILITY, url.path()))
 }
 
-/// POST on a capability's validate route: it checks YAML and saves nothing.
+/// POST on a capability's validate route, or PUT on a capability with a `validate`
+/// key (any value, as the gateway reads it): both check YAML and save nothing.
 fn is_validate_route(method: &reqwest::Method, url: &reqwest::Url) -> bool {
-    *method == reqwest::Method::POST && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path())
+    (*method == reqwest::Method::POST && matches_route(routes::UI_CAPABILITY_VALIDATE, url.path()))
+        || (*method == reqwest::Method::PUT
+            && matches_route(routes::UI_CAPABILITY, url.path())
+            && url.query_pairs().any(|(key, _)| key == "validate"))
 }
 
 /// Whether `path` (no query) is one route pattern: as many segments, literal
