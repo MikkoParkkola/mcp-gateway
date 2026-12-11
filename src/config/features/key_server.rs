@@ -173,11 +173,22 @@ impl KeyServerConfig {
                 .is_some_and(provider_trusts_email)
         };
         let refuse = |at: String, issuer: &str| {
+            let why = if self.oidc.iter().any(|p| p.issuer == issuer) {
+                format!(
+                    "provider '{issuer}' is not trusted for email, so it could never match. Set \
+                     `email_trusted: true` on that key_server.oidc entry if the provider \
+                     verifies the addresses it signs and users cannot edit them; otherwise \
+                     match on `group` instead"
+                )
+            } else {
+                format!(
+                    "no key_server.oidc entry has issuer '{issuer}', so it could never match \
+                     (Cloudflare Access identities never reach these rules); match on `group` \
+                     instead"
+                )
+            };
             Err(Error::ConfigValidation(format!(
-                "{at} matches on email or domain, but provider '{issuer}' is not trusted for \
-                 email, so it could never match. Set `email_trusted: true` on that \
-                 key_server.oidc entry if the provider verifies the addresses it signs and \
-                 users cannot edit them; otherwise match on `group` instead"
+                "{at} matches on email or domain, but {why}"
             )))
         };
         // Names the entry and field, never the value: a config error can reach

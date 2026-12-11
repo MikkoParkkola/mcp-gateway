@@ -175,8 +175,8 @@ mod identity;
 pub(crate) use identity::VerifiedAssertion;
 
 /// The domain of `email` when it has exactly one `@` with a non-empty local
-/// part and domain; `None` otherwise. Callers compare the result with
-/// `eq_ignore_ascii_case`.
+/// part and domain; `None` otherwise. Compare domains only through
+/// [`super::email_trust::normalize_domain`].
 ///
 /// ponytail: ASCII case folding only; IDN/Unicode domains compare exactly.
 /// Add punycode normalisation if a tenant needs it.

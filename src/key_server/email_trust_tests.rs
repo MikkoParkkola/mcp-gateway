@@ -438,6 +438,10 @@ fn cloudflare_access_has_no_email_opt_in_and_its_email_rules_refuse() {
         .expect_err("an email rule on the Access issuer is refused")
         .to_string();
     assert!(refused.contains(access), "{refused}");
+    // No entry has this issuer: the fix named is `group`, never an opt-in
+    // on an entry that does not exist.
+    assert!(refused.contains("no key_server.oidc entry"), "{refused}");
+    assert!(!refused.contains("email_trusted"), "{refused}");
     // Falsifier: the same rule on the opted-in key-server provider loads.
     config.key_server.policies = vec![policy(
         IDP,
@@ -485,6 +489,8 @@ fn refusal(config: &crate::config::Config) -> String {
 fn startup_refuses_email_rules_that_cannot_match() {
     let policy = refusal(&config_with(false, Some("bob@corp.example"), None));
     assert!(policy.contains("email_trusted"), "{policy}");
+    // The entry exists but is untrusted: the fix named is its opt-in.
+    assert!(!policy.contains("no key_server.oidc entry"), "{policy}");
     let role = refusal(&config_with(false, None, Some("bob@corp.example")));
     assert!(role.contains("email_trusted"), "{role}");
     let malformed = refusal(&config_with(true, Some("bob @corp.example"), None));

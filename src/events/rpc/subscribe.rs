@@ -111,12 +111,13 @@ impl EventsHub {
         };
         // A delegated bearer is re-checked from the row's stored binding at
         // every delivery. Judge the row the same way now, so a subscription
-        // that could never be delivered is refused instead of accepted.
+        // that could never be delivered is refused instead of accepted. A hub
+        // without its services cannot judge it, and fails closed.
         if matches!(
             record.binding,
             Some(crate::events::records::LiveBinding::OidcBearer { .. })
-        ) && let Some(services) = self.runtime.services.get()
-        {
+        ) {
+            let services = self.runtime.services.get().ok_or_else(RpcError::internal)?;
             match services.admission(&record, None).await {
                 crate::events::services::AccessVerdict::Admits => {}
                 crate::events::services::AccessVerdict::Refuses => {
