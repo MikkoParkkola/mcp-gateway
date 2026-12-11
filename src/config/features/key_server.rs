@@ -424,8 +424,9 @@ pub struct KeyServerProviderConfig {
     /// marks it verified. Off by default: set it only for a provider that
     /// verifies the addresses it signs and does not let users edit them.
     /// Google needs no setting: its addresses count on the Workspace domain
-    /// its `hd` claim names, or on gmail.com.
-    #[serde(default)]
+    /// its `hd` claim names, or on gmail.com. Written out only when set, so a
+    /// saved config without it is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub email_trusted: bool,
 }
 
