@@ -104,6 +104,13 @@ fn settle(
         return Ok(JourneyCommit::JourneyGone);
     };
     let (account, expected, record) = (grant.account, grant.expected, grant.record);
+    // Test seam: a stall here sits after the lock's clock reading and before
+    // the grant reads, as a slow disk would.
+    #[cfg(test)]
+    crate::personal_accounts::store_probe::entered(
+        crate::personal_accounts::store_probe::StoreOp::Lookup,
+        &config.store_dir,
+    );
     match names_another_account(config, authority.as_ref(), grant) {
         Ok(false) => {}
         Ok(true) => {
