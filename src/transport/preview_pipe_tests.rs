@@ -215,13 +215,15 @@ async fn r5_a_notification_fails_once_the_last_copy_of_the_input_closes() {
     ask(&server, "initialize")
         .await
         .expect("the answer is read after the server closed its own input");
-    // The held copy takes this one: a write into an empty pipe with a
-    // reader neither blocks nor fails, so no bound is needed around it.
-    server
-        .pipe
-        .notify("notifications/initialized", None)
-        .await
-        .expect("the first notification reaches the reader that holds the input");
+    // The held copy takes this one, so it succeeds; bounded all the same so
+    // a transport that stalls here fails the row instead of hanging it.
+    tokio::time::timeout(
+        REFUSED_WITHIN,
+        server.pipe.notify("notifications/initialized", None),
+    )
+    .await
+    .expect("the first notification does not stall")
+    .expect("the first notification reaches the reader that holds the input");
     // Then the reader exits, and the pipe must see EPIPE: see `until_refused`.
     let outcome = until_refused(|| server.pipe.notify("notifications/initialized", None)).await;
     stopped_with(
