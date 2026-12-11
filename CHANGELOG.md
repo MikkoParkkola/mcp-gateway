@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.4] - 2026-12-12
+
+### Security
+
+This release fixes two advisories in the key server.
+
+- **GHSA-vx6f-j6gr-v958: key-server token exchange could mint tokens wider
+  than the matched policy.** A requested scope lying entirely outside the
+  matched rule was narrowed to an empty list, which downstream means every
+  backend and every tool; and a requested glob was compared with the policy's
+  prefix, so a policy item ending in `**` granted a wider glob. Such a request
+  is now refused with 403, a requested glob passes only when it lies inside
+  the policy's glob, and a partial overlap still issues just the overlap.
+- **GHSA-v6p4-fhpp-5mpc: email-based authorization trusted unverified or
+  non-authoritative email claims.** Fixed by the email-trust rule described
+  under Changed; read it before upgrading, because an email or domain rule on
+  a provider that is not trusted for email stops granting access.
+
 ### Changed
 
 - **Email-based authorization follows one rule, and email trust is opt-in per
@@ -1617,6 +1635,7 @@ credential path.
 - Configuration via YAML with Pydantic validation
 - systemd/launchd service templates
 
+[3.5.4]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.2...v3.5.3
 [3.5.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v3.5.2
 [3.5.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.0...v3.5.1
