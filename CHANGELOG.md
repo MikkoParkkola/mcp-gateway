@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after 2 minutes and is tried at most three times before the release fails,
   and the Docker job has a time limit. The listing moved to the Release
   workflow, which waits for the release's image on ghcr, skips prereleases,
-  and checks that the registry's latest version is the release.
+  and checks that the registry lists the release (a higher version may stay
+  the latest).
 
 ### Changed
 

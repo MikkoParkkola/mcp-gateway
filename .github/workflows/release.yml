@@ -641,7 +641,8 @@ jobs:
             if check "${version}"; then
               latest="$(curl -fsS --max-time 20 "${REGISTRY_API}/latest" | jq -r '.server.version' || true)"
               top="$(printf '%s\n%s\n' "${version}" "${latest}" | sort -V | tail -n 1)"
-              if [ -n "${latest}" ] && [ "${top}" = "${latest}" ]; then
+              if [[ "${latest}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${latest}" != "${version}" ] \
+                  && [ "${top}" = "${latest}" ]; then
                 echo "${version} is listed; the registry's latest is the higher ${latest}"
                 exit 0
               fi
