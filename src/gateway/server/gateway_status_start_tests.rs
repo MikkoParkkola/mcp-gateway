@@ -17,6 +17,11 @@ fn config(dir: &std::path::Path) -> Config {
     config.server.host = "127.0.0.1".to_string();
     config.server.port = 0;
     config.tasks.store_dir = dir.join("tasks").to_string_lossy().into_owned();
+    // Auth on turns the audit log on; its own file keeps the lease per test.
+    config.security.transparency_log.path = dir
+        .join("transparency.jsonl")
+        .to_string_lossy()
+        .into_owned();
     config.auth = AuthConfig {
         enabled: true,
         bearer_token: Some(TOKEN.to_string()),
