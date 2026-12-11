@@ -29,8 +29,6 @@
 
 pub mod api;
 pub mod audit_lookup;
-// Crate-private: the CLI is a product, not a library surface.
-pub(crate) mod auth;
 
 /// The long help of a config writer's `--dry-run`: its short help `$first`, then the note all four share, so the
 /// note is written once.
@@ -296,3 +294,7 @@ pub enum RuntimeCommand {
         both: bool,
     },
 }
+
+// `auth`'s arguments, crate-private: the CLI is a product, not a library surface. Declared last so the surface
+// inventory's line citations above stay put.
+pub(crate) mod auth;

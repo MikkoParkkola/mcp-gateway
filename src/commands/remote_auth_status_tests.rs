@@ -376,6 +376,10 @@ impl crate::config::keychain::KeychainRead for NoKeys {
 /// Design2's document: the credential's source, the key masked (its last 4 characters only when it has at least 16,
 /// else `****`), the gateway as resolved, and the verdict; field by field under `--json`.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row pins the whole reviewed document: text and JSON, both sources, both masks"
+)]
 async fn the_document_names_the_source_and_masks_the_key() {
     use super::super::cli_exit::saved_login::Installed;
     use super::super::cli_exit::saved_login::fixture::{files_profile, private_dir};
@@ -691,28 +695,6 @@ async fn a_path_prefix_still_reaches_each_route_and_query() {
         ],
         "the exact paths and queries"
     );
-    finish();
-}
-
-/// Review finding 1: a gateway path that percent-encodes the key decodes to it, so the verdict is withheld as if
-/// the key were spelled out, in text and `--json`, and the probed exit stands.
-#[tokio::test]
-async fn a_percent_encoded_key_in_the_gateway_is_withheld() {
-    const KEY: &str = "pct-key-10642";
-    let encoded: String = KEY.bytes().map(|byte| format!("%{byte:02X}")).collect();
-    let gw = gateway(json(200, SIGNED_IN)).await;
-    let base = format!("{}/{encoded}", gw.base);
-    for flags in [
-        vec!["--gateway", base.as_str()],
-        vec!["--gateway", base.as_str(), "--json"],
-    ] {
-        let out = status(&flags, Ok(KEY.to_string())).await;
-        check_eq!(
-            (out.exit(), out.stdout(), out.stderr()),
-            (CliExit::Ok, &b""[..], WITHHELD),
-            "{flags:?}"
-        );
-    }
     finish();
 }
 

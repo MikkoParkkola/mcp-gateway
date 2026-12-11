@@ -1144,20 +1144,20 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway doctor --shadow-format` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:492 |
 | `mcp-gateway doctor --show-stderr` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:492 |
 | `mcp-gateway doctor --start-stdio` | KEEP | diagnose a stdio backend that dies at start | - | src/cli/command.rs:492 |
-| `mcp-gateway auth` | KEEP | checks the key the CLI sends against a running gateway | - | src/cli/command.rs:195 |
-| `mcp-gateway auth --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:195 |
-| `mcp-gateway auth -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:195 |
-| `mcp-gateway auth help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:195 |
-| `mcp-gateway auth status` | KEEP | accepted, rejected or unchecked: the gateway's verdict on the key, its source and a masked key | - | src/cli/auth.rs:11 |
-| `mcp-gateway auth status --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/auth.rs:11 |
-| `mcp-gateway auth status -h` | KEEP | short alias of `--help` | - | src/cli/auth.rs:11 |
+| `mcp-gateway auth` | KEEP | checks the key the CLI sends against a running gateway | - | src/cli/command.rs:611 |
+| `mcp-gateway auth --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:611 |
+| `mcp-gateway auth -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:611 |
+| `mcp-gateway auth help` | KEEP | clap-generated: prints a subcommand's usage | - | src/cli/command.rs:611 |
+| `mcp-gateway auth status` | KEEP | accepted, rejected or unchecked: the gateway's verdict on the key, its source and a masked key | - | src/cli/auth.rs:12 |
+| `mcp-gateway auth status --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/auth.rs:12 |
+| `mcp-gateway auth status -h` | KEEP | short alias of `--help` | - | src/cli/auth.rs:12 |
 | `mcp-gateway auth status --ca-cert` | KEEP | the CA the probe trusts (env MCP_GATEWAY_CA_CERT) | - | src/cli/dashboard_link.rs:60 |
 | `mcp-gateway auth status --client-cert` | KEEP | the client certificate the probe presents (env MCP_GATEWAY_CLIENT_CERT) | - | src/cli/dashboard_link.rs:52 |
 | `mcp-gateway auth status --client-key` | KEEP | the key of `--client-cert` (env MCP_GATEWAY_CLIENT_KEY) | - | src/cli/dashboard_link.rs:55 |
 | `mcp-gateway auth status --gateway` | KEEP | the gateway to probe, as a base URL (env MCP_GATEWAY_URL; then the address in --config) | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway auth status --url` | KEEP | hidden alias of `--gateway` | - | src/cli/dashboard_link.rs:25 |
 | `mcp-gateway auth status -u` | KEEP | short alias of `--gateway` (hidden) | - | src/cli/dashboard_link.rs:25 |
-| `mcp-gateway auth status --json` | KEEP | the verdict as one JSON document; a refusal before the probe as the shared JSON error | - | src/cli/auth.rs:27 |
+| `mcp-gateway auth status --json` | KEEP | the verdict as one JSON document; a refusal before the probe as the shared JSON error | - | src/cli/auth.rs:28 |
 | `mcp-gateway events` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/command.rs:195 |
 | `mcp-gateway events --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/command.rs:195 |
 | `mcp-gateway events -h` | KEEP | short alias of `--help` | - | src/cli/command.rs:195 |

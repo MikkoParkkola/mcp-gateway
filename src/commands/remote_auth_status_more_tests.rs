@@ -5,6 +5,33 @@
 
 use super::*;
 
+/// Review finding 1: the key, every byte of it percent-encoded into the gateway's path, still counts as printed
+/// once decoded: text and `--json` are withheld and the accepted exit (0) holds.
+#[tokio::test]
+async fn a_percent_encoded_key_in_the_gateway_is_withheld() {
+    use std::fmt::Write as _;
+    const SECRET: &str = "pct-key-10642";
+    let mut path = String::from("/");
+    for byte in SECRET.bytes() {
+        let _ = write!(path, "%{byte:02X}");
+    }
+    let stand_in = gateway(json(200, SIGNED_IN)).await;
+    let target = format!("{}{path}", stand_in.base);
+    for json_flag in [false, true] {
+        let mut flags = vec!["--gateway", target.as_str()];
+        if json_flag {
+            flags.push("--json");
+        }
+        let out = status(&flags, Ok(SECRET.to_owned())).await;
+        check_eq!(
+            (out.exit(), out.stdout().is_empty(), out.stderr()),
+            (CliExit::Ok, true, WITHHELD),
+            "json={json_flag}"
+        );
+    }
+    finish();
+}
+
 /// The prefix of the path a stand-in received for the status route, or a marker when it got something else.
 fn probed_prefix(stand_in: &Gateway) -> String {
     let path = stand_in
