@@ -447,7 +447,7 @@ range_accepted_case range_empty 'HEAD..HEAD' "OK: no commits in HEAD..HEAD"
 # the same fault still fails, and without an origin/main ref every commit is
 # checked.
 published_main_case() {
-  local name="$1" expectation="$2" main_ref="$3" new_subject="$4"
+  local name="$1" expectation="$2" main_ref="$3" new_subject="$4" expected="$5"
   local repo="$tmp_root/$name" status=0
   mkdir -p "$repo"
   git -C "$repo" init -q -b line
@@ -474,18 +474,22 @@ published_main_case() {
     git -C "$repo" commit -q -m "$new_subject"
   fi
   (cd "$repo" && bash "$checker" 'seed..HEAD' >"$repo.out" 2>&1) || status=$?
-  if [[ "$expectation" == "pass" ]] && { [[ "$status" -ne 0 ]] || ! grep -F -q 'OK: 0 commit(s) in seed..HEAD' "$repo.out"; }; then
-    printf 'FAIL %s: expected pass with 0 commits checked, exit %d: %s\n' "$name" "$status" "$(cat "$repo.out")" >&2
+  # Fail rows: exit 1 from a rule, not an error, with one long-subject
+  # finding (the published commit, when it is skipped, adds none).
+  local long_subjects
+  long_subjects="$(grep -c 'subject is 120 characters' "$repo.out" || true)"
+  if [[ "$expectation" == "pass" ]] && { [[ "$status" -ne 0 ]] || ! grep -F -q -- "$expected" "$repo.out"; }; then
+    printf 'FAIL %s: expected exit 0 with "%s", got exit %d: %s\n' "$name" "$expected" "$status" "$(cat "$repo.out")" >&2
     failures=$((failures + 1))
-  elif [[ "$expectation" == "fail" && "$status" -eq 0 ]]; then
-    printf 'FAIL %s: expected the checker to reject the range\n' "$name" >&2
+  elif [[ "$expectation" == "fail" ]] && { [[ "$status" -ne 1 || "$long_subjects" -ne 1 ]] || ! grep -F -q -- "$expected" "$repo.out"; }; then
+    printf 'FAIL %s: expected exit 1, one long subject and "%s", got exit %d: %s\n' "$name" "$expected" "$status" "$(cat "$repo.out")" >&2
     failures=$((failures + 1))
   fi
 }
 
-published_main_case published_main_commit_is_skipped pass published ''
-published_main_case new_commit_is_still_checked fail published 'fix(router): reject every backend URL that carries credentials over plain http because the transport cannot protect them'
-published_main_case without_origin_main_every_commit_is_checked fail absent ''
+published_main_case published_main_commit_is_skipped pass published '' 'OK: 1 commit(s) in seed..HEAD'
+published_main_case new_commit_is_still_checked fail published 'fix(router): reject every backend URL that carries credentials over plain http because the transport cannot protect them' 'failed with 1 issue(s)'
+published_main_case without_origin_main_every_commit_is_checked fail absent '' 'names a reviewing model'
 
 
 if (( failures > 0 )); then
