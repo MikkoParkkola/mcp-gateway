@@ -4,8 +4,8 @@
 //!
 //! The output rules: data on stdout; messages, progress and errors on stderr. A JSON document the CLI composes (an
 //! error with `--json`) carries `schema_version`; JSON the CLI passes through unchanged (a gateway body) keeps its
-//! own shape. Every buffered outcome is built by [`CliError::outcome`] or [`CliOutcome::success`], both gated
-//! against the run's secrets, and printed by [`emit`].
+//! own shape. Every buffered outcome is built by [`CliError::outcome`], [`CliOutcome::success`] or
+//! `CliOutcome::probed`, all gated against the run's secrets, and printed by [`emit`].
 
 use mcp_gateway::cli::redact;
 // The transport half below serves the remote commands, which exist only with the web UI; the local half (the exit
@@ -74,8 +74,8 @@ impl CliExit {
 }
 
 /// Output is captured before printing, so tests need no process globals.
-/// The fields are private: an outcome is built only by [`CliError::outcome`] or [`CliOutcome::success`], both
-/// gated, so no command can print an ungated one (design D1).
+/// The fields are private: an outcome is built only by [`CliError::outcome`], [`CliOutcome::success`] or (for
+/// `auth status`) `CliOutcome::probed`, all gated, so no command can print an ungated one (design D1).
 pub(crate) struct CliOutcome {
     stdout: Vec<u8>,
     stderr: String,
@@ -128,7 +128,10 @@ impl CliOutcome {
     pub(crate) fn probed(stdout: Vec<u8>, exit: CliExit, json: bool, secrets: &[&str]) -> Self {
         const WITHHELD: &str = "auth status: output withheld because it contained the key.\n";
         let token = secrets.first().copied().unwrap_or_default();
-        if !holds_token(&stdout, token, json) {
+        // A gateway URL may spell the key percent-encoded; decoded, it is the key all the same.
+        let held = holds_token(&stdout, token, json)
+            || holds_token(&percent_decoded(&stdout), token, false);
+        if !held {
             return Self {
                 stdout,
                 stderr: String::new(),
@@ -255,6 +258,28 @@ pub(crate) const UNSAFE_BODY_REMEDY: &str = "The response was received but could
 pub(crate) const PROTOCOL_MESSAGE: &str = "The gateway returned an invalid response.";
 #[cfg(feature = "webui")]
 pub(crate) const PROTOCOL_REMEDY: &str = "Check the gateway response against UI API 1.";
+
+/// `bytes` with each `%XX` (two hex digits) replaced by its byte; anything else, a malformed escape too, as given.
+#[cfg(feature = "webui")]
+fn percent_decoded(bytes: &[u8]) -> Vec<u8> {
+    let hex = |byte: &u8| char::from(*byte).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == b'%'
+            && let [high, low, after @ ..] = tail
+            && let (Some(high), Some(low)) = (hex(high), hex(low))
+        {
+            // Two hex digits are at most 0xFF.
+            out.push(u8::try_from(high * 16 + low).unwrap_or_default());
+            rest = after;
+        } else {
+            out.push(first);
+            rest = tail;
+        }
+    }
+    out
+}
 
 /// The RefuseToken test: `stdout` holds a non-empty `token` byte for byte, or, as JSON, in a decoded string or key.
 #[cfg(feature = "webui")]

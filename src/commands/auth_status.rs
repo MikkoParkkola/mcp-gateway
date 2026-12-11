@@ -224,14 +224,16 @@ pub(crate) async fn print_auth_status(
     stdout: &mut impl std::io::Write,
     stderr: &mut impl std::io::Write,
 ) -> CliExit {
-    let secret = token.as_deref().unwrap_or_default().to_owned();
     let json = args.json;
-    let out = status_outcome(args, load, port_override, host_override, token).await;
-    emit_to(&out, json, &[&secret], PipeClose::KeepOutcome, stdout, stderr)
+    let (out, key) = status_run(args, load, port_override, host_override, token).await;
+    // The key the run sent, the saved login's too, so the emitter's own write-failure report is gated on it.
+    emit_to(&out, json, &[&key], PipeClose::KeepOutcome, stdout, stderr)
 }
 
 /// What `auth status` prints and exits with for `token`: the verdict document on stdout, or, for a refusal before
 /// the probe, the shared error.
+// Rows only: production enters through `status_run`, which also returns the key for the emitter.
+#[cfg(test)]
 pub(crate) async fn status_outcome(
     args: AuthStatusArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
@@ -239,12 +241,26 @@ pub(crate) async fn status_outcome(
     host_override: Option<&str>,
     token: Result<String, TokenError>,
 ) -> CliOutcome {
+    status_run(args, load, port_override, host_override, token)
+        .await
+        .0
+}
+
+/// [`status_outcome`] with the key the run resolved: the set token, or the saved login's once it was read.
+async fn status_run(
+    args: AuthStatusArgs,
+    load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
+    port_override: Option<u16>,
+    host_override: Option<&str>,
+    token: Result<String, TokenError>,
+) -> (CliOutcome, String) {
     let json = args.json;
     let source = if matches!(token, Err(TokenError::Missing)) {
         Source::SavedLogin
     } else {
         Source::Env
     };
+    let set = token.as_deref().unwrap_or_default().to_owned();
     let (base, tls, token) = match resolved(
         args.gateway.url,
         args.tls,
@@ -255,24 +271,32 @@ pub(crate) async fn status_outcome(
         crate::cli::output::Render::from_json_flag(json),
     ) {
         Ok(resolved) => resolved,
-        Err(out) => return out,
+        Err(out) => return (out, set),
     };
-    let Ok(endpoint) = reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/'))) else {
-        return CliError::new(
+    // Shown as parsed: the parser drops line breaks and escapes control characters, so the gateway line cannot add a
+    // line or an escape to the document. The request keeps the shared join of the base and the route.
+    let parsed = reqwest::Url::parse(&base).and_then(|shown| {
+        let endpoint = reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/')))?;
+        Ok((shown.as_str().trim_end_matches('/').to_owned(), endpoint))
+    });
+    let Ok((shown, endpoint)) = parsed else {
+        let out = CliError::new(
             CliExit::Usage,
             "Gateway URL could not be parsed.",
             "Check the gateway settings, then retry.",
         )
         .outcome(json, &[&token]);
+        return (out, token);
     };
     let answer = admin_call_url(reqwest::Method::GET, endpoint, &token, &tls, None, None).await;
     let judged = match judge(answer) {
         Ok(judged) => judged,
         Err(error) => {
-            return transport(error, Request::Read, &token, &Remedies::read(&base), &tls)
+            let out = transport(error, Request::Read, &token, &Remedies::read(&base), &tls)
                 .outcome(json, &[&token]);
+            return (out, token);
         }
     };
-    let stdout = document(source, base.trim_end_matches('/'), &token, &judged, json);
-    CliOutcome::probed(stdout, judged.exit, json, &[&token])
+    let stdout = document(source, &shown, &token, &judged, json);
+    (CliOutcome::probed(stdout, judged.exit, json, &[&token]), token)
 }

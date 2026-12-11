@@ -114,7 +114,8 @@ with any path prefix, and the verdict with its reason:
 - **accepted** (exit 0): the gateway signed this key in. That means signed in, not admin: a key without admin rights
   is still accepted. A client certificate never signs a caller in, so the verdict is about the key.
 - **rejected** (exit 3): the gateway refused this key (401), or this key lacks permission on this gateway (403).
-- **unchecked**: no verdict. Exit 5 when the gateway could not be reached or its answer was lost; exit 6 when
+- **unchecked**: no verdict. Exit 5 when the gateway could not be reached or closed the connection before answering, or when a success's answer was lost (an
+  answer cut short after an error status keeps that status's verdict and exit); exit 6 when
   authentication is off on the gateway, when the gateway did not check the key, when its answer has no usable auth
   facts, or for another answer (`the gateway answered HTTP <number>`, never the gateway's own text; a 404 exits 4 and
   an answer the gateway marks as possibly applied exits 8, as on every remote command).
@@ -124,7 +125,7 @@ The verdict document goes to stdout for exits 0, 3, 5 and 6 (and for the 4 and 8
 accepted). Only a refusal before the probe (a bad or
 blank `MCP_GATEWAY_TOKEN`, a refused gateway URL, unreadable TLS files) prints the shared error document instead. If
 the key's text appears in the verdict, stdout is withheld, stderr says `auth status: output withheld because it
-contained the key.`, and the exit is still the verdict's. When the reader closes stdout early, the exit is still the
+contained the key.` (or nothing, when that sentence holds the key too), and the exit is still the verdict's. When the reader closes stdout early, the exit is still the
 verdict's.
 
 ## Request bodies
