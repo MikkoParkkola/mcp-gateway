@@ -107,8 +107,9 @@ gateway's JSON `note` when it answers 200
 ## Checking the key: auth status
 
 `auth status` sends the credential the other remote commands would send to `GET /ui/api/status`, once, and prints
-where the key came from (`MCP_GATEWAY_TOKEN` or the saved login), the key as `********`, the gateway's origin and a
-verdict with its reason:
+four lines: where the key came from (`credential: MCP_GATEWAY_TOKEN` or `credential: saved login (default)`), the key
+masked (`key: ****wxyz`, its last 4 characters only when it has at least 16, else `****`), the gateway as resolved,
+with any path prefix, and the verdict with its reason:
 
 - **accepted** (exit 0): the gateway signed this key in. That means signed in, not admin: a key without admin rights
   is still accepted. A client certificate never signs a caller in, so the verdict is about the key.
@@ -119,7 +120,8 @@ verdict with its reason:
   an answer the gateway marks as possibly applied exits 8, as on every remote command).
 
 The verdict document goes to stdout for exits 0, 3, 5 and 6 (and for the 4 and 8 above), as four lines or, with `--json`, one JSON document with
-`schema_version`, `source`, `key`, `gateway`, `verdict` and `reason`. Only a refusal before the probe (a bad or
+`schema_version`, `gateway`, `credential` (`source` and `masked`), `verdict` and `reason` (`null` when
+accepted). Only a refusal before the probe (a bad or
 blank `MCP_GATEWAY_TOKEN`, a refused gateway URL, unreadable TLS files) prints the shared error document instead. If
 the key's text appears in the verdict, stdout is withheld, stderr says `auth status: output withheld because it
 contained the key.`, and the exit is still the verdict's. When the reader closes stdout early, the exit is still the

@@ -16,14 +16,14 @@ use super::cli_exit::{
 };
 use super::dashboard_link::{
     AdminCallError, AdminFailureKind, AdminResponse, Remedies, TOKEN_ENV, TokenError,
-    admin_call_url, origin_of, read_token, resolved, transport,
+    admin_call_url, read_token, resolved, transport,
 };
 
 /// The route the probe reads.
 const ROUTE: &str = "/ui/api/status";
 
-/// The key as printed: fixed, so nothing of the key itself reaches stdout.
-const MASK: &str = "********";
+/// The fixed part of the masked key.
+const MASK: &str = "****";
 
 /// What the probe found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,28 +150,41 @@ fn judge(answer: Result<AdminResponse, AdminCallError>) -> Result<Judged, AdminC
     }
 }
 
-/// The verdict document: four lines, or one JSON document under `--json`.
-fn document(source: Source, origin: &str, judged: &Judged, json: bool) -> Vec<u8> {
+/// The verdict document: four lines, or one JSON document under `--json` (design2's shape).
+fn document(source: Source, gateway: &str, key: &str, judged: &Judged, json: bool) -> Vec<u8> {
     let (label, name) = match source {
         Source::Env => (TOKEN_ENV, "env"),
-        Source::SavedLogin => ("saved login", "saved_login"),
+        Source::SavedLogin => ("saved login (default)", "saved_login"),
     };
+    let masked = mask(key);
     let verdict = judged.verdict.word();
-    let reason = &judged.reason;
+    // An accepted key needs no reason.
+    let reason = (judged.verdict != Verdict::Accepted).then_some(judged.reason.as_str());
     if json {
         let document = serde_json::json!({
             "schema_version": 1,
-            "source": name,
-            "key": MASK,
-            "gateway": origin,
+            "gateway": gateway,
+            "credential": {"source": name, "masked": masked},
             "verdict": verdict,
             "reason": reason,
         });
         format!("{document}\n").into_bytes()
     } else {
-        format!("source: {label}\nkey: {MASK}\ngateway: {origin}\nverdict: {verdict} ({reason})\n")
+        let verdict = reason.map_or_else(|| verdict.to_owned(), |why| format!("{verdict} ({why})"));
+        format!("credential: {label}\nkey: {masked}\ngateway: {gateway}\nverdict: {verdict}\n")
             .into_bytes()
     }
+}
+
+/// The key as shown: its last 4 characters when it has at least 16, so a user can tell keys apart, else nothing of
+/// it.
+fn mask(key: &str) -> String {
+    let count = key.chars().count();
+    if count < 16 {
+        return MASK.to_owned();
+    }
+    let tail: String = key.chars().skip(count - 4).collect();
+    format!("{MASK}{tail}")
 }
 
 /// `mcp-gateway auth status`.
@@ -260,6 +273,6 @@ pub(crate) async fn status_outcome(
                 .outcome(json, &[&token]);
         }
     };
-    let stdout = document(source, &origin_of(&base), &judged, json);
+    let stdout = document(source, base.trim_end_matches('/'), &token, &judged, json);
     CliOutcome::probed(stdout, judged.exit, json, &[&token])
 }
