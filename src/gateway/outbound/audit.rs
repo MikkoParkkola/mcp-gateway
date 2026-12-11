@@ -125,8 +125,13 @@ fn rejection_fields(evidence: &RejectionEvidence) -> Map<String, Value> {
 
 /// The rejection audit for an async producer: one `tenant_read` record of
 /// `evidence`, through the bounded append. A failure is logged; the content
-/// is withheld either way.
-pub(crate) async fn audit_rejection(log: &Arc<TransparencyLogger>, evidence: &RejectionEvidence) {
+/// is withheld either way. `false` only when the write failed under
+/// `FailClosed`: a producer that must not move past an unrecorded refusal
+/// (`events/poll`) stops there.
+pub(crate) async fn audit_rejection(
+    log: &Arc<TransparencyLogger>,
+    evidence: &RejectionEvidence,
+) -> bool {
     let fields = rejection_fields(evidence);
     let envelope = AuditEnvelope::gateway();
     let written = log
@@ -134,7 +139,9 @@ pub(crate) async fn audit_rejection(log: &Arc<TransparencyLogger>, evidence: &Re
         .await;
     if let Err(error) = written {
         tracing::warn!(%error, "tenant_read rejection audit failed; the frame stays withheld");
+        return log.failure_policy() != AuditFailurePolicy::FailClosed;
     }
+    true
 }
 
 /// Audit tasks one process may have in flight for withheld frames.

@@ -55,7 +55,7 @@ const DECISION_POINTS: &[(&str, &str, usize)] = &[
     ("services.rs", "audit_evictions", 1),
     ("services.rs", "audit_outcome", 1),
     ("store.rs", "admit_granted", 1),
-    ("tap.rs", "read_after", 1),
+    ("tap.rs", "tap_reader", 1),
     ("upstream_listener.rs", "revoke_absent_uris", 1),
     ("upstream_session_notes.rs", "flush_at", 1),
     ("watch_source.rs", "audit_backoff", 1),

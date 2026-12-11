@@ -247,6 +247,7 @@ pub(super) async fn answer(
         "events/list" => hub.list(caller, params),
         "events/subscribe" => hub.subscribe(caller, params).await,
         "events/unsubscribe" => hub.unsubscribe(caller, params).await,
+        "events/poll" => hub.poll(caller, params).await,
         _ => Err(RpcError::method_not_found()),
     };
     match result {

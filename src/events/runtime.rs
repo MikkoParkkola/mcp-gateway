@@ -41,6 +41,10 @@ pub(crate) struct Runtime {
     pub wake: Notify,
     pub seen: Seen,
     pub rates: RateLimits,
+    /// `events/poll` per principal: burst 256, 10 a second. Fixed, so a
+    /// poller cannot drain the subscription pacing above. Idle buckets are
+    /// dropped past a bound (`RateLimits::take_bounded`).
+    pub poll_rates: RateLimits,
     pub failures: FailureWindows,
     /// Subscriptions with an attempt between its claim and its settlement.
     pub busy: Mutex<HashSet<String>>,
@@ -75,6 +79,10 @@ impl Runtime {
             wake: Notify::new(),
             seen: Seen::new(store_dir.join("seen"), config.seen_max_per_route),
             rates: RateLimits::new(&config.rate_limit_per_subscription),
+            poll_rates: RateLimits::new(&crate::config::EventsRateLimit {
+                per_minute: 600,
+                burst: 256,
+            }),
             failures: FailureWindows::new(config.suspend_window, config.suspend_min_attempts),
             busy: Mutex::new(HashSet::new()),
             services: std::sync::OnceLock::new(),

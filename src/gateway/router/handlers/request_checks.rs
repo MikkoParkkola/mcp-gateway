@@ -131,13 +131,15 @@ pub(in crate::gateway::router) fn request_check_refusal(
             ));
         }
 
-        // SEP-3415: `events/subscribe` and `events/unsubscribe` mirror
-        // `params.name`, but only where this gateway serves them. With events
+        // SEP-3415: `events/subscribe`, `events/unsubscribe` and `events/poll`
+        // mirror `params.name`, but only where this gateway serves them. With events
         // off they are no methods here and keep the answer they had, which is
         // why they are not in the unconditional table `validate` reads. The
         // guard is the one the dispatcher's events arm uses.
-        if matches!(method, "events/subscribe" | "events/unsubscribe")
-            && state.meta_mcp.events().is_some()
+        if matches!(
+            method,
+            "events/subscribe" | "events/unsubscribe" | "events/poll"
+        ) && state.meta_mcp.events().is_some()
             && let Err(mismatch) = crate::protocol::headers::check_mcp_name(
                 header_name,
                 params.and_then(|p| p.get("name")).and_then(Value::as_str),

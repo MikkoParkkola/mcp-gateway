@@ -253,7 +253,7 @@ async fn meta_mcp_dispatch(
         }
         // MIK-7630. Answered here, never proxied; with events off the guard
         // fails and the method falls through to `-32601`.
-        "events/list" | "events/subscribe" | "events/unsubscribe"
+        "events/list" | "events/subscribe" | "events/unsubscribe" | "events/poll"
             if state.meta_mcp.events().is_some() =>
         {
             let hub = std::sync::Arc::clone(state.meta_mcp.events().expect("guarded above"));
