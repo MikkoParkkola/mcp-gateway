@@ -13,9 +13,9 @@ use super::{
 };
 use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
 use crate::personal_accounts::service::ConsentExpectation;
-use crate::personal_accounts::storage::retained_record;
+use crate::personal_accounts::storage::{lookup, retained_record};
 use crate::personal_accounts::{
-    AccountError, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
+    AccountError, AccountLookup, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
 };
 
 /// Outcome of a journey grant commit. Only `Committed` and
@@ -59,14 +59,30 @@ fn committable(journey: &JourneyRecord, grant: &Grant<'_>) -> bool {
 
 /// Whether the account's live grant (connected, or awaiting a reconnect)
 /// names a Google account other than the one this grant verified. Read under
-/// the commit's own acquisition, so no grant can land in between. A revoked
-/// account keeps no grant, so connecting again is a first connect; a grant
-/// stored before subjects were recorded names none and accepts this one.
-fn other_account(config: &StoreConfig, authority: Option<&Authority>, grant: &Grant<'_>) -> bool {
-    let stored = authority
-        .and_then(|held| retained_record(config, held, &grant.digest, grant.account))
-        .and_then(|current| current.provider_account_id);
-    stored.is_some_and(|stored| grant.record.provider_account_id.as_ref() != Some(&stored))
+/// the commit's own acquisition, so no grant can land in between. Only a
+/// grant that names a verified account is checked. A revoked account keeps
+/// no grant, so connecting again is a first connect; a grant stored before
+/// accounts were recorded names none and accepts this one. A store that
+/// cannot say what the account holds is a storage failure, never "no grant".
+fn names_another_account(
+    config: &StoreConfig,
+    authority: Option<&Authority>,
+    grant: &Grant<'_>,
+) -> Result<bool, AccountError> {
+    let Some(verified) = grant.record.provider_account_id.as_ref() else {
+        return Ok(false);
+    };
+    let held = authority.ok_or(AccountError::StorageUnavailable)?;
+    let stored = match lookup(config, held, &grant.digest, grant.account)? {
+        AccountLookup::Absent | AccountLookup::Revoked(_) => None,
+        AccountLookup::Connected(current) => current.provider_account_id,
+        AccountLookup::ReconnectRequired(_) => {
+            retained_record(config, held, &grant.digest, grant.account)
+                .ok_or(AccountError::StorageUnavailable)?
+                .provider_account_id
+        }
+    };
+    Ok(stored.is_some_and(|stored| &stored != verified))
 }
 
 /// Runs under the transition's acquisition. A failed grant commit ends the
@@ -88,10 +104,18 @@ fn settle(
         return Ok(JourneyCommit::JourneyGone);
     };
     let (account, expected, record) = (grant.account, grant.expected, grant.record);
-    if other_account(config, authority.as_ref(), grant) {
-        let reason = Some(JourneyReason::AccountMismatch);
-        journey.terminate(JourneyStatus::Failed, reason, now);
-        return Ok(JourneyCommit::AccountMismatch);
+    match names_another_account(config, authority.as_ref(), grant) {
+        Ok(false) => {}
+        Ok(true) => {
+            let reason = Some(JourneyReason::AccountMismatch);
+            journey.terminate(JourneyStatus::Failed, reason, now);
+            return Ok(JourneyCommit::AccountMismatch);
+        }
+        Err(error) => {
+            let reason = Some(JourneyReason::StorageUnavailable);
+            journey.terminate(JourneyStatus::Failed, reason, now);
+            return Err(error);
+        }
     }
     match commit_if_unchanged_locked(
         config,
