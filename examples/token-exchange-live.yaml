@@ -27,7 +27,14 @@ auth:
 #      assertions (SignedAssertionStrategy::ISSUER) when TokenExchangeStrategy
 #      calls back into this same /auth/token to mint a backend-scoped token.
 #      jwks_uri points at the gateway's own always-mounted, unauthenticated
-#      /.well-known/jwks.json (src/gateway/router/mod.rs).
+#      /.well-known/jwks.json (src/gateway/router/mod.rs). Its audience is the
+#      backend's `identity_propagation.audience`, the audience the assertion
+#      is minted for. `email_trusted: true` lets this key server use the email
+#      the assertion carries; the sending gateway signs one in only when it
+#      trusted the address itself.
+#
+# Google's email counts without a setting, for addresses on the Workspace
+# domain its `hd` claim names (here example.com).
 key_server:
   enabled: true
   token_ttl_secs: 300               # short-lived for the demo
@@ -38,14 +45,19 @@ key_server:
     - issuer: "mcp-gateway"
       jwks_uri: "http://127.0.0.1:39400/.well-known/jwks.json"
       auto_discover: false
-      audiences: []
+      audiences: ["https://mail-svc.internal"]
       allowed_domains: []
+      email_trusted: true
   policies:
-    # Matches both the human user's real identity AND the gateway's
-    # self-minted assertion for that same user (the assertion carries the
-    # user's original email/subject through unchanged), so one rule covers
-    # both hops of the exchange.
-    - match: { domain: "example.com" }
+    # One rule per hop of the exchange: the human user's real identity, and
+    # the gateway's self-minted assertion for that same user. With more than
+    # one provider, an email or domain rule must name its issuer.
+    - match: { issuer: "https://accounts.google.com", domain: "example.com" }
+      scopes:
+        backends: ["mail-svc"]
+        tools: ["*"]
+        rate_limit: 60
+    - match: { issuer: "mcp-gateway", domain: "example.com" }
       scopes:
         backends: ["mail-svc"]
         tools: ["*"]

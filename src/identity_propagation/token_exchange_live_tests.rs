@@ -65,8 +65,13 @@ impl LiveServer {
                 jwks_uri: Some(String::new()),
                 discovery_url: None,
                 auto_discover: false,
-                audiences: Vec::new(),
+                // The assertion's audience (`backend().audience`): the
+                // email-trust rule trusts nothing without a passed audience
+                // check, and this provider opts in to the sender's marked
+                // emails.
+                audiences: vec!["https://mail.internal".to_string()],
                 allowed_domains: Vec::new(),
+                email_trusted: true,
             }],
             policies,
             ..KeyServerConfig::default()
@@ -124,14 +129,16 @@ impl LiveServer {
     }
 }
 
+/// A sender-side identity whose `email` its own verifier trusted.
 fn identity(email: &str) -> VerifiedIdentity {
-    VerifiedIdentity {
-        subject: "alice-subject".to_string(),
-        email: email.to_string(),
-        name: None,
-        groups: vec!["eng".to_string()],
-        issuer: "https://corp-idp.example".to_string(),
-    }
+    VerifiedIdentity::new(
+        "alice-subject".to_string(),
+        email.to_string(),
+        None,
+        vec!["eng".to_string()],
+        "https://corp-idp.example".to_string(),
+    )
+    .with_trusted_email()
 }
 
 fn allow_all_policy() -> KeyServerPolicyConfig {

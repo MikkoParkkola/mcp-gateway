@@ -179,6 +179,87 @@ impl KeyServerConfig {
         }
         Ok(())
     }
+
+    /// One line per email or domain rule that the email-trust rule makes
+    /// unusable, naming the rule and the fix. Each such rule stops evaluation
+    /// for the identities reaching it (no scopes, no role), so these are
+    /// warnings, not errors: an existing configuration keeps starting and
+    /// fails closed.
+    #[must_use]
+    pub fn email_trust_warnings(
+        &self,
+        roles: &crate::control_plane::ControlPlaneRoleMappingConfig,
+    ) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        // `None` when no provider has this issuer (the rule matches nobody).
+        let opted_in = |issuer: &str| {
+            self.oidc
+                .iter()
+                .find(|p| p.issuer == issuer)
+                .map(|p| p.email_trusted || crate::key_server::oidc::is_google_issuer(issuer))
+        };
+        let opt_in = |issuer: &str| {
+            format!(
+                "set `email_trusted: true` on the key_server.oidc entry for '{issuer}' if that \
+                 provider verifies the addresses it signs and users cannot edit them; otherwise \
+                 match on `group` instead"
+            )
+        };
+        let mut out = Vec::new();
+        for (i, p) in self.oidc.iter().enumerate() {
+            if !p.allowed_domains.is_empty() && opted_in(&p.issuer) == Some(false) {
+                out.push(format!(
+                    "key_server.oidc[{i}] (issuer '{}') sets allowed_domains, but its email is \
+                     not trusted, so every sign-in is refused: {}, or replace allowed_domains \
+                     with issuer-scoped group rules",
+                    p.issuer,
+                    opt_in(&p.issuer)
+                ));
+            }
+        }
+        for (i, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            if m.email.is_none() && m.domain.is_none() {
+                continue;
+            }
+            let issuer = match (&m.issuer, self.oidc.as_slice()) {
+                (Some(issuer), _) => issuer.as_str(),
+                (None, [only]) => only.issuer.as_str(),
+                (None, providers) => {
+                    out.push(format!(
+                        "key_server.policies[{i}] matches on email or domain but names no issuer \
+                         while {} providers are configured, so it refuses every identity that \
+                         reaches it: add `issuer` to the rule",
+                        providers.len()
+                    ));
+                    continue;
+                }
+            };
+            if opted_in(issuer) == Some(false) {
+                out.push(format!(
+                    "key_server.policies[{i}] matches on email or domain, but provider \
+                     '{issuer}' is not trusted for email, so the rule refuses every identity \
+                     that reaches it: {}",
+                    opt_in(issuer)
+                ));
+            }
+        }
+        for (i, rule) in roles.rules.iter().enumerate() {
+            let on_email = rule.email.is_some() || rule.domain.is_some();
+            if on_email && opted_in(&rule.issuer) == Some(false) {
+                out.push(format!(
+                    "control_plane.role_mapping rule {i} matches on email or domain, but provider \
+                     '{}' is not trusted for email, so the rule gives every identity that \
+                     reaches it no role: {}",
+                    rule.issuer,
+                    opt_in(&rule.issuer)
+                ));
+            }
+        }
+        out
+    }
 }
 
 /// Configuration for a single OIDC identity provider.
@@ -206,9 +287,18 @@ pub struct KeyServerProviderConfig {
     /// (audience-confusion).
     #[serde(default)]
     pub audiences: Vec<String>,
-    /// Restrict to these email domains. Empty = any domain accepted.
+    /// Restrict to these email domains. Empty = any domain accepted. Applies
+    /// the email-trust rule: only a trusted address can be a member.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Trust this provider's `email` claim for authorization (`allowed_domains`,
+    /// policy `email`/`domain`, control-plane role mapping) when the token
+    /// marks it verified. Off by default: set it only for a provider that
+    /// verifies the addresses it signs and does not let users edit them.
+    /// Google needs no opt-in: its addresses count on the Workspace domain its
+    /// `hd` claim names, or on gmail.com.
+    #[serde(default)]
+    pub email_trusted: bool,
 }
 
 /// An access policy rule: match criteria + granted scopes.
@@ -271,6 +361,7 @@ mod tests {
             auto_discover: true,
             audiences: audiences.into_iter().map(String::from).collect(),
             allowed_domains: Vec::new(),
+            email_trusted: false,
         }
     }
 

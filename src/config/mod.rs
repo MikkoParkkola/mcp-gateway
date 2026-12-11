@@ -847,6 +847,9 @@ impl Config {
             &gateway_credentials,
         )
         .map_err(|error| Error::ConfigValidation(error.to_string()))?;
+        for warning in self.email_trust_warnings() {
+            tracing::warn!("{warning}");
+        }
         Ok(())
     }
 
@@ -875,10 +878,13 @@ impl Config {
         credentials
     }
 
-    /// One line per email or domain rule that can never match.
+    /// One line per email or domain rule that can never match under the
+    /// email-trust rule, naming the rule and the fix. Logged by
+    /// [`Self::validate`], so on every load and reload.
     #[must_use]
     pub fn email_trust_warnings(&self) -> Vec<String> {
-        Vec::new()
+        self.key_server
+            .email_trust_warnings(&self.control_plane.role_mapping)
     }
 
     /// Refuse to start when an enabled agent's key material cannot reject

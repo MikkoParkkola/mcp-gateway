@@ -271,13 +271,13 @@ mod tests {
     use crate::key_server::oidc::VerifiedIdentity;
 
     fn make_identity(subject: &str, email: &str) -> VerifiedIdentity {
-        VerifiedIdentity {
-            subject: subject.to_string(),
-            email: email.to_string(),
-            name: None,
-            groups: Vec::new(),
-            issuer: "https://accounts.google.com".to_string(),
-        }
+        VerifiedIdentity::new(
+            subject.to_string(),
+            email.to_string(),
+            None,
+            Vec::new(),
+            "https://accounts.google.com".to_string(),
+        )
     }
 
     fn make_token(subject: &str, email: &str, exp_offset_secs: i64) -> TemporaryToken {
