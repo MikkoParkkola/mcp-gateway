@@ -1,0 +1,1 @@
+src/identity_propagation/token_exchange.rs	asserted_facts	1	standard	borderline	asserted_facts	Hashes the trusted email and groups an exchange asserts into the cache binding, so a cached token is reused only for the same trusted facts; it decides no access itself.
