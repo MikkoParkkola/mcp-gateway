@@ -20,10 +20,8 @@ mod proxy;
 #[cfg(target_os = "linux")]
 use linux as os;
 /// The web UI route rows' cold npx start (test builds only; no release item).
-#[cfg(tp4)]
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-pub(crate) use linux::route_seam as cold_npx;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::route_seam_tests as cold_npx;
 
 /// Every other OS: no sandbox in this release, so every command preview is
 /// refused and no helper subcommand exists.

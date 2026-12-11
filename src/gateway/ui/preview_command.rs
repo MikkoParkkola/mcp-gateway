@@ -424,7 +424,7 @@ pub(super) mod seam;
 mod tests;
 
 // The real sandbox fetches the package, so these rows are Linux-only.
-#[cfg(tp4)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 #[path = "preview_sandbox_cold_npx_tests.rs"]
