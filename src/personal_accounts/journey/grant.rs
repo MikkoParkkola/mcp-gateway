@@ -11,8 +11,9 @@ use super::{
     AccountKey, DigestKind, JourneyError, JourneyLimits, JourneyRecord, JourneyStatus,
     digests_equal,
 };
-use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
+use crate::personal_accounts::consent::{FenceCause, fenced_locked};
 use crate::personal_accounts::service::ConsentExpectation;
+use crate::personal_accounts::storage::commit::commit_grant;
 use crate::personal_accounts::storage::{lookup, retained_record};
 use crate::personal_accounts::{
     AccountError, AccountLookup, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
@@ -33,7 +34,9 @@ pub(crate) enum JourneyCommit {
     /// failed. The fence and its cause still stand: nothing was published.
     FencedStatusUnavailable(FenceCause),
     /// No committable journey (swept, superseded, not consumed, another
-    /// owner): nothing written, and the journey is not touched.
+    /// owner): nothing written, and the journey is not touched. Also a
+    /// journey whose deadline passed while the commit read the store: it
+    /// ends `expired`, as a sweep would have ended it, and nothing is written.
     JourneyGone,
     /// The account already holds a grant for another Google account (its
     /// stored `sub`): nothing written, journey `Failed/account_mismatch`.
@@ -86,7 +89,8 @@ fn names_another_account(
 }
 
 /// Runs under the transition's acquisition. A failed grant commit ends the
-/// journey `Failed/storage_unavailable` in the same journeys write.
+/// journey `Failed/storage_unavailable` in the same journeys write. `now` is
+/// the transition's reading; `clock` is read again right before publishing.
 fn settle(
     config: &StoreConfig,
     tx: &mut Transition<'_>,
@@ -94,6 +98,7 @@ fn settle(
     grant: &Grant<'_>,
     journey_id: &str,
     now: u64,
+    clock: &dyn Fn() -> Option<u64>,
 ) -> Result<JourneyCommit, AccountError> {
     let Some(journey) = tx
         .table
@@ -114,8 +119,11 @@ fn settle(
     match names_another_account(config, authority.as_ref(), grant) {
         Ok(false) => {}
         Ok(true) => {
-            let reason = Some(JourneyReason::AccountMismatch);
-            journey.terminate(JourneyStatus::Failed, reason, now);
+            journey.terminate(
+                JourneyStatus::Failed,
+                Some(JourneyReason::AccountMismatch),
+                now,
+            );
             return Ok(JourneyCommit::AccountMismatch);
         }
         Err(error) => {
@@ -124,28 +132,42 @@ fn settle(
             return Err(error);
         }
     }
-    match commit_if_unchanged_locked(
-        config,
-        authority,
-        &grant.digest,
-        account,
-        expected,
-        record,
-        None,
-    ) {
-        Ok(GuardedCommit::Committed) => {
-            tx.stale_on_write_failure = true;
-            journey.terminate(JourneyStatus::Connected, None, now);
-            Ok(JourneyCommit::Committed)
-        }
-        Ok(GuardedCommit::Fenced(cause)) => {
-            let reason = Some(JourneyReason::SupersededGrant);
-            journey.terminate(JourneyStatus::Failed, reason, now);
-            Ok(JourneyCommit::Fenced(cause))
+    match fenced_locked(config, authority.as_ref(), &grant.digest, account, expected) {
+        Ok(None) => {}
+        Ok(Some(cause)) => {
+            journey.terminate(
+                JourneyStatus::Failed,
+                Some(JourneyReason::SupersededGrant),
+                now,
+            );
+            return Ok(JourneyCommit::Fenced(cause));
         }
         Err(error) => {
             let reason = Some(JourneyReason::StorageUnavailable);
             journey.terminate(JourneyStatus::Failed, reason, now);
+            return Err(error);
+        }
+    }
+    // The reads above may have stalled: the deadline is judged again, on a
+    // fresh reading, with nothing left between it and the publish.
+    let Some(at) = clock() else {
+        let reason = Some(JourneyReason::StorageUnavailable);
+        journey.terminate(JourneyStatus::Failed, reason, now);
+        return Err(AccountError::StorageUnavailable);
+    };
+    if journey.deadline().is_some_and(|deadline| at >= deadline) {
+        journey.terminate(JourneyStatus::Expired, Some(JourneyReason::Expired), at);
+        return Ok(JourneyCommit::JourneyGone);
+    }
+    match commit_grant(config, authority, account, record, None) {
+        Ok(_) => {
+            tx.stale_on_write_failure = true;
+            journey.terminate(JourneyStatus::Connected, None, at);
+            Ok(JourneyCommit::Committed)
+        }
+        Err(error) => {
+            let reason = Some(JourneyReason::StorageUnavailable);
+            journey.terminate(JourneyStatus::Failed, reason, at);
             Err(error)
         }
     }
@@ -155,11 +177,12 @@ impl PersonalAccountStore {
     /// Commit `record` for `account` if the journey is still committable and
     /// `expected` is still the authoritative state, then finish the journey.
     /// `account` is the owner's key the caller rebuilt; its digest must equal
-    /// the journey's `owner_digest`. `now` is read under the store lock, so
-    /// a commit that waited past the journey's deadline publishes nothing.
+    /// the journey's `owner_digest`. `now` is read under the store lock, and
+    /// again right before the grant is published, so a commit that waited
+    /// past the journey's deadline publishes nothing.
     pub(crate) fn commit_journey_grant_if(
         &self,
-        now: impl FnOnce() -> Option<u64>,
+        now: impl Fn() -> Option<u64>,
         limits: &JourneyLimits,
         account: &AccountKey,
         expected: &ConsentExpectation,
@@ -174,8 +197,9 @@ impl PersonalAccountStore {
             record,
         };
         let mut settled = None;
-        let result = self.journey_transition_with_authority(now, limits, |tx, authority, now| {
-            let outcome = settle(&self.config, tx, authority, &grant, journey_id, now);
+        let clock = &now;
+        let result = self.journey_transition_with_authority(clock, limits, |tx, authority, now| {
+            let outcome = settle(&self.config, tx, authority, &grant, journey_id, now, clock);
             settled = outcome.as_ref().ok().copied();
             Ok(outcome)
         });

@@ -75,7 +75,7 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     let before = trace.all().len();
 
     let url = provider
-        .authorize_url("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
         .expect("managed descriptor builds an authorize URL");
 
     assert_eq!(url.as_str().split('?').next(), Some(GOOGLE_AUTH));
@@ -131,7 +131,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         expect_bootstrap(vec![("workspace", d), ("login", undeclared)], http, NOW).await;
 
     let url = provider
-        .authorize_url("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
         .expect("declared true builds");
     assert_eq!(one(&url, "resource"), RESOURCE);
     assert_eq!(one(&url, "scope"), "a.read b.write openid");
@@ -160,7 +160,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     for (extra, expected) in rows {
         let (_, provider) = extras_rig(extra, false).await;
         let url = provider
-            .authorize_url("workspace", STATE, VERIFIER)
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
             .expect("extras build");
         for (key, value) in expected {
             assert_eq!(one(&url, key), value, "{extra}");
@@ -169,12 +169,12 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     }
 
     assert_eq!(
-        provider.authorize_url("login", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("login", STATE, VERIFIER),
         Err(ProviderRefreshError::Unavailable),
         "undeclared send_resource_parameter is refused, not defaulted"
     );
     assert_eq!(
-        provider.authorize_url("other-account", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("other-account", STATE, VERIFIER),
         Err(ProviderRefreshError::Unavailable)
     );
 }
@@ -216,7 +216,7 @@ async fn exchange_posts_the_authorization_code_form_to_the_pinned_token_endpoint
     let issued = token_ok(r#","refresh_token":"fresh-refresh""#);
     let (trace, provider) = google_rig(issued, false, NOW).await;
     let authorize = provider
-        .authorize_url("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
         .expect("authorize URL");
 
     let exchanged = provider

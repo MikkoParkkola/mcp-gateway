@@ -54,6 +54,9 @@ pub(in crate::personal_accounts) use grant_flow::{ProviderRevocation, TokenTypeH
 
 #[cfg(tp5)]
 #[cfg(test)]
+mod consent_identity_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod provider_accept_tests;
 #[cfg(tp5)]
 #[cfg(test)]

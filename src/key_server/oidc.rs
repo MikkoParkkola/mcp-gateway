@@ -241,13 +241,14 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
-    /// The sign-in's `nonce` (OIDC Core §3.1.2.1), judged only on the
-    /// consent path ([`verify_consent_token`]).
-    #[serde(default)]
-    nonce: Option<String>,
-    /// Authorized party (OIDC Core §2), judged only on the consent path.
-    #[serde(default)]
-    azp: Option<String>,
+    /// The sign-in's `nonce` (OIDC Core §3.1.2.1), raw: any JSON type parses,
+    /// and only the consent path ([`verify_consent_token`]) judges it.
+    #[serde(default, deserialize_with = "nonce::present")]
+    nonce: Option<serde_json::Value>,
+    /// Authorized party (OIDC Core §2), raw as `nonce`; a JSON `null` is
+    /// present, not absent.
+    #[serde(default, deserialize_with = "nonce::present")]
+    azp: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -735,6 +736,10 @@ fn validate_discovery_document(
 #[path = "oidc_nonce.rs"]
 mod nonce;
 pub(crate) use nonce::verify_consent_token;
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "oidc_nonce_tests.rs"]
+mod nonce_tests;
 #[path = "oidc_redirect.rs"]
 mod redirect;
 #[cfg(test)]

@@ -122,7 +122,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
     /// Built on the PINNED authorization endpoint. Reads no secret and sends
     /// nothing: the URL is handed to a browser, which is no place for a
     /// client secret.
-    pub(crate) fn authorize_url(
+    pub(crate) fn authorize_url_for_verifier(
         &self,
         account_id: &str,
         state: &str,

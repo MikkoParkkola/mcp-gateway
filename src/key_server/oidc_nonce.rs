@@ -44,7 +44,12 @@ pub(crate) fn verify_consent_token(
         }
         _ => false,
     };
-    if !sole || claims.azp.as_deref().is_some_and(|azp| azp != client_id) {
+    // A present `azp`, JSON null included, must name the consent client.
+    let other_party = claims
+        .azp
+        .as_ref()
+        .is_some_and(|azp| azp.as_str() != Some(client_id));
+    if !sole || other_party {
         return Err(OidcError::JwtError(
             jsonwebtoken::errors::ErrorKind::InvalidAudience.into(),
         ));
@@ -52,7 +57,8 @@ pub(crate) fn verify_consent_token(
     if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
         return Err(missing_subject());
     }
-    if nonce.is_empty() || claims.nonce.as_deref() != Some(nonce) {
+    let sent = claims.nonce.as_ref().and_then(serde_json::Value::as_str);
+    if nonce.is_empty() || sent != Some(nonce) {
         return Err(OidcError::NonceMismatch);
     }
     Ok(claims.sub)
@@ -60,4 +66,15 @@ pub(crate) fn verify_consent_token(
 
 fn invalid_token() -> OidcError {
     OidcError::JwtError(jsonwebtoken::errors::ErrorKind::InvalidToken.into())
+}
+
+/// A claim kept raw and marked present whenever the key is in the token, a
+/// JSON `null` included; an absent key is `None` (via `#[serde(default)]`).
+/// Lenient on type, so the shared path keeps ignoring claims it does not
+/// judge.
+pub(super) fn present<'de, D>(claim: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <serde_json::Value as serde::Deserialize>::deserialize(claim).map(Some)
 }
