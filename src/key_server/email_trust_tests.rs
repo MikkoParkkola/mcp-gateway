@@ -9,23 +9,27 @@ use serde_json::{Value, json};
 use super::oidc::{VerifiedIdentity, identity_from_claims_json};
 use super::policy::{PolicyEngine, RequestedScopes};
 use crate::config::{
-    KeyServerPolicyConfig, KeyServerProviderConfig, PolicyMatchConfig, PolicyScopesConfig,
+    Config, KeyServerPolicyConfig, KeyServerProviderConfig, PolicyMatchConfig, PolicyScopesConfig,
 };
 use crate::control_plane::{ControlPlaneRole, ControlPlaneRoleMappingConfig, ControlPlaneRoleRule};
 
+/// A provider whose config opts in to email trust.
 const IDP: &str = "https://idp.corp.example";
+/// A provider that does not opt in.
+const PLAIN: &str = "https://plain.idp.example";
 const GOOGLE: &str = "https://accounts.google.com";
-const ENTRA: &str = "https://login.microsoftonline.com/0b1c2d3e-0000-4000-8000-000000000001/v2.0";
+/// The issuer of the gateway's own signed identity assertion.
+const GATEWAY: &str = "mcp-gateway";
 
-fn provider(issuer: &str, allowed_domains: &[&str]) -> KeyServerProviderConfig {
-    KeyServerProviderConfig {
-        issuer: issuer.to_string(),
-        jwks_uri: None,
-        discovery_url: None,
-        auto_discover: true,
-        audiences: vec!["gateway".to_string()],
-        allowed_domains: allowed_domains.iter().map(|d| (*d).to_string()).collect(),
-    }
+/// A provider config, built from JSON as an operator would write it.
+fn provider(issuer: &str, email_trusted: bool, allowed: &[&str]) -> KeyServerProviderConfig {
+    serde_json::from_value(json!({
+        "issuer": issuer,
+        "audiences": ["gateway"],
+        "allowed_domains": allowed,
+        "email_trusted": email_trusted,
+    }))
+    .expect("provider")
 }
 
 /// Claims for `issuer` plus `extra` (email, email_verified, hd, groups).
@@ -37,9 +41,19 @@ fn claims(issuer: &str, extra: &Value) -> Value {
     c
 }
 
-/// The identity the verifier yields for these claims.
+/// The identity the verifier yields for these claims from provider `p`.
+fn id_from(p: &KeyServerProviderConfig, extra: &Value) -> VerifiedIdentity {
+    identity_from_claims_json(p, claims(&p.issuer, extra)).expect("identity")
+}
+
+/// The identity from an opted-in provider at `issuer`.
 fn id(issuer: &str, extra: &Value) -> VerifiedIdentity {
-    identity_from_claims_json(&provider(issuer, &[]), claims(issuer, extra)).expect("identity")
+    id_from(&provider(issuer, true, &[]), extra)
+}
+
+/// A verified address from the opted-in provider.
+fn verified(email: &str) -> VerifiedIdentity {
+    id(IDP, &json!({"email": email, "email_verified": true}))
 }
 
 fn policy(
@@ -63,11 +77,44 @@ fn policy(
     }
 }
 
-/// The backend the first matching rule grants, or `None` when refused.
-fn granted(rules: Vec<KeyServerPolicyConfig>, identity: &VerifiedIdentity) -> Option<String> {
-    PolicyEngine::new(rules)
+/// The backend the first matching rule grants, or `None` when refused, with
+/// `providers` OIDC providers configured.
+fn granted_with(
+    providers: usize,
+    rules: Vec<KeyServerPolicyConfig>,
+    identity: &VerifiedIdentity,
+) -> Option<String> {
+    PolicyEngine::for_providers(rules, providers)
         .resolve_scopes(identity, &RequestedScopes::default())
         .map(|s| s.backends.join(","))
+}
+
+fn granted(rules: Vec<KeyServerPolicyConfig>, identity: &VerifiedIdentity) -> Option<String> {
+    granted_with(1, rules, identity)
+}
+
+/// Whether an exact-email rule for `email` selects this identity.
+fn email_rule_selects(identity: &VerifiedIdentity, email: &str) -> bool {
+    let rules = vec![policy(
+        Some(&identity.issuer),
+        Some(email),
+        None,
+        None,
+        "hit",
+    )];
+    granted(rules, identity).is_some()
+}
+
+/// Whether a domain rule for `domain` selects this identity.
+fn domain_rule_selects(identity: &VerifiedIdentity, domain: &str) -> bool {
+    let rules = vec![policy(
+        Some(&identity.issuer),
+        None,
+        Some(domain),
+        None,
+        "hit",
+    )];
+    granted(rules, identity).is_some()
 }
 
 fn role_rule(
@@ -85,8 +132,26 @@ fn role_rule(
     }
 }
 
-/// Bob's mapping: his email rule (viewer-like) sits ahead of a group rule
-/// that grants admin to engineers.
+// ---- Ruling 1: email trust is opt-in per provider; Google is built in ----
+
+/// A provider's email decides nothing unless its config opts in.
+#[test]
+fn email_trust_is_opt_in_per_provider() {
+    let bob = json!({"email": "bob@corp.example", "email_verified": true});
+    let plain = id_from(&provider(PLAIN, false, &[]), &bob);
+    assert!(
+        !email_rule_selects(&plain, "bob@corp.example"),
+        "not opted in"
+    );
+    assert!(!domain_rule_selects(&plain, "corp.example"), "not opted in");
+    // Falsifier: the same claims from an opted-in provider.
+    let opted = id(IDP, &bob);
+    assert!(email_rule_selects(&opted, "bob@corp.example"));
+    assert!(domain_rule_selects(&opted, "corp.example"));
+}
+
+/// Bob's mapping: his email rule sits ahead of a group rule that grants
+/// admin to engineers.
 fn bob_roles(issuer: &str) -> ControlPlaneRoleMappingConfig {
     ControlPlaneRoleMappingConfig {
         rules: vec![
@@ -116,8 +181,8 @@ fn bob_policy(issuer: &str) -> Vec<KeyServerPolicyConfig> {
     ]
 }
 
-/// Bob's three ways past his narrow rule: an unverified address, no address,
-/// and (on Entra, where `email` is user-editable) an edited one.
+/// Bob's ways past his narrow rule: an unverified address, no address, and
+/// an address from a provider that does not opt in.
 fn bob_variants() -> Vec<(&'static str, VerifiedIdentity)> {
     let groups = json!(["engineers"]);
     vec![
@@ -127,17 +192,17 @@ fn bob_variants() -> Vec<(&'static str, VerifiedIdentity)> {
         ),
         ("omitted", id(IDP, &json!({"groups": groups}))),
         (
-            "altered on Entra",
-            id(
-                ENTRA,
+            "not opted in",
+            id_from(
+                &provider(PLAIN, false, &[]),
                 &json!({"email": "robert@corp.example", "email_verified": true, "groups": groups}),
             ),
         ),
     ]
 }
 
-/// A rule that cannot be judged for lack of trusted email evidence stops
-/// evaluation: skipping it would hand Bob the broader rule behind it.
+/// A rule that cannot be judged for lack of a trusted email stops evaluation:
+/// skipping it would hand Bob the broader rule behind it.
 #[test]
 fn bob_email_rule_ahead_of_group_rule_never_yields_the_broader_policy() {
     for (how, bob) in bob_variants() {
@@ -159,7 +224,6 @@ fn bob_email_rule_ahead_of_group_rule_never_yields_the_broader_policy() {
 fn bob_email_rule_ahead_of_group_rule_never_yields_admin() {
     for (how, bob) in bob_variants() {
         let role = bob_roles(&bob.issuer).resolve_role(&bob);
-        assert_ne!(role, Some(ControlPlaneRole::Admin), "{how}");
         assert_eq!(
             role, None,
             "{how}: stops, so the caller falls back to Auditor"
@@ -175,9 +239,139 @@ fn bob_email_rule_ahead_of_group_rule_never_yields_admin() {
     );
 }
 
-/// Trust evidence comes only from the verifier. A record read back from
-/// storage or the wire, whatever trust-looking fields it carries, holds an
-/// untrusted address.
+/// A rule combining a group and an email stops once its group matches; a
+/// rule whose group misses is passed over as before.
+#[test]
+fn combined_rule_stops_only_when_its_other_criteria_match() {
+    let bob = id(
+        IDP,
+        &json!({"email": "bob@corp.example", "groups": ["engineers"]}),
+    );
+    let combined = vec![
+        policy(
+            Some(IDP),
+            Some("bob@corp.example"),
+            None,
+            Some("engineers"),
+            "bob",
+        ),
+        policy(Some(IDP), None, None, Some("engineers"), "everything"),
+    ];
+    assert_eq!(granted(combined, &bob), None, "group matches: stop");
+    let group_miss = vec![
+        policy(
+            Some(IDP),
+            Some("bob@corp.example"),
+            None,
+            Some("admins"),
+            "bob",
+        ),
+        policy(Some(IDP), None, None, Some("engineers"), "everything"),
+    ];
+    assert_eq!(
+        granted(group_miss, &bob).as_deref(),
+        Some("everything"),
+        "group misses: continue"
+    );
+}
+
+/// Membership (`allowed_domains`) applies the same rule.
+#[test]
+fn allowed_domains_refuses_an_untrusted_address() {
+    let alice = json!({"email": "alice@company.example", "email_verified": true});
+    let google = provider(GOOGLE, true, &["company.example"]);
+    assert!(
+        identity_from_claims_json(&google, claims(GOOGLE, &alice)).is_err(),
+        "Google without hd"
+    );
+    let plain = provider(PLAIN, false, &["company.example"]);
+    assert!(
+        identity_from_claims_json(&plain, claims(PLAIN, &alice)).is_err(),
+        "not opted in"
+    );
+    let idp = provider(IDP, true, &["company.example"]);
+    let unverified = json!({"email": "alice@company.example"});
+    assert!(
+        identity_from_claims_json(&idp, claims(IDP, &unverified)).is_err(),
+        "unverified"
+    );
+    // Falsifier: a verified address from an opted-in provider is a member.
+    assert!(identity_from_claims_json(&idp, claims(IDP, &alice)).is_ok());
+}
+
+/// Startup names every email rule that can never match, and the one line
+/// that opts its provider in.
+#[test]
+fn email_trust_warnings_name_the_rule_and_the_opt_in() {
+    let mut config = Config::default();
+    config.key_server.enabled = true;
+    config.key_server.oidc = vec![
+        provider(PLAIN, false, &["corp.example"]),
+        provider(IDP, true, &[]),
+    ];
+    config.key_server.policies = vec![
+        policy(Some(PLAIN), Some("bob@corp.example"), None, None, "a"),
+        policy(Some(IDP), Some("bob@corp.example"), None, None, "b"),
+        policy(None, None, Some("corp.example"), None, "c"),
+    ];
+    config.control_plane.role_mapping = ControlPlaneRoleMappingConfig {
+        rules: vec![role_rule(
+            PLAIN,
+            Some("bob@corp.example"),
+            None,
+            ControlPlaneRole::Admin,
+        )],
+    };
+    let warnings = config.email_trust_warnings();
+    let has = |a: &str, b: &str| warnings.iter().any(|w| w.contains(a) && w.contains(b));
+    assert!(
+        has("key_server.policies[0]", "email_trusted: true"),
+        "{warnings:#?}"
+    );
+    assert!(has("key_server.policies[2]", "issuer"), "{warnings:#?}");
+    assert!(
+        has("control_plane.role_mapping rule 0", "email_trusted: true"),
+        "{warnings:#?}"
+    );
+    assert!(
+        has("key_server.oidc[0]", "email_trusted: true"),
+        "{warnings:#?}"
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("policies[1]")),
+        "{warnings:#?}"
+    );
+}
+
+// ---- Ruling 2: issuer-less email rules with several providers ----
+
+/// With several providers, an email rule naming no issuer cannot say whose
+/// email it trusts, so it stops evaluation once its other criteria match.
+#[test]
+fn issuer_less_email_rule_stops_when_several_providers() {
+    let carol = id(
+        IDP,
+        &json!({"email": "carol@corp.example", "email_verified": true, "groups": ["engineers"]}),
+    );
+    let rules = || {
+        vec![
+            policy(None, None, Some("corp.example"), None, "domain"),
+            policy(Some(IDP), None, None, Some("engineers"), "everything"),
+        ]
+    };
+    assert_eq!(
+        granted_with(2, rules(), &carol),
+        None,
+        "two providers: stop"
+    );
+    // Falsifier: with one provider the rule still decides.
+    assert_eq!(granted_with(1, rules(), &carol).as_deref(), Some("domain"));
+}
+
+// ---- Ruling 3: trust is bound to the value the verifier checked ----
+
+/// A record read back from storage or the wire holds an untrusted address,
+/// whatever trust-looking fields it carries.
 #[test]
 fn deserialized_identity_claiming_trust_reads_as_untrusted() {
     let record = json!({
@@ -186,97 +380,89 @@ fn deserialized_identity_claiming_trust_reads_as_untrusted() {
         "groups": [],
         "issuer": IDP,
         "email_verified": true,
-        "hosted_domain": "corp.example",
+        "trusted_email": "bob@corp.example",
         "hd": "corp.example",
     });
     let bob: VerifiedIdentity = serde_json::from_value(record).expect("record");
-    let rules = vec![policy(
-        Some(IDP),
-        Some("bob@corp.example"),
-        None,
-        None,
-        "bob",
-    )];
-    assert_eq!(granted(rules, &bob), None);
-    let rules = vec![policy(Some(IDP), None, Some("corp.example"), None, "corp")];
-    assert_eq!(granted(rules, &bob), None);
+    assert!(!email_rule_selects(&bob, "bob@corp.example"));
+    assert!(!domain_rule_selects(&bob, "corp.example"));
 }
 
-/// Whether an exact-email rule for `email` selects this identity.
-fn email_rule_selects(identity: &VerifiedIdentity, email: &str) -> bool {
-    let rules = vec![policy(
-        Some(&identity.issuer),
-        Some(email),
-        None,
-        None,
-        "hit",
-    )];
-    granted(rules, identity).is_some()
+/// Editing the public `email` after verification moves no trust.
+#[test]
+fn editing_the_public_email_moves_no_trust() {
+    let mut bob = verified("bob@corp.example");
+    bob.email = "admin@corp.example".to_string();
+    assert!(!email_rule_selects(&bob, "admin@corp.example"));
+    // Falsifier: the verified address still decides.
+    assert!(email_rule_selects(&bob, "bob@corp.example"));
 }
 
-/// Whether a domain rule for `domain` selects this identity.
-fn domain_rule_selects(identity: &VerifiedIdentity, domain: &str) -> bool {
-    let rules = vec![policy(
-        Some(&identity.issuer),
-        None,
-        Some(domain),
-        None,
-        "hit",
-    )];
-    granted(rules, identity).is_some()
+/// Serializing an identity writes no trust evidence.
+#[test]
+fn serialized_identity_carries_no_trust() {
+    let bob = serde_json::to_value(verified("bob@corp.example")).expect("json");
+    let keys: Vec<&String> = bob.as_object().expect("object").keys().collect();
+    assert!(!keys.iter().any(|k| k.contains("trust")), "{keys:?}");
 }
+
+// ---- Ruling 4: trust only after a passed audience check ----
+
+/// An empty audience list proves nothing about who the token was for, so it
+/// yields no trusted email; a foreign audience is refused outright.
+#[test]
+fn email_is_trusted_only_after_the_audience_check() {
+    let mut open = provider(IDP, true, &[]);
+    open.audiences.clear();
+    let bob = id_from(
+        &open,
+        &json!({"email": "bob@corp.example", "email_verified": true}),
+    );
+    assert!(
+        !email_rule_selects(&bob, "bob@corp.example"),
+        "no audiences"
+    );
+    let mut foreign = claims(
+        IDP,
+        &json!({"email": "bob@corp.example", "email_verified": true}),
+    );
+    foreign["aud"] = json!("someone-else");
+    assert!(
+        identity_from_claims_json(&provider(IDP, true, &[]), foreign).is_err(),
+        "foreign aud"
+    );
+}
+
+// ---- Ruling 5: one parser for addresses, hd and config criteria ----
 
 /// Google vouches for an address only on the Workspace domain `hd` names,
-/// or on its own consumer domains. A verified third-party address on a
-/// consumer account proves nothing about that domain's owner.
+/// or on its own consumer domains. Built in: no opt-in needed or honoured.
 #[test]
 fn google_email_needs_hd_naming_its_domain() {
     let alice = "alice@company.example";
-    let consumer = id(GOOGLE, &json!({"email": alice, "email_verified": true}));
+    let google = |extra: &Value| id_from(&provider(GOOGLE, false, &[]), extra);
+    let consumer = google(&json!({"email": alice, "email_verified": true}));
     assert!(!email_rule_selects(&consumer, alice), "no hd");
     assert!(!domain_rule_selects(&consumer, "company.example"), "no hd");
-    let elsewhere = id(
-        GOOGLE,
-        &json!({"email": alice, "email_verified": true, "hd": "other.example"}),
+    let opted = id(GOOGLE, &json!({"email": alice, "email_verified": true}));
+    assert!(
+        !email_rule_selects(&opted, alice),
+        "opt-in does not waive hd"
     );
+    let elsewhere = google(&json!({"email": alice, "email_verified": true, "hd": "other.example"}));
     assert!(
         !email_rule_selects(&elsewhere, alice),
         "hd names another domain"
     );
-    assert!(
-        !domain_rule_selects(&elsewhere, "company.example"),
-        "hd names another domain"
-    );
-    // Falsifiers: Workspace accounts and Google's own consumer domains.
-    let workspace = id(
-        GOOGLE,
-        &json!({"email": alice, "email_verified": true, "hd": "company.example"}),
-    );
+    // Falsifiers: Workspace accounts, hd normalised, and Google's own domains.
+    let workspace =
+        google(&json!({"email": alice, "email_verified": true, "hd": "Company.Example."}));
     assert!(email_rule_selects(&workspace, alice));
     assert!(domain_rule_selects(&workspace, "company.example"));
     for gmail in ["carol@gmail.com", "carol@googlemail.com"] {
-        let carol = id(GOOGLE, &json!({"email": gmail, "email_verified": true}));
+        let carol = google(&json!({"email": gmail, "email_verified": true}));
         assert!(email_rule_selects(&carol, gmail), "{gmail}");
     }
-}
-
-/// Membership (`allowed_domains`) applies the same rule.
-#[test]
-fn allowed_domains_refuses_an_untrusted_address() {
-    let alice = json!({"email": "alice@company.example", "email_verified": true});
-    let google = provider(GOOGLE, &["company.example"]);
-    assert!(
-        identity_from_claims_json(&google, claims(GOOGLE, &alice)).is_err(),
-        "Google without hd"
-    );
-    let idp = provider(IDP, &["company.example"]);
-    let unverified = json!({"email": "alice@company.example"});
-    assert!(
-        identity_from_claims_json(&idp, claims(IDP, &unverified)).is_err(),
-        "unverified"
-    );
-    // Falsifier: a verified address on a non-Google provider is a member.
-    assert!(identity_from_claims_json(&idp, claims(IDP, &alice)).is_ok());
 }
 
 /// `email_verified` is trust only as JSON `true` or the string `"true"`.
@@ -300,43 +486,47 @@ fn email_verified_accepts_only_true() {
     }
 }
 
-/// One parser decides an address's domain: exactly one `@`, a non-empty local
-/// part, ASCII only, compared lowercase with a trailing dot dropped.
+/// Malformed addresses are never trusted.
 #[test]
-fn one_email_parser_decides_the_domain() {
-    let verified = |email: &str| id(IDP, &json!({"email": email, "email_verified": true}));
+fn malformed_addresses_are_never_trusted() {
+    for bad in [
+        "mallory@evil.example@corp.example",
+        "@corp.example",
+        "alice@c\u{043e}rp.example",
+        "alice @corp.example",
+        "alice@corp.example\u{7}",
+        "alice@corp..example",
+        "alice@-corp.example",
+        "alice@.",
+        "   ",
+    ] {
+        let identity = verified(bad);
+        assert!(!email_rule_selects(&identity, bad), "{bad:?}");
+        assert!(!domain_rule_selects(&identity, "corp.example"), "{bad:?}");
+    }
+}
+
+/// The domain compares lowercase with a trailing dot dropped, in addresses
+/// and in rules alike; the local part compares exactly.
+#[test]
+fn domain_case_folds_and_local_part_does_not() {
+    let alice = verified("Alice@Corp.EXAMPLE.");
+    assert!(domain_rule_selects(&alice, "corp.example"));
     assert!(
-        !domain_rule_selects(
-            &verified("mallory@evil.example@corp.example"),
-            "corp.example"
-        ),
-        "two @"
+        domain_rule_selects(&alice, "Corp.Example."),
+        "rule domain normalised"
     );
+    assert!(email_rule_selects(&alice, "Alice@corp.example"));
     assert!(
-        !domain_rule_selects(&verified("@corp.example"), "corp.example"),
-        "empty local part"
-    );
-    assert!(
-        !domain_rule_selects(
-            &verified("alice@c\u{043e}rp.example"),
-            "c\u{043e}rp.example"
-        ),
-        "non-ASCII"
-    );
-    assert!(!email_rule_selects(&verified("   "), "   "), "blank");
-    // Falsifiers: case and a trailing dot name the same domain.
-    assert!(
-        domain_rule_selects(&verified("Alice@Corp.EXAMPLE"), "corp.example"),
-        "case"
-    );
-    assert!(
-        domain_rule_selects(&verified("alice@corp.example."), "corp.example"),
-        "trailing dot"
+        !email_rule_selects(&alice, "alice@corp.example"),
+        "local part exact"
     );
 }
 
-/// The `email` the gateway signs into an identity assertion for `identity`.
-async fn asserted_email(identity: &VerifiedIdentity) -> Value {
+// ---- Ruling 6: the gateway's signed assertion ----
+
+/// The assertion claims the gateway signs for `identity`.
+async fn assertion_claims(identity: &VerifiedIdentity) -> Value {
     use crate::identity_propagation::{
         BackendDescriptor, IdentityPropagation, SignedAssertionStrategy,
     };
@@ -354,19 +544,16 @@ async fn asserted_email(identity: &VerifiedIdentity) -> Value {
         .expect("propagate");
     let token = cred.headers[0].1.strip_prefix("Bearer ").expect("bearer");
     let payload = token.split('.').nth(1).expect("payload");
-    let claims: Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("b64")).expect("json");
-    claims.get("email").cloned().unwrap_or(Value::Null)
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("b64")).expect("json")
 }
 
-/// Old receivers trust the assertion's `email` as-is, so the sender signs an
-/// address in only when the rule trusts it.
+/// The sender signs an address in only when it is trusted, and marks it.
 #[tokio::test]
-async fn assertion_carries_only_a_trusted_email() {
+async fn assertion_carries_only_a_trusted_email_and_marks_it() {
     let untrusted = [
         id(IDP, &json!({"email": "bob@corp.example"})),
-        id(
-            ENTRA,
+        id_from(
+            &provider(PLAIN, false, &[]),
             &json!({"email": "bob@corp.example", "email_verified": true}),
         ),
         id(
@@ -375,17 +562,35 @@ async fn assertion_carries_only_a_trusted_email() {
         ),
     ];
     for identity in &untrusted {
-        let email = asserted_email(identity).await;
+        let c = assertion_claims(identity).await;
         assert!(
-            email.as_str().is_none_or(str::is_empty),
-            "{}: {email}",
-            identity.issuer
+            c["email"].as_str().is_none_or(str::is_empty),
+            "{}: {}",
+            identity.issuer,
+            c["email"]
         );
+        assert_ne!(c["email_trusted"], json!(true), "{}", identity.issuer);
     }
-    // Falsifier: a trusted address is still carried.
-    let trusted = id(
-        IDP,
+    let c = assertion_claims(&verified("bob@corp.example")).await;
+    assert_eq!(c["email"], json!("bob@corp.example"));
+    assert_eq!(c["email_trusted"], json!(true));
+}
+
+/// A receiver trusts an assertion's email only with the sender's marker.
+#[test]
+fn receiver_trusts_an_assertion_email_only_with_the_marker() {
+    let gateway = provider(GATEWAY, true, &[]);
+    let unmarked = id_from(
+        &gateway,
         &json!({"email": "bob@corp.example", "email_verified": true}),
     );
-    assert_eq!(asserted_email(&trusted).await, json!("bob@corp.example"));
+    assert!(
+        !email_rule_selects(&unmarked, "bob@corp.example"),
+        "no marker"
+    );
+    let marked = id_from(
+        &gateway,
+        &json!({"email": "bob@corp.example", "email_trusted": true}),
+    );
+    assert!(email_rule_selects(&marked, "bob@corp.example"));
 }

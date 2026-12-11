@@ -49,6 +49,13 @@ impl PolicyEngine {
         Self { rules }
     }
 
+    /// Build the engine for a key server with `providers` OIDC providers.
+    #[must_use]
+    pub fn for_providers(rules: Vec<KeyServerPolicyConfig>, providers: usize) -> Self {
+        let _ = providers;
+        Self::new(rules)
+    }
+
     /// Resolve the effective scopes for a verified identity.
     ///
     /// Evaluates rules in order; returns the scopes of the first matching rule.

@@ -175,6 +175,14 @@ fn identity_from_claims(
     provider: &KeyServerProviderConfig,
     claims: IdTokenClaims,
 ) -> Result<VerifiedIdentity, OidcError> {
+    // Manual audience check. For an enabled key server, `audiences` is
+    // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
+    // so this branch always runs in production; the emptiness guard remains
+    // only for directly-constructed providers in unit tests.
+    if !provider.audiences.is_empty() {
+        check_audience(&claims.aud, &provider.audiences)?;
+    }
+
     // Domain allowlist check
     if !provider.allowed_domains.is_empty() {
         let email = claims.email.as_deref().unwrap_or("");
@@ -467,14 +475,6 @@ impl OidcVerifier {
         let token_data: TokenData<IdTokenClaims> =
             jsonwebtoken::decode(token, &decoding_key, &validation)?;
         let claims = token_data.claims;
-
-        // Manual audience check. For an enabled key server, `audiences` is
-        // guaranteed non-empty by `KeyServerConfig::validate` (MIK-6784, GW.4),
-        // so this branch always runs in production; the emptiness guard remains
-        // only for directly-constructed providers in unit tests.
-        if !provider.audiences.is_empty() {
-            check_audience(&claims.aud, &provider.audiences)?;
-        }
 
         identity_from_claims(provider, claims)
     }
