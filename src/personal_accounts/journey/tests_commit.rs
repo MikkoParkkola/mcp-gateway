@@ -234,3 +234,96 @@ fn t_r2_1_a_journeys_write_failure_after_the_grant_poisons_only_the_journey_slot
     let status = store.journey_status(T0 + 3, &limits, &journey.journey_id);
     assert_eq!(status.map(|view| view.status), Ok(JourneyStatus::Connected));
 }
+
+/// A consumed journey for alice over whatever her account holds now: its id
+/// and the expectation it captured.
+fn reconnecting(store: &PersonalAccountStore, now: u64) -> (String, ConsentExpectation) {
+    let limits = limits();
+    let id = create(store, now, &limits, "alice");
+    let secrets = start(store, now, &limits, &id, "alice");
+    let (state, binding) = (secrets.state.as_str(), Some(secrets.binding.as_str()));
+    let admitted = store
+        .admit_callback(now + 1, &limits, state, binding)
+        .unwrap();
+    store
+        .consume_callback(now + 1, &limits, state, binding)
+        .unwrap();
+    (admitted.journey_id, admitted.expected)
+}
+
+/// A grant whose ID token verified as Google account `sub`.
+fn verified(generation: &str, sub: &str) -> GrantRecord {
+    GrantRecord {
+        provider_account_id: Some(sub.into()),
+        ..grant(generation)
+    }
+}
+
+fn commit_at(
+    store: &PersonalAccountStore,
+    journey: &(String, ConsentExpectation),
+    record: &GrantRecord,
+    at: u64,
+) -> Result<JourneyCommit, super::JourneyError> {
+    let (id, expected) = journey;
+    store.commit_journey_grant_if(|| Some(at), &limits(), &alice(), expected, record, id)
+}
+
+/// A reconnect whose live grant the store cannot read is a storage failure,
+/// never a first connect: the account check refuses instead of trusting.
+#[cfg(tp1)]
+#[test]
+fn a_reconnect_over_a_grant_the_store_cannot_read_publishes_nothing() {
+    // GIVEN: alice's grant names a Google account and awaits a reconnect,
+    // and its sealed record no longer authenticates
+    let (_root, config, store) = fresh();
+    let first = verified(&"11".repeat(16), "sub-a");
+    store.commit_grant(&alice(), &first).unwrap();
+    store
+        .mark_reconnect_required(&alice(), &"1".repeat(64))
+        .unwrap();
+    let journey = reconnecting(&store, T0);
+    for entry in std::fs::read_dir(&config.store_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|suffix| suffix == "json") {
+            std::fs::write(&path, b"{\"schema_version\":\"tampered\"}").unwrap();
+        }
+    }
+    // WHEN: a reconnect verified as another Google account commits
+    let other = verified(&"22".repeat(16), "sub-b");
+    let outcome = commit_at(&store, &journey, &other, T0 + 2);
+    // THEN
+    assert!(
+        !matches!(
+            outcome,
+            Ok(JourneyCommit::Committed | JourneyCommit::CommittedStatusUnavailable)
+        ),
+        "an unreadable grant was trusted as absent: {outcome:?}"
+    );
+}
+
+/// The owner-approved trust-once rule: a grant stored before accounts were
+/// recorded adopts the first verified account, and holds it from then on.
+#[cfg(tp1)]
+#[test]
+fn a_grant_with_no_stored_account_adopts_the_first_verified_one_then_holds_it() {
+    // GIVEN: a connected grant that names no Google account
+    let (_root, _config, store) = fresh();
+    store
+        .commit_grant(&alice(), &grant(&"11".repeat(16)))
+        .unwrap();
+    // WHEN: two reconnects, as two different accounts
+    let first = reconnecting(&store, T0);
+    let adopted = commit_at(&store, &first, &verified(&"22".repeat(16), "sub-a"), T0 + 2);
+    let second = reconnecting(&store, T0 + 3);
+    let other = commit_at(
+        &store,
+        &second,
+        &verified(&"33".repeat(16), "sub-b"),
+        T0 + 5,
+    );
+    // THEN
+    assert_eq!(adopted, Ok(JourneyCommit::Committed));
+    assert_eq!(other, Ok(JourneyCommit::AccountMismatch));
+    assert_eq!(generation(&store), Some("22".repeat(16)));
+}
