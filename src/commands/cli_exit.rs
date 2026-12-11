@@ -629,6 +629,7 @@ pub(crate) fn fail(kind: CliExit, message: &str, remedy: &str) -> std::process::
 
 /// The refusal of `command` (its path as typed) by a build without the web UI, in the run's form: the shared JSON
 /// error when `json`.
+#[cfg(any(test, not(feature = "webui")))]
 pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
     CliError::new(
         CliExit::LocalFailure,
@@ -639,13 +640,7 @@ pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
 }
 
 /// [`without_webui_outcome`], printed: exit 1.
-#[cfg_attr(
-    feature = "webui",
-    allow(
-        dead_code,
-        reason = "only the arms of a build without the web UI call it"
-    )
-)]
+#[cfg(not(feature = "webui"))]
 pub(crate) fn without_webui(command: &str, json: bool) -> std::process::ExitCode {
     emit(&without_webui_outcome(command, json), json, &[])
 }

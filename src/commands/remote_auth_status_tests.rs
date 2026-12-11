@@ -413,6 +413,21 @@ async fn the_document_names_the_source_and_masks_the_key() {
         }),
         "--json, accepted"
     );
+    // docs/CLI.md's JSON-forms row names the same flag and the same top-level keys the document has.
+    let reference = include_str!("../../docs/CLI.md");
+    let documented = reference
+        .lines()
+        .find_map(|line| line.strip_prefix("| `auth status` | `--json` | "))
+        .and_then(|rest| rest.strip_suffix(" |"))
+        .unwrap_or_default();
+    let mut named: Vec<&str> = documented.split(", ").collect();
+    named.sort_unstable();
+    let mut keys: Vec<&str> = doc
+        .as_object()
+        .map(|object| object.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    check_eq!(named, keys, "docs/CLI.md JSON forms row for auth status");
     let refused = gateway(json(401, "{}")).await;
     let out = status(
         &["--gateway", &refused.base, "--json"],

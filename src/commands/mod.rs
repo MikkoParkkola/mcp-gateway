@@ -28,8 +28,8 @@ mod cap;
 pub(crate) mod capability_dirs;
 /// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local
 /// exits every command leaves through.
-mod cli_exit;
-pub(crate) use cli_exit::{CliExit, fail, usage, verdict, without_webui};
+pub(crate) mod cli_exit;
+pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
 pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;

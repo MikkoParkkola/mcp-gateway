@@ -174,7 +174,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         }
         #[cfg(not(feature = "webui"))]
         Some(Command::Auth(mcp_gateway::cli::auth::AuthCommand::Status(args))) => {
-            commands::without_webui("auth status", args.json)
+            commands::cli_exit::without_webui("auth status", args.json)
         }
         #[cfg(feature = "webui")]
         Some(Command::Events(args)) => {
@@ -554,7 +554,7 @@ fn resolve_stats_url(
 /// A command this build leaves out because it was compiled without the web UI: `command` is its path as typed.
 #[cfg(not(feature = "webui"))]
 fn without_webui(command: &str) -> ExitCode {
-    commands::without_webui(command, false)
+    commands::cli_exit::without_webui(command, false)
 }
 
 /// Apply CLI overrides (port, host, measurement window, meta-mcp) to `config`.
