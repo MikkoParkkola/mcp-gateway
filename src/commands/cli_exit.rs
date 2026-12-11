@@ -105,13 +105,7 @@ impl CliOutcome {
         rule: StdoutRule,
     ) -> Self {
         let token = secrets.first().copied().unwrap_or_default();
-        if rule == StdoutRule::RefuseToken
-            && !token.is_empty()
-            && (stdout
-                .windows(token.len())
-                .any(|window| window == token.as_bytes())
-                || (json && decoded_holds(&stdout, token)))
-        {
+        if rule == StdoutRule::RefuseToken && holds_token(&stdout, token, json) {
             return CliError::new(
                 CliExit::LocalFailure,
                 UNSAFE_BODY_MESSAGE,
@@ -124,6 +118,30 @@ impl CliOutcome {
             stdout,
             stderr: gated(redact::text(note, &secrets), &secrets),
             exit: CliExit::Ok,
+        }
+    }
+
+    /// A probe's verdict document (`auth status`), with the probe's `exit` fixed up front. Under the RefuseToken
+    /// rule a stdout holding the token is withheld, `exit` still stands, and stderr says so; that line is dropped
+    /// when it would itself hold a secret.
+    #[cfg(feature = "webui")]
+    pub(crate) fn probed(stdout: Vec<u8>, exit: CliExit, json: bool, secrets: &[&str]) -> Self {
+        const WITHHELD: &str = "auth status: output withheld because it contained the key.\n";
+        let token = secrets.first().copied().unwrap_or_default();
+        if !holds_token(&stdout, token, json) {
+            return Self {
+                stdout,
+                stderr: String::new(),
+                exit,
+            };
+        }
+        let quiet = owned(secrets)
+            .iter()
+            .any(|secret| WITHHELD.contains(secret.as_str()));
+        Self {
+            stdout: Vec::new(),
+            stderr: if quiet { String::new() } else { WITHHELD.to_owned() },
+            exit,
         }
     }
 
@@ -237,6 +255,16 @@ pub(crate) const UNSAFE_BODY_REMEDY: &str = "The response was received but could
 pub(crate) const PROTOCOL_MESSAGE: &str = "The gateway returned an invalid response.";
 #[cfg(feature = "webui")]
 pub(crate) const PROTOCOL_REMEDY: &str = "Check the gateway response against UI API 1.";
+
+/// The RefuseToken test: `stdout` holds a non-empty `token` byte for byte, or, as JSON, in a decoded string or key.
+#[cfg(feature = "webui")]
+fn holds_token(stdout: &[u8], token: &str, json: bool) -> bool {
+    !token.is_empty()
+        && (stdout
+            .windows(token.len())
+            .any(|window| window == token.as_bytes())
+            || (json && decoded_holds(stdout, token)))
+}
 
 /// Whether `stdout`, read as one JSON document, holds `token` in any string or object key once decoded: JSON
 /// escaping turns a `"` or `\` in a token into two bytes, so the byte search alone can miss it (MIK-9764.JSONF.1,
@@ -499,9 +527,11 @@ pub(crate) fn emit_to(
     };
     if let Err(error) = written {
         if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return CliExit::Ok;
+            return match pipe_close {
+                PipeClose::ExitOk => CliExit::Ok,
+                PipeClose::KeepOutcome => outcome.exit,
+            };
         }
-        let _ = pipe_close;
         let failure = CliError::new(
             CliExit::LocalFailure,
             "Could not write command output.",

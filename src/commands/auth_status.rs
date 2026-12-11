@@ -2,14 +2,177 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `mcp-gateway auth status`: ask the gateway whether it accepts the key this CLI would send.
 //!
-//! Stub for the failing rows; the implementation follows in its own commit.
+//! One GET of `/ui/api/status` with the key `dashboard-link` would send. The verdict comes from the answer's
+//! `auth.enabled` and `auth.signed_in`, never from a 200 alone: the route answers 200 to callers it did not check. A
+//! client certificate never signs a caller in, so `accepted` proves the bearer.
 
 use std::process::ExitCode;
 
 use mcp_gateway::cli::auth::AuthStatusArgs;
+use serde_json::Value;
 
-use super::cli_exit::{CliError, CliExit, CliOutcome, PipeClose, emit_to};
-use super::dashboard_link::TokenError;
+use super::cli_exit::{
+    CliError, CliExit, CliOutcome, PipeClose, Request, emit, emit_to, status_kind,
+};
+use super::dashboard_link::{
+    AdminCallError, AdminFailureKind, AdminResponse, Remedies, TOKEN_ENV, TokenError,
+    admin_call_url, origin_of, read_token, resolved, transport,
+};
+
+/// The route the probe reads.
+const ROUTE: &str = "/ui/api/status";
+
+/// The key as printed: fixed, so nothing of the key itself reaches stdout.
+const MASK: &str = "********";
+
+/// What the probe found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Accepted,
+    Rejected,
+    Unchecked,
+}
+
+impl Verdict {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Unchecked => "unchecked",
+        }
+    }
+}
+
+/// Where the key came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Env,
+    SavedLogin,
+}
+
+/// A verdict, its exit and the fixed reason printed beside it.
+struct Judged {
+    verdict: Verdict,
+    exit: CliExit,
+    reason: String,
+}
+
+fn judged(verdict: Verdict, exit: CliExit, reason: impl Into<String>) -> Judged {
+    Judged {
+        verdict,
+        exit,
+        reason: reason.into(),
+    }
+}
+
+fn unreachable() -> Judged {
+    judged(
+        Verdict::Unchecked,
+        CliExit::Network,
+        "the gateway could not be reached",
+    )
+}
+
+/// 401 and 403 are a rejection whatever the body says: the table is asked with an empty body, so no marker in it
+/// can turn the refusal into another exit.
+fn refused(status: reqwest::StatusCode) -> Option<Judged> {
+    let reason = match status {
+        reqwest::StatusCode::UNAUTHORIZED => "the gateway refused this key",
+        reqwest::StatusCode::FORBIDDEN => "this key lacks permission on this gateway",
+        _ => return None,
+    };
+    let exit = status_kind(status, &Value::Null, Request::Read).unwrap_or(CliExit::AuthRefused);
+    Some(judged(Verdict::Rejected, exit, reason))
+}
+
+/// Any other answer but a 200: the shared table's exit, or 6 for a success it passes, and the number only (the
+/// gateway's own text is never printed).
+fn answered(status: reqwest::StatusCode, body: &Value) -> Judged {
+    judged(
+        Verdict::Unchecked,
+        status_kind(status, body, Request::Read).unwrap_or(CliExit::Gateway),
+        format!("the gateway answered HTTP {}", status.as_u16()),
+    )
+}
+
+/// A 200, by its auth facts: both must be JSON booleans.
+fn facts(body: &[u8]) -> Judged {
+    let value: Value = serde_json::from_slice(body).unwrap_or_default();
+    let auth = &value["auth"];
+    match (auth["enabled"].as_bool(), auth["signed_in"].as_bool()) {
+        (Some(false), Some(_)) => judged(
+            Verdict::Unchecked,
+            CliExit::Gateway,
+            "authentication is off on this gateway",
+        ),
+        (Some(true), Some(true)) => judged(
+            Verdict::Accepted,
+            CliExit::Ok,
+            "the gateway signed this key in",
+        ),
+        // Only when no bearer was evaluated.
+        (Some(true), Some(false)) => judged(
+            Verdict::Unchecked,
+            CliExit::Gateway,
+            "the gateway did not check the key",
+        ),
+        _ => judged(
+            Verdict::Unchecked,
+            CliExit::Gateway,
+            "the gateway's answer has no usable auth facts",
+        ),
+    }
+}
+
+/// The verdict for the probe's answer; a settings, target or local failure is returned for the shared error.
+fn judge(answer: Result<AdminResponse, AdminCallError>) -> Result<Judged, AdminCallError> {
+    match answer {
+        Ok(response) if response.status == reqwest::StatusCode::OK => Ok(facts(&response.body)),
+        Ok(response) => Ok(refused(response.status).unwrap_or_else(|| {
+            let body = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+            answered(response.status, &body)
+        })),
+        Err(error) => match (error.kind, error.status) {
+            (
+                AdminFailureKind::Target | AdminFailureKind::Settings | AdminFailureKind::LocalIo,
+                _,
+            ) => Err(error),
+            // The body failed after the headers: the status they carried decides, except a success, which says
+            // nothing without its body.
+            (
+                AdminFailureKind::ResponseLost | AdminFailureKind::ResponseTooLarge,
+                Some(status),
+            ) if !status.is_success() => {
+                Ok(refused(status).unwrap_or_else(|| answered(status, &Value::Null)))
+            }
+            _ => Ok(unreachable()),
+        },
+    }
+}
+
+/// The verdict document: four lines, or one JSON document under `--json`.
+fn document(source: Source, origin: &str, judged: &Judged, json: bool) -> Vec<u8> {
+    let (label, name) = match source {
+        Source::Env => (TOKEN_ENV, "env"),
+        Source::SavedLogin => ("saved login", "saved_login"),
+    };
+    let verdict = judged.verdict.word();
+    let reason = &judged.reason;
+    if json {
+        let document = serde_json::json!({
+            "schema_version": 1,
+            "source": name,
+            "key": MASK,
+            "gateway": origin,
+            "verdict": verdict,
+            "reason": reason,
+        });
+        format!("{document}\n").into_bytes()
+    } else {
+        format!("source: {label}\nkey: {MASK}\ngateway: {origin}\nverdict: {verdict} ({reason})\n")
+            .into_bytes()
+    }
+}
 
 /// `mcp-gateway auth status`.
 pub async fn run_auth_status_command(
@@ -18,7 +181,12 @@ pub async fn run_auth_status_command(
     port_override: Option<u16>,
     host_override: Option<&str>,
 ) -> ExitCode {
-    let token = Err(TokenError::Missing);
+    let env = match super::cli_exit::saved_login::env_token() {
+        Ok(env) => env,
+        Err(refused) => return emit(&refused.outcome(args.json, &[]), args.json, &[]),
+    };
+    let token = read_token(|name| (name == TOKEN_ENV).then(|| env.clone()).flatten());
+    // Stderr unlocked: the probe awaits before anything prints.
     let exit = print_auth_status(
         args,
         load,
@@ -32,7 +200,8 @@ pub async fn run_auth_status_command(
     ExitCode::from(exit.code())
 }
 
-/// `auth status` once its token is read, printed through the shared emitter.
+/// `auth status` once its token is read, printed through the shared emitter; a reader that closes stdout early
+/// leaves the verdict's exit in place.
 pub(crate) async fn print_auth_status(
     args: AuthStatusArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
@@ -45,16 +214,52 @@ pub(crate) async fn print_auth_status(
     let secret = token.as_deref().unwrap_or_default().to_owned();
     let json = args.json;
     let out = status_outcome(args, load, port_override, host_override, token).await;
-    emit_to(&out, json, &[&secret], PipeClose::ExitOk, stdout, stderr)
+    emit_to(&out, json, &[&secret], PipeClose::KeepOutcome, stdout, stderr)
 }
 
-/// What `auth status` prints and exits with for `token`.
+/// What `auth status` prints and exits with for `token`: the verdict document on stdout, or, for a refusal before
+/// the probe, the shared error.
 pub(crate) async fn status_outcome(
     args: AuthStatusArgs,
-    _load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
-    _port_override: Option<u16>,
-    _host_override: Option<&str>,
-    _token: Result<String, TokenError>,
+    load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
+    port_override: Option<u16>,
+    host_override: Option<&str>,
+    token: Result<String, TokenError>,
 ) -> CliOutcome {
-    CliError::new(CliExit::LocalFailure, "not built yet", "Wait.").outcome(args.json, &[])
+    let json = args.json;
+    let source = if matches!(token, Err(TokenError::Missing)) {
+        Source::SavedLogin
+    } else {
+        Source::Env
+    };
+    let (base, tls, token) = match resolved(
+        args.gateway.url,
+        args.tls,
+        load,
+        port_override,
+        host_override,
+        token,
+        crate::cli::output::Render::from_json_flag(json),
+    ) {
+        Ok(resolved) => resolved,
+        Err(out) => return out,
+    };
+    let Ok(endpoint) = reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/'))) else {
+        return CliError::new(
+            CliExit::Usage,
+            "Gateway URL could not be parsed.",
+            "Check the gateway settings, then retry.",
+        )
+        .outcome(json, &[&token]);
+    };
+    let answer = admin_call_url(reqwest::Method::GET, endpoint, &token, &tls, None, None).await;
+    let judged = match judge(answer) {
+        Ok(judged) => judged,
+        Err(error) => {
+            return transport(error, Request::Read, &token, &Remedies::read(&base), &tls)
+                .outcome(json, &[&token]);
+        }
+    };
+    let stdout = document(source, &origin_of(&base), &judged, json);
+    CliOutcome::probed(stdout, judged.exit, json, &[&token])
 }

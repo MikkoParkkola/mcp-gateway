@@ -349,17 +349,21 @@ pub(crate) fn resolved(
             )
             .outcome(json, &[&secret])
         })?;
-    // A user name or password in the URL is refused whatever the credential. A
-    // path, query or fragment only before a saved login is read: with a set
-    // token, a gateway behind a path prefix keeps working. A saved login's
-    // request is built from the validated origin, never the raw string, so
-    // nothing the parser read as "/" can reach another route.
+    // A user name or password in the URL is refused whatever the credential. With a set token a query or fragment
+    // is refused too (each route's own query is appended to the base), while a path prefix keeps working. A saved
+    // login reads only an origin-alone URL, and its request is built from the validated origin, never the raw
+    // string, so nothing the parser read as "/" can reach another route.
     let base = match &token {
         Err(TokenError::Missing) => {
             origin_only(&base).map(|url| url.origin().ascii_serialization())
         }
         _ => match reqwest::Url::parse(&base) {
             Ok(url) if carries_userinfo(&url) => Err(userinfo_refused()),
+            Ok(url) if url.query().is_some() || url.fragment().is_some() => Err(CliError::new(
+                CliExit::Usage,
+                "Gateway URL must not carry a query or fragment.",
+                "Remove the part after ? or #, then retry.",
+            )),
             _ => Ok(base),
         },
     }

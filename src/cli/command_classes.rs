@@ -12,6 +12,7 @@
 pub(crate) const JSON_CAPABLE: &[&str] = &[
     "api",
     "audit verify",
+    "auth status",
     "cap discover",
     "cap list",
     "cap registry-list",
@@ -101,6 +102,7 @@ pub(crate) const SCRIPT: &[&str] = &["tool completions"];
 pub(crate) const REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "auth status",
     "backends revive",
     "backends update",
     "cap remote create",
@@ -147,6 +149,7 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "auth status",
     "backends revive",
     "backends update",
     "cap import",
