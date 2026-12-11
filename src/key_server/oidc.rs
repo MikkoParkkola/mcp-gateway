@@ -214,7 +214,8 @@ impl std::fmt::Debug for IdTokenClaims {
 }
 
 /// Raw claims extracted from an OIDC ID token. Its `Debug` names the email,
-/// name and groups only by presence: a stray `?claims` cannot log them.
+/// name, groups, nonce and azp only by presence: a stray `?claims` cannot log
+/// them.
 #[derive(Deserialize)]
 struct IdTokenClaims {
     /// Issuer

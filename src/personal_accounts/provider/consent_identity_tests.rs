@@ -24,16 +24,14 @@ impl ProviderHttp for Keys {
         }))
     }
 
-    /// The judge never posts; a post would read as a refused exchange.
+    /// The judge never posts: a post fails the test rather than reading as
+    /// a refused exchange.
     fn post_token(
         &self,
         _url: &str,
         _form: &[(String, String)],
     ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-        std::future::ready(Ok(HttpResponse {
-            status: 500,
-            body: String::new(),
-        }))
+        std::future::poll_fn(|_| unreachable!("the judge never posts"))
     }
 }
 
