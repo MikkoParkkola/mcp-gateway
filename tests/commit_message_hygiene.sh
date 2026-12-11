@@ -441,6 +441,52 @@ range_accepted_case range_tip_only 'HEAD^!' "OK: 1 commit(s) in HEAD^!"
 range_accepted_case range_parent_minus 'HEAD^-' "OK: 1 commit(s) in HEAD^-"
 range_accepted_case range_empty 'HEAD..HEAD' "OK: no commits in HEAD..HEAD"
 
+# A merge that carries main into a branch brings main's commits into the range.
+# Those were judged when they landed and are published, so they cannot be
+# rewritten: commits reachable from origin/main are skipped. A new commit with
+# the same fault still fails, and without an origin/main ref every commit is
+# checked.
+published_main_case() {
+  local name="$1" expectation="$2" main_ref="$3" new_subject="$4"
+  local repo="$tmp_root/$name" status=0
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b line
+  git -C "$repo" config user.email "test@example.com"
+  git -C "$repo" config user.name "Commit Hygiene Test"
+  printf 'base\n' >"$repo/file.txt"
+  git -C "$repo" add file.txt
+  git -C "$repo" commit -q -m "chore: seed the fixture"
+  git -C "$repo" tag seed
+  git -C "$repo" checkout -q -b main
+  printf 'main\n' >>"$repo/file.txt"
+  git -C "$repo" add file.txt
+  GIT_AUTHOR_DATE=2030-01-01T00:00:00Z GIT_COMMITTER_DATE=2030-01-01T00:00:00Z git -C "$repo" commit -q -m 'fix(router): reject every backend URL that carries credentials over plain http because the transport cannot protect them
+
+- Apply the fix grok found'
+  if [[ "$main_ref" == published ]]; then
+    git -C "$repo" update-ref refs/remotes/origin/main main
+  fi
+  git -C "$repo" checkout -q line
+  git -C "$repo" merge -q -s ours --no-edit -m "chore: merge main into the line" main
+  if [[ -n "$new_subject" ]]; then
+    printf 'line\n' >>"$repo/file.txt"
+    git -C "$repo" add file.txt
+    git -C "$repo" commit -q -m "$new_subject"
+  fi
+  (cd "$repo" && bash "$checker" 'seed..HEAD' >"$repo.out" 2>&1) || status=$?
+  if [[ "$expectation" == "pass" ]] && { [[ "$status" -ne 0 ]] || ! grep -F -q 'OK: 0 commit(s) in seed..HEAD' "$repo.out"; }; then
+    printf 'FAIL %s: expected pass with 0 commits checked, exit %d: %s\n' "$name" "$status" "$(cat "$repo.out")" >&2
+    failures=$((failures + 1))
+  elif [[ "$expectation" == "fail" && "$status" -eq 0 ]]; then
+    printf 'FAIL %s: expected the checker to reject the range\n' "$name" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+published_main_case published_main_commit_is_skipped pass published ''
+published_main_case new_commit_is_still_checked fail published 'fix(router): reject every backend URL that carries credentials over plain http because the transport cannot protect them'
+published_main_case without_origin_main_every_commit_is_checked fail absent ''
+
 
 if (( failures > 0 )); then
   printf 'Commit message hygiene fixtures failed: %d case(s).\n' "$failures" >&2

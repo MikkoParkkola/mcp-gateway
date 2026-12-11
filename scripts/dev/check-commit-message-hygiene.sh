@@ -84,7 +84,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/public-hygiene-patterns.sh"
 ticket_id_cutoff=1793145600 # 2026-10-28T00:00:00Z, in seconds since the epoch
 
 failures=0
-commits="$(git rev-list --no-merges "$range" 2>/dev/null || true)"
+# Commits already reachable from origin/main were judged when they landed there
+# and are published, so no fix can rewrite them; a merge carrying main into a
+# branch brings them into the range. Skip them. With no origin/main ref, every
+# commit in the range is checked.
+published=()
+if git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+  published=(--not refs/remotes/origin/main)
+fi
+commits="$(git rev-list --no-merges "$range" ${published[@]+"${published[@]}"} 2>/dev/null || true)"
 [[ -n "$(git rev-list "$range" 2>/dev/null || true)" ]] || { printf 'Commit message hygiene OK: no commits in %s.\n' "$range"; exit 0; }
 
 while IFS= read -r sha; do
@@ -132,7 +140,7 @@ done <<<"$commits"
 # Private content, tracker ids and reviewing models, in every commit of the
 # range, merges too, and in every line of the message: a trailer or a merge
 # subject leaks as easily as the body.
-all_commits="$(git rev-list "$range" 2>/dev/null || true)"
+all_commits="$(git rev-list "$range" ${published[@]+"${published[@]}"} 2>/dev/null || true)"
 while IFS= read -r sha; do
   [[ -n "$sha" ]] || continue
   full="$(git log -1 --format='%B' "$sha")"
@@ -174,4 +182,4 @@ if (( failures > 0 )); then
   exit 1
 fi
 
-printf 'Commit message hygiene OK: %d commit(s) in %s.\n' "$(printf '%s\n' "$commits" | wc -l | tr -d ' ')" "$range"
+printf 'Commit message hygiene OK: %d commit(s) in %s.\n' "$(printf '%s\n' "$commits" | grep -c . || true)" "$range"
