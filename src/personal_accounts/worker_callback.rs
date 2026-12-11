@@ -476,10 +476,8 @@ where
         if after.is_err() {
             return Ok(abort(JourneyReason::ProviderUnavailable, Mark::Record).await);
         }
-        if let Some(reason) = invalid_grant(descriptor, &tokens) {
-            return Ok(abort(reason, Mark::Record).await);
-        }
-        // Google must say which account consented, or nothing is saved.
+        // Google must say which account consented, or nothing is saved. Judged
+        // first, so an unproven account is what the page names.
         let subject = match identity {
             ConsentIdentity::NotRequired => None,
             ConsentIdentity::Verified(sub) => Some(sub),
@@ -487,6 +485,9 @@ where
                 return Ok(abort(JourneyReason::IdentityUnverified, Mark::Record).await);
             }
         };
+        if let Some(reason) = invalid_grant(descriptor, &tokens) {
+            return Ok(abort(reason, Mark::Record).await);
+        }
         let audit = |action, reason| {
             crate::identity_propagation::audit_identity_propagation(
                 request.audit.as_ref(),
@@ -503,7 +504,7 @@ where
         let Some((key, record)) = grant_of(&journey, descriptor, &tokens, subject) else {
             return Ok(abort(JourneyReason::StorageUnavailable, Mark::Record).await);
         };
-        let committed = self.commit(&journey, key, record).await;
+        let committed = self.commit(&provider, &journey, key, record).await;
         // Best effort after the fact (§6.2 step 10); a failure is already logged.
         let (cause, reason) = match committed {
             Ok(JourneyCommit::Committed) => {
@@ -540,21 +541,24 @@ where
         Ok(abort(reason, Mark::AlreadyRecorded).await)
     }
 
-    /// Step 11 in one store acquisition. `Err` is any storage answer: the
-    /// store has already ended the journey `storage_unavailable`.
+    /// Step 11 in one store acquisition, judged on the provider's clock read
+    /// under that acquisition. `Err` is any storage answer: the store has
+    /// already ended the journey `storage_unavailable`.
     async fn commit(
         &self,
+        provider: &Provider<H, C, S>,
         journey: &Journey,
         key: AccountKey,
         record: GrantRecord,
     ) -> Result<JourneyCommit, ()> {
-        let (now, limits) = (journey.now, journey.limits);
+        let (clock, limits) = (Arc::clone(provider), journey.limits);
         let (expected, id) = (
             journey.admitted.expected.clone(),
             journey.admitted.journey_id.clone(),
         );
         let committed = self
             .journey_op(move |store| {
+                let now = move || clock.now_unix().ok();
                 store.commit_journey_grant_if(now, &limits, &key, &expected, &record, &id)
             })
             .await;

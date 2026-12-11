@@ -276,10 +276,10 @@ pub(crate) struct PersonalOAuthRefresh<H, C, S> {
     /// refresh" is not a behaviour this type can express. A replacement arrives
     /// with a configuration reload, which builds a new provider.
     pinned: BTreeMap<String, AuthorizationServerMetadata>,
-    /// The ID-token verifier of each Google account, built at bootstrap from
-    /// the keys its pinned document named. A Google account missing here
+    /// The ID-token key URL of each Google account, pinned at bootstrap from
+    /// the same document as its endpoints. A Google account missing here
     /// refuses every consent; other accounts never appear.
-    identity: BTreeMap<String, crate::key_server::oidc::OidcVerifier>,
+    consent_keys: BTreeMap<String, String>,
 }
 
 impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
@@ -301,14 +301,14 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         secrets: S,
     ) -> Result<Self, ProviderBuildError> {
         let mut pinned = BTreeMap::new();
-        let mut identity = BTreeMap::new();
+        let mut consent_keys = BTreeMap::new();
         for (account_id, descriptor) in &descriptors {
             if descriptor.mode != DescriptorMode::PersonalManaged {
                 continue;
             }
             let (metadata, jwks_uri) = discover(&http, descriptor).await?;
-            if let Some(verifier) = consent_identity::verifier_for(descriptor, jwks_uri) {
-                identity.insert(account_id.clone(), verifier);
+            if let Some(jwks_uri) = jwks_uri.filter(|_| super::scope::is_google(descriptor)) {
+                consent_keys.insert(account_id.clone(), jwks_uri);
             }
             pinned.insert(account_id.clone(), metadata);
         }
@@ -318,7 +318,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             clock,
             secrets,
             pinned,
-            identity,
+            consent_keys,
         })
     }
 

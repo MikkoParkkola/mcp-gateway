@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Which Google account consented (OIDC Core §3.1): a Google authorize URL
-//! asks for `openid` with a nonce, and the exchange's ID token is verified by
-//! the shared OIDC verifier against keys named by the document bootstrap
-//! pinned. Other providers are not asked for an identity.
+//! asks for `openid` with a nonce, and the exchange's ID token is checked by
+//! the shared OIDC code against keys fetched through this provider's own
+//! guarded transport, from the URL its pinned discovery document named.
+//! Other providers are not asked for an identity.
 //!
 //! The nonce is derived, not stored: `BASE64URL(SHA256(DOMAIN || verifier))`
 //! over the journey's sealed PKCE verifier, which the start and the callback
@@ -16,9 +17,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::config::{KeyServerOidcConfig, KeyServerProviderConfig};
-use crate::key_server::TokenAgeCap;
-use crate::key_server::oidc::{OidcVerifier, is_cleartext_url};
+use super::{ProviderHttp, is_https_with_host};
+use crate::key_server::oidc::verify_consent_token;
 use crate::personal_accounts::config::AccountDescriptor;
 use crate::personal_accounts::scope::is_google;
 
@@ -54,39 +54,22 @@ struct IdTokenField {
     id_token: Option<String>,
 }
 
-/// The `jwks_uri` of the discovery document bootstrap accepted, when it is
-/// one the OIDC verifier would fetch (https, or loopback http).
+/// The `jwks_uri` of the discovery document bootstrap accepted, held to the
+/// same https rule as every endpoint pinned with it.
 pub(super) fn jwks_uri_of(body: &str) -> Option<String> {
     let uri = serde_json::from_str::<JwksField>(body).ok()?.jwks_uri?;
-    (url::Url::parse(&uri).is_ok() && !is_cleartext_url(&uri)).then_some(uri)
+    is_https_with_host(&uri).then_some(uri)
 }
 
-/// A one-provider verifier for a Google descriptor: its issuer, the pinned
-/// keys, and its own client as the only audience. `None` for any other
-/// descriptor, or one whose document named no usable keys.
-pub(super) fn verifier_for(
+/// Judge the exchange's ID token for `descriptor`. A Google descriptor with
+/// no pinned `jwks_uri` refuses; it never skips the check.
+///
+/// ponytail: one key fetch per consent, no cache; consents are rare. Cache
+/// the set per account if consent volume ever makes this a cost.
+pub(super) async fn judge<H: ProviderHttp>(
+    http: &H,
     descriptor: &AccountDescriptor,
-    jwks_uri: Option<String>,
-) -> Option<OidcVerifier> {
-    if !is_google(descriptor) {
-        return None;
-    }
-    Some(OidcVerifier::new(vec![KeyServerProviderConfig {
-        issuer: descriptor.issuer.clone()?,
-        jwks_uri: Some(jwks_uri?),
-        discovery_url: None,
-        auto_discover: false,
-        audiences: vec![descriptor.client_id.clone()?],
-        allowed_domains: Vec::new(),
-    }]))
-}
-
-/// Judge the exchange's ID token for `descriptor`. `verifier` is `None` when
-/// a Google descriptor's keys could not be pinned: that refuses, it never
-/// skips the check.
-pub(super) async fn judge(
-    descriptor: &AccountDescriptor,
-    verifier: Option<&OidcVerifier>,
+    jwks_uri: Option<&str>,
     body: &str,
     code_verifier: &str,
 ) -> ConsentIdentity {
@@ -96,18 +79,26 @@ pub(super) async fn judge(
     let token = serde_json::from_str::<IdTokenField>(body)
         .ok()
         .and_then(|field| field.id_token);
-    let (Some(verifier), Some(token)) = (verifier, token) else {
+    let (Some(token), Some(jwks_uri), Some(issuer), Some(client_id)) = (
+        token,
+        jwks_uri,
+        descriptor.issuer.as_deref(),
+        descriptor.client_id.as_deref(),
+    ) else {
         return ConsentIdentity::Unverified;
     };
-    // `exp` bounds the token; it was minted by the exchange just made.
-    let config = KeyServerOidcConfig {
-        token_age: TokenAgeCap::ExpOnly,
+    // The guarded transport: no redirect, SSRF-checked and DNS-pinned,
+    // https only, body capped.
+    let keys = match http.get_metadata(jwks_uri).await {
+        Ok(response) if response.status == 200 => response.body,
+        _ => {
+            tracing::warn!("consent ID-token keys could not be fetched");
+            return ConsentIdentity::Unverified;
+        }
     };
-    match verifier
-        .verify_with_nonce(&token, &config, &nonce_for(code_verifier))
-        .await
-    {
-        Ok(identity) => ConsentIdentity::Verified(identity.subject().to_owned()),
+    let nonce = nonce_for(code_verifier);
+    match verify_consent_token(&token, &keys, issuer, client_id, &nonce) {
+        Ok(sub) => ConsentIdentity::Verified(sub),
         Err(error) => {
             tracing::warn!(reason = error.reason_code(), "refused a consent ID token");
             ConsentIdentity::Unverified

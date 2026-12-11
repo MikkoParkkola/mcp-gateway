@@ -1,31 +1,63 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! An ID token bound to one sign-in: every check [`OidcVerifier::verify`]
-//! makes, then an exact `nonce` match (OIDC Core §3.1.3.7, step 11).
+//! A consent ID token (OIDC Core §3.1.3.7) verified against a key set the
+//! caller fetched through its own guarded transport: this module's signature
+//! and expiry checks, then the issuer, the consent client as the only
+//! audience and as `azp` when present, a subject, and the sign-in's nonce,
+//! every claim read from the verified token.
 
-use super::{OidcError, OidcVerifier, VerifiedIdentity, extract_unverified_claims};
-use crate::config::KeyServerOidcConfig;
+use jsonwebtoken::jwk::JwkSet;
 
-impl OidcVerifier {
-    /// [`Self::verify`], refused unless the token's `nonce` is `nonce`.
-    ///
-    /// # Errors
-    ///
-    /// Any [`OidcError`] of [`Self::verify`], or
-    /// [`OidcError::NonceMismatch`] for an absent or different `nonce`.
-    pub(crate) async fn verify_with_nonce(
-        &self,
-        token: &str,
-        config: &KeyServerOidcConfig,
-        nonce: &str,
-    ) -> Result<VerifiedIdentity, OidcError> {
-        let identity = self.verify(token, config).await?;
-        // `verify` has just checked the signature over these exact bytes, so
-        // the claim read here is a verified one.
-        let claims = extract_unverified_claims(token)?;
-        if claims.nonce.as_deref() != Some(nonce) || nonce.is_empty() {
-            return Err(OidcError::NonceMismatch);
-        }
-        Ok(identity)
+use super::{OidcError, find_key_in_jwks, identity::missing_subject, signed_unexpired_claims};
+
+/// The verified `sub` of a consent ID token, or the refusal.
+///
+/// # Errors
+///
+/// [`OidcError`] for an unreadable key set or header, an unknown key, a bad
+/// signature, expiry, another issuer, any audience but `client_id` alone,
+/// another `azp`, no subject, or a `nonce` other than `nonce`.
+pub(crate) fn verify_consent_token(
+    token: &str,
+    jwks: &str,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+) -> Result<String, OidcError> {
+    let keys: JwkSet = serde_json::from_str(jwks).map_err(|_| invalid_token())?;
+    let header = jsonwebtoken::decode_header(token)?;
+    let kid = header.kid.clone().ok_or(OidcError::MissingKeyId)?;
+    let key = find_key_in_jwks(&keys, &kid).ok_or_else(|| OidcError::UnknownKeyId(kid))?;
+    let (claims, _leeway) = signed_unexpired_claims(token, &header, &key)?;
+    if claims.iss != issuer {
+        return Err(OidcError::IssuerMismatch {
+            expected: issuer.to_owned(),
+            actual: claims.iss,
+        });
     }
+    // The consent client alone: a token also minted for another party is not
+    // this sign-in's (OIDC Core §3.1.3.7, steps 3-5).
+    let sole = match &claims.aud {
+        serde_json::Value::String(aud) => aud == client_id,
+        serde_json::Value::Array(auds) => {
+            matches!(auds.as_slice(), [only] if only.as_str() == Some(client_id))
+        }
+        _ => false,
+    };
+    if !sole || claims.azp.as_deref().is_some_and(|azp| azp != client_id) {
+        return Err(OidcError::JwtError(
+            jsonwebtoken::errors::ErrorKind::InvalidAudience.into(),
+        ));
+    }
+    if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
+        return Err(missing_subject());
+    }
+    if nonce.is_empty() || claims.nonce.as_deref() != Some(nonce) {
+        return Err(OidcError::NonceMismatch);
+    }
+    Ok(claims.sub)
+}
+
+fn invalid_token() -> OidcError {
+    OidcError::JwtError(jsonwebtoken::errors::ErrorKind::InvalidToken.into())
 }

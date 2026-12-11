@@ -91,7 +91,7 @@ fn a_consumed_journey_commits_its_grant_and_ends_connected_without_its_owner() {
     let journey = consumed(&store, T0);
     // WHEN
     let outcome = store.commit_journey_grant_if(
-        T0 + 2,
+        || Some(T0 + 2),
         &limits,
         &alice(),
         &ConsentExpectation::Absent,
@@ -122,7 +122,7 @@ fn t_c05b_a_stale_journey_is_fenced_by_a_newer_generation_and_does_not_overwrite
         .unwrap();
     // WHEN: the older journey's callback commits.
     let outcome = store.commit_journey_grant_if(
-        T0 + 2,
+        || Some(T0 + 2),
         &limits,
         &alice(),
         &ConsentExpectation::Absent,
@@ -160,7 +160,7 @@ fn a_journey_fenced_by_a_disconnect_reports_the_disconnect() {
     store.revoke(&alice()).unwrap();
     // WHEN: the journey's callback commits.
     let outcome = store.commit_journey_grant_if(
-        T0 + 2,
+        || Some(T0 + 2),
         &limits,
         &alice(),
         &ConsentExpectation::Absent,
@@ -185,7 +185,7 @@ fn a_journey_swept_or_owned_by_another_is_gone_and_commits_nothing() {
     let record = grant(&"11".repeat(16));
     // WHEN
     let stranger = store.commit_journey_grant_if(
-        T0 + 2,
+        || Some(T0 + 2),
         &limits,
         &mallory,
         &expected,
@@ -193,7 +193,7 @@ fn a_journey_swept_or_owned_by_another_is_gone_and_commits_nothing() {
         &swept.journey_id,
     );
     let expired = store.commit_journey_grant_if(
-        late,
+        || Some(late),
         &limits,
         &alice(),
         &expected,
@@ -219,7 +219,7 @@ fn t_r2_1_a_journeys_write_failure_after_the_grant_poisons_only_the_journey_slot
     let fault = arm(Boundary::JourneysParentSync);
     // WHEN
     let outcome = store.commit_journey_grant_if(
-        T0 + 2,
+        || Some(T0 + 2),
         &limits,
         &alice(),
         &ConsentExpectation::Absent,

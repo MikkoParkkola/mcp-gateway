@@ -208,8 +208,9 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         let tokens = self.map_token_response(&response)?;
         // Judged here, before the callback re-reads its clock, so a slow key
         // fetch cannot commit a journey that lapsed meanwhile.
-        let keys = self.identity.get(account_id);
-        let identity = judge(descriptor, keys, &response.body, code_verifier).await;
+        let keys = self.consent_keys.get(account_id).map(String::as_str);
+        let body = &response.body;
+        let identity = judge(&self.http, descriptor, keys, body, code_verifier).await;
         Ok(Exchanged { tokens, identity })
     }
 

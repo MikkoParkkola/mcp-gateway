@@ -124,10 +124,11 @@ impl PersonalAccountStore {
     /// Commit `record` for `account` if the journey is still committable and
     /// `expected` is still the authoritative state, then finish the journey.
     /// `account` is the owner's key the caller rebuilt; its digest must equal
-    /// the journey's `owner_digest`.
+    /// the journey's `owner_digest`. `now` is read under the store lock, so
+    /// a commit that waited past the journey's deadline publishes nothing.
     pub(crate) fn commit_journey_grant_if(
         &self,
-        now: u64,
+        now: impl FnOnce() -> Option<u64>,
         limits: &JourneyLimits,
         account: &AccountKey,
         expected: &ConsentExpectation,
@@ -142,7 +143,7 @@ impl PersonalAccountStore {
             record,
         };
         let mut settled = None;
-        let result = self.journey_transition_with_authority(now, limits, |tx, authority| {
+        let result = self.journey_transition_with_authority(now, limits, |tx, authority, now| {
             let outcome = settle(&self.config, tx, authority, &grant, journey_id, now);
             settled = outcome.as_ref().ok().copied();
             Ok(outcome)
