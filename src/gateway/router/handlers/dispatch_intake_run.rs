@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+use super::super::helpers::unframed;
 use super::{
     AppState, Arc, AuthenticatedClient, CertIdentity, Intake, IntoResponse, JudgeInputs,
     OAuthAgentIdentity, SessionId, SigningInvocationContext, StatusCode, SurfaceRequest,
@@ -460,13 +461,13 @@ pub(in crate::gateway::router::handlers) async fn intake(
         // Declared itself modern and then omitted a required field. The
         // specification is specific about both halves of the answer: -32602,
         // and 400 on HTTP.
-        return Err(build_error_response(
+        return Err(unframed(build_error_response(
             id,
             INVALID_PARAMS,
             format!("missing required request metadata: {}", missing.join(", ")),
             &session_id,
             StatusCode::BAD_REQUEST,
-        ));
+        )));
     }
     // One derivation, two consumers. `era` is what `initialize` advertises
     // against and `is_modern` is what the method gate refuses on; deriving the
@@ -533,7 +534,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         params,
         id.as_ref(),
     ) {
-        return Err(build_response(rpc, &session_id, status));
+        return Err(unframed(build_response(rpc, &session_id, status)));
     }
 
     // Validated first, answered second. A notification carries no id and gets no
