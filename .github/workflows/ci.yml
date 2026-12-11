@@ -374,6 +374,10 @@ jobs:
   docker:
     name: Docker
     runs-on: avrea-ubuntu-latest-4-vcpu
+    # Build, scan, push, sign and verify took about 5 minutes on v3.5.3 until
+    # an unbounded cosign verify stalled the job to GitHub's 6-hour limit.
+    # Every step below is bounded; this caps the job well under that.
+    timeout-minutes: 60
     # The only image publisher (MIK-8831 REL), for a pushed release tag only:
     # the whole job, so neither a branch push nor a dispatch ever holds its
     # publishing permissions. docker.yml no longer publishes.
@@ -590,6 +594,10 @@ jobs:
             "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
 
       - name: Verify the release signature + SBOM attestation
+        # Bounded: each cosign call stops after 2 minutes, a failed attempt is
+        # retried twice, and the step is capped. A verify that cannot finish
+        # fails the release visibly instead of stalling it.
+        timeout-minutes: 15
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           # Exact signer identity: THIS workflow file at the pushed tag ref, so a
@@ -597,14 +605,22 @@ jobs:
           IDENTITY: https://github.com/MikkoParkkola/mcp-gateway/.github/workflows/ci.yml@${{ github.ref }}
         run: |
           set -euo pipefail
-          cosign verify \
-            --certificate-identity "${IDENTITY}" \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-            "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
-          cosign verify-attestation --type spdxjson \
-            --certificate-identity "${IDENTITY}" \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-            "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
+          for attempt in 1 2 3; do
+            if cosign verify --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" \
+              && cosign verify-attestation --timeout 2m --type spdxjson \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"; then
+              exit 0
+            fi
+            echo "verify attempt ${attempt} of 3 failed" >&2
+            [ "${attempt}" -lt 3 ] && sleep 20
+          done
+          echo "::error::cosign verify failed after 3 attempts"
+          exit 1
 
       - name: Verify every alias resolves to the signed digest
         env:
@@ -643,19 +659,29 @@ jobs:
             "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
 
       - name: Verify the full variant's signature + SBOM attestation
+        # Bounded the same way as the default image's verify above.
+        timeout-minutes: 15
         env:
           DIGEST: ${{ steps.build_full.outputs.digest }}
           IDENTITY: https://github.com/MikkoParkkola/mcp-gateway/.github/workflows/ci.yml@${{ github.ref }}
         run: |
           set -euo pipefail
-          cosign verify \
-            --certificate-identity "${IDENTITY}" \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-            "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
-          cosign verify-attestation --type spdxjson \
-            --certificate-identity "${IDENTITY}" \
-            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-            "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"
+          for attempt in 1 2 3; do
+            if cosign verify --timeout 2m \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}" \
+              && cosign verify-attestation --timeout 2m --type spdxjson \
+                --certificate-identity "${IDENTITY}" \
+                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+                "ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}"; then
+              exit 0
+            fi
+            echo "verify attempt ${attempt} of 3 failed" >&2
+            [ "${attempt}" -lt 3 ] && sleep 20
+          done
+          echo "::error::cosign verify failed after 3 attempts"
+          exit 1
 
       - name: Verify every full alias resolves to its signed digest
         env:
@@ -675,61 +701,3 @@ jobs:
               exit 1
             fi
           done <<< "${TAGS}"
-
-  publish-mcp-registry:
-    # Moved from docker.yml: it runs only after the docker job published and
-    # verified the image, on the same pushed tag.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: docker
-    runs-on: avrea-ubuntu-latest-4-vcpu
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # This binary is handed an OIDC token with publish rights to the public
-      # MCP Registry under this project's name, so it is pinned and verified.
-      # `releases/latest` resolved at run time: the token went to whatever the
-      # upstream repository had published most recently, which nobody here had
-      # reviewed. A pin alone is not enough either -- a release asset can be
-      # replaced in place -- so the checksum is what actually binds the bytes.
-      # Bumping the version means replacing the digest in the same commit,
-      # which is the review this step was missing.
-      - name: Install mcp-publisher
-        run: |
-          set -euo pipefail
-          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-          ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
-          ASSET="mcp-publisher_${OS}_${ARCH}.tar.gz"
-          # Both linux legs are pinned so a runner-label change fails loudly
-          # here rather than silently reintroducing an unverified download.
-          case "${OS}_${ARCH}" in
-            linux_amd64) SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc ;;
-            linux_arm64) SHA256=8dd75a6cf6845688b5d4e46df58d3ca26d5c8d233bb0626606e1db82c5e883e4 ;;
-            *) echo "::error::no pinned mcp-publisher checksum for ${OS}_${ARCH}"; exit 1 ;;
-          esac
-          # v1.8.1 -- the digests above are of that release's assets.
-          curl -fsSL -o "${ASSET}" \
-            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/${ASSET}"
-          printf '%s  %s\n' "${SHA256}" "${ASSET}" | sha256sum --check --strict -
-          tar xzf "${ASSET}" mcp-publisher
-          chmod +x mcp-publisher
-
-      - name: Set release metadata
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
-          jq --arg version "$VERSION" --arg image "$IMAGE" \
-            '.version = $version
-             | del(.packages[0].version)
-             | .packages[0].identifier = $image' \
-            server.json > server.tmp
-          mv server.tmp server.json
-
-      - name: Authenticate to MCP Registry
-        run: ./mcp-publisher login github-oidc
-
-      - name: Publish to MCP Registry
-        run: ./mcp-publisher publish

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The MCP Registry listing no longer waits for the whole CI run.** v3.5.2
+  and v3.5.3 were never listed because an image-signature check in the Docker
+  job stalled until GitHub's 6-hour limit. Every `cosign verify` now stops
+  after 2 minutes and is tried at most three times before the release fails,
+  and the Docker job has a time limit. The listing moved to the Release
+  workflow, which waits for the release's image on ghcr, skips prereleases,
+  and checks that the registry's latest version is the release.
+
+### Changed
+
+- **The registry entry lists every install route** (the Docker image, the npm
+  package and the crate) under a plain description.
+
 ## [3.5.3] - 2026-12-07
 
 ### Added

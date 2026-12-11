@@ -78,14 +78,14 @@ class RegistryJob(unittest.TestCase):
 
     def test_every_network_call_in_the_registry_job_is_bounded(self):
         job = job_block(RELEASE, "publish-mcp-registry")
-        for line in job.splitlines():
-            if re.search(r"\bcurl\b", line) and "http" in line:
+        for line in job.replace("\\\n", " ").splitlines():
+            if re.search(r"\bcurl\b", line):
                 self.assertRegex(line, r"--max-time \d+", line)
 
     def test_registry_job_checks_the_listing_after_publish(self):
         job = job_block(RELEASE, "publish-mcp-registry")
         publish = job.index("mcp-publisher publish")
-        readback = job.index("registry-readback.jq")
+        readback = job.rindex("registry-readback.jq")
         self.assertLess(publish, readback)
         self.assertIn("registry.modelcontextprotocol.io/v0.1/servers/", job)
 
