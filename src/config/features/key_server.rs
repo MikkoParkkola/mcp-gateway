@@ -208,6 +208,18 @@ impl KeyServerConfig {
             )
         };
         let mut out = self.malformed_criteria_warnings(roles);
+        // The verifier takes the FIRST entry with a token's issuer, so a later
+        // one is dead config. 4.0 refuses it; 3.5 keeps loading and says so.
+        for (idx, p) in self.oidc.iter().enumerate() {
+            if let Some(first) = self.oidc[..idx].iter().position(|q| q.issuer == p.issuer) {
+                out.push(format!(
+                    "key_server.oidc[{first}] and key_server.oidc[{idx}] have the same issuer \
+                     '{}'; only the first is used, so the second's settings (allowed_domains, \
+                     email_trusted, audiences) are ignored: merge them into one entry",
+                    p.issuer
+                ));
+            }
+        }
         for (i, p) in self.oidc.iter().enumerate() {
             if !p.allowed_domains.is_empty() && opted_in(&p.issuer) == Some(false) {
                 out.push(format!(
