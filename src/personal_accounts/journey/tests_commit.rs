@@ -9,6 +9,7 @@ use super::tests::{
     K1, T0, create, fresh, limits, on_disk, owner, refused, reload, sealed_grant, start,
 };
 use super::{ConsentExpectation, Consumed, JourneyReason, JourneyRefusal, JourneyStatus};
+use crate::personal_accounts::consent::FenceCause;
 
 fn alice() -> AccountKey {
     owner("alice", "google")
@@ -128,14 +129,47 @@ fn t_c05b_a_stale_journey_is_fenced_by_a_newer_generation_and_does_not_overwrite
         &grant(&"11".repeat(16)),
         &older.journey_id,
     );
-    // THEN: fenced; the newer generation survives; the journey ends failed.
-    assert_eq!(outcome, Ok(JourneyCommit::Fenced));
+    // THEN: fenced by a change, not a disconnect; the newer generation
+    // survives; the journey ends failed.
+    assert_eq!(outcome, Ok(JourneyCommit::Fenced(FenceCause::Changed)));
     assert_eq!(generation(&store), Some("22".repeat(16)));
     let record = &on_disk(&store, &config, &limits).journeys[&older.journey_id];
     assert_eq!(
         (record.status, record.reason),
         (JourneyStatus::Failed, Some(JourneyReason::SupersededGrant))
     );
+}
+
+/// A disconnect while the journey was at the provider is the one fence the
+/// callback answers by revoking the fresh tokens, so it is told apart.
+#[cfg(tp1)]
+#[test]
+fn a_journey_fenced_by_a_disconnect_reports_the_disconnect() {
+    // GIVEN: a journey consumed against `Absent`, then a grant and its revoke.
+    let (_root, _config, store) = fresh();
+    let limits = limits();
+    let journey = consumed(&store, T0);
+    store
+        .commit_grant_if_unchanged(
+            &alice(),
+            &ConsentExpectation::Absent,
+            &grant(&"22".repeat(16)),
+            None,
+        )
+        .unwrap();
+    store.revoke(&alice()).unwrap();
+    // WHEN: the journey's callback commits.
+    let outcome = store.commit_journey_grant_if(
+        T0 + 2,
+        &limits,
+        &alice(),
+        &ConsentExpectation::Absent,
+        &grant(&"11".repeat(16)),
+        &journey.journey_id,
+    );
+    // THEN
+    assert_eq!(outcome, Ok(JourneyCommit::Fenced(FenceCause::Disconnected)));
+    assert_eq!(generation(&store), None, "the account stays revoked");
 }
 
 #[cfg(tp1)]
