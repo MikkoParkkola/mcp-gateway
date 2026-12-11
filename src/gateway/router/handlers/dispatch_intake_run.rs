@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-use super::super::helpers::unframed;
 use super::{
     AppState, Arc, AuthenticatedClient, CertIdentity, Intake, IntoResponse, JudgeInputs,
     OAuthAgentIdentity, SessionId, SigningInvocationContext, StatusCode, SurfaceRequest,
@@ -12,6 +11,7 @@ use super::{
     validate_agent_identity, view_facts, warn,
 };
 use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
+use crate::gateway::router::helpers::unframed;
 
 /// The prelude, run once per request. `Err` is a finished answer the
 /// dispatcher returns as it is.
