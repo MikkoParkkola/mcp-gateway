@@ -530,6 +530,7 @@ impl EventsHub {
 
 #[path = "rpc_held.rs"]
 mod held;
+mod poll;
 mod subscribe;
 use held::Commit;
 

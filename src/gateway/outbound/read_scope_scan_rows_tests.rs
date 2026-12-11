@@ -187,6 +187,35 @@ fn the_gate_check_refuses_each_ungated_shape() {
     }
 }
 
+/// The `?` spelling of the gate is accepted as the first statement; the same
+/// gate after another statement, or a call to `judging` that does not leave
+/// on `None`, is not.
+#[test]
+fn the_gate_check_accepts_the_try_spelling_only_first() {
+    let source = r"
+        pub(crate) fn try_gated(firewall: &Firewall) -> Option<()> {
+            let (guard, mode) = judging(firewall)?;
+        }
+        pub(crate) fn late(firewall: &Firewall) -> Option<()> {
+            let early = 1;
+            let (guard, mode) = judging(firewall)?;
+        }
+        pub(crate) fn kept(firewall: &Firewall) {
+            let both = judging(firewall);
+        }
+    ";
+    let file = syn::parse_file(source).expect("the fixture parses");
+    let mut found = Entries {
+        taken: taken_names(&file.items),
+        ..Entries::default()
+    };
+    entries(&file, &mut found);
+    found.ungated.sort();
+    assert_eq!(found.gated, ["try_gated"]);
+    assert_eq!(found.ungated, ["kept", "late"]);
+    assert!(found.unsupported.is_empty(), "{:?}", found.unsupported);
+}
+
 const REAL_JUDGES: &str = r#"
 /// Whether `guard` judges frames at all.
 pub(crate) fn judges(guard: Option<&Guard>) -> bool {

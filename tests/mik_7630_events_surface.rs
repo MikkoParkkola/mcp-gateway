@@ -521,7 +521,7 @@ async fn events_list_is_filtered_by_backend_visibility() {
         .and_then(|events| events.iter().find(|e| e["name"] == EVENT))
         .cloned()
         .unwrap_or_default();
-    assert_eq!(push["delivery"], json!(["webhook"]));
+    assert_eq!(push["delivery"], json!(["webhook", "poll"]));
     assert!(push["inputSchema"].is_object() && push["payloadSchema"].is_object());
 }
 

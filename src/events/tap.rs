@@ -2,13 +2,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The occurrence tap: a bounded in-memory ring per event type, so a poll or
 //! stream reader can read occurrences no webhook subscription matched.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "events/poll and events/stream, the next steps, read it"
-    )
-)]
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -144,6 +137,9 @@ pub(super) struct Tap {
     rings: Mutex<Rings>,
     #[cfg(test)]
     hooks: TestHooks,
+    /// Test-only: every seal fails, as when no nonce can be drawn.
+    #[cfg(test)]
+    seal_fails: std::sync::atomic::AtomicBool,
 }
 
 /// Test-only: what a row counts, and one step it runs inside a read.
@@ -180,6 +176,8 @@ impl Tap {
             rings: Mutex::new(Rings::default()),
             #[cfg(test)]
             hooks: TestHooks::default(),
+            #[cfg(test)]
+            seal_fails: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -195,6 +193,10 @@ impl Tap {
     /// The cursor at `seq` of `incarnation`, for `principal` on `name`;
     /// `None` only when no nonce could be drawn.
     fn seal(&self, name: &str, principal: &str, incarnation: u64, seq: u64) -> Option<String> {
+        #[cfg(test)]
+        if self.seal_fails.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
         let mut nonce = [0_u8; NONCE_LEN];
         nonce.copy_from_slice(&secret_bytes()?[..NONCE_LEN]);
         let mut sealed = [incarnation.to_be_bytes(), seq.to_be_bytes()].concat();
@@ -473,6 +475,7 @@ impl EventsHub {
     /// start cursor lies after it, so the drain returns it; an insert after
     /// the drain has already changed the head, so the await sees it. Taking
     /// the head before the start cursor would lose an insert between them.
+    #[cfg_attr(not(test), expect(dead_code, reason = "events/stream calls it"))]
     pub(crate) fn tap_head(&self, name: &str) -> Option<watch::Receiver<u64>> {
         let seen = self.tap.generation(name);
         let offered = self.catalogue().iter().any(|d| d.name == name);
@@ -492,6 +495,21 @@ impl EventsHub {
             .hooks
             .snapshots
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Test-only: make every cursor seal fail, as when no nonce can be drawn.
+    #[cfg(test)]
+    pub(super) fn tap_fail_seals(&self, fail: bool) {
+        self.tap
+            .seal_fails
+            .store(fail, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether `cursor` was sealed for `caller` on `name`: the unseal alone,
+    /// with no ring read, for a caller who may no longer read the type.
+    pub(super) fn tap_cursor_owned(&self, caller: &Caller, name: &str, cursor: &str) -> bool {
+        let principal = caller.principal.as_deref().unwrap_or_default();
+        self.tap.open(cursor, name, principal).is_some()
     }
 
     /// Test-only: run `step` inside the next read, just before its snapshot.
@@ -558,8 +576,9 @@ impl EventsHub {
     /// occurrences or the reader's place was lost.
     ///
     /// Returns scanned, per-reader bodies; the tenant read verdict (`read_key`)
-    /// is applied by the answer path: `outbound::answer` for poll, `StreamJudge`
-    /// per frame for stream.
+    /// is applied per occurrence by the reader: `outbound::callback_frame` for
+    /// poll (the dispatcher's whole-answer judge is defence in depth), and
+    /// `StreamJudge` per frame for stream.
     ///
     /// Re-checked on every read: the type's scope through `Caller::sees`,
     /// which for a backend-scoped type re-reads the caller's API key from the
@@ -579,10 +598,28 @@ impl EventsHub {
         after: Option<&str>,
         max: usize,
     ) -> TapRead {
+        match self.tap_reader(caller, name, after) {
+            Ok(mut reader) => TapRead::Page(reader.page(self, arguments, max).await),
+            Err(denied) => denied,
+        }
+    }
+
+    /// One read of `name` for `caller` after `after`: a single ring snapshot,
+    /// then pages from it by position ([`TapReader::page`]), so every page of
+    /// one request judges the same retained occurrences and no cursor the
+    /// server minted is opened again. [`Self::read_after`] is one page of it.
+    pub(super) fn tap_reader(
+        &self,
+        caller: &Caller,
+        name: &str,
+        after: Option<&str>,
+    ) -> Result<TapReader, TapRead> {
         let principal = caller.principal.as_deref().unwrap_or_default();
         let opened = after.and_then(|cursor| self.tap.open(cursor, name, principal));
-        let refused = || TapRead::Denied {
-            cursor_was_ours: opened.is_some(),
+        let refused = || {
+            Err(TapRead::Denied {
+                cursor_was_ours: opened.is_some(),
+            })
         };
         let Some((seen, descriptor, services)) = self.admitted(caller, name) else {
             return refused();
@@ -600,55 +637,98 @@ impl EventsHub {
         }
         // An occurrence is read only under the scope its type is judged by.
         let scope = descriptor.scope;
-        let seal = |seq| {
-            self.tap
-                .seal(name, principal, snap.incarnation, seq)
-                .unwrap_or_default()
-        };
-        // Judged on this one snapshot, like `more` and `truncated`.
-        let head = seal(snap.head);
-        let empty = |cursor: String, truncated, more| {
-            TapRead::Page(TapPage {
-                occurrences: Vec::new(),
-                start: cursor.clone(),
-                cursor,
-                head: head.clone(),
-                truncated,
-                more,
-            })
-        };
-        if after.is_none() {
-            return empty(seal(snap.head), false, false);
-        }
         // `from` is exclusive: what this read owes starts after it. A place
         // the ring evicted past restarts just before the oldest retained.
-        let (from, truncated) = match opened {
-            Some((incarnation, seq)) if incarnation == snap.incarnation => {
+        let (from, truncated) = match (after, opened) {
+            (None, _) => (snap.head, false),
+            (Some(_), Some((incarnation, seq))) if incarnation == snap.incarnation => {
                 (seq.max(snap.evicted_through), seq < snap.evicted_through)
             }
             _ => (snap.evicted_through, true),
         };
-        // An unreadable clock dates nothing: come back.
-        let Ok(now) = crate::clock::utc_now() else {
-            return empty(seal(from), truncated, true);
+        Ok(TapReader {
+            principal: principal.to_owned(),
+            name: name.to_owned(),
+            at_head: after.is_none(),
+            services,
+            snap,
+            scope,
+            from,
+            truncated,
+            // Read once with the snapshot, so every page of it dates alike.
+            now: crate::clock::utc_now().ok(),
+        })
+    }
+}
+
+/// A reader of one ring snapshot, for one caller and type.
+pub(super) struct TapReader {
+    principal: String,
+    name: String,
+    /// Read without a cursor: one empty page at the head.
+    at_head: bool,
+    services: Arc<super::Services>,
+    snap: Snapshot,
+    /// The scope the type is judged by; an occurrence is read only under it.
+    scope: super::types::Visibility,
+    /// Exclusive: the next page starts after it.
+    from: u64,
+    /// The caller's place was lost; reported on the first page only.
+    truncated: bool,
+    /// The clock as of the snapshot; `None` when it could not be read.
+    now: Option<DateTime<Utc>>,
+}
+
+impl TapReader {
+    fn seal(&self, hub: &EventsHub, seq: u64) -> String {
+        hub.tap
+            .seal(&self.name, &self.principal, self.snap.incarnation, seq)
+            .unwrap_or_default()
+    }
+
+    /// The next page: up to `max` occurrences after the last page, as
+    /// [`EventsHub::read_after`] documents one.
+    pub(super) async fn page(&mut self, hub: &EventsHub, arguments: &Value, max: usize) -> TapPage {
+        // Judged on this one snapshot, like `more` and `truncated`.
+        let head = self.seal(hub, self.snap.head);
+        let (from, truncated) = (self.from, std::mem::take(&mut self.truncated));
+        let empty = |cursor: String, truncated, more| TapPage {
+            occurrences: Vec::new(),
+            start: cursor.clone(),
+            cursor,
+            head: head.clone(),
+            truncated,
+            more,
         };
-        let handle = services.alias(principal);
+        if self.at_head {
+            return empty(self.seal(hub, self.snap.head), false, false);
+        }
+        // An unreadable clock dates nothing: come back.
+        let Some(now) = self.now else {
+            return empty(self.seal(hub, from), truncated, true);
+        };
+        let services = Arc::clone(&self.services);
+        let handle = services.alias(&self.principal);
         let (mut occurrences, mut bytes, mut more, mut last) = (Vec::new(), 0_usize, false, from);
-        for entry in snap.entries.iter().filter(|e| e.seq > from) {
+        for entry in self.snap.entries.iter().filter(|e| e.seq > from) {
             // Kept serialized; a body that no longer parses is left out.
             let Some(event) = entry.decoded() else {
                 last = entry.seq;
                 continue;
             };
             let event = &event;
-            if event.scope != scope || !self.reader_admits(principal, arguments, event, now).await {
+            if event.scope != self.scope
+                || !hub
+                    .reader_admits(&self.principal, arguments, event, now)
+                    .await
+            {
                 last = entry.seq;
                 continue;
             }
             let id = event_id(event.kind, &event.upstream_id, &handle);
             let mut data = event.data.clone();
             let (attribution, attribution_keys) = attributed(&services, &data);
-            let (scan, body) = rendered(&services, event, &id, principal, &mut data, now);
+            let (scan, body) = rendered(&services, event, &id, &self.principal, &mut data, now);
             // Refused by the firewall, or too large to send: left out, and
             // never counted as owed.
             if scan == Scan::Block || body.len() > MAX_BODY {
@@ -664,7 +744,7 @@ impl EventsHub {
             bytes += body.len();
             occurrences.push(Tapped {
                 body,
-                cursor: seal(entry.seq),
+                cursor: self.seal(hub, entry.seq),
                 attribution,
                 attribution_keys,
             });
@@ -672,18 +752,19 @@ impl EventsHub {
         }
         // Sealed afresh on every read, so a reader whose place did not move
         // cannot tell a quiet interval from activity hidden from it.
-        let cursor = seal(if occurrences.is_empty() && !truncated {
+        let at = if occurrences.is_empty() && !truncated {
             from
         } else {
             last
-        });
-        TapRead::Page(TapPage {
+        };
+        self.from = last;
+        TapPage {
             occurrences,
-            cursor,
+            cursor: self.seal(hub, at),
             head,
-            start: seal(from),
+            start: self.seal(hub, from),
             truncated,
             more,
-        })
+        }
     }
 }

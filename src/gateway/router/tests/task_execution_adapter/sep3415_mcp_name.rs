@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! SEP-3415: a modern `events/subscribe` or `events/unsubscribe` carries
+//! SEP-3415: a modern `events/subscribe`, `events/unsubscribe` or
+//! `events/poll` carries
 //! `Mcp-Name` = `params.name`. A header that disagrees with the body, or is
 //! missing, is refused 400 `HeaderMismatch` (-32020) before the hub reads the
 //! request; a matching one reaches the hub.
@@ -70,7 +71,7 @@ fn assert_header_mismatch(status: StatusCode, body: &Value, what: &str) {
 #[tokio::test]
 async fn sep3415_a_mismatched_mcp_name_on_events_is_header_mismatch_32020() {
     let (state, _store) = with_events().await;
-    for method in ["events/subscribe", "events/unsubscribe"] {
+    for method in ["events/subscribe", "events/unsubscribe", "events/poll"] {
         let (status, body) = send(&state, method, Some("other.event")).await;
         assert_header_mismatch(status, &body, method);
     }
@@ -79,28 +80,33 @@ async fn sep3415_a_mismatched_mcp_name_on_events_is_header_mismatch_32020() {
 #[tokio::test]
 async fn sep3415_a_missing_mcp_name_on_events_is_header_mismatch_32020() {
     let (state, _store) = with_events().await;
-    for method in ["events/subscribe", "events/unsubscribe"] {
+    for method in ["events/subscribe", "events/unsubscribe", "events/poll"] {
         let (status, body) = send(&state, method, None).await;
         assert_header_mismatch(status, &body, method);
     }
 }
 
-/// Twin: a subscribe with a matching header passes the check and is answered
-/// by the hub itself, with its `NotFound` for an event no catalogue offers; a
-/// stubbed or refused dispatch does not answer that. A matching unsubscribe
-/// removing a live subscription is proved end to end in
-/// `tests/mik_7630_events_subscribe.rs`, which has a callback receiver.
+/// Twin: with a matching header, subscribe and poll get past the check and the
+/// hub itself answers `NotFound` (-32023) for the unlisted event; a stubbed or
+/// refused dispatch could not give that answer. Unsubscribe of a live
+/// subscription is covered end to end in `tests/mik_7630_events_subscribe.rs`.
 #[tokio::test]
 async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
     let (state, _store) = with_events().await;
-    let (status, body) = send(&state, "events/subscribe", Some(EVENT)).await;
-    std::assert_eq!(status, StatusCode::OK, "{body}");
-    std::assert_eq!(body.pointer("/error/code"), Some(&json!(-32023)), "{body}");
-    std::assert_eq!(
-        body.pointer("/error/message"),
-        Some(&json!("NotFound")),
-        "{body}"
-    );
+    for method in ["events/subscribe", "events/poll"] {
+        let (status, body) = send(&state, method, Some(EVENT)).await;
+        std::assert_eq!(status, StatusCode::OK, "{method}: {body}");
+        std::assert_eq!(
+            body.pointer("/error/code"),
+            Some(&json!(-32023)),
+            "{method}: {body}"
+        );
+        std::assert_eq!(
+            body.pointer("/error/message"),
+            Some(&json!("NotFound")),
+            "{method}: {body}"
+        );
+    }
 }
 
 /// With events off (no hub, the default) the events methods are not served
@@ -109,7 +115,7 @@ async fn sep3415_a_matching_mcp_name_on_events_reaches_the_hub() {
 #[tokio::test]
 async fn sep3415_with_events_off_a_mismatched_mcp_name_is_still_method_not_found() {
     let (state, _store) = fixture_state(&two_principal_auth()).await;
-    for method in ["events/subscribe", "events/unsubscribe"] {
+    for method in ["events/subscribe", "events/unsubscribe", "events/poll"] {
         let (status, body) = send(&state, method, Some("other.event")).await;
         std::assert_ne!(status, StatusCode::BAD_REQUEST, "{method}: {body}");
         std::assert_eq!(

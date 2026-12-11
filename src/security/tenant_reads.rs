@@ -70,6 +70,21 @@ pub(crate) enum ReadVerdict {
     Unattributable,
 }
 
+/// What [`ReadHistory::reserve`] does with a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// Count it and reserve its tenants under a ticket, over or not
+    /// (observe mode).
+    Reserve,
+    /// Count it and reserve its tenants unless it is over (block mode).
+    RefuseOver,
+    /// Count it only, against the caller's current tenant history: nothing
+    /// reserved, no principal admitted and no unread frame counted. It skips
+    /// admission, so passing it does not promise a later reserve admits a new
+    /// caller: that one is still refused while the principal table is full.
+    LookAhead,
+}
+
 /// What a blocked frame leaves behind for the rejection audit: the verdict
 /// and the hashed denied tenants, never the content.
 #[derive(Clone, PartialEq, Eq)]
@@ -170,7 +185,9 @@ impl Principal {
 pub(crate) struct Reservation {
     /// The frame makes more than one tenant live for the principal.
     pub(crate) over: bool,
-    /// The frame's reservation; `None` when it named nothing or was refused.
+    /// The frame's reservation; `None` when it named nothing or was refused,
+    /// and always under [`Check::LookAhead`], even for a frame within the
+    /// limit.
     pub(crate) ticket: Option<ReadTicket>,
 }
 
@@ -250,19 +267,26 @@ impl ReadHistory {
         Some(self.principals.entry(key.to_owned()).or_default())
     }
 
-    /// Count the frame against `key`'s live tenants and, unless it is over
-    /// and `refuse_over` is set, reserve its tenants under a ticket; both
-    /// under one shard guard, so two concurrent frames serialize. `None`
-    /// when the history is full of live principals (unattributable). Only the
-    /// outbound judge holds a [`ReadsToken`](crate::gateway::outbound::ReadsToken).
+    /// Count the frame against `key`'s live tenants and, as `check` says,
+    /// reserve its tenants under a ticket; both under one shard guard, so two
+    /// concurrent frames serialize. `None` when the history is full of live
+    /// principals (unattributable); a [`Check::LookAhead`] admits no principal,
+    /// so it always answers. Only the outbound judge holds a
+    /// [`ReadsToken`](crate::gateway::outbound::ReadsToken).
     pub(crate) fn reserve(
         self: &Arc<Self>,
         _token: &crate::gateway::outbound::ReadsToken,
         key: &str,
         attribution: &ReadAttribution,
         window: Duration,
-        refuse_over: bool,
+        check: Check,
     ) -> Option<Reservation> {
+        if check == Check::LookAhead {
+            return Some(Reservation {
+                over: self.looked_ahead(key, attribution, window),
+                ticket: None,
+            });
+        }
         let now = self.now();
         let mut hashes: Vec<String> = attribution.tenants.iter().cloned().collect();
         if attribution.uninspected {
@@ -276,7 +300,7 @@ impl ReadHistory {
         principal.expire(now, window);
         let fresh = hashes.iter().filter(|h| !principal.holds(h)).count();
         let over = principal.live() + fresh > 1;
-        if (over && refuse_over) || hashes.is_empty() {
+        if (over && check == Check::RefuseOver) || hashes.is_empty() {
             return Some(Reservation { over, ticket: None });
         }
         let mut reserved = Vec::with_capacity(hashes.len());
@@ -316,6 +340,34 @@ impl ReadHistory {
         self.principals
             .get(key)
             .map_or((0, 0), |p| (p.committed.len(), p.pending.len()))
+    }
+
+    /// How many principals the history holds.
+    #[cfg(test)]
+    pub(crate) fn principal_count(&self) -> usize {
+        self.principals.len()
+    }
+
+    /// [`Check::LookAhead`]: whether a frame of `attribution` would be over
+    /// for `key` now, with nothing reserved, no principal admitted and no
+    /// unread frame counted. Expiry is cleanup, not a reservation, so it runs
+    /// as in `reserve`.
+    fn looked_ahead(&self, key: &str, attribution: &ReadAttribution, window: Duration) -> bool {
+        let now = self.now();
+        let unread = usize::from(attribution.uninspected);
+        let (live, fresh) = match self.principals.get_mut(key) {
+            Some(mut principal) => {
+                principal.expire(now, window);
+                let fresh = attribution
+                    .tenants
+                    .iter()
+                    .filter(|h| !principal.holds(h))
+                    .count();
+                (principal.live(), fresh)
+            }
+            None => (0, attribution.tenants.len()),
+        };
+        live + fresh + unread > 1
     }
 }
 
@@ -381,8 +433,10 @@ impl Drop for TicketInner {
 
 #[cfg(feature = "firewall")]
 tokio::task_local! {
-    /// The attribution the request in this scope read before transforms.
-    static READS: RefCell<(Arc<Firewall>, ReadAttribution)>;
+    /// The attribution the request in this scope read before transforms, and
+    /// how many events of its `events/poll` page had their pre-redaction
+    /// reads noted ([`note_redacted_page`]).
+    static READS: RefCell<(Arc<Firewall>, ReadAttribution, usize)>;
 }
 
 #[cfg(feature = "firewall")]
@@ -395,7 +449,7 @@ pub(crate) async fn with_read_scope<F: Future>(
 ) -> (F::Output, ReadAttribution) {
     READS
         .scope(
-            RefCell::new((firewall, ReadAttribution::default())),
+            RefCell::new((firewall, ReadAttribution::default(), 0)),
             async {
                 let output = future.await;
                 let noted = READS.with(|cell| std::mem::take(&mut cell.borrow_mut().1));
@@ -414,7 +468,7 @@ pub(crate) fn note_read(value: &Value) -> Option<ReadAttribution> {
     READS
         .try_with(|cell| {
             let mut cell = cell.borrow_mut();
-            let (firewall, noted) = &mut *cell;
+            let (firewall, noted, _) = &mut *cell;
             let guard = firewall.tenant_guard();
             if !guard.attributes() {
                 return None;
@@ -434,7 +488,7 @@ pub(crate) fn note_read(value: &Value) -> Option<ReadAttribution> {
 pub(crate) fn note_restored(stored: Option<&ReadAttribution>) {
     let _ = READS.try_with(|cell| {
         let mut cell = cell.borrow_mut();
-        let (firewall, noted) = &mut *cell;
+        let (firewall, noted, _) = &mut *cell;
         if !firewall.tenant_guard().attributes() {
             return;
         }
@@ -482,6 +536,35 @@ pub(crate) fn note_attribution(read: Option<ReadAttribution>) {
 pub(crate) fn noted() -> Option<ReadAttribution> {
     READS.try_with(|cell| cell.borrow().1.clone()).ok()
 }
+
+/// Note the pre-redaction reads of one event of an `events/poll` page, the
+/// event already judged on its own: inside that page's noted events a
+/// redaction marker stands for them ([`noted_events`]). `None` notes nothing
+/// and arms nothing. Only the poll handler calls this, once per event served.
+#[cfg(feature = "firewall")]
+pub(crate) fn note_redacted_page(read: Option<&ReadAttribution>) {
+    let Some(read) = read else {
+        return;
+    };
+    let _ = READS.try_with(|cell| {
+        let mut cell = cell.borrow_mut();
+        cell.1.extend(read);
+        cell.2 += 1;
+    });
+}
+
+/// How many events of the answer in this scope had their reads noted: the
+/// judge blanks markers only inside that many leading `result.events`, and
+/// only when they are all the events. `0` outside a scope: every other
+/// answer fails closed.
+#[cfg(feature = "firewall")]
+pub(crate) fn noted_events() -> usize {
+    READS.try_with(|cell| cell.borrow().2).unwrap_or(0)
+}
+
+/// Without the firewall nothing is attributed.
+#[cfg(not(feature = "firewall"))]
+pub(crate) fn note_redacted_page(_read: Option<&ReadAttribution>) {}
 
 /// Without the firewall nothing is attributed.
 #[cfg(not(feature = "firewall"))]
