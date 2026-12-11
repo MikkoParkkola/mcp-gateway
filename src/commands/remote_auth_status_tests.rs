@@ -74,13 +74,13 @@ async fn a_200_is_judged_by_its_auth_facts() {
     let no_facts = "the gateway's answer has no usable auth facts";
     let not_checked = "the gateway did not check the key";
     for (case, body, exit, verdict, reason) in [
-        ("signed in", SIGNED_IN, CliExit::Ok, "accepted", "signed this key in"),
+        ("signed in", SIGNED_IN, CliExit::Ok, "accepted", "verdict: accepted\n"),
         (
             "signed in, with a may-have-run marker",
             r#"{"disposition":"may_have_run","auth":{"enabled":true,"signed_in":true}}"#,
             CliExit::Ok,
             "accepted",
-            "signed this key in",
+            "verdict: accepted\n",
         ),
         (
             "auth off",
@@ -312,42 +312,120 @@ impl crate::config::keychain::KeychainRead for NoKeys {
     }
 }
 
-/// The verdict names where the key came from and shows it only as the fixed mask: `MCP_GATEWAY_TOKEN` when set,
-/// else the saved login, which is sent to the gateway it was saved for.
+/// Design2's document: the credential's source, the key masked (its last 4 characters only when it has at least 16,
+/// else `****`), the gateway as resolved, and the verdict; field by field under `--json`.
 #[tokio::test]
-async fn the_source_is_named_and_the_key_masked() {
+async fn the_document_names_the_source_and_masks_the_key() {
     use super::super::cli_exit::saved_login::Installed;
     use super::super::cli_exit::saved_login::fixture::{files_profile, private_dir};
-    const SAVED: &str = "saved-key-10642-c4";
+    const LONG: &str = "abcdefghijklmnopwxyz";
+    const SAVED: &str = "saved-key-10642-c4-tail";
     let gw = gateway(json(200, SIGNED_IN)).await;
-    let env = printed(&probe(&gw.base).await);
+    let base = gw.base.clone();
+    for (case, key, mask) in [("20 characters", LONG, "****wxyz"), ("8 characters", "short-k8", "****")] {
+        let out = status(&["--gateway", &base], Ok(key.to_string())).await;
+        check_eq!(
+            (out.exit(), printed(&out), out.stderr()),
+            (
+                CliExit::Ok,
+                format!("credential: MCP_GATEWAY_TOKEN\nkey: {mask}\ngateway: {base}\nverdict: accepted\n"),
+                ""
+            ),
+            "{case}"
+        );
+    }
+    let out = status(&["--gateway", &base, "--json"], Ok(LONG.to_string())).await;
+    let doc: serde_json::Value = serde_json::from_slice(out.stdout()).unwrap_or_default();
+    check_eq!(
+        doc,
+        serde_json::json!({
+            "schema_version": 1,
+            "gateway": base,
+            "credential": {"source": "env", "masked": "****wxyz"},
+            "verdict": "accepted",
+            "reason": null,
+        }),
+        "--json, accepted"
+    );
+    let refused = gateway(json(401, "{}")).await;
+    let out = status(&["--gateway", &refused.base, "--json"], Ok("short-k8".to_string())).await;
+    let doc: serde_json::Value = serde_json::from_slice(out.stdout()).unwrap_or_default();
+    check_eq!(
+        (out.exit(), doc),
+        (
+            CliExit::AuthRefused,
+            serde_json::json!({
+                "schema_version": 1,
+                "gateway": refused.base,
+                "credential": {"source": "env", "masked": "****"},
+                "verdict": "rejected",
+                "reason": "the gateway refused this key",
+            })
+        ),
+        "--json, rejected"
+    );
+    let out = probe(&refused.base).await;
     check!(
-        env.contains("MCP_GATEWAY_TOKEN") && env.contains("********") && !env.contains(TOKEN),
-        "the environment token: {env:?}"
+        printed(&out).ends_with("verdict: rejected (the gateway refused this key)\n"),
+        "text, rejected: {:?}",
+        printed(&out)
+    );
+    let prefixed = format!("{base}/gw");
+    let out = probe(&prefixed).await;
+    check!(
+        printed(&out).contains(&format!("gateway: {prefixed}\n")),
+        "a path prefix is shown: {:?}",
+        printed(&out)
     );
     let dir = private_dir();
-    files_profile(dir.path(), &gw.base, SAVED.as_bytes());
+    files_profile(dir.path(), &base, SAVED.as_bytes());
     let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
-    let out = status(&["--gateway", &gw.base], Err(TokenError::Missing)).await;
-    let saved = printed(&out);
-    check_eq!(out.exit(), CliExit::Ok, "the saved login: {saved:?}");
-    check!(
-        saved.contains("saved login") && saved.contains("********") && !saved.contains(SAVED),
-        "the saved login: {saved:?}"
-    );
-    check_eq!(gw.requests().len(), 2, "both probes went out");
-    let json_out = status(&["--gateway", &gw.base, "--json"], ok_token()).await;
-    let document: serde_json::Value =
-        serde_json::from_slice(json_out.stdout()).unwrap_or_default();
+    let out = status(&["--gateway", &base], Err(TokenError::Missing)).await;
     check_eq!(
+        (out.exit(), printed(&out)),
         (
-            json_out.exit(),
-            document["schema_version"].as_i64(),
-            document["verdict"].as_str()
+            CliExit::Ok,
+            format!("credential: saved login (default)\nkey: ****tail\ngateway: {base}\nverdict: accepted\n")
         ),
-        (CliExit::Ok, Some(1), Some("accepted")),
-        "--json: {document}"
+        "the saved login"
     );
+    let out = status(&["--gateway", &base, "--json"], Err(TokenError::Missing)).await;
+    let doc: serde_json::Value = serde_json::from_slice(out.stdout()).unwrap_or_default();
+    check_eq!(
+        doc["credential"].clone(),
+        serde_json::json!({"source": "saved_login", "masked": "****tail"}),
+        "the saved login, --json"
+    );
+    finish();
+}
+
+/// The key never reaches stdout or stderr, in text or `--json`, at 200 and 401, from a gateway that echoes the
+/// bearer back in every field a command could print.
+#[tokio::test]
+async fn an_echoing_gateway_never_gets_the_key_printed() {
+    use super::super::cli_exit::saved_login::fixture::echoing;
+    const KEY: &str = "echo-me-key-10642-abcd";
+    for status_code in [200, 401] {
+        let (base, seen, _server) = echoing(status_code).await;
+        for json_flag in [false, true] {
+            let mut flags = vec!["--gateway", base.as_str()];
+            if json_flag {
+                flags.push("--json");
+            }
+            let out = status(&flags, Ok(KEY.to_string())).await;
+            check!(
+                !printed(&out).contains(KEY) && !out.stderr().contains(KEY),
+                "{status_code} json={json_flag}: {:?} / {:?}",
+                printed(&out),
+                out.stderr()
+            );
+        }
+        check_eq!(
+            seen.lock().expect("lock").clone(),
+            vec![KEY.to_string(); 2],
+            "{status_code}: the key was sent as the bearer"
+        );
+    }
     finish();
 }
 
