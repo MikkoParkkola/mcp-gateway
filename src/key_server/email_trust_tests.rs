@@ -275,6 +275,38 @@ fn combined_rule_stops_only_when_its_other_criteria_match() {
     );
 }
 
+/// The same pair for role mapping: a combined group-and-email rule stops
+/// once its group matches, and is passed over when its group misses.
+#[test]
+fn combined_role_rule_stops_only_when_its_other_criteria_match() {
+    let bob = id(
+        IDP,
+        &json!({"email": "bob@corp.example", "groups": ["engineers"]}),
+    );
+    let roles = |group: &str| ControlPlaneRoleMappingConfig {
+        rules: vec![
+            ControlPlaneRoleRule {
+                issuer: IDP.to_string(),
+                group: Some(group.to_string()),
+                email: Some("bob@corp.example".to_string()),
+                domain: None,
+                role: ControlPlaneRole::Auditor,
+            },
+            role_rule(IDP, None, Some("engineers"), ControlPlaneRole::Admin),
+        ],
+    };
+    assert_eq!(
+        roles("engineers").resolve_role(&bob),
+        None,
+        "group matches: stop"
+    );
+    assert_eq!(
+        roles("admins").resolve_role(&bob),
+        Some(ControlPlaneRole::Admin),
+        "group misses: continue"
+    );
+}
+
 /// Membership (`allowed_domains`) applies the same rule.
 #[test]
 fn allowed_domains_refuses_an_untrusted_address() {

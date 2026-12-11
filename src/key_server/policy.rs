@@ -15,7 +15,7 @@
 //!
 //! | Field | Meaning |
 //! |-------|---------|
-//! | `domain` | Email domain suffix (e.g., `"company.com"`) |
+//! | `domain` | Exact email domain (e.g., `"company.com"`); subdomains do not match |
 //! | `issuer` | Exact OIDC issuer URL |
 //! | `email` | Exact email address |
 //! | `group` | Any group in the identity's `groups` list |
