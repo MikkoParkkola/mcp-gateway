@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `mcp-gateway api` rows, part validate: a capability save with the `validate`
 //! query checks and writes nothing, so its failures are a read's.
 
