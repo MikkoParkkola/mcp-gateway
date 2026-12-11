@@ -154,6 +154,10 @@ class RegistryJq(unittest.TestCase):
         self.assertEqual(self.readback(self.response()), 0)
 
     def test_readback_rejects_a_stale_or_short_listing(self):
+        # The programs must exist and accept the good sample first, so a
+        # missing file (jq exits non-zero) cannot pass the rejections below.
+        self.assertTrue((ROOT / "scripts/release/registry-readback.jq").is_file())
+        self.assertEqual(self.readback(self.response()), 0)
         self.assertNotEqual(self.readback(self.response(version="9.9.8")), 0)
         self.assertNotEqual(self.readback(self.response(digest="sha256:other")), 0)
         short = self.response()
