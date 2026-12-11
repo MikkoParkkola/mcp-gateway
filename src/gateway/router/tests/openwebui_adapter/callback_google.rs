@@ -235,3 +235,6 @@ async fn google_reconnect_as_the_same_account_connects() {
     let token = gw.fixture.access_token(&key_of(&gw, ALICE, WORK)).await;
     assert_eq!(token.as_deref(), Some("fresh-access-2-9e4a"));
 }
+
+#[path = "callback_google_review.rs"]
+mod review;

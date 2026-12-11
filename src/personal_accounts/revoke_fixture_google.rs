@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The Google flavour of the consent fixture: descriptors with provider
-//! `google` and an `https://` scope, metadata naming a JWKS served on
-//! loopback, and grant answers carrying an ID token that key signed.
+//! `google` and an `https://` scope, metadata naming a JWKS that only the
+//! fake provider transport serves, and grant answers carrying an ID token
+//! that key signed.
 
 use std::sync::Arc;
 
-use axum::Router;
-use axum::routing::get;
 use serde_json::{Value, json};
 
 use super::{Flavour, ISSUER, RevocationEndpoint, RevokeFixture, offline};
-use crate::gateway::oauth::{GatewayKeyPair, jwks_handler};
+use crate::gateway::oauth::GatewayKeyPair;
 
 pub(crate) const GOOGLE_CLIENT: &str = "fixture-google-client";
 pub(crate) const GOOGLE_SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
+/// Reachable through the fake `ProviderHttp` only: no socket serves it.
+pub(crate) const JWKS_URL: &str = "https://accounts.fixture.test/jwks";
 
 /// An ES256 ID token from `key` with the standard claims plus `extra`.
 fn sign(key: &GatewayKeyPair, extra: &Value) -> String {
@@ -33,21 +34,10 @@ fn sign(key: &GatewayKeyPair, extra: &Value) -> String {
 
 impl RevokeFixture {
     /// [`Self::start_journeys`] for Google descriptors, with the ID-token key
-    /// published at a loopback JWKS the discovery document names.
+    /// published at the JWKS the discovery document names.
     pub(crate) async fn start_google_journeys(account_ids: &[&str], resource: &str) -> Self {
         let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let addr = listener.local_addr().expect("local_addr");
-        let jwks = Router::new()
-            .route("/jwks", get(jwks_handler))
-            .with_state(Arc::clone(&key));
-        tokio::spawn(async move { axum::serve(listener, jwks).await.expect("serve") });
-        let flavour = Flavour::Google {
-            jwks_uri: format!("http://{addr}/jwks"),
-            key,
-        };
+        let flavour = Flavour::Google { key };
         let endpoint = RevocationEndpoint::Configured;
         Self::build(
             account_ids,
