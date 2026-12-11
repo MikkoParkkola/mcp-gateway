@@ -808,6 +808,8 @@ mod fetch_uv_real_rows;
 #[cfg(test)]
 mod fetch_uv_rows;
 #[cfg(test)]
+pub(crate) mod route_seam;
+#[cfg(test)]
 mod start_rows;
 // The rows plant the plan's fault, which only a debug build has.
 #[cfg(all(test, debug_assertions))]
