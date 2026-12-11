@@ -399,7 +399,9 @@ fn keep_outcome_holds_the_code_when_the_reader_leaves() {
             let pipe = &mut Failing(std::io::ErrorKind::BrokenPipe);
             let actual = emit_to(&printed, false, &["tok-10642"], mode, pipe, &mut err);
             if actual != expected || !err.is_empty() {
-                wrong.push(format!("{code:?} under {mode:?} gave {actual:?} and {err:?}"));
+                wrong.push(format!(
+                    "{code:?} under {mode:?} gave {actual:?} and {err:?}"
+                ));
             }
         }
     }
@@ -666,7 +668,12 @@ fn the_percent_decoder_keeps_what_it_cannot_decode() {
         (b"", b""),
     ];
     for (input, want) in cases {
-        assert_eq!(percent_decoded(input), want, "{:?}", String::from_utf8_lossy(input));
+        assert_eq!(
+            percent_decoded(input),
+            want,
+            "{:?}",
+            String::from_utf8_lossy(input)
+        );
     }
     // A key spelled as percent-encoded UTF-8 in the output is the key all the same.
     let out = CliOutcome::probed(

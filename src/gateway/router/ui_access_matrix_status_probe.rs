@@ -72,14 +72,16 @@ async fn status_route_answers_by_bearer_never_by_certificate() {
                 }
                 let (status, body) =
                     send(&router, builder.body(Body::empty()).expect("builds")).await;
-                let auth = serde_json::from_slice::<Value>(&body).ok().and_then(|value| {
-                    let auth = &value["auth"];
-                    Some([
-                        auth["admin"].as_bool()?,
-                        auth["enabled"].as_bool()?,
-                        auth["signed_in"].as_bool()?,
-                    ])
-                });
+                let auth = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|value| {
+                        let auth = &value["auth"];
+                        Some([
+                            auth["admin"].as_bool()?,
+                            auth["enabled"].as_bool()?,
+                            auth["signed_in"].as_bool()?,
+                        ])
+                    });
                 let with = if cert { " +cert" } else { "" };
                 got.push((format!("{name} {label}{with}"), (status.as_u16(), auth)));
             }

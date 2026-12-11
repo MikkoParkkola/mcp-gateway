@@ -143,7 +143,11 @@ impl CliOutcome {
             .any(|secret| WITHHELD.contains(secret.as_str()));
         Self {
             stdout: Vec::new(),
-            stderr: if quiet { String::new() } else { WITHHELD.to_owned() },
+            stderr: if quiet {
+                String::new()
+            } else {
+                WITHHELD.to_owned()
+            },
             exit,
         }
     }
@@ -637,7 +641,10 @@ pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
 /// [`without_webui_outcome`], printed: exit 1.
 #[cfg_attr(
     feature = "webui",
-    allow(dead_code, reason = "only the arms of a build without the web UI call it")
+    allow(
+        dead_code,
+        reason = "only the arms of a build without the web UI call it"
+    )
 )]
 pub(crate) fn without_webui(command: &str, json: bool) -> std::process::ExitCode {
     emit(&without_webui_outcome(command, json), json, &[])

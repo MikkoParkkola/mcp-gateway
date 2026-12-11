@@ -42,7 +42,10 @@ fn judged(out: &CliOutcome, exit: CliExit, verdict: &str, reason: &str, case: &s
         text.contains(verdict) && text.contains(reason),
         "{case}: want {verdict} / {reason} in {text:?}"
     );
-    check!(!text.contains(TOKEN), "{case}: the key was printed: {text:?}");
+    check!(
+        !text.contains(TOKEN),
+        "{case}: the key was printed: {text:?}"
+    );
 }
 
 /// A gateway that sends `status` with a body shorter than it declares, then closes: the answer is lost after its
@@ -76,7 +79,13 @@ async fn a_200_is_judged_by_its_auth_facts() {
     let no_facts = "the gateway's answer has no usable auth facts";
     let not_checked = "the gateway did not check the key";
     for (case, body, exit, verdict, reason) in [
-        ("signed in", SIGNED_IN, CliExit::Ok, "accepted", "verdict: accepted\n"),
+        (
+            "signed in",
+            SIGNED_IN,
+            CliExit::Ok,
+            "accepted",
+            "verdict: accepted\n",
+        ),
         (
             "signed in, with a may-have-run marker",
             r#"{"disposition":"may_have_run","auth":{"enabled":true,"signed_in":true}}"#,
@@ -98,7 +107,13 @@ async fn a_200_is_judged_by_its_auth_facts() {
             "unchecked",
             not_checked,
         ),
-        ("no auth member", r#"{"items":[]}"#, CliExit::Gateway, "unchecked", no_facts),
+        (
+            "no auth member",
+            r#"{"items":[]}"#,
+            CliExit::Gateway,
+            "unchecked",
+            no_facts,
+        ),
         (
             "signed_in as text",
             r#"{"auth":{"enabled":true,"signed_in":"true"}}"#,
@@ -113,7 +128,13 @@ async fn a_200_is_judged_by_its_auth_facts() {
             "unchecked",
             no_facts,
         ),
-        ("not JSON", "signed_in true", CliExit::Gateway, "unchecked", no_facts),
+        (
+            "not JSON",
+            "signed_in true",
+            CliExit::Gateway,
+            "unchecked",
+            no_facts,
+        ),
     ] {
         let gw = gateway(json(200, body)).await;
         judged(&probe(&gw.base).await, exit, verdict, reason, case);
@@ -137,7 +158,14 @@ async fn other_answers_take_the_shared_table() {
     let refused = "the gateway refused this key";
     let forbidden = "this key lacks permission on this gateway";
     for (case, status_code, body, exit, verdict, reason) in [
-        ("401", 401, r#"{"message":"denied"}"#, CliExit::AuthRefused, "rejected", refused),
+        (
+            "401",
+            401,
+            r#"{"message":"denied"}"#,
+            CliExit::AuthRefused,
+            "rejected",
+            refused,
+        ),
         (
             "401 with a may-have-run marker",
             401,
@@ -146,7 +174,14 @@ async fn other_answers_take_the_shared_table() {
             "rejected",
             refused,
         ),
-        ("403", 403, "{}", CliExit::AuthRefused, "rejected", forbidden),
+        (
+            "403",
+            403,
+            "{}",
+            CliExit::AuthRefused,
+            "rejected",
+            forbidden,
+        ),
         (
             "403 naming an unsupported version",
             403,
@@ -205,7 +240,13 @@ async fn other_answers_take_the_shared_table() {
 async fn lost_answers_keep_the_status_they_carried() {
     let unreachable = "the gateway could not be reached";
     for (case, status_code, exit, verdict, reason) in [
-        ("cut 401", 401, CliExit::AuthRefused, "rejected", "the gateway refused this key"),
+        (
+            "cut 401",
+            401,
+            CliExit::AuthRefused,
+            "rejected",
+            "the gateway refused this key",
+        ),
         (
             "cut 403",
             403,
@@ -266,7 +307,11 @@ async fn refusals_before_the_probe_print_the_shared_error() {
     let blank_json = status(&["--gateway", &gw.base, "--json"], Err(TokenError::Blank)).await;
     let error: serde_json::Value = serde_json::from_str(blank_json.stderr()).unwrap_or_default();
     check_eq!(
-        (blank_json.exit(), blank_json.stdout(), error["schema_version"].as_i64()),
+        (
+            blank_json.exit(),
+            blank_json.stdout(),
+            error["schema_version"].as_i64()
+        ),
         (CliExit::Usage, &b""[..], Some(1)),
         "blank token, --json: the shared JSON error"
     );
@@ -284,18 +329,31 @@ async fn refusals_before_the_probe_print_the_shared_error() {
     )
     .await;
     check_eq!(
-        (lone.exit(), lone.stdout(), lone.stderr().starts_with("error: ")),
+        (
+            lone.exit(),
+            lone.stdout(),
+            lone.stderr().starts_with("error: ")
+        ),
         (CliExit::Usage, &b""[..], true),
         "a lone client certificate: {}",
         lone.stderr()
     );
     let no_ca = status(
-        &["--gateway", "https://127.0.0.1:9", "--ca-cert", "/nonexistent/ca.pem"],
+        &[
+            "--gateway",
+            "https://127.0.0.1:9",
+            "--ca-cert",
+            "/nonexistent/ca.pem",
+        ],
         ok_token(),
     )
     .await;
     check_eq!(
-        (no_ca.exit(), no_ca.stdout(), no_ca.stderr().starts_with("error: ")),
+        (
+            no_ca.exit(),
+            no_ca.stdout(),
+            no_ca.stderr().starts_with("error: ")
+        ),
         (CliExit::LocalFailure, &b""[..], true),
         "an unreadable CA file: {}",
         no_ca.stderr()
@@ -325,13 +383,18 @@ async fn the_document_names_the_source_and_masks_the_key() {
     const SAVED: &str = "saved-key-10642-c4-tail";
     let gw = gateway(json(200, SIGNED_IN)).await;
     let base = gw.base.clone();
-    for (case, key, mask) in [("20 characters", LONG, "****wxyz"), ("8 characters", "short-k8", "****")] {
+    for (case, key, mask) in [
+        ("20 characters", LONG, "****wxyz"),
+        ("8 characters", "short-k8", "****"),
+    ] {
         let out = status(&["--gateway", &base], Ok(key.to_string())).await;
         check_eq!(
             (out.exit(), printed(&out), out.stderr()),
             (
                 CliExit::Ok,
-                format!("credential: MCP_GATEWAY_TOKEN\nkey: {mask}\ngateway: {base}\nverdict: accepted\n"),
+                format!(
+                    "credential: MCP_GATEWAY_TOKEN\nkey: {mask}\ngateway: {base}\nverdict: accepted\n"
+                ),
                 ""
             ),
             "{case}"
@@ -351,7 +414,11 @@ async fn the_document_names_the_source_and_masks_the_key() {
         "--json, accepted"
     );
     let refused = gateway(json(401, "{}")).await;
-    let out = status(&["--gateway", &refused.base, "--json"], Ok("short-k8".to_string())).await;
+    let out = status(
+        &["--gateway", &refused.base, "--json"],
+        Ok("short-k8".to_string()),
+    )
+    .await;
     let doc: serde_json::Value = serde_json::from_slice(out.stdout()).unwrap_or_default();
     check_eq!(
         (out.exit(), doc),
@@ -388,7 +455,9 @@ async fn the_document_names_the_source_and_masks_the_key() {
         (out.exit(), printed(&out)),
         (
             CliExit::Ok,
-            format!("credential: saved login (default)\nkey: ****tail\ngateway: {base}\nverdict: accepted\n")
+            format!(
+                "credential: saved login (default)\nkey: ****tail\ngateway: {base}\nverdict: accepted\n"
+            )
         ),
         "the saved login"
     );
@@ -445,7 +514,10 @@ async fn a_key_inside_the_verdict_withholds_it_and_keeps_the_exit() {
         ("unreachable", &closed.base, CliExit::Network),
         ("auth off", &off.base, CliExit::Gateway),
     ] {
-        for flags in [vec!["--gateway", base.as_str()], vec!["--gateway", base.as_str(), "--json"]] {
+        for flags in [
+            vec!["--gateway", base.as_str()],
+            vec!["--gateway", base.as_str(), "--json"],
+        ] {
             let out = status(&flags, key()).await;
             check_eq!(
                 (out.exit(), out.stdout(), out.stderr()),
@@ -525,14 +597,23 @@ async fn a_base_with_a_query_or_fragment_is_refused_with_a_token() {
         let base = format!("{}{tail}", gw.base);
         for (case, out) in [
             ("dashboard-link", link(&["--url", &base], ok_token()).await),
-            ("events", events(&["list", "--url", &base], ok_token()).await),
+            (
+                "events",
+                events(&["list", "--url", &base], ok_token()).await,
+            ),
             (
                 "lookup",
                 lookup(&["--url", &base], EMAIL.as_bytes(), Some(TOKEN)).await,
             ),
             ("auth status", probe(&base).await),
         ] {
-            failed(&out, CliExit::Usage, QUERY_WHAT, QUERY_HOW, &format!("{case} {tail}"));
+            failed(
+                &out,
+                CliExit::Usage,
+                QUERY_WHAT,
+                QUERY_HOW,
+                &format!("{case} {tail}"),
+            );
         }
     }
     check_eq!(gw.requests().len(), 0, "no request for a query or fragment");
@@ -547,10 +628,22 @@ async fn a_path_prefix_still_reaches_each_route_and_query() {
     for flags in [
         vec!["list", "--subscription", "s1", "--url", base.as_str()],
         vec!["replay", "dl-1", "--url", base.as_str()],
-        vec!["replay", "--all", "--subscription", "s1", "--url", base.as_str()],
+        vec![
+            "replay",
+            "--all",
+            "--subscription",
+            "s1",
+            "--url",
+            base.as_str(),
+        ],
     ] {
         let out = events(&flags, ok_token()).await;
-        check_eq!(out.exit(), CliExit::Ok, "events {flags:?}: {}", out.stderr());
+        check_eq!(
+            out.exit(),
+            CliExit::Ok,
+            "events {flags:?}: {}",
+            out.stderr()
+        );
     }
     let _ = probe(&base).await;
     check_eq!(
@@ -586,7 +679,10 @@ async fn a_percent_encoded_key_in_the_gateway_is_withheld() {
     let encoded: String = KEY.bytes().map(|byte| format!("%{byte:02X}")).collect();
     let gw = gateway(json(200, SIGNED_IN)).await;
     let base = format!("{}/{encoded}", gw.base);
-    for flags in [vec!["--gateway", base.as_str()], vec!["--gateway", base.as_str(), "--json"]] {
+    for flags in [
+        vec!["--gateway", base.as_str()],
+        vec!["--gateway", base.as_str(), "--json"],
+    ] {
         let out = status(&flags, Ok(KEY.to_string())).await;
         check_eq!(
             (out.exit(), out.stdout(), out.stderr()),
@@ -620,7 +716,8 @@ async fn a_write_failure_report_is_gated_on_the_saved_key() {
     let dir = private_dir();
     files_profile(dir.path(), &gw.base, b"output");
     let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
-    let Command::Auth(AuthCommand::Status(args)) = parse(&["auth", "status", "--gateway", &gw.base])
+    let Command::Auth(AuthCommand::Status(args)) =
+        parse(&["auth", "status", "--gateway", &gw.base])
     else {
         panic!("not auth status")
     };
@@ -653,13 +750,24 @@ async fn a_write_failure_report_is_gated_on_the_saved_key() {
 async fn the_gateway_line_shows_the_parsed_url() {
     let gw = gateway(json(200, SIGNED_IN)).await;
     for (case, typed, shown) in [
-        ("line break", format!("{}/x\ny", gw.base), format!("{}/xy", gw.base)),
-        ("escape", format!("{}/x\u{1b}y", gw.base), format!("{}/x%1By", gw.base)),
+        (
+            "line break",
+            format!("{}/x\ny", gw.base),
+            format!("{}/xy", gw.base),
+        ),
+        (
+            "escape",
+            format!("{}/x\u{1b}y", gw.base),
+            format!("{}/x%1By", gw.base),
+        ),
     ] {
         let out = probe(&typed).await;
         let text = printed(&out);
         check_eq!(
-            (text.lines().count(), text.contains(&format!("gateway: {shown}\n"))),
+            (
+                text.lines().count(),
+                text.contains(&format!("gateway: {shown}\n"))
+            ),
             (4, true),
             "{case}: {text:?}"
         );
@@ -667,62 +775,5 @@ async fn the_gateway_line_shows_the_parsed_url() {
     finish();
 }
 
-/// Delta finding 1: the gateway line names the prefix the probe used, read from the request the gateway received,
-/// for a trailing slash, a doubled slash, a dot segment and a parent segment in `--gateway`.
-#[tokio::test]
-async fn the_gateway_line_is_the_prefix_probed() {
-    for tail in ["/gw/", "/gw//", "/a/./b", "/a/b/..", "/a/b/../", "/a/%2e/b", "/a//b/.."] {
-        let gw = gateway(json(200, SIGNED_IN)).await;
-        let out = probe(&format!("{}{tail}", gw.base)).await;
-        let received = gw.requests().first().map(|seen| seen.path.clone()).unwrap_or_default();
-        let prefix = received.strip_suffix("/ui/api/status").unwrap_or("<not the status route>");
-        check!(
-            printed(&out).contains(&format!("gateway: {}{prefix}\n", gw.base)),
-            "{tail}: probed {received:?}, printed {:?}",
-            printed(&out)
-        );
-    }
-    finish();
-}
-
-/// A redirect is never followed, even to a destination that would answer: the 307 itself is the answer, unchecked.
-#[tokio::test]
-async fn a_redirect_is_an_answer_not_a_hop() {
-    let target = gateway(json(200, SIGNED_IN)).await;
-    let hop = gateway(Reply::Http {
-        status: 307,
-        headers: vec![("location", format!("{}/ui/api/status", target.base))],
-        body: Vec::new(),
-    })
-    .await;
-    judged(
-        &probe(&hop.base).await,
-        CliExit::Gateway,
-        "unchecked",
-        "the gateway answered HTTP 307",
-        "redirect",
-    );
-    check_eq!(target.requests().len(), 0, "the redirect was followed");
-    finish();
-}
-
-/// With a saved login installed for the same gateway, a set `MCP_GATEWAY_TOKEN` is the bearer sent, and a blank
-/// one refuses with nothing sent; neither falls back to the saved key.
-#[tokio::test]
-async fn the_token_overrides_a_saved_login() {
-    use super::super::cli_exit::saved_login::Installed;
-    use super::super::cli_exit::saved_login::fixture::{echoing, files_profile, private_dir};
-    let (base, seen, _server) = echoing(200).await;
-    let dir = private_dir();
-    files_profile(dir.path(), &base, b"saved-profile-key-10642");
-    let _saved = Installed::new(dir.path().to_path_buf(), Arc::new(NoKeys));
-    let _ = status(&["--gateway", &base], ok_token()).await;
-    let blank = status(&["--gateway", &base], Err(TokenError::Blank)).await;
-    check_eq!(blank.exit(), CliExit::Usage, "blank token: {}", blank.stderr());
-    check_eq!(
-        seen.lock().expect("lock").clone(),
-        vec![TOKEN.to_string()],
-        "only the set token was sent"
-    );
-    finish();
-}
+#[path = "remote_auth_status_more_tests.rs"]
+mod more;

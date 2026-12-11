@@ -139,10 +139,9 @@ fn judge(answer: Result<AdminResponse, AdminCallError>) -> Result<Judged, AdminC
             ) => Err(error),
             // The body failed after the headers: the status they carried decides, except a success, which says
             // nothing without its body.
-            (
-                AdminFailureKind::ResponseLost | AdminFailureKind::ResponseTooLarge,
-                Some(status),
-            ) if !status.is_success() => {
+            (AdminFailureKind::ResponseLost | AdminFailureKind::ResponseTooLarge, Some(status))
+                if !status.is_success() =>
+            {
                 Ok(refused(status).unwrap_or_else(|| answered(status, &Value::Null)))
             }
             _ => Ok(unreachable()),
@@ -281,7 +280,10 @@ async fn status_run(
     let parsed =
         reqwest::Url::parse(&format!("{}{ROUTE}", base.trim_end_matches('/'))).map(|endpoint| {
             let shown = endpoint.as_str();
-            (shown.strip_suffix(ROUTE).unwrap_or(shown).to_owned(), endpoint)
+            (
+                shown.strip_suffix(ROUTE).unwrap_or(shown).to_owned(),
+                endpoint,
+            )
         });
     let Ok((shown, endpoint)) = parsed else {
         let out = CliError::new(
@@ -302,5 +304,8 @@ async fn status_run(
         }
     };
     let stdout = document(source, &shown, &token, &judged, json);
-    (CliOutcome::probed(stdout, judged.exit, json, &[&token]), token)
+    (
+        CliOutcome::probed(stdout, judged.exit, json, &[&token]),
+        token,
+    )
 }
