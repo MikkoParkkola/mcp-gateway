@@ -100,7 +100,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         grant.contains(r#"compgen -W "read execute any""#),
         "{grant}"
     );
-    // The root's oracle is the built tree, not the frozen row's written-out list (lead 2026-12-02): its 29 visible
+    // The root's oracle is the built tree, not the frozen row's written-out list (lead 2026-12-02): its 30 visible
     // top-level names, clap's `help` included, equal the root case's command words in both directions.
     let mut built = <crate::cli::Cli as clap::CommandFactory>::command();
     built.build();
@@ -109,7 +109,7 @@ fn bash_and_zsh_carry_the_closed_lists() {
         .filter(|c| !c.is_hide_set())
         .map(|c| c.get_name().to_owned())
         .collect();
-    assert_eq!(top.len(), 29, "the visible top-level commands: {top:?}");
+    assert_eq!(top.len(), 30, "the visible top-level commands: {top:?}");
     for member in ["serve", "tls", "tool", "identity", "help"] {
         assert!(top.contains(member), "{member} visible at the top");
     }

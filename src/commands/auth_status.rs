@@ -188,7 +188,7 @@ fn mask(key: &str) -> String {
 }
 
 /// `mcp-gateway auth status`.
-pub async fn run_auth_status_command(
+pub(crate) async fn run_auth_status_command(
     args: AuthStatusArgs,
     load: impl FnOnce() -> Result<mcp_gateway::config::Config, String>,
     port_override: Option<u16>,
@@ -210,7 +210,8 @@ pub async fn run_auth_status_command(
         &mut std::io::stderr(),
     )
     .await;
-    ExitCode::from(exit.code())
+    // The verdict is already printed; its exit is the answer.
+    super::cli_exit::verdict(exit.code())
 }
 
 /// `auth status` once its token is read, printed through the shared emitter; a reader that closes stdout early

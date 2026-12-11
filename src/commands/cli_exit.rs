@@ -121,7 +121,7 @@ impl CliOutcome {
         }
     }
 
-    /// A probe's verdict document (`auth status`), with the probe's `exit` fixed up front. Under the RefuseToken
+    /// A probe's verdict document (`auth status`), with the probe's `exit` fixed up front. Under the `RefuseToken`
     /// rule a stdout holding the token is withheld, `exit` still stands, and stderr says so; that line is dropped
     /// when it would itself hold a secret.
     #[cfg(feature = "webui")]
@@ -281,7 +281,7 @@ fn percent_decoded(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The RefuseToken test: `stdout` holds a non-empty `token` byte for byte, or, as JSON, in a decoded string or key.
+/// The `RefuseToken` test: `stdout` holds a non-empty `token` byte for byte, or, as JSON, in a decoded string or key.
 #[cfg(feature = "webui")]
 fn holds_token(stdout: &[u8], token: &str, json: bool) -> bool {
     !token.is_empty()
@@ -529,6 +529,10 @@ pub(crate) enum PipeClose {
     /// The reader had what it wanted: exit 0, as every command but `auth status`.
     ExitOk,
     /// The outcome's own exit stands: `auth status`, whose exit is its verdict.
+    #[cfg_attr(
+        not(feature = "webui"),
+        allow(dead_code, reason = "auth status, its only user, is a web UI command")
+    )]
     KeepOutcome,
 }
 
@@ -621,7 +625,6 @@ pub(crate) fn fail(kind: CliExit, message: &str, remedy: &str) -> std::process::
 
 /// The refusal of `command` (its path as typed) by a build without the web UI, in the run's form: the shared JSON
 /// error when `json`.
-#[cfg(any(not(feature = "webui"), test))]
 pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
     CliError::new(
         CliExit::LocalFailure,
@@ -632,7 +635,10 @@ pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
 }
 
 /// [`without_webui_outcome`], printed: exit 1.
-#[cfg(not(feature = "webui"))]
+#[cfg_attr(
+    feature = "webui",
+    allow(dead_code, reason = "only the arms of a build without the web UI call it")
+)]
 pub(crate) fn without_webui(command: &str, json: bool) -> std::process::ExitCode {
     emit(&without_webui_outcome(command, json), json, &[])
 }

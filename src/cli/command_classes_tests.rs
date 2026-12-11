@@ -6,8 +6,7 @@
 use super::*;
 use clap::{Arg, ArgAction, CommandFactory as _};
 
-/// The leaf commands at the base, as typed: 73 with the `runtime-substrate` feature, 72 without (A3: an empty
-/// tree cannot pass).
+/// The leaf commands as typed: 74 with the `runtime-substrate` feature, 73 without (A3: an empty tree cannot pass).
 const LEAVES: &[&str] = &[
     "accounts init-store",
     "accounts migrate-credentials",
@@ -16,6 +15,7 @@ const LEAVES: &[&str] = &[
     "audit lookup-email",
     "audit show",
     "audit verify",
+    "auth status",
     "backends revive",
     "backends update",
     "cap discover",
@@ -89,6 +89,7 @@ const LEAVES: &[&str] = &[
 const WANT_JSON_CAPABLE: &[&str] = &[
     "api",
     "audit verify",
+    "auth status",
     "cap discover",
     "cap list",
     "cap registry-list",
@@ -179,10 +180,11 @@ const WANT_ACTION: &[&str] = &[
 /// The reviewed members of `SCRIPT` (design D7, inventory.md).
 const WANT_SCRIPT: &[&str] = &["tool completions"];
 
-/// The commands on the shared error shape: the four older remote commands and the seven gateway-only ones, and the six `cap remote` leaves.
+/// The commands on the shared error shape: the older remote commands and auth status, the gateway-only ones, `cap remote`.
 const WANT_REMOTE_ON_SHARED_ERRORS: &[&str] = &[
     "api",
     "audit lookup-email",
+    "auth status",
     "backends revive",
     "backends update",
     "cap remote create",
@@ -213,8 +215,7 @@ fn sorted(items: &[&str]) -> Vec<String> {
     out
 }
 
-/// T1, T3: the leaves are the literal 73; each list holds exactly its reviewed members; the checker accepts the
-/// real tree.
+/// T1, T3: the leaves are the literal 74; each list holds exactly its reviewed members; the checker accepts the real tree.
 #[test]
 fn command_classes_cover_the_real_tree() {
     assert_eq!(real_leaves(), sorted(LEAVES), "the tree's leaf commands");
@@ -684,8 +685,7 @@ fn dropping_dry_run_from_add_fails_the_safety_check() {
     );
 }
 
-/// T4a: two families now; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, and the
-/// checker accepts the real tree.
+/// T4a: two families; the safety lists hold exactly their reviewed members, NEITHER is every other leaf, the tree passes.
 #[test]
 fn safety_family_covers_the_real_tree() {
     let found = families();

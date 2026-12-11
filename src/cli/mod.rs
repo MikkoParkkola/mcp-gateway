@@ -29,7 +29,8 @@
 
 pub mod api;
 pub mod audit_lookup;
-pub mod auth;
+// Crate-private: the CLI is a product, not a library surface.
+pub(crate) mod auth;
 
 /// The long help of a config writer's `--dry-run`: its short help `$first`, then the note all four share, so the
 /// note is written once.

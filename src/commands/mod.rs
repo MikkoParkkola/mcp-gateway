@@ -22,16 +22,14 @@ mod audit;
 #[cfg(feature = "webui")]
 mod audit_lookup;
 #[cfg(feature = "webui")]
-mod auth_status;
+pub(crate) mod auth_status;
 mod backend_url_keys;
 mod cap;
 pub(crate) mod capability_dirs;
 /// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local
 /// exits every command leaves through.
 mod cli_exit;
-pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
-#[cfg(not(feature = "webui"))]
-pub(crate) use cli_exit::without_webui;
+pub(crate) use cli_exit::{CliExit, fail, usage, verdict, without_webui};
 pub(crate) mod color;
 #[cfg(feature = "config-export")]
 mod config_export;
@@ -72,8 +70,6 @@ pub use api::run_api_command;
 pub use audit::run_audit_command;
 #[cfg(feature = "webui")]
 pub use audit_lookup::run_audit_lookup_command;
-#[cfg(feature = "webui")]
-pub use auth_status::run_auth_status_command;
 pub(crate) use cap::run_cap_command;
 #[cfg(feature = "config-export")]
 pub use config_export::run_config_export;
