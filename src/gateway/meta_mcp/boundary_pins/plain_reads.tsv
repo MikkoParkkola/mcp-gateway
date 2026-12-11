@@ -68,6 +68,7 @@ src/discovery/config_scanner.rs	parse_vscode_config	fs::read_to_string	1	not-con
 src/discovery/config_scanner.rs	parse_zed_config	fs::read_to_string	1	not-config	a third-party MCP client config, never gateway.yaml
 src/discovery/config_scanner_client_scan.rs	scan_candidates	File::open	1	no-content	opens a third-party client config only to classify an unreadable one by its error kind
 src/events/records.rs	sync_dir	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
+src/events/tap.rs	read_after	.open	1	not-a-file	opens a sealed tap cursor with the hub's key; no file is opened
 src/fs_lock.rs	acquire	.open	1	no-content	opens a lock sidecar to hold the lock; its bytes are never read
 src/fs_lock.rs	try_acquire	.open	2	no-content	opens a lock sidecar to hold the lock; its bytes are never read
 src/fs_lock.rs	try_lease	.open	1	no-content	opens a lease sidecar to hold it; its bytes are never read

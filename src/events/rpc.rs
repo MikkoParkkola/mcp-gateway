@@ -41,7 +41,7 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
-    fn sees(&self, hub: &EventsHub, descriptor: &EventDescriptor) -> bool {
+    pub(super) fn sees(&self, hub: &EventsHub, descriptor: &EventDescriptor) -> bool {
         match &descriptor.scope {
             Visibility::Backend(backend) => self.sees_backend(hub, backend),
             // Owner-scoped types (task events, I4) are listed to anyone who

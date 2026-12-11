@@ -11,7 +11,7 @@ use super::{
     AccountKey, DigestKind, JourneyError, JourneyLimits, JourneyRecord, JourneyStatus,
     digests_equal,
 };
-use crate::personal_accounts::consent::{GuardedCommit, commit_if_unchanged_locked};
+use crate::personal_accounts::consent::{FenceCause, GuardedCommit, commit_if_unchanged_locked};
 use crate::personal_accounts::service::ConsentExpectation;
 use crate::personal_accounts::{
     AccountError, Authority, GrantRecord, PersonalAccountStore, StoreConfig,
@@ -27,7 +27,10 @@ pub(crate) enum JourneyCommit {
     /// failed, so only the journey slot is stale (review R2-1).
     CommittedStatusUnavailable,
     /// The generation fence refused; journey `Failed/superseded_grant`.
-    Fenced,
+    Fenced(FenceCause),
+    /// The fence refused, but the `journeys.json` write that records it
+    /// failed. The fence and its cause still stand: nothing was published.
+    FencedStatusUnavailable(FenceCause),
     /// No committable journey (swept, superseded, not consumed, another
     /// owner): nothing written, and the journey is not touched.
     JourneyGone,
@@ -83,10 +86,10 @@ fn settle(
             journey.terminate(JourneyStatus::Connected, None, now);
             Ok(JourneyCommit::Committed)
         }
-        Ok(GuardedCommit::Fenced) => {
+        Ok(GuardedCommit::Fenced(cause)) => {
             let reason = Some(JourneyReason::SupersededGrant);
             journey.terminate(JourneyStatus::Failed, reason, now);
-            Ok(JourneyCommit::Fenced)
+            Ok(JourneyCommit::Fenced(cause))
         }
         Err(error) => {
             let reason = Some(JourneyReason::StorageUnavailable);
@@ -117,18 +120,21 @@ impl PersonalAccountStore {
             expected,
             record,
         };
-        let mut published = false;
+        let mut settled = None;
         let result = self.journey_transition_with_authority(now, limits, |tx, authority| {
             let outcome = settle(&self.config, tx, authority, &grant, journey_id, now);
-            published = outcome == Ok(JourneyCommit::Committed);
+            settled = outcome.as_ref().ok().copied();
             Ok(outcome)
         });
-        match result {
-            Ok(outcome) => outcome.map_err(JourneyError::Storage),
-            Err(JourneyError::Storage(_)) if published => {
+        match (result, settled) {
+            (Ok(outcome), _) => outcome.map_err(JourneyError::Storage),
+            (Err(JourneyError::Storage(_)), Some(JourneyCommit::Committed)) => {
                 Ok(JourneyCommit::CommittedStatusUnavailable)
             }
-            Err(error) => Err(error),
+            (Err(JourneyError::Storage(_)), Some(JourneyCommit::Fenced(cause))) => {
+                Ok(JourneyCommit::FencedStatusUnavailable(cause))
+            }
+            (Err(error), _) => Err(error),
         }
     }
 }
