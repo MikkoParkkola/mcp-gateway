@@ -90,11 +90,7 @@ impl PolicyEngine {
             };
             match judge(&criteria, identity, self.several_providers) {
                 Verdict::Match => {
-                    debug!(
-                        email = %identity.email,
-                        issuer = %identity.issuer,
-                        "Policy rule matched"
-                    );
+                    debug!(rule = index, issuer = %identity.issuer, "Policy rule matched");
                     return apply_intersection(&policy_scopes, requested);
                 }
                 Verdict::Miss => {}
@@ -108,7 +104,7 @@ impl PolicyEngine {
                 }
             }
         }
-        debug!(email = %identity.email, "No policy rule matched");
+        debug!(issuer = %identity.issuer, "No policy rule matched");
         None
     }
 }
