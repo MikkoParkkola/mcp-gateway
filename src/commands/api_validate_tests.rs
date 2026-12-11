@@ -81,7 +81,12 @@ async fn a_lost_reply_without_the_exact_validate_key_stays_uncertain() {
         "/ui/api/capabilities/x?Validate=1",
     ] {
         let (out, wire) = lost_put(path).await;
-        assert_eq!(out.exit(), CliExit::UncertainOutcome, "{path}: {}", out.stderr());
+        assert_eq!(
+            out.exit(),
+            CliExit::UncertainOutcome,
+            "{path}: {}",
+            out.stderr()
+        );
         assert_eq!(wire, [path], "{path}");
     }
 }
