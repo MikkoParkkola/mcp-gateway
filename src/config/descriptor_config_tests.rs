@@ -404,8 +404,7 @@ fn a_second_google_descriptor_is_refused_at_startup() {
             .expect_err("a second Google descriptor must be refused");
         let text = err.to_string();
         assert!(
-            text.contains("a-gmail")
-                && text.contains("b-calendar")
+            text.contains("accounts.descriptors[a-gmail] and accounts.descriptors[b-calendar]")
                 && text.contains("only one personal_managed Google descriptor")
                 && text.contains("every client in the same Cloud project"),
             "{dir}: {text}"
