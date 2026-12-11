@@ -1539,13 +1539,19 @@ class WorkflowWiring(unittest.TestCase):
     def test_a_required_linux_job_holds_the_recursion_margin(self):
         # MIK-7678: Clippy is a required Linux check, so it carries the depth
         # margin Windows and Kani would otherwise be first to break, fatally.
-        blocks = steps("ci.yml", "check")  # "Clippy (pedantic)"
+        blocks = steps("ci.yml", "check")  # "Clippy (pedantic): lint parts"
         margin = [
             "\n".join(b) for b in blocks
             if any(runs(c, RECURSION_MARGIN) for c in joined(b))
         ]
-        self.assertEqual(len(margin), 1, "Clippy (pedantic) no longer runs scripts/ci/check-recursion-margin.sh")
-        self.assertNotRegex(margin[0], r"(?m)continue-on-error:\s*true|^\s+if:", "the margin check must be unconditional and fatal")
+        self.assertEqual(len(margin), 1, "Clippy (pedantic): lint parts no longer runs scripts/ci/check-recursion-margin.sh")
+        # The one condition allowed is Clippy's docs-only guard, the same alias every later step of the job carries:
+        # it skips only when the job's own docs-only decision succeeded and said docs_only=true, which a change that
+        # deepens a future never does (scripts/ci/test_docs_only_gating.py inline_errors proves that per outcome).
+        guard = "        if: *not-docs-only\n"
+        self.assertIn(guard, margin[0] + "\n", "the margin step lost Clippy's docs-only guard")
+        self.assertNotRegex(margin[0].replace(guard.rstrip("\n"), "", 1), r"(?m)continue-on-error:|^\s+if:",
+                            "the margin check must be unconditional (but for the docs-only guard) and fatal")
         script = (pathlib.Path(__file__).parents[2] / "scripts" / "ci" / "check-recursion-margin.sh").read_text(encoding="utf-8")
         self.assertRegex(script, r"(?m)^LIMIT=\d+$")
         self.assertIn("Pin<Box<dyn Future + Send>>", script, "the failure must say to erase the future's type")

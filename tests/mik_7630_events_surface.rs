@@ -525,7 +525,7 @@ async fn events_list_is_filtered_by_backend_visibility() {
     assert!(push["inputSchema"].is_object() && push["payloadSchema"].is_object());
 }
 
-/// T4 (EVENTS.2): an invisible event and a missing one answer the same -32011.
+/// T4 (EVENTS.2): an invisible event and a missing one answer the same -32023.
 #[tokio::test]
 async fn subscribe_to_an_invisible_event_is_not_found() {
     let root = tempfile::tempdir().expect("root");
@@ -542,7 +542,7 @@ async fn subscribe_to_an_invisible_event_is_not_found() {
     let mut missing_params = subscribe_params(NOWHERE, &secret);
     missing_params["name"] = json!("webhook.github.nothing.received");
     let missing = gw.rpc(Some(BOB), "events/subscribe", missing_params).await;
-    assert_eq!(error(&hidden)["code"], -32011, "{hidden}");
+    assert_eq!(error(&hidden)["code"], -32023, "{hidden}");
     assert_eq!(error(&hidden)["data"]["kind"], "event");
     assert_eq!(
         error(&hidden),
@@ -607,9 +607,9 @@ async fn webhook_methods_require_an_authenticated_principal() {
             subscribe_params(NOWHERE, &whsec(32)),
         )
         .await;
-    assert_eq!(error(&sub)["code"], -32012, "no credential: {sub}");
+    assert_eq!(error(&sub)["code"], -32024, "no credential: {sub}");
     let un = gw.rpc(None, "events/unsubscribe", unsub.clone()).await;
-    assert_eq!(error(&un)["code"], -32012, "no credential: {un}");
+    assert_eq!(error(&un)["code"], -32024, "no credential: {un}");
     drop(gw);
 
     // Auth off: no principal exists at all.
@@ -625,9 +625,9 @@ async fn webhook_methods_require_an_authenticated_principal() {
             subscribe_params(NOWHERE, &whsec(32)),
         )
         .await;
-    assert_eq!(error(&sub)["code"], -32012, "auth disabled: {sub}");
+    assert_eq!(error(&sub)["code"], -32024, "auth disabled: {sub}");
     let un = gw.rpc(None, "events/unsubscribe", unsub).await;
-    assert_eq!(error(&un)["code"], -32012, "auth disabled: {un}");
+    assert_eq!(error(&un)["code"], -32024, "auth disabled: {un}");
 }
 
 /// Every property `old` names still exists in `new` with the same type, and
@@ -700,7 +700,7 @@ async fn delivery_refuses_private_addresses() {
                 subscribe_params(&url, &whsec(32)),
             )
             .await;
-        assert_eq!(error(&answer)["code"], -32015, "{url}: {answer}");
+        assert_eq!(error(&answer)["code"], -32027, "{url}: {answer}");
         assert_eq!(
             error(&answer)["data"]["reason"],
             "connection_refused",

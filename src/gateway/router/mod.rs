@@ -141,6 +141,9 @@ mod clock_p2_tests;
 mod collusion_direct_tests;
 #[cfg(tp1)]
 #[cfg(test)]
+mod confirm_arms_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod continuation_instance_tests;
 /// MIK-8202 P2: the control-plane grant display on a clock before 1970.
 #[cfg(tp1)]

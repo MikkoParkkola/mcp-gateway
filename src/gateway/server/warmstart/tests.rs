@@ -79,9 +79,9 @@ fn readiness_errors_are_retried() {
     // Each can mean the sibling daemon has not finished booting. The two
     // observed in production were Transport (a memory server, netdata) and
     // BackendTimeout (context7); BackendNotFound comes from start_entry's
-    // shutdown-race path (a stopped, replaced instance), which
-    // `chains::retry_step` would have treated as permanent -- the reason that
-    // helper was not reused.
+    // shutdown-race path (a stopped, replaced instance), which a chain-step
+    // retry predicate would have treated as permanent -- the reason that
+    // kind of helper was not reused.
     for e in [
         Error::Transport("refused".to_string()),
         Error::BackendTimeout("hebb".to_string()),

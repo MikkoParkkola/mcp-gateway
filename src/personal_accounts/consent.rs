@@ -29,7 +29,16 @@ use super::{Authority, StoreConfig};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GuardedCommit {
     Committed,
-    Fenced,
+    Fenced(FenceCause),
+}
+
+/// What moved the account away from the captured expectation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FenceCause {
+    /// The account was disconnected: it now reads revoked.
+    Disconnected,
+    /// Any other change: a refresh, another grant, a reconnect demand.
+    Changed,
 }
 
 /// Guarded-commit refusals.
@@ -85,10 +94,15 @@ pub(super) fn commit_if_unchanged_locked(
         let held = slot.as_ref().ok_or(AccountError::StorageUnavailable)?;
         super::storage::lookup(config, held, digest, account)?
     };
-    if ConsentExpectation::captured(&current) != *expected {
+    let captured = ConsentExpectation::captured(&current);
+    if captured != *expected {
         // Nothing written, nothing removed: the journey lost a race it was
         // meant to lose, and the winner keeps the account.
-        return Ok(GuardedCommit::Fenced);
+        let cause = match captured {
+            ConsentExpectation::Revoked(_) => FenceCause::Disconnected,
+            _ => FenceCause::Changed,
+        };
+        return Ok(GuardedCommit::Fenced(cause));
     }
     super::storage::commit::commit_grant(config, slot, account, record, provenance)?;
     Ok(GuardedCommit::Committed)

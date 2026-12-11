@@ -593,6 +593,9 @@ fn invalidate_revokes_durably_and_retires_prior_lease() {
 #[path = "service_refresh_tests.rs"]
 mod service_refresh_tests;
 
+#[path = "service_scope_tests.rs"]
+mod service_scope_tests;
+
 #[path = "service_singleflight_tests.rs"]
 mod service_singleflight_tests;
 

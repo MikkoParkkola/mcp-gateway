@@ -626,7 +626,7 @@ impl Services {
             outcome: if attempt.delivered || attempt.status == SENDING {
                 AuditOutcome::Ok
             } else {
-                AuditOutcome::Error(-32015)
+                AuditOutcome::Error(super::types::CALLBACK_ENDPOINT_ERROR)
             },
             who: AuditWho::from_parts(
                 attempt.credential_kind,
@@ -699,7 +699,7 @@ impl Services {
             outcome: if attempt.delivered {
                 crate::security::audit::AuditOutcome::Ok
             } else {
-                crate::security::audit::AuditOutcome::Error(-32015)
+                crate::security::audit::AuditOutcome::Error(super::types::CALLBACK_ENDPOINT_ERROR)
             },
             ..crate::security::audit::AuditEnvelope::gateway()
         };
