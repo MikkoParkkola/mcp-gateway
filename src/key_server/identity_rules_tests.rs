@@ -557,3 +557,14 @@ async fn an_unreadable_clock_issues_no_token() {
         "nothing stored"
     );
 }
+
+/// The shared verifier ignores a `nonce` or `azp` it does not judge, whatever
+/// its JSON type: only the consent path enforces them.
+#[tokio::test]
+async fn shared_verify_ignores_a_non_string_nonce_or_azp() {
+    let h = Harness::start(&config_yaml("[]", "")).await;
+    let token = h.mint(ISS_A, "someone", &json!({"nonce": 7, "azp": {"x": 1}}));
+    h.verify(&token)
+        .await
+        .expect("claims the shared path does not judge are ignored");
+}

@@ -60,13 +60,10 @@ async fn google_consent_names_identity_before_the_grant_shape() {
     assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
 }
 
-/// The journey deadline is judged on a clock read under the lock that
-/// publishes the grant: a commit stalled there past the deadline saves nothing.
-#[tokio::test(flavor = "multi_thread")]
-async fn google_commit_stalled_past_the_journey_deadline_saves_nothing() {
-    // GIVEN: a verified consent whose exchange is held at the provider
-    let (_owui, gw) = google_gateway().await;
-    let (flow, query) = begin_at(&gw, WORK).await;
+/// A verified consent whose commit stalls at the store operation `op` while
+/// the clock passes the journey deadline. The page it renders.
+async fn stalled_commit(gw: &Gateway, op: StoreOp) -> String {
+    let (flow, query) = begin_at(gw, WORK).await;
     let claims = json!({"sub": ALICE_GOOGLE, "nonce": param(&query, "nonce")});
     gw.fixture
         .token
@@ -77,10 +74,9 @@ async fn google_commit_stalled_past_the_journey_deadline_saves_nothing() {
     tokio::time::timeout(Duration::from_secs(5), hold.entered.notified())
         .await
         .expect("callback reached /token");
-    // WHEN: the next store acquisition, the commit's, stalls while the
-    // clock passes the deadline
+    // The exchange is under way: the next `op` is the commit's.
     let recording = gw.fixture.watch_store();
-    let mut park = recording.park(StoreOp::AuthorityAcquired);
+    let mut park = recording.park(op);
     hold.release.notify_one();
     park.wait_entered().await;
     gw.fixture.advance(DAY);
@@ -91,13 +87,52 @@ async fn google_commit_stalled_past_the_journey_deadline_saves_nothing() {
         .unwrap()
         .unwrap();
     drop(recording);
-    // THEN
     let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
         .await
         .unwrap();
-    let body = String::from_utf8_lossy(&bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The journey deadline is judged under the lock that publishes the grant:
+/// a commit stalled taking that lock past the deadline saves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_commit_stalled_at_the_lock_past_the_deadline_saves_nothing() {
+    // GIVEN
+    let (_owui, gw) = google_gateway().await;
+    // WHEN
+    let body = stalled_commit(&gw, StoreOp::AuthorityAcquired).await;
+    // THEN
     assert!(body.contains(KEPT), "{body}");
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
+}
+
+/// ... and so does one stalled reading the account's grant under that lock,
+/// after the lock's own clock reading: the deadline is checked again right
+/// before the grant is published.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_commit_stalled_reading_the_grant_past_the_deadline_saves_nothing() {
+    // GIVEN
+    let (_owui, gw) = google_gateway().await;
+    // WHEN
+    let body = stalled_commit(&gw, StoreOp::Lookup).await;
+    // THEN
+    assert!(body.contains(KEPT), "{body}");
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
+}
+
+/// A present `azp` must name the consent client, even when it is JSON null.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_a_null_authorized_party_is_refused() {
+    // GIVEN
+    let (_owui, gw) = google_gateway().await;
+    // WHEN
+    let (outcome, flow) = consent(&gw, |nonce| {
+        let claims = json!({"sub": ALICE_GOOGLE, "nonce": nonce, "azp": null});
+        gw.fixture.google_grant(1, &claims)
+    })
+    .await;
+    // THEN
+    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
 }
 
 /// A token refresh keeps the connected Google account, so a reconnect as
