@@ -42,13 +42,19 @@ use super::service::{ProviderRefreshError, RefreshProvider, TokenRefresh};
 use super::{AccountKey, GrantRecord};
 use crate::oauth::AuthorizationServerMetadata;
 
+mod consent_identity;
 mod grant_flow;
 mod http;
+
+pub(crate) use consent_identity::ConsentIdentity;
 
 pub(crate) use http::GatewayProviderHttp;
 // For `revoke`, the one caller outside this module of the RFC 7009 half.
 pub(in crate::personal_accounts) use grant_flow::{ProviderRevocation, TokenTypeHint};
 
+#[cfg(tp5)]
+#[cfg(test)]
+mod consent_identity_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod provider_accept_tests;
@@ -273,6 +279,10 @@ pub(crate) struct PersonalOAuthRefresh<H, C, S> {
     /// refresh" is not a behaviour this type can express. A replacement arrives
     /// with a configuration reload, which builds a new provider.
     pinned: BTreeMap<String, AuthorizationServerMetadata>,
+    /// The ID-token key URL of each Google account, pinned at bootstrap from
+    /// the same document as its endpoints. A Google account missing here
+    /// refuses every consent; other accounts never appear.
+    consent_keys: BTreeMap<String, String>,
 }
 
 impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
@@ -294,11 +304,16 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         secrets: S,
     ) -> Result<Self, ProviderBuildError> {
         let mut pinned = BTreeMap::new();
+        let mut consent_keys = BTreeMap::new();
         for (account_id, descriptor) in &descriptors {
             if descriptor.mode != DescriptorMode::PersonalManaged {
                 continue;
             }
-            pinned.insert(account_id.clone(), discover(&http, descriptor).await?);
+            let (metadata, jwks_uri) = discover(&http, descriptor).await?;
+            if let Some(jwks_uri) = jwks_uri.filter(|_| super::scope::is_google(descriptor)) {
+                consent_keys.insert(account_id.clone(), jwks_uri);
+            }
+            pinned.insert(account_id.clone(), metadata);
         }
         Ok(Self {
             descriptors,
@@ -306,6 +321,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             clock,
             secrets,
             pinned,
+            consent_keys,
         })
     }
 
@@ -470,7 +486,7 @@ where
 async fn discover<H: ProviderHttp>(
     http: &H,
     descriptor: &AccountDescriptor,
-) -> Result<AuthorizationServerMetadata, ProviderBuildError> {
+) -> Result<(AuthorizationServerMetadata, Option<String>), ProviderBuildError> {
     let issuer = descriptor
         .issuer
         .as_deref()
@@ -482,8 +498,10 @@ async fn discover<H: ProviderHttp>(
             Ok(response) if response.status == 200 => {
                 // A document arrived. From here the answer is this descriptor's,
                 // accepted or terminally rejected -- never a reason to ask the
-                // next location.
+                // next location. The ID-token keys come from the same
+                // document, so they are pinned with it.
                 return accept_metadata(descriptor, &response.body)
+                    .map(|metadata| (metadata, consent_identity::jwks_uri_of(&response.body)))
                     .ok_or(ProviderBuildError::InvalidMetadata);
             }
             // No document: this location does not serve one. Next.
