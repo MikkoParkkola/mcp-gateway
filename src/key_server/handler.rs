@@ -50,6 +50,7 @@ use tracing::warn;
 use super::{
     KeyServer,
     audit::{self, AuditEvent},
+    oidc::VerifiedIdentity,
     policy::RequestedScopes,
     store::{InMemoryTokenStore, TemporaryToken},
 };
@@ -212,11 +213,9 @@ async fn exchange_token(
 
     // Resolve policy (let..else is cleaner than match + early return)
     let Some(scopes) = ks.policy.resolve_scopes(&identity, &requested) else {
-        warn!(email = %identity.email, "No policy grants the requested scopes");
-        let ev = AuditEvent::denied(
-            format!("no policy grants requested scopes for {}", identity.email),
-            client_ip,
-        );
+        let reason = policy_denied_reason(&identity);
+        warn!("{reason}");
+        let ev = AuditEvent::denied(reason, client_ip);
         audit::emit(&ev);
         return error_response(
             StatusCode::FORBIDDEN,
@@ -423,9 +422,39 @@ fn error_response(status: StatusCode, error: &str, message: &str) -> axum::respo
     (status, Json(json!({"error": error, "message": message}))).into_response()
 }
 
+/// The log and audit reason for a policy refusal. It says only whether the
+/// token carried an email: the address is personal data, and the claim is
+/// caller-controlled text that must not reach the audit record.
+fn policy_denied_reason(identity: &VerifiedIdentity) -> String {
+    let email = if identity.email.is_empty() {
+        "absent"
+    } else {
+        "present"
+    };
+    format!("no policy grants the requested scopes (email {email})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A refusal's audit reason carries no part of the caller's email claim,
+    // whatever that claim holds.
+    #[test]
+    fn policy_denied_reason_carries_no_address() {
+        for email in ["mallory@evil.example", "a@b\nforged audit line", ""] {
+            let identity = VerifiedIdentity::new(
+                "sub".to_string(),
+                email.to_string(),
+                None,
+                vec![],
+                "https://idp.example".to_string(),
+            );
+            let reason = policy_denied_reason(&identity);
+            assert!(!reason.contains('@'), "{reason}");
+            assert!(!reason.contains('\n'), "{reason}");
+        }
+    }
 
     #[test]
     fn debug_output_redacts_exchange_tokens() {
