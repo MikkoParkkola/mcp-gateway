@@ -49,6 +49,21 @@ async fn a_lost_reply_to_a_bare_validate_key_is_a_lost_read() {
     assert_lost_read("/ui/api/capabilities/x?validate").await;
 }
 
+/// The gateway decodes the query's keys (axum `Query` over `form_urlencoded`), as does
+/// `Url::query_pairs`, so `%76alidate` is the `validate` key to both.
+#[tokio::test]
+async fn a_lost_reply_to_a_percent_encoded_validate_key_is_a_lost_read() {
+    assert_lost_read("/ui/api/capabilities/x?%76alidate=1").await;
+}
+
+/// Only the key counts: another key whose value says `validate` is a plain save.
+#[tokio::test]
+async fn a_lost_reply_with_validate_in_another_keys_value_stays_uncertain() {
+    let (out, sends) = lost_put("/ui/api/capabilities/x?mode=validate").await;
+    assert_eq!(out.exit(), CliExit::UncertainOutcome, "{}", out.stderr());
+    assert_eq!(sends, 1);
+}
+
 async fn assert_lost_read(path: &str) {
     let (out, sends) = lost_put(path).await;
     assert_eq!(out.exit().code(), 5, "{path}: {}", out.stderr());
@@ -78,4 +93,8 @@ async fn a_5xx_to_a_capability_save_validate_is_a_gateway_error() {
     )
     .await;
     assert_eq!(out.exit().code(), 6, "{}", out.stderr());
+    let seen = stand.seen.lock().expect("requests");
+    assert_eq!(seen.len(), 1, "sent once");
+    assert_eq!(seen[0].method, reqwest::Method::PUT);
+    assert_eq!(seen[0].path, "/ui/api/capabilities/x?validate=1");
 }
