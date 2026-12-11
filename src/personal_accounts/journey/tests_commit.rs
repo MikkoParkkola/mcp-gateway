@@ -330,3 +330,34 @@ fn a_grant_with_no_stored_account_adopts_the_first_verified_one_then_holds_it() 
     assert_eq!(other, Ok(JourneyCommit::AccountMismatch));
     assert_eq!(generation(&store), Some("22".repeat(16)));
 }
+
+/// A clock that cannot be read right before publishing cannot judge the
+/// deadline: the commit refuses as storage unavailable and publishes nothing.
+#[cfg(tp1)]
+#[test]
+fn a_commit_whose_clock_fails_before_publishing_publishes_nothing() {
+    // GIVEN: a consumed journey, and a clock that answers only its first read
+    let (_root, config, store) = fresh();
+    let limits = limits();
+    let journey = consumed(&store, T0);
+    let reads = std::cell::Cell::new(0_u32);
+    let clock = || {
+        reads.set(reads.get() + 1);
+        (reads.get() == 1).then_some(T0 + 2)
+    };
+    // WHEN
+    let outcome = store.commit_journey_grant_if(
+        clock,
+        &limits,
+        &alice(),
+        &ConsentExpectation::Absent,
+        &verified(&"11".repeat(16), "sub-a"),
+        &journey.journey_id,
+    );
+    // THEN
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(generation(&store), None);
+    let record = &on_disk(&store, &config, &limits).journeys[&journey.journey_id];
+    assert_eq!(record.status, JourneyStatus::Failed);
+    assert_eq!(record.reason, Some(JourneyReason::StorageUnavailable));
+}
