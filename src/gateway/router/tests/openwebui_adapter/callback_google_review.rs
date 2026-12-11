@@ -99,3 +99,35 @@ async fn google_commit_stalled_past_the_journey_deadline_saves_nothing() {
     assert!(body.contains(KEPT), "{body}");
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
 }
+
+/// A token refresh keeps the connected Google account, so a reconnect as
+/// another account is still refused after one.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_reconnect_as_another_account_is_refused_after_a_refresh() {
+    // GIVEN: alice connected as her Google account with a lapsed token,
+    // then refreshed
+    let (_owui, gw) = google_gateway().await;
+    let (_, flow) = consent(&gw, |nonce| {
+        let claims = json!({"sub": ALICE_GOOGLE, "nonce": nonce});
+        let mut grant = gw.fixture.google_grant(1, &claims);
+        grant["expires_in"] = json!(0);
+        grant
+    })
+    .await;
+    let status = journey_status(&gw, ALICE, &flow.id).await;
+    assert_eq!(status["status"], "connected", "{status}");
+    gw.fixture.token.queue(200, RevokeFixture::google_tokens(2));
+    let key = key_of(&gw, ALICE, WORK);
+    let refreshed = gw.fixture.refreshed_token(&key).await;
+    assert_eq!(refreshed.as_deref(), Some("fresh-access-2-9e4a"));
+    // WHEN
+    let (outcome, flow) = consent(&gw, |nonce| {
+        gw.fixture
+            .google_grant(3, &json!({"sub": OTHER_GOOGLE, "nonce": nonce}))
+    })
+    .await;
+    // THEN
+    assert_refused(&gw, &outcome, &flow, "account_mismatch").await;
+    let token = gw.fixture.access_token(&key).await;
+    assert_eq!(token.as_deref(), Some("fresh-access-2-9e4a"));
+}
