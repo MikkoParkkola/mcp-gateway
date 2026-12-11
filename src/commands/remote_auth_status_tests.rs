@@ -413,14 +413,22 @@ async fn the_document_names_the_source_and_masks_the_key() {
         }),
         "--json, accepted"
     );
-    // docs/CLI.md's JSON-forms row names the same flag and the same top-level keys the document has.
+    // docs/CLI.md's JSON-forms row names the document's flag and top-level keys (cells and keys trimmed).
     let reference = include_str!("../../docs/CLI.md");
+    let cells = |line: &str| -> Vec<String> {
+        let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
+        inner
+            .split('|')
+            .map(|cell| cell.trim().to_owned())
+            .collect()
+    };
     let documented = reference
         .lines()
-        .find_map(|line| line.strip_prefix("| `auth status` | `--json` | "))
-        .and_then(|rest| rest.strip_suffix(" |"))
+        .map(cells)
+        .find(|row| row.len() == 3 && row[0] == "`auth status`" && row[1] == "`--json`")
+        .map(|row| row[2].clone())
         .unwrap_or_default();
-    let mut named: Vec<&str> = documented.split(", ").collect();
+    let mut named: Vec<&str> = documented.split(',').map(str::trim).collect();
     named.sort_unstable();
     let mut keys: Vec<&str> = doc
         .as_object()
