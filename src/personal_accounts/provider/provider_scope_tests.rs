@@ -77,6 +77,7 @@ fn provider() -> PersonalOAuthRefresh<NoHttp, SystemClock, NoSecrets> {
         clock: SystemClock,
         secrets: NoSecrets,
         pinned: BTreeMap::new(),
+        identity: BTreeMap::new(),
     }
 }
 
