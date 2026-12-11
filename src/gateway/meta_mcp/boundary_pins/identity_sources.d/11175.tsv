@@ -1,0 +1,1 @@
+src/key_server/oidc.rs	identity_from_claims	checked	1	the OIDC verifier's claims step, after the token's signature and expiry pass: judges audience, email trust and the domain allowlist, then builds the identity
