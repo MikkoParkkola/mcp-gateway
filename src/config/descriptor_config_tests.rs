@@ -429,6 +429,18 @@ fn a_second_google_descriptor_is_refused_at_startup() {
     Config::load_evaluated(Some(&mixed.config))
         .expect("one Google plus one non-Google descriptor must be accepted");
 
+    // ANCHOR: the count is personal_managed only. A shared descriptor on
+    // Google's issuer holds no custody and revokes nothing, so it loads.
+    let mut shared = google_descriptor("2000.apps.googleusercontent.com", CALENDAR);
+    shared["mode"] = json!("shared");
+    let managed_and_shared = fixture(
+        &root.path().join("one-google-one-shared"),
+        true,
+        Some(&json!({ "a-gmail": google_descriptor(FIRST, GMAIL), "b-calendar": shared })),
+    );
+    Config::load_evaluated(Some(&managed_and_shared.config))
+        .expect("one managed Google plus one shared Google-issuer descriptor must be accepted");
+
     // ANCHOR: the match is byte-exact, as the later metadata issuer check is.
     // An issuer one trailing slash away is not Google's, so a host-wise
     // matcher that refused it would go red here.
