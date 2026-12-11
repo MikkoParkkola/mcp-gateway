@@ -142,6 +142,17 @@ pub(super) fn build_response(
     response
 }
 
+/// `response`, marked to reach the client as built, never re-framed as an
+/// event: a refusal decided before the dispatch has no result to frame, so an
+/// SSE-accepting client gets plain JSON (SEP-3415: "a JSON-RPC error and no
+/// stream is opened").
+pub(super) fn unframed(mut response: axum::response::Response) -> axum::response::Response {
+    response
+        .extensions_mut()
+        .insert(crate::gateway::streaming::Unframed);
+    response
+}
+
 /// Build a JSON-RPC error response with a `mcp-session-id` header and status.
 pub(super) fn build_error_response(
     id: Option<RequestId>,
