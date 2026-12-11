@@ -9,7 +9,8 @@ below hits real HTTP endpoints, no mocks.
 
 - A real OIDC ID token for a user in the domain your policy matches
   (`example.com` in the sample config; edit the `domain` in both
-  `key_server.policies` rules and `key_server.oidc[0]` to your own IdP tenant
+  `key_server.policies` rules, `key_server.oidc[0]`, and the first policy's
+  `issuer` (set it to `key_server.oidc[0].issuer`) to your own IdP tenant
   before running this). An email or domain rule uses the address only when
   the provider is trusted for email: Google is, for the Workspace domain its
   `hd` claim names; any other IdP needs `email_trusted: true` on its
