@@ -9,7 +9,8 @@
 //! plain `0`; an `eprintln!` opening with `Error` or `error:`; and the first three again when they sit in a macro.
 //! What it allows, by file and function: the whole shared exit module (which also holds `Printed`'s two failing
 //! constructors); `Printed::emit` in the output module; serve's two start functions with exactly four each (their
-//! fatal-line contract); and the remote dashboard-link command's own exit, exactly one. Every other command file
+//! fatal-line contract); the remote dashboard-link command's own exit, exactly one; and `auth status`'s verdict
+//! builder, exactly one. Every other command file
 //! is held to the rule; there is no list of files still to convert.
 
 use std::collections::BTreeMap;
@@ -28,8 +29,9 @@ struct Hit {
     what: &'static str,
 }
 
-/// Functions allowed a fixed number of raw exits: (file, function, how many).
-const COUNTED: [(&str, &str, usize); 3] = [
+/// Functions allowed a fixed number of raw exits: (file, function, how many). `auth status`'s `judged` builds the
+/// verdict that carries the probe's exit to the gated constructor; it exits nothing itself.
+const COUNTED: [(&str, &str, usize); 4] = [
     ("src/cli/entry.rs", "run_stdio_server", 4),
     ("src/cli/entry.rs", "run_server", 4),
     (
@@ -37,6 +39,7 @@ const COUNTED: [(&str, &str, usize); 3] = [
         "run_dashboard_link_args",
         1,
     ),
+    ("src/commands/auth_status.rs", "judged", 1),
 ];
 
 /// Command files outside the two command directories.

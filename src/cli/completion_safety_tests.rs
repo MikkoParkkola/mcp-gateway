@@ -60,7 +60,7 @@ fn zsh_carries_each_context_exactly() {
         .filter(|c| !c.is_hide_set())
         .map(|c| c.get_name().to_owned())
         .collect();
-    assert_eq!(top.len(), 29, "visible top level: {top:?}");
+    assert_eq!(top.len(), 30, "visible top level: {top:?}");
     assert_eq!(zsh_names(&zsh, ""), top, "zsh root");
     let set = |names: &[&str]| {
         names

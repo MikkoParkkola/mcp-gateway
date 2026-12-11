@@ -220,6 +220,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("audit show", NoLocalWrite("reads the local audit log")),
     cmd("audit verify", NoLocalWrite("verifies the local audit log")),
+    cmd("auth status", NoLocalWrite(GATEWAY_READ)),
     cmd("backends revive", gw("POST", routes::UI_BACKEND_REVIVE)),
     cmd("backends update", gw("PATCH", routes::UI_BACKEND)),
     cmd(

@@ -549,7 +549,7 @@ fn run_output_uses_the_shared_emitter() {
     );
     assert_eq!(
         source
-            .matches("emit_to(&out, json, &[&secret], stdout, stderr)")
+            .matches("emit_to(&out, json, &[&secret], PipeClose::ExitOk, stdout, stderr)")
             .count(),
         1
     );

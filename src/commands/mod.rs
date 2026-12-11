@@ -21,12 +21,15 @@ mod api_key_rewrite;
 mod audit;
 #[cfg(feature = "webui")]
 mod audit_lookup;
+#[cfg(feature = "webui")]
+pub(crate) mod auth_status;
 mod backend_url_keys;
 mod cap;
 pub(crate) mod capability_dirs;
-/// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local
-/// exits every command leaves through.
+/// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local exits every command leaves through.
 mod cli_exit;
+#[cfg(not(feature = "webui"))]
+pub(crate) use cli_exit::without_webui;
 pub(crate) use cli_exit::{CliExit, fail, usage, verdict};
 pub(crate) mod color;
 #[cfg(feature = "config-export")]
@@ -116,8 +119,7 @@ pub(crate) fn write_remedy(path: Option<&std::path::Path>) -> String {
     format!("Fix what the message names, or run '{doctor}' if the config does not load.")
 }
 
-/// Now for a CLI command, or the error it exits non-zero with: chrono's own
-/// clock read panics on a clock before 1970 (MIK-8202 P4a).
+/// Now for a CLI command, or the error it exits non-zero with: chrono's own clock read panics on a clock before 1970 (MIK-8202 P4a).
 pub(crate) fn clock_now() -> Result<chrono::DateTime<chrono::Utc>, String> {
     crate::clock::utc_now().map_err(|error| format!("the {error}"))
 }

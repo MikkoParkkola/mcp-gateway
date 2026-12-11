@@ -273,7 +273,14 @@ fn emitted_with_stdout(kind: std::io::ErrorKind, json: bool, token: &str) -> (Cl
         StdoutRule::RefuseToken,
     );
     let mut stderr = Vec::new();
-    let exit = emit_to(&ok, json, &[token], &mut Failing(kind), &mut stderr);
+    let exit = emit_to(
+        &ok,
+        json,
+        &[token],
+        PipeClose::ExitOk,
+        &mut Failing(kind),
+        &mut stderr,
+    );
     (exit, String::from_utf8(stderr).expect("utf-8"))
 }
 
@@ -332,6 +339,7 @@ fn the_emitter_maps_write_failures() {
         &refused,
         false,
         &["tok-9680"],
+        PipeClose::ExitOk,
         &mut Vec::new(),
         &mut Failing(Other),
     );
@@ -347,7 +355,14 @@ fn the_emitter_maps_write_failures() {
         StdoutRule::RefuseToken,
     );
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let exit = emit_to(&note, false, &["once"], &mut stdout, &mut stderr);
+    let exit = emit_to(
+        &note,
+        false,
+        &["once"],
+        PipeClose::ExitOk,
+        &mut stdout,
+        &mut stderr,
+    );
     let got = (exit, stdout, String::from_utf8(stderr).expect("utf-8"));
     let want = (
         CliExit::Ok,
@@ -358,6 +373,75 @@ fn the_emitter_maps_write_failures() {
         misses.push(format!("note: {got:?}"));
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// Auth status, broken pipe: `KeepOutcome` (auth status) leaves the probe's code in place when the reader goes away
+/// early and writes no stderr; `ExitOk` (every other command) turns the same case into 0.
+#[cfg(feature = "webui")]
+#[test]
+fn keep_outcome_holds_the_code_when_the_reader_leaves() {
+    let codes = [
+        CliExit::Ok,
+        CliExit::AuthRefused,
+        CliExit::Network,
+        CliExit::Gateway,
+    ];
+    let mut wrong = Vec::new();
+    for code in codes {
+        let printed = CliOutcome::raw(b"verdict\n".to_vec(), String::new(), code);
+        for mode in [PipeClose::KeepOutcome, PipeClose::ExitOk] {
+            let expected = if mode == PipeClose::KeepOutcome {
+                code
+            } else {
+                CliExit::Ok
+            };
+            let mut err = Vec::new();
+            let pipe = &mut Failing(std::io::ErrorKind::BrokenPipe);
+            let actual = emit_to(&printed, false, &["tok-10642"], mode, pipe, &mut err);
+            if actual != expected || !err.is_empty() {
+                wrong.push(format!(
+                    "{code:?} under {mode:?} gave {actual:?} and {err:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// G7: a build without the web UI refuses `auth status` in the run's form, the two text lines, or with `--json`
+/// the shared JSON error; exit 1 and nothing on stdout either way.
+#[test]
+fn a_build_without_the_web_ui_refuses_in_the_runs_form() {
+    let what = "'mcp-gateway auth status' is not in this build (cargo feature `webui` is off).";
+    let how = "Install a build with the webui feature to use it.";
+    let text = without_webui_outcome("auth status", false);
+    assert_eq!(
+        (text.exit(), text.stdout(), text.stderr()),
+        (
+            CliExit::LocalFailure,
+            &b""[..],
+            format!("error: {what}\n{how}\n").as_str()
+        )
+    );
+    let json = without_webui_outcome("auth status", true);
+    let document: serde_json::Value = serde_json::from_str(json.stderr()).unwrap_or_default();
+    assert_eq!(
+        (json.exit(), json.stdout(), document),
+        (
+            CliExit::LocalFailure,
+            &b""[..],
+            serde_json::json!({
+                "schema_version": 1,
+                "error": {
+                    "kind": "LocalFailure",
+                    "message": what,
+                    "remedy": how,
+                    "http_status": null,
+                    "request_id": null,
+                },
+            })
+        )
+    );
 }
 
 /// U2 (MIK-9764.JSONF.1, the JSON forms design D9): with `json` the gate also scans the decoded document. A token holding `"` or `\` is
@@ -535,6 +619,7 @@ fn fail_returns_the_kinds_code() {
             &error_outcome(kind, "m", "r"),
             false,
             &[],
+            PipeClose::ExitOk,
             &mut out,
             &mut err,
         );
@@ -566,4 +651,43 @@ fn printed_verdict_keeps_what_it_is_given() {
         ("doc\n", "note\n", 3)
     );
     assert_eq!(Printed::verdict(0, String::new(), String::new()).exit, 0);
+}
+
+/// The percent decoder behind `probed`: two hex digits become their byte, percent-encoded UTF-8 decodes to its
+/// character, and a malformed or cut-off escape stays as typed; nothing panics.
+#[cfg(feature = "webui")]
+#[test]
+fn the_percent_decoder_keeps_what_it_cannot_decode() {
+    let cases: [(&[u8], &[u8]); 7] = [
+        (b"a%20b", b"a b"),
+        (b"%C3%A9t%c3%a9", "été".as_bytes()),
+        (b"%zz", b"%zz"),
+        (b"%4", b"%4"),
+        (b"end%", b"end%"),
+        (b"%%41", b"%A"),
+        (b"", b""),
+    ];
+    for (input, want) in cases {
+        assert_eq!(
+            percent_decoded(input),
+            want,
+            "{:?}",
+            String::from_utf8_lossy(input)
+        );
+    }
+    // A key spelled as percent-encoded UTF-8 in the output is the key all the same.
+    let out = CliOutcome::probed(
+        b"gateway: https://h/%C3%A9t%C3%A9\n".to_vec(),
+        CliExit::Gateway,
+        false,
+        &["été"],
+    );
+    assert_eq!(
+        (out.exit(), out.stdout(), out.stderr()),
+        (
+            CliExit::Gateway,
+            &b""[..],
+            "auth status: output withheld because it contained the key.\n"
+        )
+    );
 }

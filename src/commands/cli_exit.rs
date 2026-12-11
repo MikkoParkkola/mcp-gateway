@@ -4,8 +4,8 @@
 //!
 //! The output rules: data on stdout; messages, progress and errors on stderr. A JSON document the CLI composes (an
 //! error with `--json`) carries `schema_version`; JSON the CLI passes through unchanged (a gateway body) keeps its
-//! own shape. Every buffered outcome is built by [`CliError::outcome`] or [`CliOutcome::success`], both gated
-//! against the run's secrets, and printed by [`emit`].
+//! own shape. Every buffered outcome is built by [`CliError::outcome`], [`CliOutcome::success`] or
+//! `CliOutcome::probed`, all gated against the run's secrets, and printed by [`emit`].
 
 use mcp_gateway::cli::redact;
 // The transport half below serves the remote commands, which exist only with the web UI; the local half (the exit
@@ -74,8 +74,8 @@ impl CliExit {
 }
 
 /// Output is captured before printing, so tests need no process globals.
-/// The fields are private: an outcome is built only by [`CliError::outcome`] or [`CliOutcome::success`], both
-/// gated, so no command can print an ungated one (design D1).
+/// The fields are private: an outcome is built only by [`CliError::outcome`], [`CliOutcome::success`] or (for
+/// `auth status`) `CliOutcome::probed`, all gated, so no command can print an ungated one (design D1).
 pub(crate) struct CliOutcome {
     stdout: Vec<u8>,
     stderr: String,
@@ -105,13 +105,7 @@ impl CliOutcome {
         rule: StdoutRule,
     ) -> Self {
         let token = secrets.first().copied().unwrap_or_default();
-        if rule == StdoutRule::RefuseToken
-            && !token.is_empty()
-            && (stdout
-                .windows(token.len())
-                .any(|window| window == token.as_bytes())
-                || (json && decoded_holds(&stdout, token)))
-        {
+        if rule == StdoutRule::RefuseToken && holds_token(&stdout, token, json) {
             return CliError::new(
                 CliExit::LocalFailure,
                 UNSAFE_BODY_MESSAGE,
@@ -124,6 +118,37 @@ impl CliOutcome {
             stdout,
             stderr: gated(redact::text(note, &secrets), &secrets),
             exit: CliExit::Ok,
+        }
+    }
+
+    /// A probe's verdict document (`auth status`), with the probe's `exit` fixed up front. Under the `RefuseToken`
+    /// rule a stdout holding the token is withheld, `exit` still stands, and stderr says so; that line is dropped
+    /// when it would itself hold a secret.
+    #[cfg(feature = "webui")]
+    pub(crate) fn probed(stdout: Vec<u8>, exit: CliExit, json: bool, secrets: &[&str]) -> Self {
+        const WITHHELD: &str = "auth status: output withheld because it contained the key.\n";
+        let token = secrets.first().copied().unwrap_or_default();
+        // A gateway URL may spell the key percent-encoded; decoded, it is the key all the same.
+        let held = holds_token(&stdout, token, json)
+            || holds_token(&percent_decoded(&stdout), token, false);
+        if !held {
+            return Self {
+                stdout,
+                stderr: String::new(),
+                exit,
+            };
+        }
+        let quiet = owned(secrets)
+            .iter()
+            .any(|secret| WITHHELD.contains(secret.as_str()));
+        Self {
+            stdout: Vec::new(),
+            stderr: if quiet {
+                String::new()
+            } else {
+                WITHHELD.to_owned()
+            },
+            exit,
         }
     }
 
@@ -237,6 +262,38 @@ pub(crate) const UNSAFE_BODY_REMEDY: &str = "The response was received but could
 pub(crate) const PROTOCOL_MESSAGE: &str = "The gateway returned an invalid response.";
 #[cfg(feature = "webui")]
 pub(crate) const PROTOCOL_REMEDY: &str = "Check the gateway response against UI API 1.";
+
+/// `bytes` with each `%XX` (two hex digits) replaced by its byte; anything else, a malformed escape too, as given.
+#[cfg(feature = "webui")]
+fn percent_decoded(bytes: &[u8]) -> Vec<u8> {
+    let hex = |byte: &u8| char::from(*byte).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == b'%'
+            && let [high, low, after @ ..] = tail
+            && let (Some(high), Some(low)) = (hex(high), hex(low))
+        {
+            // Two hex digits are at most 0xFF.
+            out.push(u8::try_from(high * 16 + low).unwrap_or_default());
+            rest = after;
+        } else {
+            out.push(first);
+            rest = tail;
+        }
+    }
+    out
+}
+
+/// The `RefuseToken` test: `stdout` holds a non-empty `token` byte for byte, or, as JSON, in a decoded string or key.
+#[cfg(feature = "webui")]
+fn holds_token(stdout: &[u8], token: &str, json: bool) -> bool {
+    !token.is_empty()
+        && (stdout
+            .windows(token.len())
+            .any(|window| window == token.as_bytes())
+            || (json && decoded_holds(stdout, token)))
+}
 
 /// Whether `stdout`, read as one JSON document, holds `token` in any string or object key once decoded: JSON
 /// escaping turns a `"` or `\` in a token into two bytes, so the byte search alone can miss it (MIK-9764.JSONF.1,
@@ -470,13 +527,27 @@ pub(crate) fn token_remedy(origin: &str) -> String {
     format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
 }
 
-/// Prints a buffered outcome through `stdout` and `stderr`: a broken pipe on stdout ends with exit 0; any other
-/// stdout write failure becomes the gated `Could not write command output.` error, exit 1; a stderr write failure
-/// is exit 1 (api's `write_outcome`, moved).
+/// What a reader closing stdout early means for the exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PipeClose {
+    /// The reader had what it wanted: exit 0, as every command but `auth status`.
+    ExitOk,
+    /// The outcome's own exit stands: `auth status`, whose exit is its verdict.
+    #[cfg_attr(
+        not(feature = "webui"),
+        allow(dead_code, reason = "auth status, its only user, is a web UI command")
+    )]
+    KeepOutcome,
+}
+
+/// Prints a buffered outcome through `stdout` and `stderr`: a broken pipe on stdout ends with exit 0, or the
+/// outcome's exit under [`PipeClose::KeepOutcome`]; any other stdout write failure becomes the gated `Could not
+/// write command output.` error, exit 1; a stderr write failure is exit 1 (api's `write_outcome`, moved).
 pub(crate) fn emit_to(
     outcome: &CliOutcome,
     json: bool,
     secrets: &[&str],
+    pipe_close: PipeClose,
     stdout: &mut impl std::io::Write,
     stderr: &mut impl std::io::Write,
 ) -> CliExit {
@@ -489,7 +560,10 @@ pub(crate) fn emit_to(
     };
     if let Err(error) = written {
         if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return CliExit::Ok;
+            return match pipe_close {
+                PipeClose::ExitOk => CliExit::Ok,
+                PipeClose::KeepOutcome => outcome.exit,
+            };
         }
         let failure = CliError::new(
             CliExit::LocalFailure,
@@ -515,6 +589,7 @@ pub(crate) fn emit(outcome: &CliOutcome, json: bool, secrets: &[&str]) -> std::p
             outcome,
             json,
             secrets,
+            PipeClose::ExitOk,
             &mut std::io::stdout(),
             &mut std::io::stderr().lock(),
         )
@@ -550,6 +625,30 @@ fn usage_outcome(command: &str, message: &str) -> CliOutcome {
 /// not be empty.
 pub(crate) fn fail(kind: CliExit, message: &str, remedy: &str) -> std::process::ExitCode {
     emit(&error_outcome(kind, message, remedy), false, &[])
+}
+
+/// The refusal of `command` (its path as typed) by a build without the web UI, in the run's form: the shared JSON
+/// error when `json`.
+// Built where it is called: a build without the web UI, or the rows of cli_exit_tests.rs (a webui test build run
+// without their part leaves it unused, hence the allow).
+#[cfg(any(not(feature = "webui"), test))]
+#[cfg_attr(
+    all(feature = "webui", test),
+    allow(dead_code, reason = "only the cli_exit rows call it in a webui build")
+)]
+pub(crate) fn without_webui_outcome(command: &str, json: bool) -> CliOutcome {
+    CliError::new(
+        CliExit::LocalFailure,
+        format!("'mcp-gateway {command}' is not in this build (cargo feature `webui` is off)."),
+        "Install a build with the webui feature to use it.",
+    )
+    .outcome(json, &[])
+}
+
+/// [`without_webui_outcome`], printed: exit 1.
+#[cfg(not(feature = "webui"))]
+pub(crate) fn without_webui(command: &str, json: bool) -> std::process::ExitCode {
+    emit(&without_webui_outcome(command, json), json, &[])
 }
 
 /// A wrong invocation of `command` (its leaf path, e.g. `tls issue-server`): exit 2, the remedy its `--help`.
