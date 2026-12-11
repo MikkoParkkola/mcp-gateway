@@ -6,7 +6,7 @@
 use super::super::super::{AccountKey, GrantRecord, PersonalAccountStore};
 use super::grant::JourneyCommit;
 use super::tests::{
-    K1, T0, create, fresh, limits, on_disk, owner, refused, reload, sealed_grant, start,
+    K1, T0, create, fresh, limits, on_disk, owner, refused, reload, request, sealed_grant, start,
 };
 use super::{ConsentExpectation, Consumed, JourneyReason, JourneyRefusal, JourneyStatus};
 use crate::personal_accounts::consent::FenceCause;
@@ -239,7 +239,10 @@ fn t_r2_1_a_journeys_write_failure_after_the_grant_poisons_only_the_journey_slot
 /// and the expectation it captured.
 fn reconnecting(store: &PersonalAccountStore, now: u64) -> (String, ConsentExpectation) {
     let limits = limits();
-    let id = create(store, now, &limits, "alice");
+    // The journey captures what the account holds now, as the router does.
+    let mut ask = request("alice", "google");
+    ask.expected = ConsentExpectation::captured(&store.lookup(&alice()).unwrap());
+    let id = store.create_journey(now, &limits, ask).unwrap();
     let secrets = start(store, now, &limits, &id, "alice");
     let (state, binding) = (secrets.state.as_str(), Some(secrets.binding.as_str()));
     let admitted = store
