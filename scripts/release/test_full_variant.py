@@ -155,10 +155,8 @@ def check_ci(text):
         "publishers run one at a time and are never cancelled mid-release"
     )
 
-    registry = job(text, "publish-mcp-registry")
-    head = job_header(registry)
-    assert guarded(head), "the registry publish runs only for a pushed v* tag"
-    assert needs(head) == {"docker"}, "it waits for the verified image"
+    # The registry listing left ci.yml for release.yml; test_release_pipeline.py
+    # pins both sides, so ci.yml no longer carries a registry job here.
     audit = job(text, "audit")
     assert "osv-scanner-action" in audit and "--config=.github/osv-scanner.toml" in audit
 

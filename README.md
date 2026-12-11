@@ -22,6 +22,8 @@ MCP Gateway is a single Rust binary that sits between an AI client and all of it
 
 ![demo](demo.gif)
 
+MCP Registry name: `mcp-name: io.github.MikkoParkkola/mcp-gateway`
+
 Personal and noncommercial use is free, including running the full gateway. Running it commercially needs a [commercial license](#license), and only a small MIT core of generic building blocks is MIT-licensed.
 
 ## The problem this removes
