@@ -22,8 +22,7 @@ use mcp_gateway::cli::events::{DeadLetterAction, DeadLettersArgs};
 use serde_json::json;
 
 use super::api::{ApiRequest, run_api_with};
-use super::cli_exit::emit_to;
-use super::cli_exit::{CliExit, CliOutcome};
+use super::cli_exit::{CliExit, CliOutcome, PipeClose, emit_to};
 
 use super::dashboard_link::{
     AdminCallError, AdminFailureKind, AdminResponse, LinkTls, Remedies, TOKEN_ENV, admin_call_url,

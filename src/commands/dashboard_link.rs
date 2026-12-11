@@ -206,7 +206,7 @@ pub(crate) fn userinfo_refused() -> CliError {
 mod admin;
 
 use super::cli_exit::{
-    CliError, CliExit, CliOutcome, Request, StdoutRule, emit, emit_to, resolve_token,
+    CliError, CliExit, CliOutcome, PipeClose, Request, StdoutRule, emit, emit_to, resolve_token,
 };
 #[cfg(test)]
 pub(crate) use admin::admin_call_url_with_options;
@@ -300,7 +300,7 @@ pub(crate) async fn print_dashboard_link(
     let secret = token.as_deref().unwrap_or_default().to_owned();
     let json = args.json;
     let out = dashboard_link_outcome(args, load, port_override, host_override, token).await;
-    emit_to(&out, json, &[&secret], stdout, stderr)
+    emit_to(&out, json, &[&secret], PipeClose::ExitOk, stdout, stderr)
 }
 
 /// `mcp-gateway events ...`: resolve the gateway like `dashboard-link`, then

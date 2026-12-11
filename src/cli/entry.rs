@@ -162,6 +162,14 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         #[cfg(not(feature = "webui"))]
         Some(Command::DashboardLink(_)) => without_webui("dashboard-link"),
         #[cfg(feature = "webui")]
+        Some(Command::Auth(mcp_gateway::cli::auth::AuthCommand::Status(args))) => {
+            let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
+            commands::run_auth_status_command(args, load, port_override, host_override.as_deref())
+                .await
+        }
+        #[cfg(not(feature = "webui"))]
+        Some(Command::Auth(_)) => without_webui("auth status"),
+        #[cfg(feature = "webui")]
         Some(Command::Events(args)) => {
             let load = || Config::load(config_path.as_deref()).map_err(|e| e.to_string());
             commands::run_events_command(args, load, port_override, host_override.as_deref()).await

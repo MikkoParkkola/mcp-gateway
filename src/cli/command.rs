@@ -18,7 +18,7 @@ use super::subcommands::{
     AuditCommand, CapCommand, KubernetesCommand, ProtocolImportCommand, ProvenanceCommand,
     RankingCommand, TlsCommand, TrustCommand,
 };
-use super::{AccountsCommand, InitProfile, ToolCommand, api, dashboard_link, events};
+use super::{AccountsCommand, InitProfile, ToolCommand, api, auth, dashboard_link, events};
 use crate::cli::output::OutputFormat;
 
 /// The value of an off switch read from a flag or its environment
@@ -190,6 +190,9 @@ pub(crate) enum Command {
     /// Print a fresh single-use dashboard link; reads `MCP_GATEWAY_TOKEN`.
     #[command(after_help = "Examples:\n  mcp-gateway dashboard-link\n")]
     DashboardLink(dashboard_link::DashboardLinkArgs),
+    /// Check the key this CLI sends against a running gateway
+    #[command(subcommand, after_help = "Examples:\n  mcp-gateway auth status\n")]
+    Auth(auth::AuthCommand),
     /// Administer MCP Events: list and replay dead-lettered deliveries
     #[command(after_help = "Examples:\n  mcp-gateway events dead-letters list\n")]
     Events(events::EventsArgs),

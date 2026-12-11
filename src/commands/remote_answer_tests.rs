@@ -39,11 +39,11 @@ async fn remedies_name_only_the_gateway_origin() {
         );
     }
     check_eq!(gw.requests().len(), 0, "no request without a credential");
-    // With a token a path and a query stay legal: the request goes out, and the 401's remedy
-    // (Remedies::read) names only the origin.
+    // With a token a path stays legal (a query or fragment is refused: auth status rows): the request goes out, and
+    // the 401's remedy (Remedies::read) names only the origin.
     let refused = gateway(json(401, r#"{"message":"denied"}"#)).await;
     let port = refused.base.rsplit(':').next().expect("a port").to_string();
-    let dirty = format!("http://127.0.0.1:{port}/x?token=Q1");
+    let dirty = format!("http://127.0.0.1:{port}/x");
     let remedy = format!("{TOKEN_REMEDY_PREFIX}http://127.0.0.1:{port}, then retry.");
     for (case, out) in [
         (

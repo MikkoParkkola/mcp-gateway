@@ -273,7 +273,14 @@ fn emitted_with_stdout(kind: std::io::ErrorKind, json: bool, token: &str) -> (Cl
         StdoutRule::RefuseToken,
     );
     let mut stderr = Vec::new();
-    let exit = emit_to(&ok, json, &[token], &mut Failing(kind), &mut stderr);
+    let exit = emit_to(
+        &ok,
+        json,
+        &[token],
+        PipeClose::ExitOk,
+        &mut Failing(kind),
+        &mut stderr,
+    );
     (exit, String::from_utf8(stderr).expect("utf-8"))
 }
 
@@ -332,6 +339,7 @@ fn the_emitter_maps_write_failures() {
         &refused,
         false,
         &["tok-9680"],
+        PipeClose::ExitOk,
         &mut Vec::new(),
         &mut Failing(Other),
     );
@@ -347,7 +355,14 @@ fn the_emitter_maps_write_failures() {
         StdoutRule::RefuseToken,
     );
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let exit = emit_to(&note, false, &["once"], &mut stdout, &mut stderr);
+    let exit = emit_to(
+        &note,
+        false,
+        &["once"],
+        PipeClose::ExitOk,
+        &mut stdout,
+        &mut stderr,
+    );
     let got = (exit, stdout, String::from_utf8(stderr).expect("utf-8"));
     let want = (
         CliExit::Ok,
@@ -358,6 +373,37 @@ fn the_emitter_maps_write_failures() {
         misses.push(format!("note: {got:?}"));
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// Auth status, broken pipe: `KeepOutcome` (auth status) leaves the probe's code in place when the reader goes away
+/// early and writes no stderr; `ExitOk` (every other command) turns the same case into 0.
+#[cfg(feature = "webui")]
+#[test]
+fn keep_outcome_holds_the_code_when_the_reader_leaves() {
+    let codes = [
+        CliExit::Ok,
+        CliExit::AuthRefused,
+        CliExit::Network,
+        CliExit::Gateway,
+    ];
+    let mut wrong = Vec::new();
+    for code in codes {
+        let printed = CliOutcome::raw(b"verdict\n".to_vec(), String::new(), code);
+        for mode in [PipeClose::KeepOutcome, PipeClose::ExitOk] {
+            let expected = if mode == PipeClose::KeepOutcome {
+                code
+            } else {
+                CliExit::Ok
+            };
+            let mut err = Vec::new();
+            let pipe = &mut Failing(std::io::ErrorKind::BrokenPipe);
+            let actual = emit_to(&printed, false, &["tok-10642"], mode, pipe, &mut err);
+            if actual != expected || !err.is_empty() {
+                wrong.push(format!("{code:?} under {mode:?} gave {actual:?} and {err:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// U2 (MIK-9764.JSONF.1, the JSON forms design D9): with `json` the gate also scans the decoded document. A token holding `"` or `\` is
@@ -535,6 +581,7 @@ fn fail_returns_the_kinds_code() {
             &error_outcome(kind, "m", "r"),
             false,
             &[],
+            PipeClose::ExitOk,
             &mut out,
             &mut err,
         );

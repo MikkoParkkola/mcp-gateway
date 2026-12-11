@@ -470,13 +470,23 @@ pub(crate) fn token_remedy(origin: &str) -> String {
     format!("Set MCP_GATEWAY_TOKEN to a valid token for {origin}, then retry.")
 }
 
-/// Prints a buffered outcome through `stdout` and `stderr`: a broken pipe on stdout ends with exit 0; any other
-/// stdout write failure becomes the gated `Could not write command output.` error, exit 1; a stderr write failure
-/// is exit 1 (api's `write_outcome`, moved).
+/// What a reader closing stdout early means for the exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PipeClose {
+    /// The reader had what it wanted: exit 0, as every command but `auth status`.
+    ExitOk,
+    /// The outcome's own exit stands: `auth status`, whose exit is its verdict.
+    KeepOutcome,
+}
+
+/// Prints a buffered outcome through `stdout` and `stderr`: a broken pipe on stdout ends with exit 0, or the
+/// outcome's exit under [`PipeClose::KeepOutcome`]; any other stdout write failure becomes the gated `Could not
+/// write command output.` error, exit 1; a stderr write failure is exit 1 (api's `write_outcome`, moved).
 pub(crate) fn emit_to(
     outcome: &CliOutcome,
     json: bool,
     secrets: &[&str],
+    pipe_close: PipeClose,
     stdout: &mut impl std::io::Write,
     stderr: &mut impl std::io::Write,
 ) -> CliExit {
@@ -491,6 +501,7 @@ pub(crate) fn emit_to(
         if error.kind() == std::io::ErrorKind::BrokenPipe {
             return CliExit::Ok;
         }
+        let _ = pipe_close;
         let failure = CliError::new(
             CliExit::LocalFailure,
             "Could not write command output.",
@@ -515,6 +526,7 @@ pub(crate) fn emit(outcome: &CliOutcome, json: bool, secrets: &[&str]) -> std::p
             outcome,
             json,
             secrets,
+            PipeClose::ExitOk,
             &mut std::io::stdout(),
             &mut std::io::stderr().lock(),
         )

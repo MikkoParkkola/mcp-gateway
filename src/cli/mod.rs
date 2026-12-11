@@ -29,6 +29,7 @@
 
 pub mod api;
 pub mod audit_lookup;
+pub mod auth;
 
 /// The long help of a config writer's `--dry-run`: its short help `$first`, then the note all four share, so the
 /// note is written once.
