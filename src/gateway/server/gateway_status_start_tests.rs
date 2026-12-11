@@ -78,6 +78,21 @@ async fn a_started_gateway_reports_its_own_start_and_an_empty_refused_list() {
     assert!(body["upgrade"].is_null(), "{body}");
 }
 
+/// Two gateways, each built on its own directory and alive at once: neither
+/// may write the other's audit log, so the second builds while the first still
+/// holds its lease. This is the interleaving that made the tests above flaky
+/// when they shared the shard HOME, forced instead of left to timing.
+#[tokio::test]
+async fn two_gateways_on_their_own_dirs_build_side_by_side() {
+    let first_dir = crate::test_dir_keep::kept_tempdir();
+    let second_dir = crate::test_dir_keep::kept_tempdir();
+    let _first = Gateway::new(config(first_dir.path()))
+        .await
+        .expect("the first gateway builds");
+    let second = Gateway::new(config(second_dir.path())).await;
+    assert!(second.is_ok(), "{:?}", second.err());
+}
+
 #[tokio::test]
 async fn a_restore_from_another_version_is_reported_as_the_upgrade() {
     let dir = crate::test_dir_keep::kept_tempdir();
