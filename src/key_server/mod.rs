@@ -39,6 +39,9 @@ pub mod policy;
 mod scope_invariant_tests;
 pub mod store;
 
+#[cfg(test)]
+mod email_trust_tests;
+
 use std::sync::Arc;
 
 use tracing::debug;
