@@ -1919,8 +1919,8 @@ class WorkflowWiring(unittest.TestCase):
         # report this whole matrix as passing.
         self.assertEqual(
             len(sites),
-            12,
-            f"ci.yml: expected 12 publish-path conditions, read {sorted(sites)}",
+            14,
+            f"ci.yml: expected 14 publish-path conditions, read {sorted(sites)}",
         )
         # Classified by exact label: a blanket "release or rehearse" would
         # green a later edit that signs on a rehearsal.
@@ -3148,12 +3148,24 @@ class RegistryListing(unittest.TestCase):
     def readback(self, body, version="4.0.0"):
         return jq(READBACK_JQ, body, "-e", "--arg", "version", version)[0]
 
-    def response(self, version="4.0.0", types=("oci", "npm", "cargo")):
+    def response(self, version="4.0.0", packages=None, name="io.github.MikkoParkkola/mcp-gateway"):
+        if packages is None:
+            packages = self.packages(version)
         return json.dumps({
-            "server": {"name": "io.github.MikkoParkkola/mcp-gateway", "version": version,
-                       "packages": [{"registryType": t, "identifier": "x"} for t in types]},
+            "server": {"name": name, "version": version, "packages": packages},
             "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}},
         })
+
+    @staticmethod
+    def packages(version="4.0.0"):
+        return [
+            {"registryType": "oci", "identifier": f"ghcr.io/mikkoparkkola/mcp-gateway:{version}",
+             "transport": {"type": "stdio"}},
+            {"registryType": "npm", "identifier": "@mikkoparkkola/mcp-gateway", "version": version,
+             "transport": {"type": "stdio"}},
+            {"registryType": "cargo", "identifier": "mcp-gateway", "version": version,
+             "transport": {"type": "stdio"}},
+        ]
 
     def test_the_readback_accepts_exactly_this_release(self):
         self.assertEqual(self.readback(self.response()), 0)
@@ -3161,16 +3173,32 @@ class RegistryListing(unittest.TestCase):
         self.assertEqual(self.readback(json.dumps({"server": self.stamped()})), 0)
 
     def test_the_readback_refuses_anything_else(self):
-        for label, body in (
+        def changed(index, **fields):
+            packages = self.packages()
+            packages[index].update(fields)
+            return self.response(packages=packages)
+
+        rows = [
             ("an older version", self.response(version="3.5.4")),
-            ("npm missing", self.response(types=("oci", "cargo"))),
-            ("an extra package", self.response(types=("oci", "npm", "cargo", "mcpb"))),
-            ("a duplicate in place of one", self.response(types=("oci", "oci", "cargo"))),
+            ("another server", self.response(name="io.github.someone/mcp-gateway")),
+            ("the image at another tag", changed(0, identifier="ghcr.io/mikkoparkkola/mcp-gateway:3.5.4")),
+            ("the image from another repository", changed(0, identifier="ghcr.io/someone/mcp-gateway:4.0.0")),
+            ("another npm package", changed(1, identifier="@someone/mcp-gateway")),
+            ("npm at another version", changed(1, version="3.5.4")),
+            ("npm without a version", self.response(packages=[
+                p if p["registryType"] != "npm" else {k: v for k, v in p.items() if k != "version"}
+                for p in self.packages()])),
+            ("another crate", changed(2, identifier="mcp-gateway-cli")),
+            ("the crate at another version", changed(2, version="3.5.4")),
+            ("npm missing", self.response(packages=self.packages()[::2])),
+            ("an extra package", self.response(packages=self.packages() + [{"registryType": "mcpb", "identifier": "x"}])),
+            ("a duplicate in place of one", self.response(packages=[self.packages()[0]] * 2 + [self.packages()[2]])),
             ("the 404 body", json.dumps({"error": "Server not found"})),
-            ("no packages", json.dumps({"server": {"version": "4.0.0"}})),
+            ("no packages", json.dumps({"server": {"name": "io.github.MikkoParkkola/mcp-gateway", "version": "4.0.0"}})),
             ("not JSON", "<html>bad gateway</html>"),
             ("empty", ""),
-        ):
+        ]
+        for label, body in rows:
             with self.subTest(label):
                 self.assertNotEqual(self.readback(body), 0, label)
 
@@ -3252,6 +3280,40 @@ class ReleaseBounds(unittest.TestCase):
         self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
         self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
         self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
+        # Exactly the index docker-manifest verified, as it recorded it: any
+        # other digest it signed at the tag (the -full index, a child) fails.
+        self.assertIn("--name verified-index-digests", wait)
+        self.assertIn('VERIFIED="$(cat verified-index-digests/default)"', wait)
+        self.assertIn('if [ "${DIGEST}" != "${VERIFIED}" ]; then', wait)
+        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index("cosign verify"))
+        record = "\n".join(joined(step_named("docker-manifest", "Record the verified release index digests")))
+        self.assertIn('printf \'%s\\n\' "${LIST}" > verified-index-digests/default', record)
+        self.assertIn("LIST: ${{ steps.list.outputs.list }}", "\n".join(record.splitlines()))
+        keep = "\n".join(step_named("docker-manifest", "Keep the verified release index digests"))
+        self.assertIn("name: verified-index-digests", keep)
+        # Recorded only after the release tag is asserted to be the signed digest.
+        names = [re.match(r"^\s+(?:- )?name:\s*(.*)$", l).group(1).strip()
+                 for b in steps("ci.yml", "docker-manifest") for l in b[:1] if re.match(r"^\s+(?:- )?name:", l)]
+        self.assertLess(names.index("Assert the release tag resolves to the signed digest"),
+                        names.index("Record the verified release index digests"))
+
+    def test_the_listing_checks_what_crates_and_npm_serve(self):
+        # Not gated on the publish jobs' success: a landed upload that reported
+        # failure cannot be repeated, so the job checks the registries instead.
+        own = job_if("release.yml", "publish-mcp-registry")
+        self.assertIn("!cancelled()", conjuncts(own))
+        check = "\n".join(joined(release_step("Check crates.io and npm serve this release")))
+        self.assertIn("https://crates.io/api/v1/crates/mcp-gateway/${VERSION}", check)
+        self.assertIn("https://registry.npmjs.org/@mikkoparkkola%2Fmcp-gateway/${VERSION}", check)
+        self.assertIn("deadline=$((SECONDS + 10 * 60))", check)
+        first = [b for b in steps("release.yml", "publish-mcp-registry") if not any("uses: actions/checkout" in l for l in b)][0]
+        self.assertIn("Check crates.io and npm serve this release", "\n".join(first))
+
+    def test_the_job_budget_covers_its_steps(self):
+        body = jobs("release.yml")["publish-mcp-registry"]
+        self.assertEqual(re.findall(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", body), ["250"])
+        steps_sum = sum(int(m) for m in re.findall(r"(?m)^        timeout-minutes:\s*(\d+)\s*$", body))
+        self.assertLessEqual(steps_sum + 15, 250, "the step limits and installs no longer fit the job")
 
     def test_every_registry_network_call_is_bounded(self):
         ran = [c for b in steps("release.yml", "publish-mcp-registry") for c in joined(b)]
@@ -3260,7 +3322,7 @@ class ReleaseBounds(unittest.TestCase):
             bare = re.sub(r'^(?:if\s+)?(?:\w+="\$\()?', "", piece)
             if bare.startswith("curl "):
                 self.assertIn("--max-time", bare, piece)
-            if bare.startswith(("gh api", "docker buildx imagetools", "./mcp-publisher publish")):
+            if bare.startswith(("gh api", "gh run download", "docker buildx imagetools", "./mcp-publisher")):
                 self.fail(f"release.yml: unbounded network call: {piece}")
         check = "\n".join(joined(release_step("Check the registry lists this release as latest")))
         self.assertIn("deadline=$((SECONDS + 5 * 60))", check)

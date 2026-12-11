@@ -3490,6 +3490,29 @@ jobs:
             fi
           done
 
+      # The registry listing in release.yml reads these back: it lists
+      # :VERSION only while the tag still serves exactly the index verified
+      # above, not just any digest this workflow signed at the tag.
+      - name: Record the verified release index digests
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          LIST: ${{ steps.list.outputs.list }}
+          LIST_FULL: ${{ steps.list.outputs.list_full }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified-index-digests
+          printf '%s\n' "${LIST}" > verified-index-digests/default
+          printf '%s\n' "${LIST_FULL}" > verified-index-digests/full
+
+      - name: Keep the verified release index digests
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-index-digests
+          path: verified-index-digests/
+          retention-days: 90
+          if-no-files-found: error
+
   # The Helm chart, pinned to the release image's digest and signed by this
   # workflow, so chart and image carry one signer: ci.yml at the tag (MIK-7952).
   # Runs after docker-manifest has signed the index, on the digest it verified,

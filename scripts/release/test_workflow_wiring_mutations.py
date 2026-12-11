@@ -1302,6 +1302,43 @@ CASES = [
         CAUGHT,
     ),
     (
+        # Any digest ci.yml signed at the tag would pass the signature check
+        # alone: the -full index or a platform child is signed too.
+        "registry-gate-skips-the-verified-digest-comparison",
+        "release.yml",
+        '          if [ "${DIGEST}" != "${VERIFIED}" ]; then\n',
+        '          if false; then\n',
+        CAUGHT,
+    ),
+    (
+        "verified-digest-record-names-the-full-index",
+        "ci.yml",
+        "          printf '%s\\n' \"${LIST}\" > verified-index-digests/default\n",
+        "          printf '%s\\n' \"${LIST_FULL}\" > verified-index-digests/default\n",
+        CAUGHT,
+    ),
+    (
+        "registry-skips-the-crates-and-npm-check",
+        "release.yml",
+        "      - name: Check crates.io and npm serve this release\n",
+        "      - name: Check nothing\n        if: false\n",
+        CAUGHT,
+    ),
+    (
+        "registry-login-unbounded",
+        "release.yml",
+        "        run: timeout 120 ./mcp-publisher login github-oidc\n",
+        "        run: ./mcp-publisher login github-oidc\n",
+        CAUGHT,
+    ),
+    (
+        "registry-job-budget-raised",
+        "release.yml",
+        "    timeout-minutes: 250\n",
+        "    timeout-minutes: 360\n",
+        CAUGHT,
+    ),
+    (
         "registry-republishes-a-listed-release",
         "release.yml",
         "      - name: Publish to MCP Registry\n        if: steps.listed.outputs.listed != 'true'\n",

@@ -793,11 +793,16 @@ jobs:
   publish-mcp-registry:
     name: Publish to the MCP Registry
     needs: [resolve, verify, publish, npm-publish]
-    # `== 'false'`, so an unset classification lists nothing.
-    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease == 'false'
+    # Not gated on publish and npm-publish succeeding: an upload that landed
+    # but reported failure cannot be repeated (both registries refuse a
+    # version they hold), so the first step below checks what crates.io and
+    # npm actually serve instead. `== 'false'`, so an unset classification,
+    # as after a failed verify, lists nothing.
+    if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease == 'false' && !cancelled()
     runs-on: ubuntu-24.04
-    # The image wait below is capped at 180 minutes; the rest takes minutes.
-    timeout-minutes: 200
+    # The sum of the step limits below (12 + 185 + 3 + 20 + 7 minutes) plus
+    # the installs, with margin.
+    timeout-minutes: 250
     permissions:
       actions: read # find ci.yml's run on this tag and its manifest job
       contents: read
@@ -806,6 +811,39 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The registry validates each listed package against its own index, so
+      # both must serve this exact version first. Polled because an upload
+      # can take minutes to show; 10 minutes in all.
+      - name: Check crates.io and npm serve this release
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 10 * 60))
+          attempt=0
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            attempt=$((attempt + 1))
+            crate=no; npm=no
+            # crates.io refuses requests without a User-Agent naming the caller.
+            if BODY="$(curl -fsS --max-time 30 -A 'mcp-gateway release workflow (github.com/MikkoParkkola/mcp-gateway)' \
+                "https://crates.io/api/v1/crates/mcp-gateway/${VERSION}")" \
+              && jq -e --arg version "${VERSION}" '.version.num == $version' <<<"${BODY}" > /dev/null; then
+              crate=yes
+            fi
+            if BODY="$(curl -fsS --max-time 30 "https://registry.npmjs.org/@mikkoparkkola%2Fmcp-gateway/${VERSION}")" \
+              && jq -e --arg version "${VERSION}" '.version == $version' <<<"${BODY}" > /dev/null; then
+              npm=yes
+            fi
+            echo "attempt ${attempt}: crates.io ${crate}, npm ${npm}"
+            if [ "${crate}" = yes ] && [ "${npm}" = yes ]; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::crates.io and npm do not both serve ${VERSION} after 10 minutes; nothing is listed"
+          exit 1
 
       # This binary is handed an OIDC token with publish rights to the public
       # MCP Registry under this project's name, so it is pinned and verified.
@@ -853,9 +891,10 @@ jobs:
       # A tag on ghcr is not yet a verified tag: ci.yml's docker-manifest
       # creates :VERSION and only afterwards asserts it resolves to the digest
       # it signed. So this waits for that job, on this tag's commit, to
-      # succeed, failing at once if it ends any other way, and then requires
-      # the digest :VERSION serves now to carry a signature from ci.yml at this
-      # tag. 180 minutes in all; every network call carries its own timeout.
+      # succeed, failing at once if it ends any other way. Then :VERSION must
+      # serve exactly the index digest that job recorded as verified, and that
+      # digest must carry a signature from ci.yml at this tag. 180 minutes in
+      # all; every network call carries its own timeout.
       - name: Wait for CI to verify the release image
         timeout-minutes: 185
         env:
@@ -890,6 +929,16 @@ jobs:
           fi
           DIGEST="$(timeout 60 docker buildx imagetools inspect "${IMAGE}" --format '{{.Manifest.Digest}}')"
           echo "${IMAGE} serves ${DIGEST}"
+          # The default index docker-manifest verified, as it recorded it. Any
+          # other digest it signed (the -full index, a platform child) fails.
+          timeout 120 gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" \
+            --name verified-index-digests --dir verified-index-digests
+          VERIFIED="$(cat verified-index-digests/default)"
+          [[ ${VERIFIED} =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::run ${run_id} recorded no index digest"; exit 1; }
+          if [ "${DIGEST}" != "${VERIFIED}" ]; then
+            echo "::error::${IMAGE} serves ${DIGEST}, not ${VERIFIED}, the index ci.yml run ${run_id} verified"
+            exit 1
+          fi
           cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
             "${IMAGE%:*}@${DIGEST}" > /dev/null
 
@@ -913,13 +962,15 @@ jobs:
 
       - name: Authenticate to MCP Registry
         if: steps.listed.outputs.listed != 'true'
-        run: ./mcp-publisher login github-oidc
+        timeout-minutes: 3
+        run: timeout 120 ./mcp-publisher login github-oidc
 
       # Retried briefly: the registry validates each package against its own
       # index, which can lag a publish made minutes earlier. A failed attempt
       # whose listing went through anyway ends the loop rather than repeating.
       - name: Publish to MCP Registry
         if: steps.listed.outputs.listed != 'true'
+        timeout-minutes: 20
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -942,6 +993,7 @@ jobs:
       # The publish exit status says the registry accepted the listing; this
       # says clients now see it as the latest, with all three packages.
       - name: Check the registry lists this release as latest
+        timeout-minutes: 7
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
