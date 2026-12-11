@@ -31,15 +31,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`auditor`), instead of trying the rules behind it. The same happens, with
   more than one provider configured, for a policy email or domain rule that
   names no `issuer`. Startup and every reload log a warning naming each such
-  rule and the line that fixes it. A provider with `allowed_domains` that is
-  not trusted for email refuses every sign-in until it opts in; to keep an
-  untrusted provider working, replace its `allowed_domains` with
-  issuer-scoped `group` rules first.
+  rule and the line that fixes it; changes to `key_server` settings take
+  effect at the next restart (control-plane role mappings apply on reload).
+  A provider with `allowed_domains` that is not trusted for email refuses
+  every sign-in until it opts in. Before replacing its `allowed_domains`
+  with issuer-scoped `group` rules, check every policy rule and role mapping
+  that can match that issuer, including ones with no `email` or `domain`:
+  the allowlist was the only gate in front of them.
 
   **Identity assertions.** The gateway-signed identity assertion now carries
   `email` only when the address is trusted, with `email_trusted: true`; a key
   server reading such an assertion (provider issuer `mcp-gateway`, opted in)
-  trusts its `email` only with that mark. Upgrade signing gateways first.
+  trusts its `email` only with that mark. Upgrade the receiving key servers
+  first: an upgraded receiver refuses email rules for an earlier sender's
+  assertions until that sender is upgraded, while an earlier receiver
+  given an upgraded sender's assertion without an address can pass over an
+  email rule to a broader one behind it. Exchanges that depend on email
+  rules fail until both sides run this release.
 
   **Cutover.** Issued key-server tokens live in memory and keep the scopes
   they were minted with until they expire. The new rule fully applies once

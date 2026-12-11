@@ -204,10 +204,40 @@ impl KeyServerConfig {
             format!(
                 "set `email_trusted: true` on the key_server.oidc entry for '{issuer}' if that \
                  provider verifies the addresses it signs and users cannot edit them; otherwise \
-                 match on `group` instead"
+                 match on `group` instead (key_server settings take effect at the next restart)"
             )
         };
         let mut out = Vec::new();
+        // A criterion the one parser rejects can never match, whatever the
+        // provider: name it so the operator can fix the typo.
+        let mut malformed = |at: String, email: Option<&String>, domain: Option<&String>| {
+            use crate::key_server::oidc::{normalize_domain, normalize_email};
+            if let Some(e) = email.filter(|e| normalize_email(e).is_none()) {
+                out.push(format!(
+                    "{at} has email '{e}', which is not a valid address and never matches"
+                ));
+            }
+            if let Some(d) = domain.filter(|d| normalize_domain(d).is_none()) {
+                out.push(format!(
+                    "{at} has domain '{d}', which is not a valid domain and never matches"
+                ));
+            }
+        };
+        for (i, rule) in self.policies.iter().enumerate() {
+            let m = &rule.match_criteria;
+            malformed(
+                format!("key_server.policies[{i}]"),
+                m.email.as_ref(),
+                m.domain.as_ref(),
+            );
+        }
+        for (i, rule) in roles.rules.iter().enumerate() {
+            malformed(
+                format!("control_plane.role_mapping rule {i}"),
+                rule.email.as_ref(),
+                rule.domain.as_ref(),
+            );
+        }
         for (i, p) in self.oidc.iter().enumerate() {
             if !p.allowed_domains.is_empty() && opted_in(&p.issuer) == Some(false) {
                 out.push(format!(
@@ -231,7 +261,8 @@ impl KeyServerConfig {
                     out.push(format!(
                         "key_server.policies[{i}] matches on email or domain but names no issuer \
                          while {} providers are configured, so it refuses every identity that \
-                         reaches it: add `issuer` to the rule",
+                         reaches it: add `issuer` to the rule (key_server settings take effect \
+                         at the next restart)",
                         providers.len()
                     ));
                     continue;

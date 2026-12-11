@@ -246,12 +246,16 @@ fn identity_from_claims(
     provider: &KeyServerProviderConfig,
     claims: IdTokenClaims,
 ) -> Result<VerifiedIdentity, OidcError> {
-    // An empty audience list proves nothing about whom the token was for, so
-    // it never yields a trusted email (startup refuses one when enabled).
-    let audience_checked = !provider.audiences.is_empty();
-    if audience_checked {
+    // Manual audience check. For an enabled key server, `audiences` is
+    // guaranteed to hold a non-blank entry by `KeyServerConfig::validate`;
+    // the emptiness guard remains only for directly-constructed providers in
+    // unit tests.
+    if !provider.audiences.is_empty() {
         check_audience(&claims.aud, &provider.audiences)?;
     }
+    // A list without a non-blank entry proves nothing about whom the token
+    // was for, so it never yields a trusted email.
+    let audience_checked = provider.audiences.iter().any(|a| !a.trim().is_empty());
     let trusted_email = audience_checked
         .then(|| trusted_email(provider, &claims))
         .flatten();
@@ -728,11 +732,14 @@ fn build_validation(header: &Header) -> Validation {
 
 /// Validate that the token's `aud` claim contains one of the expected audiences.
 fn check_audience(aud_claim: &serde_json::Value, expected: &[String]) -> Result<(), OidcError> {
+    // A blank configured entry names no client, so it never matches: config
+    // validation requires one non-blank entry, not that every entry is.
+    let expected = || expected.iter().filter(|e| !e.trim().is_empty());
     let matches = match aud_claim {
-        serde_json::Value::String(s) => expected.iter().any(|e| e == s),
+        serde_json::Value::String(s) => expected().any(|e| e == s),
         serde_json::Value::Array(arr) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| expected.iter().any(|e| e == s))),
+            .any(|v| v.as_str().is_some_and(|s| expected().any(|e| e == s))),
         _ => false,
     };
 

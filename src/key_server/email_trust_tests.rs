@@ -313,6 +313,7 @@ fn email_trust_warnings_name_the_rule_and_the_opt_in() {
         policy(Some(PLAIN), Some("bob@corp.example"), None, None, "a"),
         policy(Some(IDP), Some("bob@corp.example"), None, None, "b"),
         policy(None, None, Some("corp.example"), None, "c"),
+        policy(Some(IDP), Some("bob @corp.example"), None, None, "d"),
     ];
     config.control_plane.role_mapping = ControlPlaneRoleMappingConfig {
         rules: vec![role_rule(
@@ -339,6 +340,10 @@ fn email_trust_warnings_name_the_rule_and_the_opt_in() {
     );
     assert!(
         !warnings.iter().any(|w| w.contains("policies[1]")),
+        "{warnings:#?}"
+    );
+    assert!(
+        has("key_server.policies[3]", "never matches"),
         "{warnings:#?}"
     );
 }
@@ -430,6 +435,18 @@ fn email_is_trusted_only_after_the_audience_check() {
     assert!(
         identity_from_claims_json(&provider(IDP, true, &[]), foreign).is_err(),
         "foreign aud"
+    );
+    // A blank configured entry beside a real one matches no token.
+    let mut mixed = provider(IDP, true, &[]);
+    mixed.audiences.push(String::new());
+    let mut blank = claims(
+        IDP,
+        &json!({"email": "bob@corp.example", "email_verified": true}),
+    );
+    blank["aud"] = json!("");
+    assert!(
+        identity_from_claims_json(&mixed, blank).is_err(),
+        "blank aud against a blank entry"
     );
 }
 
