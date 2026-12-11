@@ -20,22 +20,25 @@ fn put_yaml(path: &str) -> ApiArgs {
     put
 }
 
-/// PUT of YAML to `path` whose reply never arrives: the outcome and how often it was sent.
-async fn lost_put(path: &str) -> (CliOutcome, usize) {
-    let sends = AtomicUsize::new(0);
+/// PUT of YAML to `path` whose reply never arrives: the outcome and each target sent.
+async fn lost_put(path: &str) -> (CliOutcome, Vec<String>) {
+    let wire = Mutex::new(Vec::new());
     let out = run_api_with(
         &put_yaml(path),
         "http://127.0.0.1:1",
         &LinkTls::default(),
         credential,
         || Ok(b"name: x\n".to_vec()),
-        |_| {
-            sends.fetch_add(1, Ordering::SeqCst);
+        |sent| {
+            let query = sent.url.query().unwrap_or_default();
+            wire.lock()
+                .expect("wire")
+                .push(format!("{}?{query}", sent.url.path()));
             async { Err(reply_lost()) }
         },
     )
     .await;
-    (out, sends.load(Ordering::SeqCst))
+    (out, wire.into_inner().expect("wire"))
 }
 
 /// The gateway validates on a `validate` key of any value, an empty one too.
@@ -49,6 +52,12 @@ async fn a_lost_reply_to_a_bare_validate_key_is_a_lost_read() {
     assert_lost_read("/ui/api/capabilities/x?validate").await;
 }
 
+/// The gateway reads `validate=false` as present too: the key counts, not its value.
+#[tokio::test]
+async fn a_lost_reply_to_a_validate_key_valued_false_is_a_lost_read() {
+    assert_lost_read("/ui/api/capabilities/x?validate=false").await;
+}
+
 /// The gateway decodes the query's keys (axum `Query` over `form_urlencoded`), as does
 /// `Url::query_pairs`, so `%76alidate` is the `validate` key to both.
 #[tokio::test]
@@ -56,28 +65,34 @@ async fn a_lost_reply_to_a_percent_encoded_validate_key_is_a_lost_read() {
     assert_lost_read("/ui/api/capabilities/x?%76alidate=1").await;
 }
 
-/// Only the key counts: another key whose value says `validate` is a plain save.
+/// Only the exact key counts: another key whose value says `validate`, or the same
+/// word in another case, is a plain save.
 #[tokio::test]
-async fn a_lost_reply_with_validate_in_another_keys_value_stays_uncertain() {
-    let (out, sends) = lost_put("/ui/api/capabilities/x?mode=validate").await;
-    assert_eq!(out.exit(), CliExit::UncertainOutcome, "{}", out.stderr());
-    assert_eq!(sends, 1);
+async fn a_lost_reply_without_the_exact_validate_key_stays_uncertain() {
+    for path in [
+        "/ui/api/capabilities/x?mode=validate",
+        "/ui/api/capabilities/x?Validate=1",
+    ] {
+        let (out, wire) = lost_put(path).await;
+        assert_eq!(out.exit(), CliExit::UncertainOutcome, "{path}: {}", out.stderr());
+        assert_eq!(wire, [path], "{path}");
+    }
 }
 
 async fn assert_lost_read(path: &str) {
-    let (out, sends) = lost_put(path).await;
+    let (out, wire) = lost_put(path).await;
     assert_eq!(out.exit().code(), 5, "{path}: {}", out.stderr());
     assert!(out.stderr().contains("Repeat the read request."), "{path}");
-    assert_eq!(sends, 1, "{path}");
+    assert_eq!(wire, [path], "sent once, query as written");
 }
 
 /// A plain save may have been applied: its lost reply stays an uncertain write.
 #[tokio::test]
 async fn a_lost_reply_to_a_plain_capability_save_stays_uncertain() {
-    let (out, sends) = lost_put("/ui/api/capabilities/x").await;
+    let (out, wire) = lost_put("/ui/api/capabilities/x").await;
     assert_eq!(out.exit(), CliExit::UncertainOutcome, "{}", out.stderr());
     assert_eq!(out.exit().code(), 8);
-    assert_eq!(sends, 1);
+    assert_eq!(wire.len(), 1);
 }
 
 #[tokio::test]

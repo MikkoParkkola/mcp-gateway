@@ -195,3 +195,27 @@ fn validate_yaml_body_refuses_deep_unread_field() {
     // The loader's own wording is not returned: it can carry key names.
     assert!(err.contains("could not be parsed safely"), "got: {err}");
 }
+
+// ── The validate query ─────────────────────────────────────────────────
+
+/// The `api` command treats a PUT as a read exactly when the router's own extractor
+/// reads `validate` as present: the key counts, whatever its value, an empty one too.
+#[test]
+fn the_validate_query_is_present_for_any_value_of_the_exact_key() {
+    for (query, present) in [
+        ("validate=1", true),
+        ("validate", true),
+        ("validate=", true),
+        ("validate=false", true),
+        ("%76alidate=1", true),
+        ("mode=validate", false),
+        ("Validate=1", false),
+        ("", false),
+    ] {
+        let uri: axum::http::Uri = format!("/ui/api/capabilities/x?{query}")
+            .parse()
+            .expect("uri");
+        let got = Query::<ValidateQuery>::try_from_uri(&uri).expect("query");
+        assert_eq!(got.0.validate.is_some(), present, "{query}");
+    }
+}
